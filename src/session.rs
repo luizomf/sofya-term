@@ -172,6 +172,8 @@ struct Worker {
 impl Worker {
     fn new(pty: Pty, size: GridSize, frame: Arc<Mutex<Frame>>) -> Outcome<Self> {
         let mut terminal = Terminal::new(size.cols, size.rows)?;
+        // Whichever limit comes first wins, and the default one for bytes holds a few hundred lines.
+        terminal.set_scrollback_max_bytes(Some(usize::MAX))?;
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
@@ -362,6 +364,14 @@ mod tests {
         see(&session, "ready");
         session.send(Request::Text("x".repeat(200_000)));
         see(&session, "200000");
+    }
+
+    #[test]
+    fn what_scrolled_away_is_still_there() {
+        let session = start("echo first; seq 5000; sleep 5");
+        see(&session, "5000");
+        session.send(Request::Scroll(-1_000_000));
+        see(&session, "first");
     }
 
     #[test]

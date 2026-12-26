@@ -6,6 +6,9 @@ In the command, `{run}` stands for the workload to run inside the terminal, as s
 arguments. Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or
 is that very file) counts; the shell and what it runs don't.
 
+FILM in the environment names the program to play. With GRID="ROWS COLS", a window of any
+other size is refused.
+
 Memory is the physical footprint, the number `footprint` and Activity Monitor show. CPU is
 the growth of user plus system time over the wall time of a phase, 100% being one core.
 macOS only, standard library only.
@@ -27,6 +30,7 @@ SCRATCH = HERE.parent / ".scratch"
 FILE = SCRATCH / "large.txt"
 FILE_LINES = 1_200_000  # about 100 MB
 FILM = Path(os.environ.get("FILM", "/nonexistent"))
+GRID = os.environ.get("GRID", "")
 RUSAGE_INFO_V4 = 4
 PROC_PIDPATHINFO_MAXSIZE = 4096
 
@@ -126,6 +130,9 @@ def main() -> None:
 
     shell = int(wait_for(run / "shell"))
     root = root_of(shell, wanted)
+    if (size := wait_for(run / "size")) != GRID != "":
+        os.kill(root, signal.SIGTERM)
+        sys.exit(f"the grid is {size}, not {GRID}")
     bundle = wanted.split("/Contents/")[0]
     samples: list[tuple[float, float, float]] = []
     seen: set[str] = set()
@@ -153,7 +160,7 @@ def main() -> None:
     result = {
         "name": name,
         "load_before": round(load, 2),
-        "size": (run / "size").read_text().strip(),
+        "size": size,
         "processes": count,
         "window": sorted(seen),
         "phases": {},
