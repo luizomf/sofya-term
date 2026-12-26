@@ -23,7 +23,7 @@ const PADDING: f32 = 8.0;
 /// Of a corner.
 const RADIUS: f32 = 6.0;
 /// Of the titles.
-pub const FONT_SIZE: f32 = 12.0;
+const FONT_SIZE: f32 = 12.0;
 
 /// How much of the text's color there is in a tab, and in its title: the one in front, and the
 /// others.
@@ -33,6 +33,22 @@ const BEHIND: [f32; 2] = [0.055, 0.88];
 /// What the terminal gives up to it: nothing when there's only one tab.
 pub fn height(tabs: usize, scale: f32) -> i16 {
     if tabs < 2 { 0 } else { whole((TOP + HEIGHT) * scale) }
+}
+
+/// What the tabs of a screen are drawn with. It's kept, and so is the disc: each new image takes a
+/// place among the letters, and a title may change many times a second.
+pub struct Look {
+    pub scale: f32,
+    labels: Labels,
+    /// Its quarters are the corners.
+    disc: Arc<Image>,
+}
+
+impl Look {
+    pub fn new(scale: f32) -> Self {
+        let disc = Arc::new(disc(whole(RADIUS * scale).unsigned_abs()));
+        Self { scale, labels: Labels::new(FONT_SIZE * scale), disc }
+    }
 }
 
 /// Of tabs of the same width, which fill the window.
@@ -69,18 +85,17 @@ impl Row {
     }
 
     /// The tabs with these titles, `front` being the lighter one.
-    pub fn marks(&self, titles: &[String], front: usize, labels: &mut Labels) -> Vec<Mark> {
+    pub fn marks(&self, titles: &[String], front: usize, look: &mut Look) -> Vec<Mark> {
+        let Look { labels, disc, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
         let baseline = top + whole(f32::midpoint(height.into(), labels.cap_height()));
-        let radius = whole(RADIUS * self.scale);
         let mut marks = vec![];
         for (index, title) in titles.iter().enumerate() {
             let [tab, letters] = if index == front { FRONT } else { BEHIND }.map(tint);
             let [left, right] = self.edges(index);
             let width = (right - left).max(0);
-            let radius = radius.min(i16::try_from(width / 2).unwrap_or(i16::MAX));
-            marks.extend(rounded([left, top.into()], [width, height.into()], radius, tab));
+            marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let room = [f64::from(left) + padding, f64::from(right) - padding];
             let placed = labels.center(title, room, baseline).into_iter();
             marks.extend(placed.map(|(at, image)| {
@@ -103,19 +118,22 @@ fn tint(share: f32) -> Rgb {
     [mix(0), mix(1), mix(2)]
 }
 
-/// A rectangle with round corners: the four quarters of a disc, and what is between them.
-fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], radius: i16, color: Rgb) -> Vec<Mark> {
-    let radius = i32::from(radius);
+/// A rectangle with round corners: the four quarters of a disc, and what is between them. One with
+/// no room for them is left square.
+fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Image>, color: Rgb) -> Vec<Mark> {
+    let radius = i32::from(disc.size[0] / 2);
     let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| {
         let at = [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
         let size = [width, height].map(|length| u16::try_from(length).unwrap_or(0));
         Mark { at, size, color, image }
     };
-    let disc = Arc::new(disc(u16::try_from(radius).unwrap_or(0)));
+    if width < 2 * radius {
+        return vec![mark([left, top], [width, height], None)];
+    }
     let corner = |right: bool, below: bool| {
         let from = [right, below].map(|far| if far { disc.size[0] / 2 } else { 0 });
         let at = [if right { left + width - radius } else { left }, if below { top + height - radius } else { top }];
-        mark(at, [radius, radius], Some(Part { image: Arc::clone(&disc), from }))
+        mark(at, [radius, radius], Some(Part { image: Arc::clone(disc), from }))
     };
     vec![
         corner(false, false),
@@ -148,6 +166,8 @@ const fn whole(length: f32) -> i16 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     const fn row(tabs: usize, width: u32) -> Row {
@@ -174,10 +194,10 @@ mod tests {
 
     #[test]
     fn a_window_too_small_for_its_tabs_is_no_problem() {
-        let mut labels = Labels::new(FONT_SIZE * 2.0);
+        let mut look = Look::new(2.0);
         for (tabs, width) in [(300, 400), (3, 10), (2, 0)] {
             let titles = vec!["title".to_owned(); tabs];
-            row(tabs, width).marks(&titles, 0, &mut labels);
+            row(tabs, width).marks(&titles, 0, &mut look);
             assert!(row(tabs, width).nearest(200.0) < tabs);
         }
     }
@@ -195,11 +215,11 @@ mod tests {
 
     #[test]
     fn the_title_is_in_the_middle_of_its_tab_and_never_out_of_it() {
-        let mut labels = Labels::new(FONT_SIZE * 2.0);
+        let mut look = Look::new(2.0);
         let row = row(3, 1920);
         for title in ["zsh", &"a very long title ".repeat(20)] {
             let titles = vec![title.to_owned(); 3];
-            let marks = row.marks(&titles, 1, &mut labels);
+            let marks = row.marks(&titles, 1, &mut look);
             let letters = marks.iter().filter(|mark| mark.image.as_ref().is_some_and(|part| part.image.size[0] != 24));
             let middle = letters.filter(|mark| (row.edges(1)[0]..row.edges(1)[1]).contains(&mark.at[0].into()));
             let middle: Vec<_> = middle.collect();
@@ -208,6 +228,19 @@ mod tests {
             let right = row.edges(1)[1] - i32::from(last.at[0]) - i32::from(last.size[0]);
             assert!((left - right).abs() <= 4 && left >= 16, "{left} on one side, {right} on the other");
         }
+    }
+
+    #[test]
+    fn a_title_that_changes_brings_no_image_but_its_letters() {
+        let mut look = Look::new(2.0);
+        let mut images = |title: &str, front| {
+            let marks = row(3, 1920).marks(&[title.to_owned(), "b".into(), "c".into()], front, &mut look);
+            marks.into_iter().filter_map(|mark| Some(Arc::as_ptr(&mark.image?.image))).collect::<HashSet<_>>()
+        };
+        let before = images("a", 0);
+        assert_eq!(before.len(), 4, "a disc for all the corners, and three letters");
+        assert_eq!(images("a", 2), before, "another one in front");
+        assert_eq!(images("aa", 0).difference(&before).count(), 1, "the same letter, elsewhere in a pixel");
     }
 
     #[test]

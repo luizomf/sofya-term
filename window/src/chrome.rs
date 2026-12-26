@@ -14,9 +14,8 @@ use winit::{
 };
 
 use crate::{
-    label::Labels,
     painter::Mark,
-    row::{self, Row},
+    row::{self, Look, Row},
     theme::THEME,
 };
 
@@ -60,8 +59,8 @@ pub struct Chrome {
     /// The titles of the tabs, and which one is in front.
     titles: Vec<String>,
     front: usize,
-    /// For the titles, on a screen of this scale.
-    labels: Option<(f32, Labels)>,
+    /// For a screen of its scale.
+    look: Option<Look>,
     /// What to paint, until something changes: the size, the scale or whether the handle shows.
     drawn: Option<((u32, f32, bool), Vec<Mark>)>,
     /// The handle shows.
@@ -110,7 +109,7 @@ impl Chrome {
             bar: false,
             titles: vec![],
             front: 0,
-            labels: None,
+            look: None,
             drawn: None,
             near: false,
             under: Under::Terminal,
@@ -225,9 +224,9 @@ impl Chrome {
             let mut marks = if row::height(row.tabs, row.scale) == 0 {
                 vec![]
             } else {
-                let labels = self.labels.take().filter(|(scale, _)| scale.total_cmp(&row.scale).is_eq());
-                let labels = labels.unwrap_or_else(|| (row.scale, Labels::new(row::FONT_SIZE * row.scale)));
-                row.marks(&self.titles, self.front, &mut self.labels.insert(labels).1)
+                let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
+                let look = look.unwrap_or_else(|| Look::new(row.scale));
+                row.marks(&self.titles, self.front, self.look.insert(look))
             };
             if handle {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
