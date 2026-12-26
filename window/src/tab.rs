@@ -8,6 +8,7 @@ use winit::window::WindowId;
 use crate::{
     Outcome,
     door::{Ask, Caller},
+    keys::Shortcut,
     link::{Link, News},
     note::{Note, forget},
     sessions::{Session, folder},
@@ -26,6 +27,8 @@ pub enum Told {
     Tab(u64, News),
     /// The app was opened again, as by a click in the Dock.
     Opened,
+    /// With no window to take the key.
+    Pressed(Shortcut),
     /// By another `sofya`, which waits for the answer.
     Asked(Ask, Caller),
     /// The user dragged this into the window.

@@ -44,6 +44,13 @@ pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut>
     shortcut.filter(|shortcut| *shortcut != Shortcut::End || !event.repeat)
 }
 
+/// What a letter with Command does when there's no window to take it.
+pub fn without_window(letter: &str, shift: bool) -> Option<Shortcut> {
+    let modifiers = if shift { ModifiersState::SUPER | ModifiersState::SHIFT } else { ModifiersState::SUPER };
+    let shortcut = find_shortcut(&Logical::Character(letter.into()), modifiers);
+    shortcut.filter(|shortcut| matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen))
+}
+
 fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     let (command, option) = (modifiers.super_key(), modifiers.alt_key());
     let more = modifiers.control_key() || modifiers.shift_key();

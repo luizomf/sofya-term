@@ -14,6 +14,7 @@ use crate::{
     Outcome,
     build::Build,
     door::{self, Ask, Caller, door},
+    keys::{Shortcut, without_window},
     link::News,
     painter::Gpu,
     quit::{end_one, may_quit},
@@ -144,9 +145,9 @@ impl App {
         self.open(events, tabs, stay, font_size)
     }
 
-    /// A new shell, in a window beside this one.
-    fn open_beside(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
-        let beside = self.windows.iter().find(|window| window.id() == id);
+    /// A new shell, in a window beside this one if there's one.
+    fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
+        let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
         self.open(events, Tabs::one(sessions::start_new(Errand::default())?), stay, font_size)
@@ -220,6 +221,19 @@ impl App {
         self.settle(events, opened);
     }
 
+    /// A key that no window had.
+    fn obey(&mut self, events: &ActiveEventLoop, shortcut: &Shortcut) {
+        if self.windows.is_empty() && self.build.is_old() {
+            return self.wake(events);
+        }
+        let reopens = *shortcut == Shortcut::Reopen;
+        let opened = if reopens { self.undo_close(events) } else { self.open_beside(events, None) };
+        self.settle(events, opened);
+        if reopens && self.windows.is_empty() {
+            self.wake(events); // what this app didn't close, or a new shell
+        }
+    }
+
     /// Lets go of the windows with no tabs. When none is left it rests, or leaves if something went
     /// wrong, and otherwise says what did while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
@@ -257,6 +271,10 @@ impl ApplicationHandler<Told> for App {
             if !sofya_app::when_opened_again(move || drop(proxy.send_event(Told::Opened))) {
                 self.stays = false; // or nothing would bring a window
             }
+            let proxy = self.proxy.clone();
+            sofya_app::watch_keys(move |letter, shift| {
+                without_window(letter, shift).is_some_and(|key| proxy.send_event(Told::Pressed(key)).is_ok())
+            });
             self.open_door();
             let opened = self.options.windows().and_then(|windows| self.open_all(events, windows));
             self.settle(events, opened);
@@ -280,6 +298,7 @@ impl ApplicationHandler<Told> for App {
             // With a window, macOS brings it to the front.
             Told::Opened if self.windows.is_empty() => self.wake(events),
             Told::Opened => {}
+            Told::Pressed(shortcut) => self.obey(events, &shortcut),
             Told::Asked(ask, caller) => self.hear(events, ask, caller),
             Told::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
@@ -335,7 +354,7 @@ impl ApplicationHandler<Told> for App {
                 self.settle(events, opened);
             }
             Some(Wish::Open) => {
-                let opened = self.open_beside(events, id);
+                let opened = self.open_beside(events, Some(id));
                 self.settle(events, opened);
             }
             Some(Wish::Reopen) => {
