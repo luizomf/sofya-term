@@ -31,6 +31,8 @@ pub struct Place {
     /// Held by the server while it lives, so that there's only one.
     pub lock: PathBuf,
     pub log: PathBuf,
+    /// What the window says of the tab, for the next one. It lasts as long as the shell may come back.
+    pub tab: PathBuf,
 }
 
 impl Place {
@@ -54,7 +56,7 @@ impl Place {
             return Err(io::Error::new(ErrorKind::PermissionDenied, message));
         }
         let file = |suffix| directory.join(format!("{name}.{suffix}"));
-        Ok(Self { socket: file("sock"), lock: file("lock"), log: file("log") })
+        Ok(Self { socket: file("sock"), lock: file("lock"), log: file("log"), tab: file("tab") })
     }
 }
 

@@ -53,7 +53,7 @@ fn main() -> Outcome<()> {
     lock.set_len(0)?;
     write!(lock, "{} {VERSION}", std::process::id())?;
     let listener = listen(&place)?;
-    let ended = session::run(&listener, &command);
+    let ended = session::run(&listener, &command, &place.tab);
     fs::remove_file(&place.socket)?;
     ended
 }

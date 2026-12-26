@@ -237,6 +237,18 @@ fn the_server_leaves_with_the_shell() {
     assert!(!server.place.socket.exists());
 }
 
+/// With a window or without one, or its command would run again after the Mac is turned on.
+#[test]
+fn what_ended_by_itself_leaves_no_note_and_what_was_killed_does() {
+    for (script, kept) in [("sleep 0.5", false), ("sleep 0.5; exit 3", false), ("sleep 0.5; kill -9 $$", true)] {
+        let mut server = Server::start("note", &sh(script));
+        drop(server.window());
+        fs::write(&server.place.tab, "a note").unwrap();
+        server.process.wait().unwrap();
+        assert_eq!(server.place.tab.exists(), kept, "{script}");
+    }
+}
+
 /// It isn't the end of a shell, which closes the window and says nothing.
 #[test]
 fn a_window_hears_what_did_not_start_and_why() {

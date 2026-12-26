@@ -47,20 +47,20 @@ impl Note {
     }
 
     fn find(place: &Place) -> Option<(String, Self)> {
-        Self::parse(&fs::read(file(place)).ok()?)
+        Self::parse(&fs::read(&place.tab).ok()?)
     }
 
     pub fn write(&self, place: &Place) {
         // Whole or not at all, even if the power goes.
-        let draft = place.lock.with_extension("tab.new");
-        if let Err(error) = fs::write(&draft, self.bytes(&BOOT)).and_then(|()| fs::rename(&draft, file(place))) {
+        let draft = place.tab.with_extension("tab.new");
+        if let Err(error) = fs::write(&draft, self.bytes(&BOOT)).and_then(|()| fs::rename(&draft, &place.tab)) {
             eprintln!("where the tab was is lost: {error}");
         }
     }
 
     /// Writes it again, unless it was forgotten: the shell ended, and others are closing its tab.
     pub fn renew(&self, place: &Place) {
-        if file(place).exists() {
+        if place.tab.exists() {
             self.write(place);
         }
     }
@@ -90,7 +90,7 @@ impl Note {
 
 /// The shell ended, and its tab doesn't come back.
 pub fn forget(place: &Place) {
-    match fs::remove_file(file(place)) {
+    match fs::remove_file(&place.tab) {
         Err(error) if error.kind() != ErrorKind::NotFound => complain(&error),
         _ => {}
     }
@@ -98,10 +98,6 @@ pub fn forget(place: &Place) {
 
 fn complain(error: &io::Error) {
     eprintln!("a tab that's over may come back: {error}");
-}
-
-fn file(place: &Place) -> PathBuf {
-    place.lock.with_extension("tab")
 }
 
 /// Makes the order grow from one to the next, changing as few as it can.
@@ -133,7 +129,7 @@ mod tests {
         for note in [Note { folder: Some(folder), command, ..plain.clone() }, plain] {
             note.write(&place);
             assert_eq!((Note::read(&place), Note::left(&place)), (Some(note.clone()), None));
-            fs::write(file(&place), note.bytes("another-start")).unwrap();
+            fs::write(&place.tab, note.bytes("another-start")).unwrap();
             // It isn't about whoever has the name of that session now.
             assert_eq!((Note::read(&place), Note::left(&place)), (None, Some(note)));
         }

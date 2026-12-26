@@ -4,10 +4,11 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    hint,
+    fs, hint,
     io::{self, ErrorKind, Read},
     iter, mem,
     os::unix::net::{UnixListener, UnixStream},
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -76,8 +77,9 @@ const OTHERS: [&str; 23] = [
     "ZELLIJ_",
 ];
 
-/// Until the command ends.
-pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
+/// Until the command ends. Then its tab has nothing to come back for, and its note goes, whether or
+/// not a window is there to see it.
+pub fn run(listener: &UnixListener, command: &[OsString], tab: &Path) -> Outcome<()> {
     let mut guests = vec![];
     let (size, colors) = first_window(listener, &mut guests)?;
 
@@ -103,9 +105,17 @@ pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
         drop(end);
         status
     });
-    Session::new(pty, size, &colors, guests)?.run(listener, &over)?;
-    waiter.join().map_err(|_| "the shell could not be waited for")??;
-    Ok(())
+    let mut session = Session::new(pty, size, &colors, guests)?;
+    session.run(listener, &over)?;
+    let status = waiter.join().map_err(|_| "the shell could not be waited for")??;
+    if status.code().is_none() {
+        // Not its own idea, nor its user's: this is also how a Mac that's turned off ends it.
+        return Err(format!("it was ended by {status}").into());
+    }
+    match fs::remove_file(tab) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Nothing starts before there's a window, whose size is the program's from its first moment.
