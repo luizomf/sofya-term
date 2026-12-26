@@ -2,12 +2,9 @@
 
 use std::collections::HashMap;
 
-use iced::advanced::graphics::text::{
-    cosmic_text::{
-        Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, SwashImage, Weight,
-        fontdb::Query,
-    },
-    font_system,
+use cosmic_text::{
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent, SwashImage, Weight,
+    fontdb::Query,
 };
 
 /// The first one installed wins; after them, whatever the system calls monospace.
@@ -41,6 +38,7 @@ pub struct Upload {
 }
 
 pub struct Glyphs {
+    fonts: FontSystem,
     family: Family<'static>,
     size: f32,
     baseline: f32,
@@ -54,17 +52,21 @@ pub struct Glyphs {
 impl Glyphs {
     /// `size` is the font's, in physical pixels.
     pub fn new(size: f32) -> Self {
-        with_fonts(|fonts| Self::with(fonts, size))
-    }
-
-    fn with(fonts: &mut FontSystem, size: f32) -> Self {
+        let mut fonts = FontSystem::new();
         let family = FAMILIES
             .into_iter()
             .map(Family::Name)
             .find(|family| fonts.db().query(&Query { families: &[*family], ..Query::default() }).is_some())
             .unwrap_or(Family::Monospace);
-        let (cell, baseline) = measure(fonts, family, size);
-        Self { family, size, baseline, cell, known: HashMap::new(), free: [0, 0], cache: SwashCache::new() }
+        let (cell, baseline) = measure(&mut fonts, family, size);
+        Self { fonts, family, size, baseline, cell, known: HashMap::new(), free: [0, 0], cache: SwashCache::new() }
+    }
+
+    /// Another size means another screen: everything is drawn again.
+    pub fn resize(&mut self, size: f32) {
+        (self.cell, self.baseline) = measure(&mut self.fonts, self.family, size);
+        self.size = size;
+        self.clear();
     }
 
     pub const fn size(&self) -> f32 {
@@ -126,24 +128,17 @@ impl Glyphs {
             .style(if key.italic { Style::Italic } else { Style::Normal });
         let mut buffer = Buffer::new_empty(Metrics::new(self.size, self.cell[1].into()));
         let mut colored = false;
-        with_fonts(|fonts| {
-            buffer.set_text(fonts, &key.text, &attributes, Shaping::Advanced, None);
-            buffer.shape_until_scroll(fonts, false);
-            for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
-                let glyph = glyph.physical((0.0, self.baseline), 1.0);
-                if let Some(image) = self.cache.get_image_uncached(fonts, glyph.cache_key) {
-                    colored |= image.content == SwashContent::Color;
-                    canvas.stamp(&image, glyph.x + image.placement.left, glyph.y - image.placement.top);
-                }
+        buffer.set_text(&key.text, &attributes, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
+            let glyph = glyph.physical((0.0, self.baseline), 1.0);
+            if let Some(image) = self.cache.get_image_uncached(&mut self.fonts, glyph.cache_key) {
+                colored |= image.content == SwashContent::Color;
+                canvas.stamp(&image, glyph.x + image.placement.left, glyph.y - image.placement.top);
             }
-        });
+        }
         (canvas.pixels, colored)
     }
-}
-
-/// The fonts are iced's, already loaded: a second set would only cost memory.
-fn with_fonts<T>(work: impl FnOnce(&mut FontSystem) -> T) -> T {
-    work(font_system().write().expect("nobody panics holding the fonts").raw())
 }
 
 /// The size of a cell and where in it the text stands, from the font itself.

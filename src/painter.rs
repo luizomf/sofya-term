@@ -1,12 +1,11 @@
 //! Draws a [`Frame`] with one instanced draw call: backgrounds, then characters, then
-//! the cursor. It knows wgpu and nothing of the window it's in.
+//! the cursor.
 
 use bytemuck::{Pod, Zeroable};
-use iced_wgpu::wgpu;
 use libghostty_vt::terminal::CursorStyle;
 
 use crate::{
-    frame::{Cell, Frame, Rgb},
+    frame::{Cell, Frame, Look, Rgb},
     glyphs::{ATLAS, Glyph, Glyphs, Upload},
 };
 
@@ -47,19 +46,33 @@ pub enum CursorLook {
     Idle,
 }
 
+/// Everything there is to paint.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene<'a> {
+    pub frame: &'a Frame,
+    pub cursor: CursorLook,
+    /// What an input method is still composing, such as an accent waiting for its letter.
+    pub composing: &'a str,
+    /// Around the text, in pixels.
+    pub margin: i16,
+}
+
 pub struct Painter {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     view: wgpu::Buffer,
     atlas: wgpu::Texture,
     bindings: wgpu::BindGroup,
     instances: wgpu::Buffer,
-    glyphs: Option<Glyphs>,
+    glyphs: Glyphs,
     /// Kept between frames for its memory.
     quads: Vec<Quad>,
 }
 
 impl Painter {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat, font_size: f32) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("painter.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cells"),
@@ -68,11 +81,11 @@ impl Painter {
                 module: &shader,
                 entry_point: None,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[wgpu::VertexBufferLayout {
+                buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Quad>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &Quad::ATTRIBUTES,
-                }],
+                })],
             },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
             depth_stencil: None,
@@ -87,7 +100,7 @@ impl Painter {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let view = device.create_buffer(&wgpu::BufferDescriptor {
@@ -105,6 +118,7 @@ impl Painter {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cells"),
@@ -119,56 +133,119 @@ impl Painter {
                 },
             ],
         });
-        let instances = instance_buffer(device, 4096);
-        Self { pipeline, view, atlas, bindings, instances, glyphs: None, quads: vec![] }
+        let instances = instance_buffer(&device, 4096);
+        Self {
+            device,
+            queue,
+            format,
+            pipeline,
+            view,
+            atlas,
+            bindings,
+            instances,
+            glyphs: Glyphs::new(font_size),
+            quads: vec![],
+        }
     }
 
-    /// The size of a cell with a font of `size` physical pixels, which is what `prepare` will use.
-    pub fn cell(&mut self, size: f32) -> [u16; 2] {
+    /// Sets the size of the font, in physical pixels, and returns the size of a cell.
+    pub fn set_font_size(&mut self, size: f32) -> [u16; 2] {
         #[expect(clippy::float_cmp, reason = "the same setting gives the same number")]
-        let known = self.glyphs.take().filter(|glyphs| glyphs.size() == size);
-        self.glyphs.insert(known.unwrap_or_else(|| Glyphs::new(size))).cell()
+        if self.glyphs.size() != size {
+            self.glyphs.resize(size);
+        }
+        self.glyphs.cell()
     }
 
-    /// Uploads what `draw` needs for `frame`, in an area of `size` pixels with a margin of `margin`.
-    pub fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        frame: &Frame,
-        cursor: CursorLook,
-        size: [f32; 2],
-        margin: i16,
-    ) {
-        let Some(glyphs) = &mut self.glyphs else { return };
-        let mut uploads = vec![];
-        if compose(frame, cursor, margin, glyphs, &mut uploads, &mut self.quads).is_none() {
-            // Full: start over with only what this frame uses. If even that doesn't fit, the rest stays blank.
-            glyphs.clear();
-            uploads.clear();
-            let _ = compose(frame, cursor, margin, glyphs, &mut uploads, &mut self.quads);
-        }
-        let height = glyphs.cell()[1];
-        for upload in &uploads {
-            self.upload(queue, upload, height);
-        }
-        if self.instances.size() < size_of_val(self.quads.as_slice()) as u64 {
-            self.instances = instance_buffer(device, self.quads.len().next_power_of_two());
-        }
-        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.quads));
-        queue.write_buffer(&self.view, 0, bytemuck::cast_slice(&size));
-    }
-
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Paints `scene` over the whole of `target`, which is `size` pixels.
+    pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>) {
+        self.prepare(size, scene);
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cells"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            ..wgpu::RenderPassDescriptor::default()
+        });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         pass.draw(0..4, 0..u32::try_from(self.quads.len()).unwrap_or(u32::MAX));
+        drop(pass);
+        self.queue.submit([encoder.finish()]);
     }
 
-    fn upload(&self, queue: &wgpu::Queue, Upload { glyph, pixels }: &Upload, height: u16) {
+    pub fn present(&self, texture: wgpu::SurfaceTexture) {
+        self.queue.present(texture);
+    }
+
+    /// Paints `scene` out of sight and returns its pixels, four bytes each.
+    pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shot"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        self.paint(&texture.create_view(&wgpu::TextureViewDescriptor::default()), [width, height], scene);
+
+        let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shot"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None },
+            },
+            size,
+        );
+        self.queue.submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |_| ());
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        let mapped = buffer.get_mapped_range(..)?;
+        Ok(mapped.chunks(stride as usize).flat_map(|row| &row[..width as usize * 4]).copied().collect())
+    }
+
+    /// Uploads what the draw call needs.
+    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) {
+        let mut uploads = vec![];
+        if compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
+            // Full: start over with only what this frame uses. If even that doesn't fit, the rest stays blank.
+            self.glyphs.clear();
+            uploads.clear();
+            let _ = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads);
+        }
+        let height = self.glyphs.cell()[1];
+        for upload in &uploads {
+            self.upload(upload, height);
+        }
+        if self.instances.size() < size_of_val(self.quads.as_slice()) as u64 {
+            self.instances = instance_buffer(&self.device, self.quads.len().next_power_of_two());
+        }
+        self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.quads));
+        #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
+        self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&size.map(|side| side as f32)));
+    }
+
+    fn upload(&self, Upload { glyph, pixels }: &Upload, height: u16) {
         let [x, y] = glyph.at.map(u32::from);
-        queue.write_texture(
+        self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.atlas,
                 mip_level: 0,
@@ -196,14 +273,8 @@ fn instance_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
 }
 
 /// Turns the frame into rectangles. None when the atlas has no room for one of its characters.
-fn compose(
-    frame: &Frame,
-    look: CursorLook,
-    margin: i16,
-    glyphs: &mut Glyphs,
-    uploads: &mut Vec<Upload>,
-    quads: &mut Vec<Quad>,
-) -> Option<()> {
+fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Option<()> {
+    let Scene { frame, cursor: look, composing, margin } = scene;
     let [width, height] = glyphs.cell();
     let place = |col: usize, row: usize| {
         let along = |index: usize, step: u16| {
@@ -248,6 +319,15 @@ fn compose(
     let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
     let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Some(()) };
     let at = place(x, y);
+    if !composing.is_empty() {
+        for (offset, character) in composing.chars().enumerate() {
+            let at = place(x + offset, y);
+            quads.push(Quad::solid(at, [width, height], frame.background));
+            let look = Look { underline: true, ..Look::default() };
+            write(&Cell { text: character.into(), look, ..Cell::default() }, at, frame.foreground, quads)?;
+        }
+        return Some(());
+    }
     let line = (height / 14).max(1);
     let wide = if cell.look.wide { 2 * width } else { width };
     let style = if look == CursorLook::Idle { CursorStyle::BlockHollow } else { cursor.style };
@@ -278,9 +358,10 @@ mod tests {
     use super::*;
     use crate::frame::Cursor;
 
-    fn quads(frame: &Frame, look: CursorLook) -> Vec<Quad> {
+    fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         let mut quads = vec![];
-        compose(frame, look, 5, &mut Glyphs::new(20.0), &mut vec![], &mut quads).expect("room in the atlas");
+        compose(Scene { frame, cursor, composing: "", margin: 5 }, &mut Glyphs::new(20.0), &mut vec![], &mut quads)
+            .expect("room in the atlas");
         quads
     }
 

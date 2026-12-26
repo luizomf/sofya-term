@@ -18,7 +18,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced::futures::channel::mpsc as nudges;
 use libghostty_vt::{Terminal, effect::OnPtyWrite, key::Encoder, mode::Mode, terminal::ScrollViewport};
 use pty_process::blocking::{Command, Pty, open};
 use rustix::{
@@ -30,6 +29,8 @@ use crate::{
     frame::{Camera, Frame},
     keys::{KeyPress, encode},
 };
+
+pub type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// The fastest the window is asked to paint, about 120 times a second.
 const FRAME: Duration = Duration::from_millis(8);
@@ -72,11 +73,8 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts `command`, or the user's shell if it's empty.
-    pub fn start(
-        command: &[OsString],
-        size: GridSize,
-    ) -> Result<(Self, nudges::Receiver<Nudge>), Box<dyn std::error::Error>> {
+    /// Starts `command`, or the user's shell if it's empty. `nudge` runs on the session's thread.
+    pub fn start(command: &[OsString], size: GridSize, nudge: impl Fn(Nudge) + Send + 'static) -> Outcome<Self> {
         let (pty, pts) = open()?;
         pty.resize(pty_size(size))?;
         fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
@@ -86,22 +84,18 @@ impl Session {
         bell.set_nonblocking(true)?;
         doorbell.set_nonblocking(true)?;
         let (requests, inbox) = mpsc::channel();
-        // Room for one: a window that hasn't looked yet will see the latest frame anyway.
-        let (nudge, nudged) = nudges::channel(0);
         let frame = Arc::new(Mutex::new(Frame::default()));
 
         let session = Self { frame: Arc::clone(&frame), requests, bell: Arc::new(bell) };
         thread::Builder::new().name("session".into()).spawn(move || {
-            let mut nudge = nudge;
-            let ended = Worker::new(pty, size, frame).and_then(|mut worker| worker.run(&inbox, &doorbell, &mut nudge));
+            let ended = Worker::new(pty, size, frame).and_then(|mut worker| worker.run(&inbox, &doorbell, &nudge));
             if let Err(error) = ended {
                 eprintln!("toyterm: {error}");
             }
             hang_up(child);
-            // The only message that must arrive, so wait for room.
-            let _ = iced::futures::executor::block_on(iced::futures::SinkExt::send(&mut nudge, Nudge::Closed));
+            nudge(Nudge::Closed);
         })?;
-        Ok((session, nudged))
+        Ok(session)
     }
 
     pub fn send(&self, request: Request) {
@@ -158,8 +152,6 @@ impl OnPtyWrite for Replies {
     }
 }
 
-type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
-
 struct Worker {
     pty: Pty,
     terminal: Terminal<'static>,
@@ -196,12 +188,7 @@ impl Worker {
     }
 
     /// Until the shell closes its side.
-    fn run(
-        &mut self,
-        inbox: &Receiver<Request>,
-        mut doorbell: &UnixStream,
-        nudge: &mut nudges::Sender<Nudge>,
-    ) -> Outcome<()> {
+    fn run(&mut self, inbox: &Receiver<Request>, mut doorbell: &UnixStream, nudge: &impl Fn(Nudge)) -> Outcome<()> {
         let mut buffer = vec![0; 64 * 1024];
         loop {
             let (from_shell, rung) = self.sleep(doorbell)?;
@@ -221,7 +208,7 @@ impl Worker {
                 drop(frame);
                 self.stale = false;
                 self.next_frame = Instant::now() + FRAME;
-                let _ = nudge.try_send(Nudge::NewFrame);
+                nudge(Nudge::NewFrame);
             }
         }
     }
@@ -316,7 +303,7 @@ mod tests {
 
     fn start(script: &str) -> Session {
         let command = ["/bin/sh", "-c", script].map(OsString::from);
-        Session::start(&command, SMALL).unwrap().0
+        Session::start(&command, SMALL, |_| ()).unwrap()
     }
 
     /// Waits for `wanted` to be on the screen, as a person would.
@@ -380,8 +367,9 @@ mod tests {
 
     #[test]
     fn the_window_hears_that_the_shell_left() {
-        let (_session, nudged) = Session::start(&["/usr/bin/true".into()], SMALL).unwrap();
-        let heard: Vec<_> = iced::futures::executor::block_on_stream(nudged).collect();
-        assert_eq!(heard.last(), Some(&Nudge::Closed));
+        let (tell, heard) = mpsc::channel();
+        let _session =
+            Session::start(&["/usr/bin/true".into()], SMALL, move |nudge| tell.send(nudge).unwrap()).unwrap();
+        assert_eq!(heard.iter().last(), Some(Nudge::Closed));
     }
 }

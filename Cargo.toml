@@ -9,13 +9,14 @@ publish = false
 
 [dependencies]
 bytemuck = { version = "=1.25.0", features = ["derive"] }
-# web-colors blends text in gamma space, as macOS and browsers do.
-iced = { version = "=0.14.0", default-features = false, features = ["advanced", "thread-pool", "wayland", "web-colors", "wgpu", "x11"] }
-iced_wgpu = { version = "=0.14.0", default-features = false }
+cosmic-text = "=0.19.0"
 # Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
+pollster = "=0.4.0"
 pty-process = "=0.5.4"
 rustix = { version = "=1.1.7", features = ["event", "fs"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
+winit = "=0.30.13"
 
 [profile.release]
 lto = "thin"

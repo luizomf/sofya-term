@@ -1,13 +1,14 @@
 //! From a key in the window to the bytes a program expects, by way of Ghostty's encoder.
 
-use iced::keyboard::{
-    self, Modifiers,
-    key::{Code, Physical},
-};
 use libghostty_vt::{
     Terminal,
     error::Result,
-    key::{Action, Encoder, Event, Key, Mods},
+    key::{Action, Encoder, Event, Key, Mods, OptionAsAlt},
+};
+use winit::{
+    event::{ElementState, KeyEvent},
+    keyboard::{Key as Logical, KeyCode as Code, ModifiersState, PhysicalKey},
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,30 +24,41 @@ pub struct KeyPress {
 
 impl KeyPress {
     /// None for what is not the shell's business: Command belongs to the window.
-    pub fn from_iced(event: &keyboard::Event) -> Option<Self> {
-        let (key, physical, modifiers, text, action) = match event {
-            keyboard::Event::KeyPressed { key, physical_key, modifiers, text, repeat, .. } => {
-                let action = if *repeat { Action::Repeat } else { Action::Press };
-                (key, physical_key, modifiers, text.as_deref(), action)
-            }
-            keyboard::Event::KeyReleased { key, physical_key, modifiers, .. } => {
-                (key, physical_key, modifiers, None, Action::Release)
-            }
-            keyboard::Event::ModifiersChanged(_) => return None,
+    pub fn from_window(event: &KeyEvent, modifiers: ModifiersState) -> Option<Self> {
+        let action = match (event.state, event.repeat) {
+            (ElementState::Released, _) => Action::Release,
+            (ElementState::Pressed, true) => Action::Repeat,
+            (ElementState::Pressed, false) => Action::Press,
         };
-        if modifiers.logo() {
+        Self::new(event.physical_key, &event.key_without_modifiers(), event.text.as_deref(), modifiers, action)
+    }
+
+    fn new(
+        physical: PhysicalKey,
+        logical: &Logical,
+        text: Option<&str>,
+        modifiers: ModifiersState,
+        action: Action,
+    ) -> Option<Self> {
+        if modifiers.super_key() {
             return None;
         }
-        let plain = match key {
-            keyboard::Key::Character(text) => text.chars().next(),
+        let plain = match logical {
+            Logical::Character(text) => text.chars().next(),
             _ => None,
         };
         // The encoder wants the character before Ctrl turned it into a control code.
         let text = text
-            .filter(|text| !text.chars().any(char::is_control))
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
             .map(ToOwned::to_owned)
-            .or_else(|| plain.filter(|_| modifiers.control()).map(String::from));
-        Some(Self { key: ghostty_key(*physical), action, mods: ghostty_mods(*modifiers), plain, text })
+            .or_else(|| plain.filter(|_| modifiers.control_key()).map(String::from));
+        let mut mods = Mods::empty();
+        mods.set(Mods::SHIFT, modifiers.shift_key());
+        mods.set(Mods::CTRL, modifiers.control_key());
+        // On a Mac the right Option types symbols, and is spent once it has.
+        let symbol = text.as_deref().is_some_and(|text| !text.is_ascii());
+        mods.set(Mods::ALT, modifiers.alt_key() && !symbol);
+        Some(Self { key: ghostty_key(physical), action, mods, plain, text })
     }
 }
 
@@ -64,19 +76,11 @@ pub fn encode(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>, press: &KeyPre
     if let Some(plain) = press.plain {
         event.set_unshifted_codepoint(plain);
     }
-    encoder.set_options_from_terminal(terminal).encode_to_vec(&event, out)
-}
-
-fn ghostty_mods(modifiers: Modifiers) -> Mods {
-    let mut mods = Mods::empty();
-    mods.set(Mods::SHIFT, modifiers.shift());
-    mods.set(Mods::CTRL, modifiers.control());
-    mods.set(Mods::ALT, modifiers.alt());
-    mods
+    encoder.set_options_from_terminal(terminal).set_macos_option_as_alt(OptionAsAlt::True).encode_to_vec(&event, out)
 }
 
 /// Both sides name keys after the W3C `code` values, so most of this is the same word twice.
-const fn ghostty_key(physical: Physical) -> Key {
+const fn ghostty_key(physical: PhysicalKey) -> Key {
     macro_rules! translate {
         ($code:ident: $($same:ident)* $(, $from:ident => $to:ident)*) => {
             match $code {
@@ -86,7 +90,7 @@ const fn ghostty_key(physical: Physical) -> Key {
             }
         };
     }
-    let Physical::Code(code) = physical else {
+    let PhysicalKey::Code(code) = physical else {
         return Key::Unidentified;
     };
     translate!(code:
@@ -107,86 +111,84 @@ const fn ghostty_key(physical: Physical) -> Key {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::keyboard::{Location, key::Named};
+    use winit::keyboard::NamedKey;
 
-    fn pressed(key: keyboard::Key, code: Code, modifiers: Modifiers, text: Option<&str>) -> keyboard::Event {
-        keyboard::Event::KeyPressed {
-            modified_key: key.clone(),
-            key,
-            physical_key: Physical::Code(code),
-            location: Location::Standard,
-            modifiers,
-            text: text.map(Into::into),
-            repeat: false,
-        }
+    const NONE: ModifiersState = ModifiersState::empty();
+    const SHIFT: ModifiersState = ModifiersState::SHIFT;
+    const CTRL: ModifiersState = ModifiersState::CONTROL;
+    const ALT: ModifiersState = ModifiersState::ALT;
+
+    fn letter(plain: &str, code: Code, modifiers: ModifiersState, text: &str) -> KeyPress {
+        let key = Logical::Character(plain.into());
+        KeyPress::new(PhysicalKey::Code(code), &key, Some(text), modifiers, Action::Press).expect("a key for the shell")
     }
 
-    fn letter(plain: &str, code: Code, modifiers: Modifiers, text: &str) -> keyboard::Event {
-        pressed(keyboard::Key::Character(plain.into()), code, modifiers, Some(text))
+    fn named(name: NamedKey, code: Code, modifiers: ModifiersState) -> KeyPress {
+        KeyPress::new(PhysicalKey::Code(code), &Logical::Named(name), None, modifiers, Action::Press)
+            .expect("a key for the shell")
     }
 
-    fn named(name: Named, code: Code, modifiers: Modifiers) -> keyboard::Event {
-        pressed(keyboard::Key::Named(name), code, modifiers, None)
-    }
-
-    /// The bytes `event` sends to a program that first printed `setup`.
-    fn sent_after(setup: &[u8], event: &keyboard::Event) -> Vec<u8> {
+    /// The bytes `press` sends to a program that first printed `setup`.
+    fn sent_after(setup: &[u8], press: &KeyPress) -> Vec<u8> {
         let mut terminal = Terminal::new(80, 24).unwrap();
         terminal.vt_write(setup);
         let mut out = vec![];
-        let press = KeyPress::from_iced(event).expect("a key for the shell");
-        encode(&mut Encoder::new().unwrap(), &terminal, &press, &mut out).unwrap();
+        encode(&mut Encoder::new().unwrap(), &terminal, press, &mut out).unwrap();
         out
     }
 
-    fn sent(event: &keyboard::Event) -> Vec<u8> {
-        sent_after(b"", event)
+    fn sent(press: &KeyPress) -> Vec<u8> {
+        sent_after(b"", press)
     }
 
     #[test]
     fn letters_are_what_the_layout_says() {
-        assert_eq!(sent(&letter("a", Code::KeyA, Modifiers::empty(), "a")), b"a");
-        assert_eq!(sent(&letter("a", Code::KeyA, Modifiers::SHIFT, "A")), b"A");
-        assert_eq!(sent(&letter("ç", Code::Semicolon, Modifiers::empty(), "ç")), "ç".as_bytes());
+        assert_eq!(sent(&letter("a", Code::KeyA, NONE, "a")), b"a");
+        assert_eq!(sent(&letter("a", Code::KeyA, SHIFT, "A")), b"A");
+        assert_eq!(sent(&letter("ç", Code::Semicolon, NONE, "ç")), "ç".as_bytes());
     }
 
     #[test]
     fn control_makes_control_codes() {
         // macOS sends the control code itself as the text, Linux may send none.
-        assert_eq!(sent(&letter("c", Code::KeyC, Modifiers::CTRL, "\x03")), [3]);
-        assert_eq!(sent(&letter("d", Code::KeyD, Modifiers::CTRL, "")), [4]);
+        assert_eq!(sent(&letter("c", Code::KeyC, CTRL, "\x03")), [3]);
+        assert_eq!(sent(&letter("d", Code::KeyD, CTRL, "")), [4]);
     }
 
     #[test]
     fn editing_keys() {
-        assert_eq!(sent(&named(Named::Enter, Code::Enter, Modifiers::empty())), b"\r");
-        assert_eq!(sent(&named(Named::Backspace, Code::Backspace, Modifiers::empty())), [0x7f]);
-        assert_eq!(sent(&named(Named::Tab, Code::Tab, Modifiers::SHIFT)), b"\x1b[Z");
-        assert_eq!(sent(&named(Named::ArrowUp, Code::ArrowUp, Modifiers::CTRL)), b"\x1b[1;5A");
+        assert_eq!(sent(&named(NamedKey::Enter, Code::Enter, NONE)), b"\r");
+        assert_eq!(sent(&named(NamedKey::Backspace, Code::Backspace, NONE)), [0x7f]);
+        assert_eq!(sent(&named(NamedKey::Tab, Code::Tab, SHIFT)), b"\x1b[Z");
+        assert_eq!(sent(&named(NamedKey::ArrowUp, Code::ArrowUp, CTRL)), b"\x1b[1;5A");
     }
 
     #[test]
     fn arrows_follow_the_mode_the_program_asked_for() {
-        let up = named(Named::ArrowUp, Code::ArrowUp, Modifiers::empty());
+        let up = named(NamedKey::ArrowUp, Code::ArrowUp, NONE);
         assert_eq!(sent(&up), b"\x1b[A");
         assert_eq!(sent_after(b"\x1b[?1h", &up), b"\x1bOA");
     }
 
     #[test]
     fn releases_are_silent_until_a_program_asks_for_them() {
-        let released = keyboard::Event::KeyReleased {
-            key: keyboard::Key::Character("a".into()),
-            modified_key: keyboard::Key::Character("a".into()),
-            physical_key: Physical::Code(Code::KeyA),
-            location: Location::Standard,
-            modifiers: Modifiers::empty(),
-        };
+        let released = KeyPress { action: Action::Release, text: None, ..letter("a", Code::KeyA, NONE, "a") };
         assert_eq!(sent(&released), b"");
         assert_eq!(sent_after(b"\x1b[>11u", &released), b"\x1b[97;1:3u");
     }
 
     #[test]
     fn command_belongs_to_the_window() {
-        assert_eq!(KeyPress::from_iced(&letter("q", Code::KeyQ, Modifiers::LOGO, "q")), None);
+        let q = Logical::Character("q".into());
+        assert_eq!(
+            KeyPress::new(PhysicalKey::Code(Code::KeyQ), &q, Some("q"), ModifiersState::SUPER, Action::Press),
+            None
+        );
+    }
+
+    #[test]
+    fn alt_is_escape_unless_it_typed_a_symbol() {
+        assert_eq!(sent(&letter("b", Code::KeyB, ALT, "b")), b"\x1bb");
+        assert_eq!(sent(&letter("p", Code::KeyP, ALT, "π")), "π".as_bytes());
     }
 }
