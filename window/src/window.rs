@@ -551,7 +551,7 @@ impl TerminalWindow {
             News::Bell if !(shows && self.is_focused()) => {
                 self.tabs[index].rang = true;
                 self.name();
-                if self.may_call(index, "") {
+                if self.focus != Focus::New && self.tabs[index].calls.may_ring(Instant::now()) {
                     // The Dock's icon jumps once, unless another window of ours has the keyboard.
                     self.window.request_user_attention(Some(UserAttentionType::Informational));
                 }
@@ -568,14 +568,11 @@ impl TerminalWindow {
         }
     }
 
-    fn may_call(&mut self, tab: usize, what: &str) -> bool {
-        self.focus != Focus::New && self.tabs[tab].calls.allow(what, Instant::now())
-    }
-
     /// Has the system tell the user what a program in this tab says.
     fn pass_on(&mut self, index: usize, notice: &Notice) {
         let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
-        if !self.may_call(index, &format!("{title}\n{body}")) {
+        let what = format!("{title}\n{body}");
+        if self.focus == Focus::New || !self.tabs[index].calls.may_say(&what, Instant::now()) {
             return;
         }
         let Tab { session, .. } = &self.tabs[index];
