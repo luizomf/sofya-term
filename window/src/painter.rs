@@ -172,6 +172,7 @@ impl Painter {
         });
         let glyphs = Glyphs::new(font_size);
         let atlas = new_atlas(&device, glyphs.height());
+        atlas.unmap();
         let size = [0, 0];
         let bindings = bind(&device, &pipeline, size, &atlas);
         Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![] }
@@ -289,14 +290,25 @@ impl Painter {
         filled_buffer(&self.device, wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&self.quads))
     }
 
-    /// Makes one of the size that the glyphs need, with the first `kept` bytes of the old one.
+    /// Makes one of the size that the glyphs need, with the first `kept` bytes of the old one. The
+    /// CPU copies them, for the reason that `prepare` gives.
     fn replace_atlas(&mut self, kept: u64) {
         let atlas = new_atlas(&self.device, self.glyphs.height());
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(&self.atlas, 0, &atlas, 0, kept);
-        self.queue.submit([encoder.finish()]);
+        self.map(wgpu::MapMode::Read);
+        let old = self.atlas.get_mapped_range(..kept).expect("it was just mapped");
+        atlas.get_mapped_range_mut(..kept).expect("it was created mapped").copy_from_slice(&old);
+        drop(old);
+        self.atlas.unmap();
+        atlas.unmap();
         self.atlas = atlas;
         self.bindings = bind(&self.device, &self.pipeline, self.size, &self.atlas);
+    }
+
+    /// It waits for the last frame, which is on the screen by now.
+    fn map(&self, mode: wgpu::MapMode) {
+        self.atlas.map_async(mode, .., |_| ());
+        let done = self.device.poll(wgpu::PollType::wait_indefinitely());
+        done.expect("the GPU finishes a frame");
     }
 
     /// Copies new characters to their places in the atlas.
@@ -304,10 +316,7 @@ impl Painter {
         if uploads.is_empty() {
             return;
         }
-        // It waits for the last frame, which is on the screen by now.
-        self.atlas.map_async(wgpu::MapMode::Write, .., |_| ());
-        let done = self.device.poll(wgpu::PollType::wait_indefinitely());
-        done.expect("the GPU finishes a frame");
+        self.map(wgpu::MapMode::Write);
         let mut atlas = self.atlas.get_mapped_range_mut(..).expect("it was just mapped");
         for Upload { glyph, pixels } in uploads {
             let [x, y] = glyph.at.map(usize::from);
@@ -322,15 +331,13 @@ impl Painter {
     }
 }
 
+/// It comes mapped.
 fn new_atlas(device: &wgpu::Device, height: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("atlas"),
         size: atlas_size(height),
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::MAP_WRITE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::MAP_WRITE,
+        mapped_at_creation: true,
     })
 }
 
