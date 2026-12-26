@@ -2045,6 +2045,7 @@ dependencies = [
  "read-fonts",
  "rustix 1.1.7",
  "sofya-insert",
+ "sofya-kernel",
  "sofya-quit",
  "sofya-wire",
  "wgpu",
@@ -2059,6 +2060,13 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "winit",
+]
+
+[[package]]
+name = "sofya-kernel"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

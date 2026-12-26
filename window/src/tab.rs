@@ -8,6 +8,7 @@ use winit::window::WindowId;
 use crate::{
     Outcome,
     link::{Link, News},
+    note::{Note, forget},
     sessions::Session,
     theme::THEME,
 };
@@ -34,6 +35,8 @@ pub struct Tab {
     /// The name of the session.
     pub session: String,
     pub place: Place,
+    /// Where it is, for the window after this one.
+    pub note: Note,
     /// As the program gave it.
     said: String,
     title: String,
@@ -45,10 +48,12 @@ impl Tab {
     pub fn open(session: Session, grid: Size, tell: impl Fn(Told) + Send + 'static) -> Outcome<Self> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
-        let (name, place) = (session.name.clone(), session.place.clone());
+        let (name, place, note) = (session.name.clone(), session.place.clone(), session.note.clone());
+        // Before the server hears of it: a window that loses the session reads whose it is now.
+        note.write(&place);
         let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
         let link = Link::open(session, &attach, move |news| tell(Told::Tab(id, news)))?;
-        Ok(Self { id, link, session: name, place, said: String::new(), title: String::new(), grid })
+        Ok(Self { id, link, session: name, place, note, said: String::new(), title: String::new(), grid })
     }
 
     /// Tells the program how many cells it has, if it doesn't know.
@@ -56,6 +61,13 @@ impl Tab {
         if grid != self.grid {
             self.grid = grid;
             self.link.send(&Request::Resize(grid));
+        }
+    }
+
+    /// Its session is over, or is another window's now, which wrote so.
+    pub fn is_over(&self) {
+        if Note::read(&self.place).is_some_and(|note| note.window == self.note.window) {
+            forget(&self.place);
         }
     }
 
@@ -104,7 +116,8 @@ mod tests {
         assert!(claim.hold());
         let (stream, server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
-        let session = Session { name: "main".into(), stream, claim, place };
+        let note = Note { window: 1, ..Note::default() };
+        let session = Session { name: "main".into(), stream, claim, place, note };
         let tab = Tab::open(session, GRID, move |news| tell.send(news).unwrap_or_default()).unwrap();
         (tab, server, told)
     }
@@ -136,6 +149,20 @@ mod tests {
         drop(tab);
         assert!(next.hold(), "at once, or it couldn't be brought back");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_tab_that_is_over_does_not_come_back_unless_another_window_took_it() {
+        let (tab, _server, _told) = open("tab-over");
+        assert_eq!(Note::read(&tab.place), Some(tab.note.clone()));
+        let theirs = Note { window: 2, ..Note::default() };
+        theirs.write(&tab.place);
+        tab.is_over();
+        assert_eq!(Note::read(&tab.place), Some(theirs));
+        tab.note.write(&tab.place);
+        tab.is_over();
+        assert_eq!(Note::read(&tab.place), None);
+        fs::remove_dir_all(tab.place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]

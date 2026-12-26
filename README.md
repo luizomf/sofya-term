@@ -25,8 +25,8 @@ target/release/sofya --shot window.ppm             # no window: a picture of it 
 `just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
 
 A session ends when its shell does, and goes on when its window is closed or crashes.
-Opening Sofya brings back every session that has no window, each where it was. Shift Command W
-ends one, and Command Q ends them all: both ask first when something is running. What runs inside
+Opening Sofya brings back every session that has no window, in the tabs and windows they were in.
+Shift Command W ends one, and Command Q ends them all: both ask first when something is running. What runs inside
 tmux goes on even then, since tmux keeps it.
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
@@ -107,12 +107,13 @@ helps to know what a yes means:
 | `server` | `sofya-server`: the PTY, the emulator, and the way keys are written for the program |
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
+| `kernel` | knows one start of the Mac from another |
 | `quit` | lets the window ask before the app quits |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or
-`~/.local/state/sofya`), with the log of the server beside it. A copy of the app outside an
+`~/.local/state/sofya`), with the log of the server and a note of which tab it was in beside it. A copy of the app outside an
 Applications folder uses `sofya-dev` instead, and leaves your sessions alone. A frame carries only the rows
 that changed, and one is made only when the window took the last: a slow window skips frames, and
 never holds the shell. The window sends its colors when it attaches, since programs ask for them.

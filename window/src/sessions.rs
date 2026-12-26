@@ -15,7 +15,11 @@ use std::{
 
 use sofya_wire::{Place, VERSION};
 
-use crate::{Outcome, report};
+use crate::{
+    Outcome,
+    note::{Note, forget},
+    report,
+};
 
 /// How long a server may take to start.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -30,6 +34,8 @@ pub struct Session {
     pub stream: UnixStream,
     pub claim: Claim,
     pub place: Place,
+    /// Where its last tab was.
+    pub note: Note,
 }
 
 /// A file that a window locks while it shows a session, so that others know. It's let go of even
@@ -75,7 +81,8 @@ pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
         None => start(&place, name, command)?,
     };
     claim.hold(); // or the window that has it does, until it hears that it lost it
-    Ok(Session { name: name.into(), stream, claim, place })
+    // None of that one's tabs come along.
+    Ok(Session { name: name.into(), stream, claim, place, note: Note::default() })
 }
 
 /// A new one, in the first name that nobody uses.
@@ -86,7 +93,7 @@ pub fn start_new(command: &[OsString]) -> Outcome<Session> {
         let claim = Claim::new(&place)?;
         if claim.hold() && knock(&place)?.is_none() {
             let stream = start(&place, &name, command)?;
-            return Ok(Session { name, stream, claim, place });
+            return Ok(Session { name, stream, claim, place, note: Note::default() });
         }
     }
     Err("there are too many sessions".into())
@@ -107,7 +114,8 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
     }
     let Some(stream) = knock(&place)? else { return Ok(None) };
     if speaks_our_version(&place) {
-        return Ok(Some(Session { name: name.into(), stream, claim, place }));
+        let note = Note::read(&place).unwrap_or_default();
+        return Ok(Some(Session { name: name.into(), stream, claim, place, note }));
     }
     // It must not keep anyone from having a shell.
     TOLD.call_once(|| {
@@ -118,9 +126,21 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
     Ok(None)
 }
 
+/// Forgets the tabs of shells that ended with no window to see it.
+pub fn sweep() -> Outcome<()> {
+    for name in names()? {
+        let place = Place::new(&name)?;
+        if Claim::new(&place)?.hold() && alive(&place).is_none() {
+            forget(&place);
+        }
+    }
+    Ok(())
+}
+
 /// A server, and whether some window shows its session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
+    pub place: Place,
     pub process: u32,
     pub seen: bool,
 }
@@ -131,7 +151,8 @@ pub fn servers() -> Outcome<Vec<Server>> {
     for name in names()? {
         let place = Place::new(&name)?;
         if let Some(process) = alive(&place) {
-            servers.push(Server { process, seen: !Claim::new(&place)?.hold() });
+            let seen = !Claim::new(&place)?.hold();
+            servers.push(Server { place, process, seen });
         }
     }
     Ok(servers)

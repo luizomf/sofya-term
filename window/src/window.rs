@@ -32,6 +32,7 @@ use crate::{
     keys::{self, Shortcut, Side},
     link::News,
     memory,
+    note::push_apart,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     row,
@@ -144,10 +145,33 @@ impl Tabs {
     pub fn one(session: Session) -> Self {
         Self { sessions: vec![session], shown: 0 }
     }
+
+    /// Those that were in one window, together again and in their order. The oldest window first.
+    pub fn gather(mut found: Vec<Session>) -> Vec<Self> {
+        found.sort_by_key(|session| (session.note.window, session.note.order));
+        let mut windows: Vec<Self> = vec![];
+        for session in found {
+            match windows.last_mut() {
+                Some(last) if session.note.window != 0 && last.window() == session.note.window => {
+                    if session.note.shown {
+                        last.shown = last.sessions.len();
+                    }
+                    last.sessions.push(session);
+                }
+                _ => windows.push(Self::one(session)),
+            }
+        }
+        windows
+    }
+
+    fn window(&self) -> u128 {
+        self.sessions.first().map_or(0, |session| session.note.window)
+    }
 }
 
 pub struct TerminalWindow {
-    /// In nanoseconds since 1970: no other window has it, not even one of another day.
+    /// In nanoseconds since 1970: no other window has it, not even one of another day. One that
+    /// takes up the tabs of another goes by its.
     pub born: u128,
     window: Arc<Window>,
     chrome: Chrome,
@@ -195,7 +219,7 @@ impl TerminalWindow {
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
         proxy: &EventLoopProxy<Told>,
-        Tabs { sessions, shown }: Tabs,
+        mut tabs: Tabs,
         font_size: f32,
         stay: Stay,
         pace: Option<&Path>,
@@ -234,8 +258,17 @@ impl TerminalWindow {
 
         let scale = scale(&window);
         let mut painter = Painter::new(gpu, config.format, font_size * scale);
-        let origin = origin(sessions.len(), scale);
+        let origin = origin(tabs.sessions.len(), scale);
         let grid = grid_size([width, height], origin, painter.set_font_size(font_size * scale));
+        let born = match tabs.window() {
+            0 => SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
+            window => window,
+        };
+        push_apart(tabs.sessions.iter_mut().map(|session| &mut session.note));
+        let Tabs { mut sessions, shown } = tabs;
+        for (index, session) in sessions.iter_mut().enumerate() {
+            (session.note.window, session.note.shown) = (born, index == shown);
+        }
         let tabs =
             sessions.into_iter().map(|session| Tab::open(session, grid, teller(proxy))).collect::<Outcome<Vec<_>>>()?;
         let focused = window.has_focus();
@@ -243,7 +276,7 @@ impl TerminalWindow {
         let now = Instant::now();
         let (tell, id) = (teller(proxy), window.id());
         let mut opened = Self {
-            born: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
+            born,
             chrome: Chrome::new(Arc::clone(&window), move |text| tell(Told::Dropped(id, text))),
             window,
             surface,
@@ -318,15 +351,18 @@ impl TerminalWindow {
     }
 
     /// Shows a session in a tab of its own, at this place or after the last.
-    pub fn add(&mut self, session: Session, place: usize) -> Outcome<()> {
+    pub fn add(&mut self, mut session: Session, place: usize) -> Outcome<()> {
         let place = place.min(self.tabs.len());
         let grid = self.grid_with(self.tabs.len() + 1);
+        session.note.window = self.born;
         self.tabs.insert(place, Tab::open(session, grid, teller(&self.proxy))?);
         self.fit();
         if place <= self.current {
             self.current += 1;
         }
         self.show(place);
+        push_apart(self.tabs.iter_mut().map(|tab| &mut tab.note));
+        self.note();
         Ok(())
     }
 
@@ -343,10 +379,14 @@ impl TerminalWindow {
     /// Puts the tab that shows in another place of the row.
     fn move_to(&mut self, place: usize) {
         let place = place.min(self.tabs.len() - 1);
+        let mut orders: Vec<_> = self.tabs.iter().map(|tab| tab.note.order).collect();
+        orders.sort_unstable();
         let tab = self.tabs.remove(self.current);
         self.tabs.insert(place, tab);
+        self.tabs.iter_mut().zip(orders).for_each(|(tab, order)| tab.note.order = order);
         self.current = place;
         self.name();
+        self.note();
     }
 
     /// Leaves the tab that shows as if the window had lost the keyboard and the mouse.
@@ -381,13 +421,18 @@ impl TerminalWindow {
 
     /// Closes the tab that shows, and returns its session, which goes on, and where it was.
     pub fn close(&mut self) -> (String, usize) {
+        self.note();
         self.let_go();
         let place = self.current;
-        (self.remove(place).session, place)
+        let mut tab = self.remove(place);
+        tab.note.shown = false; // another one does now
+        tab.note.renew(&tab.place);
+        (tab.session, place)
     }
 
     /// Closes them all, and returns their sessions, which go on, and which of them showed.
     pub fn close_all(&mut self) -> (Vec<String>, usize) {
+        self.note();
         self.let_go();
         (self.tabs.drain(..).map(|tab| tab.session).collect(), self.current)
     }
@@ -395,7 +440,7 @@ impl TerminalWindow {
     /// Closes one whose session is over, or is another window's now.
     pub fn lose(&mut self, tab: u64) {
         if let Some(index) = self.tabs.iter().position(|one| one.id == tab) {
-            self.remove(index);
+            self.remove(index).is_over();
         }
     }
 
@@ -430,10 +475,12 @@ impl TerminalWindow {
     }
 
     /// Writes down how the window is, for the next one that shows these sessions.
-    pub fn note(&self) {
+    pub fn note(&mut self) {
         let stay = Stay { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
-        for tab in &self.tabs {
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
             write_note(&tab.place, &stay.to_string());
+            tab.note.shown = index == self.current;
+            tab.note.renew(&tab.place);
         }
     }
 
@@ -822,7 +869,12 @@ pub fn grid_size([width, height]: [u32; 2], origin: [i16; 2], cell: [u16; 2]) ->
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, os::unix::net::UnixStream, process};
+
+    use sofya_wire::Place;
+
     use super::*;
+    use crate::{note::Note, sessions::Claim};
 
     #[test]
     fn the_grid_is_the_whole_cells_that_fit_inside_the_margin() {
@@ -870,5 +922,30 @@ mod tests {
         assert!(area.has_middle_in(PhysicalPosition::new(0, 0), screen));
         assert!(!area.has_middle_in(PhysicalPosition::new(1920, 0), screen), "that one is on the right");
         assert!("".parse::<Area>().is_err() && "1 2 3".parse::<Area>().is_err());
+    }
+
+    #[test]
+    fn tabs_come_back_together_and_in_their_order() {
+        let directory = env::temp_dir().join(format!("sofya-gather-{}", process::id()));
+        let session = |(name, window, order, shown): (&str, u128, u32, bool)| {
+            let place = Place::inside(&directory, name).unwrap();
+            let claim = Claim::new(&place).unwrap();
+            let note = Note { window, order, shown };
+            Session { name: name.into(), stream: UnixStream::pair().unwrap().0, claim, place, note }
+        };
+        let gather = |found: &[(&str, u128, u32, bool)]| {
+            let windows = Tabs::gather(found.iter().copied().map(session).collect());
+            let names = |tabs: Tabs| {
+                let names: Vec<_> = tabs.sessions.into_iter().map(|session| session.name).collect();
+                format!("{} {}", names.join(" "), tabs.shown)
+            };
+            windows.into_iter().map(names).collect::<Vec<_>>()
+        };
+        let found =
+            [("main", 9, 4, false), ("2", 7, 1, true), ("3", 9, 0, false), ("4", 9, 1, true), ("5", 7, 0, false)];
+        assert_eq!(gather(&found), ["5 2 1", "3 4 main 1"]);
+        let unknown = [("main", 0, 0, false), ("2", 0, 0, false)];
+        assert_eq!(gather(&unknown), ["main 0", "2 0"], "one window for each, as an older Sofya left them");
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

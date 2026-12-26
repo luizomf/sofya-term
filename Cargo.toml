@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["insert", "quit", "responsible", "server", "window", "wire"]
+members = ["insert", "kernel", "quit", "responsible", "server", "window", "wire"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 compact_str = { version = "=0.10.0", features = ["serde"] }
 rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
 sofya-insert = { path = "insert" }
+sofya-kernel = { path = "kernel" }
 sofya-quit = { path = "quit" }
 sofya-responsible = { path = "responsible" }
 sofya-wire = { path = "wire" }

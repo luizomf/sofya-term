@@ -10,7 +10,9 @@ use rustix::process::{Pid, Signal, kill_process};
 use sofya_wire::Place;
 
 use crate::{
-    Outcome, report,
+    Outcome,
+    note::forget,
+    report,
     sessions::{Server, alive, servers},
 };
 
@@ -42,7 +44,7 @@ fn end_all() -> Outcome<bool> {
     // The answer may have taken long. Those that left meanwhile may have left their number to
     // another program, and nobody was asked about those that came.
     let asked = |server: &Server| found.iter().any(|before| before.process == server.process);
-    servers()?.into_iter().filter(asked).try_for_each(|server| end(server.process))?;
+    servers()?.into_iter().filter(asked).try_for_each(|server| end(&server))?;
     Ok(true)
 }
 
@@ -50,17 +52,19 @@ fn end_all() -> Outcome<bool> {
 pub fn end_one(place: &Place) -> Outcome<()> {
     // One that isn't there has just left, and its tab is about to know.
     let Some(process) = alive(place) else { return Ok(()) };
-    let busy = what_runs(&[Server { process, seen: true }]);
+    let server = [Server { place: place.clone(), process, seen: true }];
+    let busy = what_runs(&server);
     // The answer may have taken long here too.
     if (busy.is_empty() || END.confirm(&busy)) && alive(place) == Some(process) {
-        end(process)?;
+        server.iter().try_for_each(end)?;
     }
     Ok(())
 }
 
 /// The shell hears that its terminal is gone.
-fn end(server: u32) -> Outcome<()> {
-    let process = server.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
+fn end(server: &Server) -> Outcome<()> {
+    forget(&server.place);
+    let process = server.process.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
     let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
     Ok(())
 }
@@ -176,9 +180,15 @@ mod tests {
     };
 
     use super::*;
+    use crate::note::Note;
+
+    fn server(process: u32, seen: bool) -> Server {
+        let place = Place::inside(&env::temp_dir().join(format!("sofya-busy-{}", process::id())), "main").unwrap();
+        Server { place, process, seen }
+    }
 
     fn found(listed: &str) -> Vec<String> {
-        let servers = [Server { process: 10, seen: true }, Server { process: 20, seen: false }];
+        let servers = [server(10, true), server(20, false)];
         busy(&servers, &parse(&format!("10 1 ?? sofya-server\n20 1 ?? sofya-server\n{listed}")))
     }
 
@@ -207,7 +217,7 @@ mod tests {
 
     #[test]
     fn it_asks_when_it_cannot_tell() {
-        let servers = [Server { process: 10, seen: true }];
+        let servers = [server(10, true)];
         assert_eq!(busy(&servers, &parse("")).len(), 1, "ps failed");
         assert_eq!(busy(&servers, &parse("11 1 ?? something\n")).len(), 1);
         assert_eq!(busy(&[], &parse("")), [""; 0], "nothing to lose");
@@ -228,10 +238,14 @@ mod tests {
         fs::write(&theirs.lock, format!("{} 5", other.id())).unwrap();
         fs::write(&left.lock, format!("{} 5", other.id())).unwrap();
         let _listening = [&mine, &theirs].map(|place| UnixListener::bind(&place.socket).unwrap());
+        for place in [&mine, &theirs] {
+            Note::default().write(place);
+        }
         end_one(&left).unwrap(); // nobody answers there, and the number may be anyone's
         end_one(&mine).unwrap();
         assert_eq!(one.wait().unwrap().signal(), Some(Signal::TERM.as_raw()));
         assert_eq!(other.try_wait().unwrap(), None, "it goes on");
+        assert_eq!((Note::read(&mine), Note::read(&theirs)), (None, Some(Note::default())), "and may come back");
         other.kill().unwrap();
         other.wait().unwrap();
         fs::remove_dir_all(&directory).unwrap();

@@ -14,6 +14,7 @@ pollster = "=0.4.0"
 read-fonts = "=0.47.0"
 rustix.workspace = true
 sofya-insert.workspace = true
+sofya-kernel.workspace = true
 sofya-quit.workspace = true
 sofya-wire.workspace = true
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }

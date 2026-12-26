@@ -15,7 +15,7 @@ use crate::{
     painter::Gpu,
     quit::{end_one, may_quit},
     report,
-    sessions::{self, Session, note},
+    sessions::{self, note},
     tab::Told,
     window::{Area, Stay, Tabs, TerminalWindow, Wish},
 };
@@ -35,16 +35,16 @@ pub struct Options {
 }
 
 impl Options {
-    /// Those to show: the one that was asked for, or all that lost their window, or a new one.
-    pub fn sessions(&self) -> Outcome<Vec<Session>> {
+    /// What to show: the session that was asked for, or all that lost their window, or a new one.
+    pub fn windows(&self) -> Outcome<Vec<Tabs>> {
         if let Some(name) = &self.session {
-            return Ok(vec![sessions::join(name, &self.command)?]);
+            return Ok(vec![Tabs::one(sessions::join(name, &self.command)?)]);
         }
         let mut found = if self.command.is_empty() { sessions::unseen()? } else { vec![] };
         if found.is_empty() {
             found.push(sessions::start_new(&self.command)?);
         }
-        Ok(found)
+        Ok(Tabs::gather(found))
     }
 }
 
@@ -89,8 +89,8 @@ impl App {
 
     /// Those whose windows are gone, each where it was.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        for session in self.options.sessions()? {
-            self.reopen(events, Tabs::one(session))?;
+        for tabs in self.options.windows()? {
+            self.reopen(events, tabs)?;
         }
         Ok(())
     }
@@ -124,12 +124,7 @@ impl App {
                 return found.into_iter().try_for_each(|session| window.add(session, place));
             }
             let shown = place.min(found.len() - 1);
-            self.reopen(events, Tabs { sessions: found, shown })?;
-            // Those that this window had lost before come back to it too.
-            if let Some(back) = self.windows.last() {
-                self.closed.iter_mut().filter(|one| one.window == window).for_each(|one| one.window = back.born);
-            }
-            return Ok(());
+            return self.reopen(events, Tabs { sessions: found, shown });
         }
         Ok(())
     }
@@ -198,17 +193,23 @@ impl ApplicationHandler<Told> for App {
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
+    /// Command Q, a shutdown and the last window all come through here.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.windows.iter_mut().for_each(TerminalWindow::note);
+        if let Err(error) = sessions::sweep() {
+            eprintln!("a tab that's over may come back: {error}");
+        }
+    }
+
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match window.handle(event) {
             Some(Wish::Close) => {
-                window.note();
                 let (session, place) = window.close();
                 self.closed.push(Closed { window: window.born, place, sessions: vec![session] });
                 self.settle(events, Ok(()));
             }
             Some(Wish::CloseAll) => {
-                window.note();
                 let (sessions, place) = window.close_all();
                 self.closed.push(Closed { window: window.born, place, sessions });
                 self.settle(events, Ok(()));

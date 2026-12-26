@@ -152,6 +152,7 @@ mod tests {
     use sofya_wire::{Update, VERSION};
 
     use super::*;
+    use crate::note::Note;
 
     #[test]
     fn a_link_that_nobody_looks_at_takes_its_time() {
@@ -161,7 +162,7 @@ mod tests {
         let claim = Claim::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
-        let session = Session { name: "main".into(), stream, claim, place };
+        let session = Session { name: "main".into(), stream, claim, place, note: Note::default() };
         let link = Link::open(session, &Request::Copy, move |news| tell.send(news).unwrap_or_default()).unwrap();
         let mut frame = vec![];
         pack(&Reply::Update(Update::default()), &mut frame).unwrap();

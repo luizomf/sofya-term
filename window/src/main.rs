@@ -21,6 +21,7 @@ mod keys;
 mod label;
 mod link;
 mod memory;
+mod note;
 mod open;
 mod painter;
 mod quit;
