@@ -54,7 +54,7 @@ Linux too, and nobody tried yet.
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
-| click on a tab | show it |
+| click on a tab, or drag it | show it, move it along the row |
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 

@@ -41,6 +41,8 @@ pub enum Touch {
     Taken,
     /// A click on this tab.
     Tab(usize),
+    /// The tab in front was dragged to this place.
+    Move(usize),
 }
 
 /// What the mouse is on.
@@ -70,6 +72,8 @@ pub struct Chrome {
     /// Where a button went down on the handle, over a tab. Nobody knows yet whether that's a click
     /// for the tab.
     pressed: Option<LogicalPosition<f64>>,
+    /// The button went down on a tab, which goes where the mouse does.
+    dragging: bool,
     /// How many of its buttons went down on the terminal, which has the mouse until they're up.
     lent: u8,
 }
@@ -112,6 +116,7 @@ impl Chrome {
             under: Under::Terminal,
             mouse: LogicalPosition::new(0.0, 0.0),
             pressed: None,
+            dragging: false,
             lent: 0,
         }
     }
@@ -119,6 +124,8 @@ impl Chrome {
     /// There are tabs with these titles, and this one is in front.
     pub fn name(&mut self, titles: Vec<String>, front: usize) {
         if (&titles, front) != (&self.titles, self.front) {
+            // One of them came or went, so the one that was being dragged may not be in front.
+            self.dragging &= titles.len() == self.titles.len();
             (self.titles, self.front) = (titles, front);
             self.drawn = None;
             self.window.request_redraw();
@@ -157,6 +164,10 @@ impl Chrome {
                     self.pressed = None;
                     self.drag();
                 }
+                if self.dragging {
+                    let place = self.row().nearest(self.mouse.x * self.window.scale_factor());
+                    return if place == self.front { Touch::Taken } else { Touch::Move(place) };
+                }
                 self.approach(Some(self.mouse));
                 if self.under == Under::Terminal { Touch::Through } else { Touch::Taken }
             }
@@ -166,6 +177,7 @@ impl Chrome {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.press(*button),
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.dragging = false;
                 if self.lent > 0 {
                     self.lent -= 1;
                     return Touch::Through;
@@ -184,7 +196,10 @@ impl Chrome {
                 self.lent += 1;
                 return Touch::Through;
             }
-            (Under::Tabs, Some(tab)) => return Touch::Tab(tab),
+            (Under::Tabs, Some(tab)) => {
+                self.dragging = true;
+                return Touch::Tab(tab);
+            }
             (Under::Tabs, None) => {}
             // It may be a click for the tab.
             (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),

@@ -337,6 +337,15 @@ impl TerminalWindow {
         self.enter();
     }
 
+    /// Puts the tab that shows in another place of the row.
+    fn move_to(&mut self, place: usize) {
+        let place = place.min(self.tabs.len() - 1);
+        let tab = self.tabs.remove(self.current);
+        self.tabs.insert(place, tab);
+        self.current = place;
+        self.name();
+    }
+
     /// Leaves the tab that shows as if the window had lost the keyboard and the mouse.
     fn let_go(&mut self) {
         for button in mem::take(&mut self.held) {
@@ -470,6 +479,10 @@ impl TerminalWindow {
             Touch::Taken => return None,
             Touch::Tab(index) => {
                 self.show(index);
+                return None;
+            }
+            Touch::Move(place) => {
+                self.move_to(place);
                 return None;
             }
         }
