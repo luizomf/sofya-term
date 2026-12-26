@@ -29,4 +29,4 @@ core-graphics = "=0.25.0"
 core-text = "=22.0.0"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSString", "NSUserDefaults", "objc2-core-services"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSLocale", "NSString", "NSUserDefaults", "objc2-core-services"] }

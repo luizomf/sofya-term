@@ -15,7 +15,7 @@ use std::{
 
 use sofya_wire::{Place, VERSION};
 
-use crate::{Outcome, report};
+use crate::{Outcome, locale, report};
 
 /// How long a server may take to start.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -193,6 +193,7 @@ fn start(place: &Place, session: &str, command: &[OsString]) -> Outcome<UnixStre
         .args(responsible.then_some("--responsible"))
         .args(["--session", session])
         .args(command)
+        .envs(locale::missing().map(|lang| ("LANG", lang)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&place.log)?)

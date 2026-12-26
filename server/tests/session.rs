@@ -25,16 +25,18 @@ struct Server {
 
 impl Server {
     fn start(name: &str, command: &[&str]) -> Self {
+        Self::start_as(name, command, |_| {})
+    }
+
+    /// Whoever starts it may leave it an environment, a folder and so on.
+    fn start_as(name: &str, command: &[&str], prepare: impl FnOnce(&mut Command)) -> Self {
         // Short: a socket's path has at most 104 bytes.
         let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
-        let process = Command::new(env!("CARGO_BIN_EXE_sofya-server"))
-            .args(["--session", "test"])
-            .args(command)
-            .env("XDG_RUNTIME_DIR", &home)
-            .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
+        server.args(["--session", "test"]).args(command).env("XDG_RUNTIME_DIR", &home).stdin(Stdio::null());
+        prepare(&mut server);
+        let process = server.spawn().unwrap();
         let directory = if cfg!(target_os = "macos") { "sofya-dev" } else { "sofya" };
         let place = Place::inside(&home.join(directory), "test").unwrap();
         Self { process, home, place }
@@ -417,6 +419,24 @@ fn the_shell_keeps_the_umask_of_the_user() {
     let own = String::from_utf8(own).unwrap();
     let server = Server::start("umask", &sh("umask; sleep 60"));
     server.window().see(own.trim());
+}
+
+/// Half a locale is worse than none: ssh takes `LC_CTYPE=UTF-8` along to machines that have no such
+/// thing, and a shell's own settings see it and leave LANG alone.
+#[test]
+fn the_language_of_programs_is_not_the_servers_business() {
+    let script = "echo \"lang ${LANG-unset}, ctype ${LC_CTYPE-unset}\"; sleep 60";
+    let nothing = |server: &mut Command| {
+        for name in ["LANG", "LC_ALL", "LC_CTYPE"] {
+            server.env_remove(name);
+        }
+    };
+    Server::start_as("no-lang", &sh(script), nothing).window().see("lang unset, ctype unset");
+    let lang = |server: &mut Command| {
+        nothing(server);
+        server.env("LANG", "pt_BR.UTF-8");
+    };
+    Server::start_as("lang", &sh(script), lang).window().see("lang pt_BR.UTF-8, ctype unset");
 }
 
 /// It would outlive the test.

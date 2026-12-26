@@ -109,14 +109,11 @@ fn program(command: &[OsString]) -> Command {
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
     };
-    // An app opened from the desktop starts in / and without a locale.
+    // An app opened from the desktop starts in /.
     if env::current_dir().is_ok_and(|dir| dir.parent().is_none())
         && let Some(home) = env::home_dir()
     {
         program = program.current_dir(home);
-    }
-    if ["LANG", "LC_ALL", "LC_CTYPE"].iter().all(|name| env::var_os(name).is_none()) {
-        program = program.env("LC_CTYPE", "UTF-8");
     }
     program
         .env("TERM", "xterm-256color")
