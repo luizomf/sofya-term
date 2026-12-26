@@ -18,7 +18,7 @@ pub use place::Place;
 pub use post::Inbox;
 pub use post::pack;
 
-/// Both sides must agree on it. Any change to what's in this crate changes it.
+/// Both sides must agree on it. Any change to the messages changes it.
 pub const VERSION: u32 = 2;
 
 pub type Rgb = [u8; 3];

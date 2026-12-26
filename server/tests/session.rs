@@ -35,7 +35,8 @@ impl Server {
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let place = Place::inside(&home.join("sofya"), "test").unwrap();
+        let directory = if cfg!(target_os = "macos") { "sofya-dev" } else { "sofya" };
+        let place = Place::inside(&home.join(directory), "test").unwrap();
         Self { process, home, place }
     }
 

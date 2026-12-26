@@ -18,6 +18,9 @@ just app      # builds target/Sofya.app
 just bench    # memory, CPU and speed: `just bench sofya ghostty` puts them side by side
 ```
 
+A copy outside an Applications folder has sessions of its own (`sofya-dev`), so nothing you try
+ends or shows the shells of the app you use.
+
 It takes a Mac: Core Text draws the letters, and there is no other way yet.
 
 `just check` is there to help you. It's as strict as we could make it because a machine can point

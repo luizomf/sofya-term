@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --release --locked
-app=target/Sofya.app
+# Made beside the last one, which may be running, and takes its place when it's whole.
+app=target/new/Sofya.app
+rm -rf target/new
 mkdir -p $app/Contents/{MacOS,Resources}
 cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
 swift tools/icon.swift target/Sofya.iconset
@@ -50,4 +52,6 @@ plutil -lint -s $app/Contents/Info.plist
 # The server has the name of the app: what the user allows one, the other has.
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
-echo "$PWD/$app"
+rm -rf target/Sofya.app
+mv $app target/Sofya.app
+echo "$PWD/target/Sofya.app"

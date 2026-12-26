@@ -89,7 +89,8 @@ helps to know what a yes means:
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or
-`~/.local/state/sofya`), with the log of the server beside it. A frame carries only the rows
+`~/.local/state/sofya`), with the log of the server beside it. A copy of the app outside an
+Applications folder uses `sofya-dev` instead, and leaves your sessions alone. A frame carries only the rows
 that changed, and one is made only when the window took the last: a slow window skips frames, and
 never holds the shell. The window sends its colors when it attaches, since programs ask for them.
 

@@ -32,13 +32,17 @@ pub fn may_quit() -> bool {
 
 /// False if the user would rather not.
 fn end_all() -> Outcome<bool> {
-    let servers = servers()?;
-    let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output()?;
-    let busy = busy(&servers, &parse(&String::from_utf8_lossy(&listed.stdout)));
+    let found = servers()?;
+    let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
+    let listed = listed.map(|listed| String::from_utf8_lossy(&listed.stdout).into_owned()).unwrap_or_default();
+    let busy = busy(&found, &parse(&listed));
     if !busy.is_empty() && !confirm(&busy) {
         return Ok(false);
     }
-    for Server { process, .. } in servers {
+    // The answer may have taken long. Those that left meanwhile may have left their number to
+    // another program, and nobody was asked about those that came.
+    let asked = |server: &Server| found.iter().any(|before| before.process == server.process);
+    for Server { process, .. } in servers()?.into_iter().filter(asked) {
         let process = process.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
         // It fails when that one has just left. The shell hears that its terminal is gone.
         let _ = kill_process(process, Signal::TERM);
@@ -84,8 +88,12 @@ fn word(line: &str) -> Option<(&str, &str)> {
     line.split_once(' ').or_else(|| (!line.is_empty()).then_some((line, "")))
 }
 
-/// What would be lost: the names of programs that aren't a shell waiting for its user.
+/// What would be lost: the names of programs that aren't a shell waiting for its user. A server
+/// that isn't among the processes means that they're not all there, and nobody can tell.
 fn busy(servers: &[Server], processes: &[Process<'_>]) -> Vec<String> {
+    if servers.iter().any(|server| processes.iter().all(|process| process.id != server.process)) {
+        return vec!["something that Sofya could not see".into()];
+    }
     let mut children: HashMap<u32, Vec<&Process<'_>>> = HashMap::new();
     for process in processes.iter().filter(|process| process.attached) {
         children.entry(process.parent).or_default().push(process);
@@ -124,7 +132,8 @@ mod tests {
     use super::*;
 
     fn found(listed: &str) -> Vec<String> {
-        busy(&[Server { process: 10, seen: true }, Server { process: 20, seen: false }], &parse(listed))
+        let servers = [Server { process: 10, seen: true }, Server { process: 20, seen: false }];
+        busy(&servers, &parse(&format!("10 1 ?? sofya-server\n20 1 ?? sofya-server\n{listed}")))
     }
 
     #[test]
@@ -148,6 +157,14 @@ mod tests {
             21 20 ttys002 /bin/bash build.sh\n\
             30 1 ttys003 someone-else\n";
         assert_eq!(found(listed), ["vim", "sleep", "bash (no window)"]);
+    }
+
+    #[test]
+    fn it_asks_when_it_cannot_tell() {
+        let servers = [Server { process: 10, seen: true }];
+        assert_eq!(busy(&servers, &parse("")).len(), 1, "ps failed");
+        assert_eq!(busy(&servers, &parse("11 1 ?? something\n")).len(), 1);
+        assert_eq!(busy(&[], &parse("")), [""; 0], "nothing to lose");
     }
 
     #[test]

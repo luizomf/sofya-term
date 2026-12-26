@@ -130,13 +130,17 @@ pub fn servers() -> Outcome<Vec<Server>> {
     let mut servers = vec![];
     for name in names()? {
         let place = Place::new(&name)?;
-        // A server locks this file while it lives, or the number in it may be another program's by now.
-        let lives = File::options().write(true).open(&place.lock).is_ok_and(|lock| lock.try_lock().is_err());
-        if let (true, Some(process)) = (lives, server(&place).0) {
+        if let Some(process) = alive(&place) {
             servers.push(Server { process, seen: !Claim::new(&place)?.hold() });
         }
     }
     Ok(servers)
+}
+
+/// The process of a server that answers: one that left leaves its number, which may be another
+/// program's by now. To try its lock would tell too, and make one that is just starting give up.
+fn alive(place: &Place) -> Option<u32> {
+    UnixStream::connect(&place.socket).ok().and_then(|_| server(place).0)
 }
 
 fn names() -> Outcome<Vec<String>> {
@@ -214,6 +218,8 @@ fn gave_up(server: &mut Child) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::net::UnixListener;
+
     use super::*;
 
     #[test]
@@ -230,6 +236,19 @@ mod tests {
             fs::write(&place.lock, said).unwrap();
             assert_eq!(server(&place), understood, "{said:?}");
         }
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_number_counts_only_while_its_server_answers() {
+        let directory = env::temp_dir().join(format!("sofya-alive-{}", std::process::id()));
+        let place = Place::inside(&directory, "main").unwrap();
+        fs::write(&place.lock, "123 2").unwrap();
+        assert_eq!(alive(&place), None);
+        let listener = UnixListener::bind(&place.socket).unwrap();
+        assert_eq!(alive(&place), Some(123));
+        drop(listener);
+        assert_eq!(alive(&place), None, "it crashed, and left its socket");
         fs::remove_dir_all(&directory).unwrap();
     }
 

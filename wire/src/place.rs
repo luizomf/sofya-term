@@ -6,7 +6,23 @@ use std::{
     io::{self, ErrorKind},
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
+
+const INSTALLED: &str = "sofya";
+
+/// For this program, wherever it really is, whatever link it was started by.
+static DIRECTORY: LazyLock<&str> = LazyLock::new(|| {
+    let program = env::current_exe().and_then(|program| program.canonicalize());
+    program.map_or(INSTALLED, |program| directory(&program))
+});
+
+/// Quitting ends every session there is, so a copy that somebody tries has sessions of its own,
+/// and can't end those of the app in use, nor show them.
+fn directory(program: &Path) -> &'static str {
+    let installed = program.ancestors().any(|folder| folder.ends_with("Applications"));
+    if installed || !cfg!(target_os = "macos") { INSTALLED } else { "sofya-dev" }
+}
 
 /// The files of one session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +40,7 @@ impl Place {
         // Not $TMPDIR: macOS cleans it, and the server may stay for weeks.
         let base = runtime.or_else(|| Some(env::home_dir()?.join(".local/state")));
         let base = base.ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no home directory"))?;
-        Self::inside(&base.join("sofya"), name)
+        Self::inside(&base.join(*DIRECTORY), name)
     }
 
     pub fn inside(directory: &Path, name: &str) -> io::Result<Self> {
@@ -57,6 +73,17 @@ mod tests {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(Place::inside(&directory, "main").unwrap_err().kind(), ErrorKind::PermissionDenied);
         fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn only_the_installed_app_has_the_sessions_of_everyday() {
+        for app in ["/Applications", "/somewhere/Applications"] {
+            assert_eq!(directory(&Path::new(app).join("Sofya.app/Contents/MacOS/sofya")), "sofya");
+        }
+        for copy in ["/src/target/Sofya.app/Contents/MacOS/sofya", "/src/target/release/sofya-server"] {
+            assert_eq!(directory(Path::new(copy)), "sofya-dev");
+        }
     }
 
     #[test]
