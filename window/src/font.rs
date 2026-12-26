@@ -221,13 +221,10 @@ impl Font {
     /// The glyphs for `text`, from the first font that has them all.
     fn find(&self, text: &str, style: Style) -> (Vec<Run>, &Face) {
         let faces = self.faces(style);
-        // What takes two cells and can be an emoji is one: the others take a single cell. But the
-        // first font comes before, unless the text asks for an emoji: it has a ⚡ of its own.
-        let own = || text.chars().count() == 1 && written_in(&faces[0].font, &shape(text, &faces[0].font));
         // Asking a font to set a character that it doesn't have is slow, since the system looks for
         // another one that does. So look in its table first.
         let lacks = |characters: &Characters| lone(text, style).is_some_and(|character| !characters.has(character));
-        if style.room == Room::Wide && !lacks(&self.emoji_characters) && (lacks(&faces[0].characters) || !own()) {
+        if style.room == Room::Wide && !is_text(text) && !lacks(&self.emoji_characters) {
             let runs = shape(text, &self.emoji);
             if written_in(&self.emoji, &runs) {
                 return (runs, &self.faces[0][0]);
@@ -302,6 +299,13 @@ impl Characters {
         // The first glyph of a font is what it shows for what it doesn't have.
         table.is_none_or(|table| glyph(table).is_some_and(|glyph| glyph != GlyphId::NOTDEF))
     }
+}
+
+/// Whether text that takes two cells isn't an emoji, though it could be one: it says so, or it's
+/// one of the six that Unicode has as text unless they say otherwise. All the others are emoji even
+/// when a font for text has them, as Fira Code has 🌐 and ⚡. There, Ghostty takes the font's.
+fn is_text(text: &str) -> bool {
+    text.ends_with('\u{fe0e}') || ["〰", "〽", "㊗", "㊙", "🈂", "🈷"].contains(&text)
 }
 
 /// The wide character that `text` is, if it's one. A narrow one may be drawn as a letter and its
@@ -608,7 +612,6 @@ mod tests {
         // From `ghostty +show-face`, one character at a time.
         for (family, text, room) in [
             ("FiraCode Nerd Font", "⌘", Room::Cell),
-            ("FiraCode Nerd Font", "⚡", Room::Wide),
             ("JetBrains Mono", "⚠", Room::Cell),
             ("Menlo", "✻", Room::Cell),
             ("STIX Two Math", "⏺", Room::Cell),
@@ -619,6 +622,21 @@ mod tests {
         ] {
             let (runs, _) = font.find(text, Style { room, ..PLAIN });
             assert_eq!(runs[0].font.family_name(), family, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_emoji_has_colors_unless_it_is_text_by_default_or_says_so() {
+        let font = font();
+        let colored = |text, room| font.draw(text, Style { italic: true, room, ..PLAIN }).colored;
+        for text in ["🌐", "⚡", "✅", "💀", "🇧🇷", "❤\u{fe0f}", "㊗\u{fe0f}"] {
+            assert!(colored(text, Room::Wide), "{text}");
+        }
+        for text in ["🌐\u{fe0e}", "⚡\u{fe0e}", "〰", "〽", "㊗", "㊙", "🈂", "🈷", "水"] {
+            assert!(!colored(text, Room::Wide), "{text}");
+        }
+        for text in ["❤", "☀", "✔", "🌐\u{fe0e}"] {
+            assert!(!colored(text, Room::Cell), "{text}");
         }
     }
 
