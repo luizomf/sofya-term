@@ -392,6 +392,19 @@ fn a_shell_from_the_dock_starts_at_home() {
 }
 
 #[test]
+fn a_shell_that_leaves_something_running_ends_all_the_same() {
+    let mut server = Server::start("behind", &sh("read -r word; (sleep 20 &); exit"));
+    let mut window = server.window();
+    window.type_in("\r");
+    while window.hear().is_some() {}
+    let end = Instant::now() + PATIENCE;
+    while server.process.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the window left, and the server didn't");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn a_held_frame_waits_for_the_program_to_let_go() {
     let script =
         "printf 'before\\033[?2026h'; sleep 0.3; printf ' half'; sleep 0.3; printf ' whole\\033[?2026l'; sleep 60";

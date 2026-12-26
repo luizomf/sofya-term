@@ -7,7 +7,7 @@ use std::{
     hint,
     io::{self, ErrorKind, Read},
     iter, mem,
-    os::unix::net::UnixListener,
+    os::unix::net::{UnixListener, UnixStream},
     thread,
     time::{Duration, Instant},
 };
@@ -96,9 +96,15 @@ pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
             return Err(reason.into());
         }
     };
-    Session::new(pty, size, &colors, guests)?.run(listener)?;
-    // Closing the PTY sent it a SIGHUP; if it doesn't care, nobody waits for it.
-    thread::spawn(move || child.wait()).join().map_err(|_| "the shell could not be waited for")??;
+    // Its end closes with the shell. The PTY may not: what the shell left running still has it.
+    let (over, end) = UnixStream::pair()?;
+    let waiter = thread::spawn(move || {
+        let status = child.wait();
+        drop(end);
+        status
+    });
+    Session::new(pty, size, &colors, guests)?.run(listener, &over)?;
+    waiter.join().map_err(|_| "the shell could not be waited for")??;
     Ok(())
 }
 
@@ -205,6 +211,18 @@ fn pty_size(size: Size) -> pty_process::Size {
     )
 }
 
+/// Who has something to say.
+struct Stirred {
+    /// It has output, or its terminal is gone.
+    shell: bool,
+    /// The shell ended.
+    over: bool,
+    /// Someone is there.
+    door: bool,
+    /// Which can be read or written.
+    guests: Vec<bool>,
+}
+
 /// What the terminal wants done, until it is, and what it asks about its window.
 struct Wishes {
     size: Size,
@@ -299,31 +317,34 @@ impl Session {
         Ok(session)
     }
 
-    fn run(&mut self, listener: &UnixListener) -> Outcome<()> {
+    /// Until the shell ends, or closes its terminal.
+    fn run(&mut self, listener: &UnixListener, over: &UnixStream) -> Outcome<()> {
         let mut buffer = vec![0; 64 * 1024];
         self.serve(&vec![true; self.guests.len()]);
         loop {
-            let (from_shell, knocking, talking) = self.sleep(listener)?;
-            if knocking {
+            let Stirred { shell, over, door, guests } = self.sleep(listener, over)?;
+            if door {
                 welcome(listener, &mut self.guests);
             }
-            self.serve(&talking);
-            if from_shell && !self.listen(&mut buffer)? {
+            self.serve(&guests);
+            if shell && !self.listen(&mut buffer)? {
                 return Ok(());
             }
             self.drag_on()?;
             self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
             self.show()?;
+            if over {
+                return Ok(());
+            }
         }
     }
 
-    /// Returns whether the shell has output (or is gone), whether someone is at the door, and
-    /// which guests can be read or written.
-    fn sleep(&self, listener: &UnixListener) -> Outcome<(bool, bool, Vec<bool>)> {
+    fn sleep(&self, listener: &UnixListener, over: &UnixStream) -> Outcome<Stirred> {
         let mut shell = PollFlags::IN;
         shell.set(PollFlags::OUT, !self.outgoing.is_empty());
-        let mut waiting = vec![PollFd::new(&self.pty, shell), PollFd::new(listener, PollFlags::IN)];
+        let mut waiting =
+            vec![PollFd::new(&self.pty, shell), PollFd::new(over, PollFlags::IN), PollFd::new(listener, PollFlags::IN)];
         waiting.extend(self.guests.iter().map(|guest| PollFd::new(&guest.stream, guest.waiting_for())));
         let due = self.stale && self.guests.iter().any(Guest::ready);
         let frame = due.then(|| self.wait_for_frame());
@@ -331,9 +352,10 @@ impl Session {
         sleep(&mut waiting, frame.into_iter().chain(tick).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
-        let from_shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
+        let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
         let mut stirred = events.map(|events| !events.is_empty());
-        Ok((from_shell, stirred.next() == Some(true), stirred.collect()))
+        let (over, door) = (stirred.next() == Some(true), stirred.next() == Some(true));
+        Ok(Stirred { shell, over, door, guests: stirred.collect() })
     }
 
     /// How long until a window may be shown what changed.
