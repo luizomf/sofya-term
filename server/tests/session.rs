@@ -698,6 +698,27 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     assert!(late < Duration::from_millis(100), "it went on for {late:?}");
 }
 
+/// It only passes them on to a terminal that it was told knows them.
+#[test]
+#[ignore = "it needs tmux"]
+fn a_link_with_another_text_gets_through_tmux() {
+    let socket = format!("sofya-link-{}", std::process::id());
+    let tmux = Tmux(&socket);
+    let script = "printf '\\033]8;;https://example.com/hidden\\033\\\\text\\033]8;;\\033\\\\'; sleep 60";
+    let features = ["set", "-s", "terminal-features[4]", "xterm-256color:hyperlinks", ";"];
+    let start = [&["tmux", "-f", "/dev/null", "-L", tmux.0][..], &features, &["new-session", script]].concat();
+    let server = Server::start("link", &start);
+    let mut window = server.window();
+    window.see("text");
+    window.ask(&Request::Find([1, 0]));
+    let link = loop {
+        if let Reply::Link(link) = window.hear().expect("the server is there") {
+            break link.expect("a link");
+        }
+    };
+    assert_eq!((link.address.as_str(), link.start, link.cells), ("https://example.com/hidden", [0, 0], 4));
+}
+
 #[test]
 #[ignore = "it needs tmux"]
 fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {

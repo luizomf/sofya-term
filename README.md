@@ -75,6 +75,9 @@ dots that show up in the middle; a click there is still for the tab below them.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
+Links whose text isn't their address (OSC 8) open too. tmux drops them unless its settings say that
+the terminal knows them: `set -as terminal-features 'xterm-256color:hyperlinks'`.
+
 ## Permissions
 
 A program in Sofya that wants the microphone, the camera, your calendar, contacts, photos or a
