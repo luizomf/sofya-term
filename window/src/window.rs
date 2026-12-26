@@ -62,7 +62,6 @@ pub struct Options {
 
 /// Until the shell ends or the window is closed, which the shell doesn't notice.
 pub fn run(options: Options) -> Outcome<()> {
-    memory::let_keys_repeat();
     let events = EventLoop::with_user_event().build()?;
     let mut app = App { options, proxy: events.create_proxy(), terminal: None, error: None };
     events.run_app(&mut app)?;

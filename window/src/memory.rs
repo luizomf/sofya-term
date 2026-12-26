@@ -11,8 +11,3 @@ pub fn font_size() -> Option<f32> {
 pub fn keep_font_size(size: f32) {
     NSUserDefaults::standardUserDefaults().setFloat_forKey(size, ns_string!("FontSize"));
 }
-
-/// Makes a held letter repeat, instead of offering its accents.
-pub fn let_keys_repeat() {
-    NSUserDefaults::standardUserDefaults().setBool_forKey(false, ns_string!("ApplePressAndHoldEnabled"));
-}

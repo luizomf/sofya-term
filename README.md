@@ -41,8 +41,7 @@ Linux too, and nobody tried yet.
 | Shift | select in a program that has the mouse |
 | Option, dragging | select a block |
 
-A program can write to the clipboard (OSC 52), as tmux does, and never read it. A held letter
-repeats, instead of offering its accents: toyterm turns that off for itself only.
+A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
 ## How it works
 
