@@ -35,5 +35,7 @@ for name in "$@"; do
     *) echo "unknown terminal $name" >&2; exit 1 ;;
   esac
   GRID=$grid caffeinate -du python3 bench/measure.py "$name" "$app" -- "${command[@]}"
+  # Its window didn't live to see the end, and the next start of the Mac would run all this again.
+  [[ $name != sofya ]] || rm -f "${XDG_RUNTIME_DIR:-$HOME/.local/state}/sofya-dev/bench.tab"
   sleep 5
 done
