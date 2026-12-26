@@ -1,5 +1,6 @@
 #!/bin/bash
-# The baseline, in one command: bench/run.sh [sofya] [ghostty] [omxterm]
+# The baseline, in one command: bench/run.sh [sofya] [sofya-tabs] [ghostty] [omxterm]
+# sofya-tabs is the same in one of ten tabs, and the memory is of the eleven processes.
 # The numbers go to bench/results.jsonl. Each terminal takes about three minutes with its
 # window in front, of the same size whichever it is; leave the machine alone meanwhile.
 # Two programs of yours, both optional. FILM is a command that draws in full color, 30 frames a
@@ -15,6 +16,10 @@ for name in "$@"; do
       app=$PWD/target/release/sofya
       command=("$app" --session bench --font-size 10.5 --pace "{pace}" -e "{run}")
       grid="48 145" ;;
+    sofya-tabs)
+      app=$PWD/target/release/sofya
+      command=(python3 bench/tabs.py "$app" "{pace}" "{run}")
+      grid="46 145" ;;
     ghostty)
       app=/Applications/Ghostty.app/Contents/MacOS/ghostty
       command=(open -n -a Ghostty --args --window-save-state=never --quit-after-last-window-closed=true

@@ -148,7 +148,7 @@ python3 bench/widths.py FILE    # where the cursor ends after each character: di
 ## Measure
 
 ```sh
-FILM="film --loop" TERMBENCH=path/to/termbench just bench sofya ghostty
+FILM="film --loop" TERMBENCH=path/to/termbench just bench sofya sofya-tabs ghostty
 ```
 
 It opens each terminal with a window of the same size, runs the same things in it, and reads the
@@ -156,7 +156,8 @@ memory and the CPU time of its processes from outside: still, with a blinking cu
 1 GB, with a full scrollback, with a program that draws 30 times a second, with the scenes of
 a benchmark, and one minute later. Those two programs are yours, and optional. The numbers go to
 `bench/results.jsonl`, and what got worse since the last run is marked. The window must stay
-visible, and the machine quiet.
+visible, and the machine quiet. `sofya-tabs` does it in one of ten tabs, with a shell in each of
+the others.
 
 `bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
 up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting took.
