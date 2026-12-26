@@ -81,6 +81,16 @@ helps to know what a yes means:
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
   again.
 
+## Less safe than in Ghostty
+
+- **Several lines pasted, or dropped, into a program that doesn't tell a paste from typing run at
+  once, with no question.** Most shells and editors do tell (bracketed paste), and there a paste
+  waits for you. The ones that don't are the likes of `sh`, `cat`, a password prompt, or an old
+  shell at the other end of ssh. Ghostty asks first. Until Sofya does, read what you paste there.
+- **There is no secure keyboard entry.** Ghostty turns it on at a password prompt, so that no other
+  app can read the keys. Here, an app that you allowed to monitor the keyboard (System Settings,
+  Privacy & Security, Input Monitoring or Accessibility) reads what you type, passwords included.
+
 ## How it works
 
 | Crate | What it does |
