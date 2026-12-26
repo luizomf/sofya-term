@@ -6,6 +6,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, ErrorKind},
+    ops::RangeInclusive,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -15,7 +16,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sofya_wire::{Place, VERSION};
+use sofya_wire::Place;
 
 use crate::{
     Outcome,
@@ -153,7 +154,7 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
         return Ok(None);
     }
     let Some(stream) = knock(&place)? else { return Ok(None) };
-    if speaks_our_version(&place) {
+    if version(&place).is_some() {
         let note = Note::read(&place).unwrap_or_default();
         return Ok(Some(Session { name: name.into(), stream, claim, place, note }));
     }
@@ -231,18 +232,22 @@ fn in_order(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// The process of a server and the version it speaks, as it wrote them down. The first version
-/// wrote nothing, and the second only the process.
-fn server(place: &Place) -> (Option<u32>, u32) {
+/// The process of a server and the versions it speaks, as it wrote them down. The first version
+/// wrote nothing, and the second only itself, or not even that.
+fn server(place: &Place) -> (Option<u32>, RangeInclusive<u32>) {
     let said = fs::read_to_string(&place.lock).unwrap_or_default();
-    let mut numbers = said.split_whitespace().map_while(|word| word.parse().ok());
-    let process = numbers.next();
-    let version = numbers.next().unwrap_or_else(|| if process.is_some() { 2 } else { 1 });
-    (process, version)
+    let numbers: Vec<u32> = said.split_whitespace().map_while(|word| word.parse().ok()).collect();
+    match numbers[..] {
+        [] => (None, 1..=1),
+        [process] => (Some(process), 2..=2),
+        [process, only] => (Some(process), only..=only),
+        [process, oldest, newest, ..] => (Some(process), oldest..=newest),
+    }
 }
 
-pub fn speaks_our_version(place: &Place) -> bool {
-    server(place).1 == VERSION
+/// In which one to talk to the server of this session. None if it knows none of ours.
+pub fn version(place: &Place) -> Option<u32> {
+    sofya_wire::shared(&server(place).1)
 }
 
 /// For a server of another version, which can't be asked to.
@@ -312,7 +317,12 @@ mod tests {
     fn a_server_says_who_it_is_and_what_it_speaks() {
         let directory = env::temp_dir().join(format!("sofya-server-{}", std::process::id()));
         let place = Place::inside(&directory, "main").unwrap();
-        for (said, understood) in [("", (None, 1)), ("123", (Some(123), 2)), ("123 7", (Some(123), 7))] {
+        for (said, understood) in [
+            ("", (None, 1..=1)),
+            ("123", (Some(123), 2..=2)),
+            ("123 7", (Some(123), 7..=7)),
+            ("123 2 7", (Some(123), 2..=7)),
+        ] {
             fs::write(&place.lock, said).unwrap();
             assert_eq!(server(&place), understood, "{said:?}");
         }

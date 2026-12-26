@@ -70,6 +70,14 @@ pub struct Update {
     pub parsing: Duration,
 }
 
+/// What else there is to know about a screen, since version 3. All of it comes each time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Extras {
+    /// The column and row where text goes, even while the program hides the cursor. None when that's
+    /// out of sight.
+    pub caret: Option<[u16; 2]>,
+}
+
 /// The whole of one line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
@@ -91,6 +99,7 @@ pub struct Frame {
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
     pub parsing: Duration,
+    pub extras: Extras,
 }
 
 impl Frame {
@@ -98,7 +107,8 @@ impl Frame {
         self.cells.chunks(usize::from(self.cols).max(1))
     }
 
-    /// The server sends every line of a screen whose size changed.
+    /// The server sends every line of a screen whose size changed. The extras are only what can be
+    /// told without them, as when the server is too old to send any.
     pub fn apply(&mut self, update: Update) {
         let width = usize::from(update.cols);
         self.cols = update.cols;
@@ -119,6 +129,7 @@ impl Frame {
         self.background = update.background;
         self.foreground = update.foreground;
         self.cursor = update.cursor;
+        self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]) };
         self.title = update.title;
         self.parsing = update.parsing;
     }

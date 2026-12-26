@@ -8,7 +8,7 @@ use libghostty_vt::{
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use sofya_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Underline, Update};
+use sofya_wire::{Cell, Cursor, Extras, Line, Look, Rgb, Shape, Underline, Update};
 
 /// Keeps what reading a screen needs between frames, so that only the rows that
 /// changed are read again.
@@ -31,20 +31,21 @@ impl Camera {
     }
 
     /// What changed since the last time, or `everything`.
-    pub fn shoot(&mut self, terminal: &Terminal<'_>, everything: bool) -> Result<Update> {
+    pub fn shoot(&mut self, terminal: &Terminal<'_>, everything: bool) -> Result<(Update, Extras)> {
         let snapshot = self.state.update(terminal)?;
         let colors = snapshot.colors()?;
         let cursor = snapshot.cursor()?;
         let (cols, rows) = (snapshot.cols()?, snapshot.rows()?);
         let everything = everything || snapshot.dirty()? == Dirty::Full;
+        let caret = cursor.viewport.map(|at| [at.x - u16::from(at.at_wide_tail), at.y]);
         let mut update = Update {
             cols,
             rows,
             background: rgb(colors.background),
             foreground: rgb(colors.foreground),
-            cursor: cursor.viewport.filter(|_| cursor.visible).map(|at| Cursor {
-                col: at.x - u16::from(at.at_wide_tail),
-                row: at.y,
+            cursor: caret.filter(|_| cursor.visible).map(|[col, row]| Cursor {
+                col,
+                row,
                 shape: shape(cursor.visual_style),
                 blinking: cursor.blinking,
                 color: rgb(colors.cursor.unwrap_or(colors.foreground)),
@@ -66,7 +67,7 @@ impl Camera {
             }
         }
         snapshot.clean()?;
-        Ok(update)
+        Ok((update, Extras { caret }))
     }
 }
 
@@ -139,7 +140,7 @@ mod tests {
         terminal.vt_write(output);
         let mut camera = Camera::new().unwrap();
         let mut frame = Frame::default();
-        frame.apply(camera.shoot(&terminal, true).unwrap());
+        frame.apply(camera.shoot(&terminal, true).unwrap().0);
         (terminal, camera, frame)
     }
 
@@ -170,21 +171,33 @@ mod tests {
     fn a_second_shot_brings_only_what_changed() {
         let (mut terminal, mut camera, mut frame) = film(3, 2, b"one\r\ntwo");
         terminal.vt_write(b"\rTWO");
-        let update = camera.shoot(&terminal, false).unwrap();
+        let update = camera.shoot(&terminal, false).unwrap().0;
         assert_eq!(update.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
         frame.apply(update);
         assert_eq!(frame.text(), "one\nTWO");
-        assert_eq!(camera.shoot(&terminal, true).unwrap().lines.len(), 2, "a window that just came needs it all");
+        assert_eq!(camera.shoot(&terminal, true).unwrap().0.lines.len(), 2, "a window that just came needs it all");
+    }
+
+    /// As editors do, and what is being typed has to go somewhere all the same.
+    #[test]
+    fn a_hidden_cursor_is_still_somewhere() {
+        let (mut terminal, mut camera, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
+        let (update, extras) = camera.shoot(&terminal, false).unwrap();
+        assert_eq!((update.cursor, extras.caret), (None, Some([3, 1])));
+        terminal.vt_write("\x1b[?25h\r日\x1b[D".as_bytes());
+        let (update, extras) = camera.shoot(&terminal, false).unwrap();
+        assert_eq!(extras.caret, Some([0, 1]), "in the first of its two cells");
+        assert_eq!(update.cursor.map(|cursor| [cursor.col, cursor.row]), extras.caret);
     }
 
     #[test]
     fn a_selection_alone_is_a_change_too() {
         let (terminal, mut camera, mut frame) = film(5, 2, b"one\r\ntwo");
         terminal.set_selection(terminal.select_all().unwrap()).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap());
+        frame.apply(camera.shoot(&terminal, false).unwrap().0);
         assert_eq!(frame.selected, [Some([0, 4]), Some([0, 2])]);
         terminal.set_selection(None).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap());
+        frame.apply(camera.shoot(&terminal, false).unwrap().0);
         assert_eq!(frame.selected, [None, None]);
     }
 
@@ -192,7 +205,7 @@ mod tests {
     fn a_narrower_screen_reflows_what_was_written() {
         let (mut terminal, mut camera, mut frame) = film(6, 2, b"abcdef");
         terminal.resize(3, 2, 10, 20).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap());
+        frame.apply(camera.shoot(&terminal, false).unwrap().0);
         assert_eq!((frame.cols, frame.cells.len()), (3, 6));
         assert_eq!(frame.text(), "abc\ndef");
     }

@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_wire::{Request, VERSION};
 use winit::dpi::PhysicalSize;
 
 use crate::{
@@ -16,7 +15,6 @@ use crate::{
     app::Options,
     link::{Link, News},
     painter::{CursorLook, Gpu, Painter, Scene},
-    theme::THEME,
     window::{SIZE, grid_size, origin},
 };
 
@@ -30,10 +28,9 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let mut painter = painter(options.font_size * SCALE)?;
     let origin = origin(1, SCALE);
     let size = grid_size([width, height], origin, painter.set_font_size(options.font_size * SCALE));
-    let attach = Request::Attach { version: VERSION, size, colors: Box::new(THEME) };
     let session = options.one()?;
     let (tell, news) = mpsc::channel();
-    let link = Link::open(session, &attach, move |news| {
+    let link = Link::open(session, size, move |news| {
         let _ = tell.send(news); // it fails once the picture is taken
     })?;
     let end = Instant::now() + POSE;

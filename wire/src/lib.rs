@@ -11,15 +11,31 @@ mod frame;
 mod place;
 mod post;
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
-pub use frame::{Cell, Cursor, Frame, Line, Look, Shape, Underline, Update};
+pub use frame::{Cell, Cursor, Extras, Frame, Line, Look, Shape, Underline, Update};
 pub use place::{Place, listen};
 pub use post::Inbox;
 pub use post::pack;
 
-/// Both sides must agree on it. Any change to the messages changes it.
-pub const VERSION: u32 = 2;
+/// The versions of the messages that this build speaks.
+///
+/// A shell keeps the server it was born with, and the app is replaced meanwhile, so each side has to
+/// get along with an older other one: the server writes its versions down, and the window attaches
+/// with the newest that both speak.
+///
+/// That takes no code for each version as long as what was said once keeps its bytes. New messages
+/// go after the others, in a new version, and none that's here changes.
+pub const VERSIONS: RangeInclusive<u32> = 2..=3;
+
+/// The newest one that they speak too.
+#[must_use]
+pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
+    let newest = *VERSIONS.end().min(theirs.end());
+    (VERSIONS.contains(&newest) && theirs.contains(&newest)).then_some(newest)
+}
 
 pub type Rgb = [u8; 3];
 
@@ -46,15 +62,36 @@ pub enum Request {
     Resize(Size),
 }
 
+impl Request {
+    /// The first version that has it. A server of one before would hang up.
+    #[must_use]
+    pub const fn since(&self) -> u32 {
+        match self {
+            Self::Attach { .. }
+            | Self::Key(_)
+            | Self::Text(_)
+            | Self::Paste(_)
+            | Self::Pointer(_)
+            | Self::Copy
+            | Self::Find(_)
+            | Self::Focus(_)
+            | Self::Resize(_) => 2,
+        }
+    }
+}
+
 /// What the server answers. When the shell ends, it hangs up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
+    /// The screen, for a window of version 2.
     Update(Update),
     /// Text for the clipboard: what was selected, or what a program copied.
     Clipboard(String),
     Link(Option<Link>),
     /// And why.
     Refused(String),
+    /// The screen, since version 3.
+    Screen(Update, Extras),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,4 +168,80 @@ pub enum Action {
     Press,
     Repeat,
     Release,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_builds_speak_the_newest_version_that_both_know() {
+        assert_eq!(shared(&VERSIONS), Some(*VERSIONS.end()));
+        assert_eq!(shared(&(2..=2)), Some(2), "an older server");
+        assert_eq!(shared(&(3..=9)), Some(3), "a newer one that remembers us");
+        assert_eq!(shared(&(1..=1)), None);
+        assert_eq!(shared(&(8..=9)), None, "and one that doesn't");
+    }
+
+    /// Whoever changes one of these leaves the shells that run without a window. The bytes are from
+    /// the last build that spoke version 2 alone.
+    #[test]
+    fn what_version_2_said_keeps_its_bytes() {
+        let size = Size { cols: 80, rows: 24, cell: [10, 20] };
+        let colors = Colors { foreground: [1, 2, 3], background: [4, 5, 6], cursor: [7, 8, 9], palette: [[10; 3]; 16] };
+        let key = Key {
+            code: "KeyA".into(),
+            action: Action::Repeat,
+            shift: true,
+            ctrl: false,
+            alt: true,
+            plain: Some('a'),
+            text: Some("A".into()),
+        };
+        let pointer = Pointer { act: Act::Wheel(-3), at: [300, -5], shift: false, ctrl: true, alt: false };
+        let click = Pointer { act: Act::Press(Button::Right), ..pointer };
+        let requests = [
+            Request::Attach { version: 2, size, colors: Box::new(colors) },
+            Request::Key(key),
+            Request::Text("é".into()),
+            Request::Paste("a\n".into()),
+            Request::Pointer(pointer),
+            Request::Pointer(click),
+            Request::Copy,
+            Request::Find([3, 400]),
+            Request::Focus(true),
+            Request::Resize(size),
+        ];
+        assert!(requests.iter().all(|request| request.since() == 2));
+        let look = Look { wide: true, bold: false, italic: true, strikethrough: false };
+        let underline = Some((Underline::Curly, [1, 2, 3]));
+        let cell = Cell { text: "日".into(), look, fg: [9; 3], bg: Some([8; 3]), underline };
+        let cursor = Cursor { col: 1, row: 2, shape: Shape::Bar, blinking: true, color: [5; 3] };
+        let update = Update {
+            cols: 2,
+            rows: 1,
+            background: [1; 3],
+            foreground: [2; 3],
+            cursor: Some(cursor),
+            title: "vim".into(),
+            lines: vec![Line { row: 0, selected: Some([0, 1]), cells: vec![cell, Cell::default()] }],
+            parsing: std::time::Duration::new(1, 300),
+        };
+        let link = Link { address: "https://a.b".into(), start: [1, 2], cells: 300 };
+        let replies = [
+            Reply::Update(update),
+            Reply::Clipboard("x".into()),
+            Reply::Link(Some(link)),
+            Reply::Link(None),
+            Reply::Refused("no".into()),
+        ];
+        let mut bytes = vec![];
+        for request in &requests {
+            pack(request, &mut bytes).unwrap();
+        }
+        for reply in &replies {
+            pack(reply, &mut bytes).unwrap();
+        }
+        assert_eq!(bytes, include_bytes!("version2.bin"));
+    }
 }

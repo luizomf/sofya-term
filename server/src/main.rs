@@ -24,7 +24,7 @@ use std::{
 };
 
 use rustix::fs::{FlockOperation, flock};
-use sofya_wire::{Place, VERSION, listen};
+use sofya_wire::{Place, VERSIONS, listen};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -48,9 +48,10 @@ fn main() -> Outcome<()> {
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
-    // For a window of another version, which can't ask: who to end, and why not to try.
+    // For the windows: whom to end, and which versions to speak. One that knows only the oldest
+    // reads no further than that, and gets it.
     lock.set_len(0)?;
-    write!(lock, "{} {VERSION}", std::process::id())?;
+    write!(lock, "{} {} {}", std::process::id(), VERSIONS.start(), VERSIONS.end())?;
     let listener = listen(&place.socket)?; // one that's there is from a server that died: we hold the lock
     listener.set_nonblocking(true)?;
     let ended = session::run(&listener, &command, &place.tab);

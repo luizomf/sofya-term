@@ -615,12 +615,12 @@ impl Session {
             return Ok(());
         }
         let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
-        let mut update = self.camera.shoot(&self.terminal, window.fresh)?;
+        let (mut update, extras) = self.camera.shoot(&self.terminal, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
         self.stale = false;
         self.next_frame = Instant::now() + FRAME;
-        let _ = window.tell(&Reply::Update(update)); // if it's gone, the next `poll` says so
+        let _ = window.show(update, extras); // if it's gone, the next `poll` says so
         Ok(())
     }
 }

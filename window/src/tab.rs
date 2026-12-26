@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sofya_wire::{Place, Request, Size, VERSION};
+use sofya_wire::{Place, Request, Size};
 use winit::window::WindowId;
 
 use crate::{
@@ -12,7 +12,6 @@ use crate::{
     link::{Link, News},
     note::{Note, forget},
     sessions::{Session, folder},
-    theme::THEME,
 };
 
 /// Until the program gives a title.
@@ -59,8 +58,7 @@ impl Tab {
         let (name, place, note) = (session.name.clone(), session.place.clone(), session.note.clone());
         // Before the server hears of it: a window that loses the session reads whose it is now.
         note.write(&place);
-        let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
-        let link = Link::open(session, &attach, move |news| tell(Told::Tab(id, news)))?;
+        let link = Link::open(session, grid, move |news| tell(Told::Tab(id, news)))?;
         Ok(Self { id, link, session: name, place, note, said: String::new(), title: String::new(), grid })
     }
 

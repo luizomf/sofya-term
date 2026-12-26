@@ -10,11 +10,12 @@ use std::{
     time::Duration,
 };
 
-use sofya_wire::{Frame, Inbox, Place, Reply, Request, pack};
+use sofya_wire::{Frame, Inbox, Place, Reply, Request, Size, VERSIONS, pack};
 
 use crate::{
     Outcome,
-    sessions::{Claim, Session, how_to_end, speaks_our_version},
+    sessions::{Claim, Session, how_to_end, version},
+    theme::THEME,
 };
 
 /// How often a link that nobody looks at takes what came. The server makes no frame before the last
@@ -35,6 +36,8 @@ pub enum News {
 
 pub struct Link {
     stream: UnixStream,
+    /// What the server speaks.
+    version: u32,
     frame: Arc<Mutex<Frame>>,
     pace: Arc<Pace>,
     thread: Option<JoinHandle<()>>,
@@ -61,11 +64,13 @@ impl Pace {
 }
 
 impl Link {
-    /// Shows a session. `tell` runs on a thread of its own.
-    pub fn open(session: Session, attach: &Request, tell: impl Fn(News) + Send + 'static) -> Outcome<Self> {
+    /// Shows a session in a window with so many cells. `tell` runs on a thread of its own.
+    pub fn open(session: Session, size: Size, tell: impl Fn(News) + Send + 'static) -> Outcome<Self> {
         let Session { stream, claim, place, .. } = session;
-        let mut link = Self { stream, frame: Arc::default(), pace: Arc::default(), thread: None };
-        link.send(attach);
+        // With none in common, the server says so itself.
+        let version = version(&place).unwrap_or(*VERSIONS.end());
+        let mut link = Self { stream, version, frame: Arc::default(), pace: Arc::default(), thread: None };
+        link.send(&Request::Attach { version, size, colors: Box::new(THEME) });
         let (stream, frame, pace) = (link.stream.try_clone()?, Arc::clone(&link.frame), Arc::clone(&link.pace));
         let thread = thread::Builder::new().name("link".into()).spawn(move || {
             let news = follow(stream, &claim, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
@@ -75,7 +80,12 @@ impl Link {
         Ok(link)
     }
 
+    /// What an older server doesn't know is left out: it would hang up, and leave its shell with no
+    /// window that shows it.
     pub fn send(&self, request: &Request) {
+        if request.since() > self.version {
+            return;
+        }
         let mut bytes = vec![];
         // It fails when the server is gone, and the other thread is already saying so.
         let _ = pack(request, &mut bytes).and_then(|()| (&self.stream).write_all(&bytes));
@@ -105,7 +115,7 @@ impl Drop for Link {
 
 /// A server of another version goes on, out of reach.
 fn explain(error: &io::Error, place: &Place) -> String {
-    if speaks_our_version(place) {
+    if version(place).is_some() {
         return error.to_string();
     }
     format!("{error}. To end it, and what runs in it: {}", how_to_end(place))
@@ -123,9 +133,9 @@ fn follow(
     let mut fed = false;
     loop {
         match inbox.take()? {
-            Some(Reply::Update(update)) => {
+            Some(reply @ (Reply::Update(_) | Reply::Screen(..))) => {
                 claim.hold(); // ours as soon as the window that had it leaves
-                frame.lock().unwrap_or_else(PoisonError::into_inner).apply(update);
+                show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
                 tell(News::NewFrame);
                 fed = true;
             }
@@ -145,14 +155,62 @@ fn follow(
     }
 }
 
+fn show(reply: Reply, frame: &mut Frame) {
+    match reply {
+        Reply::Update(update) => frame.apply(update),
+        Reply::Screen(update, extras) => {
+            frame.apply(update);
+            frame.extras = extras;
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process, sync::mpsc, time::Instant};
 
-    use sofya_wire::{Update, VERSION};
+    use sofya_wire::{Cursor, Extras, Shape, Update};
 
     use super::*;
     use crate::note::Note;
+
+    const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
+
+    /// Of a link to a server that wrote this down: how it attached, and what it was sent besides.
+    fn attached_to(said: &str) -> u32 {
+        let directory = env::temp_dir().join(format!("sofya-speaks-{}-{}", process::id(), said.len()));
+        let place = Place::inside(&directory, "main").unwrap();
+        fs::write(&place.lock, said).unwrap();
+        let claim = Claim::new(&place).unwrap();
+        let (stream, mut server) = UnixStream::pair().unwrap();
+        let session = Session { name: "main".into(), stream, claim, place, note: Note::default() };
+        drop(Link::open(session, SIZE, |_| ()).unwrap());
+        fs::remove_dir_all(&directory).unwrap();
+        let mut inbox = Inbox::default();
+        while inbox.fill(&mut server).unwrap() {}
+        let Some(Request::Attach { version, .. }) = inbox.take().unwrap() else { panic!("it attaches first") };
+        version
+    }
+
+    #[test]
+    fn each_server_is_spoken_to_in_its_own_version() {
+        assert_eq!(attached_to("123 2"), 2, "one that was there before this build");
+        assert_eq!(attached_to("123 2 3"), 3);
+        assert_eq!(attached_to("123 2 900"), *VERSIONS.end(), "a newer one that still knows us");
+    }
+
+    #[test]
+    fn without_extras_the_caret_is_where_the_cursor_shows() {
+        let cursor = Cursor { col: 3, row: 1, shape: Shape::Block, blinking: false, color: [0; 3] };
+        let mut frame = Frame::default();
+        show(Reply::Update(Update { cursor: Some(cursor), ..Update::default() }), &mut frame);
+        assert_eq!(frame.extras.caret, Some([3, 1]));
+        show(Reply::Update(Update::default()), &mut frame);
+        assert_eq!(frame.extras.caret, None);
+        show(Reply::Screen(Update::default(), Extras { caret: Some([7, 0]) }), &mut frame);
+        assert_eq!((frame.cursor, frame.extras.caret), (None, Some([7, 0])));
+    }
 
     #[test]
     fn a_link_that_nobody_looks_at_takes_its_time() {
@@ -163,7 +221,7 @@ mod tests {
         let (stream, mut server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
         let session = Session { name: "main".into(), stream, claim, place, note: Note::default() };
-        let link = Link::open(session, &Request::Copy, move |news| tell.send(news).unwrap_or_default()).unwrap();
+        let link = Link::open(session, SIZE, move |news| tell.send(news).unwrap_or_default()).unwrap();
         let mut frame = vec![];
         pack(&Reply::Update(Update::default()), &mut frame).unwrap();
         for _ in 0..3 {
@@ -191,9 +249,9 @@ mod tests {
         let directory = env::temp_dir().join(format!("sofya-explain-{}", process::id()));
         let place = Place::inside(&directory, "main").unwrap();
         let error = io::Error::other("vim didn't start");
-        fs::write(&place.lock, format!("123 {VERSION}")).unwrap();
+        fs::write(&place.lock, "123 2").unwrap();
         assert_eq!(explain(&error, &place), "vim didn't start");
-        fs::write(&place.lock, format!("123 {}", VERSION + 1)).unwrap();
+        fs::write(&place.lock, format!("123 {}", VERSIONS.end() + 1)).unwrap();
         assert!(explain(&error, &place).ends_with("kill 123"));
         fs::remove_dir_all(&directory).unwrap();
     }

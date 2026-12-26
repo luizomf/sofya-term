@@ -140,6 +140,11 @@ carries only the rows that changed, and one is made only when the window took th
 window skips frames, and never holds the shell. The window sends its colors when it attaches, since
 programs ask for them.
 
+A shell keeps the server it was born with, so a new build has to go on with the servers of older
+ones, and the other way around. Each writes down which versions of the messages it speaks, and the
+window takes the newest that both know. A message never changes: what's new goes after the others,
+and a shell from before does without it until it ends.
+
 [libghostty-vt](https://lib.ghostty.org/vt/) is the emulator, through
 [libghostty-rs](https://github.com/Uzaaft/libghostty-rs). The way letters are measured, fitted
 and drawn follows Ghostty step by step, with two exceptions. A sign that comes from another font,

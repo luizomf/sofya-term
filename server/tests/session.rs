@@ -11,7 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_wire::{Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSION, pack};
+use sofya_wire::{
+    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSIONS, pack,
+};
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -63,7 +65,7 @@ impl Server {
 
     fn window(&self) -> Window {
         let mut window = self.stranger();
-        window.ask(&attach(VERSION));
+        window.ask(&attach(*VERSIONS.end()));
         window
     }
 }
@@ -123,7 +125,7 @@ impl Window {
         loop {
             match self.hear().expect("the server is there") {
                 Reply::Clipboard(text) => return text,
-                Reply::Update(update) => self.frame.apply(update),
+                Reply::Screen(update, _) => self.frame.apply(update),
                 other => panic!("not a copy, but {other:?}"),
             }
         }
@@ -155,7 +157,10 @@ impl Window {
         while !done(&self.frame) {
             assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
             match self.hear() {
-                Some(Reply::Update(update)) => self.frame.apply(update),
+                Some(Reply::Screen(update, extras)) => {
+                    self.frame.apply(update);
+                    self.frame.extras = extras;
+                }
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
             }
@@ -235,8 +240,22 @@ fn a_window_from_another_version_is_told_so() {
     let server = Server::start("version", &sh("echo hello; sleep 60"));
     let _window = server.window();
     let mut stranger = server.stranger();
-    stranger.ask(&attach(VERSION + 1));
+    stranger.ask(&attach(VERSIONS.end() + 1));
     assert!(matches!(stranger.hear(), Some(Reply::Refused(_))));
+}
+
+/// The app was replaced under one that still runs, or an older one was put back.
+#[test]
+fn an_older_window_goes_on_with_a_newer_server() {
+    let server = Server::start("older", &sh("printf 'hello\\033[?25l'; sleep 60"));
+    let mut older = server.stranger();
+    let said = fs::read_to_string(&server.place.lock).unwrap();
+    assert_eq!(said.split_whitespace().nth(1), Some("2"), "all that a window of version 2 reads, and it wants a 2");
+    older.ask(&attach(2));
+    let screen = older.hear();
+    let Some(Reply::Update(update)) = screen else { panic!("it only knows updates, and got {screen:?}") };
+    assert_eq!((update.cols, update.rows), (SIZE.cols, SIZE.rows));
+    server.window().until(|frame| frame.cursor.is_none() && frame.extras.caret == Some([5, 0]), "a hidden cursor");
 }
 
 #[test]
@@ -461,7 +480,7 @@ fn a_shell_whose_last_command_failed_is_over_like_any_other() {
     window.see("$");
     window.type_in("false; exit\r");
     while let Some(reply) = window.hear() {
-        assert!(matches!(reply, Reply::Update(_)), "{reply:?}");
+        assert!(matches!(reply, Reply::Screen(..)), "{reply:?}");
     }
 }
 

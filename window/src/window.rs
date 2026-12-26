@@ -731,10 +731,10 @@ impl TerminalWindow {
     }
 
     /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
-    /// input method suggests. While a program hides the cursor, that's where it was last seen.
+    /// input method suggests. When that's out of sight, it's where it was last seen.
     fn place_caret(&mut self) {
-        let Some(cursor) = self.tab().link.frame().cursor else { return };
-        let caret = caret([cursor.col, cursor.row], self.grid.cell, self.origin());
+        let Some(at) = self.tab().link.frame().extras.caret else { return };
+        let caret = caret(at, self.grid.cell, self.origin());
         if caret != self.caret {
             self.caret = caret;
             let [left, top, width, height] = caret;

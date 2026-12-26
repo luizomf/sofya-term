@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustix::event::PollFlags;
-use sofya_wire::{Inbox, Reply, Request, VERSION, pack};
+use sofya_wire::{Extras, Inbox, Reply, Request, Update, VERSIONS, pack};
 
 pub struct Guest {
     pub stream: UnixStream,
@@ -17,12 +17,14 @@ pub struct Guest {
     pub attached: Option<Instant>,
     /// It has seen nothing yet, so the next update has every line.
     pub fresh: bool,
+    /// What it speaks. Nothing, until it attaches.
+    version: u32,
 }
 
 impl Guest {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
-        Ok(Self { stream, inbox: Inbox::default(), outbox: vec![], attached: None, fresh: true })
+        Ok(Self { stream, inbox: Inbox::default(), outbox: vec![], attached: None, fresh: true, version: 0 })
     }
 
     pub fn waiting_for(&self) -> PollFlags {
@@ -47,14 +49,20 @@ impl Guest {
     /// What it asked next, if anything. An error when it makes no sense to this version.
     pub fn request(&mut self) -> io::Result<Option<Request>> {
         let request = self.inbox.take()?;
-        if let Some(Request::Attach { version, .. }) = request
-            && version != VERSION
-        {
-            let reason = format!("this server speaks version {VERSION}, and the window {version}");
-            self.tell(&Reply::Refused(reason.clone()))?;
-            return Err(io::Error::new(ErrorKind::InvalidData, reason));
+        if let Some(Request::Attach { version, .. }) = request {
+            if !VERSIONS.contains(&version) {
+                let (oldest, newest) = VERSIONS.into_inner();
+                let reason = format!("this server speaks versions {oldest} to {newest}, and the window {version}");
+                self.tell(&Reply::Refused(reason.clone()))?;
+                return Err(io::Error::new(ErrorKind::InvalidData, reason));
+            }
+            self.version = version;
         }
         Ok(request)
+    }
+
+    pub fn show(&mut self, update: Update, extras: Extras) -> io::Result<()> {
+        self.tell(&if self.version < 3 { Reply::Update(update) } else { Reply::Screen(update, extras) })
     }
 
     pub fn tell(&mut self, reply: &Reply) -> io::Result<()> {

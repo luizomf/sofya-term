@@ -456,15 +456,10 @@ fn compose(
         }
     }
 
-    // What is being composed shows even while the cursor blinks.
-    let shows = look != CursorLook::Hidden || !composing.is_empty();
-    let Some(cursor) = frame.cursor.filter(|_| shows) else { return Ok(()) };
-    let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
-    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(()) };
-    let at = place(x, y);
-    if !composing.is_empty() {
+    // What is being composed shows wherever it goes, whether or not the program shows a cursor there.
+    if let Some([x, y]) = frame.extras.caret.filter(|_| !composing.is_empty()) {
         for (offset, character) in composing.chars().enumerate() {
-            let at = place(x + offset, y);
+            let at = place(usize::from(x) + offset, y.into());
             quads.push(Quad::solid(at, [width, height], frame.background));
             let fg = frame.foreground;
             let underline = Some((Underline::Single, fg));
@@ -478,6 +473,10 @@ fn compose(
         }
         return Ok(());
     }
+    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Ok(()) };
+    let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
+    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(()) };
+    let at = place(x, y);
     let line = underline[1];
     let wide = if cell.look.wide { 2 * width } else { width };
     let shape = if look == CursorLook::Idle { Shape::HollowBlock } else { cursor.shape };
@@ -565,7 +564,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::Cursor;
+    use sofya_wire::{Cursor, Extras};
 
     use super::*;
     use crate::shot;
@@ -649,10 +648,13 @@ mod tests {
     #[test]
     fn a_dead_key_shows_whether_or_not_the_cursor_does() {
         let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: true, color: [8; 3] };
-        let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), ..Frame::default() };
+        let extras = Extras { caret: Some([0, 0]) };
+        let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), extras, ..Frame::default() };
         let shown = quads_composing(&frame, CursorLook::Active, "´");
         assert_eq!(shown.len(), 4, "the window, its cell, a line under it and the accent");
-        assert_eq!(quads_composing(&frame, CursorLook::Hidden, "´"), shown);
+        assert_eq!(quads_composing(&frame, CursorLook::Hidden, "´"), shown, "between two blinks");
+        let hidden = Frame { cursor: None, ..frame };
+        assert_eq!(quads_composing(&hidden, CursorLook::Active, "´"), shown, "in a program that draws its own");
     }
 
     #[test]
