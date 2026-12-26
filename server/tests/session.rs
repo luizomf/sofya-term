@@ -12,7 +12,8 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Scroll, Size, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Notice, Place, Pointer, Progress, Reply, Request, Scroll, Size,
+    State, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -646,6 +647,78 @@ fn the_keys_go_through_what_scrolled_away_and_select_it_all() {
     window.ask(&Request::Copy);
     let copied = window.copied();
     assert_eq!((copied.lines().next(), copied.lines().last()), (Some("line 1"), Some("line 50")));
+}
+
+/// The next reply that isn't a frame.
+fn call(window: &mut Window) -> Reply {
+    loop {
+        match window.hear().expect("the server is there") {
+            Reply::Screen(update, extras) => {
+                window.frame.apply(update);
+                window.frame.extras = extras;
+            }
+            other => return other,
+        }
+    }
+}
+
+#[test]
+fn a_program_can_ring_and_tell_and_says_it_once_however_loud_it_is() {
+    let script = r"read -r _; n=0; while [ $n -lt 1000 ]; do n=$((n+1)); printf '\a\033]9;again\033\\'; done
+        printf '\033]777;notify;Tests;all pass\033\\'; read -r _; echo quiet; sleep 60";
+    let server = Server::start("calls", &sh(script));
+    let mut window = server.window();
+    window.type_in("\r");
+    let last = Notice { title: "Tests".into(), body: "all pass".into() };
+    let mut heard = vec![];
+    while heard.last() != Some(&Reply::Notice(last.clone())) {
+        heard.push(call(&mut window));
+    }
+    assert_eq!(heard.first(), Some(&Reply::Bell));
+    assert!(heard.len() < 200, "each frame tells once, and it told {} times", heard.len());
+    window.type_in("\r");
+    window.see("quiet"); // or it would panic with what else came
+}
+
+#[test]
+fn what_rang_with_no_window_is_old_news() {
+    let server = Server::start("rang", &sh(r"echo ready; sleep 0.5; printf '\a\033]9;old\033\\later'; sleep 60"));
+    let mut window = server.window();
+    window.see("ready");
+    drop(window);
+    thread::sleep(Duration::from_secs(1));
+    let mut next = server.window();
+    next.see("later");
+    next.type_in("typed");
+    next.see("typed");
+}
+
+#[test]
+fn a_program_shows_how_far_it_is_until_it_takes_it_back() {
+    let script = r"for p in '1;40' '3' '2;70' '4;70' '0'; do printf '\033]9;4;%s\033\\' $p; read -r _; done";
+    let server = Server::start("progress", &sh(script));
+    let mut window = server.window();
+    let steps = [(State::Going, Some(40)), (State::Going, None), (State::Failed, Some(70)), (State::Paused, Some(70))];
+    for (state, percent) in steps {
+        let progress = Some(Progress { state, percent });
+        window.until(|frame| frame.extras.progress == progress, &format!("{progress:?}"));
+        window.type_in("\r");
+    }
+    window.until(|frame| frame.extras.progress.is_none(), "nothing in progress");
+}
+
+#[test]
+#[ignore = "it waits 15 seconds"]
+fn progress_that_nobody_repeats_is_forgotten() {
+    let server = Server::start("forget-progress", &sh(r"printf '\033]9;4;1;40\033\\'; sleep 60"));
+    let mut window = server.window();
+    window.until(|frame| frame.extras.progress.is_some(), "some progress");
+    window.stream.set_read_timeout(Some(PATIENCE * 2)).unwrap();
+    while window.frame.extras.progress.is_some() {
+        let Some(Reply::Screen(update, extras)) = window.hear() else { panic!("only frames come") };
+        window.frame.apply(update);
+        window.frame.extras = extras;
+    }
 }
 
 #[test]

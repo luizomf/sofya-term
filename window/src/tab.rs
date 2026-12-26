@@ -10,6 +10,7 @@ use winit::window::WindowId;
 
 use crate::{
     Outcome,
+    calls::Calls,
     door::{Ask, Caller},
     keys::Shortcut,
     link::{Link, News},
@@ -31,6 +32,8 @@ pub enum Told {
     Opened,
     /// With no window to take the key.
     Pressed(Shortcut),
+    /// The user clicked on what a program in this session had to say.
+    Called(String),
     /// By another `sofya`, which waits for the answer.
     Asked(Ask, Caller),
     /// The user dragged this into the window.
@@ -50,6 +53,9 @@ pub struct Tab {
     /// As the program gave it.
     said: String,
     title: String,
+    /// It rang while nobody looked, and nobody has since.
+    pub rang: bool,
+    pub calls: Calls,
     grid: Size,
 }
 
@@ -62,7 +68,8 @@ impl Tab {
         // Before the server hears of it: a window that loses the session reads whose it is now.
         note.write(&place);
         let link = Link::open(session, grid, move |news| tell(Told::Tab(id, news)))?;
-        Ok(Self { id, link, session: name, place, note, said: String::new(), title: String::new(), grid })
+        let (said, title, calls) = (String::new(), String::new(), Calls::default());
+        Ok(Self { id, link, session: name, place, note, said, title, rang: false, calls, grid })
     }
 
     /// Tells the program how many cells it has, if it doesn't know.
@@ -105,6 +112,11 @@ impl Tab {
 
     pub fn title(&self) -> &str {
         if self.title.is_empty() { NAME } else { &self.title }
+    }
+
+    /// With a bell, if it rang.
+    pub fn label(&self) -> String {
+        if self.rang { format!("🔔 {}", self.title()) } else { self.title().into() }
     }
 }
 

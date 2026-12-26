@@ -15,7 +15,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-pub use frame::{Cell, Cursor, Extras, Frame, Line, Look, Shape, Underline, Update};
+pub use frame::{Cell, Cursor, Extras, Frame, Line, Look, Progress, Shape, State, Underline, Update};
 pub use place::{Place, listen};
 pub use post::Inbox;
 pub use post::pack;
@@ -101,6 +101,29 @@ pub enum Reply {
     Screen(Update, Extras),
     /// A paste that was held back: the program would take each line for a command, and run it.
     Risky(String),
+    /// A program rang.
+    Bell,
+    /// A program has something to say to its user, who may be elsewhere.
+    Notice(Notice),
+}
+
+impl Reply {
+    /// The first version that has it. A window of one before would hang up.
+    #[must_use]
+    pub const fn since(&self) -> u32 {
+        match self {
+            Self::Update(_) | Self::Clipboard(_) | Self::Link(_) | Self::Refused(_) => 2,
+            Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) => 3,
+        }
+    }
+}
+
+/// As the program wrote it, which may be anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    /// Empty when it gave none.
+    pub title: String,
+    pub body: String,
 }
 
 /// Through what scrolled away.
@@ -253,6 +276,7 @@ mod tests {
             Reply::Link(None),
             Reply::Refused("no".into()),
         ];
+        assert!(replies.iter().all(|reply| reply.since() == 2));
         let mut bytes = vec![];
         for request in &requests {
             pack(request, &mut bytes).unwrap();

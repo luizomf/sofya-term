@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use sofya_wire::{Frame, Inbox, Place, Reply, Request, Size, VERSIONS, pack};
+use sofya_wire::{Frame, Inbox, Notice, Place, Reply, Request, Size, VERSIONS, pack};
 
 use crate::{
     Outcome,
@@ -30,6 +30,9 @@ pub enum News {
     Copied(String),
     /// Text that waits for its user to say whether to paste it.
     Risky(String),
+    Bell,
+    /// What a program has to say.
+    Notice(Notice),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
@@ -143,6 +146,8 @@ fn follow(
             }
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
+            Some(Reply::Bell) => tell(News::Bell),
+            Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
             Some(Reply::Link(link)) => tell(News::Found(link)),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None => {
@@ -212,7 +217,7 @@ mod tests {
         assert_eq!(frame.extras.caret, Some([3, 1]));
         show(Reply::Update(Update::default()), &mut frame);
         assert_eq!(frame.extras.caret, None);
-        show(Reply::Screen(Update::default(), Extras { caret: Some([7, 0]) }), &mut frame);
+        show(Reply::Screen(Update::default(), Extras { caret: Some([7, 0]), ..Extras::default() }), &mut frame);
         assert_eq!((frame.cursor, frame.extras.caret), (None, Some([7, 0])));
     }
 

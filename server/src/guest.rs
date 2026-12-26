@@ -17,14 +17,21 @@ pub struct Guest {
     pub attached: Option<Instant>,
     /// It has seen nothing yet, so the next update has every line.
     pub fresh: bool,
-    /// What it speaks. Nothing, until it attaches.
+    /// What it speaks. The oldest there is, until it says so.
     version: u32,
 }
 
 impl Guest {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
-        Ok(Self { stream, inbox: Inbox::default(), outbox: vec![], attached: None, fresh: true, version: 0 })
+        Ok(Self {
+            stream,
+            inbox: Inbox::default(),
+            outbox: vec![],
+            attached: None,
+            fresh: true,
+            version: *VERSIONS.start(),
+        })
     }
 
     pub fn waiting_for(&self) -> PollFlags {
@@ -70,7 +77,11 @@ impl Guest {
         self.tell(&if self.version < 3 { Reply::Update(update) } else { Reply::Screen(update, extras) })
     }
 
+    /// What it wouldn't understand is left out.
     pub fn tell(&mut self, reply: &Reply) -> io::Result<()> {
+        if reply.since() > self.version {
+            return Ok(());
+        }
         pack(reply, &mut self.outbox)?;
         self.flush()
     }

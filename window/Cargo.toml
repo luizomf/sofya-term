@@ -17,6 +17,7 @@ serde.workspace = true
 sofya-app.workspace = true
 sofya-insert.workspace = true
 sofya-kernel.workspace = true
+sofya-notify.workspace = true
 sofya-wire.workspace = true
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
 winit = "=0.30.13"

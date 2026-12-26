@@ -279,6 +279,8 @@ impl ApplicationHandler<Told> for App {
             sofya_app::watch_keys(move |letter, shift| {
                 without_window(letter, shift).is_some_and(|key| proxy.send_event(Told::Pressed(key)).is_ok())
             });
+            let proxy = self.proxy.clone();
+            sofya_notify::when_clicked(move |session| drop(proxy.send_event(Told::Called(session))));
             self.open_door();
             let opened = self.options.windows().and_then(|windows| self.open_all(events, windows));
             self.settle(events, opened);
@@ -304,6 +306,12 @@ impl ApplicationHandler<Told> for App {
             Told::Opened => {}
             Told::Pressed(shortcut) => self.obey(events, &shortcut),
             Told::Asked(ask, caller) => self.hear(events, ask, caller),
+            // macOS brings the app to the front by itself, but not the right window.
+            Told::Called(session) => {
+                if let Some(window) = self.windows.iter_mut().find_map(|one| one.answer(&session).then_some(one)) {
+                    self.rising = (!window.raise()).then(|| window.id());
+                }
+            }
             Told::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
                     window.paste(text);

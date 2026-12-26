@@ -87,6 +87,20 @@ With two tabs or more there's a row of them above the terminal, each with the ti
 gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle; a click there is still for the tab below them.
 
+A program can call you while you look elsewhere. When one rings, its tab gets a 🔔 until you're back,
+and the icon in the Dock jumps once. When one has something to say (OSC 9 and 777), macOS shows it as
+a notification, and a click goes to its tab. The first time macOS asks whether Sofya may, and it
+needs the app: `target/release/sofya` alone can't. However loud a program is, it's heard once a
+second, and every five seconds if it only repeats itself. Nothing calls you from the tab that you're
+looking at, nor while no window shows it.
+
+One that says how far it is (OSC 9;4) gets a line along the top: blue, red when it failed, yellow
+when it waits, and darker when it doesn't know how long it will take.
+
+In tmux, a program has to send notifications past it (`allow-passthrough on`), and tmux tells of the
+progress of the pane in front if its settings say that the terminal knows it:
+`set -as terminal-features 'xterm-256color:progressbar'`.
+
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
 Links whose text isn't their address (OSC 8) open too. tmux drops them unless its settings say that
@@ -133,6 +147,7 @@ you paste into `sh` or an old ssh there.
 | `server` | `sofya-server`: the PTY, the emulator, and the way keys are written for the program |
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
+| `notify` | shows notifications |
 | `kernel` | knows in which folder a shell is, and one start of the Mac from another |
 | `quit` | lets the window ask before the app quits |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |

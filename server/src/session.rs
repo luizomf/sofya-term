@@ -20,7 +20,10 @@ use std::{
 use libghostty_vt::{
     Terminal,
     color::{PaletteIndex, Rgb as VtRgb},
-    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, OnSize, OnXtversion, Replied},
+    effect::{
+        ClipboardMime, ClipboardWrite, DesktopNotification, OnBell, OnClipboardWrite, OnDesktopNotification,
+        OnProgressReport, OnPtyWrite, OnSize, OnXtversion, ProgressReport, ProgressState, Replied,
+    },
     focus,
     key::Encoder,
     mode::Mode,
@@ -33,7 +36,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
-use sofya_wire::{Colors, Reply, Request, Rgb, Scroll, Size};
+use sofya_wire::{Colors, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State};
 
 use crate::{
     Outcome,
@@ -51,6 +54,8 @@ const FRAME: Duration = Duration::from_millis(8);
 const LINGER: Duration = Duration::from_micros(50);
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
+/// A program that dies doesn't take back how far it was, and one that lives says it again.
+const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
 const SCROLLBACK_LINES: usize = 30_000;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
 /// scrolls alone, colors, no cursor, and the mouse, the focus and the keys in its own terms.
@@ -248,6 +253,37 @@ struct Wishes {
     say: Vec<u8>,
     /// Programs may write to the clipboard. Nobody answers one that wants to read it.
     copy: Option<String>,
+    /// It rang, however many times, since a window last heard of it.
+    rang: bool,
+    /// The last thing it had to tell its user since then.
+    notice: Option<Notice>,
+    /// And when it said so.
+    progress: Option<(Progress, Instant)>,
+}
+
+impl OnBell for Wishes {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.rang = true;
+    }
+}
+
+impl OnDesktopNotification for Wishes {
+    fn on_desktop_notification<'t>(&mut self, _: &'t Terminal<'_>, notice: DesktopNotification<'t>) {
+        let [title, body] = [notice.title(), notice.body()].map(|text| String::from_utf8_lossy(text).into_owned());
+        self.notice = Some(Notice { title, body });
+    }
+}
+
+impl OnProgressReport for Wishes {
+    fn on_progress_report<'t>(&mut self, _: &'t Terminal<'_>, report: ProgressReport<'t>) {
+        let state = match report.state() {
+            Ok(ProgressState::Set | ProgressState::Indeterminate) => State::Going,
+            Ok(ProgressState::Error) => State::Failed,
+            Ok(ProgressState::Pause) => State::Paused,
+            _ => return self.progress = None,
+        };
+        self.progress = Some((Progress { state, percent: report.progress() }, Instant::now()));
+    }
 }
 
 impl OnPtyWrite for Wishes {
@@ -311,7 +347,10 @@ impl Session {
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
         terminal
-            .register_effects(Wishes { size, say: vec![], copy: None })?
+            .register_effects(Wishes { size, say: vec![], copy: None, rang: false, notice: None, progress: None })?
+            .with_on_bell()?
+            .with_on_desktop_notification()?
+            .with_on_progress_report()?
             .with_on_pty_write()?
             .with_on_clipboard_write()?
             .with_on_size()?
@@ -413,6 +452,7 @@ impl Session {
                 return Ok(());
             }
             self.drag_on()?;
+            self.forget_progress()?;
             self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
             self.show()?;
@@ -431,7 +471,9 @@ impl Session {
         let due = self.stale && self.guests.iter().any(Guest::ready);
         let frame = due.then(|| self.wait_for_frame());
         let tick = self.hand.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
-        sleep(&mut waiting, frame.into_iter().chain(tick).min())?;
+        let progress = self.terminal.effect_handler::<Wishes>()?.progress;
+        let progress = progress.map(|(_, since)| LONGEST_PROGRESS.saturating_sub(since.elapsed()));
+        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
         let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
@@ -625,14 +667,27 @@ impl Session {
         Ok(())
     }
 
-    /// Does what the terminal wants done.
+    fn forget_progress(&mut self) -> Outcome<()> {
+        let progress = &mut self.terminal.effect_handler_mut::<Wishes>()?.progress;
+        if progress.is_some_and(|(_, since)| since.elapsed() >= LONGEST_PROGRESS) {
+            *progress = None;
+            self.stale = true;
+        }
+        Ok(())
+    }
+
+    /// Does what the terminal wants done. With no window there's nobody to copy, ring or tell for,
+    /// and the next one doesn't hear of what's long past.
     fn grant(&mut self) -> Outcome<()> {
         let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
         self.outgoing.append(&mut wishes.say);
-        if let Some(text) = wishes.copy.take()
-            && let Some(window) = self.guests.iter_mut().find(|guest| guest.attached.is_some())
-        {
-            let _ = window.tell(&Reply::Clipboard(text)); // if it's gone, the next `poll` says so
+        let copy = wishes.copy.take();
+        if let Some(window) = self.guests.iter_mut().find(|guest| guest.attached.is_some()) {
+            if let Some(text) = copy {
+                let _ = window.tell(&Reply::Clipboard(text)); // if it's gone, the next `poll` says so
+            }
+        } else {
+            (wishes.rang, wishes.notice) = (false, None);
         }
         Ok(())
     }
@@ -666,12 +721,22 @@ impl Session {
             return Ok(());
         }
         let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
-        let (mut update, extras) = self.camera.shoot(&self.terminal, window.fresh)?;
+        let (mut update, mut extras) = self.camera.shoot(&self.terminal, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
         self.stale = false;
         self.next_frame = Instant::now() + FRAME;
-        let _ = window.show(update, extras); // if it's gone, the next `poll` says so
+        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
+        extras.progress = wishes.progress.map(|(progress, _)| progress);
+        // If it's gone, the next `poll` says so.
+        let _ = window.show(update, extras);
+        // With the frame, and so never faster than the window takes them.
+        if mem::take(&mut wishes.rang) {
+            let _ = window.tell(&Reply::Bell);
+        }
+        if let Some(notice) = wishes.notice.take() {
+            let _ = window.tell(&Reply::Notice(notice));
+        }
         Ok(())
     }
 }

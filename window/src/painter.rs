@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn a_dead_key_shows_whether_or_not_the_cursor_does() {
         let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: true, color: [8; 3] };
-        let extras = Extras { caret: Some([0, 0]) };
+        let extras = Extras { caret: Some([0, 0]), ..Extras::default() };
         let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), extras, ..Frame::default() };
         let shown = quads_composing(&frame, CursorLook::Active, "´");
         assert_eq!(shown.len(), 4, "the window, its cell, a line under it and the accent");

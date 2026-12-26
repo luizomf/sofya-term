@@ -6,6 +6,7 @@ use std::sync::Arc;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
 use objc2_foundation::{NSUserDefaults, ns_string};
+use sofya_wire::{Progress, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, MouseButton, WindowEvent},
@@ -28,6 +29,8 @@ const HANDLE: LogicalSize<f64> = LogicalSize::new(90.0, 14.0);
 const DOT: u16 = 3;
 const STEP: i16 = 7;
 const DROP: i16 = 3;
+/// How thick the line is that shows the progress of a program.
+const LINE: u16 = 2;
 /// How far the mouse may slip in a click on the handle, before it moves the window.
 const SLIP: f64 = 3.0;
 
@@ -59,6 +62,8 @@ pub struct Chrome {
     /// The titles of the tabs, and which one is in front.
     titles: Vec<String>,
     front: usize,
+    /// Of the program in front.
+    progress: Option<Progress>,
     /// For a screen of its scale.
     look: Option<Look>,
     /// What to paint, until something changes: the size, the scale or whether the handle shows.
@@ -109,6 +114,7 @@ impl Chrome {
             bar: false,
             titles: vec![],
             front: 0,
+            progress: None,
             look: None,
             drawn: None,
             near: false,
@@ -128,6 +134,13 @@ impl Chrome {
             (self.titles, self.front) = (titles, front);
             self.drawn = None;
             self.window.request_redraw();
+        }
+    }
+
+    pub fn show_progress(&mut self, progress: Option<Progress>) {
+        if progress != self.progress {
+            self.progress = progress;
+            self.drawn = None; // whoever says so paints too
         }
     }
 
@@ -228,6 +241,7 @@ impl Chrome {
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
                 row.marks(&self.titles, self.front, self.look.insert(look))
             };
+            marks.extend(self.progress.map(|progress| line(progress, &row)));
             if handle {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = if row.scale < 1.5 { 1 } else { 2 };
@@ -320,6 +334,22 @@ fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
     (0.0..HANDLE.height).contains(&at.y) && (at.x - width / 2.0).abs() < HANDLE.width / 2.0
 }
 
+/// Along the top of the terminal, as far as the program is, or a darker one all the way when it
+/// doesn't know. It stands still: one that moved would be drawn all the time that a program works, which costs more
+/// than most programs do.
+fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
+    let [_, red, _, yellow, blue, ..] = THEME.palette;
+    let color = match state {
+        State::Going => blue,
+        State::Failed => red,
+        State::Paused => yellow,
+    };
+    let color = if percent.is_some() { color } else { color.map(|level| level / 2) };
+    let width = row.width * u32::from(percent.unwrap_or(100).min(100)) / 100;
+    let size = [u16::try_from(width).unwrap_or(u16::MAX), if row.scale < 1.5 { 1 } else { 2 } * LINE];
+    Mark { at: [0, row::height(row.tabs, row.scale)], size, color, image: None }
+}
+
 /// Each is a square without its corners: at this size, a circle.
 fn dots([middle, top]: [i16; 2], scale: i16) -> [Mark; 6] {
     let color = THEME.foreground.map(|level| level / 10 * 7);
@@ -348,6 +378,19 @@ mod tests {
         assert!(on(480.0, 0.0) && on(436.0, 13.9) && on(524.0, 7.0));
         assert!(!on(434.0, 7.0) && !on(526.0, 7.0), "beside it");
         assert!(!on(480.0, 14.0), "below it");
+    }
+
+    #[test]
+    fn progress_is_a_line_below_the_tabs_as_long_as_what_is_done() {
+        let row = |tabs| Row { tabs, width: 1000, scale: 2.0 };
+        let mark = |state, percent, tabs| line(Progress { state, percent }, &row(tabs));
+        assert_eq!(mark(State::Going, Some(25), 1).size, [250, 4]);
+        let busy = mark(State::Going, None, 1);
+        assert_eq!(busy.size, [1000, 4], "that's all it knows");
+        assert_ne!(busy.color, mark(State::Going, Some(100), 1).color, "and it doesn't look done");
+        assert_eq!(mark(State::Going, Some(255), 1).size, [1000, 4]);
+        assert_eq!(mark(State::Paused, Some(25), 2).at, [0, row::height(2, 2.0)]);
+        assert_ne!(mark(State::Failed, None, 1).color, mark(State::Going, None, 1).color);
     }
 
     #[test]

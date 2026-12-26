@@ -67,7 +67,7 @@ impl Camera {
             }
         }
         snapshot.clean()?;
-        Ok((update, Extras { caret }))
+        Ok((update, Extras { caret, ..Extras::default() }))
     }
 }
 

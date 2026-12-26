@@ -76,6 +76,22 @@ pub struct Extras {
     /// The column and row where text goes, even while the program hides the cursor. None when that's
     /// out of sight.
     pub caret: Option<[u16; 2]>,
+    pub progress: Option<Progress>,
+}
+
+/// How far a program says that it is in what it's doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub state: State,
+    /// Of a hundred. None when it doesn't know.
+    pub percent: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Going,
+    Failed,
+    Paused,
 }
 
 /// The whole of one line.
@@ -129,7 +145,7 @@ impl Frame {
         self.background = update.background;
         self.foreground = update.foreground;
         self.cursor = update.cursor;
-        self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]) };
+        self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]), ..Extras::default() };
         self.title = update.title;
         self.parsing = update.parsing;
     }

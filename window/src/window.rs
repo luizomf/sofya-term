@@ -17,13 +17,13 @@ use std::{
 };
 
 use arboard::Clipboard;
-use sofya_wire::{Act, Button, Pointer, Request, Size};
+use sofya_wire::{Act, Button, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
-    window::{CursorIcon, Fullscreen, Window, WindowId},
+    window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId},
 };
 
 use crate::{
@@ -38,7 +38,7 @@ use crate::{
     question::confirm_paste,
     row,
     sessions::{Errand, Session, write_note},
-    tab::{NAME, Tab, Told},
+    tab::{NAME, Tab, Told, one_line},
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
@@ -170,6 +170,22 @@ impl Tabs {
     }
 }
 
+/// Whether the window has the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    /// It never did. Until then nobody is called: what rings as a window opens may be old news, as
+    /// when tmux tells of the bells that it has.
+    New,
+    Here,
+    Away,
+}
+
+impl Focus {
+    fn lost(self) -> Self {
+        if self == Self::New { Self::New } else { Self::Away }
+    }
+}
+
 pub struct TerminalWindow {
     /// In nanoseconds since 1970: no other window has it, not even one of another day. One that
     /// takes up the tabs of another goes by its.
@@ -190,7 +206,7 @@ pub struct TerminalWindow {
     font_size: f32,
     modifiers: ModifiersState,
     option: Side,
-    focused: bool,
+    focus: Focus,
     /// Nobody can see it, so nothing is drawn.
     hidden: bool,
     /// Where it was before it took the whole screen, or is.
@@ -291,7 +307,7 @@ impl TerminalWindow {
             font_size,
             modifiers: ModifiersState::empty(),
             option: Side::Left,
-            focused,
+            focus: if focused { Focus::Here } else { Focus::New },
             hidden: false,
             area: None,
             entering: stay.full_screen.then_some((now, 0)),
@@ -335,6 +351,10 @@ impl TerminalWindow {
 
     fn send(&self, request: &Request) {
         self.tab().link.send(request);
+    }
+
+    fn is_focused(&self) -> bool {
+        self.focus == Focus::Here
     }
 
     pub fn has(&self, tab: u64) -> bool {
@@ -408,7 +428,7 @@ impl TerminalWindow {
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
         }
-        if self.focused {
+        if self.is_focused() {
             self.send(&Request::Focus(false));
         }
         self.tab().link.show(false);
@@ -417,20 +437,23 @@ impl TerminalWindow {
     /// What there is to do in a tab that begins to show.
     fn enter(&mut self) {
         self.tab().link.show(true);
-        if self.focused {
+        if self.is_focused() {
             self.send(&Request::Focus(true));
         }
         self.wheel = 0.0;
         self.last_key = Instant::now(); // so that the cursor shows at once
         self.address = None;
+        if self.is_focused() {
+            self.tabs[self.current].rang = false;
+        }
         self.follow();
         self.name();
     }
 
     /// Shows the titles, each where it belongs.
     fn name(&mut self) {
-        self.window.set_title(self.tab().title());
-        self.chrome.name(self.tabs.iter().map(|tab| tab.title().to_owned()).collect(), self.current);
+        self.window.set_title(&self.tab().label());
+        self.chrome.name(self.tabs.iter().map(Tab::label).collect(), self.current);
     }
 
     /// Closes the tab that shows, and returns its session, which goes on, and where it was.
@@ -525,6 +548,15 @@ impl TerminalWindow {
                     self.follow();
                 }
             }
+            News::Bell if !(shows && self.is_focused()) => {
+                self.tabs[index].rang = true;
+                self.name();
+                if self.may_call(index, "") {
+                    // The Dock's icon jumps once, unless another window of ours has the keyboard.
+                    self.window.request_user_attention(Some(UserAttentionType::Informational));
+                }
+            }
+            News::Notice(notice) if !(shows && self.is_focused()) => self.pass_on(index, &notice),
             News::Risky(text) => {
                 if confirm_paste(&text) {
                     self.tabs[index].link.send(&Request::PasteAnyway(text));
@@ -532,8 +564,34 @@ impl TerminalWindow {
             }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => copy(text),
-            News::Found(_) | News::Over(_) => {}
+            News::Bell | News::Notice(_) | News::Found(_) | News::Over(_) => {}
         }
+    }
+
+    fn may_call(&mut self, tab: usize, what: &str) -> bool {
+        self.focus != Focus::New && self.tabs[tab].calls.allow(what, Instant::now())
+    }
+
+    /// Has the system tell the user what a program in this tab says.
+    fn pass_on(&mut self, index: usize, notice: &Notice) {
+        let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
+        if !self.may_call(index, &format!("{title}\n{body}")) {
+            return;
+        }
+        let Tab { session, .. } = &self.tabs[index];
+        let own = self.tabs[index].title();
+        // Which tab it was says more than nothing, and is said once.
+        let (title, tab) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
+        sofya_notify::notify(session, title, tab, &body);
+    }
+
+    /// Shows the tab of this session, if it's here.
+    pub fn answer(&mut self, session: &str) -> bool {
+        let index = self.tabs.iter().position(|tab| tab.session == session);
+        if let Some(index) = index {
+            self.show(index);
+        }
+        index.is_some()
     }
 
     pub fn paste(&self, text: String) {
@@ -570,7 +628,10 @@ impl TerminalWindow {
                 if !focused {
                     self.note(); // it may crash later
                 }
-                self.focused = focused;
+                self.focus = if focused { Focus::Here } else { self.focus.lost() };
+                if focused && mem::take(&mut self.tabs[self.current].rang) {
+                    self.name();
+                }
                 self.last_key = Instant::now();
                 self.send(&Request::Focus(focused));
                 self.window.request_redraw();
@@ -668,6 +729,8 @@ impl TerminalWindow {
 
     /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
+        let progress = self.tab().link.frame().extras.progress;
+        self.chrome.show_progress(progress);
         self.place_caret();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
@@ -809,12 +872,12 @@ impl TerminalWindow {
     }
 
     fn blinking(&self) -> bool {
-        self.focused && !self.hidden && self.tab().link.frame().cursor.is_some_and(|cursor| cursor.blinking)
+        self.is_focused() && !self.hidden && self.tab().link.frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
 
     fn cursor_look(&self) -> CursorLook {
         let still = self.last_key.elapsed();
-        if !self.focused {
+        if !self.is_focused() {
             CursorLook::Idle
         } else if self.blinking() && still < RESTLESS && still.as_millis() / BLINK.as_millis() % 2 == 1 {
             CursorLook::Hidden

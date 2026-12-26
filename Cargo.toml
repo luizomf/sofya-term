@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app", "insert", "kernel", "responsible", "server", "window", "wire"]
+members = ["app", "insert", "kernel", "notify", "responsible", "server", "window", "wire"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ serde = { version = "=1.0.230", features = ["derive"] }
 sofya-app = { path = "app" }
 sofya-insert = { path = "insert" }
 sofya-kernel = { path = "kernel" }
+sofya-notify = { path = "notify" }
 sofya-responsible = { path = "responsible" }
 sofya-wire = { path = "wire" }
 
