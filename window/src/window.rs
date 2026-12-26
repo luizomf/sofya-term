@@ -269,6 +269,9 @@ impl TerminalWindow {
             caret: [0; 4],
             opening: false,
         };
+        for (index, tab) in opened.tabs.iter().enumerate() {
+            tab.link.show(index == shown);
+        }
         opened.name();
         opened.area = opened.own_area();
         // Only now, or it would have no other size to go back to.
@@ -342,10 +345,12 @@ impl TerminalWindow {
         if self.focused {
             self.send(&Request::Focus(false));
         }
+        self.tab().link.show(false);
     }
 
     /// What there is to do in a tab that begins to show.
     fn enter(&mut self) {
+        self.tab().link.show(true);
         if self.focused {
             self.send(&Request::Focus(true));
         }
