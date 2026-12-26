@@ -443,10 +443,10 @@ fn programs_have_a_locale_when_nobody_chose_one() {
 /// tmux refuses to start where it finds TMUX, and others draw for the terminal they find named.
 #[test]
 fn what_the_terminal_around_us_said_of_itself_stays_out() {
-    let script = "env | grep -cE '^(TMUX|TMUX_PANE|TERMINFO|TERM_SESSION_ID|KITTY_PID)='; \
+    let script = "env | grep -cE '^(TMUX|TMUX_PANE|TERMINFO|TERM_SESSION_ID|KITTY_PID|ZELLIJ)='; \
                   echo \"$TERM_PROGRAM, $TMUX_TMPDIR, $NO_COLOR.\"; cat";
     let around = |server: &mut Command| {
-        for name in ["TMUX", "TMUX_PANE", "TERMINFO", "TERM_SESSION_ID", "KITTY_PID"] {
+        for name in ["TMUX", "TMUX_PANE", "TERMINFO", "TERM_SESSION_ID", "KITTY_PID", "ZELLIJ"] {
             server.env(name, "/not/ours");
         }
         server.envs([("TERM_PROGRAM", "other"), ("TMUX_TMPDIR", "mine"), ("NO_COLOR", "1")]);

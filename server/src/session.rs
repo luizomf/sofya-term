@@ -49,7 +49,7 @@ const SCROLLBACK_LINES: usize = 30_000;
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
-const OTHERS: [&str; 22] = [
+const OTHERS: [&str; 23] = [
     "ALACRITTY_",
     "COLORFGBG",
     "GHOSTTY_",
@@ -71,6 +71,7 @@ const OTHERS: [&str; 22] = [
     "VTE_VERSION",
     "WEZTERM_",
     "WINDOWID",
+    "ZELLIJ",
     "ZELLIJ_",
 ];
 
