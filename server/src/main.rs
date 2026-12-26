@@ -56,8 +56,10 @@ fn listen(place: &Place) -> io::Result<UnixListener> {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {} // one left by a server that died: we hold the lock, so it isn't in use
     }
-    rustix::process::umask(Mode::RWXG | Mode::RWXO);
-    let listener = UnixListener::bind(&place.socket)?;
+    let own = rustix::process::umask(Mode::RWXG | Mode::RWXO);
+    let listener = UnixListener::bind(&place.socket);
+    rustix::process::umask(own); // the shell's is the user's business
+    let listener = listener?;
     fs::set_permissions(&place.socket, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
     Ok(listener)

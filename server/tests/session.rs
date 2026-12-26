@@ -378,3 +378,53 @@ fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
         }
     }
 }
+
+/// What the shell creates is as open as anywhere else, whatever the socket needs.
+#[test]
+fn the_shell_keeps_the_umask_of_the_user() {
+    let own = Command::new("/bin/sh").args(["-c", "umask"]).output().unwrap().stdout;
+    let own = String::from_utf8(own).unwrap();
+    let server = Server::start("umask", &sh("umask; sleep 60"));
+    server.window().see(own.trim());
+}
+
+/// It would outlive the test.
+struct Tmux<'a>(&'a str);
+
+impl Drop for Tmux<'_> {
+    fn drop(&mut self) {
+        let _ = Command::new("tmux").args(["-L", self.0, "kill-server"]).status();
+    }
+}
+
+/// With the tmux of whoever runs it, settings included, and `j` held at the fastest a Mac does.
+#[test]
+#[ignore = "it needs tmux and vim"]
+fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
+    const LINES: usize = 200;
+    let file = PathBuf::from(format!("/tmp/toyterm-{}", std::process::id()));
+    fs::write(&file, "line\n".repeat(1000)).unwrap();
+    let socket = format!("toyterm-test-{}", std::process::id());
+    let vim = format!("vim -u NONE --cmd 'set shortmess=F' -c 'set laststatus=2 statusline=at-%l-' {}", file.display());
+    let tmux = Tmux(&socket);
+    let server = Server::start("vim", &["tmux", "-L", tmux.0, "new-session", &vim]);
+    let mut window = server.window();
+    window.see("at-1-");
+    let key = |action| {
+        let (plain, text) = (Some('j'), Some("j".into()));
+        Request::Key(Key { code: "KeyJ".into(), action, shift: false, ctrl: false, alt: false, plain, text })
+    };
+    let started = Instant::now();
+    for count in 0..LINES {
+        let next = started + Duration::from_millis(15) * u32::try_from(count).unwrap();
+        thread::sleep(next.saturating_duration_since(Instant::now()));
+        window.ask(&key(if count == 0 { Action::Press } else { Action::Repeat }));
+    }
+    window.ask(&key(Action::Release));
+    let let_go = Instant::now();
+    window.see(&format!("at-{}-", LINES + 1));
+    let late = let_go.elapsed();
+    fs::remove_file(&file).unwrap();
+    println!("the last line came {late:?} after the key was let go");
+    assert!(late < Duration::from_millis(100), "it went on for {late:?}");
+}
