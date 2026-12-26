@@ -493,3 +493,21 @@ fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
     window.point(last, 4, Act::Release(Button::Left));
     assert_eq!(window.copied(), line);
 }
+
+#[test]
+#[ignore = "it measures; run it alone, in release"]
+fn how_fast_it_prints() {
+    const LINES: usize = 3_000_000;
+    let file = PathBuf::from(format!("/tmp/toyterm-lines-{}", std::process::id()));
+    let line = "a line as long as those that a compiler prints, or a log, with nothing in it that is hard to parse\n";
+    fs::write(&file, line.repeat(LINES)).unwrap();
+    let server = Server::start("print", &["/bin/cat", file.to_str().unwrap()]);
+    let mut window = server.window();
+    let (started, mut frames) = (Instant::now(), 0);
+    while window.hear().is_some() {
+        frames += 1;
+    }
+    let took = started.elapsed();
+    fs::remove_file(&file).unwrap();
+    println!("{} MB in {took:.2?}, and {frames} frames", line.len() * LINES / 1_000_000);
+}

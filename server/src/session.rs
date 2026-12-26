@@ -4,6 +4,7 @@
 use std::{
     env,
     ffi::OsString,
+    hint,
     io::{self, ErrorKind, Read},
     iter, mem,
     os::unix::net::UnixListener,
@@ -39,6 +40,9 @@ use crate::{
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
 const FRAME: Duration = Duration::from_millis(8);
+/// How long to go on asking for more once the shell has nothing. A PTY holds 1 KB, and sleeping
+/// until the program refills it takes longer than the program does.
+const LINGER: Duration = Duration::from_micros(50);
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBACK_LINES: usize = 30_000;
@@ -261,15 +265,23 @@ impl Session {
     /// Reads what the shell printed, for at most one frame. False when it's gone.
     fn listen(&mut self, buffer: &mut [u8]) -> Outcome<bool> {
         let started = Instant::now();
+        let mut last = started;
         loop {
             match self.pty.read(buffer) {
                 Ok(0) => return Ok(false),
                 Ok(read) => {
                     let arrived = Instant::now();
                     self.terminal.vt_write(&buffer[..read]);
-                    self.parsing += arrived.elapsed();
+                    last = Instant::now();
+                    self.parsing += last - arrived;
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    if last.elapsed() > LINGER {
+                        break;
+                    }
+                    hint::spin_loop();
+                    continue;
+                }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 // Linux says EIO, not end of file, when the last program closes the PTY.
                 Err(error) if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => return Ok(false),
