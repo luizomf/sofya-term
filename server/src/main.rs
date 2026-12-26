@@ -1,9 +1,10 @@
 //! sofya-server: keeps a shell and the state of its terminal while windows come and go.
 //!
-//!     sofya-server [--session NAME] [COMMAND ARGS...]
+//!     sofya-server [--responsible] [--session NAME] [COMMAND ARGS...]
 //!
 //! It starts the command, or the user's shell, when the first window says how big it is,
-//! and leaves when the command ends. Windows start it by themselves.
+//! and leaves when the command ends. Windows start it by themselves. With `--responsible`, macOS
+//! asks about it, and not about the window, when a program inside wants the microphone.
 
 // A panic here takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
@@ -29,7 +30,11 @@ use sofya_wire::{Place, VERSION};
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome<()> {
-    let mut arguments = env::args_os().skip(1).peekable();
+    let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
+    if arguments.next_if_eq("--responsible").is_some() {
+        let error = sofya_responsible::restart(arguments.clone());
+        eprintln!("permissions given to the app will end with this window: {error}");
+    }
     let name = match arguments.next_if_eq("--session") {
         Some(_) => arguments.next().ok_or("--session needs a name")?,
         None => "main".into(),

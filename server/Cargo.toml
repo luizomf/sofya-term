@@ -12,6 +12,7 @@ publish.workspace = true
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
 pty-process = "=0.5.4"
 rustix.workspace = true
+sofya-responsible.workspace = true
 sofya-wire.workspace = true
 
 [lints]

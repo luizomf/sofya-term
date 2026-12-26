@@ -38,6 +38,7 @@ next one of us hears about it right away.
 | `wire` | what the two programs say to each other |
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
+| `responsible` | the one call that needs unsafe code, which the others forbid |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar and the handle that moves
 the window. The painter gets a scene and some rectangles to put over it, and knows of neither.

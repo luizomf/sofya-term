@@ -217,7 +217,11 @@ fn knock(place: &Place) -> io::Result<Option<UnixStream>> {
 
 /// Starts a server, which is beside this program, and waits for it to answer.
 fn start(place: &Place, session: &str, command: &[OsString]) -> Outcome<UnixStream> {
-    let mut server = Command::new(env::current_exe()?.canonicalize()?.with_file_name("sofya-server"))
+    let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
+    // Out of the app it has no name or reasons to show in a request for permission.
+    let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
+    let mut server = Command::new(program)
+        .args(responsible.then_some("--responsible"))
         .args(["--session", session])
         .args(command)
         .stdin(Stdio::null())

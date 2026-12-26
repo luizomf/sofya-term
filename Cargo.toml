@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["server", "window", "wire"]
+members = ["responsible", "server", "window", "wire"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
+sofya-responsible = { path = "responsible" }
 sofya-wire = { path = "wire" }
 
 [profile.release]

@@ -53,6 +53,25 @@ dots that show up in the middle.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
+## Permissions
+
+A program in Sofya that wants the microphone, the camera, your calendar, contacts, photos or a
+folder such as the Desktop makes macOS ask you, in the name of Sofya, as in other terminals. It
+helps to know what a yes means:
+
+- It's for Sofya, so **every program you run in it has it from then on**, whichever one asked. Take
+  it back in System Settings, Privacy & Security.
+- **Any other program that runs as you can use it too**, by starting `sofya-server` with a command
+  or by typing into a session. No terminal can fully prevent this, but here it takes no window, so
+  nothing would show. Before you give Sofya a lot, such as Full Disk Access, consider that.
+- `sofya-server` is the one macOS holds responsible, or a shell would lose its permissions when its
+  window closed. macOS has no public way to arrange that: Sofya uses the private one that iTerm2,
+  Chromium and LLDB use, and goes on without it if it's ever gone.
+- Keep the app in Applications. In the Desktop, Documents or Downloads, macOS asks whether Sofya may
+  read its own folder, and no shell starts until you answer.
+- `just app` signs without a certificate, and macOS takes each new build for another app: it asks
+  again.
+
 ## How it works
 
 | Crate | What it does |
@@ -60,6 +79,7 @@ A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 | `wire` | What the two say to each other: requests in, frames out, and where the socket is |
 | `server` | `sofya-server`: the PTY, the emulator, and the way keys are written for the program |
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
+| `responsible` | makes the server the one that macOS asks about |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or

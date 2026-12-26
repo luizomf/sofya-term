@@ -2001,12 +2001,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofya-responsible"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "sofya-server"
 version = "0.1.0"
 dependencies = [
  "libghostty-vt",
  "pty-process",
  "rustix 1.1.7",
+ "sofya-responsible",
  "sofya-wire",
 ]
 
