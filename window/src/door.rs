@@ -184,7 +184,34 @@ mod tests {
         fs::remove_file(&door).unwrap();
     }
 
-    /// One that crashed left its door behind, and one that leaves closes it when it's gone.
+    /// An old build with no window hangs up instead of answering, and is gone a moment later.
+    #[test]
+    fn an_app_that_leaves_gives_its_door_to_the_one_that_asked() {
+        let door = place("leave");
+        let old = listen(&door).unwrap();
+        let old = thread::spawn(move || {
+            let (mut stream, _) = old.accept().unwrap();
+            let asked = hear::<Ask>(&mut stream).unwrap();
+            drop(stream);
+            thread::sleep(Duration::from_millis(100)); // and still listens meanwhile
+            asked
+        });
+        let new = app(&door, Some(Ok(())));
+        assert_eq!(old.join().unwrap(), Some(Ask::Door));
+        ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
+        assert_eq!(new.recv().unwrap(), Ask::Open(Errand::default()));
+        fs::remove_file(&door).unwrap();
+    }
+
+    #[test]
+    fn a_command_is_for_the_caller_when_the_app_leaves_instead() {
+        let door = place("left");
+        app(&door, None);
+        assert_eq!(ask(&door, &Ask::Open(Errand::default())), None);
+        fs::remove_file(&door).unwrap();
+    }
+
+    /// One that crashed left its door behind.
     #[test]
     fn a_door_that_nobody_minds_is_taken() {
         let door = place("dead");

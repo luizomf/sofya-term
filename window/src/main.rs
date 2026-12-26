@@ -73,8 +73,7 @@ fn run() -> Outcome<()> {
     if let Some(path) = &options.shot {
         return shot::take(&options, path);
     }
-    // With any other option it's for a window of its own.
-    if env::args_os().nth(1).is_some_and(|first| first == "-e") {
+    if is_for_a_tab(env::args_os().skip(1)) {
         let folder = env::current_dir().ok();
         let errand = Errand { command: options.command.clone(), folder, environment: env::vars_os().collect() };
         if let Some(answer) = door::ask(&door()?, &Ask::Open(errand)) {
@@ -82,6 +81,11 @@ fn run() -> Outcome<()> {
         }
     }
     app::run(options)
+}
+
+/// Only a command, with no other option before it: those are for a window of its own.
+fn is_for_a_tab(mut arguments: impl Iterator<Item = OsString>) -> bool {
+    arguments.next().is_some_and(|first| first == "-e")
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
@@ -149,6 +153,16 @@ mod tests {
         assert!(options.command[0].as_encoded_bytes().ends_with(b"vim"));
         assert_eq!(options.command[1..], ["--shot", "x"]);
         assert_eq!(options.shot, None);
+    }
+
+    #[test]
+    fn only_a_bare_command_goes_to_the_app_that_runs() {
+        let goes = |line: &str| is_for_a_tab(line.split_whitespace().map(OsString::from));
+        assert!(goes("-e ssh somewhere"));
+        assert!(goes("-e vim --session x"), "that's for vim");
+        for line in ["", "--session notes", "--session notes -e vim", "--font-size 11 -e vim"] {
+            assert!(!goes(line), "{line}");
+        }
     }
 
     #[test]
