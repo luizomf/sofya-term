@@ -16,11 +16,18 @@ pub struct Camera {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
+    /// The text of one cell.
+    text: String,
 }
 
 impl Camera {
     pub fn new() -> Result<Self> {
-        Ok(Self { state: RenderState::new()?, rows: RowIterator::new()?, cells: CellIterator::new()? })
+        Ok(Self {
+            state: RenderState::new()?,
+            rows: RowIterator::new()?,
+            cells: CellIterator::new()?,
+            text: String::new(),
+        })
     }
 
     /// What changed since the last time, or `everything`.
@@ -52,7 +59,7 @@ impl Camera {
                 let mut cells = Vec::with_capacity(cols.into());
                 let mut sources = self.cells.update(source)?;
                 while let Some(source) = sources.next() {
-                    cells.push(read_cell(source, &colors)?);
+                    cells.push(read_cell(source, &colors, &mut self.text)?);
                 }
                 let selected = source.selection()?.map(|columns| [columns.start_x, columns.end_x]);
                 update.lines.push(Line { row, selected, cells });
@@ -63,11 +70,12 @@ impl Camera {
     }
 }
 
-fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors) -> Result<Cell> {
+fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String) -> Result<Cell> {
     let style = source.style()?;
     let mut cell = Cell::default();
     if !style.invisible {
-        source.graphemes_utf8(&mut cell.text)?;
+        source.graphemes_utf8(text)?;
+        cell.text = text.as_str().into();
     }
     let fg = source.fg_color()?.map_or_else(|| rgb(colors.foreground), rgb);
     let bg = source.bg_color()?.map(rgb);

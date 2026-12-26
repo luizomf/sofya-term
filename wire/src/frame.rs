@@ -2,14 +2,16 @@
 
 use std::time::Duration;
 
+use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
 
 use crate::Rgb;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
-    /// Usually one character, more for an accent or an emoji built from parts.
-    pub text: String,
+    /// Usually one character, more for an accent or an emoji built from parts. It's
+    /// kept in the cell itself: a screen has thousands of them, sixty times a second.
+    pub text: CompactString,
     pub look: Look,
     pub fg: Rgb,
     /// None is the terminal's own background, which needs no painting.
@@ -141,10 +143,12 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
+    use compact_str::ToCompactString;
+
     use super::*;
 
     fn line(row: u16, text: &str) -> Line {
-        let cell = |character: char| Cell { text: character.into(), ..Cell::default() };
+        let cell = |character: char| Cell { text: character.to_compact_string(), ..Cell::default() };
         Line { row, selected: None, cells: text.chars().map(cell).collect() }
     }
 

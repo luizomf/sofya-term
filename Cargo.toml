@@ -10,6 +10,7 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+compact_str = { version = "=0.10.0", features = ["serde"] }
 rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
 sofya-insert = { path = "insert" }
 sofya-quit = { path = "quit" }

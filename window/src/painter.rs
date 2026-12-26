@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
+use compact_str::ToCompactString;
 use sofya_wire::{Cell, Frame, Link, Look, Rgb, Shape, Underline};
 
 use winit::window::Window;
@@ -455,7 +456,13 @@ fn compose(
             quads.push(Quad::solid(at, [width, height], frame.background));
             let fg = frame.foreground;
             let underline = Some((Underline::Single, fg));
-            write(&Cell { text: character.into(), underline, fg, ..Cell::default() }, false, at, fg, quads)?;
+            write(
+                &Cell { text: character.to_compact_string(), underline, fg, ..Cell::default() },
+                false,
+                at,
+                fg,
+                quads,
+            )?;
         }
         return Ok(());
     }
@@ -518,9 +525,9 @@ fn roomy(row: &[Cell], x: usize) -> bool {
     let first = |x: usize| row.get(x).map(|cell| cell.text.chars().next());
     let is_symbol = |character: Option<char>| character.is_some_and(font::is_symbol);
     let joins = |character: Option<char>| matches!(character, Some('\u{e0b0}'..='\u{e0d7}'));
-    let before = x.checked_sub(1).and_then(first).flatten();
+    let stands_apart = |before: Option<char>| !is_symbol(before) || joins(before);
     is_symbol(first(x).flatten())
-        && (!is_symbol(before) || joins(before))
+        && stands_apart(x.checked_sub(1).and_then(first).flatten())
         && first(x + 1).is_some_and(|next| matches!(next, None | Some(' ' | '\u{2002}')))
 }
 

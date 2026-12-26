@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use compact_str::CompactString;
 use sofya_wire::Underline;
 
 use crate::{
@@ -47,7 +48,7 @@ pub enum Pause {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
-    Text(String, Style),
+    Text(CompactString, Style),
     Underline(Underline),
 }
 
@@ -56,7 +57,7 @@ pub struct Glyphs {
     size: f32,
     known: HashMap<Key, Glyph>,
     /// Drawn ahead, for a place in the atlas when a frame finds them.
-    drawn: HashMap<(String, Style), Image>,
+    drawn: HashMap<(CompactString, Style), Image>,
     /// How many this frame had to draw by itself.
     alone: usize,
     crowd: Option<Crowd>,
@@ -104,7 +105,7 @@ impl Glyphs {
 
     /// Draws at once those that aren't known yet.
     pub fn prepare<'a>(&mut self, texts: impl Iterator<Item = (&'a str, Style)>) {
-        let plain = texts.map(|(text, style)| (text.to_owned(), self.font.simplest(text, style)));
+        let plain = texts.map(|(text, style)| (CompactString::from(text), self.font.simplest(text, style)));
         let new: HashSet<_> =
             plain.filter(|(text, style)| !self.known.contains_key(&Key::Text(text.clone(), *style))).collect();
         let crowd = self.crowd.get_or_insert_with(|| Crowd::new(self.size.into()));
@@ -114,7 +115,7 @@ impl Glyphs {
 
     /// After a pause, compose the frame again.
     pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
-        self.keep(Key::Text(text.to_owned(), style), uploads)
+        self.keep(Key::Text(text.into(), style), uploads)
     }
 
     pub fn underline(&mut self, kind: Underline, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {

@@ -5,9 +5,11 @@ use std::{
     thread,
 };
 
+use compact_str::CompactString;
+
 use crate::font::{Font, Image, Style};
 
-type Text = (String, Style);
+type Text = (CompactString, Style);
 
 /// Threads that draw characters, each with fonts of its own. They end when this is dropped.
 pub struct Crowd {
