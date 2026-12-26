@@ -10,7 +10,7 @@ use std::{
     io::{self, BufWriter, LineWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use toyterm_wire::{Request, Size, VERSION};
@@ -292,8 +292,8 @@ impl TerminalWindow {
         self.window.pre_present_notify();
         self.painter.present(texture);
         if let Some(pace) = &mut self.pace {
-            let [at, parsing, painting] =
-                [self.opened.elapsed(), parsing, started.elapsed()].map(|time| time.as_secs_f64() * 1e3);
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            let [at, parsing, painting] = [now, parsing, started.elapsed()].map(|time| time.as_secs_f64() * 1e3);
             let _ = writeln!(pace, "{at:.2} {parsing:.2} {painting:.2}");
         }
     }

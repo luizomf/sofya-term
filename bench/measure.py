@@ -1,35 +1,40 @@
-"""Measure a terminal from outside: memory and CPU while idle, printing a file and playing a film.
+"""Measure a terminal from outside, keep the numbers and say what got worse.
 
     python3 bench/measure.py NAME ROOT_EXECUTABLE -- COMMAND THAT OPENS THE TERMINAL ...
 
-In the command, `{run}` stands for the workload to run inside the terminal, as separate
-arguments. Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or
-is that very file) counts; the shell and what it runs don't.
+bench/run.zsh knows the commands. In them, `{run}` stands for the workload to run inside the
+terminal, as separate arguments, and `{pace}` for a file where the terminal may log its frames.
+Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or whose path
+starts like it) counts; the shell and what it runs don't.
 
-FILM in the environment names the program to play. With GRID="ROWS COLS", a window of any
-other size is refused.
+FILM and TERMBENCH in the environment are programs to run in it. With GRID="ROWS COLS", a
+window of any other size is refused.
 
 Memory is the physical footprint, the number `footprint` and Activity Monitor show. CPU is
 the growth of user plus system time over the wall time of a phase, 100% being one core.
 macOS only, standard library only.
 """
 
+import contextlib
 import ctypes
 import json
 import os
+import shlex
 import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRATCH = HERE.parent / ".scratch"
 FILE = SCRATCH / "large.txt"
 FILE_LINES = 1_200_000  # about 100 MB
-FILM = Path(os.environ.get("FILM", "/nonexistent"))
+KEPT = HERE / "results.jsonl"
+WORSE = 1.15  # less than this is noise
 GRID = os.environ.get("GRID", "")
 RUSAGE_INFO_V4 = 4
 PROC_PIDPATHINFO_MAXSIZE = 4096
@@ -123,7 +128,10 @@ def main() -> None:
         subprocess.run(["swiftc", "-O", HERE / "windows.swift", "-o", look], check=True)
 
     run = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=SCRATCH))
-    workload = ["/bin/zsh", "-f", str(HERE / "workload.zsh"), str(run), str(FILE), str(FILM)]
+    tools = (f"{name}={shlex.quote(os.environ.get(name, ''))}\n" for name in ("FILM", "TERMBENCH"))
+    (run / "tools").write_text("".join(tools))
+    workload = ["/bin/zsh", "-f", str(HERE / "workload.zsh"), str(run), str(FILE)]
+    command = [part.replace("{pace}", str(run / "pace")) for part in command]
     at = command.index("{run}")
     load = os.getloadavg()[0]
     subprocess.Popen(command[:at] + workload + command[at + 1 :], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -178,10 +186,57 @@ def main() -> None:
             "mb_median": round(statistics.median(s[2] for s in inside)),
             "mb_max": round(max(s[2] for s in inside)),
         }
-    print(json.dumps(result))
-    with (SCRATCH / "results.jsonl").open("a") as out:
+    if (run / "scenes").exists():
+        result["scenes"] = json.loads((run / "scenes").read_text())
+    if (run / "pace").exists():
+        result["pace"] = pace(run / "pace", dict((phase, at) for at, phase in phases))
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(root, signal.SIGTERM)
+    keep(result)
+
+
+def pace(log: Path, phases: dict[str, float]) -> dict[str, float]:
+    """Gaps between the frames drawn during the film, in ms, without its first second."""
+    lines = (tuple(map(float, line.split())) for line in log.read_text().splitlines())
+    frames = [at / 1000 for at, *_ in lines if phases["film"] + 1 < at / 1000 < phases["film"] + 59]
+    gaps = sorted(1000 * (after - before) for before, after in zip(frames, frames[1:], strict=False))
+    fps = len(gaps) / (frames[-1] - frames[0])
+    return {"fps": round(fps, 2), "p99_ms": round(gaps[int(0.99 * len(gaps))], 1), "max_ms": round(gaps[-1], 1)}
+
+
+def said(*command: str) -> str:
+    return subprocess.run(command, capture_output=True, text=True, check=True, cwd=HERE).stdout.strip()
+
+
+def flat(result: dict, prefix: str = "") -> dict[str, float]:
+    numbers = {}
+    for key, value in result.items():
+        if isinstance(value, dict):
+            numbers |= flat(value, f"{prefix}{key}.")
+        elif isinstance(value, int | float):
+            numbers[prefix + key] = value
+    return numbers
+
+
+def keep(result: dict) -> None:
+    """Appends to results.jsonl, and compares with the last run of the same terminal on the same chip."""
+    result = {
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "commit": said("git", "describe", "--always", "--dirty"),
+        "chip": said("sysctl", "-n", "machdep.cpu.brand_string"),
+    } | result
+    lines = KEPT.read_text().splitlines() if KEPT.exists() else []
+    same = [old for old in map(json.loads, lines) if (old["name"], old["chip"]) == (result["name"], result["chip"])]
+    before = flat(same[-1]) if same else {}
+    for key, now in flat(result).items():
+        old = before.get(key)
+        more_is_better = key.endswith("fps")
+        # Below these, a change of 15% says nothing.
+        floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20}.get(key.rsplit(".", 1)[-1], 1)
+        worse = old is not None and abs(now - old) > floor and (old > now * WORSE if more_is_better else now > old * WORSE)
+        print(f"{key:36} {now:>10} {'' if old is None else old:>10} {'WORSE' if worse else ''}".rstrip())
+    with KEPT.open("a") as out:
         out.write(json.dumps(result) + "\n")
-    os.kill(root, signal.SIGTERM)
 
 
 if __name__ == "__main__":
