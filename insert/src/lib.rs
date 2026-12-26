@@ -32,7 +32,9 @@ pub fn take_text(view: &NSView) -> bool {
 }
 
 fn replace(view: &NSView) -> Option<Insert> {
-    let class = ptr::from_ref(AsRef::<AnyObject>::as_ref(view).class()).cast_mut();
+    let class = AsRef::<AnyObject>::as_ref(view).class();
+    class.instance_method(sel!(insertText:replacementRange:))?; // or there's nothing to add to
+    let class = ptr::from_ref(class).cast_mut();
     let watch: extern "C-unwind" fn(&NSView, Sel, &AnyObject) = watch;
     // SAFETY: a function's address. Whoever calls it gives it the type back, as the text below says.
     let watch: Imp = unsafe { mem::transmute(watch) };
