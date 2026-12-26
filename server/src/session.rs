@@ -15,11 +15,12 @@ use std::{
 use libghostty_vt::{
     Terminal,
     color::{PaletteIndex, Rgb as VtRgb},
-    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, OnXtversion, Replied},
+    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, OnSize, OnXtversion, Replied},
     focus,
     key::Encoder,
     mode::Mode,
     paste,
+    report::SizeReportSize,
     terminal::ScrollViewport,
 };
 use pty_process::blocking::{Command, Pts, Pty, open};
@@ -204,9 +205,9 @@ fn pty_size(size: Size) -> pty_process::Size {
     )
 }
 
-/// What the terminal wants done, until it is.
-#[derive(Default)]
+/// What the terminal wants done, until it is, and what it asks about its window.
 struct Wishes {
+    size: Size,
     /// For the program: answers to its questions (where is the cursor? who are you?), and pastes.
     say: Vec<u8>,
     /// Programs may write to the clipboard. Nobody answers one that wants to read it.
@@ -222,6 +223,13 @@ impl OnPtyWrite for Wishes {
 impl OnXtversion for Wishes {
     fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
         Some(concat!("sofya ", env!("CARGO_PKG_VERSION")).as_bytes())
+    }
+}
+
+impl OnSize for Wishes {
+    fn on_size(&mut self, _: &Terminal<'_>) -> Option<SizeReportSize> {
+        let Size { cols, rows, cell: [width, height] } = self.size;
+        Some(SizeReportSize { rows, columns: cols, cell_width: width.into(), cell_height: height.into() })
     }
 }
 
@@ -265,9 +273,10 @@ impl Session {
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
         terminal
-            .register_effects(Wishes::default())?
+            .register_effects(Wishes { size, say: vec![], copy: None })?
             .with_on_pty_write()?
             .with_on_clipboard_write()?
+            .with_on_size()?
             .with_on_xtversion()?;
         let mut session = Self {
             pty,
@@ -473,6 +482,7 @@ impl Session {
 
     fn resize(&mut self, size: Size) -> Outcome<()> {
         self.size = size;
+        self.terminal.effect_handler_mut::<Wishes>()?.size = size;
         self.pty.resize(pty_size(size))?;
         self.terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
         self.held_since = None;

@@ -276,6 +276,20 @@ fn a_program_that_asks_who_we_are_gets_an_answer() {
     server.window().see("E[?62");
 }
 
+/// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.
+#[test]
+fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
+    let script = "stty raw -echo; printf '\\033[14t\\033[16t\\033[18t'; head -c 32 | tr '\\033' E; \
+                  printf '\\r\\n\\033[?2048h'; head -c 19 | tr '\\033' E; \
+                  printf '\\r\\n'; head -c 17 | tr '\\033' E; sleep 60";
+    let server = Server::start("ask-size", &sh(script));
+    let mut window = server.window();
+    window.see("E[4;200;400tE[6;20;10tE[8;10;40t");
+    window.see("E[48;10;40;200;400t");
+    window.ask(&Request::Resize(Size { cols: 38, rows: 6, cell: [5, 10] }));
+    window.see("E[48;6;38;60;190t");
+}
+
 #[test]
 fn a_program_that_asks_our_name_gets_it() {
     let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 16 | tr '\\033' E; sleep 60"));
