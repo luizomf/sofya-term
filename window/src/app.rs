@@ -165,7 +165,7 @@ impl ApplicationHandler<Told> for App {
                 // Or a Mac set to prefer tabs makes one of each new window.
                 events.set_allows_automatic_window_tabbing(false);
             }
-            if !sofya_quit::ask_first(may_quit) {
+            if !sofya_app::ask_first(may_quit) {
                 eprintln!("quitting will leave the shells running");
             }
             let opened = self.open_all(events);

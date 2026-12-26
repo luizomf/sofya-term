@@ -43,7 +43,7 @@ next one of us hears about it right away.
 | `wire` | what the two programs say to each other |
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
-| `responsible`, `quit`, `insert`, `kernel` | the calls to macOS that need unsafe code, which the others forbid |
+| `responsible`, `app`, `insert`, `kernel` | the calls to macOS that need unsafe code, which the others forbid |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`

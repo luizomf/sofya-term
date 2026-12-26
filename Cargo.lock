@@ -2044,12 +2044,20 @@ dependencies = [
  "pollster",
  "read-fonts",
  "rustix 1.1.7",
+ "sofya-app",
  "sofya-insert",
  "sofya-kernel",
- "sofya-quit",
  "sofya-wire",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "sofya-app"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
 ]
 
 [[package]]
@@ -2067,14 +2075,6 @@ name = "sofya-kernel"
 version = "0.1.0"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "sofya-quit"
-version = "0.1.0"
-dependencies = [
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
 ]
 
 [[package]]

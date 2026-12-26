@@ -1,6 +1,6 @@
 [package]
-name = "sofya-quit"
-description = "Lets an app say no when macOS asks it to quit"
+name = "sofya-app"
+description = "What macOS asks an app, and winit keeps to itself"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
