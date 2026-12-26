@@ -51,6 +51,9 @@ writes the titles. The painter gets a scene and some marks to put over it, recta
 knows of none of these. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one shell,
 and `note.rs` what's written down of it for the next window.
 
+The app outlives its windows: `app.rs` has them all, `door.rs` hears from a `sofya` that somebody types, and
+`build.rs` knows when a new build took the place of the one that runs.
+
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.
 

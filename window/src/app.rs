@@ -1,6 +1,6 @@
 //! The windows, all in one process: a Mac gives each process an icon in the Dock.
 
-use std::{ffi::OsString, path::PathBuf, time::Instant};
+use std::{ffi::OsString, fs, path::PathBuf, time::Instant};
 
 use rustix::process::{Pid, getppid};
 use winit::{
@@ -12,6 +12,7 @@ use winit::{
 
 use crate::{
     Outcome,
+    build::Build,
     door::{self, Ask, Caller, door},
     link::News,
     painter::Gpu,
@@ -82,6 +83,7 @@ pub fn run(options: Options) -> Outcome<()> {
     let mut app = App {
         options,
         stays: stays(),
+        build: Build::this()?,
         proxy: events.create_proxy(),
         gpu: None,
         windows: vec![],
@@ -105,6 +107,7 @@ struct Closed {
 struct App {
     options: Options,
     stays: bool,
+    build: Build,
     proxy: EventLoopProxy<Told>,
     /// All the windows draw with the same one. The first of them finds it, and the last one takes
     /// it along: it's half of the memory.
@@ -174,7 +177,11 @@ impl App {
         }
     }
 
+    /// One that has to give way leaves without a word, and whoever asked does as if nobody was there.
     fn hear(&mut self, events: &ActiveEventLoop, ask: Ask, caller: Caller) {
+        if self.windows.is_empty() && self.build.is_old() {
+            return events.exit();
+        }
         let done = match ask {
             Ask::Open(errand) => self.run(events, errand),
             Ask::Door => Ok(()),
@@ -200,8 +207,15 @@ impl App {
         Ok(())
     }
 
-    /// Opens what there is.
+    /// Opens what there is, or lets a newer build do it.
     fn wake(&mut self, events: &ActiveEventLoop) {
+        if self.build.is_old() {
+            match give_way(&self.build) {
+                Ok(()) => return events.exit(),
+                Err(error) => report(&*error), // and this one opens them
+            }
+            self.open_door();
+        }
         let opened = all().and_then(|windows| self.open_all(events, windows));
         self.settle(events, opened);
     }
@@ -331,6 +345,13 @@ impl ApplicationHandler<Told> for App {
             None => {}
         }
     }
+}
+
+/// Opens the build that took the place of this one, which has to leave then.
+fn give_way(build: &Build) -> Outcome<()> {
+    // The new one would ask for the door, and wait for this one, which waits for it to open.
+    let _ = fs::remove_file(door()?); // it may be another's, and gone
+    build.open_new()
 }
 
 /// Not on a screen that's gone, nor under the edge of one: its middle can be seen.
