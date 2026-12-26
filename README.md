@@ -58,8 +58,8 @@ Linux too, and nobody tried yet.
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
-| Command T | a new shell, in a tab, or in a window if there's none |
-| Command N | a new shell, in a window |
+| Command T | a new shell in the same folder, in a tab, or in a window if there's none |
+| Command N | a new shell in the same folder, in a window |
 | Command 1 to 8, Command 9 | to that tab, to the last one |
 | Control Tab, Shift Command ] | to the next tab |
 | Shift Control Tab, Shift Command [ | to the one before |

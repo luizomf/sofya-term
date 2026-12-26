@@ -148,12 +148,13 @@ impl App {
         self.open(events, tabs, stay, font_size)
     }
 
-    /// A new shell, in a window beside this one if there's one.
+    /// A new shell, in a window beside this one if there's one, and in the same folder.
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
-        self.open(events, Tabs::one(sessions::start_new(Errand::default())?), stay, font_size)
+        let session = sessions::start_new(beside.map(TerminalWindow::errand).unwrap_or_default())?;
+        self.open(events, Tabs::one(session), stay, font_size)
     }
 
     /// In a tab of the window used last, which is where it was typed if it was in one of ours.
@@ -356,7 +357,7 @@ impl ApplicationHandler<Told> for App {
             }
             Some(Wish::OpenTab) => {
                 let place = window.next();
-                let opened = sessions::start_new(Errand::default()).and_then(|session| window.add(session, place));
+                let opened = sessions::start_new(window.errand()).and_then(|session| window.add(session, place));
                 self.settle(events, opened);
             }
             Some(Wish::Open) => {

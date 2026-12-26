@@ -1,6 +1,9 @@
 //! One shell in a window: the link to its server, and what the window knows of it.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use sofya_wire::{Place, Request, Size};
 use winit::window::WindowId;
@@ -70,10 +73,15 @@ impl Tab {
         }
     }
 
+    /// Where its shell is, or was when somebody last looked.
+    pub fn folder(&self) -> Option<PathBuf> {
+        folder(&self.place).or_else(|| self.note.folder.clone())
+    }
+
     /// Writes down how it is now.
     pub fn renew_note(&mut self, shown: bool) {
         self.note.shown = shown;
-        self.note.folder = folder(&self.place).or_else(|| self.note.folder.take());
+        self.note.folder = self.folder();
         self.note.renew(&self.place);
     }
 

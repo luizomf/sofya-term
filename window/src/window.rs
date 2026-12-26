@@ -36,7 +36,7 @@ use crate::{
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     row,
-    sessions::{Session, write_note},
+    sessions::{Errand, Session, write_note},
     tab::{NAME, Tab, Told},
 };
 
@@ -343,6 +343,11 @@ impl TerminalWindow {
     /// Its last tab was closed, and it should go too.
     pub const fn is_empty(&self) -> bool {
         self.tabs.is_empty()
+    }
+
+    /// What a new tab or window begins with: a shell in the folder of the one that shows.
+    pub fn errand(&self) -> Errand {
+        Errand { folder: self.tab().folder(), ..Errand::default() }
     }
 
     /// Where a new tab goes: beside the one that shows.
