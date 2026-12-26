@@ -191,7 +191,7 @@ impl Font {
 
         let [left, bottom] = [to.x.floor(), to.y.floor()];
         let size = [to.width + to.x - left, to.height + to.y - bottom].map(|length| whole(length.ceil()));
-        let mut canvas = Canvas::new(size.map(i16::unsigned_abs), colored);
+        let canvas = Canvas::new(size.map(i16::unsigned_abs), colored);
         let context = &canvas.context;
         if let Some(line) = outline {
             context.set_text_drawing_mode(CGTextDrawingMode::CGTextFillStroke);
@@ -455,8 +455,11 @@ const fn whole(length: f64) -> i16 {
 
 /// Somewhere to draw. Coordinates are pixels, from the lower left corner and up.
 pub struct Canvas {
+    /// It draws in `bytes`, so it comes first here, to go first.
     context: CGContext,
-    size: [u16; 2],
+    /// Memory of ours: what the system would give is a mapping for each canvas, and threads that
+    /// draw at the same time wait for each other to make and undo theirs.
+    bytes: Vec<u8>,
     colored: bool,
 }
 
@@ -472,7 +475,9 @@ impl Canvas {
         let name = CFString::from_static_string(name);
         let space = CGColorSpace::create_with_name(name.as_concrete_TypeRef()).expect("every Mac has it");
         let (depth, format) = if colored { (4, Self::COLORS) } else { (1, Self::ALPHA) };
-        let context = CGContext::create_bitmap_context(None, width, height, 8, width * depth, &space, format);
+        let mut bytes = vec![0; width * height * depth];
+        let memory = Some(bytes.as_mut_ptr().cast());
+        let context = CGContext::create_bitmap_context(memory, width, height, 8, width * depth, &space, format);
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
         // Letters go exactly where they are told, and no bolder than they are.
@@ -487,7 +492,7 @@ impl Canvas {
             context.set_gray_fill_color(1.0, 1.0);
             context.set_rgb_stroke_color(1.0, 1.0, 1.0, 1.0);
         }
-        Self { context, size, colored }
+        Self { context, bytes, colored }
     }
 
     /// One that counts from the upper left corner and down, as the screen does.
@@ -531,14 +536,13 @@ impl Canvas {
     }
 
     /// As an [`Image`] has them, from the upper left corner.
-    pub fn pixels(&mut self) -> Vec<u8> {
-        let bytes = self.context.data();
-        let length = usize::from(self.size[0]) * usize::from(self.size[1]);
-        if self.colored {
-            bytes[..4 * length].as_chunks().0.iter().flat_map(|[b, g, r, a]| [*r, *g, *b, *a]).collect()
-        } else {
-            bytes[..length].to_vec()
+    pub fn pixels(self) -> Vec<u8> {
+        let Self { context, mut bytes, colored } = self;
+        drop(context);
+        if colored {
+            bytes.as_chunks_mut().0.iter_mut().for_each(|[b, _, r, _]: &mut [u8; 4]| std::mem::swap(b, r));
         }
+        bytes
     }
 }
 

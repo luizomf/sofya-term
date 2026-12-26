@@ -27,25 +27,25 @@ const BOXES: [&[u8; 79]; 8] = [
 pub fn draw(text: &str, size: [u16; 2], line: u16) -> Option<Vec<u8>> {
     let mut characters = text.chars();
     let (character, None) = (characters.next()?, characters.next()) else { return None };
-    let canvas = &mut Canvas::upside_down(size);
-    let pen = Pen { canvas, size, line };
-    match u32::from(character) {
-        code @ 0x2500..=0x257f => pen.box_drawing(low(code)),
-        code @ 0x2580..=0x259f => pen.block(low(code) - 0x80),
-        code @ 0x2800..=0x28ff => pen.braille(low(code)),
-        code @ 0x25e2..=0x25e5 => pen.corner(low(code) - 0xe2),
-        code @ (0xe0b0..=0xe0bf | 0xe0d2 | 0xe0d4) => pen.powerline(low(code)),
-        code @ 0x1fb00..=0x1fb3b => pen.sextant(low(code)),
+    let (shape, code): (fn(&Pen, u16), u16) = match u32::from(character) {
+        code @ 0x2500..=0x257f => (Pen::box_drawing, low(code)),
+        code @ 0x2580..=0x259f => (Pen::block, low(code) - 0x80),
+        code @ 0x2800..=0x28ff => (Pen::braille, low(code)),
+        code @ 0x25e2..=0x25e5 => (Pen::corner, low(code) - 0xe2),
+        code @ (0xe0b0..=0xe0bf | 0xe0d2 | 0xe0d4) => (Pen::powerline, low(code)),
+        code @ 0x1fb00..=0x1fb3b => (Pen::sextant, low(code)),
         _ => return None,
-    }
-    Some(canvas.pixels())
+    };
+    let pen = Pen { canvas: Canvas::upside_down(size), size, line };
+    shape(&pen, code);
+    Some(pen.canvas.pixels())
 }
 
 /// Lines under the text that are more than a rectangle. They may go below the cell, by a quarter
 /// of its height at most: that's how tall the image is.
 pub fn underline(kind: Underline, size: [u16; 2], [top, line]: [u16; 2]) -> ([u16; 2], Vec<u8>) {
     let tall = [size[0], size[1] + size[1] / 4];
-    let canvas = &mut Canvas::upside_down(tall);
+    let canvas = Canvas::upside_down(tall);
     let [width, height] = tall.map(f64::from);
     let thickness = f64::from(line);
     let fill = |x: [u16; 2], top: u16| canvas.fill(x.map(f64::from), [top, top + line].map(f64::from), 1.0);
@@ -90,8 +90,8 @@ const fn low(code: u32) -> u16 {
     code as u16 & 0xff
 }
 
-struct Pen<'a> {
-    canvas: &'a Canvas,
+struct Pen {
+    canvas: Canvas,
     size: [u16; 2],
     line: u16,
 }
@@ -105,7 +105,7 @@ const fn middle(length: u16, thickness: u16) -> Band {
     [start, start + thickness]
 }
 
-impl Pen<'_> {
+impl Pen {
     fn far(&self) -> [f64; 2] {
         self.size.map(f64::from)
     }
