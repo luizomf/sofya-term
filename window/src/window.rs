@@ -350,10 +350,12 @@ impl TerminalWindow {
         self.current + 1
     }
 
-    /// Brings it to the front, and the app with it.
-    pub fn raise(&self) {
+    /// Brings it to the front, and the app with it. False while it's on its way out of the Dock: it
+    /// has to be asked again once it's there.
+    pub fn raise(&self) -> bool {
         self.window.set_minimized(false);
-        self.window.focus_window();
+        self.window.focus_window(); // winit does nothing while it's minimized
+        self.window.is_minimized() != Some(true)
     }
 
     /// Shows a session in a tab of its own, at this place or after the last.

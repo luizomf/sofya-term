@@ -89,6 +89,7 @@ pub fn run(options: Options) -> Outcome<()> {
         gpu: None,
         windows: vec![],
         used: None,
+        rising: None,
         closed: vec![],
         error: None,
     };
@@ -116,6 +117,8 @@ struct App {
     windows: Vec<TerminalWindow>,
     /// The window that had the keyboard last.
     used: Option<WindowId>,
+    /// The one that comes out of the Dock, to be in front once it's there.
+    rising: Option<WindowId>,
     /// The last one at the end.
     closed: Vec<Closed>,
     /// Why the last window closed, when it wasn't the user's wish.
@@ -157,14 +160,14 @@ impl App {
     fn run(&mut self, events: &ActiveEventLoop, errand: Errand) -> Outcome<()> {
         let session = sessions::start_new(errand)?;
         let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
-        if let Some(index) = used.or_else(|| self.windows.len().checked_sub(1)) {
-            let place = self.windows[index].next();
-            self.windows[index].add(session, place)?;
-            self.windows[index].raise();
+        let index = used.or_else(|| self.windows.len().checked_sub(1));
+        if let Some(window) = index.map(|index| &mut self.windows[index]) {
+            window.add(session, window.next())?;
         } else {
             self.reopen(events, Tabs::one(session))?;
-            self.windows.iter().for_each(TerminalWindow::raise);
         }
+        let window = index.map_or_else(|| self.windows.last(), |index| self.windows.get(index));
+        self.rising = window.filter(|window| !window.raise()).map(TerminalWindow::id);
         Ok(())
     }
 
@@ -332,6 +335,9 @@ impl ApplicationHandler<Told> for App {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
             self.used = Some(id);
+        }
+        if self.rising == Some(id) && window.raise() {
+            self.rising = None;
         }
         match window.handle(event) {
             Some(Wish::Close) => {
