@@ -60,8 +60,22 @@ fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Er
 
 #[cfg(test)]
 mod tests {
+    use compact_str::CompactString;
+
     use super::*;
     use crate::Request;
+
+    /// The server goes on when the window is replaced by a newer one, which has to understand it.
+    #[test]
+    fn a_cell_is_packed_as_the_first_version_did() {
+        for text in ["", "a", "e\u{301}", "👨\u{200d}👩\u{200d}👧\u{200d}👦", "longer than what fits in the cell"]
+        {
+            let (mut old, mut new) = (vec![], vec![]);
+            pack(&String::from(text), &mut old).unwrap();
+            pack(&CompactString::from(text), &mut new).unwrap();
+            assert_eq!(old, new, "{text}");
+        }
+    }
 
     #[test]
     fn messages_come_out_whole_however_the_bytes_arrive() {

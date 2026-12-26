@@ -642,6 +642,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_was_drawn_before_the_atlas_grew_is_still_right() {
+        let mut painter = shot::painter(48.0).expect("a GPU, or something that acts as one");
+        let first: Vec<char> = ('\u{4e00}'..).take(40).collect();
+        let before = rows(&mut painter, &first);
+        let height = painter.glyphs.height();
+        rows(&mut painter, &('\u{5000}'..).take(1000).collect::<Vec<_>>());
+        assert!(painter.glyphs.height() > height, "these need more room");
+        painter.glyphs.begin();
+        assert!(rows(&mut painter, &first) == before, "they were copied to the larger one");
+    }
+
     /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large
     /// screen of a benchmark that no cache survives.
     #[test]
