@@ -20,6 +20,8 @@ target/release/toyterm --font-size 24
 target/release/toyterm --shot window.ppm           # no window: a picture of it after two seconds
 ```
 
+`tools/bundle.zsh` makes `target/toyterm.app`, with both programs in it, to open from the Dock.
+
 A session ends when its shell does. One window shows it at a time: a new one takes it over.
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
@@ -71,6 +73,7 @@ stops blinking 10 seconds after the last key, and no GPU copies in an ordinary f
 
 ```sh
 cargo test
+cargo test -- --ignored     # with the tmux and vim that are installed
 cargo clippy --all-targets
 bench/letters.zsh        # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
