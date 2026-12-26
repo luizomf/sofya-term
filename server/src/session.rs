@@ -269,6 +269,8 @@ impl Session {
         // Whichever limit comes first wins, and the default one for bytes holds a few hundred lines.
         terminal.set_scrollback_max_bytes(Some(usize::MAX))?;
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
+        // Nothing here draws images, so nobody may be told that they can be drawn.
+        terminal.set_kitty_image_storage_limit(0)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset

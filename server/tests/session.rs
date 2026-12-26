@@ -290,6 +290,21 @@ fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
     window.see("E[48;6;38;60;190t");
 }
 
+/// It would send them, and leave a hole where each should be. The question after it, which has an
+/// answer, shows that the first has none: on both screens, and after a reset.
+#[test]
+fn a_program_that_asks_whether_we_draw_images_hears_nothing() {
+    let ask = "\\033_Gi=31,a=q,s=1,v=1,f=24,t=d;AAAA\\033\\\\\\033[5n";
+    let script = format!(
+        "stty raw -echo; for before in '' '\\033[?1049h' '\\033c' '\\033[?1049h'; do printf \"$before\"; \
+         printf '{ask}'; head -c 4 | tr '\\033' E; done; printf ' done'; sleep 60"
+    );
+    let server = Server::start("images", &sh(&script));
+    let mut window = server.window();
+    window.see("done");
+    assert_eq!(window.frame.text().trim(), "E[0n done");
+}
+
 #[test]
 fn a_program_that_asks_our_name_gets_it() {
     let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 16 | tr '\\033' E; sleep 60"));

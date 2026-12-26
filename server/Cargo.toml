@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "vendored"] }
 pty-process = "=0.5.4"
 rustix.workspace = true
 sofya-responsible.workspace = true
