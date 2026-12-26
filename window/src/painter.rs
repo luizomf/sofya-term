@@ -446,7 +446,9 @@ fn compose(
         }
     }
 
-    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Ok(()) };
+    // What is being composed shows even while the cursor blinks.
+    let shows = look != CursorLook::Hidden || !composing.is_empty();
+    let Some(cursor) = frame.cursor.filter(|_| shows) else { return Ok(()) };
     let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
     let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(()) };
     let at = place(x, y);
@@ -543,9 +545,13 @@ mod tests {
     use crate::shot;
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
+        quads_composing(frame, cursor, "")
+    }
+
+    fn quads_composing(frame: &Frame, cursor: CursorLook, composing: &str) -> Vec<Quad> {
         let mut quads = vec![];
         compose(
-            Scene { frame, cursor, composing: "", link: None, margin: 5 },
+            Scene { frame, cursor, composing, link: None, margin: 5 },
             &mut Glyphs::new(20.0),
             &mut vec![],
             &mut quads,
@@ -601,6 +607,15 @@ mod tests {
         let colors: Vec<_> = drawn.iter().map(|quad| quad.color[0]).collect();
         assert_eq!(colors, [1, 9, 8, 1], "window, character, cursor, character again in the background's color");
         assert_eq!(quads(&frame, CursorLook::Hidden).len(), 2);
+    }
+
+    #[test]
+    fn a_dead_key_shows_whether_or_not_the_cursor_does() {
+        let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: true, color: [8; 3] };
+        let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), ..Frame::default() };
+        let shown = quads_composing(&frame, CursorLook::Active, "´");
+        assert_eq!(shown.len(), 4, "the window, its cell, a line under it and the accent");
+        assert_eq!(quads_composing(&frame, CursorLook::Hidden, "´"), shown);
     }
 
     #[test]
