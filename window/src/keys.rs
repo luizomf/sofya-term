@@ -125,6 +125,20 @@ mod tests {
         assert!(!letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).unwrap().alt);
     }
 
+    /// Whether the keyboard has a ç or makes it with Option.
+    #[test]
+    fn a_letter_with_a_cedilla_is_typed_as_it_is_in_each_repeat() {
+        for (plain, code, modifiers) in
+            [("ç", KeyCode::Semicolon, ModifiersState::empty()), ("c", KeyCode::KeyC, ModifiersState::ALT)]
+        {
+            for action in [Action::Press, Action::Repeat] {
+                let logical = Logical::Character(plain.into());
+                let key = describe(PhysicalKey::Code(code), &logical, Some("ç"), modifiers, action).unwrap();
+                assert_eq!((key.text.as_deref(), key.alt, key.action), (Some("ç"), false, action));
+            }
+        }
+    }
+
     #[test]
     fn shortcuts_are_the_ones_of_a_mac() {
         let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);

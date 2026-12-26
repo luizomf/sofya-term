@@ -357,6 +357,30 @@ fn an_impossible_request_costs_nothing_but_itself() {
     window.see("still here");
 }
 
+/// "Attention", with every key held. A dead key's letter comes from the input method as text.
+#[test]
+fn accents_reach_the_program_once_for_each_repeat() {
+    let script = "stty raw -echo; printf ready; head -c 27 | od -An -tx1 -v | tr -d ' \\n'; sleep 60";
+    let server = Server::start("accents", &sh(script));
+    let mut window = server.window();
+    window.see("ready");
+    for letter in "ATENÇÃO".chars() {
+        let composed = letter == 'Ã';
+        for action in [Action::Press, Action::Repeat, Action::Repeat, Action::Release] {
+            if !composed {
+                let (plain, text) = (letter.to_lowercase().next(), Some(letter.into()));
+                let code = if letter.is_ascii() { format!("Key{letter}") } else { "Semicolon".into() };
+                window.ask(&Request::Key(Key { code, action, shift: true, ctrl: false, alt: false, plain, text }));
+            } else if action != Action::Release {
+                window.ask(&Request::Text(letter.into()));
+            }
+        }
+    }
+    let sent: String = "AAATTTEEENNNÇÇÇÃÃÃOOO".bytes().map(|byte| format!("{byte:02x}")).collect();
+    // The screen has 40 columns, and "ready" takes the first five.
+    window.wait(|screen| screen.replace('\n', "").ends_with(&sent), "each letter three times");
+}
+
 /// The fastest a Mac repeats a held key is once every 15 ms.
 #[test]
 fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
