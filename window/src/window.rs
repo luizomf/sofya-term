@@ -5,12 +5,11 @@
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
 use std::{
-    ffi::OsString,
     fs::File,
     io::{LineWriter, Write},
     mem,
     ops::RangeInclusive,
-    path::PathBuf,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -18,10 +17,9 @@ use std::{
 use arboard::Clipboard;
 use toyterm_wire::{Act, Button, Pointer, Request, Size, VERSION};
 use winit::{
-    application::ApplicationHandler,
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
+    event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
     window::{CursorIcon, Fullscreen, Window, WindowId},
 };
@@ -29,10 +27,10 @@ use winit::{
 use crate::{
     Outcome,
     keys::{self, Shortcut},
-    link::{Link, News},
+    link::{Link, News, Which},
     memory,
     open::open,
-    painter::{CursorLook, IN_PLACE, Painter, Scene},
+    painter::{CursorLook, Gpu, Painter, Scene},
     theme::THEME,
 };
 
@@ -42,85 +40,21 @@ pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
 /// Around the text, in logical pixels.
 const MARGIN: f32 = 8.0;
+/// How far a new window is from the last, in logical pixels.
+const STEP: f64 = 30.0;
 const BLINK: Duration = Duration::from_millis(600);
 /// How long the cursor blinks after the last key.
 const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
 
-pub struct Options {
-    /// In logical pixels.
-    pub font_size: f32,
-    /// Where to save a picture, instead of opening a window.
-    pub shot: Option<PathBuf>,
-    /// Where to write, for each frame, when it was drawn and how long that took.
-    pub pace: Option<PathBuf>,
-    /// Which one to join, or start.
-    pub session: String,
-    /// Empty for the user's shell.
-    pub command: Vec<OsString>,
+/// What only the app can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Open,
+    Close,
 }
 
-/// Until the shell ends or the window is closed, which the shell doesn't notice.
-pub fn run(options: Options) -> Outcome<()> {
-    let events = EventLoop::with_user_event().build()?;
-    let mut app = App { options, proxy: events.create_proxy(), terminal: None, error: None };
-    events.run_app(&mut app)?;
-    app.error.map_or(Ok(()), Err)
-}
-
-/// winit gives a window only once the app is running, so until then there's no terminal.
-struct App {
-    options: Options,
-    proxy: EventLoopProxy<News>,
-    terminal: Option<TerminalWindow>,
-    error: Option<Box<dyn std::error::Error>>,
-}
-
-impl App {
-    fn finish(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
-        self.error = result.err();
-        events.exit();
-    }
-}
-
-impl ApplicationHandler<News> for App {
-    fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.terminal.is_none() {
-            match TerminalWindow::open(events, &self.options, &self.proxy) {
-                Ok(terminal) => self.terminal = Some(terminal),
-                Err(error) => self.finish(events, Err(error)),
-            }
-        }
-    }
-
-    fn user_event(&mut self, events: &ActiveEventLoop, news: News) {
-        match (news, &mut self.terminal) {
-            (News::Over(result), _) => self.finish(events, result.map_err(Into::into)),
-            (_, None) => {}
-            (News::NewFrame, Some(terminal)) => terminal.follow(),
-            (News::Found(link), Some(terminal)) => terminal.point_out(link),
-            (News::Copied(text), _) => copy(text),
-        }
-    }
-
-    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
-        if let (StartCause::ResumeTimeReached { .. }, Some(terminal)) = (cause, &self.terminal) {
-            terminal.window.request_redraw();
-        }
-    }
-
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let Some(terminal) = &mut self.terminal else { return };
-        match event {
-            WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::RedrawRequested => terminal.paint(),
-            event => terminal.handle(events, event),
-        }
-        events.set_control_flow(terminal.next_blink().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
-    }
-}
-
-struct TerminalWindow {
+pub struct TerminalWindow {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
@@ -148,66 +82,75 @@ struct TerminalWindow {
 }
 
 impl TerminalWindow {
-    fn open(events: &ActiveEventLoop, options: &Options, proxy: &EventLoopProxy<News>) -> Outcome<Self> {
-        let attributes = Window::default_attributes().with_title("toyterm").with_inner_size(SIZE);
+    /// The same size as `beside` and a little to its right and below, not to hide it.
+    pub fn open(
+        events: &ActiveEventLoop,
+        gpu: &mut Option<Gpu>,
+        proxy: &EventLoopProxy<(WindowId, News)>,
+        which: Which<'_>,
+        font_size: f32,
+        beside: Option<&Self>,
+        pace: Option<&Path>,
+    ) -> Outcome<Self> {
+        let mut attributes = Window::default_attributes().with_title("toyterm").with_inner_size(SIZE);
         #[cfg(target_os = "macos")]
-        let attributes = {
+        {
             use winit::platform::macos::{OptionAsAlt, WindowAttributesExtMacOS};
             // A click on a window that's behind only brings it forward.
-            attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false)
-        };
+            attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
+        }
+        if let Some(Self { window, .. }) = beside.filter(|beside| beside.window.fullscreen().is_none()) {
+            let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(window.scale_factor());
+            // winit takes the position it's given for that of the contents, below the title.
+            let PhysicalPosition { x, y } = window.inner_position()?;
+            attributes = attributes
+                .with_inner_size(window.inner_size())
+                .with_position(PhysicalPosition::new(x + step.x, y + step.y));
+        }
         let window = Arc::new(events.create_window(attributes)?);
         // Without this a dead key loses its accent.
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(Arc::clone(&window))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: Some(&surface),
-            ..wgpu::RequestAdapterOptions::default()
-        }))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: IN_PLACE,
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..wgpu::DeviceDescriptor::default()
-        }))?;
+        let (gpu, surface) = Gpu::for_window(gpu, &window)?;
+        let Gpu { adapter, device, .. } = gpu;
         let PhysicalSize { width, height } = window.inner_size();
         let mut config =
-            surface.get_default_config(&adapter, width.max(1), height.max(1)).ok_or("no way to draw here")?;
+            surface.get_default_config(adapter, width.max(1), height.max(1)).ok_or("no way to draw here")?;
         // Not sRGB: text blends in gamma space, as macOS and browsers do.
         config.format = config.format.remove_srgb_suffix();
         config.desired_maximum_frame_latency = 1;
         // Without a name for them, the colors would be the screen's own, and louder on a wide one.
         config.color_space = wgpu::SurfaceColorSpace::Srgb;
-        surface.configure(&device, &config);
+        surface.configure(device, &config);
 
         let scale = scale(&window);
-        let mut painter = Painter::new(device.clone(), queue, config.format, options.font_size * scale);
-        let grid = grid_size([width, height], margin(scale), painter.set_font_size(options.font_size * scale));
-        let proxy = proxy.clone();
+        let mut painter = Painter::new(gpu, config.format, font_size * scale);
+        let grid = grid_size([width, height], margin(scale), painter.set_font_size(font_size * scale));
+        let (proxy, id) = (proxy.clone(), window.id());
         let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
-        let link = Link::open(&options.session, &options.command, &attach, move |news| {
-            let _ = proxy.send_event(news); // it fails when the window is gone, and nobody is left to tell
+        let link = Link::open(which, &attach, move |news| {
+            let _ = proxy.send_event((id, news)); // it fails when the app is gone, and nobody is left to tell
         })?;
+        let focused = window.has_focus();
+        link.send(&Request::Focus(focused));
         let now = Instant::now();
         Ok(Self {
             window,
             surface,
             config,
-            device,
+            device: device.clone(),
             painter,
             link,
             grid,
-            font_size: options.font_size,
+            font_size,
             title: String::new(),
             modifiers: ModifiersState::empty(),
-            focused: true,
+            focused,
             hidden: false,
             last_key: now,
             composing: String::new(),
-            pace: options.pace.as_deref().map(File::create).transpose()?.map(LineWriter::new),
+            pace: pace.map(File::create).transpose()?.map(LineWriter::new),
             wheel: 0.0,
             pointer: [0; 2],
             address: None,
@@ -215,8 +158,27 @@ impl TerminalWindow {
         })
     }
 
-    fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent) {
+    pub fn id(&self) -> WindowId {
+        self.window.id()
+    }
+
+    pub const fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    pub fn hear(&mut self, news: News) {
+        match news {
+            News::NewFrame => self.follow(),
+            News::Found(link) => self.point_out(link),
+            News::Copied(text) => copy(text),
+            News::Over(_) => {}
+        }
+    }
+
+    pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
         match event {
+            WindowEvent::CloseRequested => return Some(Wish::Close),
+            WindowEvent::RedrawRequested => self.paint(),
             WindowEvent::Resized(size) => {
                 (self.config.width, self.config.height) = (size.width.max(1), size.height.max(1));
                 self.surface.configure(&self.device, &self.config);
@@ -241,7 +203,7 @@ impl TerminalWindow {
                 let pressed = event.state == ElementState::Pressed;
                 if let Some(shortcut) = keys::shortcut(&event, self.modifiers) {
                     if pressed {
-                        self.obey(events, shortcut);
+                        return self.obey(shortcut);
                     }
                 } else if let Some(key) = keys::translate(&event, self.modifiers) {
                     if pressed {
@@ -273,10 +235,13 @@ impl TerminalWindow {
             WindowEvent::MouseInput { state, button, .. } => self.click(state, button),
             _ => {}
         }
+        None
     }
 
-    fn obey(&mut self, events: &ActiveEventLoop, shortcut: Shortcut) {
+    fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
         match shortcut {
+            Shortcut::Open => return Some(Wish::Open),
+            Shortcut::Close => return Some(Wish::Close),
             Shortcut::Copy => self.link.send(&Request::Copy),
             Shortcut::Paste => match Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
                 Ok(text) => self.link.send(&Request::Paste(text)),
@@ -289,12 +254,12 @@ impl TerminalWindow {
                 let full = self.window.fullscreen().is_some();
                 self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
             }
-            Shortcut::Close => events.exit(),
             Shortcut::Type(text) => {
                 self.last_key = Instant::now();
                 self.link.send(&Request::Text(text.into()));
             }
         }
+        None
     }
 
     fn set_font_size(&mut self, size: f32) {
@@ -441,8 +406,14 @@ impl TerminalWindow {
         }
     }
 
+    pub fn blink(&self) {
+        if self.blinking() {
+            self.window.request_redraw();
+        }
+    }
+
     /// When the cursor has to be drawn again, if it does.
-    fn next_blink(&self) -> Option<Instant> {
+    pub fn next_blink(&self) -> Option<Instant> {
         let still = self.last_key.elapsed();
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
         (self.blinking() && still < RESTLESS).then(|| self.last_key + BLINK * (blinks + 1))

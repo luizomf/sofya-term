@@ -1,7 +1,7 @@
 //! toyterm: a window on a terminal that goes on without it.
 //!
-//!     toyterm                        your shell, where you left it
-//!     toyterm --session NAME         another one; the first is called main
+//!     toyterm                        a shell whose window was closed, or a new one
+//!     toyterm --session NAME         that one, even if another window has it
 //!     toyterm -e COMMAND ARGS...     something else than your shell, in a new session
 //!     toyterm --font-size PIXELS     without it, the one chosen last with Command + and -
 //!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
@@ -10,6 +10,7 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 
+mod app;
 mod fit;
 mod font;
 mod glyphs;
@@ -30,34 +31,32 @@ use std::{
     process::{Command, ExitCode},
 };
 
-use window::{FONT_SIZE, FONT_SIZES, Options};
+use app::Options;
+use window::{FONT_SIZE, FONT_SIZES};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
     let Err(error) = run() else { return ExitCode::SUCCESS };
-    eprintln!("toyterm: {error}");
-    if in_bundle() {
-        alert(&error.to_string());
-    }
+    report(&*error);
     ExitCode::FAILURE
 }
 
-/// Opened from the Dock or the Finder, where nobody reads what is printed.
-fn in_bundle() -> bool {
-    env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents"))
-}
-
-fn alert(message: &str) {
-    let script = "on run argv\ndisplay alert \"toyterm\" message (item 1 of argv)\nend run";
-    let _ = Command::new("/usr/bin/osascript").args(["-e", script, message]).status(); // it was printed too
+/// Says what went wrong, and doesn't wait for anyone to read it.
+fn report(error: &dyn std::error::Error) {
+    eprintln!("toyterm: {error}");
+    // Opened from the Dock or the Finder, nobody reads what is printed.
+    if env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
+        let script = "on run argv\ndisplay alert \"toyterm\" message (item 1 of argv)\nend run";
+        let _ = Command::new("/usr/bin/osascript").args(["-e", script, &error.to_string()]).spawn();
+    }
 }
 
 fn run() -> Outcome<()> {
     let options = parse(env::args_os().skip(1))?;
     match &options.shot {
         Some(path) => shot::take(&options, path),
-        None => window::run(options),
+        None => app::run(options),
     }
 }
 
@@ -66,7 +65,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
         font_size: memory::font_size().filter(|size| FONT_SIZES.contains(size)).unwrap_or(FONT_SIZE),
         shot: None,
         pace: None,
-        session: "main".into(),
+        session: None,
         command: vec![],
     };
     while let Some(argument) = arguments.next() {
@@ -80,7 +79,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
             Some("--shot") => options.shot = Some(value()?.into()),
             Some("--pace") => options.pace = Some(value()?.into()),
             Some("--session") => {
-                options.session = value()?.into_string().map_err(|_| "a session's name is text")?;
+                options.session = Some(value()?.into_string().map_err(|_| "a session's name is text")?);
             }
             Some("-e") => {
                 options.command = arguments.by_ref().collect();

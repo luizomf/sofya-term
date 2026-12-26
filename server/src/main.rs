@@ -21,7 +21,7 @@ use std::{
 };
 
 use rustix::fs::{FlockOperation, Mode, flock};
-use toyterm_wire::Place;
+use toyterm_wire::{Place, VERSION};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -41,9 +41,9 @@ fn main() -> Outcome<()> {
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
-    // For who has to end a server that speaks an older version, and can't ask it.
+    // For a window of another version, which can't ask: who to end, and why not to try.
     lock.set_len(0)?;
-    write!(lock, "{}", std::process::id())?;
+    write!(lock, "{} {VERSION}", std::process::id())?;
     let listener = listen(&place)?;
     let ended = session::run(&listener, &command);
     fs::remove_file(&place.socket)?;

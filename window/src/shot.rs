@@ -13,10 +13,11 @@ use winit::dpi::PhysicalSize;
 
 use crate::{
     Outcome,
+    app::Options,
     link::{Link, News},
-    painter::{CursorLook, IN_PLACE, Painter, Scene},
+    painter::{CursorLook, Gpu, Painter, Scene},
     theme::THEME,
-    window::{Options, SIZE, grid_size, margin},
+    window::{SIZE, grid_size, margin},
 };
 
 /// Time for a program to draw something.
@@ -31,7 +32,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let size = grid_size([width, height], margin, painter.set_font_size(options.font_size * SCALE));
     let attach = Request::Attach { version: VERSION, size, colors: Box::new(THEME) };
     let (tell, news) = mpsc::channel();
-    let link = Link::open(&options.session, &options.command, &attach, move |news| {
+    let link = Link::open(options.which(), &attach, move |news| {
         let _ = tell.send(news); // it fails once the picture is taken
     })?;
     let end = Instant::now() + POSE;
@@ -50,14 +51,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
 
 /// One that has no window to paint.
 pub fn painter(font_size: f32) -> Outcome<Painter> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: IN_PLACE,
-            ..wgpu::DeviceDescriptor::default()
-        }))?;
-    Ok(Painter::new(device, queue, wgpu::TextureFormat::Rgba8Unorm, font_size))
+    Ok(Painter::new(&Gpu::hidden()?, wgpu::TextureFormat::Rgba8Unorm, font_size))
 }
 
 fn write_ppm(mut file: impl Write, [width, height]: [u32; 2], pixels: &[u8]) -> io::Result<()> {

@@ -16,6 +16,7 @@ pub enum Shortcut {
     Smaller,
     OwnSize,
     FullScreen,
+    Open,
     Close,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
     Type(&'static str),
@@ -41,6 +42,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
         Logical::Character("0") => Shortcut::OwnSize,
+        Logical::Character("n") => Shortcut::Open,
         Logical::Character("w") => Shortcut::Close,
         _ => return None,
     })

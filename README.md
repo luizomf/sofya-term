@@ -14,7 +14,7 @@ source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 
 ```sh
 cargo build --release                              # both programs, which stay side by side
-target/release/toyterm                             # your shell, or the one you left
+target/release/toyterm                             # a shell you left, or a new one
 target/release/toyterm --session notes -e vim      # another session, with something else in it
 target/release/toyterm --font-size 24
 target/release/toyterm --shot window.ppm           # no window: a picture of it after two seconds
@@ -22,7 +22,9 @@ target/release/toyterm --shot window.ppm           # no window: a picture of it 
 
 `tools/bundle.zsh` makes `target/toyterm.app`, with both programs in it, to open from the Dock.
 
-A session ends when its shell does. One window shows it at a time: a new one takes it over.
+A session ends when its shell does, and goes on when its window is closed. The next window that
+opens brings back the first session that has none, so none is lost: a new shell starts only when
+all of them can be seen. With `--session`, a window takes the session from the one that has it.
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
@@ -34,7 +36,8 @@ Linux too, and nobody tried yet.
 | Command C, Command V | copy, paste |
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
-| Command W, Command Q | close the window; the shell goes on |
+| Command N | another window: a shell that was left, or a new one |
+| Command W, Command Q | close the window, or all of them; the shells go on |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |

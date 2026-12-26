@@ -428,7 +428,7 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     const LINES: usize = 200;
     let file = PathBuf::from(format!("/tmp/toyterm-{}", std::process::id()));
     fs::write(&file, "line\n".repeat(1000)).unwrap();
-    let socket = format!("toyterm-test-{}", std::process::id());
+    let socket = format!("toyterm-vim-{}", std::process::id());
     let vim = format!("vim -u NONE --cmd 'set shortmess=F' -c 'set laststatus=2 statusline=at-%l-' {}", file.display());
     let tmux = Tmux(&socket);
     let server = Server::start("vim", &["tmux", "-L", tmux.0, "new-session", &vim]);
@@ -451,4 +451,42 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     fs::remove_file(&file).unwrap();
     println!("the last line came {late:?} after the key was let go");
     assert!(late < Duration::from_millis(100), "it went on for {late:?}");
+}
+
+#[test]
+#[ignore = "it needs tmux"]
+fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
+    let socket = format!("toyterm-mouse-{}", std::process::id());
+    let tmux = Tmux(&socket);
+    let script = "i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo line-$i-end; done; sleep 60";
+    let start = [
+        "tmux",
+        "-f",
+        "/dev/null",
+        "-L",
+        tmux.0,
+        "new-session",
+        script,
+        ";",
+        "set",
+        "mouse",
+        "on",
+        ";",
+        "set",
+        "set-clipboard",
+        "on",
+    ];
+    let server = Server::start("mouse", &start);
+    let mut window = server.window();
+    window.see("line-50-end");
+    window.point(3, 3, Act::Wheel(-4));
+    window.wait(|screen| !screen.contains("line-50-end"), "what was above");
+    let screen = window.frame.text();
+    let first = screen.lines().next().unwrap().trim().to_owned();
+    window.point(-1, 0, Act::Press(Button::Left));
+    for col in 0..=i32::try_from(first.len()).unwrap() {
+        window.point(col, 0, Act::Move);
+    }
+    window.point(i32::try_from(first.len()).unwrap(), 0, Act::Release(Button::Left));
+    assert_eq!(window.copied().trim(), first);
 }
