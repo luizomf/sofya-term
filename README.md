@@ -41,8 +41,10 @@ never holds the shell. The window sends its colors when it attaches, since progr
 
 [libghostty-vt](https://lib.ghostty.org/vt/) is the emulator, through
 [libghostty-rs](https://github.com/Uzaaft/libghostty-rs). The way letters are measured, fitted
-and drawn follows Ghostty step by step, with one exception: a sign that comes from another font,
-such as ⏺, never leaves its cell.
+and drawn follows Ghostty step by step, with two exceptions. A sign that comes from another font,
+such as ⏺, never leaves its cell. And when none of the first fonts has a character, macOS picks
+one, where Ghostty takes the font with the most glyphs: they differ in rare signs, Japanese kana
+and Korean.
 
 Memory on a Mac depends mostly on *when* it draws. Metal's driver keeps over 200 MB ready for
 an app that keeps drawing, and lets go about a second after it stops. Hence a cursor that
@@ -54,6 +56,7 @@ stops blinking 10 seconds after the last key, and no GPU copies in an ordinary f
 cargo test
 cargo clippy --all-targets
 bench/letters.zsh        # in this terminal and in another, side by side
+python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```
 
 ## Measure

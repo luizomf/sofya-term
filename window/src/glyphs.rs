@@ -9,9 +9,11 @@ use crate::{
     font::{Font, Image, Style},
 };
 
-/// The side of the texture, in pixels: 4 MB, about 1500 characters at 13 points on a
-/// high density screen.
+/// How wide the texture is, in pixels, and how tall at first: 4 MB, about 1500 characters at 13
+/// points on a high density screen.
 pub const ATLAS: u32 = 1024;
+/// A place in it has 16 bits, and the last ones are taken.
+const TALLEST: u32 = 32 * ATLAS;
 
 /// Where a character is in the atlas, and where it goes from the corner of its cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,12 +44,13 @@ pub struct Glyphs {
     free: [u16; 2],
     /// The tallest character in the current row.
     row: u16,
+    height: u32,
 }
 
 impl Glyphs {
     /// `size` is the font's, in physical pixels.
     pub fn new(size: f32) -> Self {
-        Self { font: Font::new(size.into()), size, known: HashMap::new(), free: [0, 0], row: 0 }
+        Self { font: Font::new(size.into()), size, known: HashMap::new(), free: [0, 0], row: 0, height: ATLAS }
     }
 
     pub const fn size(&self) -> f32 {
@@ -58,7 +61,12 @@ impl Glyphs {
         self.font.metrics()
     }
 
-    /// None when the atlas is full: `clear` it and draw the frame again.
+    /// How tall the atlas has to be.
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// None when the atlas is full: `clear` it, or make it `grow`, and draw the frame again.
     pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Option<Glyph> {
         self.keep(Key::Text(text.to_owned(), style), uploads)
     }
@@ -87,13 +95,22 @@ impl Glyphs {
         self.row = 0;
     }
 
+    /// For a screen with more characters than fit. False when it can't.
+    pub const fn grow(&mut self) -> bool {
+        let grows = self.height < TALLEST;
+        if grows {
+            self.height *= 2;
+        }
+        grows
+    }
+
     fn reserve(&mut self, [width, height]: [u16; 2]) -> Option<[u16; 2]> {
         let [mut x, mut y] = self.free;
         if u32::from(x + width) > ATLAS {
             [x, y] = [0, y + self.row];
             self.row = 0;
         }
-        if u32::from(x + width) > ATLAS || u32::from(y + height) > ATLAS {
+        if u32::from(x + width) > ATLAS || u32::from(y) + u32::from(height) > self.height {
             return None;
         }
         self.row = self.row.max(height);
@@ -144,5 +161,9 @@ mod tests {
         assert!(characters.any(|text| glyphs.find(&text, PLAIN, &mut uploads).is_none()));
         glyphs.clear();
         assert!(glyphs.find("a", PLAIN, &mut uploads).is_some());
+        assert!(glyphs.grow());
+        for text in ('!'..='~').map(String::from) {
+            assert!(glyphs.find(&text, PLAIN, &mut uploads).is_some(), "twice as tall, all of them fit");
+        }
     }
 }

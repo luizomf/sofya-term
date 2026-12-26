@@ -15,6 +15,7 @@ print -r -- $'\e[32m\u23fa\e[0mBash(ls)  \u23fa text \u23f8 paused \u23f9stop \u
 print -r -- $'\u26a0 careful \u2714 done \u2718 not \u2139 info \u25cf \u25cb \u25d0 \u25b6 \u25b8 \u2610 \u2611 \u2192 \u21bb'
 print -r -- $'\u2722 \u2733 \u2736 \u273b \u273d \u00b7 Thinking\u2026   \u23bf  Read 3 files   \u276f prompt'
 print -r -- $'emoji \U1f44b \U1f680 \u2705 \u274c \U1f468\u200d\U1f469\u200d\U1f467 \U1f1e7\U1f1f7 \u2764\ufe0f|   \u65e5\u672c\u8a9e \ud55c\uad6d\uc5b4|'
+print -r -- '❤️☀️🎈🎈🪊🥁🐶🍎🚗🌙🚗👩‍🚀📷🔵👩‍🚀🚗⚙️🚗🎉🏠🌱🌎|'
 print -r -- $'\e[4msingle\e[0m \e[4:2mdouble\e[0m \e[4:3;58:2::255:128:170mcurly\e[0m \e[4:4mdotted\e[0m \e[4:5mdashed\e[0m \e[9mstruck\e[0m \e[2mfaint\e[0m \e[7minverse\e[0m'
 print -r -- $'\e[44;30m \uf015 ~/src \e[45;34m\ue0b0\e[30m \ue0a0 main \e[0;35m\ue0b0\e[0m  \ue0b6\e[7mround\e[0m\ue0b4  \ue0b1 \ue0b3 \ue0b5 \ue0b7 \ue0bc\ue0ba'
 print -r -- '╭──────┬──────╮ ┌─┬─┐ ╔═╦═╗ ┏━┳━┓ ┄┄┅┅┈┈ ╱╲╳ ░▒▓█ ⣿⣷⣄⡀'

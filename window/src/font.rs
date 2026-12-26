@@ -33,8 +33,10 @@ use crate::{
 
 /// The first one installed wins.
 const FAMILIES: [&str; 2] = ["FiraCode Nerd Font", "Menlo"];
-/// For what it doesn't have, before anything the system may suggest: these keep to a grid.
-const FALLBACKS: [&str; 2] = ["JetBrains Mono", "Menlo"];
+/// For what it doesn't have, before anything the system may suggest: these keep to a grid. Only
+/// the first is asked for a bold or an italic, as in Ghostty, which brings its own copy of it.
+const STYLED_FALLBACK: &str = "JetBrains Mono";
+const FALLBACK: &str = "Menlo";
 const EMOJI: &str = "Apple Color Emoji";
 
 /// How far an upright letter leans when the font has no italic: 15 degrees.
@@ -88,7 +90,8 @@ pub struct Font {
     /// How many ems a letter x is tall, and an ideograph wide, in the first font.
     x_height: f64,
     ideograph: f64,
-    /// By style, regular, bold, italic and both: the first font and those that stand in for it.
+    /// By style, regular, bold, italic and both: the first font, and those that stand in for it in
+    /// the order they are asked.
     faces: [Vec<Face>; 4],
     emoji: CTFont,
 }
@@ -107,19 +110,23 @@ impl Font {
             faces: [const { vec![] }; 4],
             emoji: system::new_from_name(EMOJI, size).expect("the system names some font"),
         };
-        let families = [regular.family_name()];
-        let families = families.iter().map(String::as_str).chain(FALLBACKS);
-        let bases: Vec<_> = families.filter_map(|family| find(family, size)).collect();
-        font.faces = [(false, false), (true, false), (false, true), (true, true)].map(|(bold, italic)| {
-            let faces = bases.iter().enumerate().map(|(index, base)| {
-                let mut face = Face::new(base, bold, italic);
-                if index > 0 {
-                    face.font = font.match_size(&face.font);
-                }
-                face
-            });
-            faces.collect()
+        let stand_in = |family, bold, italic| {
+            let mut face = Face::new(&find(family, size)?, bold, italic);
+            face.font = font.match_size(&face.font);
+            Some(face)
+        };
+        let faces = [(false, false), (true, false), (false, true), (true, true)].map(|(bold, italic)| {
+            let mut faces = vec![Face::new(&regular, bold, italic)];
+            faces.extend(stand_in(STYLED_FALLBACK, bold, italic));
+            if bold || italic {
+                // The plain sign from a font we know is better than a fake bold from another.
+                faces.push(Face::new(&regular, false, false));
+                faces.extend(stand_in(STYLED_FALLBACK, false, false));
+            }
+            faces.extend(stand_in(FALLBACK, false, false));
+            faces
         });
+        font.faces = faces;
         font
     }
 
@@ -158,7 +165,7 @@ impl Font {
         if from.size.width < 0.25 || from.size.height < 0.25 {
             return Image::default();
         }
-        let foreign = !written_in(&self.faces(style)[0].font, &runs);
+        let foreign = [self.faces(style), &self.faces[0]].iter().all(|faces| !written_in(&faces[0].font, &runs));
         let to = self.place(text, style, &from, colored, foreign);
 
         let [left, bottom] = [to.x.floor(), to.y.floor()];
@@ -197,7 +204,7 @@ impl Font {
         if style.room == Room::Wide {
             let runs = shape(text, &self.emoji);
             if written_in(&self.emoji, &runs) {
-                return (runs, &faces[0]);
+                return (runs, &self.faces[0][0]);
             }
         }
         for face in faces {
@@ -207,16 +214,17 @@ impl Font {
             }
         }
         // The system's choice, which knows every font there is.
-        let mut runs = shape(text, &faces[0].font);
+        let regular = &self.faces[0][0];
+        let mut runs = shape(text, &regular.font);
         for run in &mut runs {
-            if !same(&run.font, &faces[0].font) {
+            if !same(&run.font, &regular.font) {
                 let matched = self.match_size(&run.font);
                 let factor = matched.pt_size() / run.font.pt_size();
                 run.places.iter_mut().for_each(|place| *place = CGPoint::new(place.x * factor, place.y * factor));
                 run.font = matched;
             }
         }
-        (runs, &faces[0])
+        (runs, regular)
     }
 
     /// Where in the cell the glyph goes.
@@ -407,12 +415,9 @@ impl Canvas {
 
     fn new(size: [u16; 2], colored: bool) -> Self {
         let [width, height] = size.map(usize::from);
-        let space = if colored {
-            let name = CFString::from_static_string("kCGColorSpaceSRGB");
-            CGColorSpace::create_with_name(name.as_concrete_TypeRef()).unwrap_or_else(CGColorSpace::create_device_rgb)
-        } else {
-            CGColorSpace::create_device_gray()
-        };
+        let name = if colored { "kCGColorSpaceSRGB" } else { "kCGColorSpaceLinearGray" };
+        let name = CFString::from_static_string(name);
+        let space = CGColorSpace::create_with_name(name.as_concrete_TypeRef()).expect("every Mac has it");
         let (depth, format) = if colored { (4, Self::COLORS) } else { (1, Self::ALPHA) };
         let context = CGContext::create_bitmap_context(None, width, height, 8, width * depth, &space, format);
         context.set_allows_antialiasing(true);
@@ -554,6 +559,16 @@ mod tests {
         }
         let [plain, bold] = [false, true].map(|bold| ink(&font.draw("a", Style { bold, ..PLAIN })));
         assert!(bold * 5 > plain * 6, "a bold letter is another matter: {plain} and {bold}");
+    }
+
+    #[test]
+    fn a_sign_from_another_font_is_the_same_in_every_style() {
+        let font = font();
+        for text in ["⏺", "⎿", "✻"] {
+            let plain = font.draw(text, PLAIN);
+            assert_eq!(font.draw(text, Style { bold: true, ..PLAIN }), plain, "{text} in bold");
+            assert_eq!(font.draw(text, Style { italic: true, ..PLAIN }), plain, "{text} in italic");
+        }
     }
 
     #[test]

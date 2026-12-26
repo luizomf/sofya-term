@@ -220,25 +220,37 @@ def flat(result: dict, prefix: str = "") -> dict[str, float]:
     return numbers
 
 
+def load(result: dict) -> float:
+    return max(result["load_before"], result.get("load_after", 0))
+
+
 def keep(result: dict) -> None:
-    """Appends to results.jsonl, and compares with the last run of the same terminal on the same chip."""
+    """Appends to results.jsonl, and compares with the last quiet run of the same terminal on the same chip."""
     result = {
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "commit": said("git", "describe", "--always", "--dirty"),
         "chip": said("sysctl", "-n", "machdep.cpu.brand_string"),
     } | result
     lines = KEPT.read_text().splitlines() if KEPT.exists() else []
-    same = [old for old in map(json.loads, lines) if (old["name"], old["chip"]) == (result["name"], result["chip"])]
+    same = [
+        old
+        for old in map(json.loads, lines)
+        if (old["name"], old["chip"]) == (result["name"], result["chip"]) and load(old) <= BUSY
+    ]
     before = flat(same[-1]) if same else {}
     for key, now in flat(result).items():
         old = before.get(key)
         more_is_better = key.endswith("fps")
         # Below these, a change of 15% says nothing.
-        floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20}.get(key.rsplit(".", 1)[-1], 1)
-        worse = old is not None and abs(now - old) > floor and (old > now * WORSE if more_is_better else now > old * WORSE)
+        floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20, "seconds": 0.8, "cpu_seconds": 0.5}.get(
+            key.rsplit(".", 1)[-1], 1
+        )
+        # With a fixed amount of work, busier only means done sooner: its seconds tell.
+        judged = old is not None and key not in {"phases.file.cpu_percent", "phases.scenes.cpu_percent"}
+        worse = judged and abs(now - old) > floor and (old > now * WORSE if more_is_better else now > old * WORSE)
         print(f"{key:36} {now:>10} {'' if old is None else old:>10} {'WORSE' if worse else ''}".rstrip())
-    if (load := max(result["load_before"], result["load_after"])) > BUSY:
-        print(f"The machine was busy, with a load of {load}: run it again before believing any of this.")
+    if load(result) > BUSY:
+        print(f"The machine was busy, with a load of {load(result)}: run it again before believing any of this.")
     with KEPT.open("a") as out:
         out.write(json.dumps(result) + "\n")
 

@@ -196,12 +196,17 @@ impl Painter {
     /// buffer instead, written in place.
     fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
-        if compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
-            // Full: start over with only what this frame uses. If even that doesn't fit, the rest stays blank.
+        let mut again = false;
+        while compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
+            // Full: start over with only what this frame uses, and then with more room for it.
+            if again && !self.glyphs.grow() {
+                break;
+            }
+            again = true;
             self.glyphs.clear();
             uploads.clear();
-            let _ = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads);
         }
+        self.atlas.resize(ATLAS as usize * self.glyphs.height() as usize * 4, 0);
         let changed = self.size != size || !uploads.is_empty();
         for upload in &uploads {
             stamp(&mut self.atlas, upload);
