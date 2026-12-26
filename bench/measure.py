@@ -127,8 +127,7 @@ Sample = tuple[float, float, float]
 
 
 def phases_of(run: Path) -> list[tuple[float, str]]:
-    text = (run / "phases").read_text() if (run / "phases").exists() else ""
-    return [(float(at), what) for at, what in (line.split() for line in text.splitlines())]
+    return [(float(at), what) for at, what in (line.split() for line in read(run / "phases").splitlines())]
 
 
 def watch(root: int, bundle: str, run: Path, look: Path) -> tuple[list[Sample], set[str], int]:
@@ -202,24 +201,35 @@ def main() -> None:
         "window": sorted(seen),
         "phases": {phase: summary(samples, start, end) for (start, phase), (end, _) in pairwise(phases)},
     }
-    if (run / "scenes").exists():
-        result["scenes"] = json.loads((run / "scenes").read_text())
+    frames = [float(line.split()[0]) / 1000 for line in read(run / "pace").splitlines()]
+    result["scenes"] = json.loads(read(run / "scenes") or "{}")
+    for scene in result["scenes"].values():
+        if isinstance(scene, dict):
+            scene["drawn"] = pace(frames, *scene.pop("during"))
     started = {phase: at for at, phase in phases}
-    if (run / "pace").exists() and "film" in started:
-        result["pace"] = pace(run / "pace", started["film"])
+    if "film" in started:
+        result["pace"] = pace(frames, started["film"] + 1, started["film"] + 59)
     with contextlib.suppress(ProcessLookupError):
         os.kill(root, signal.SIGTERM)
     result["load_after"] = round(os.getloadavg()[0], 2)
     keep(result)
 
 
-def pace(log: Path, film: float) -> dict[str, float]:
-    """Gaps between the frames drawn during the film, in ms, without its first second."""
-    lines = (tuple(map(float, line.split())) for line in log.read_text().splitlines())
-    frames = [at / 1000 for at, *_ in lines if film + 1 < at / 1000 < film + 59]
+def read(path: Path) -> str:
+    return path.read_text() if path.exists() else ""
+
+
+def pace(frames: list[float], start: float, end: float) -> dict[str, float]:
+    """The frames drawn in that time, and the gaps between them in ms. Only our window says when it draws."""
+    frames = [at for at in frames if start <= at <= end]
     gaps = sorted(1000 * (after - before) for before, after in pairwise(frames))
-    fps = len(gaps) / (frames[-1] - frames[0])
-    return {"fps": round(fps, 2), "p99_ms": round(gaps[int(0.99 * len(gaps))], 1), "max_ms": round(gaps[-1], 1)}
+    if not gaps:
+        return {}
+    return {
+        "fps": round(len(gaps) / (frames[-1] - frames[0]), 2),
+        "p99_ms": round(gaps[int(0.99 * len(gaps))], 1),
+        "max_ms": round(gaps[-1], 1),
+    }
 
 
 def said(*command: str) -> str:

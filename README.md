@@ -86,13 +86,13 @@ python3 bench/widths.py FILE    # where the cursor ends after each character: di
 ## Measure
 
 ```sh
-FILM=film TERMBENCH=termbench just bench sofya ghostty
+FILM="film --loop" TERMBENCH=path/to/termbench just bench sofya ghostty
 ```
 
 It opens each terminal with a window of the same size, runs the same things in it, and reads the
 memory and the CPU time of its processes from outside: still, with a blinking cursor, printing
-1 GB, with a full scrollback, with a program that draws 30 times a second, and with the scenes of
-a benchmark. The last two are programs of yours, and optional. The numbers go to
+1 GB, with a full scrollback, with a program that draws 30 times a second, with the scenes of
+a benchmark, and one minute later. Those two programs are yours, and optional. The numbers go to
 `bench/results.jsonl`, and what got worse since the last run is marked. The window must stay
 visible, and the machine quiet.
 
@@ -102,4 +102,5 @@ up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting
 ## License
 
 [GNU Affero General Public License](LICENSE), version 3 or any later one. Code that came
-from another project says so where it is, with its own notice.
+from another project says so where it is, and its notice is in `licenses`: Ghostty, and Nerd Fonts
+for the table of icons.

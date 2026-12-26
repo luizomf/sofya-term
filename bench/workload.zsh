@@ -1,7 +1,7 @@
 #!/bin/zsh -f
 # Runs inside the terminal under test: says which phase it is in, so that
 # measure.py, outside, knows what it is sampling. Usage: workload.zsh RUN_DIR FILE
-# FILM and TERMBENCH, in RUN_DIR/tools, are paths to programs, or empty to skip them.
+# FILM and TERMBENCH come from RUN_DIR/tools, and may be empty.
 zmodload zsh/datetime
 run=$1 file=$2
 source "$run/tools"
@@ -26,12 +26,17 @@ sleep 10
 if [[ -n $FILM ]]; then
   phase film
   # In the foreground: zsh gives a background job /dev/null for a keyboard.
-  (sleep 60; pkill -P $$ -x "${FILM:t}") &
-  "$FILM" --from 4 # the part that moves most
+  film=(${(z)FILM})
+  (sleep 60; pkill -P $$ -x "${film[1]:t}") &
+  "${film[@]}"
 fi
 if [[ -n $TERMBENCH ]]; then
   phase scenes
   python3 "${0:h}/scenes.py" "$TERMBENCH" "$run/scenes" --seconds 2
 fi
+phase settling
+sleep 60
+phase rest
+sleep 10
 phase done
 sleep 3 # for the last sample

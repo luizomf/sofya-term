@@ -2,7 +2,8 @@
 # The baseline, in one command: bench/run.sh [sofya] [ghostty] [omxterm]
 # The numbers go to bench/results.jsonl. Each terminal takes about three minutes with its
 # window in front, of the same size whichever it is; leave the machine alone meanwhile.
-# FILM is a program that draws in full color at 30 frames a second, TERMBENCH is termbench.
+# Two programs of yours, both optional. FILM is a command that draws in full color, 30 frames a
+# second, for over a minute. TERMBENCH is the path to termbench, whose insides scenes.py knows.
 set -euo pipefail
 [[ -z ${TMUX:-} ]] || { echo "not inside tmux: it would be measured too" >&2; exit 1; }
 cd "$(dirname "$0")/.."
