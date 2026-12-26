@@ -482,11 +482,14 @@ fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
     window.point(3, 3, Act::Wheel(-4));
     window.wait(|screen| !screen.contains("line-50-end"), "what was above");
     let screen = window.frame.text();
-    let first = screen.lines().next().unwrap().trim().to_owned();
-    window.point(-1, 0, Act::Press(Button::Left));
-    for col in 0..=i32::try_from(first.len()).unwrap() {
-        window.point(col, 0, Act::Move);
+    // Not the first one: there tmux scrolls while the button is down.
+    let line = screen.lines().nth(4).unwrap().trim().to_owned();
+    // tmux leaves out the character it ends on, unless it's told to work as vi does.
+    let last = i32::try_from(line.len()).unwrap();
+    window.point(0, 4, Act::Press(Button::Left));
+    for col in 1..=last {
+        window.point(col, 4, Act::Move);
     }
-    window.point(i32::try_from(first.len()).unwrap(), 0, Act::Release(Button::Left));
-    assert_eq!(window.copied().trim(), first);
+    window.point(last, 4, Act::Release(Button::Left));
+    assert_eq!(window.copied(), line);
 }
