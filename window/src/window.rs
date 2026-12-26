@@ -168,6 +168,8 @@ impl TerminalWindow {
         // Not sRGB: text blends in gamma space, as macOS and browsers do.
         config.format = config.format.remove_srgb_suffix();
         config.desired_maximum_frame_latency = 1;
+        // Without a name for them, the colors would be the screen's own, and louder on a wide one.
+        config.color_space = wgpu::SurfaceColorSpace::Srgb;
         surface.configure(&device, &config);
 
         let scale = scale(&window);

@@ -14,6 +14,17 @@ pub struct Cell {
     pub fg: Rgb,
     /// None is the terminal's own background, which needs no painting.
     pub bg: Option<Rgb>,
+    /// The line has its own color, usually that of the text.
+    pub underline: Option<(Underline, Rgb)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Underline {
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +33,6 @@ pub struct Look {
     pub wide: bool,
     pub bold: bool,
     pub italic: bool,
-    pub underline: bool,
     pub strikethrough: bool,
 }
 

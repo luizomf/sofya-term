@@ -10,7 +10,7 @@ mod post;
 
 use serde::{Deserialize, Serialize};
 
-pub use frame::{Cell, Cursor, Frame, Line, Look, Shape, Update};
+pub use frame::{Cell, Cursor, Frame, Line, Look, Shape, Underline, Update};
 pub use place::Place;
 pub use post::Inbox;
 pub use post::pack;

@@ -2,9 +2,13 @@
 //! the cursor.
 
 use bytemuck::{Pod, Zeroable};
-use toyterm_wire::{Cell, Frame, Look, Rgb, Shape};
+use toyterm_wire::{Cell, Frame, Look, Rgb, Shape, Underline};
 
-use crate::glyphs::{ATLAS, Glyph, Glyphs, Upload};
+use crate::{
+    fit::Metrics,
+    font::{self, Room, Style},
+    glyphs::{ATLAS, Glyph, Glyphs, Upload},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -23,9 +27,10 @@ impl Quad {
         Self { position, size, source: [u16::MAX; 2], color: opaque(color) }
     }
 
-    const fn glyph(position: [i16; 2], glyph: Glyph, height: u16, color: Rgb) -> Self {
+    const fn glyph([x, y]: [i16; 2], glyph: Glyph, color: Rgb) -> Self {
         let color = if glyph.colored { [255; 3] } else { color };
-        Self { position, size: [glyph.width, height], source: glyph.at, color: opaque(color) }
+        let position = [x.saturating_add(glyph.offset[0]), y.saturating_add(glyph.offset[1])];
+        Self { position, size: glyph.size, source: glyph.at, color: opaque(color) }
     }
 }
 
@@ -114,9 +119,9 @@ impl Painter {
     pub fn set_font_size(&mut self, size: f32) -> [u16; 2] {
         #[expect(clippy::float_cmp, reason = "the same setting gives the same number")]
         if self.glyphs.size() != size {
-            self.glyphs.resize(size);
+            self.glyphs = Glyphs::new(size);
         }
-        self.glyphs.cell()
+        self.glyphs.metrics().cell
     }
 
     /// Paints `scene` over the whole of `target`, which is `size` pixels.
@@ -212,8 +217,8 @@ impl Painter {
 /// Copies a character to its place in the atlas.
 fn stamp(atlas: &mut [u8], Upload { glyph, pixels }: &Upload) {
     let [x, y] = glyph.at.map(usize::from);
-    let (width, stride) = (usize::from(glyph.width) * 4, ATLAS as usize * 4);
-    for (row, line) in pixels.chunks_exact(width).enumerate() {
+    let (width, stride) = (usize::from(glyph.size[0]) * 4, ATLAS as usize * 4);
+    for (row, line) in pixels.chunks_exact(width.max(1)).enumerate() {
         atlas[(y + row) * stride + x * 4..][..width].copy_from_slice(line);
     }
 }
@@ -250,7 +255,7 @@ fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8])
 /// Turns the frame into rectangles. None when the atlas has no room for one of its characters.
 fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Option<()> {
     let Scene { frame, cursor: look, composing, margin } = scene;
-    let [width, height] = glyphs.cell();
+    let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
         let along = |index: usize, step: u16| {
             i16::try_from(index * usize::from(step)).unwrap_or(i16::MAX).saturating_add(margin)
@@ -270,23 +275,37 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
             x += run.len();
         }
     }
-    let mut write = |cell: &Cell, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
-        let look = cell.look;
-        if !cell.text.is_empty() && cell.text != " " {
-            let glyph = glyphs.find(&cell.text, look.bold, look.italic, look.wide, uploads)?;
-            quads.push(Quad::glyph(at, glyph, height, color));
+    let mut write = |cell: &Cell, spare: bool, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
+        let Look { bold, italic, wide, strikethrough: struck } = cell.look;
+        if let Some((kind, line_color)) = cell.underline {
+            // Under the letters, which stay readable over a line of another color.
+            let color = if color == cell.fg { line_color } else { color };
+            quads.push(match kind {
+                Underline::Single => Quad::solid(below(at, underline[0]), [width, underline[1]], color),
+                _ => Quad::glyph(at, glyphs.underline(kind, uploads)?, color),
+            });
         }
-        let line = (height / 14).max(1);
-        for (wanted, down) in [(look.underline, height - 2 * line), (look.strikethrough, height / 2)] {
-            if wanted {
-                quads.push(Quad::solid(below(at, down), [width, line], color));
+        if !cell.text.is_empty() && cell.text != " " {
+            let room = if wide {
+                Room::Wide
+            } else if spare {
+                Room::Spare
+            } else {
+                Room::Cell
+            };
+            let glyph = glyphs.find(&cell.text, Style { bold, italic, room }, uploads)?;
+            if glyph.size != [0, 0] {
+                quads.push(Quad::glyph(at, glyph, color));
             }
+        }
+        if struck {
+            quads.push(Quad::solid(below(at, strikethrough[0]), [width, strikethrough[1]], color));
         }
         Some(())
     };
     for (y, row) in frame.rows().enumerate() {
         for (x, cell) in row.iter().enumerate() {
-            write(cell, place(x, y), cell.fg, quads)?;
+            write(cell, roomy(row, x), place(x, y), cell.fg, quads)?;
         }
     }
 
@@ -298,12 +317,13 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
         for (offset, character) in composing.chars().enumerate() {
             let at = place(x + offset, y);
             quads.push(Quad::solid(at, [width, height], frame.background));
-            let look = Look { underline: true, ..Look::default() };
-            write(&Cell { text: character.into(), look, ..Cell::default() }, at, frame.foreground, quads)?;
+            let fg = frame.foreground;
+            let underline = Some((Underline::Single, fg));
+            write(&Cell { text: character.into(), underline, fg, ..Cell::default() }, false, at, fg, quads)?;
         }
         return Some(());
     }
-    let line = (height / 14).max(1);
+    let line = underline[1];
     let wide = if cell.look.wide { 2 * width } else { width };
     let shape = if look == CursorLook::Idle { Shape::HollowBlock } else { cursor.shape };
     let mut solid = |at, size| quads.push(Quad::solid(at, size, cursor.color));
@@ -318,10 +338,26 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
         }
         Shape::Block => {
             solid(at, [wide, height]);
-            write(cell, at, cell.bg.unwrap_or(frame.background), quads)?;
+            let row = &frame.cells[y * usize::from(frame.cols)..][..frame.cols.into()];
+            write(cell, roomy(row, x), at, cell.bg.unwrap_or(frame.background), quads)?;
         }
     }
     Some(())
+}
+
+/// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and it
+/// isn't one of several in a row, which look better all the same size.
+///
+/// Translated from `constraintWidth` in Ghostty 1.4.0's `renderer/cell.zig`. Copyright (c) 2024
+/// Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
+fn roomy(row: &[Cell], x: usize) -> bool {
+    let first = |x: usize| row.get(x).map(|cell| cell.text.chars().next());
+    let is_symbol = |character: Option<char>| character.is_some_and(font::is_symbol);
+    let joins = |character: Option<char>| matches!(character, Some('\u{e0b0}'..='\u{e0d7}'));
+    let before = x.checked_sub(1).and_then(first).flatten();
+    is_symbol(first(x).flatten())
+        && (!is_symbol(before) || joins(before))
+        && first(x + 1).is_some_and(|next| matches!(next, None | Some(' ' | '\u{2002}')))
 }
 
 const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
@@ -353,7 +389,7 @@ mod tests {
             cells: vec![cell("", red), cell("", red), cell("", None), cell("", red)],
             ..Frame::default()
         };
-        let [width, height] = Glyphs::new(20.0).cell();
+        let [width, height] = Glyphs::new(20.0).metrics().cell;
         let drawn = quads(&frame, CursorLook::Hidden);
         assert_eq!(drawn.len(), 3, "the window, and two runs of red");
         assert_eq!(drawn[1], Quad::solid([5, 5], [2 * width, height], [255, 0, 0]));
@@ -375,5 +411,14 @@ mod tests {
         let colors: Vec<_> = drawn.iter().map(|quad| quad.color[0]).collect();
         assert_eq!(colors, [1, 9, 8, 1], "window, character, cursor, character again in the background's color");
         assert_eq!(quads(&frame, CursorLook::Hidden).len(), 2);
+    }
+
+    #[test]
+    fn an_icon_spreads_over_a_blank_cell_unless_it_has_company() {
+        let row: Vec<_> = ["\u{f09b}", "", "x", "\u{f09b}", "\u{f07c}", " ", "\u{e0b0}", "\u{f07c}", " ", "\u{f07c}"]
+            .map(|text| cell(text, None))
+            .into();
+        let spread: Vec<_> = (0..row.len()).filter(|x| roomy(&row, *x)).collect();
+        assert_eq!(spread, [0, 7]);
     }
 }

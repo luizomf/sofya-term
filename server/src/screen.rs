@@ -5,10 +5,10 @@ use libghostty_vt::{
     error::Result,
     render::{CellIteration, CellIterator, Colors, Dirty, RowIterator},
     screen::CellWide,
-    style::Underline,
+    style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use toyterm_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Update};
+use toyterm_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Underline, Update};
 
 /// Keeps what reading a screen needs between frames, so that only the rows that
 /// changed are read again.
@@ -79,10 +79,28 @@ fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors) -> Result<Cell> {
         wide: source.raw_cell()?.wide()? == CellWide::Wide,
         bold: style.bold,
         italic: style.italic,
-        underline: style.underline != Underline::None,
         strikethrough: style.strikethrough,
     };
+    cell.underline = underline(style.underline).map(|line| {
+        let own = match style.underline_color {
+            StyleColor::None => None,
+            StyleColor::Palette(index) => Some(rgb(colors.palette[usize::from(index.0)])),
+            StyleColor::Rgb(color) => Some(rgb(color)),
+        };
+        (line, own.unwrap_or(cell.fg))
+    });
     Ok(cell)
+}
+
+const fn underline(style: style::Underline) -> Option<Underline> {
+    match style {
+        style::Underline::Double => Some(Underline::Double),
+        style::Underline::Curly => Some(Underline::Curly),
+        style::Underline::Dotted => Some(Underline::Dotted),
+        style::Underline::Dashed => Some(Underline::Dashed),
+        style::Underline::None => None,
+        _ => Some(Underline::Single),
+    }
 }
 
 const fn shape(style: CursorStyle) -> Shape {
@@ -119,6 +137,13 @@ mod tests {
         assert_eq!((frame.cells[0].fg, frame.cells[0].bg), ([1, 2, 3], Some([4, 5, 6])));
         assert_eq!((frame.cells[1].fg, frame.cells[1].bg), ([4, 5, 6], Some([1, 2, 3])));
         assert_eq!((frame.cells[2].fg, frame.cells[2].bg), (frame.foreground, None));
+    }
+
+    #[test]
+    fn an_underline_has_the_color_of_the_text_or_its_own() {
+        let (_, _, frame) = film(4, 1, b"\x1b[38;2;1;2;3;4ma\x1b[4:3;58:2::4:5:6mb\x1b[0mc");
+        let lines: Vec<_> = frame.cells.iter().map(|cell| cell.underline).collect();
+        assert_eq!(lines[..3], [Some((Underline::Single, [1, 2, 3])), Some((Underline::Curly, [4, 5, 6])), None]);
     }
 
     #[test]

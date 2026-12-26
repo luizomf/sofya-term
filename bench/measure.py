@@ -35,6 +35,7 @@ FILE = SCRATCH / "large.txt"
 FILE_LINES = 1_200_000  # about 100 MB
 KEPT = HERE / "results.jsonl"
 WORSE = 1.15  # less than this is noise
+BUSY = 3.5  # of load; the terminal alone makes about 2.5
 GRID = os.environ.get("GRID", "")
 RUSAGE_INFO_V4 = 4
 PROC_PIDPATHINFO_MAXSIZE = 4096
@@ -192,6 +193,7 @@ def main() -> None:
         result["pace"] = pace(run / "pace", dict((phase, at) for at, phase in phases))
     with contextlib.suppress(ProcessLookupError):
         os.kill(root, signal.SIGTERM)
+    result["load_after"] = round(os.getloadavg()[0], 2)
     keep(result)
 
 
@@ -213,7 +215,7 @@ def flat(result: dict, prefix: str = "") -> dict[str, float]:
     for key, value in result.items():
         if isinstance(value, dict):
             numbers |= flat(value, f"{prefix}{key}.")
-        elif isinstance(value, int | float):
+        elif isinstance(value, int | float) and not isinstance(value, bool):
             numbers[prefix + key] = value
     return numbers
 
@@ -235,6 +237,8 @@ def keep(result: dict) -> None:
         floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20}.get(key.rsplit(".", 1)[-1], 1)
         worse = old is not None and abs(now - old) > floor and (old > now * WORSE if more_is_better else now > old * WORSE)
         print(f"{key:36} {now:>10} {'' if old is None else old:>10} {'WORSE' if worse else ''}".rstrip())
+    if (load := max(result["load_before"], result["load_after"])) > BUSY:
+        print(f"The machine was busy, with a load of {load}: run it again before believing any of this.")
     with KEPT.open("a") as out:
         out.write(json.dumps(result) + "\n")
 

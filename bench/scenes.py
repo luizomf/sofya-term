@@ -19,10 +19,11 @@ def main() -> None:
     sys.modules["termbench"] = termbench
     loader.exec_module(termbench)
 
-    def report(results: list, **_: object) -> None:
+    def report(results: list, *, rtt_used: bool, stalled: list[str], **_: object) -> None:
         rows = [asdict(row) if is_dataclass(row) else row._asdict() for row in results]
         kept = {row["scene"]: {key: round(row[key], 2) for key in ("fps", "p50_ms", "p95_ms", "max_ms")} for row in rows}
-        Path(result).write_text(json.dumps(kept))
+        # Without answers it measures writing, not drawing, and a scene that stalled is cut short.
+        Path(result).write_text(json.dumps(kept | {"answered": rtt_used, "stalled": stalled}))
 
     termbench.report = report
     sys.argv = ["termbench", *arguments]

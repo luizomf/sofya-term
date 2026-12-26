@@ -1,11 +1,11 @@
 # toyterm
 
-A toy terminal: one window, one shell, text on the GPU. It exists to answer what a small
-native terminal costs in memory and CPU, and whether it's pleasant to build.
+A terminal in two programs. A server keeps the shell and the screen; a window shows them. Close
+the window, or let it crash, and what was running goes on: the next window finds it as it was.
 
-It has colors, styles, wide characters, emoji, scrollback (the wheel), resizing, dead keys
-and input methods, and Option as Alt on the left. It has no copy and paste, mouse reporting,
-tabs, settings or themes.
+It has colors, styles, wide characters, icons, emoji, scrollback (the wheel), resizing, dead
+keys and input methods, and Option as Alt on the left. It doesn't have copy and paste or mouse
+reporting yet. The font and the theme are all there is to choose, for now in the code.
 
 ## Run
 
@@ -13,28 +13,36 @@ It needs Rust 1.96 and Zig 0.17 (`brew install rustup zig`). The first build dow
 source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 
 ```sh
-cargo run --release                         # your shell
-cargo run --release -- -e vim notes.txt     # something else
-cargo run --release -- --font-size 15
-cargo run --release -- --shot window.ppm    # save a picture after two seconds, and leave
+cargo build --release                              # both programs, which stay side by side
+target/release/toyterm                             # your shell, or the one you left
+target/release/toyterm --session notes -e vim      # another session, with something else in it
+target/release/toyterm --font-size 24
+target/release/toyterm --shot window.ppm           # save a picture after two seconds, and leave
 ```
 
-Only tried on macOS on Apple silicon. Nothing in the code should stop Linux.
+A session ends when its shell does. One window shows it at a time: a new one takes it over.
+
+The window needs a Mac, because Core Text draws its letters. The server is meant to run on
+Linux too, and nobody tried yet.
 
 ## How it works
 
-| File | What it does |
+| Crate | What it does |
 | --- | --- |
-| `session.rs` | A thread that owns the PTY and the emulator, and publishes frames |
-| `frame.rs` | What the screen looks like: plain data |
-| `keys.rs` | Key presses, in the bytes programs expect |
-| `glyphs.rs` | Characters, drawn once into a texture |
-| `painter.rs` | A frame, in one draw call |
-| `window.rs` | The window, and when to draw |
+| `wire` | What the two say to each other: requests in, frames out, and where the socket is |
+| `server` | `toyterm-server`: the PTY, the emulator, and the way keys are written for the program |
+| `window` | `toyterm`: fonts, theme, keyboard and GPU |
 
-[libghostty-vt](https://lib.ghostty.org/vt/) does the terminal part, through
-[libghostty-rs](https://github.com/Uzaaft/libghostty-rs). winit, wgpu and cosmic-text do
-the rest.
+The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
+in a directory that only its user can enter (`$XDG_RUNTIME_DIR/toyterm`, or
+`~/.local/state/toyterm`), with the log of the server beside it. A frame carries only the rows
+that changed, and one is made only when the window took the last: a slow window skips frames, and
+never holds the shell. The window sends its colors when it attaches, since programs ask for them.
+
+[libghostty-vt](https://lib.ghostty.org/vt/) is the emulator, through
+[libghostty-rs](https://github.com/Uzaaft/libghostty-rs). The way letters are measured, fitted
+and drawn follows Ghostty step by step, with one exception: a sign that comes from another font,
+such as ⏺, never leaves its cell.
 
 Memory on a Mac depends mostly on *when* it draws. Metal's driver keeps over 200 MB ready for
 an app that keeps drawing, and lets go about a second after it stops. Hence a cursor that
@@ -45,17 +53,21 @@ stops blinking 10 seconds after the last key, and no GPU copies in an ordinary f
 ```sh
 cargo test
 cargo clippy --all-targets
+bench/letters.zsh        # in this terminal and in another, side by side
 ```
 
 ## Measure
 
-`bench/measure.py` opens a terminal, runs the same workload inside it and reads the memory
-and CPU time of its processes from outside. The window must stay visible.
-
 ```sh
-python3 bench/measure.py toyterm "$PWD/target/release/toyterm" -- \
-    "$PWD/target/release/toyterm" -e "{run}"
+FILM=film TERMBENCH=termbench bench/run.zsh toyterm ghostty
 ```
+
+It opens each terminal with a window of the same size, runs the same things in it, and reads the
+memory and the CPU time of its processes from outside: still, with a blinking cursor, printing
+1 GB, with a full scrollback, with a program that draws 30 times a second, and with the scenes of
+a benchmark. The last two are programs of yours, and optional. The numbers go to
+`bench/results.jsonl`, and what got worse since the last run is marked. The window must stay
+visible, and the machine quiet.
 
 `bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
 up. `--pace FILE` logs when toyterm drew each frame, and what parsing and painting took.

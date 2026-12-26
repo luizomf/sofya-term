@@ -7,10 +7,17 @@
 //!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
 //!     toyterm --shot FILE            after two seconds, save the window as a PPM image and leave
 
+#[cfg(not(target_os = "macos"))]
+compile_error!("only Core Text, which is a Mac's, draws the letters so far");
+
+mod fit;
+mod font;
 mod glyphs;
+mod icons;
 mod keys;
 mod link;
 mod painter;
+mod shapes;
 mod theme;
 mod window;
 
