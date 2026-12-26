@@ -7,6 +7,7 @@ use std::{
     fs::{self, File},
     io::{self, ErrorKind},
     os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Once,
     thread,
@@ -65,7 +66,7 @@ pub fn note(place: &Place) -> String {
     fs::read_to_string(notes(place)).unwrap_or_default()
 }
 
-fn notes(place: &Place) -> std::path::PathBuf {
+fn notes(place: &Place) -> PathBuf {
     place.lock.with_extension("window")
 }
 
@@ -73,27 +74,32 @@ fn notes(place: &Place) -> std::path::PathBuf {
 pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
     let place = Place::new(name)?;
     let claim = Claim::new(&place)?;
-    let stream = match knock(&place)? {
+    let (stream, note) = match knock(&place)? {
         Some(_) if !command.is_empty() => {
             return Err(format!("the session {name} already runs something: choose another --session").into());
         }
-        Some(stream) => stream,
-        None => start(&place, name, command)?,
+        Some(stream) => (stream, Note::read(&place).unwrap_or_default()),
+        None => {
+            let left = Note::left(&place).filter(|_| command.is_empty());
+            let note = left.unwrap_or_else(|| Note { command: command.into(), ..Note::default() });
+            (start(&place, name, &note)?, note)
+        }
     };
     claim.hold(); // or the window that has it does, until it hears that it lost it
     // None of that one's tabs come along.
-    Ok(Session { name: name.into(), stream, claim, place, note: Note::default() })
+    Ok(Session { name: name.into(), stream, claim, place, note: Note { window: 0, ..note } })
 }
 
-/// A new one, in the first name that nobody uses.
+/// A new one, in the first name that nobody uses, nor will when what the Mac ended comes back.
 pub fn start_new(command: &[OsString]) -> Outcome<Session> {
+    let note = Note { command: command.into(), ..Note::default() };
     for number in 1_u32.. {
         let name = if number == 1 { FIRST.into() } else { number.to_string() };
         let place = Place::new(&name)?;
         let claim = Claim::new(&place)?;
-        if claim.hold() && knock(&place)?.is_none() {
-            let stream = start(&place, &name, command)?;
-            return Ok(Session { name, stream, claim, place, note: Note::default() });
+        if claim.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
+            let stream = start(&place, &name, &note)?;
+            return Ok(Session { name, stream, claim, place, note });
         }
     }
     Err("there are too many sessions".into())
@@ -102,6 +108,29 @@ pub fn start_new(command: &[OsString]) -> Outcome<Session> {
 /// All that run and have no window.
 pub fn unseen() -> Outcome<Vec<Session>> {
     names()?.iter().filter_map(|name| take(name).transpose()).collect()
+}
+
+/// Those that the Mac ended when it was turned off, each with a new shell where the old one was.
+pub fn lost() -> Outcome<Vec<Session>> {
+    let mut found = vec![];
+    for name in names()? {
+        match start_again(&name) {
+            Ok(session) => found.extend(session),
+            Err(error) => report(&*error), // the others come all the same, and this one may next time
+        }
+    }
+    Ok(found)
+}
+
+fn start_again(name: &str) -> Outcome<Option<Session>> {
+    let place = Place::new(name)?;
+    let Some(note) = Note::left(&place) else { return Ok(None) };
+    let claim = Claim::new(&place)?;
+    if !claim.hold() || knock(&place)?.is_some() {
+        return Ok(None); // the name has another session by now
+    }
+    let stream = start(&place, name, &note)?;
+    Ok(Some(Session { name: name.into(), stream, claim, place, note }))
 }
 
 /// This one, if it runs and has no window.
@@ -130,7 +159,7 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
 pub fn sweep() -> Outcome<()> {
     for name in names()? {
         let place = Place::new(&name)?;
-        if Claim::new(&place)?.hold() && alive(&place).is_none() {
+        if Note::read(&place).is_some() && Claim::new(&place)?.hold() && alive(&place).is_none() {
             forget(&place);
         }
     }
@@ -164,12 +193,18 @@ pub fn alive(place: &Place) -> Option<u32> {
     UnixStream::connect(&place.socket).ok().and_then(|_| server(place).0)
 }
 
+/// Where the shell of a session is, or whatever it runs instead of one.
+pub fn folder(place: &Place) -> Option<PathBuf> {
+    sofya_kernel::folder(sofya_kernel::child(server(place).0?)?)
+}
+
+/// Of all that run, and of those that did when the Mac was turned off.
 fn names() -> Outcome<Vec<String>> {
     let place = Place::new(FIRST)?;
     let directory = place.socket.parent().ok_or("a socket is in a directory")?;
-    let sockets = fs::read_dir(directory)?.filter_map(|entry| Some(entry.ok()?.path()));
-    let sockets = sockets.filter(|path| path.extension().is_some_and(|extension| extension == "sock"));
-    Ok(in_order(sockets.filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned())).collect()))
+    let files = fs::read_dir(directory)?.filter_map(|entry| Some(entry.ok()?.path()));
+    let files = files.filter(|path| path.extension().is_some_and(|kind| kind == "sock" || kind == "tab"));
+    Ok(in_order(files.filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned())).collect()))
 }
 
 /// By age, as far as names tell: main, 2, 3 and so on, and then those that a person chose.
@@ -178,6 +213,7 @@ fn in_order(mut names: Vec<String>) -> Vec<String> {
         let number = if name == FIRST { 1 } else { name.parse().unwrap_or(u32::MAX) };
         (number, name.clone())
     });
+    names.dedup();
     names
 }
 
@@ -209,20 +245,22 @@ fn knock(place: &Place) -> io::Result<Option<UnixStream>> {
     }
 }
 
-/// Starts a server, which is beside this program, and waits for it to answer.
-fn start(place: &Place, session: &str, command: &[OsString]) -> Outcome<UnixStream> {
+/// Starts a server, which is beside this program, for what the note says, and waits for it to answer.
+fn start(place: &Place, session: &str, note: &Note) -> Outcome<UnixStream> {
     let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
     // Out of the app it has no name or reasons to show in a request for permission.
     let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
-    let mut server = Command::new(program)
-        .args(responsible.then_some("--responsible"))
-        .args(["--session", session])
-        .args(command)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(File::create(&place.log)?)
-        .spawn()
-        .map_err(|error| format!("sofya-server didn't start: {error}"))?;
+    let log = File::create(&place.log)?;
+    let spawn = |folder: Option<&Path>| {
+        let mut server = Command::new(&program);
+        server.args(responsible.then_some("--responsible")).args(["--session", session]).args(&note.command);
+        server.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.try_clone()?);
+        folder.map(|folder| server.current_dir(folder));
+        server.spawn()
+    };
+    // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
+    let server = spawn(note.folder.as_deref()).or_else(|_| spawn(None));
+    let mut server = server.map_err(|error| format!("sofya-server didn't start: {error}"))?;
     let end = Instant::now() + PATIENCE;
     loop {
         if let Ok(stream) = UnixStream::connect(&place.socket) {
@@ -249,7 +287,7 @@ mod tests {
 
     #[test]
     fn sessions_come_back_in_the_order_they_were_made() {
-        let names = ["notes", "10", "main", "2", "bench"].map(String::from).to_vec();
+        let names = ["notes", "10", "main", "2", "bench", "main"].map(String::from).to_vec();
         assert_eq!(in_order(names), ["main", "2", "10", "bench", "notes"]);
     }
 

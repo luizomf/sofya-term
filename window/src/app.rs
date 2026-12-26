@@ -15,7 +15,7 @@ use crate::{
     painter::Gpu,
     quit::{end_one, may_quit},
     report,
-    sessions::{self, note},
+    sessions::{self, Session, note},
     tab::Told,
     window::{Area, Stay, Tabs, TerminalWindow, Wish},
 };
@@ -37,14 +37,28 @@ pub struct Options {
 impl Options {
     /// What to show: the session that was asked for, or all that lost their window, or a new one.
     pub fn windows(&self) -> Outcome<Vec<Tabs>> {
-        if let Some(name) = &self.session {
-            return Ok(vec![Tabs::one(sessions::join(name, &self.command)?)]);
+        let mut found = self.sessions()?;
+        if self.session.is_none() && self.command.is_empty() {
+            found.extend(sessions::lost()?);
         }
-        let mut found = if self.command.is_empty() { sessions::unseen()? } else { vec![] };
         if found.is_empty() {
             found.push(sessions::start_new(&self.command)?);
         }
         Ok(Tabs::gather(found))
+    }
+
+    /// Those that run already, or have a name to run by.
+    fn sessions(&self) -> Outcome<Vec<Session>> {
+        match &self.session {
+            Some(name) => Ok(vec![sessions::join(name, &self.command)?]),
+            None if self.command.is_empty() => sessions::unseen(),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// One for a picture, which is no reason to bring back what ended with the Mac.
+    pub fn one(&self) -> Outcome<Session> {
+        self.sessions()?.into_iter().next().map_or_else(|| sessions::start_new(&self.command), Ok)
     }
 }
 

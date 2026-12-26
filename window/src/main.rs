@@ -1,6 +1,6 @@
 //! Sofya Term: a window on a terminal that goes on without it.
 //!
-//!     sofya                        the shells whose windows were closed, or a new one
+//!     sofya                        the tabs whose windows are gone, or a new one
 //!     sofya --session NAME         that one, even if another window has it
 //!     sofya -e COMMAND ARGS...     something else than your shell, in a new session
 //!     sofya --font-size PIXELS     without it, the one chosen last with Command + and -

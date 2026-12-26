@@ -425,8 +425,7 @@ impl TerminalWindow {
         self.let_go();
         let place = self.current;
         let mut tab = self.remove(place);
-        tab.note.shown = false; // another one does now
-        tab.note.renew(&tab.place);
+        tab.renew_note(false); // another one shows now
         (tab.session, place)
     }
 
@@ -479,8 +478,7 @@ impl TerminalWindow {
         let stay = Stay { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             write_note(&tab.place, &stay.to_string());
-            tab.note.shown = index == self.current;
-            tab.note.renew(&tab.place);
+            tab.renew_note(index == self.current);
         }
     }
 
@@ -930,7 +928,7 @@ mod tests {
         let session = |(name, window, order, shown): (&str, u128, u32, bool)| {
             let place = Place::inside(&directory, name).unwrap();
             let claim = Claim::new(&place).unwrap();
-            let note = Note { window, order, shown };
+            let note = Note { window, order, shown, ..Note::default() };
             Session { name: name.into(), stream: UnixStream::pair().unwrap().0, claim, place, note }
         };
         let gather = |found: &[(&str, u128, u32, bool)]| {

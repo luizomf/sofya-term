@@ -31,7 +31,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let origin = origin(1, SCALE);
     let size = grid_size([width, height], origin, painter.set_font_size(options.font_size * SCALE));
     let attach = Request::Attach { version: VERSION, size, colors: Box::new(THEME) };
-    let session = options.windows()?.into_iter().flat_map(|tabs| tabs.sessions).next().ok_or("no session")?;
+    let session = options.one()?;
     let (tell, news) = mpsc::channel();
     let link = Link::open(session, &attach, move |news| {
         let _ = tell.send(news); // it fails once the picture is taken

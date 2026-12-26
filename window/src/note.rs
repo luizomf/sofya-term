@@ -1,10 +1,14 @@
 //! What is written down of each tab, beside the socket of its session: which window it was in, and
 //! where. Shells go on without their window, and this tells the next one which of them belong
 //! together. A session without a note, as those of an older Sofya, gets a window of its own.
+//!
+//! No shell outlives the Mac, and then the note is all there is: enough for a new one like it.
 
 use std::{
+    ffi::{OsStr, OsString},
     fs,
     io::{self, ErrorKind},
+    os::unix::ffi::OsStrExt,
     path::PathBuf,
     str,
     sync::LazyLock,
@@ -25,12 +29,25 @@ pub struct Note {
     pub order: u32,
     /// Whether it was the one in front.
     pub shown: bool,
+    /// Where its shell was, as far as we know.
+    pub folder: Option<PathBuf>,
+    /// What it was opened with. Empty for the user's shell.
+    pub command: Vec<OsString>,
 }
 
 impl Note {
     /// None if there isn't one, or it's from before this start of the Mac.
     pub fn read(place: &Place) -> Option<Self> {
-        Self::parse(&fs::read(file(place)).ok()?).filter(|(boot, _)| *boot == *BOOT).map(|(_, note)| note)
+        Self::find(place).filter(|(boot, _)| *boot == *BOOT).map(|(_, note)| note)
+    }
+
+    /// One from before this start of the Mac: its shell had no choice but to end.
+    pub fn left(place: &Place) -> Option<Self> {
+        Self::find(place).filter(|(boot, _)| *boot != *BOOT).map(|(_, note)| note)
+    }
+
+    fn find(place: &Place) -> Option<(String, Self)> {
+        Self::parse(&fs::read(file(place)).ok()?)
     }
 
     pub fn write(&self, place: &Place) {
@@ -49,16 +66,25 @@ impl Note {
     }
 
     fn bytes(&self, boot: &str) -> Vec<u8> {
-        let Self { window, order, shown } = self;
-        format!("{boot} {window} {order} {}", u8::from(*shown)).into_bytes()
+        let Self { window, order, shown, folder, command } = self;
+        let numbers = format!("{boot} {window} {order} {}", u8::from(*shown));
+        let folder = folder.as_ref().map(|folder| folder.as_os_str()).unwrap_or_default();
+        let command = command.iter().map(OsString::as_os_str);
+        // Nothing that the system takes for a folder or an argument has a null in it.
+        let parts: Vec<_> = [OsStr::new(&numbers), folder].into_iter().chain(command).map(OsStr::as_bytes).collect();
+        parts.join(&0)
     }
 
     /// With the start of the Mac that it's from.
     fn parse(bytes: &[u8]) -> Option<(String, Self)> {
-        let words: Vec<_> = str::from_utf8(bytes).ok()?.split(' ').collect();
+        let mut parts = bytes.split(|byte| *byte == 0);
+        let words: Vec<_> = str::from_utf8(parts.next()?).ok()?.split(' ').collect();
         let [boot, window, order, shown] = words[..] else { return None };
-        let note = Self { window: window.parse().ok()?, order: order.parse().ok()?, shown: shown == "1" };
-        Some((boot.to_owned(), note))
+        let mut parts = parts.map(OsStr::from_bytes);
+        let folder = parts.next().filter(|folder| !folder.is_empty()).map(PathBuf::from);
+        let command = parts.map(OsStr::to_owned).collect();
+        let (window, order) = (window.parse().ok()?, order.parse().ok()?);
+        Some((boot.to_owned(), Self { window, order, shown: shown == "1", folder, command }))
     }
 }
 
@@ -101,11 +127,16 @@ mod tests {
     fn a_note_reads_as_it_was_written() {
         let place = place("note");
         assert_eq!(Note::read(&place), None);
-        let note = Note { window: u128::MAX, order: 7, shown: true };
-        note.write(&place);
-        assert_eq!(Note::read(&place), Some(note.clone()));
-        fs::write(file(&place), note.bytes("another-start")).unwrap();
-        assert_eq!(Note::read(&place), None, "it was about another session of the same name");
+        let plain = Note { window: u128::MAX, order: 7, shown: true, folder: None, command: vec![] };
+        let folder = OsStr::from_bytes(b"/a folder/\n\xff").into();
+        let command = ["ssh", "", "-t", "a b\nc"].map(OsString::from).to_vec();
+        for note in [Note { folder: Some(folder), command, ..plain.clone() }, plain] {
+            note.write(&place);
+            assert_eq!((Note::read(&place), Note::left(&place)), (Some(note.clone()), None));
+            fs::write(file(&place), note.bytes("another-start")).unwrap();
+            // It isn't about whoever has the name of that session now.
+            assert_eq!((Note::read(&place), Note::left(&place)), (None, Some(note)));
+        }
         for broken in ["", "x", "x 1 2", "x 1 y 1", "x 1 2 1 and more"] {
             assert_eq!(Note::parse(broken.as_bytes()), None, "{broken}");
         }

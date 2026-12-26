@@ -9,7 +9,7 @@ use crate::{
     Outcome,
     link::{Link, News},
     note::{Note, forget},
-    sessions::Session,
+    sessions::{Session, folder},
     theme::THEME,
 };
 
@@ -62,6 +62,13 @@ impl Tab {
             self.grid = grid;
             self.link.send(&Request::Resize(grid));
         }
+    }
+
+    /// Writes down how it is now.
+    pub fn renew_note(&mut self, shown: bool) {
+        self.note.shown = shown;
+        self.note.folder = folder(&self.place).or_else(|| self.note.folder.take());
+        self.note.renew(&self.place);
     }
 
     /// Its session is over, or is another window's now, which wrote so.
