@@ -17,7 +17,7 @@ use std::{
 };
 
 use arboard::Clipboard;
-use sofya_wire::{Act, Button, Place, Pointer, Request, Size, VERSION};
+use sofya_wire::{Act, Button, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
@@ -30,16 +30,14 @@ use crate::{
     Outcome,
     chrome::{Chrome, pick_emoji},
     keys::{self, Shortcut, Side},
-    link::{Link, News},
+    link::News,
     memory,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     sessions::{Session, write_note},
-    theme::THEME,
+    tab::{NAME, Tab, Told},
 };
 
-/// Until the program gives a title.
-const NAME: &str = "Sofya";
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// Of the letters, in logical pixels.
 pub const FONT_SIZE: f32 = 13.0;
@@ -63,8 +61,12 @@ const FULL_SCREEN: &str = "full";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wish {
     Open,
+    OpenTab,
     Reopen,
+    /// The tab that shows.
     Close,
+    /// The window, with all its tabs.
+    CloseAll,
 }
 
 /// Where the contents of a window are, in physical pixels.
@@ -127,19 +129,37 @@ impl FromStr for Area {
     }
 }
 
+/// What to show in a new window.
+pub struct Tabs {
+    /// One at least.
+    pub sessions: Vec<Session>,
+    /// Which of them is in front.
+    pub shown: usize,
+}
+
+impl Tabs {
+    pub fn one(session: Session) -> Self {
+        Self { sessions: vec![session], shown: 0 }
+    }
+}
+
 pub struct TerminalWindow {
+    /// In nanoseconds since 1970: no other window has it, not even one of another day.
+    pub born: u128,
     window: Arc<Window>,
     chrome: Chrome,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
+    /// What all the tabs draw with.
     painter: Painter,
-    link: Link,
-    session: String,
-    place: Place,
+    proxy: EventLoopProxy<Told>,
+    /// Never empty, but when the last one closes: then the window goes too.
+    tabs: Vec<Tab>,
+    /// The one that shows, and has the keyboard and the mouse.
+    current: usize,
     grid: Size,
     font_size: f32,
-    title: String,
     modifiers: ModifiersState,
     option: Side,
     focused: bool,
@@ -156,6 +176,8 @@ pub struct TerminalWindow {
     wheel: f32,
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
+    /// The buttons that went down in the tab that shows.
+    held: Vec<Button>,
     /// The address under it, while Command is down.
     address: Option<sofya_wire::Link>,
     /// Where the system was told that text goes: its corner and its size, in pixels.
@@ -169,8 +191,8 @@ impl TerminalWindow {
     pub fn open(
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
-        proxy: &EventLoopProxy<(WindowId, News)>,
-        session: Session,
+        proxy: &EventLoopProxy<Told>,
+        Tabs { sessions, shown }: Tabs,
         font_size: f32,
         stay: Stay,
         pace: Option<&Path>,
@@ -210,29 +232,25 @@ impl TerminalWindow {
         let scale = scale(&window);
         let mut painter = Painter::new(gpu, config.format, font_size * scale);
         let grid = grid_size([width, height], margin(scale), painter.set_font_size(font_size * scale));
-        let (proxy, id) = (proxy.clone(), window.id());
-        let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
-        let (name, files) = (session.name.clone(), session.place.clone());
-        let tell = move |news| {
-            let _ = proxy.send_event((id, news)); // it fails when the app is gone, and nobody is left to tell
-        };
-        let link = Link::open(session, &attach, tell.clone())?;
+        let tabs =
+            sessions.into_iter().map(|session| Tab::open(session, grid, teller(proxy))).collect::<Outcome<Vec<_>>>()?;
         let focused = window.has_focus();
-        link.send(&Request::Focus(focused));
+        tabs.get(shown).ok_or("a window has a tab")?.link.send(&Request::Focus(focused));
         let now = Instant::now();
+        let (tell, id) = (teller(proxy), window.id());
         let mut opened = Self {
-            chrome: Chrome::new(Arc::clone(&window), move |text| tell(News::Dropped(text))),
+            born: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
+            chrome: Chrome::new(Arc::clone(&window), move |text| tell(Told::Dropped(id, text))),
             window,
             surface,
             config,
             device: device.clone(),
             painter,
-            link,
-            session: name,
-            place: files,
+            proxy: proxy.clone(),
+            tabs,
+            current: shown,
             grid,
             font_size,
-            title: String::new(),
             modifiers: ModifiersState::empty(),
             option: Side::Left,
             focused,
@@ -244,6 +262,7 @@ impl TerminalWindow {
             pace: pace.map(File::create).transpose()?.map(LineWriter::new),
             wheel: 0.0,
             pointer: [0; 2],
+            held: vec![],
             address: None,
             caret: [0; 4],
             opening: false,
@@ -262,9 +281,102 @@ impl TerminalWindow {
         self.font_size
     }
 
-    /// The name of the session it shows.
-    pub fn session(&self) -> &str {
-        &self.session
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.current]
+    }
+
+    fn send(&self, request: &Request) {
+        self.tab().link.send(request);
+    }
+
+    pub fn has(&self, tab: u64) -> bool {
+        self.tabs.iter().any(|one| one.id == tab)
+    }
+
+    /// Its last tab was closed, and it should go too.
+    pub const fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    /// Where a new tab goes: beside the one that shows.
+    pub const fn next(&self) -> usize {
+        self.current + 1
+    }
+
+    /// Shows a session in a tab of its own, at this place or after the last.
+    pub fn add(&mut self, session: Session, place: usize) -> Outcome<()> {
+        let place = place.min(self.tabs.len());
+        self.tabs.insert(place, Tab::open(session, self.grid, teller(&self.proxy))?);
+        if place <= self.current {
+            self.current += 1;
+        }
+        self.show(place);
+        Ok(())
+    }
+
+    /// Brings a tab to the front.
+    fn show(&mut self, index: usize) {
+        if index == self.current {
+            return;
+        }
+        self.let_go();
+        self.current = index;
+        self.enter();
+    }
+
+    /// Leaves the tab that shows as if the window had lost the keyboard and the mouse.
+    fn let_go(&mut self) {
+        for button in mem::take(&mut self.held) {
+            self.point(Act::Release(button));
+        }
+        if self.focused {
+            self.send(&Request::Focus(false));
+        }
+    }
+
+    /// What there is to do in a tab that begins to show.
+    fn enter(&mut self) {
+        if self.focused {
+            self.send(&Request::Focus(true));
+        }
+        self.wheel = 0.0;
+        self.last_key = Instant::now(); // so that the cursor shows at once
+        self.address = None;
+        self.follow();
+        self.window.set_title(self.tab().title());
+    }
+
+    /// Closes the tab that shows, and returns its session, which goes on, and where it was.
+    pub fn close(&mut self) -> (String, usize) {
+        self.let_go();
+        let place = self.current;
+        (self.remove(place).session, place)
+    }
+
+    /// Closes them all, and returns their sessions, which go on, and which of them showed.
+    pub fn close_all(&mut self) -> (Vec<String>, usize) {
+        self.let_go();
+        (self.tabs.drain(..).map(|tab| tab.session).collect(), self.current)
+    }
+
+    /// Closes one whose session is over, or is another window's now.
+    pub fn lose(&mut self, tab: u64) {
+        if let Some(index) = self.tabs.iter().position(|one| one.id == tab) {
+            self.remove(index);
+        }
+    }
+
+    /// The next one takes its place, if it showed.
+    fn remove(&mut self, index: usize) -> Tab {
+        let tab = self.tabs.remove(index);
+        if index < self.current {
+            self.current -= 1;
+        } else if index == self.current && !self.tabs.is_empty() {
+            self.held.clear();
+            self.current = index.min(self.tabs.len() - 1);
+            self.enter();
+        }
+        tab
     }
 
     /// None in full screen, where it's the screen's and not its own.
@@ -280,10 +392,12 @@ impl TerminalWindow {
         Some(Area { position: PhysicalPosition::new(x + step.x, y + step.y), size })
     }
 
-    /// Writes down how the window is, for the next one that shows this session.
+    /// Writes down how the window is, for the next one that shows these sessions.
     pub fn note(&self) {
         let stay = Stay { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
-        write_note(&self.place, &stay.to_string());
+        for tab in &self.tabs {
+            write_note(&tab.place, &stay.to_string());
+        }
     }
 
     /// macOS takes one window there at a time, and refuses the others: they ask again.
@@ -303,14 +417,26 @@ impl TerminalWindow {
         self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
     }
 
-    pub fn hear(&mut self, news: News) {
+    pub fn hear(&mut self, tab: u64, news: News) {
+        let Some(index) = self.tabs.iter().position(|one| one.id == tab) else { return };
+        let shows = index == self.current;
         match news {
-            News::NewFrame => self.follow(),
-            News::Found(link) => self.point_out(link),
+            News::NewFrame => {
+                if self.tabs[index].takes_title() && shows {
+                    self.window.set_title(self.tab().title());
+                }
+                if shows {
+                    self.follow();
+                }
+            }
+            News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => copy(text),
-            News::Dropped(text) => self.link.send(&Request::Paste(text)),
-            News::Over(_) => {}
+            News::Found(_) | News::Over(_) => {}
         }
+    }
+
+    pub fn paste(&self, text: String) {
+        self.send(&Request::Paste(text));
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
@@ -321,7 +447,7 @@ impl TerminalWindow {
             self.area = self.own_area().or(self.area);
         }
         match event {
-            WindowEvent::CloseRequested => return Some(Wish::Close),
+            WindowEvent::CloseRequested => return Some(Wish::CloseAll),
             WindowEvent::RedrawRequested => self.paint(),
             // After a change of scale too, as when it moves to another display: winit says so first,
             // with the size still to come, and a program would be told of one that never was.
@@ -336,7 +462,7 @@ impl TerminalWindow {
                 }
                 self.focused = focused;
                 self.last_key = Instant::now();
-                self.link.send(&Request::Focus(focused));
+                self.send(&Request::Focus(focused));
                 self.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
@@ -359,13 +485,13 @@ impl TerminalWindow {
                         self.last_key = Instant::now();
                         self.window.set_cursor_visible(false); // until the mouse moves
                     }
-                    self.link.send(&Request::Key(key));
+                    self.send(&Request::Key(key));
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.composing.clear();
                 self.last_key = Instant::now();
-                self.link.send(&Request::Text(text));
+                self.send(&Request::Text(text));
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.composing = text;
@@ -390,12 +516,16 @@ impl TerminalWindow {
     fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
         match shortcut {
             Shortcut::Open => return Some(Wish::Open),
+            Shortcut::OpenTab => return Some(Wish::OpenTab),
             Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
-            Shortcut::Copy => self.link.send(&Request::Copy),
+            Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),
+            Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
+            Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),
+            Shortcut::Copy => self.send(&Request::Copy),
             Shortcut::Paste => {
                 if let Some(text) = sofya_insert::copied() {
-                    self.link.send(&Request::Paste(text));
+                    self.paste(text);
                 }
             }
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
@@ -410,7 +540,7 @@ impl TerminalWindow {
             }
             Shortcut::Type(text) => {
                 self.last_key = Instant::now();
-                self.link.send(&Request::Text(text.into()));
+                self.send(&Request::Text(text.into()));
             }
         }
         None
@@ -422,14 +552,8 @@ impl TerminalWindow {
         self.fit();
     }
 
-    /// Shows what came from the server.
+    /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
-        let frame = self.link.frame();
-        if frame.title != self.title {
-            self.title.clone_from(&frame.title);
-            self.window.set_title(if self.title.is_empty() { NAME } else { &self.title });
-        }
-        drop(frame);
         self.place_caret();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
@@ -437,7 +561,7 @@ impl TerminalWindow {
 
     fn point(&self, act: Act) {
         let (shift, ctrl, alt) = (self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key());
-        self.link.send(&Request::Pointer(Pointer { act, at: self.pointer, shift, ctrl, alt }));
+        self.send(&Request::Pointer(Pointer { act, at: self.pointer, shift, ctrl, alt }));
     }
 
     fn click(&mut self, state: ElementState, button: MouseButton) {
@@ -458,6 +582,13 @@ impl TerminalWindow {
                 return;
             }
         }
+        if pressed {
+            self.held.push(button);
+        } else if let Some(index) = self.held.iter().position(|held| *held == button) {
+            self.held.remove(index);
+        } else {
+            return; // it went down in another tab, which was told that it's up
+        }
         self.point(if pressed { Act::Press(button) } else { Act::Release(button) });
     }
 
@@ -468,7 +599,7 @@ impl TerminalWindow {
         }
         let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.grid.cell[axis])));
         if let [Ok(col), Ok(row)] = at {
-            self.link.send(&Request::Find([col, row]));
+            self.send(&Request::Find([col, row]));
         }
     }
 
@@ -482,15 +613,14 @@ impl TerminalWindow {
         }
     }
 
-    /// Tells the session how many cells the window has now.
+    /// Tells the sessions how many cells the window has now.
     fn fit(&mut self) {
         let scale = scale(&self.window);
         let cell = self.painter.set_font_size(self.font_size * scale);
         let grid = grid_size([self.config.width, self.config.height], margin(scale), cell);
-        if grid != self.grid {
-            self.grid = grid;
-            self.link.send(&Request::Resize(grid));
-        }
+        self.grid = grid;
+        // Those that don't show too, or their programs would draw again each time that they do.
+        self.tabs.iter_mut().for_each(|tab| tab.fit(grid));
         self.place_caret();
         self.window.request_redraw();
     }
@@ -498,7 +628,7 @@ impl TerminalWindow {
     /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
     /// input method suggests. While a program hides the cursor, that's where it was last seen.
     fn place_caret(&mut self) {
-        let Some(cursor) = self.link.frame().cursor else { return };
+        let Some(cursor) = self.tab().link.frame().cursor else { return };
         let caret = caret([cursor.col, cursor.row], self.grid.cell, margin(scale(&self.window)));
         if caret != self.caret {
             self.caret = caret;
@@ -538,7 +668,7 @@ impl TerminalWindow {
         let started = Instant::now();
         let look = self.cursor_look();
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let frame = self.link.frame();
+        let frame = self.tabs[self.current].link.frame();
         let size = [self.config.width, self.config.height];
         let scene = Scene {
             frame: &frame,
@@ -560,7 +690,7 @@ impl TerminalWindow {
     }
 
     fn blinking(&self) -> bool {
-        self.focused && !self.hidden && self.link.frame().cursor.is_some_and(|cursor| cursor.blinking)
+        self.focused && !self.hidden && self.tab().link.frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
 
     fn cursor_look(&self) -> CursorLook {
@@ -590,6 +720,13 @@ impl TerminalWindow {
         let still = self.last_key.elapsed();
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
         (self.blinking() && still < RESTLESS).then(|| self.last_key + BLINK * (blinks + 1))
+    }
+}
+
+fn teller(proxy: &EventLoopProxy<Told>) -> impl Fn(Told) + Send + 'static {
+    let proxy = proxy.clone();
+    move |told| {
+        let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
     }
 }
 

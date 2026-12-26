@@ -41,10 +41,14 @@ Linux too, and nobody tried yet.
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
-| Command N | a new shell |
+| Command T | a new shell, in a tab |
+| Command N | a new shell, in a window |
+| Command 1 to 8, Command 9 | to that tab, to the last one |
+| Control Tab, Shift Command ] | to the next tab |
+| Shift Control Tab, Shift Command [ | to the one before |
 | Command M | minimize the window |
-| Command W | close the window; its shell goes on |
-| Shift Command T | bring back the last window that was closed |
+| Command W | close the tab, and the window with its last one; the shell goes on |
+| Shift Command T | bring back the last tab or window that was closed |
 | Command Q | end every shell, and quit |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |

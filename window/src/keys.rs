@@ -21,9 +21,16 @@ pub enum Shortcut {
     /// Opens the list of emoji and symbols.
     Emoji,
     Minimize,
+    /// A new window.
     Open,
-    /// The last window that was closed.
+    OpenTab,
+    /// The first one is 0, and one that isn't there means the last.
+    Tab(usize),
+    NextTab,
+    PreviousTab,
+    /// The last tab or window that was closed.
     Reopen,
+    /// The tab, and the window with its last one.
     Close,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
     Type(&'static str),
@@ -42,6 +49,12 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
+        Logical::Character("[" | "{") if command && modifiers.shift_key() => Shortcut::PreviousTab,
+        Logical::Character("]" | "}") if command && modifiers.shift_key() => Shortcut::NextTab,
+        Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
+        Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
+            Shortcut::PreviousTab
+        }
         _ if more || command == option => return None,
         Logical::Named(NamedKey::ArrowLeft) => Shortcut::Type(if command { "\x01" } else { "\x1bb" }),
         Logical::Named(NamedKey::ArrowRight) => Shortcut::Type(if command { "\x05" } else { "\x1bf" }),
@@ -54,6 +67,11 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("0") => Shortcut::OwnSize,
         Logical::Character("m") => Shortcut::Minimize,
         Logical::Character("n") => Shortcut::Open,
+        Logical::Character("t") => Shortcut::OpenTab,
+        Logical::Character("9") => Shortcut::Tab(usize::MAX),
+        Logical::Character(key) if matches!(key.as_bytes(), [b'1'..=b'8']) => {
+            Shortcut::Tab(usize::from(key.as_bytes()[0] - b'1'))
+        }
         Logical::Character("w") => Shortcut::Close,
         _ => return None,
     })
@@ -205,10 +223,29 @@ mod tests {
         assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
         assert_eq!(space(ModifiersState::CONTROL), None, "which programs know");
         assert_eq!(find("t", command | ModifiersState::SHIFT), Some(Shortcut::Reopen));
+        assert_eq!(find("t", command), Some(Shortcut::OpenTab));
         let left = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowLeft), modifiers);
         assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
         assert_eq!(left(command), Some(Shortcut::Type("\x01")), "to the start of the line");
         assert_eq!(left(ModifiersState::empty()), None);
+    }
+
+    #[test]
+    fn tabs_have_the_keys_of_ghostty() {
+        let (command, control, shift) = (ModifiersState::SUPER, ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
+        assert_eq!(find("1", command), Some(Shortcut::Tab(0)));
+        assert_eq!(find("8", command), Some(Shortcut::Tab(7)));
+        assert_eq!(find("9", command), Some(Shortcut::Tab(usize::MAX)), "the last, however many there are");
+        assert_eq!(find("0", command), Some(Shortcut::OwnSize));
+        assert_eq!(find("1", ModifiersState::empty()), None);
+        assert_eq!(find("[", command | shift), Some(Shortcut::PreviousTab));
+        assert_eq!(find("]", command | shift), Some(Shortcut::NextTab));
+        assert_eq!(find("[", command), None);
+        let tab = |modifiers| find_shortcut(&Logical::Named(NamedKey::Tab), modifiers);
+        assert_eq!(tab(control), Some(Shortcut::NextTab));
+        assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));
+        assert_eq!((tab(ModifiersState::empty()), tab(shift)), (None, None), "which programs know");
     }
 
     #[test]

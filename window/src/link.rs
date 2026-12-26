@@ -5,7 +5,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    thread,
+    thread::{self, JoinHandle},
 };
 
 use sofya_wire::{Frame, Inbox, Place, Reply, Request, pack};
@@ -20,8 +20,6 @@ pub enum News {
     NewFrame,
     /// Text for the clipboard.
     Copied(String),
-    /// The user dragged this into the window.
-    Dropped(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
@@ -31,19 +29,21 @@ pub enum News {
 pub struct Link {
     stream: UnixStream,
     frame: Arc<Mutex<Frame>>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Link {
     /// Shows a session. `tell` runs on a thread of its own.
     pub fn open(session: Session, attach: &Request, tell: impl Fn(News) + Send + 'static) -> Outcome<Self> {
         let Session { stream, claim, place, .. } = session;
-        let link = Self { stream, frame: Arc::default() };
+        let mut link = Self { stream, frame: Arc::default(), thread: None };
         link.send(attach);
         let (stream, frame) = (link.stream.try_clone()?, Arc::clone(&link.frame));
-        thread::Builder::new().name("link".into()).spawn(move || {
+        let thread = thread::Builder::new().name("link".into()).spawn(move || {
             let news = follow(stream, &claim, &frame, &tell).map_err(|error| explain(&error, &place));
             tell(News::Over(news));
         })?;
+        link.thread = Some(thread);
         Ok(link)
     }
 
@@ -59,9 +59,13 @@ impl Link {
 }
 
 impl Drop for Link {
-    /// The other thread is reading, and holds the claim until it can't.
+    /// The other thread is reading, and holds the claim until it can't. Once this returns, any
+    /// window may take the session.
     fn drop(&mut self) {
         let _ = self.stream.shutdown(Shutdown::Both); // it fails when the server already has
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join(); // it fails if that one panicked, and its claim is gone all the same
+        }
     }
 }
 

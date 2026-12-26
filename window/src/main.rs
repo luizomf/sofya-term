@@ -26,6 +26,7 @@ mod quit;
 mod sessions;
 mod shapes;
 mod shot;
+mod tab;
 mod theme;
 mod window;
 

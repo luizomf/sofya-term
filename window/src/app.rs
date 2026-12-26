@@ -16,7 +16,8 @@ use crate::{
     quit::may_quit,
     report,
     sessions::{self, Session, note},
-    window::{Area, Stay, TerminalWindow, Wish},
+    tab::Told,
+    window::{Area, Stay, Tabs, TerminalWindow, Wish},
 };
 
 #[derive(Clone)]
@@ -56,23 +57,32 @@ pub fn run(options: Options) -> Outcome<()> {
     app.error.map_or(Ok(()), Err)
 }
 
+/// Tabs that were closed at once: one of a window, or all of them.
+struct Closed {
+    /// When their window was born.
+    window: u128,
+    /// Where that one was, or which of them showed.
+    place: usize,
+    sessions: Vec<String>,
+}
+
 struct App {
     options: Options,
-    proxy: EventLoopProxy<(WindowId, News)>,
+    proxy: EventLoopProxy<Told>,
     /// All the windows draw with the same one. The first of them finds it.
     gpu: Option<Gpu>,
     windows: Vec<TerminalWindow>,
-    /// The sessions of windows that were closed, the last one at the end.
-    closed: Vec<String>,
+    /// The last one at the end.
+    closed: Vec<Closed>,
     /// Why the last window closed, when it wasn't the user's wish.
     error: Option<Box<dyn std::error::Error>>,
 }
 
 impl App {
-    fn open(&mut self, events: &ActiveEventLoop, session: Session, stay: Stay, font_size: f32) -> Outcome<()> {
+    fn open(&mut self, events: &ActiveEventLoop, tabs: Tabs, stay: Stay, font_size: f32) -> Outcome<()> {
         // It has room for the frames of one window.
         let pace = self.options.pace.as_deref().filter(|_| self.windows.is_empty());
-        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, session, font_size, stay, pace)?;
+        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, tabs, font_size, stay, pace)?;
         self.windows.push(window);
         Ok(())
     }
@@ -80,16 +90,18 @@ impl App {
     /// Those whose windows are gone, each where it was.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         for session in self.options.sessions()? {
-            self.reopen(events, session)?;
+            self.reopen(events, Tabs::one(session))?;
         }
         Ok(())
     }
 
-    fn reopen(&mut self, events: &ActiveEventLoop, session: Session) -> Outcome<()> {
-        let mut stay = Stay::read(&note(&session.place));
+    /// As the one that showed was.
+    fn reopen(&mut self, events: &ActiveEventLoop, tabs: Tabs) -> Outcome<()> {
+        let shown = tabs.sessions.get(tabs.shown);
+        let mut stay = shown.map(|session| Stay::read(&note(&session.place))).unwrap_or_default();
         stay.area = stay.area.filter(|area| is_visible(events, area));
         let font_size = self.windows.last().map_or(self.options.font_size, TerminalWindow::font_size);
-        self.open(events, session, stay, font_size)
+        self.open(events, tabs, stay, font_size)
     }
 
     /// A new shell, in a window beside this one.
@@ -97,26 +109,34 @@ impl App {
         let beside = self.windows.iter().find(|window| window.id() == id);
         let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
-        self.open(events, sessions::start_new(&[])?, stay, font_size)
+        self.open(events, Tabs::one(sessions::start_new(&[])?), stay, font_size)
     }
 
-    /// Brings back the last window that was closed and whose shell is still there.
+    /// Brings back the last tabs that were closed and whose shells are still there.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        while let Some(name) = self.closed.pop() {
-            if let Some(session) = sessions::take(&name)? {
-                return self.reopen(events, session);
+        while let Some(Closed { window, place, sessions }) = self.closed.pop() {
+            let found = sessions.iter().filter_map(|name| sessions::take(name).transpose());
+            let found = found.collect::<Outcome<Vec<_>>>()?;
+            if found.is_empty() {
+                continue;
             }
+            if let Some(window) = self.windows.iter_mut().find(|one| one.born == window) {
+                return found.into_iter().try_for_each(|session| window.add(session, place));
+            }
+            let shown = place.min(found.len() - 1);
+            self.reopen(events, Tabs { sessions: found, shown })?;
+            // Those that this window had lost before come back to it too.
+            if let Some(back) = self.windows.last() {
+                self.closed.iter_mut().filter(|one| one.window == window).for_each(|one| one.window = back.born);
+            }
+            return Ok(());
         }
         Ok(())
     }
 
-    fn close(&mut self, events: &ActiveEventLoop, id: WindowId, result: Outcome<()>) {
-        self.windows.retain(|window| window.id() != id);
-        self.settle(events, result);
-    }
-
     /// Leaves when no window is left, and otherwise says what went wrong while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
+        self.windows.retain(|window| !window.is_empty());
         if self.windows.is_empty() {
             self.error = result.err();
             events.exit();
@@ -126,7 +146,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<(WindowId, News)> for App {
+impl ApplicationHandler<Told> for App {
     /// winit gives a window only once the app is running.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.windows.is_empty() {
@@ -144,12 +164,23 @@ impl ApplicationHandler<(WindowId, News)> for App {
         }
     }
 
-    fn user_event(&mut self, events: &ActiveEventLoop, (id, news): (WindowId, News)) {
-        match news {
-            News::Over(result) => self.close(events, id, result.map_err(Into::into)),
-            news => {
-                if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
-                    window.hear(news);
+    fn user_event(&mut self, events: &ActiveEventLoop, told: Told) {
+        match told {
+            Told::Tab(tab, News::Over(result)) => {
+                // One that was closed is over too, and nobody has to know.
+                if let Some(window) = self.windows.iter_mut().find(|window| window.has(tab)) {
+                    window.lose(tab);
+                    self.settle(events, result.map_err(Into::into));
+                }
+            }
+            Told::Tab(tab, news) => {
+                if let Some(window) = self.windows.iter_mut().find(|window| window.has(tab)) {
+                    window.hear(tab, news);
+                }
+            }
+            Told::Dropped(id, text) => {
+                if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
+                    window.paste(text);
                 }
             }
         }
@@ -172,8 +203,20 @@ impl ApplicationHandler<(WindowId, News)> for App {
         match window.handle(event) {
             Some(Wish::Close) => {
                 window.note();
-                self.closed.push(window.session().to_owned());
-                self.close(events, id, Ok(()));
+                let (session, place) = window.close();
+                self.closed.push(Closed { window: window.born, place, sessions: vec![session] });
+                self.settle(events, Ok(()));
+            }
+            Some(Wish::CloseAll) => {
+                window.note();
+                let (sessions, place) = window.close_all();
+                self.closed.push(Closed { window: window.born, place, sessions });
+                self.settle(events, Ok(()));
+            }
+            Some(Wish::OpenTab) => {
+                let place = window.next();
+                let opened = sessions::start_new(&[]).and_then(|session| window.add(session, place));
+                self.settle(events, opened);
             }
             Some(Wish::Open) => {
                 let opened = self.open_beside(events, id);

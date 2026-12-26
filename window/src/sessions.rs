@@ -38,7 +38,7 @@ pub struct Session {
 pub struct Claim(File);
 
 impl Claim {
-    fn new(place: &Place) -> io::Result<Self> {
+    pub fn new(place: &Place) -> io::Result<Self> {
         File::options().create(true).truncate(false).write(true).open(notes(place)).map(Self)
     }
 
