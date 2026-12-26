@@ -38,13 +38,18 @@ Linux too, and nobody tried yet.
 | Command C, Command V | copy, paste |
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
+| Shift Command D | show the title bar, or hide it again |
 | Command N | another window: a shell that was left, or a new one |
+| Command M | minimize the window |
 | Command W, Command Q | close the window, or all of them; the shells go on |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
 | Option, dragging | select a block |
+
+The window opens without a title bar. To move it, take the mouse to the top and drag the three
+dots that show up in the middle.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 

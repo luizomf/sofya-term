@@ -26,6 +26,7 @@ use winit::{
 
 use crate::{
     Outcome,
+    chrome::Chrome,
     keys::{self, Shortcut},
     link::{Link, News, Which},
     memory,
@@ -58,6 +59,7 @@ pub enum Wish {
 
 pub struct TerminalWindow {
     window: Arc<Window>,
+    chrome: Chrome,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
@@ -101,6 +103,7 @@ impl TerminalWindow {
             // A click on a window that's behind only brings it forward.
             attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         }
+        attributes = Chrome::attributes(attributes);
         if let Some(Self { window, .. }) = beside.filter(|beside| beside.window.fullscreen().is_none()) {
             let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(window.scale_factor());
             // winit takes the position it's given for that of the contents, below the title.
@@ -138,6 +141,7 @@ impl TerminalWindow {
         link.send(&Request::Focus(focused));
         let now = Instant::now();
         Ok(Self {
+            chrome: Chrome::new(Arc::clone(&window)),
             window,
             surface,
             config,
@@ -178,6 +182,9 @@ impl TerminalWindow {
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
+        if self.chrome.takes(&event) {
+            return None;
+        }
         match event {
             WindowEvent::CloseRequested => return Some(Wish::Close),
             WindowEvent::RedrawRequested => self.paint(),
@@ -252,6 +259,8 @@ impl TerminalWindow {
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(FONT_SIZE),
+            Shortcut::Bar => self.chrome.toggle_bar(),
+            Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
                 let full = self.window.fullscreen().is_some();
                 self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
@@ -381,7 +390,7 @@ impl TerminalWindow {
             link: self.address.as_ref(),
             margin: margin(scale(&self.window)),
         };
-        self.painter.paint(&view, size, scene);
+        self.painter.paint(&view, size, scene, &self.chrome.marks());
         let parsing = frame.parsing;
         drop(frame);
         self.window.pre_present_notify();

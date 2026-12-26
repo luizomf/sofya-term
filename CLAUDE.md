@@ -39,11 +39,16 @@ next one of us hears about it right away.
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
 
+In `window`, `chrome.rs` has what surrounds the terminal: the title bar and the handle that moves
+the window. The painter gets a scene and some rectangles to put over it, and knows of neither.
+
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.
 
 ## Taste
 
+- When it's unclear how something should behave, do what Ghostty does. If that has a cost in
+  security, the README says so, in the same commit: what is open, why, and what it means.
 - Simple first. Small functions with names that say what they do, and the standard library before
   a dependency.
 - The user chooses a font and a theme. Everything else is ours to get right.

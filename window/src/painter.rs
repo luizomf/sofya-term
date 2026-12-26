@@ -71,6 +71,14 @@ pub struct Scene<'a> {
     pub margin: i16,
 }
 
+/// A plain rectangle over the scene, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub at: [i16; 2],
+    pub size: [u16; 2],
+    pub color: Rgb,
+}
+
 /// What draws, for as many windows as there are.
 pub struct Gpu {
     instance: wgpu::Instance,
@@ -178,9 +186,9 @@ impl Painter {
         self.glyphs.metrics().cell
     }
 
-    /// Paints `scene` over the whole of `target`, which is `size` pixels.
-    pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>) {
-        let quads = self.prepare(size, scene);
+    /// Paints `scene`, and `marks` over it, on the whole of `target`, which is `size` pixels.
+    pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: &[Mark]) {
+        let quads = self.prepare(size, scene, marks);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cells"),
@@ -218,7 +226,7 @@ impl Painter {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        self.paint(&texture.create_view(&wgpu::TextureViewDescriptor::default()), [width, height], scene);
+        self.paint(&texture.create_view(&wgpu::TextureViewDescriptor::default()), [width, height], scene, &[]);
 
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -248,7 +256,7 @@ impl Painter {
     /// Not through `Queue::write_buffer` or a texture: both copy with the GPU, and one copy a
     /// frame is enough for Metal's driver to hold 160 MB more. The CPU writes in place instead,
     /// and only what's new.
-    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
+    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>, marks: &[Mark]) -> wgpu::Buffer {
         let mut uploads = vec![];
         let mut emptied = false;
         self.glyphs.begin();
@@ -268,6 +276,7 @@ impl Painter {
             self.glyphs.clear();
             uploads.clear();
         }
+        self.quads.extend(marks.iter().map(|&Mark { at, size, color }| Quad::solid(at, size, color)));
         let room = atlas_size(self.glyphs.height());
         let resized = self.size != size;
         self.size = size;
@@ -657,7 +666,7 @@ mod tests {
             let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
             let started = std::time::Instant::now();
             let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, margin: 0 };
-            painter.paint(&view, [size.width, size.height], scene);
+            painter.paint(&view, [size.width, size.height], scene, &[]);
             times.push(started.elapsed());
             painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
         }
