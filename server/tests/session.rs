@@ -421,22 +421,23 @@ fn the_shell_keeps_the_umask_of_the_user() {
     server.window().see(own.trim());
 }
 
-/// Half a locale is worse than none: ssh takes `LC_CTYPE=UTF-8` along to machines that have no such
-/// thing, and a shell's own settings see it and leave LANG alone.
+/// A whole one: ssh would take half of it, `LC_CTYPE=UTF-8`, to machines that have no such thing.
 #[test]
-fn the_language_of_programs_is_not_the_servers_business() {
-    let script = "echo \"lang ${LANG-unset}, ctype ${LC_CTYPE-unset}\"; sleep 60";
+#[cfg(target_os = "macos")]
+fn programs_have_a_locale_when_nobody_chose_one() {
+    let script = "echo \"lang ${LANG-unset}, ctype ${LC_CTYPE-unset}, letters $(printf á | wc -m | tr -d ' ')\"; cat";
     let nothing = |server: &mut Command| {
         for name in ["LANG", "LC_ALL", "LC_CTYPE"] {
             server.env_remove(name);
         }
     };
-    Server::start_as("no-lang", &sh(script), nothing).window().see("lang unset, ctype unset");
-    let lang = |server: &mut Command| {
+    let server = Server::start_as("no-lang", &sh(script), nothing);
+    server.window().see("lang en_US.UTF-8, ctype unset, letters 1");
+    let chosen = |server: &mut Command| {
         nothing(server);
         server.env("LANG", "pt_BR.UTF-8");
     };
-    Server::start_as("lang", &sh(script), lang).window().see("lang pt_BR.UTF-8, ctype unset");
+    Server::start_as("lang", &sh(script), chosen).window().see("lang pt_BR.UTF-8");
 }
 
 /// It would outlive the test.

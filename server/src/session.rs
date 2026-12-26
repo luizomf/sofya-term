@@ -115,6 +115,11 @@ fn program(command: &[OsString]) -> Command {
     {
         program = program.current_dir(home);
     }
+    // Nor does it have a locale there, and without one programs take letters for bytes. Every Mac
+    // has this one, and so do most of the machines that ssh tells it to.
+    if cfg!(target_os = "macos") && env::var_os("LANG").is_none_or(|lang| lang.is_empty()) {
+        program = program.env("LANG", "en_US.UTF-8");
+    }
     program
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")

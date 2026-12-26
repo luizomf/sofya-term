@@ -19,7 +19,6 @@ mod glyphs;
 mod icons;
 mod keys;
 mod link;
-mod locale;
 mod memory;
 mod open;
 mod painter;
