@@ -8,11 +8,11 @@ use std::{
     thread,
 };
 
-use sofya_wire::{Frame, Inbox, Reply, Request, pack};
+use sofya_wire::{Frame, Inbox, Place, Reply, Request, pack};
 
 use crate::{
     Outcome,
-    sessions::{Claim, Session, how_to_end},
+    sessions::{Claim, Session, how_to_end, speaks_our_version},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,8 +41,7 @@ impl Link {
         link.send(attach);
         let (stream, frame) = (link.stream.try_clone()?, Arc::clone(&link.frame));
         thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(stream, &claim, &frame, &tell)
-                .map_err(|error| format!("{error}. To end it, and what runs in it: {}", how_to_end(&place)));
+            let news = follow(stream, &claim, &frame, &tell).map_err(|error| explain(&error, &place));
             tell(News::Over(news));
         })?;
         Ok(link)
@@ -66,6 +65,14 @@ impl Drop for Link {
     }
 }
 
+/// A server of another version goes on, out of reach.
+fn explain(error: &io::Error, place: &Place) -> String {
+    if speaks_our_version(place) {
+        return error.to_string();
+    }
+    format!("{error}. To end it, and what runs in it: {}", how_to_end(place))
+}
+
 /// Until either side hangs up.
 fn follow(mut stream: UnixStream, claim: &Claim, frame: &Mutex<Frame>, tell: &impl Fn(News)) -> io::Result<()> {
     let mut inbox = Inbox::default();
@@ -82,5 +89,26 @@ fn follow(mut stream: UnixStream, claim: &Claim, frame: &Mutex<Frame>, tell: &im
             None if inbox.fill(&mut stream)? => {}
             None => return Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use sofya_wire::VERSION;
+
+    use super::*;
+
+    #[test]
+    fn only_a_server_out_of_reach_has_to_be_ended_by_hand() {
+        let directory = env::temp_dir().join(format!("sofya-explain-{}", process::id()));
+        let place = Place::inside(&directory, "main").unwrap();
+        let error = io::Error::other("vim didn't start");
+        fs::write(&place.lock, format!("123 {VERSION}")).unwrap();
+        assert_eq!(explain(&error, &place), "vim didn't start");
+        fs::write(&place.lock, format!("123 {}", VERSION + 1)).unwrap();
+        assert!(explain(&error, &place).ends_with("kill 123"));
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

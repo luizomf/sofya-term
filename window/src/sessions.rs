@@ -106,7 +106,7 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
         return Ok(None);
     }
     let Some(stream) = knock(&place)? else { return Ok(None) };
-    if server(&place).1 == VERSION {
+    if speaks_our_version(&place) {
         return Ok(Some(Session { name: name.into(), stream, claim, place }));
     }
     // It must not keep anyone from having a shell.
@@ -168,6 +168,10 @@ fn server(place: &Place) -> (Option<u32>, u32) {
     let process = numbers.next();
     let version = numbers.next().unwrap_or_else(|| if process.is_some() { 2 } else { 1 });
     (process, version)
+}
+
+pub fn speaks_our_version(place: &Place) -> bool {
+    server(place).1 == VERSION
 }
 
 /// For a server of another version, which can't be asked to.

@@ -237,6 +237,23 @@ fn the_server_leaves_with_the_shell() {
     assert!(!server.place.socket.exists());
 }
 
+/// It isn't the end of a shell, which closes the window and says nothing.
+#[test]
+fn a_window_hears_what_did_not_start_and_why() {
+    let stale = |server: &mut Command| {
+        server.env("SHELL", "/no/such/shell");
+    };
+    for (name, command) in [("/no/such/program", &["/no/such/program"][..]), ("/no/such/shell", &[])] {
+        let mut server = Server::start_as("absent", command, stale);
+        let mut window = server.window();
+        let Some(Reply::Refused(reason)) = window.hear() else { panic!("{name}: no reason came") };
+        assert!(reason.starts_with(name) && reason.contains("No such file"), "{reason}");
+        assert_eq!(window.hear(), None);
+        assert!(!server.process.wait().unwrap().success());
+        assert!(!server.place.socket.exists());
+    }
+}
+
 #[test]
 fn the_program_starts_with_the_size_of_the_window() {
     let server = Server::start("size", &sh("stty size; sleep 60"));

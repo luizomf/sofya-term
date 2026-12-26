@@ -83,7 +83,18 @@ pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
     let (pty, pts) = open_pty()?;
     fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
     pty.resize(pty_size(size))?;
-    let mut child = program(command).spawn(pts)?;
+    let mut child = match program(command).spawn(pts) {
+        Ok(child) => child,
+        Err(error) => {
+            // Or the window would only see that it's over, as when a shell ends well.
+            let name = command.first().cloned().unwrap_or_else(shell);
+            let reason = format!("{} didn't start: {error}", name.display());
+            for guest in &mut guests {
+                let _ = guest.tell(&Reply::Refused(reason.clone())); // it may have left
+            }
+            return Err(reason.into());
+        }
+    };
     Session::new(pty, size, &colors, guests)?.run(listener)?;
     // Closing the PTY sent it a SIGHUP; if it doesn't care, nobody waits for it.
     thread::spawn(move || child.wait()).join().map_err(|_| "the shell could not be waited for")??;
@@ -131,8 +142,11 @@ fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()
     }
 }
 
+fn shell() -> OsString {
+    env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
+}
+
 fn program(command: &[OsString]) -> Command {
-    let shell = || env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let mut program = match command {
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
