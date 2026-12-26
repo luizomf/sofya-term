@@ -5,7 +5,7 @@
 //!     toyterm -e COMMAND ARGS...     something else than your shell, in a new session
 //!     toyterm --font-size PIXELS
 //!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
-//!     toyterm --shot FILE            after two seconds, save the window as a PPM image and leave
+//!     toyterm --shot FILE            open no window: save what it shows after two seconds as a PPM image
 
 #[cfg(not(target_os = "macos"))]
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
@@ -18,6 +18,7 @@ mod keys;
 mod link;
 mod painter;
 mod shapes;
+mod shot;
 mod theme;
 mod window;
 
@@ -28,7 +29,11 @@ use window::Options;
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome<()> {
-    window::run(parse(env::args_os().skip(1))?)
+    let options = parse(env::args_os().skip(1))?;
+    match &options.shot {
+        Some(path) => shot::take(&options, path),
+        None => window::run(options),
+    }
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {

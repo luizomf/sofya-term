@@ -17,7 +17,7 @@ cargo build --release                              # both programs, which stay s
 target/release/toyterm                             # your shell, or the one you left
 target/release/toyterm --session notes -e vim      # another session, with something else in it
 target/release/toyterm --font-size 24
-target/release/toyterm --shot window.ppm           # save a picture after two seconds, and leave
+target/release/toyterm --shot window.ppm           # no window: a picture of it after two seconds
 ```
 
 A session ends when its shell does. One window shows it at a time: a new one takes it over.
@@ -43,8 +43,8 @@ never holds the shell. The window sends its colors when it attaches, since progr
 [libghostty-rs](https://github.com/Uzaaft/libghostty-rs). The way letters are measured, fitted
 and drawn follows Ghostty step by step, with two exceptions. A sign that comes from another font,
 such as ⏺, never leaves its cell. And when none of the first fonts has a character, macOS picks
-one, where Ghostty takes the font with the most glyphs: they differ in rare signs, Japanese kana
-and Korean.
+one, where Ghostty takes the font with the most glyphs: they differ in Japanese kana, Korean, and
+signs such as ① and ℃.
 
 Memory on a Mac depends mostly on *when* it draws. Metal's driver keeps over 200 MB ready for
 an app that keeps drawing, and lets go about a second after it stops. Hence a cursor that

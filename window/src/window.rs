@@ -7,8 +7,8 @@
 use std::{
     ffi::OsString,
     fs::File,
-    io::{self, BufWriter, LineWriter, Write},
-    path::{Path, PathBuf},
+    io::{LineWriter, Write},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -30,20 +30,18 @@ use crate::{
     theme::THEME,
 };
 
-const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
+pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// Around the text, in logical pixels.
 const MARGIN: f32 = 8.0;
 const BLINK: Duration = Duration::from_millis(600);
 /// How long the cursor blinks after the last key.
 const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
-/// Time for a program to draw something before `--shot`.
-const POSE: Duration = Duration::from_secs(2);
 
 pub struct Options {
     /// In logical pixels.
     pub font_size: f32,
-    /// Where to save a picture of the window, before leaving.
+    /// Where to save a picture, instead of opening a window.
     pub shot: Option<PathBuf>,
     /// Where to write, for each frame, when it was drawn and how long that took.
     pub pace: Option<PathBuf>,
@@ -94,12 +92,8 @@ impl ApplicationHandler<News> for App {
         }
     }
 
-    fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
-        let (StartCause::ResumeTimeReached { .. }, Some(terminal)) = (cause, &mut self.terminal) else { return };
-        if let Some(path) = self.options.shot.as_deref().filter(|_| terminal.opened.elapsed() >= POSE) {
-            let result = terminal.save_shot(path);
-            self.finish(events, result);
-        } else {
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
+        if let (StartCause::ResumeTimeReached { .. }, Some(terminal)) = (cause, &self.terminal) {
             terminal.window.request_redraw();
         }
     }
@@ -111,9 +105,7 @@ impl ApplicationHandler<News> for App {
             WindowEvent::RedrawRequested => terminal.paint(),
             event => terminal.handle(event),
         }
-        let shot = self.options.shot.as_ref().map(|_| terminal.opened + POSE);
-        events
-            .set_control_flow(shot.or_else(|| terminal.next_blink()).map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        events.set_control_flow(terminal.next_blink().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
@@ -126,7 +118,6 @@ struct TerminalWindow {
     link: Link,
     grid: Size,
     font_size: f32,
-    opened: Instant,
     modifiers: ModifiersState,
     focused: bool,
     /// Nobody can see it, so nothing is drawn.
@@ -190,7 +181,6 @@ impl TerminalWindow {
             link,
             grid,
             font_size: options.font_size,
-            opened: now,
             modifiers: ModifiersState::empty(),
             focused: true,
             hidden: false,
@@ -300,22 +290,6 @@ impl TerminalWindow {
         }
     }
 
-    fn save_shot(&mut self, path: &Path) -> Outcome<()> {
-        let size @ [width, height] = [self.config.width, self.config.height];
-        let frame = self.link.frame();
-        let scene = Scene {
-            frame: &frame,
-            cursor: CursorLook::Active,
-            composing: &self.composing,
-            margin: margin(scale(&self.window)),
-        };
-        let pixels = self.painter.shot(size, scene)?;
-        drop(frame);
-        let blue_first = matches!(self.config.format, wgpu::TextureFormat::Bgra8Unorm);
-        write_ppm(BufWriter::new(File::create(path)?), [width, height], &pixels, blue_first)?;
-        Ok(())
-    }
-
     fn blinking(&self) -> bool {
         self.focused && !self.hidden && self.link.frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
@@ -345,25 +319,17 @@ fn scale(window: &Window) -> f32 {
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
-fn margin(scale: f32) -> i16 {
+pub fn margin(scale: f32) -> i16 {
     (MARGIN * scale).round() as i16
 }
 
 /// How many whole cells fit, never less than one.
-fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> Size {
+pub fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> Size {
     let fit = |length: u32, step: u16| {
         let room = length.saturating_sub(2 * u32::from(margin.unsigned_abs()));
         u16::try_from(room / u32::from(step)).unwrap_or(u16::MAX).max(1)
     };
     Size { cols: fit(width, cell[0]), rows: fit(height, cell[1]), cell }
-}
-
-fn write_ppm(mut file: impl Write, [width, height]: [u32; 2], pixels: &[u8], blue_first: bool) -> io::Result<()> {
-    writeln!(file, "P6 {width} {height} 255")?;
-    for &[r, g, b, _] in pixels.as_chunks().0 {
-        file.write_all(&if blue_first { [b, g, r] } else { [r, g, b] })?;
-    }
-    file.flush()
 }
 
 #[cfg(test)]

@@ -374,6 +374,7 @@ mod tests {
     use toyterm_wire::Cursor;
 
     use super::*;
+    use crate::shot;
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         let mut quads = vec![];
@@ -425,5 +426,34 @@ mod tests {
             .into();
         let spread: Vec<_> = (0..row.len()).filter(|x| roomy(&row, *x)).collect();
         assert_eq!(spread, [0, 7]);
+    }
+
+    /// The pixels of each row of characters.
+    fn rows(painter: &mut Painter, characters: &[char]) -> Vec<Vec<u8>> {
+        const COLS: usize = 40;
+        let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
+        let cells = characters.iter().flat_map(|character| {
+            let mut wide = cell(&character.to_string(), None);
+            wide.look.wide = true;
+            [wide, cell("", None)]
+        });
+        let frame = Frame { cols: 80, cells: cells.collect(), ..Frame::default() };
+        let count = u32::try_from(characters.len() / COLS).expect("a few");
+        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", margin: 0 };
+        let pixels = painter.shot([width * 80, height * count], scene).expect("a picture");
+        pixels.chunks((width * 80 * height * 4) as usize).map(<[u8]>::to_vec).collect()
+    }
+
+    #[test]
+    fn a_screen_with_more_characters_than_the_atlas_holds_is_drawn_whole() {
+        let characters: Vec<char> = ('\u{4e00}'..).take(1000).collect();
+        let mut painter = shot::painter(48.0).expect("a GPU, or something that acts as one");
+        let crowded = rows(&mut painter, &characters);
+        assert!(painter.glyphs.height() > ATLAS, "they don't fit at first");
+        for (row, alone) in crowded.iter().zip(characters.chunks(40)) {
+            painter.glyphs = Glyphs::new(48.0);
+            assert!(row.iter().any(|&level| level > 0 && level < 255), "there are letters in it");
+            assert!(*row == rows(&mut painter, alone)[0], "{alone:?} look the same with the others and without");
+        }
     }
 }

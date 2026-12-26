@@ -36,7 +36,8 @@ const FAMILIES: [&str; 2] = ["FiraCode Nerd Font", "Menlo"];
 /// For what it doesn't have, before anything the system may suggest: these keep to a grid. Only
 /// the first is asked for a bold or an italic, as in Ghostty, which brings its own copy of it.
 const STYLED_FALLBACK: &str = "JetBrains Mono";
-const FALLBACK: &str = "Menlo";
+/// The last one has ⏺, ⎿ and ℹ. It's where Ghostty finds them, and macOS alone may not.
+const FALLBACKS: [&str; 2] = ["Menlo", "STIX Two Math"];
 const EMOJI: &str = "Apple Color Emoji";
 
 /// How far an upright letter leans when the font has no italic: 15 degrees.
@@ -123,7 +124,7 @@ impl Font {
                 faces.push(Face::new(&regular, false, false));
                 faces.extend(stand_in(STYLED_FALLBACK, false, false));
             }
-            faces.extend(stand_in(FALLBACK, false, false));
+            faces.extend(FALLBACKS.iter().filter_map(|family| stand_in(family, false, false)));
             faces
         });
         font.faces = faces;
@@ -200,8 +201,10 @@ impl Font {
     /// The glyphs for `text`, from the first font that has them all.
     fn find(&self, text: &str, style: Style) -> (Vec<Run>, &Face) {
         let faces = self.faces(style);
-        // What takes two cells and can be an emoji is one: the others take a single cell.
-        if style.room == Room::Wide {
+        // What takes two cells and can be an emoji is one: the others take a single cell. But the
+        // first font comes before, unless the text asks for an emoji: it has a ⚡ of its own.
+        let own = || text.chars().count() == 1 && written_in(&faces[0].font, &shape(text, &faces[0].font));
+        if style.room == Room::Wide && !own() {
             let runs = shape(text, &self.emoji);
             if written_in(&self.emoji, &runs) {
                 return (runs, &self.faces[0][0]);
@@ -530,6 +533,26 @@ mod tests {
         assert!(image.colored);
         let [left, right] = span(&image);
         assert!(left >= 0 && right <= 2 * cell && right - left > cell * 3 / 2, "from {left} to {right}");
+    }
+
+    #[test]
+    fn a_character_comes_from_the_font_that_ghostty_takes_it_from() {
+        let font = font();
+        // From `ghostty +show-face`, one character at a time.
+        for (family, text, room) in [
+            ("FiraCode Nerd Font", "⌘", Room::Cell),
+            ("FiraCode Nerd Font", "⚡", Room::Wide),
+            ("JetBrains Mono", "⚠", Room::Cell),
+            ("Menlo", "✻", Room::Cell),
+            ("STIX Two Math", "⏺", Room::Cell),
+            ("STIX Two Math", "⎿", Room::Cell),
+            ("STIX Two Math", "ℹ", Room::Cell),
+            ("Apple Color Emoji", "☕", Room::Wide),
+            ("Apple Color Emoji", "⚡\u{fe0f}", Room::Wide),
+        ] {
+            let (runs, _) = font.find(text, Style { room, ..PLAIN });
+            assert_eq!(runs[0].font.family_name(), family, "{text}");
+        }
     }
 
     #[test]
