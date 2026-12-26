@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use toyterm_wire::{Frame, Inbox, Place, Reply, Request, VERSION, pack};
+use sofya_wire::{Frame, Inbox, Place, Reply, Request, VERSION, pack};
 
 use crate::{Outcome, report};
 
@@ -39,7 +39,7 @@ pub enum News {
     /// Text for the clipboard.
     Copied(String),
     /// What is where the window asked.
-    Found(Option<toyterm_wire::Link>),
+    Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
     Over(Result<(), String>),
 }
@@ -120,7 +120,7 @@ fn server(place: &Place) -> (Option<u32>, u32) {
 
 /// How to end a server of another version, which can't be asked to.
 fn end(place: &Place) -> String {
-    server(place).0.map_or_else(|| "pkill toyterm-server".into(), |process| format!("kill {process}"))
+    server(place).0.map_or_else(|| "pkill sofya-server".into(), |process| format!("kill {process}"))
 }
 
 /// A file that a window locks while it shows a session, so that others know. It's let go of even
@@ -217,14 +217,14 @@ fn knock(place: &Place) -> io::Result<Option<UnixStream>> {
 
 /// Starts a server, which is beside this program, and waits for it to answer.
 fn start(place: &Place, session: &str, command: &[OsString]) -> Outcome<UnixStream> {
-    let mut server = Command::new(env::current_exe()?.canonicalize()?.with_file_name("toyterm-server"))
+    let mut server = Command::new(env::current_exe()?.canonicalize()?.with_file_name("sofya-server"))
         .args(["--session", session])
         .args(command)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&place.log)?)
         .spawn()
-        .map_err(|error| format!("toyterm-server didn't start: {error}"))?;
+        .map_err(|error| format!("sofya-server didn't start: {error}"))?;
     let end = Instant::now() + PATIENCE;
     loop {
         if let Ok(stream) = UnixStream::connect(&place.socket) {
@@ -232,7 +232,7 @@ fn start(place: &Place, session: &str, command: &[OsString]) -> Outcome<UnixStre
         }
         if gave_up(&mut server)? || Instant::now() > end {
             let said = fs::read_to_string(&place.log).unwrap_or_default();
-            return Err(format!("toyterm-server didn't answer: {}", said.trim()).into());
+            return Err(format!("sofya-server didn't answer: {}", said.trim()).into());
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_server_says_who_it_is_and_what_it_speaks() {
-        let directory = env::temp_dir().join(format!("toyterm-server-{}", std::process::id()));
+        let directory = env::temp_dir().join(format!("sofya-server-{}", std::process::id()));
         let place = Place::inside(&directory, "main").unwrap();
         for (said, understood) in [("", (None, 1)), ("123", (Some(123), 2)), ("123 7", (Some(123), 7))] {
             fs::write(&place.lock, said).unwrap();
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_session_has_one_window_at_a_time() {
-        let directory = env::temp_dir().join(format!("toyterm-claim-{}", std::process::id()));
+        let directory = env::temp_dir().join(format!("sofya-claim-{}", std::process::id()));
         let place = Place::inside(&directory, "main").unwrap();
         let first = Claim::new(&place).unwrap();
         assert!(first.hold());

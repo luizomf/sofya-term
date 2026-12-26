@@ -24,7 +24,7 @@ impl Place {
         // Not $TMPDIR: macOS cleans it, and the server may stay for weeks.
         let base = runtime.or_else(|| Some(env::home_dir()?.join(".local/state")));
         let base = base.ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no home directory"))?;
-        Self::inside(&base.join("toyterm"), name)
+        Self::inside(&base.join("sofya"), name)
     }
 
     pub fn inside(directory: &Path, name: &str) -> io::Result<Self> {
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn the_directory_is_private_or_refused() {
-        let directory = env::temp_dir().join(format!("toyterm-place-{}", process::id()));
+        let directory = env::temp_dir().join(format!("sofya-place-{}", process::id()));
         Place::inside(&directory, "main").unwrap();
         assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o700);
 

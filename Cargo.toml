@@ -11,7 +11,7 @@ publish = false
 
 [workspace.dependencies]
 rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
-toyterm-wire = { path = "wire" }
+sofya-wire = { path = "wire" }
 
 [profile.release]
 lto = "thin"

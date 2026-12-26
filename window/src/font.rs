@@ -27,7 +27,7 @@ use core_text::{
     line::CTLine,
 };
 
-use toyterm_wire::Underline;
+use sofya_wire::Underline;
 use ttf_parser::cmap;
 
 use crate::{

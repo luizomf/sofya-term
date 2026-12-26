@@ -1,6 +1,6 @@
 //! The colors, all of them, and nowhere else.
 
-use toyterm_wire::{Colors, Rgb};
+use sofya_wire::{Colors, Rgb};
 
 /// What's selected, whatever color it had.
 pub const SELECTED: Selected = Selected { foreground: rgb(0xf0_f0_ff), background: rgb(0x0050_5064) };

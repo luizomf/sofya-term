@@ -1,6 +1,6 @@
-//! toyterm-server: keeps a shell and the state of its terminal while windows come and go.
+//! sofya-server: keeps a shell and the state of its terminal while windows come and go.
 //!
-//!     toyterm-server [--session NAME] [COMMAND ARGS...]
+//!     sofya-server [--session NAME] [COMMAND ARGS...]
 //!
 //! It starts the command, or the user's shell, when the first window says how big it is,
 //! and leaves when the command ends. Windows start it by themselves.
@@ -21,7 +21,7 @@ use std::{
 };
 
 use rustix::fs::{FlockOperation, Mode, flock};
-use toyterm_wire::{Place, VERSION};
+use sofya_wire::{Place, VERSION};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 

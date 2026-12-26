@@ -8,7 +8,7 @@ use libghostty_vt::{
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use toyterm_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Underline, Update};
+use sofya_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Underline, Update};
 
 /// Keeps what reading a screen needs between frames, so that only the rows that
 /// changed are read again.
@@ -120,7 +120,7 @@ const fn rgb(color: libghostty_vt::color::Rgb) -> Rgb {
 
 #[cfg(test)]
 mod tests {
-    use toyterm_wire::Frame;
+    use sofya_wire::Frame;
 
     use super::*;
 

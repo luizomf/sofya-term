@@ -1,6 +1,6 @@
 [package]
-name = "toyterm"
-description = "A window on a terminal that toyterm-server keeps"
+name = "sofya"
+description = "A window on a terminal that sofya-server keeps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 bytemuck = { version = "=1.25.0", features = ["derive"] }
 pollster = "=0.4.0"
-toyterm-wire.workspace = true
+sofya-wire.workspace = true
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
 winit = "=0.30.13"

@@ -1,6 +1,6 @@
 //! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
 
-use toyterm_wire::{Action, Key};
+use sofya_wire::{Action, Key};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key as Logical, ModifiersState, NamedKey, PhysicalKey},

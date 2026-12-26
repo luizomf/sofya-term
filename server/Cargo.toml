@@ -1,5 +1,5 @@
 [package]
-name = "toyterm-server"
+name = "sofya-server"
 description = "Keeps a shell and the state of its terminal, with no window"
 version.workspace = true
 edition.workspace = true
@@ -12,7 +12,7 @@ publish.workspace = true
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
 pty-process = "=0.5.4"
 rustix.workspace = true
-toyterm-wire.workspace = true
+sofya-wire.workspace = true
 
 [lints]
 workspace = true

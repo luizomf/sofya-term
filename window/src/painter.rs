@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use toyterm_wire::{Cell, Frame, Link, Look, Rgb, Shape, Underline};
+use sofya_wire::{Cell, Frame, Link, Look, Rgb, Shape, Underline};
 
 use winit::window::Window;
 
@@ -489,7 +489,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use toyterm_wire::Cursor;
+    use sofya_wire::Cursor;
 
     use super::*;
     use crate::shot;

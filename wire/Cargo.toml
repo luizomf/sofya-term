@@ -1,6 +1,6 @@
 [package]
-name = "toyterm-wire"
-description = "What toyterm's server and its windows say to each other"
+name = "sofya-wire"
+description = "What sofya's server and its windows say to each other"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

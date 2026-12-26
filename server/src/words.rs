@@ -8,7 +8,7 @@ use libghostty_vt::{
     point::{Coordinate, Point, Space},
     selection::Selection,
 };
-use toyterm_wire::Link;
+use sofya_wire::Link;
 
 /// What a window knows how to open.
 const SCHEMES: [&str; 4] = ["https://", "http://", "mailto:", "file://"];

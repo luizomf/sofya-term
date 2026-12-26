@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustix::event::PollFlags;
-use toyterm_wire::{Inbox, Reply, Request, VERSION, pack};
+use sofya_wire::{Inbox, Reply, Request, VERSION, pack};
 
 pub struct Guest {
     pub stream: UnixStream,

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use toyterm_wire::{Request, VERSION};
+use sofya_wire::{Request, VERSION};
 use winit::dpi::PhysicalSize;
 
 use crate::{

@@ -9,9 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use toyterm_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSION, pack,
-};
+use sofya_wire::{Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSION, pack};
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -26,16 +24,16 @@ struct Server {
 impl Server {
     fn start(name: &str, command: &[&str]) -> Self {
         // Short: a socket's path has at most 104 bytes.
-        let home = PathBuf::from("/tmp").join(format!("toyterm-{name}-{}", std::process::id()));
+        let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
-        let process = Command::new(env!("CARGO_BIN_EXE_toyterm-server"))
+        let process = Command::new(env!("CARGO_BIN_EXE_sofya-server"))
             .args(["--session", "test"])
             .args(command)
             .env("XDG_RUNTIME_DIR", &home)
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let place = Place::inside(&home.join("toyterm"), "test").unwrap();
+        let place = Place::inside(&home.join("sofya"), "test").unwrap();
         Self { process, home, place }
     }
 
@@ -196,7 +194,7 @@ fn a_second_server_leaves_the_first_alone() {
     let server = Server::start("twice", &sh("echo first; sleep 60"));
     let mut window = server.window();
     window.see("first");
-    let second = Command::new(env!("CARGO_BIN_EXE_toyterm-server"))
+    let second = Command::new(env!("CARGO_BIN_EXE_sofya-server"))
         .args(["--session", "test", "/bin/echo", "second"])
         .env("XDG_RUNTIME_DIR", &server.home)
         .status()
@@ -254,6 +252,12 @@ fn a_resize_reaches_the_program_and_the_screen() {
 fn a_program_that_asks_who_we_are_gets_an_answer() {
     let server = Server::start("who", &sh("stty raw -echo; printf '\\033[c'; head -c 5 | tr '\\033' E; sleep 60"));
     server.window().see("E[?62");
+}
+
+#[test]
+fn a_program_that_asks_our_name_gets_it() {
+    let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 16 | tr '\\033' E; sleep 60"));
+    server.window().see("EP>|Sofya Term");
 }
 
 #[test]
@@ -426,9 +430,9 @@ impl Drop for Tmux<'_> {
 #[ignore = "it needs tmux and vim"]
 fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     const LINES: usize = 200;
-    let file = PathBuf::from(format!("/tmp/toyterm-{}", std::process::id()));
+    let file = PathBuf::from(format!("/tmp/sofya-{}", std::process::id()));
     fs::write(&file, "line\n".repeat(1000)).unwrap();
-    let socket = format!("toyterm-vim-{}", std::process::id());
+    let socket = format!("sofya-vim-{}", std::process::id());
     let vim = format!("vim -u NONE --cmd 'set shortmess=F' -c 'set laststatus=2 statusline=at-%l-' {}", file.display());
     let tmux = Tmux(&socket);
     let server = Server::start("vim", &["tmux", "-L", tmux.0, "new-session", &vim]);
@@ -456,7 +460,7 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
 #[test]
 #[ignore = "it needs tmux"]
 fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
-    let socket = format!("toyterm-mouse-{}", std::process::id());
+    let socket = format!("sofya-mouse-{}", std::process::id());
     let tmux = Tmux(&socket);
     let script = "i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo line-$i-end; done; sleep 60";
     let start = [
@@ -498,7 +502,7 @@ fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
 #[ignore = "it measures; run it alone, in release"]
 fn how_fast_it_prints() {
     const LINES: usize = 3_000_000;
-    let file = PathBuf::from(format!("/tmp/toyterm-lines-{}", std::process::id()));
+    let file = PathBuf::from(format!("/tmp/sofya-lines-{}", std::process::id()));
     let line = "a line as long as those that a compiler prints, or a log, with nothing in it that is hard to parse\n";
     fs::write(&file, line.repeat(LINES)).unwrap();
     let server = Server::start("print", &["/bin/cat", file.to_str().unwrap()]);

@@ -1,6 +1,8 @@
-# toyterm
+# Sofya Term
 
-A terminal in two programs. A server keeps the shell and the screen; a window shows them. Close
+A terminal that stays. Why another terminal? Uai.
+
+It's two programs. A server keeps the shell and the screen; a window shows them. Close
 the window, or let it crash, and what was running goes on: the next window finds it as it was.
 
 It has colors, styles, wide characters, icons, emoji, scrollback (the wheel), resizing, dead
@@ -14,13 +16,13 @@ source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 
 ```sh
 cargo build --release                              # both programs, which stay side by side
-target/release/toyterm                             # a shell you left, or a new one
-target/release/toyterm --session notes -e vim      # another session, with something else in it
-target/release/toyterm --font-size 24
-target/release/toyterm --shot window.ppm           # no window: a picture of it after two seconds
+target/release/sofya                               # a shell you left, or a new one
+target/release/sofya --session notes -e vim        # another session, with something else in it
+target/release/sofya --font-size 24
+target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
 ```
 
-`tools/bundle.zsh` makes `target/toyterm.app`, with both programs in it, to open from the Dock.
+`tools/bundle.zsh` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
 
 A session ends when its shell does, and goes on when its window is closed. The next window that
 opens brings back the first session that has none, so none is lost: a new shell starts only when
@@ -51,12 +53,12 @@ A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 | Crate | What it does |
 | --- | --- |
 | `wire` | What the two say to each other: requests in, frames out, and where the socket is |
-| `server` | `toyterm-server`: the PTY, the emulator, and the way keys are written for the program |
-| `window` | `toyterm`: fonts, theme, keyboard and GPU |
+| `server` | `sofya-server`: the PTY, the emulator, and the way keys are written for the program |
+| `window` | `sofya`: fonts, theme, keyboard and GPU |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
-in a directory that only its user can enter (`$XDG_RUNTIME_DIR/toyterm`, or
-`~/.local/state/toyterm`), with the log of the server beside it. A frame carries only the rows
+in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or
+`~/.local/state/sofya`), with the log of the server beside it. A frame carries only the rows
 that changed, and one is made only when the window took the last: a slow window skips frames, and
 never holds the shell. The window sends its colors when it attaches, since programs ask for them.
 
@@ -84,7 +86,7 @@ python3 bench/widths.py FILE    # where the cursor ends after each character: di
 ## Measure
 
 ```sh
-FILM=film TERMBENCH=termbench bench/run.zsh toyterm ghostty
+FILM=film TERMBENCH=termbench bench/run.zsh sofya ghostty
 ```
 
 It opens each terminal with a window of the same size, runs the same things in it, and reads the
@@ -95,7 +97,7 @@ a benchmark. The last two are programs of yours, and optional. The numbers go to
 visible, and the machine quiet.
 
 `bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
-up. `--pace FILE` logs when toyterm drew each frame, and what parsing and painting took.
+up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting took.
 
 ## License
 

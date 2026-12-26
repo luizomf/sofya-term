@@ -1,11 +1,11 @@
-//! toyterm: a window on a terminal that goes on without it.
+//! Sofya Term: a window on a terminal that goes on without it.
 //!
-//!     toyterm                        a shell whose window was closed, or a new one
-//!     toyterm --session NAME         that one, even if another window has it
-//!     toyterm -e COMMAND ARGS...     something else than your shell, in a new session
-//!     toyterm --font-size PIXELS     without it, the one chosen last with Command + and -
-//!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
-//!     toyterm --shot FILE            open no window: save what it shows after two seconds as a PPM image
+//!     sofya                        a shell whose window was closed, or a new one
+//!     sofya --session NAME         that one, even if another window has it
+//!     sofya -e COMMAND ARGS...     something else than your shell, in a new session
+//!     sofya --font-size PIXELS     without it, the one chosen last with Command + and -
+//!     sofya --pace FILE            log each frame: when, and milliseconds spent parsing and painting
+//!     sofya --shot FILE            open no window: save what it shows after two seconds as a PPM image
 
 #[cfg(not(target_os = "macos"))]
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
@@ -44,10 +44,10 @@ fn main() -> ExitCode {
 
 /// Says what went wrong, and doesn't wait for anyone to read it.
 fn report(error: &dyn std::error::Error) {
-    eprintln!("toyterm: {error}");
+    eprintln!("sofya: {error}");
     // Opened from the Dock or the Finder, nobody reads what is printed.
     if env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
-        let script = "on run argv\ndisplay alert \"toyterm\" message (item 1 of argv)\nend run";
+        let script = "on run argv\ndisplay alert \"Sofya\" message (item 1 of argv)\nend run";
         let _ = Command::new("/usr/bin/osascript").args(["-e", script, &error.to_string()]).spawn();
     }
 }

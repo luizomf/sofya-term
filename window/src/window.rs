@@ -15,7 +15,7 @@ use std::{
 };
 
 use arboard::Clipboard;
-use toyterm_wire::{Act, Button, Pointer, Request, Size, VERSION};
+use sofya_wire::{Act, Button, Pointer, Request, Size, VERSION};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
@@ -34,6 +34,8 @@ use crate::{
     theme::THEME,
 };
 
+/// Until the program gives a title.
+const NAME: &str = "Sofya";
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 /// Of the letters, in logical pixels.
 pub const FONT_SIZE: f32 = 13.0;
@@ -76,7 +78,7 @@ pub struct TerminalWindow {
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
     /// The address under it, while Command is down.
-    address: Option<toyterm_wire::Link>,
+    address: Option<sofya_wire::Link>,
     /// The button that's down opened an address, and the server knows nothing of it.
     opening: bool,
 }
@@ -92,7 +94,7 @@ impl TerminalWindow {
         beside: Option<&Self>,
         pace: Option<&Path>,
     ) -> Outcome<Self> {
-        let mut attributes = Window::default_attributes().with_title("toyterm").with_inner_size(SIZE);
+        let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
         #[cfg(target_os = "macos")]
         {
             use winit::platform::macos::{OptionAsAlt, WindowAttributesExtMacOS};
@@ -273,7 +275,7 @@ impl TerminalWindow {
         let frame = self.link.frame();
         if frame.title != self.title {
             self.title.clone_from(&frame.title);
-            self.window.set_title(if self.title.is_empty() { "toyterm" } else { &self.title });
+            self.window.set_title(if self.title.is_empty() { NAME } else { &self.title });
         }
         drop(frame);
         self.seek_address(); // what's under the mouse may be something else now
@@ -317,7 +319,7 @@ impl TerminalWindow {
         }
     }
 
-    fn point_out(&mut self, address: Option<toyterm_wire::Link>) {
+    fn point_out(&mut self, address: Option<sofya_wire::Link>) {
         // Command may be up again by the time the answer comes.
         let address = address.filter(|_| self.modifiers.super_key());
         if address != self.address {

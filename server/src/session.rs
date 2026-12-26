@@ -15,7 +15,7 @@ use std::{
 use libghostty_vt::{
     Terminal,
     color::{PaletteIndex, Rgb as VtRgb},
-    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, Replied},
+    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, OnXtversion, Replied},
     focus,
     key::Encoder,
     mode::Mode,
@@ -27,7 +27,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
-use toyterm_wire::{Colors, Reply, Request, Rgb, Size};
+use sofya_wire::{Colors, Reply, Request, Rgb, Size};
 
 use crate::{
     Outcome,
@@ -118,7 +118,11 @@ fn program(command: &[OsString]) -> Command {
     if ["LANG", "LC_ALL", "LC_CTYPE"].iter().all(|name| env::var_os(name).is_none()) {
         program = program.env("LC_CTYPE", "UTF-8");
     }
-    program.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TERM_PROGRAM", "toyterm")
+    program
+        .env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .env("TERM_PROGRAM", "sofya")
+        .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
 }
 
 /// On a Mac it fails when somebody else opens one at the same moment, with a code (-6) that the
@@ -157,6 +161,12 @@ struct Wishes {
 impl OnPtyWrite for Wishes {
     fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
         self.say.extend_from_slice(data);
+    }
+}
+
+impl OnXtversion for Wishes {
+    fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
+        Some(concat!("Sofya Term ", env!("CARGO_PKG_VERSION")).as_bytes())
     }
 }
 
@@ -199,7 +209,11 @@ impl Session {
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
-        terminal.register_effects(Wishes::default())?.with_on_pty_write()?.with_on_clipboard_write()?;
+        terminal
+            .register_effects(Wishes::default())?
+            .with_on_pty_write()?
+            .with_on_clipboard_write()?
+            .with_on_xtversion()?;
         let mut session = Self {
             pty,
             terminal,

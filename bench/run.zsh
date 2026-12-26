@@ -1,15 +1,15 @@
 #!/bin/zsh -f
-# The baseline, in one command: bench/run.zsh [toyterm] [ghostty] [omxterm]
+# The baseline, in one command: bench/run.zsh [sofya] [ghostty] [omxterm]
 # The numbers go to bench/results.jsonl. Each terminal takes about three minutes with its
 # window in front, of the same size whichever it is; leave the machine alone meanwhile.
 # FILM is a program that draws in full color at 30 frames a second, TERMBENCH is termbench.
 [[ -n $TMUX ]] && { print -u2 "not inside tmux: it would be measured too"; exit 1 }
 cd "${0:A:h}/.."
 root=$PWD scratch=$PWD/.scratch
-for name in ${@:-toyterm}; do
+for name in ${@:-sofya}; do
   case $name in
-    toyterm)
-      app=$root/target/release/toyterm
+    sofya)
+      app=$root/target/release/sofya
       command=($app --session bench --font-size 10.5 --pace "{pace}" -e "{run}") grid="48 145" ;;
     ghostty)
       app=/Applications/Ghostty.app/Contents/MacOS/ghostty

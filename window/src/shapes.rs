@@ -6,7 +6,7 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
-use toyterm_wire::Underline;
+use sofya_wire::Underline;
 
 use crate::font::Canvas;
 

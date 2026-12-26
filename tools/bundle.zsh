@@ -1,21 +1,25 @@
 #!/bin/zsh
-# Make target/toyterm.app, to open from the Dock or the Finder.
+# Make target/Sofya.app, to open from the Dock or the Finder.
 set -eu
 cd ${0:A:h}/..
 cargo build --release
-app=target/toyterm.app
-mkdir -p $app/Contents/MacOS
-cp target/release/toyterm target/release/toyterm-server $app/Contents/MacOS/
+app=target/Sofya.app
+mkdir -p $app/Contents/{MacOS,Resources}
+cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
+swift tools/icon.swift target/Sofya.iconset
+iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
 cat > $app/Contents/Info.plist <<END
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleExecutable</key><string>toyterm</string>
-  <key>CFBundleIdentifier</key><string>local.toyterm</string>
-  <key>CFBundleName</key><string>toyterm</string>
+  <key>CFBundleExecutable</key><string>sofya</string>
+  <key>CFBundleIconFile</key><string>Sofya</string>
+  <key>CFBundleIdentifier</key><string>io.github.luizomf.sofya-term</string>
+  <key>CFBundleName</key><string>Sofya</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p toyterm | sed 's/.*[#@]//')</string>
+  <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p sofya | sed 's/.*[#@]//')</string>
+  <key>NSHumanReadableCopyright</key><string>Sofya Term, under the GNU AGPL, version 3 or later</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
@@ -23,6 +27,6 @@ cat > $app/Contents/Info.plist <<END
 END
 plutil -lint -s $app/Contents/Info.plist
 # Without a certificate: enough for the Mac that made it.
-codesign --force --sign - $app/Contents/MacOS/toyterm-server
+codesign --force --sign - $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
 echo $PWD/$app

@@ -14,7 +14,7 @@ use libghostty_vt::{
     selection::gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
     terminal::ScrollViewport,
 };
-use toyterm_wire::{Act, Button, Pointer, Size};
+use sofya_wire::{Act, Button, Pointer, Size};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// Between one line and the next, while a selection is dragged past the edge.

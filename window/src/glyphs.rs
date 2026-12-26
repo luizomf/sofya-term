@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use toyterm_wire::Underline;
+use sofya_wire::Underline;
 
 use crate::{
     fit::Metrics,

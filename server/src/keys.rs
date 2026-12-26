@@ -6,7 +6,7 @@ use libghostty_vt::{
     error::Result,
     key::{self, Encoder, Event, Mods, OptionAsAlt},
 };
-use toyterm_wire::{Action, Key};
+use sofya_wire::{Action, Key};
 
 /// Appends to `out` what `press` means to the program running in `terminal`.
 pub fn encode(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>, press: Key, out: &mut Vec<u8>) -> Result<()> {
