@@ -7,7 +7,7 @@
 use std::{
     ffi::OsString,
     fs::File,
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, LineWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -24,7 +24,7 @@ use winit::{
 
 use crate::{
     keys::KeyPress,
-    painter::{CursorLook, Painter, Scene},
+    painter::{CursorLook, IN_PLACE, Painter, Scene},
     session::{GridSize, Nudge, Outcome, Request, Session},
 };
 
@@ -43,6 +43,8 @@ pub struct Options {
     pub font_size: f32,
     /// Where to save a picture of the window, before leaving.
     pub shot: Option<PathBuf>,
+    /// Where to write, for each frame, when it was drawn and how long that took.
+    pub pace: Option<PathBuf>,
     /// Empty for the user's shell.
     pub command: Vec<OsString>,
 }
@@ -127,6 +129,7 @@ struct TerminalWindow {
     hidden: bool,
     last_key: Instant,
     composing: String,
+    pace: Option<LineWriter<File>>,
     /// The part of a line the wheel has moved so far.
     wheel: f32,
 }
@@ -151,6 +154,7 @@ impl TerminalWindow {
             ..wgpu::RequestAdapterOptions::default()
         }))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: adapter.features() & IN_PLACE,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..wgpu::DeviceDescriptor::default()
         }))?;
@@ -186,6 +190,7 @@ impl TerminalWindow {
             hidden: false,
             last_key: now,
             composing: String::new(),
+            pace: options.pace.as_deref().map(File::create).transpose()?.map(LineWriter::new),
             wheel: 0.0,
         })
     }
@@ -270,6 +275,7 @@ impl TerminalWindow {
             // The next change draws again.
             Texture::Timeout | Texture::Occluded | Texture::Validation => return,
         };
+        let started = Instant::now();
         let look = self.cursor_look();
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = self.session.frame();
@@ -277,9 +283,15 @@ impl TerminalWindow {
         let scene =
             Scene { frame: &frame, cursor: look, composing: &self.composing, margin: margin(scale(&self.window)) };
         self.painter.paint(&view, size, scene);
+        let parsing = frame.parsing;
         drop(frame);
         self.window.pre_present_notify();
         self.painter.present(texture);
+        if let Some(pace) = &mut self.pace {
+            let [at, parsing, painting] =
+                [self.opened.elapsed(), parsing, started.elapsed()].map(|time| time.as_secs_f64() * 1e3);
+            let _ = writeln!(pace, "{at:.2} {parsing:.2} {painting:.2}");
+        }
     }
 
     fn save_shot(&mut self, path: &Path) -> Outcome<()> {

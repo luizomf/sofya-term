@@ -8,6 +8,7 @@ use std::{
     env,
     ffi::OsString,
     io::{self, ErrorKind, Read, Write},
+    mem,
     os::unix::net::UnixStream,
     process::Child,
     sync::{
@@ -160,6 +161,8 @@ struct Worker {
     frame: Arc<Mutex<Frame>>,
     /// Bytes on their way to the program.
     outgoing: Vec<u8>,
+    /// Spent on bytes since the last frame.
+    parsing: Duration,
     /// Something changed since the last frame.
     stale: bool,
     held_since: Option<Instant>,
@@ -181,6 +184,7 @@ impl Worker {
             encoder: Encoder::new()?,
             frame,
             outgoing: vec![],
+            parsing: Duration::ZERO,
             stale: true,
             held_since: None,
             next_frame: Instant::now(),
@@ -205,6 +209,7 @@ impl Worker {
             if self.stale && self.wait_for_frame().is_zero() {
                 let mut frame = self.frame.lock().unwrap_or_else(PoisonError::into_inner);
                 self.camera.shoot(&self.terminal, &mut frame)?;
+                frame.parsing = mem::take(&mut self.parsing);
                 drop(frame);
                 self.stale = false;
                 self.next_frame = Instant::now() + FRAME;
@@ -240,7 +245,11 @@ impl Worker {
         loop {
             match self.pty.read(buffer) {
                 Ok(0) => return Ok(false),
-                Ok(read) => self.terminal.vt_write(&buffer[..read]),
+                Ok(read) => {
+                    let arrived = Instant::now();
+                    self.terminal.vt_write(&buffer[..read]);
+                    self.parsing += arrived.elapsed();
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 // Linux says EIO, not end of file, when the last program closes the PTY.

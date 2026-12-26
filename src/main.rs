@@ -3,6 +3,7 @@
 //!     toyterm                        your shell
 //!     toyterm -e COMMAND ARGS...     something else
 //!     toyterm --font-size PIXELS
+//!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
 //!     toyterm --shot FILE            after two seconds, save the window as a PPM image and leave
 
 mod frame;
@@ -22,7 +23,7 @@ fn main() -> Outcome<()> {
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options { font_size: 13.0, shot: None, command: vec![] };
+    let mut options = Options { font_size: 13.0, shot: None, pace: None, command: vec![] };
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
@@ -32,13 +33,19 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
                 options.font_size = size.ok_or("--font-size goes from 4 to 100")?;
             }
             Some("--shot") => options.shot = Some(value()?.into()),
+            Some("--pace") => options.pace = Some(value()?.into()),
             Some("-e") => {
                 options.command = arguments.by_ref().collect();
                 if options.command.is_empty() {
                     return Err("-e needs a command".into());
                 }
             }
-            _ => return Err(format!("unknown argument {}; there are -e, --font-size and --shot", argument.display())),
+            _ => {
+                return Err(format!(
+                    "unknown argument {}; there are -e, --font-size, --pace and --shot",
+                    argument.display()
+                ));
+            }
         }
     }
     Ok(options)

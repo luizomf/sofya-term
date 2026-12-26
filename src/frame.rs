@@ -1,6 +1,8 @@
 //! What the screen looks like at one moment: plain data, copied out of the terminal
 //! on its own thread and read by the painter on the window's.
 
+use std::time::Duration;
+
 use libghostty_vt::{
     RenderState, Terminal,
     error::Result,
@@ -47,6 +49,8 @@ pub struct Frame {
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
+    /// What the bytes behind it took to parse.
+    pub parsing: Duration,
 }
 
 impl Frame {

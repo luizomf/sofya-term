@@ -36,6 +36,9 @@ const fn opaque([r, g, b]: Rgb) -> [u8; 4] {
     [r, g, b, 255]
 }
 
+/// Lets the CPU write where the GPU reads, on machines where they share memory.
+pub const IN_PLACE: wgpu::Features = wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
+
 /// How to show the cursor right now, whatever style the program chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorLook {
@@ -63,9 +66,10 @@ pub struct Painter {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     view: wgpu::Buffer,
+    /// What `view` holds.
+    viewed: [u32; 2],
     atlas: wgpu::Texture,
     bindings: wgpu::BindGroup,
-    instances: wgpu::Buffer,
     glyphs: Glyphs,
     /// Kept between frames for its memory.
     quads: Vec<Quad>,
@@ -133,7 +137,6 @@ impl Painter {
                 },
             ],
         });
-        let instances = instance_buffer(&device, 4096);
         Self {
             device,
             queue,
@@ -142,7 +145,7 @@ impl Painter {
             view,
             atlas,
             bindings,
-            instances,
+            viewed: [0, 0],
             glyphs: Glyphs::new(font_size),
             quads: vec![],
         }
@@ -159,7 +162,7 @@ impl Painter {
 
     /// Paints `scene` over the whole of `target`, which is `size` pixels.
     pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>) {
-        self.prepare(size, scene);
+        let quads = self.prepare(size, scene);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cells"),
@@ -173,7 +176,7 @@ impl Painter {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
+        pass.set_vertex_buffer(0, quads.slice(..));
         pass.draw(0..4, 0..u32::try_from(self.quads.len()).unwrap_or(u32::MAX));
         drop(pass);
         self.queue.submit([encoder.finish()]);
@@ -222,8 +225,12 @@ impl Painter {
         Ok(mapped.chunks(stride as usize).flat_map(|row| &row[..width as usize * 4]).copied().collect())
     }
 
-    /// Uploads what the draw call needs.
-    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) {
+    /// Uploads what the draw call needs and returns the quads.
+    ///
+    /// `Queue::write_buffer` would copy through the GPU, and one copy a frame is enough for
+    /// Metal's driver to hold 160 MB more. So that's only for what rarely changes, and the
+    /// quads are written in place, in a buffer of their own.
+    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
         if compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
             // Full: start over with only what this frame uses. If even that doesn't fit, the rest stays blank.
@@ -235,12 +242,12 @@ impl Painter {
         for upload in &uploads {
             self.upload(upload, height);
         }
-        if self.instances.size() < size_of_val(self.quads.as_slice()) as u64 {
-            self.instances = instance_buffer(&self.device, self.quads.len().next_power_of_two());
+        if self.viewed != size {
+            self.viewed = size;
+            #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
+            self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&size.map(|side| side as f32)));
         }
-        self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.quads));
-        #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
-        self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&size.map(|side| side as f32)));
+        quad_buffer(&self.device, &self.quads)
     }
 
     fn upload(&self, Upload { glyph, pixels }: &Upload, height: u16) {
@@ -263,13 +270,21 @@ impl Painter {
     }
 }
 
-fn instance_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
+fn quad_buffer(device: &wgpu::Device, quads: &[Quad]) -> wgpu::Buffer {
+    let bytes = bytemuck::cast_slice(quads);
+    let in_place = device.features().contains(IN_PLACE);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("quads"),
-        size: (quads * size_of::<Quad>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+        // Never empty, which isn't allowed.
+        size: (bytes.len() + size_of::<Quad>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX
+            | if in_place { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::empty() },
+        mapped_at_creation: true,
+    });
+    let mapped = buffer.get_mapped_range_mut(..bytes.len() as u64);
+    mapped.expect("it was created mapped").copy_from_slice(bytes);
+    buffer.unmap();
+    buffer
 }
 
 /// Turns the frame into rectangles. None when the atlas has no room for one of its characters.
@@ -393,6 +408,7 @@ mod tests {
             background: [1; 3],
             foreground: [8; 3],
             cursor: Some(cursor),
+            ..Frame::default()
         };
         let drawn = quads(&frame, CursorLook::Active);
         let colors: Vec<_> = drawn.iter().map(|quad| quad.color[0]).collect();
