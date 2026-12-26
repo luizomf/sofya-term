@@ -26,6 +26,8 @@ target/release/sofya --shot window.ppm             # no window: a picture of it 
 
 A session ends when its shell does, and goes on when its window is closed or crashes.
 Opening Sofya brings back every session that has no window, in the tabs and windows they were in.
+With its last window closed the app stays in the Dock, as others do on a Mac, and a click there is the
+same as opening it. Started by hand from a terminal, it leaves with its last window.
 Shift Command W ends one, and Command Q ends them all: both ask first when something is running.
 What runs inside tmux goes on even then, since tmux keeps it.
 

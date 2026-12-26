@@ -2,6 +2,7 @@
 
 use std::{ffi::OsString, path::PathBuf, time::Instant};
 
+use rustix::process::{Pid, getppid};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -35,16 +36,9 @@ pub struct Options {
 }
 
 impl Options {
-    /// What to show: the session that was asked for, or all that lost their window, or a new one.
+    /// What to show: the session that was asked for, or all there is.
     pub fn windows(&self) -> Outcome<Vec<Tabs>> {
-        let mut found = self.sessions()?;
-        if self.session.is_none() && self.command.is_empty() {
-            found.extend(sessions::lost()?);
-        }
-        if found.is_empty() {
-            found.push(sessions::start_new(&self.command)?);
-        }
-        Ok(Tabs::gather(found))
+        if self.session.is_none() && self.command.is_empty() { all() } else { Ok(vec![Tabs::one(self.one()?)]) }
     }
 
     /// Those that run already, or have a name to run by.
@@ -62,11 +56,34 @@ impl Options {
     }
 }
 
-/// Until the last window is closed, which the shells don't notice.
+/// All that have no window, or a new one if there is none.
+fn all() -> Outcome<Vec<Tabs>> {
+    let mut found = sessions::unseen()?;
+    found.extend(sessions::lost()?);
+    if found.is_empty() {
+        found.push(sessions::start_new(&[])?);
+    }
+    Ok(Tabs::gather(found))
+}
+
+/// Whether to go on with no window, as apps do on a Mac. What someone started by hand, in a
+/// terminal that waits for it, ends with its last window instead. Shells notice neither.
+fn stays() -> bool {
+    getppid().is_some_and(Pid::is_init)
+}
+
+/// Until it's told to quit, or the last window is closed.
 pub fn run(options: Options) -> Outcome<()> {
     let events = EventLoop::with_user_event().build()?;
-    let mut app =
-        App { options, proxy: events.create_proxy(), gpu: None, windows: vec![], closed: vec![], error: None };
+    let mut app = App {
+        options,
+        stays: stays(),
+        proxy: events.create_proxy(),
+        gpu: None,
+        windows: vec![],
+        closed: vec![],
+        error: None,
+    };
     events.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
 }
@@ -82,8 +99,10 @@ struct Closed {
 
 struct App {
     options: Options,
+    stays: bool,
     proxy: EventLoopProxy<Told>,
-    /// All the windows draw with the same one. The first of them finds it.
+    /// All the windows draw with the same one. The first of them finds it, and the last one takes
+    /// it along: it's half of the memory.
     gpu: Option<Gpu>,
     windows: Vec<TerminalWindow>,
     /// The last one at the end.
@@ -101,12 +120,9 @@ impl App {
         Ok(())
     }
 
-    /// Those whose windows are gone, each where it was.
-    fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        for tabs in self.options.windows()? {
-            self.reopen(events, tabs)?;
-        }
-        Ok(())
+    /// Each where it was.
+    fn open_all(&mut self, events: &ActiveEventLoop, windows: Vec<Tabs>) -> Outcome<()> {
+        windows.into_iter().try_for_each(|tabs| self.reopen(events, tabs))
     }
 
     /// As the one that showed was.
@@ -143,14 +159,21 @@ impl App {
         Ok(())
     }
 
-    /// Leaves when no window is left, and otherwise says what went wrong while the others go on.
+    /// Lets go of the windows with no tabs. When none is left it rests, or leaves if something went
+    /// wrong, and otherwise says what did while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
+        if let Some(last) = self.windows.last() {
+            self.options.font_size = last.font_size(); // for the one after it
+        }
         self.windows.retain(|window| !window.is_empty());
-        if self.windows.is_empty() {
-            self.error = result.err();
-            events.exit();
-        } else if let Err(error) = result {
-            report(&*error);
+        match result {
+            Err(error) if !self.windows.is_empty() => report(&*error),
+            Ok(()) if !self.windows.is_empty() => {}
+            Ok(()) if self.stays => self.gpu = None,
+            result => {
+                self.error = result.err();
+                events.exit();
+            }
         }
     }
 }
@@ -168,7 +191,12 @@ impl ApplicationHandler<Told> for App {
             if !sofya_app::ask_first(may_quit) {
                 eprintln!("quitting will leave the shells running");
             }
-            let opened = self.open_all(events);
+            let proxy = self.proxy.clone();
+            // It fails once the app is leaving, and then there's nobody to open anything.
+            if !sofya_app::when_opened_again(move || drop(proxy.send_event(Told::Opened))) {
+                self.stays = false; // or nothing would bring a window
+            }
+            let opened = self.options.windows().and_then(|windows| self.open_all(events, windows));
             self.settle(events, opened);
         }
     }
@@ -187,6 +215,12 @@ impl ApplicationHandler<Told> for App {
                     window.hear(tab, news);
                 }
             }
+            // With a window, macOS brings it to the front.
+            Told::Opened if self.windows.is_empty() => {
+                let opened = all().and_then(|windows| self.open_all(events, windows));
+                self.settle(events, opened);
+            }
+            Told::Opened => {}
             Told::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
                     window.paste(text);
@@ -207,7 +241,7 @@ impl ApplicationHandler<Told> for App {
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
-    /// Command Q, a shutdown and the last window all come through here.
+    /// Command Q, a shutdown, and the last window if it goes with it.
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.windows.iter_mut().for_each(TerminalWindow::note);
         if let Err(error) = sessions::sweep() {

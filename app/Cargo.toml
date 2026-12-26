@@ -1,6 +1,6 @@
 [package]
 name = "sofya-app"
-description = "What macOS asks an app, and winit keeps to itself"
+description = "What macOS asks and tells an app, and winit keeps to itself"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,15 @@ publish.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSDate", "NSError", "objc2-core-services"] }
+winit = "=0.30.13"
+
+# It has to be on the main thread, where cargo's own tests aren't.
+[[test]]
+name = "opened"
+harness = false
 
 # Unsafe code stays in crates like this one, so that the others go on without any.
 [lints.rust]

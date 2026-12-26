@@ -23,6 +23,8 @@ const LONGEST: usize = 256;
 pub enum Told {
     /// By the server of this tab.
     Tab(u64, News),
+    /// The app was opened again, as by a click in the Dock.
+    Opened,
     /// The user dragged this into the window.
     Dropped(WindowId, String),
 }
