@@ -1,0 +1,181 @@
+"""Measure a terminal from outside: memory and CPU while idle, printing a file and playing a film.
+
+    python3 bench/measure.py NAME ROOT_EXECUTABLE -- COMMAND THAT OPENS THE TERMINAL ...
+
+In the command, `{run}` stands for the workload to run inside the terminal, as separate
+arguments. Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or
+is that very file) counts; the shell and what it runs don't.
+
+Memory is the physical footprint, the number `footprint` and Activity Monitor show. CPU is
+the growth of user plus system time over the wall time of a phase, 100% being one core.
+macOS only, standard library only.
+"""
+
+import ctypes
+import json
+import os
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRATCH = HERE.parent / ".scratch"
+FILE = SCRATCH / "large.txt"
+FILE_LINES = 1_200_000  # about 100 MB
+FILM = Path(os.environ.get("FILM", "/nonexistent"))
+RUSAGE_INFO_V4 = 4
+PROC_PIDPATHINFO_MAXSIZE = 4096
+
+libc = ctypes.CDLL("/usr/lib/libSystem.dylib")
+
+
+class Timebase(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+
+class Usage(ctypes.Structure):
+    """The start of `rusage_info_v4` in <sys/resource.h>; the rest is padding."""
+
+    _fields_ = [
+        ("uuid", ctypes.c_uint8 * 16),
+        ("user_time", ctypes.c_uint64),
+        ("system_time", ctypes.c_uint64),
+        ("wakeups", ctypes.c_uint64 * 2),
+        ("pageins", ctypes.c_uint64),
+        ("wired_size", ctypes.c_uint64),
+        ("resident_size", ctypes.c_uint64),
+        ("footprint", ctypes.c_uint64),
+        ("rest", ctypes.c_uint64 * 64),
+    ]
+
+
+timebase = Timebase()
+libc.mach_timebase_info(ctypes.byref(timebase))
+
+
+def usage(pid: int) -> tuple[float, float] | None:
+    """CPU seconds since launch and footprint in MB, or None if it's gone."""
+    info = Usage()
+    if libc.proc_pid_rusage(pid, RUSAGE_INFO_V4, ctypes.byref(info)) != 0:
+        return None
+    ticks = (info.user_time + info.system_time) * timebase.numer / timebase.denom
+    return ticks / 1e9, info.footprint / 2**20
+
+
+def executable(pid: int) -> str:
+    path = ctypes.create_string_buffer(PROC_PIDPATHINFO_MAXSIZE)
+    return path.value.decode() if libc.proc_pidpath(pid, path, len(path)) > 0 else ""
+
+
+def descendants(root: int) -> list[int]:
+    rows = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    children: dict[int, list[int]] = {}
+    for row in rows.splitlines():
+        pid, parent = map(int, row.split())
+        children.setdefault(parent, []).append(pid)
+    found = [root]
+    for pid in found:
+        found.extend(children.get(pid, []))
+    return found
+
+
+def root_of(shell: int, wanted: str) -> int:
+    """The terminal is the topmost ancestor of its own shell that runs `wanted`."""
+    pid = shell
+    while pid > 1:
+        if executable(pid) == wanted:
+            return pid
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=True)
+        pid = int(out.stdout)
+    sys.exit(f"no {wanted} above the shell")
+
+
+def make_file() -> None:
+    SCRATCH.mkdir(exist_ok=True)
+    if not FILE.exists():
+        words = "the quick brown fox jumps over the lazy dog while nobody is looking at all"
+        with FILE.open("w") as out:
+            out.writelines(f"{n:07d} {words}\n" for n in range(FILE_LINES))
+
+
+def wait_for(path: Path, seconds: float = 30) -> str:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if path.exists() and (text := path.read_text().strip()):
+            return text
+        time.sleep(0.1)
+    sys.exit(f"{path.name} never came: the terminal did not run the workload")
+
+
+def main() -> None:
+    name, wanted, _, *command = sys.argv[1:]
+    make_file()
+    look = SCRATCH / "windows"
+    if not look.exists():
+        subprocess.run(["swiftc", "-O", HERE / "windows.swift", "-o", look], check=True)
+
+    run = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=SCRATCH))
+    workload = ["/bin/zsh", "-f", str(HERE / "workload.zsh"), str(run), str(FILE), str(FILM)]
+    at = command.index("{run}")
+    load = os.getloadavg()[0]
+    subprocess.Popen(command[:at] + workload + command[at + 1 :], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    shell = int(wait_for(run / "shell"))
+    root = root_of(shell, wanted)
+    bundle = wanted.split("/Contents/")[0]
+    samples: list[tuple[float, float, float]] = []
+    seen: set[str] = set()
+    used: dict[int, float] = {}
+    count = 0
+    phases: list[tuple[float, str]] = []
+    next_look = 0.0
+    while not phases or phases[-1][1] != "done":
+        now = time.time()
+        memory = 0.0
+        count = 0
+        for pid in descendants(root):
+            if executable(pid).startswith(bundle) and (got := usage(pid)):
+                used[pid], footprint = got  # a dead process keeps the CPU it had used
+                memory += footprint
+                count += 1
+        samples.append((now, sum(used.values()), memory))
+        if now > next_look:
+            seen.add(subprocess.run([look, str(root)], capture_output=True, text=True, check=True).stdout.strip())
+            next_look = now + 5
+        text = (run / "phases").read_text() if (run / "phases").exists() else ""
+        phases = [(float(at), what) for at, what in (line.split() for line in text.splitlines())]
+        time.sleep(0.5)
+
+    result = {
+        "name": name,
+        "load_before": round(load, 2),
+        "size": (run / "size").read_text().strip(),
+        "processes": count,
+        "window": sorted(seen),
+        "phases": {},
+    }
+    for (start, phase), (end, _) in zip(phases, phases[1:], strict=False):
+        inside = [s for s in samples if start <= s[0] <= end]
+        if len(inside) < 2:
+            result["phases"][phase] = {"seconds": round(end - start, 2), "note": "too short to sample"}
+            continue
+        wall, cpu = inside[-1][0] - inside[0][0], inside[-1][1] - inside[0][1]
+        result["phases"][phase] = {
+            "seconds": round(end - start, 2),
+            "cpu_percent": round(100 * cpu / wall, 2),
+            "cpu_seconds": round(cpu, 2),
+            "mb_median": round(statistics.median(s[2] for s in inside)),
+            "mb_max": round(max(s[2] for s in inside)),
+        }
+    print(json.dumps(result))
+    with (SCRATCH / "results.jsonl").open("a") as out:
+        out.write(json.dumps(result) + "\n")
+    os.kill(root, signal.SIGTERM)
+
+
+if __name__ == "__main__":
+    main()
