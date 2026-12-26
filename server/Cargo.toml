@@ -1,0 +1,18 @@
+[package]
+name = "toyterm-server"
+description = "Keeps a shell and the state of its terminal, with no window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
+pty-process = "=0.5.4"
+rustix.workspace = true
+toyterm-wire.workspace = true
+
+[lints]
+workspace = true

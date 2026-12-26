@@ -59,3 +59,8 @@ python3 bench/measure.py toyterm "$PWD/target/release/toyterm" -- \
 
 `bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
 up. `--pace FILE` logs when toyterm drew each frame, and what parsing and painting took.
+
+## License
+
+[GNU Affero General Public License](LICENSE), version 3 or any later one. Code that came
+from another project says so where it is, with its own notice.

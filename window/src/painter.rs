@@ -2,12 +2,9 @@
 //! the cursor.
 
 use bytemuck::{Pod, Zeroable};
-use libghostty_vt::terminal::CursorStyle;
+use toyterm_wire::{Cell, Frame, Look, Rgb, Shape};
 
-use crate::{
-    frame::{Cell, Frame, Look, Rgb},
-    glyphs::{ATLAS, Glyph, Glyphs, Upload},
-};
+use crate::glyphs::{ATLAS, Glyph, Glyphs, Upload};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -308,18 +305,18 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
     }
     let line = (height / 14).max(1);
     let wide = if cell.look.wide { 2 * width } else { width };
-    let style = if look == CursorLook::Idle { CursorStyle::BlockHollow } else { cursor.style };
-    let mut solid = |at, size| quads.push(Quad::solid(at, size, frame.foreground));
-    match style {
-        CursorStyle::Bar => solid(at, [line, height]),
-        CursorStyle::Underline => solid(below(at, height - line), [wide, line]),
-        CursorStyle::BlockHollow => {
+    let shape = if look == CursorLook::Idle { Shape::HollowBlock } else { cursor.shape };
+    let mut solid = |at, size| quads.push(Quad::solid(at, size, cursor.color));
+    match shape {
+        Shape::Bar => solid(at, [line, height]),
+        Shape::Underline => solid(below(at, height - line), [wide, line]),
+        Shape::HollowBlock => {
             solid(at, [wide, line]);
             solid(below(at, height - line), [wide, line]);
             solid(at, [line, height]);
             solid([at[0].saturating_add_unsigned(wide - line), at[1]], [line, height]);
         }
-        _ => {
+        Shape::Block => {
             solid(at, [wide, height]);
             write(cell, at, cell.bg.unwrap_or(frame.background), quads)?;
         }
@@ -333,8 +330,9 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
+    use toyterm_wire::Cursor;
+
     use super::*;
-    use crate::frame::Cursor;
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         let mut quads = vec![];
@@ -364,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_block_cursor_keeps_the_character_under_it_readable() {
-        let cursor = Cursor { col: 0, row: 0, style: CursorStyle::Block, blinking: false };
+        let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: false, color: [8; 3] };
         let frame = Frame {
             cols: 1,
             cells: vec![cell("x", None)],

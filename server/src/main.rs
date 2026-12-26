@@ -1,0 +1,59 @@
+//! toyterm-server: keeps a shell and the state of its terminal while windows come and go.
+//!
+//!     toyterm-server [--session NAME] [COMMAND ARGS...]
+//!
+//! It starts the command, or the user's shell, when the first window says how big it is,
+//! and leaves when the command ends. Windows start it by themselves.
+
+mod guest;
+mod keys;
+mod screen;
+mod session;
+
+use std::{
+    env,
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, ErrorKind},
+    os::unix::{fs::PermissionsExt, net::UnixListener},
+};
+
+use rustix::fs::{FlockOperation, Mode, flock};
+use toyterm_wire::Place;
+
+type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> Outcome<()> {
+    let mut arguments = env::args_os().skip(1).peekable();
+    let name = match arguments.next_if_eq("--session") {
+        Some(_) => arguments.next().ok_or("--session needs a name")?,
+        None => "main".into(),
+    };
+    let command: Vec<OsString> = arguments.collect();
+    let place = Place::new(name.to_str().ok_or("a session's name is text")?)?;
+
+    // Out of the terminal it may have been started from, so that closing that one spares it.
+    // It fails when it's already so.
+    let _ = rustix::process::setsid();
+    let lock = File::create(&place.lock)?;
+    if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+        return Ok(()); // another one got here first, and will do
+    }
+    let listener = listen(&place)?;
+    let ended = session::run(&listener, &command);
+    fs::remove_file(&place.socket)?;
+    ended
+}
+
+/// Only the user can connect: nobody else enters the directory, nor may use the socket.
+fn listen(place: &Place) -> io::Result<UnixListener> {
+    match fs::remove_file(&place.socket) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {} // one left by a server that died: we hold the lock, so it isn't in use
+    }
+    rustix::process::umask(Mode::RWXG | Mode::RWXO);
+    let listener = UnixListener::bind(&place.socket)?;
+    fs::set_permissions(&place.socket, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}

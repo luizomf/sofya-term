@@ -1,0 +1,151 @@
+//! Pictures of the terminal's screen, as the plain data that a window gets.
+
+use libghostty_vt::{
+    RenderState, Terminal,
+    error::Result,
+    render::{CellIteration, CellIterator, Colors, Dirty, RowIterator},
+    screen::CellWide,
+    style::Underline,
+    terminal::CursorStyle,
+};
+use toyterm_wire::{Cell, Cursor, Line, Look, Rgb, Shape, Update};
+
+/// Keeps what reading a screen needs between frames, so that only the rows that
+/// changed are read again.
+pub struct Camera {
+    state: RenderState<'static>,
+    rows: RowIterator<'static>,
+    cells: CellIterator<'static>,
+}
+
+impl Camera {
+    pub fn new() -> Result<Self> {
+        Ok(Self { state: RenderState::new()?, rows: RowIterator::new()?, cells: CellIterator::new()? })
+    }
+
+    /// What changed since the last time, or `everything`.
+    pub fn shoot(&mut self, terminal: &Terminal<'_>, everything: bool) -> Result<Update> {
+        let snapshot = self.state.update(terminal)?;
+        let colors = snapshot.colors()?;
+        let cursor = snapshot.cursor()?;
+        let (cols, rows) = (snapshot.cols()?, snapshot.rows()?);
+        let everything = everything || snapshot.dirty()? == Dirty::Full;
+        let mut update = Update {
+            cols,
+            rows,
+            background: rgb(colors.background),
+            foreground: rgb(colors.foreground),
+            cursor: cursor.viewport.filter(|_| cursor.visible).map(|at| Cursor {
+                col: at.x - u16::from(at.at_wide_tail),
+                row: at.y,
+                shape: shape(cursor.visual_style),
+                blinking: cursor.blinking,
+                color: rgb(colors.cursor.unwrap_or(colors.foreground)),
+            }),
+            ..Update::default()
+        };
+        let mut found = self.rows.update(&snapshot)?;
+        for row in 0..rows {
+            let Some(source) = found.next() else { break };
+            if everything || source.dirty()? {
+                let mut cells = Vec::with_capacity(cols.into());
+                let mut sources = self.cells.update(source)?;
+                while let Some(source) = sources.next() {
+                    cells.push(read_cell(source, &colors)?);
+                }
+                update.lines.push(Line { row, cells });
+            }
+        }
+        snapshot.clean()?;
+        Ok(update)
+    }
+}
+
+fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors) -> Result<Cell> {
+    let style = source.style()?;
+    let mut cell = Cell::default();
+    if !style.invisible {
+        source.graphemes_utf8(&mut cell.text)?;
+    }
+    let fg = source.fg_color()?.map_or_else(|| rgb(colors.foreground), rgb);
+    let bg = source.bg_color()?.map(rgb);
+    (cell.fg, cell.bg) =
+        if style.inverse { (bg.unwrap_or_else(|| rgb(colors.background)), Some(fg)) } else { (fg, bg) };
+    if style.faint {
+        let behind = cell.bg.unwrap_or_else(|| rgb(colors.background));
+        cell.fg = std::array::from_fn(|i| cell.fg[i].midpoint(behind[i]));
+    }
+    cell.look = Look {
+        wide: source.raw_cell()?.wide()? == CellWide::Wide,
+        bold: style.bold,
+        italic: style.italic,
+        underline: style.underline != Underline::None,
+        strikethrough: style.strikethrough,
+    };
+    Ok(cell)
+}
+
+const fn shape(style: CursorStyle) -> Shape {
+    match style {
+        CursorStyle::Bar => Shape::Bar,
+        CursorStyle::Underline => Shape::Underline,
+        CursorStyle::BlockHollow => Shape::HollowBlock,
+        _ => Shape::Block,
+    }
+}
+
+const fn rgb(color: libghostty_vt::color::Rgb) -> Rgb {
+    [color.r, color.g, color.b]
+}
+
+#[cfg(test)]
+mod tests {
+    use toyterm_wire::Frame;
+
+    use super::*;
+
+    fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, Camera, Frame) {
+        let mut terminal = Terminal::new(cols, rows).unwrap();
+        terminal.vt_write(output);
+        let mut camera = Camera::new().unwrap();
+        let mut frame = Frame::default();
+        frame.apply(camera.shoot(&terminal, true).unwrap());
+        (terminal, camera, frame)
+    }
+
+    #[test]
+    fn colors_reach_the_cell_that_asked_for_them() {
+        let (_, _, frame) = film(4, 1, b"\x1b[38;2;1;2;3;48;2;4;5;6ma\x1b[7mb\x1b[0mc");
+        assert_eq!((frame.cells[0].fg, frame.cells[0].bg), ([1, 2, 3], Some([4, 5, 6])));
+        assert_eq!((frame.cells[1].fg, frame.cells[1].bg), ([4, 5, 6], Some([1, 2, 3])));
+        assert_eq!((frame.cells[2].fg, frame.cells[2].bg), (frame.foreground, None));
+    }
+
+    #[test]
+    fn a_wide_character_takes_two_cells_and_an_accent_none() {
+        let (_, _, frame) = film(4, 1, "日e\u{301}".as_bytes());
+        assert!(frame.cells[0].look.wide);
+        assert_eq!(frame.cells[1].text, "");
+        assert_eq!(frame.cells[2].text, "e\u{301}");
+    }
+
+    #[test]
+    fn a_second_shot_brings_only_what_changed() {
+        let (mut terminal, mut camera, mut frame) = film(3, 2, b"one\r\ntwo");
+        terminal.vt_write(b"\rTWO");
+        let update = camera.shoot(&terminal, false).unwrap();
+        assert_eq!(update.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
+        frame.apply(update);
+        assert_eq!(frame.text(), "one\nTWO");
+        assert_eq!(camera.shoot(&terminal, true).unwrap().lines.len(), 2, "a window that just came needs it all");
+    }
+
+    #[test]
+    fn a_narrower_screen_reflows_what_was_written() {
+        let (mut terminal, mut camera, mut frame) = film(6, 2, b"abcdef");
+        terminal.resize(3, 2, 10, 20).unwrap();
+        frame.apply(camera.shoot(&terminal, false).unwrap());
+        assert_eq!((frame.cols, frame.cells.len()), (3, 6));
+        assert_eq!(frame.text(), "abc\ndef");
+    }
+}

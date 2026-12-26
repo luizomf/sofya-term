@@ -1,29 +1,31 @@
-//! toyterm: one window, one shell, text on the GPU.
+//! toyterm: a window on a terminal that goes on without it.
 //!
-//!     toyterm                        your shell
-//!     toyterm -e COMMAND ARGS...     something else
+//!     toyterm                        your shell, where you left it
+//!     toyterm --session NAME         another one; the first is called main
+//!     toyterm -e COMMAND ARGS...     something else than your shell, in a new session
 //!     toyterm --font-size PIXELS
 //!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
 //!     toyterm --shot FILE            after two seconds, save the window as a PPM image and leave
 
-mod frame;
 mod glyphs;
 mod keys;
+mod link;
 mod painter;
-mod session;
+mod theme;
 mod window;
 
 use std::{env, ffi::OsString};
 
-use session::Outcome;
 use window::Options;
+
+type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome<()> {
     window::run(parse(env::args_os().skip(1))?)
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options { font_size: 13.0, shot: None, pace: None, command: vec![] };
+    let mut options = Options { font_size: 13.0, shot: None, pace: None, session: "main".into(), command: vec![] };
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
@@ -34,6 +36,9 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
             }
             Some("--shot") => options.shot = Some(value()?.into()),
             Some("--pace") => options.pace = Some(value()?.into()),
+            Some("--session") => {
+                options.session = value()?.into_string().map_err(|_| "a session's name is text")?;
+            }
             Some("-e") => {
                 options.command = arguments.by_ref().collect();
                 if options.command.is_empty() {
@@ -42,7 +47,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
             }
             _ => {
                 return Err(format!(
-                    "unknown argument {}; there are -e, --font-size, --pace and --shot",
+                    "unknown argument {}; there are -e, --session, --font-size, --pace and --shot",
                     argument.display()
                 ));
             }
@@ -69,7 +74,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_named() {
-        for line in ["-e", "--font-size", "--font-size huge", "--font-size 1000", "--tabs"] {
+        for line in ["-e", "--font-size", "--font-size huge", "--font-size 1000", "--session", "--tabs"] {
             assert!(parsed(line).is_err(), "{line}");
         }
     }

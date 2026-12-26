@@ -1,0 +1,33 @@
+//! The colors, all of them, and nowhere else.
+
+use toyterm_wire::{Colors, Rgb};
+
+/// The only one, for now.
+pub const THEME: Colors = Colors {
+    foreground: rgb(0xf0_f0_ff),
+    background: rgb(0x00_00_00),
+    cursor: rgb(0xf0_f0_ff),
+    palette: [
+        rgb(0x00_00_00),
+        rgb(0xff_80_aa),
+        rgb(0x00_ff_bf),
+        rgb(0xff_d4_80),
+        rgb(0x80_aa_ff),
+        rgb(0xe2_a1_f7),
+        rgb(0x80_d4_ff),
+        rgb(0xf0_f0_ff),
+        rgb(0x50_50_68),
+        rgb(0xff_99_bb),
+        rgb(0x66_ff_d9),
+        rgb(0xfe_e5_9a),
+        rgb(0x99_bb_ff),
+        rgb(0xeb_b4_fd),
+        rgb(0x99_dd_ff),
+        rgb(0xff_ff_ff),
+    ],
+};
+
+const fn rgb(hex: u32) -> Rgb {
+    let [_, r, g, b] = hex.to_be_bytes();
+    [r, g, b]
+}

@@ -1,0 +1,68 @@
+//! Where the socket is: in a directory nobody else can enter.
+
+use std::{
+    env,
+    fs::DirBuilder,
+    io::{self, ErrorKind},
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+};
+
+/// The files of one session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub socket: PathBuf,
+    /// Held by the server while it lives, so that there's only one.
+    pub lock: PathBuf,
+    pub log: PathBuf,
+}
+
+impl Place {
+    /// `name` tells sessions apart. Makes the directory, or refuses one that others can enter.
+    pub fn new(name: &str) -> io::Result<Self> {
+        let runtime = env::var_os("XDG_RUNTIME_DIR").filter(|path| !path.is_empty()).map(PathBuf::from);
+        // Not $TMPDIR: macOS cleans it, and the server may stay for weeks.
+        let base = runtime.or_else(|| Some(env::home_dir()?.join(".local/state")));
+        let base = base.ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no home directory"))?;
+        Self::inside(&base.join("toyterm"), name)
+    }
+
+    pub fn inside(directory: &Path, name: &str) -> io::Result<Self> {
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || "-_".contains(c)) {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "a session's name has letters, digits, - and _"));
+        }
+        DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
+        let found = directory.symlink_metadata()?;
+        if !found.is_dir() || found.uid() != rustix::process::geteuid().as_raw() || found.mode() & 0o077 != 0 {
+            let message = format!("{} must be a directory that's only yours (chmod 700)", directory.display());
+            return Err(io::Error::new(ErrorKind::PermissionDenied, message));
+        }
+        let file = |suffix| directory.join(format!("{name}.{suffix}"));
+        Ok(Self { socket: file("sock"), lock: file("lock"), log: file("log") })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt, process};
+
+    use super::*;
+
+    #[test]
+    fn the_directory_is_private_or_refused() {
+        let directory = env::temp_dir().join(format!("toyterm-place-{}", process::id()));
+        Place::inside(&directory, "main").unwrap();
+        assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o700);
+
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(Place::inside(&directory, "main").unwrap_err().kind(), ErrorKind::PermissionDenied);
+        fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_name_cannot_leave_the_directory() {
+        for name in ["", "../x", "a/b", "."] {
+            assert_eq!(Place::inside(Path::new("/nowhere"), name).unwrap_err().kind(), ErrorKind::InvalidInput);
+        }
+    }
+}

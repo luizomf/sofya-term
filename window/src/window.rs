@@ -1,4 +1,4 @@
-//! The window: takes the keyboard and the wheel, and paints the session's latest frame.
+//! The window: takes the keyboard and the wheel, and paints the latest frame.
 //!
 //! It draws only when something changed. That matters beyond the CPU: a Metal driver keeps
 //! hundreds of megabytes ready for an app that keeps drawing, and gives them back about a
@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use toyterm_wire::{Request, Size, VERSION};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
@@ -23,9 +24,10 @@ use winit::{
 };
 
 use crate::{
-    keys::KeyPress,
+    Outcome, keys,
+    link::{Link, News},
     painter::{CursorLook, IN_PLACE, Painter, Scene},
-    session::{GridSize, Nudge, Outcome, Request, Session},
+    theme::THEME,
 };
 
 const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
@@ -45,11 +47,13 @@ pub struct Options {
     pub shot: Option<PathBuf>,
     /// Where to write, for each frame, when it was drawn and how long that took.
     pub pace: Option<PathBuf>,
+    /// Which one to join, or start.
+    pub session: String,
     /// Empty for the user's shell.
     pub command: Vec<OsString>,
 }
 
-/// Until the shell exits or the window is closed.
+/// Until the shell ends or the window is closed, which the shell doesn't notice.
 pub fn run(options: Options) -> Outcome<()> {
     let events = EventLoop::with_user_event().build()?;
     let mut app = App { options, proxy: events.create_proxy(), terminal: None, error: None };
@@ -60,7 +64,7 @@ pub fn run(options: Options) -> Outcome<()> {
 /// winit gives a window only once the app is running, so until then there's no terminal.
 struct App {
     options: Options,
-    proxy: EventLoopProxy<Nudge>,
+    proxy: EventLoopProxy<News>,
     terminal: Option<TerminalWindow>,
     error: Option<Box<dyn std::error::Error>>,
 }
@@ -72,7 +76,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<Nudge> for App {
+impl ApplicationHandler<News> for App {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.terminal.is_none() {
             match TerminalWindow::open(events, &self.options, &self.proxy) {
@@ -82,11 +86,11 @@ impl ApplicationHandler<Nudge> for App {
         }
     }
 
-    fn user_event(&mut self, events: &ActiveEventLoop, nudge: Nudge) {
-        match (nudge, &self.terminal) {
-            (Nudge::NewFrame, Some(terminal)) => terminal.window.request_redraw(),
-            (Nudge::NewFrame, None) => {}
-            (Nudge::Closed, _) => events.exit(),
+    fn user_event(&mut self, events: &ActiveEventLoop, news: News) {
+        match (news, &self.terminal) {
+            (News::NewFrame, Some(terminal)) => terminal.window.request_redraw(),
+            (News::NewFrame, None) => {}
+            (News::Over(result), _) => self.finish(events, result.map_err(Into::into)),
         }
     }
 
@@ -119,8 +123,8 @@ struct TerminalWindow {
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     painter: Painter,
-    session: Session,
-    grid: GridSize,
+    link: Link,
+    grid: Size,
     font_size: f32,
     opened: Instant,
     modifiers: ModifiersState,
@@ -135,7 +139,7 @@ struct TerminalWindow {
 }
 
 impl TerminalWindow {
-    fn open(events: &ActiveEventLoop, options: &Options, proxy: &EventLoopProxy<Nudge>) -> Outcome<Self> {
+    fn open(events: &ActiveEventLoop, options: &Options, proxy: &EventLoopProxy<News>) -> Outcome<Self> {
         let attributes = Window::default_attributes().with_title("toyterm").with_inner_size(SIZE);
         #[cfg(target_os = "macos")]
         let attributes = {
@@ -170,9 +174,9 @@ impl TerminalWindow {
         let mut painter = Painter::new(device.clone(), queue, config.format, options.font_size * scale);
         let grid = grid_size([width, height], margin(scale), painter.set_font_size(options.font_size * scale));
         let proxy = proxy.clone();
-        // It fails when the window is gone, and then nobody is left to tell.
-        let session = Session::start(&options.command, grid, move |nudge| {
-            let _ = proxy.send_event(nudge);
+        let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
+        let link = Link::open(&options.session, &options.command, &attach, move |news| {
+            let _ = proxy.send_event(news); // it fails when the window is gone, and nobody is left to tell
         })?;
         let now = Instant::now();
         Ok(Self {
@@ -181,7 +185,7 @@ impl TerminalWindow {
             config,
             device,
             painter,
-            session,
+            link,
             grid,
             font_size: options.font_size,
             opened: now,
@@ -214,17 +218,17 @@ impl TerminalWindow {
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                if let Some(press) = KeyPress::from_window(&event, self.modifiers) {
+                if let Some(key) = keys::translate(&event, self.modifiers) {
                     if event.state == ElementState::Pressed {
                         self.last_key = Instant::now();
                     }
-                    self.session.send(Request::Key(press));
+                    self.link.send(&Request::Key(key));
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.composing.clear();
                 self.last_key = Instant::now();
-                self.session.send(Request::Text(text));
+                self.link.send(&Request::Text(text));
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.composing = text;
@@ -242,7 +246,7 @@ impl TerminalWindow {
         let grid = grid_size([self.config.width, self.config.height], margin(scale), cell);
         if grid != self.grid {
             self.grid = grid;
-            self.session.send(Request::Resize(grid));
+            self.link.send(&Request::Resize(grid));
         }
         self.window.request_redraw();
     }
@@ -257,7 +261,7 @@ impl TerminalWindow {
         self.wheel -= lines;
         if lines != 0.0 {
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few lines at a time")]
-            self.session.send(Request::Scroll(lines as isize));
+            self.link.send(&Request::Scroll(lines as i32));
         }
     }
 
@@ -278,7 +282,7 @@ impl TerminalWindow {
         let started = Instant::now();
         let look = self.cursor_look();
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let frame = self.session.frame();
+        let frame = self.link.frame();
         let size = [self.config.width, self.config.height];
         let scene =
             Scene { frame: &frame, cursor: look, composing: &self.composing, margin: margin(scale(&self.window)) };
@@ -296,7 +300,7 @@ impl TerminalWindow {
 
     fn save_shot(&mut self, path: &Path) -> Outcome<()> {
         let size @ [width, height] = [self.config.width, self.config.height];
-        let frame = self.session.frame();
+        let frame = self.link.frame();
         let scene = Scene {
             frame: &frame,
             cursor: CursorLook::Active,
@@ -311,7 +315,7 @@ impl TerminalWindow {
     }
 
     fn blinking(&self) -> bool {
-        self.focused && !self.hidden && self.session.frame().cursor.is_some_and(|cursor| cursor.blinking)
+        self.focused && !self.hidden && self.link.frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
 
     fn cursor_look(&self) -> CursorLook {
@@ -344,12 +348,12 @@ fn margin(scale: f32) -> i16 {
 }
 
 /// How many whole cells fit, never less than one.
-fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> GridSize {
+fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> Size {
     let fit = |length: u32, step: u16| {
         let room = length.saturating_sub(2 * u32::from(margin.unsigned_abs()));
         u16::try_from(room / u32::from(step)).unwrap_or(u16::MAX).max(1)
     };
-    GridSize { cols: fit(width, cell[0]), rows: fit(height, cell[1]), cell }
+    Size { cols: fit(width, cell[0]), rows: fit(height, cell[1]), cell }
 }
 
 fn write_ppm(mut file: impl Write, [width, height]: [u32; 2], pixels: &[u8], blue_first: bool) -> io::Result<()> {
@@ -367,7 +371,7 @@ mod tests {
     #[test]
     fn the_grid_is_the_whole_cells_that_fit_inside_the_margin() {
         let grid = |width, height| {
-            let GridSize { cols, rows, .. } = grid_size([width, height], 16, [10, 20]);
+            let Size { cols, rows, .. } = grid_size([width, height], 16, [10, 20]);
             (cols, rows)
         };
         assert_eq!(grid(832, 512), (80, 24));

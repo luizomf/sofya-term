@@ -1,0 +1,19 @@
+[package]
+name = "toyterm"
+description = "A window on a terminal that toyterm-server keeps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = { version = "=1.25.0", features = ["derive"] }
+cosmic-text = "=0.19.0"
+pollster = "=0.4.0"
+toyterm-wire.workspace = true
+wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
+winit = "=0.30.13"
+
+[lints]
+workspace = true

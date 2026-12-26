@@ -1,31 +1,28 @@
-[package]
-name = "toyterm"
+[workspace]
+resolver = "3"
+members = ["server", "window", "wire"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
-description = "A toy terminal: one window, one shell, text on the GPU"
 license = "AGPL-3.0-or-later"
 publish = false
 
-[dependencies]
-bytemuck = { version = "=1.25.0", features = ["derive"] }
-cosmic-text = "=0.19.0"
-# Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
-libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["vendored"] }
-pollster = "=0.4.0"
-pty-process = "=0.5.4"
-rustix = { version = "=1.1.7", features = ["event", "fs"] }
-wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
-winit = "=0.30.13"
+[workspace.dependencies]
+rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
+toyterm-wire = { path = "wire" }
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
+# An `io::Result` already says what can go wrong; a section repeating it is filler.
+missing_errors_doc = "allow"
