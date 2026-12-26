@@ -5,7 +5,9 @@ struct View {
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read> atlas: array<u32>;
+
+const ATLAS_WIDTH: u32 = 1024u;
 
 struct Quad {
     @location(0) position: vec2<i32>,
@@ -41,5 +43,6 @@ fn fragment(in: Corner) -> @location(0) vec4<f32> {
     if in.solid == 1u {
         return in.color;
     }
-    return in.color * textureLoad(atlas, vec2<i32>(in.texel), 0);
+    let texel = vec2<u32>(in.texel);
+    return in.color * unpack4x8unorm(atlas[texel.y * ATLAS_WIDTH + texel.x]);
 }

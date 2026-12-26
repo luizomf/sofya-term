@@ -65,11 +65,11 @@ pub struct Painter {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    view: wgpu::Buffer,
-    /// What `view` holds.
-    viewed: [u32; 2],
-    atlas: wgpu::Texture,
+    /// The size of what's painted, and the characters: what the shader reads.
     bindings: wgpu::BindGroup,
+    size: [u32; 2],
+    /// Every character drawn so far, four bytes a pixel.
+    atlas: Vec<u8>,
     glyphs: Glyphs,
     /// Kept between frames for its memory.
     quads: Vec<Quad>,
@@ -107,48 +107,10 @@ impl Painter {
             multiview_mask: None,
             cache: None,
         });
-        let view = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("view"),
-            size: size_of::<[f32; 2]>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let atlas = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("characters"),
-            size: wgpu::Extent3d { width: ATLAS, height: ATLAS, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cells"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: view.as_entire_binding() },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(
-                        &atlas.create_view(&wgpu::TextureViewDescriptor::default()),
-                    ),
-                },
-            ],
-        });
-        Self {
-            device,
-            queue,
-            format,
-            pipeline,
-            view,
-            atlas,
-            bindings,
-            viewed: [0, 0],
-            glyphs: Glyphs::new(font_size),
-            quads: vec![],
-        }
+        let atlas = vec![0; ATLAS as usize * ATLAS as usize * 4];
+        let size = [0, 0];
+        let bindings = bind(&device, &pipeline, size, &atlas);
+        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs: Glyphs::new(font_size), quads: vec![] }
     }
 
     /// Sets the size of the font, in physical pixels, and returns the size of a cell.
@@ -227,9 +189,9 @@ impl Painter {
 
     /// Uploads what the draw call needs and returns the quads.
     ///
-    /// `Queue::write_buffer` would copy through the GPU, and one copy a frame is enough for
-    /// Metal's driver to hold 160 MB more. So that's only for what rarely changes, and the
-    /// quads are written in place, in a buffer of their own.
+    /// Not through `Queue::write_buffer` or a texture: both copy with the GPU, and one copy a
+    /// frame is enough for Metal's driver to hold 160 MB more. What changed gets a new
+    /// buffer instead, written in place.
     fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
         if compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
@@ -238,51 +200,52 @@ impl Painter {
             uploads.clear();
             let _ = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads);
         }
-        let height = self.glyphs.cell()[1];
+        let changed = self.size != size || !uploads.is_empty();
         for upload in &uploads {
-            self.upload(upload, height);
+            stamp(&mut self.atlas, upload);
         }
-        if self.viewed != size {
-            self.viewed = size;
-            #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
-            self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&size.map(|side| side as f32)));
+        if changed {
+            self.size = size;
+            self.bindings = bind(&self.device, &self.pipeline, size, &self.atlas);
         }
-        quad_buffer(&self.device, &self.quads)
-    }
-
-    fn upload(&self, Upload { glyph, pixels }: &Upload, height: u16) {
-        let [x, y] = glyph.at.map(u32::from);
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.atlas,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(u32::from(glyph.width) * 4),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d { width: glyph.width.into(), height: height.into(), depth_or_array_layers: 1 },
-        );
+        filled_buffer(&self.device, wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&self.quads))
     }
 }
 
-fn quad_buffer(device: &wgpu::Device, quads: &[Quad]) -> wgpu::Buffer {
-    let bytes = bytemuck::cast_slice(quads);
+/// Copies a character to its place in the atlas.
+fn stamp(atlas: &mut [u8], Upload { glyph, pixels }: &Upload) {
+    let [x, y] = glyph.at.map(usize::from);
+    let (width, stride) = (usize::from(glyph.width) * 4, ATLAS as usize * 4);
+    for (row, line) in pixels.chunks_exact(width).enumerate() {
+        atlas[(y + row) * stride + x * 4..][..width].copy_from_slice(line);
+    }
+}
+
+fn bind(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, size: [u32; 2], atlas: &[u8]) -> wgpu::BindGroup {
+    #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
+    let size = size.map(|side| side as f32);
+    let size = filled_buffer(device, wgpu::BufferUsages::UNIFORM, bytemuck::bytes_of(&size));
+    let atlas = filled_buffer(device, wgpu::BufferUsages::STORAGE, atlas);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("cells"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: size.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: atlas.as_entire_binding() },
+        ],
+    })
+}
+
+/// A buffer that holds `bytes`, which can't be empty.
+fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8]) -> wgpu::Buffer {
     let in_place = device.features().contains(IN_PLACE);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("quads"),
-        // Never empty, which isn't allowed.
-        size: (bytes.len() + size_of::<Quad>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX
-            | if in_place { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::empty() },
+        label: None,
+        size: bytes.len() as u64,
+        usage: usage | if in_place { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::empty() },
         mapped_at_creation: true,
     });
-    let mapped = buffer.get_mapped_range_mut(..bytes.len() as u64);
-    mapped.expect("it was created mapped").copy_from_slice(bytes);
+    buffer.get_mapped_range_mut(..).expect("it was created mapped").copy_from_slice(bytes);
     buffer.unmap();
     buffer
 }
