@@ -173,14 +173,15 @@ impl TerminalWindow {
         let (proxy, id) = (proxy.clone(), window.id());
         let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
         let (name, files) = (session.name.clone(), session.place.clone());
-        let link = Link::open(session, &attach, move |news| {
+        let tell = move |news| {
             let _ = proxy.send_event((id, news)); // it fails when the app is gone, and nobody is left to tell
-        })?;
+        };
+        let link = Link::open(session, &attach, tell.clone())?;
         let focused = window.has_focus();
         link.send(&Request::Focus(focused));
         let now = Instant::now();
         Ok(Self {
-            chrome: Chrome::new(Arc::clone(&window)),
+            chrome: Chrome::new(Arc::clone(&window), move |text| tell(News::Dropped(text))),
             window,
             surface,
             config,
@@ -244,6 +245,7 @@ impl TerminalWindow {
             News::NewFrame => self.follow(),
             News::Found(link) => self.point_out(link),
             News::Copied(text) => copy(text),
+            News::Dropped(text) => self.link.send(&Request::Paste(text)),
             News::Over(_) => {}
         }
     }

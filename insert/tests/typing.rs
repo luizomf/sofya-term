@@ -1,11 +1,20 @@
-//! What a window of winit reports when the system gives it text, and when keys do.
+//! What a window of winit reports when the system gives it text, when keys do, and when something
+//! is dropped on it.
 #![cfg(target_os = "macos")]
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    env, fs,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use objc2::{MainThreadMarker, msg_send, rc::Retained};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView};
-use objc2_foundation::{NSNotFound, NSPoint, NSRange, NSString, ns_string};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
+use objc2_app_kit::{
+    NSApplication, NSDragOperation, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardItem,
+    NSPasteboardTypeFileURL, NSPasteboardTypeString, NSView,
+};
+use objc2_foundation::{NSArray, NSNotFound, NSObject, NSPoint, NSRange, NSString, NSURL, ns_string};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, Ime, KeyEvent, WindowEvent},
@@ -23,6 +32,8 @@ struct App {
     window: Option<Window>,
     /// The text that was reported, and the keys, in brackets.
     heard: String,
+    /// What was dropped.
+    dropped: Rc<RefCell<Vec<String>>>,
     end: Option<Instant>,
 }
 
@@ -40,6 +51,9 @@ impl ApplicationHandler for App {
         insert(&view, "🔪");
         press(&view, ns_string!("b"), 11);
         press(&view, ns_string!("\r"), 36);
+        let dropped = Rc::clone(&self.dropped);
+        assert!(sofya_insert::take_drops(&view, move |text| dropped.borrow_mut().push(text)));
+        drop_all(&view);
         self.window = Some(window);
         self.end = Some(Instant::now() + Duration::from_millis(300));
         events.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(300)));
@@ -75,6 +89,62 @@ fn insert(view: &NSView, text: &str) {
     let () = unsafe { msg_send![view, insertText: &*NSString::from_str(text), replacementRange: nowhere] };
 }
 
+define_class!(
+    /// As much of a drag as is asked about.
+    #[unsafe(super(NSObject))]
+    #[ivars = Retained<NSPasteboard>]
+    struct Drag;
+
+    impl Drag {
+        #[unsafe(method_id(draggingPasteboard))]
+        fn pasteboard(&self) -> Retained<NSPasteboard> {
+            self.ivars().clone()
+        }
+    }
+);
+
+/// Files, text, both at once, and what is neither.
+fn drop_all(view: &NSView) {
+    // SAFETY: constants of the system's.
+    let (file, text) = unsafe { (NSPasteboardTypeFileURL, NSPasteboardTypeString) };
+    let named = |path: &str| NSURL::fileURLWithPath(&NSString::from_str(path)).absoluteString().expect("an address");
+    // The Finder gives the number of a file, which has to be there.
+    let real = env::temp_dir().canonicalize().expect("a folder").join(format!("sofya drop {}", std::process::id()));
+    fs::write(&real, "").expect("a file");
+    let number = NSURL::fileURLWithPath(&NSString::from_str(real.to_str().expect("a plain path")));
+    let number = number.fileReferenceURL().and_then(|number| number.absoluteString()).expect("a file has a number");
+    assert!(number.to_string().contains("/.file/id="), "{number}");
+    let picture = ns_string!("public.png");
+    drop(view, &[(file, &named("/a b/ate\u{301}.png")), (file, &named("/c"))], true);
+    drop(view, &[(file, &number)], true);
+    drop(view, &[(text, ns_string!("https://example.org/?a=1&b=2"))], true);
+    drop(view, &[(picture, ns_string!("not text"))], false);
+    fs::remove_file(real).expect("it was there");
+}
+
+fn drop(view: &NSView, items: &[(&NSString, &NSString)], taken: bool) {
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    board.clearContents();
+    let items: Vec<_> = items
+        .iter()
+        .map(|(kind, value)| {
+            let item = NSPasteboardItem::new();
+            assert!(item.setString_forType(value, kind));
+            ProtocolObject::from_retained(item)
+        })
+        .collect();
+    assert!(board.writeObjects(&NSArray::from_retained_slice(&items)));
+    let drag = Drag::alloc().set_ivars(board);
+    // SAFETY: an NSObject starts like this.
+    let drag: Retained<Drag> = unsafe { msg_send![super(drag), init] };
+    // SAFETY: what a view answers when something is over it.
+    let how: NSDragOperation = unsafe { msg_send![view, draggingEntered: &*drag] };
+    assert_eq!(how, NSDragOperation::Copy);
+    // SAFETY: and when it's dropped there.
+    let took: bool = unsafe { msg_send![view, performDragOperation: &*drag] };
+    assert_eq!(took, taken);
+}
+
 fn press(view: &NSView, text: &NSString, code: u16) {
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::empty(), 0.0, 0, None, text, text, false, code,
@@ -88,4 +158,8 @@ fn main() {
     let mut app = App::default();
     events.build().expect("the main thread").run_app(&mut app).expect("an app");
     assert_eq!(app.heard, PICKED.concat() + "[a]🔪[b][\\r]", "each once, and in order");
+    let [files, real, address] = &app.dropped.borrow()[..] else { panic!("{:?}", app.dropped) };
+    assert_eq!(files, "/a\\ b/ate\u{301}.png /c");
+    assert!(real.ends_with(&format!("/sofya\\ drop\\ {}", std::process::id())), "{real}");
+    assert_eq!(address, "https://example.org/?a=1&b=2");
 }

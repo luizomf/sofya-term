@@ -20,6 +20,8 @@ pub enum News {
     NewFrame,
     /// Text for the clipboard.
     Copied(String),
+    /// The user dragged this into the window.
+    Dropped(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.

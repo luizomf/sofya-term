@@ -47,14 +47,20 @@ impl Chrome {
             .with_theme(Some(Theme::Dark)) // for a title that can be read on black
     }
 
-    pub fn new(window: Arc<Window>) -> Self {
+    /// `take_drop` gets the text of what is dragged into the window.
+    pub fn new(window: Arc<Window>, take_drop: impl Fn(String) + 'static) -> Self {
         // The bar has no color of its own, and the window's shows through.
         if let Some(native) = native(&window) {
             native.setBackgroundColor(Some(&NSColor::blackColor()));
             // Or the system goes on dragging it by where the bar would be: the first rows of text.
             native.setMovable(false);
-            if !native.contentView().is_some_and(|view| sofya_insert::take_text(&view)) {
-                eprintln!("an emoji picked from the system's list won't be typed");
+            if let Some(view) = native.contentView() {
+                if !sofya_insert::take_text(&view) {
+                    eprintln!("an emoji picked from the system's list won't be typed");
+                }
+                if !sofya_insert::take_drops(&view, take_drop) {
+                    eprintln!("what is dragged into the window won't be typed");
+                }
             }
         }
         Self { window, bar: false, near: false, over: false, lent: 0 }

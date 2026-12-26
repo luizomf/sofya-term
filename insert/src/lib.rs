@@ -1,8 +1,13 @@
+//! What reaches a window with no key: `take_drops` is for what is dragged into it, and
+//! `take_text` for what the system types.
+//!
 //! An emoji picked from the system's list, or words said aloud, reach an app as text that no key
 //! typed. winit 0.30 drops it: it takes only what an input method was composing. So this has the
 //! text composed first, all at once, and winit reports it as it does the rest, with an
 //! `Ime::Commit`. winit 0.31 does so by itself, and this can go.
 #![cfg(target_os = "macos")]
+
+mod dropped;
 
 use std::{cell::Cell, mem, ptr, sync::OnceLock};
 
@@ -13,6 +18,8 @@ use objc2::{
 };
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSNotFound, NSRange, ns_string};
+
+pub use dropped::take_drops;
 
 type Insert = unsafe extern "C-unwind" fn(&NSView, Sel, &AnyObject, NSRange);
 

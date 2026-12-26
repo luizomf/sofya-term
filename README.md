@@ -52,6 +52,9 @@ Linux too, and nobody tried yet.
 | Shift | select in a program that has the mouse |
 | Option, dragging | select a block |
 
+A file dragged into the window is pasted as its path, the way a shell wants it written. Text and
+addresses are pasted as they are.
+
 The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle.
 
@@ -87,7 +90,7 @@ helps to know what a yes means:
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
 | `quit` | lets the window ask before the app quits |
-| `insert` | lets in text that no key typed, such as an emoji picked from a list |
+| `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or
