@@ -376,7 +376,7 @@ fn accents_reach_the_program_once_for_each_repeat() {
             }
         }
     }
-    let sent: String = "AAATTTEEENNNÇÇÇÃÃÃOOO".bytes().map(|byte| format!("{byte:02x}")).collect();
+    let sent = "AAATTTEEENNNÇÇÇÃÃÃOOO".bytes().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().concat();
     // The screen has 40 columns, and "ready" takes the first five.
     window.wait(|screen| screen.replace('\n', "").ends_with(&sent), "each letter three times");
 }

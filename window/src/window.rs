@@ -169,7 +169,7 @@ impl TerminalWindow {
             ..wgpu::RequestAdapterOptions::default()
         }))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: adapter.features() & IN_PLACE,
+            required_features: IN_PLACE,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..wgpu::DeviceDescriptor::default()
         }))?;

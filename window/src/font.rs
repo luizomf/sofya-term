@@ -5,9 +5,12 @@
 //! 1.4.0's `font/face/coretext.zig` and `font/Collection.zig`, so that the pixels are the same.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
+use std::{cell::RefCell, collections::HashMap};
+
 use core_foundation::{
     attributed_string::CFMutableAttributedString,
     base::{CFRange, TCFType},
+    data::CFData,
     string::CFString,
 };
 use core_graphics::{
@@ -25,6 +28,7 @@ use core_text::{
 };
 
 use toyterm_wire::Underline;
+use ttf_parser::cmap;
 
 use crate::{
     fit::{Area, Design, Fit, Metrics, Sizing},
@@ -43,7 +47,7 @@ const EMOJI: &str = "Apple Color Emoji";
 /// How far an upright letter leans when the font has no italic: 15 degrees.
 const SLANT: f64 = 0.267_949;
 
-/// An image in the atlas's format, premultiplied RGBA, and where it goes.
+/// An image in one of the atlas's formats, and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     /// From the upper left corner of the cell. It may start before it.
@@ -51,6 +55,7 @@ pub struct Image {
     pub size: [u16; 2],
     /// It brings its own colors, as an emoji does.
     pub colored: bool,
+    /// Premultiplied RGBA when it's colored, and otherwise a byte each: how much ink there is.
     pub pixels: Vec<u8>,
 }
 
@@ -74,6 +79,7 @@ pub enum Room {
 /// A font, and what is missing from it that has to be made up.
 struct Face {
     font: CTFont,
+    characters: Characters,
     slanted: bool,
     /// How thick a line around the letters makes them bold.
     outline: Option<f64>,
@@ -95,6 +101,9 @@ pub struct Font {
     /// the order they are asked.
     faces: [Vec<Face>; 4],
     emoji: CTFont,
+    emoji_characters: Characters,
+    /// Those that the system picked, by name, once they agree with the first on what a size is.
+    matched: RefCell<HashMap<String, CTFont>>,
 }
 
 impl Font {
@@ -104,12 +113,15 @@ impl Font {
         let design = measure(&regular);
         let tallest = (' '..='~').map(|letter| ink(&shape(&letter.to_string(), &regular)));
         let tallest = tallest.reduce(|a, b| around(&a, &b)).map_or(0.0, |ink| ink.size.height);
+        let emoji = system::new_from_name(EMOJI, size).expect("the system names some font");
         let mut font = Self {
             metrics: Metrics::new(design),
             x_height: regular.x_height() / size,
             ideograph: tallest.min(2.0 * design.advance) / size,
             faces: [const { vec![] }; 4],
-            emoji: system::new_from_name(EMOJI, size).expect("the system names some font"),
+            emoji_characters: Characters::of(&emoji),
+            emoji,
+            matched: RefCell::default(),
         };
         let stand_in = |family, bold, italic| {
             let mut face = Face::new(&find(family, size)?, bold, italic);
@@ -148,6 +160,14 @@ impl Font {
             1.0
         };
         other.clone_with_font_size(size * factor)
+    }
+
+    /// The plainest style in which `text` looks the same as in `style`: no font has an ideograph in
+    /// bold, and there are thousands of them to draw.
+    pub fn simplest(&self, text: &str, style: Style) -> Style {
+        let plain = Style { bold: false, italic: false, room: style.room };
+        let styled = |character| self.faces(style).iter().any(|face| face.characters.has(character));
+        if lone(text, style).is_some_and(|character| !styled(character)) { plain } else { style }
     }
 
     pub fn draw(&self, text: &str, style: Style) -> Image {
@@ -204,13 +224,16 @@ impl Font {
         // What takes two cells and can be an emoji is one: the others take a single cell. But the
         // first font comes before, unless the text asks for an emoji: it has a ⚡ of its own.
         let own = || text.chars().count() == 1 && written_in(&faces[0].font, &shape(text, &faces[0].font));
-        if style.room == Room::Wide && !own() {
+        // Asking a font to set a character that it doesn't have is slow, since the system looks for
+        // another one that does. So look in its table first.
+        let lacks = |characters: &Characters| lone(text, style).is_some_and(|character| !characters.has(character));
+        if style.room == Room::Wide && !lacks(&self.emoji_characters) && (lacks(&faces[0].characters) || !own()) {
             let runs = shape(text, &self.emoji);
             if written_in(&self.emoji, &runs) {
                 return (runs, &self.faces[0][0]);
             }
         }
-        for face in faces {
+        for face in faces.iter().filter(|face| !lacks(&face.characters)) {
             let runs = shape(text, &face.font);
             if written_in(&face.font, &runs) {
                 return (runs, face);
@@ -221,7 +244,9 @@ impl Font {
         let mut runs = shape(text, &regular.font);
         for run in &mut runs {
             if !same(&run.font, &regular.font) {
-                let matched = self.match_size(&run.font);
+                let name = run.font.postscript_name();
+                let matched =
+                    self.matched.borrow_mut().entry(name).or_insert_with(|| self.match_size(&run.font)).clone();
                 let factor = matched.pt_size() / run.font.pt_size();
                 run.places.iter_mut().for_each(|place| *place = CGPoint::new(place.x * factor, place.y * factor));
                 run.font = matched;
@@ -262,6 +287,31 @@ impl Font {
     }
 }
 
+/// The table that says which characters a font has.
+struct Characters(Option<CFData>);
+
+impl Characters {
+    fn of(font: &CTFont) -> Self {
+        Self(font.get_font_table(u32::from_be_bytes(*b"cmap")))
+    }
+
+    /// True as well when the table makes no sense, and only trying can tell.
+    fn has(&self, character: char) -> bool {
+        let table = self.0.as_ref().and_then(|table| cmap::Table::parse(table.bytes()));
+        table.is_none_or(|table| {
+            let mut tables = table.subtables.into_iter().filter(cmap::Subtable::is_unicode);
+            tables.any(|table| table.glyph_index(character.into()).is_some())
+        })
+    }
+}
+
+/// The wide character that `text` is, if it's one. A narrow one may be drawn as a letter and its
+/// accent, by a font whose table doesn't have the two together.
+fn lone(text: &str, style: Style) -> Option<char> {
+    let mut characters = text.chars();
+    characters.next().filter(|_| style.room == Room::Wide && characters.next().is_none())
+}
+
 impl Face {
     fn new(base: &CTFont, bold: bool, italic: bool) -> Self {
         let wanted = |bold: bool, italic: bool| {
@@ -272,17 +322,18 @@ impl Face {
                 .then_some(font)
         };
         let outline = Some((base.pt_size() / 28.0).max(1.0));
-        if !bold && !italic {
-            Self { font: base.clone(), slanted: false, outline: None }
+        let (font, slanted, outline) = if !bold && !italic {
+            (base.clone(), false, None)
         } else if let Some(font) = wanted(bold, italic) {
-            Self { font, slanted: false, outline: None }
+            (font, false, None)
         } else if let Some(font) = wanted(bold, false) {
-            Self { font, slanted: italic, outline: None }
+            (font, italic, None)
         } else if let Some(font) = wanted(false, italic) {
-            Self { font, slanted: false, outline }
+            (font, false, outline)
         } else {
-            Self { font: base.clone(), slanted: italic, outline }
-        }
+            (base.clone(), italic, outline)
+        };
+        Self { characters: Characters::of(&font), font, slanted, outline }
     }
 }
 
@@ -480,14 +531,14 @@ impl Canvas {
         self.context.stroke_path();
     }
 
-    /// Premultiplied RGBA, from the upper left corner.
+    /// As an [`Image`] has them, from the upper left corner.
     pub fn pixels(&mut self) -> Vec<u8> {
         let bytes = self.context.data();
         let length = usize::from(self.size[0]) * usize::from(self.size[1]);
         if self.colored {
             bytes[..4 * length].as_chunks().0.iter().flat_map(|[b, g, r, a]| [*r, *g, *b, *a]).collect()
         } else {
-            bytes[..length].iter().flat_map(|alpha| [*alpha; 4]).collect()
+            bytes[..length].to_vec()
         }
     }
 }
@@ -510,7 +561,8 @@ mod tests {
     }
 
     fn ink(image: &Image) -> u32 {
-        image.pixels.chunks(4).map(|pixel| u32::from(pixel[3])).sum::<u32>() / 255
+        let step = if image.colored { 4 } else { 1 };
+        image.pixels.iter().skip(step - 1).step_by(step).map(|alpha| u32::from(*alpha)).sum::<u32>() / 255
     }
 
     #[test]
@@ -566,7 +618,7 @@ mod tests {
         assert!(left >= -1 && right <= cell + 1, "from {left} to {right}");
         // Nothing touches the border of the image with all its strength: it ends there by itself.
         let image = folder(Room::Spare);
-        let row = usize::from(image.size[0]) * 4;
+        let row = usize::from(image.size[0]);
         assert!(image.pixels.chunks(row).any(|row| row[row.len() - 1] < 255));
     }
 
@@ -599,9 +651,9 @@ mod tests {
         let image = font().draw("|", Style { italic: true, ..PLAIN });
         let centers: Vec<f64> = image
             .pixels
-            .chunks(usize::from(image.size[0]) * 4)
+            .chunks(usize::from(image.size[0]))
             .map(|row| {
-                let ink = row.chunks(4).map(|pixel| f64::from(pixel[3]));
+                let ink = row.iter().map(|ink| f64::from(*ink));
                 let weighed: f64 = (0..image.size[0]).map(f64::from).zip(ink.clone()).map(|(x, ink)| x * ink).sum();
                 weighed / ink.sum::<f64>()
             })

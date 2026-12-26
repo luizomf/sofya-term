@@ -9,22 +9,25 @@ use crate::{
     font::{Font, Image, Style},
 };
 
-/// How wide the texture is, in pixels, and how tall at first: 4 MB, about 1500 characters at 13
-/// points on a high density screen.
-pub const ATLAS: u32 = 1024;
-/// A place in it has 16 bits, and the last ones are taken.
-const TALLEST: u32 = 32 * ATLAS;
+/// How many bytes the texture has from side to side. A character is a byte for each pixel, and a
+/// colored one is four.
+pub const ATLAS: u32 = 4096;
+/// In pixels, at first: 2 MB, about 5000 letters at 13 points on a high density screen.
+const HEIGHT: u32 = 512;
+/// 64 MB, which is every ideograph at 24 points.
+const TALLEST: u32 = 32 * HEIGHT;
 
 /// Where a character is in the atlas, and where it goes from the corner of its cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
+    /// In bytes from the left, and in pixels from the top.
     pub at: [u16; 2],
     pub size: [u16; 2],
     pub offset: [i16; 2],
     pub colored: bool,
 }
 
-/// A character that isn't in the texture yet, as premultiplied RGBA.
+/// A character that isn't in the texture yet. Its pixels are those of an [`Image`].
 pub struct Upload {
     pub glyph: Glyph,
     pub pixels: Vec<u8>,
@@ -50,7 +53,7 @@ pub struct Glyphs {
 impl Glyphs {
     /// `size` is the font's, in physical pixels.
     pub fn new(size: f32) -> Self {
-        Self { font: Font::new(size.into()), size, known: HashMap::new(), free: [0, 0], row: 0, height: ATLAS }
+        Self { font: Font::new(size.into()), size, known: HashMap::new(), free: [0, 0], row: 0, height: HEIGHT }
     }
 
     pub const fn size(&self) -> f32 {
@@ -66,7 +69,7 @@ impl Glyphs {
         self.height
     }
 
-    /// None when the atlas is full: `clear` it, or make it `grow`, and draw the frame again.
+    /// None when the atlas is full: make it `grow`, or `clear` it, and compose the frame again.
     pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Option<Glyph> {
         self.keep(Key::Text(text.to_owned(), style), uploads)
     }
@@ -79,11 +82,20 @@ impl Glyphs {
         if let Some(glyph) = self.known.get(&key) {
             return Some(*glyph);
         }
+        if let Key::Text(text, style) = &key
+            && let plain = self.font.simplest(text, *style)
+            && plain != *style
+        {
+            let glyph = self.keep(Key::Text(text.clone(), plain), uploads)?;
+            self.known.insert(key, glyph);
+            return Some(glyph);
+        }
         let Image { offset, size, colored, pixels } = match &key {
             Key::Text(text, style) => self.font.draw(text, *style),
             Key::Underline(kind) => self.font.underline(*kind),
         };
-        let glyph = Glyph { at: self.reserve(size)?, size, offset, colored };
+        let width = if colored { 4 * size[0] } else { size[0] };
+        let glyph = Glyph { at: self.reserve([width, size[1]])?, size, offset, colored };
         uploads.push(Upload { glyph, pixels });
         self.known.insert(key, glyph);
         Some(glyph)
@@ -95,7 +107,7 @@ impl Glyphs {
         self.row = 0;
     }
 
-    /// For a screen with more characters than fit. False when it can't.
+    /// Makes room for more, and keeps what there is. False when it can't.
     pub const fn grow(&mut self) -> bool {
         let grows = self.height < TALLEST;
         if grows {
@@ -105,15 +117,17 @@ impl Glyphs {
     }
 
     fn reserve(&mut self, [width, height]: [u16; 2]) -> Option<[u16; 2]> {
-        let [mut x, mut y] = self.free;
+        // The GPU reads four bytes at a time, and a colored pixel can't be split.
+        let width = width.next_multiple_of(4);
+        let ([mut x, mut y], mut row) = (self.free, self.row);
         if u32::from(x + width) > ATLAS {
-            [x, y] = [0, y + self.row];
-            self.row = 0;
+            [x, y] = [0, y + row];
+            row = 0;
         }
         if u32::from(x + width) > ATLAS || u32::from(y) + u32::from(height) > self.height {
             return None;
         }
-        self.row = self.row.max(height);
+        self.row = row.max(height);
         self.free = [x + width, y];
         Some([x, y])
     }
@@ -134,6 +148,15 @@ mod tests {
         assert_eq!(glyphs.find("a", PLAIN, &mut uploads), first);
         assert_ne!(glyphs.find("a", Style { bold: true, ..PLAIN }, &mut uploads), first);
         assert_eq!(uploads.len(), 2);
+    }
+
+    #[test]
+    fn an_ideograph_that_no_font_has_in_bold_is_drawn_once() {
+        let (mut glyphs, mut uploads) = (Glyphs::new(26.0), vec![]);
+        let wide = Style { room: Room::Wide, ..PLAIN };
+        let plain = glyphs.find("水", wide, &mut uploads);
+        assert_eq!(glyphs.find("水", Style { bold: true, ..wide }, &mut uploads), plain);
+        assert_eq!(uploads.len(), 1);
     }
 
     #[test]

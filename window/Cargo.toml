@@ -11,6 +11,7 @@ publish.workspace = true
 bytemuck = { version = "=1.25.0", features = ["derive"] }
 pollster = "=0.4.0"
 toyterm-wire.workspace = true
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
 winit = "=0.30.13"
 

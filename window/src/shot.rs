@@ -52,10 +52,11 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
 pub fn painter(font_size: f32) -> Outcome<Painter> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & IN_PLACE,
-        ..wgpu::DeviceDescriptor::default()
-    }))?;
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: IN_PLACE,
+            ..wgpu::DeviceDescriptor::default()
+        }))?;
     Ok(Painter::new(device, queue, wgpu::TextureFormat::Rgba8Unorm, font_size))
 }
 

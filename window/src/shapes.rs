@@ -346,7 +346,7 @@ mod tests {
     /// What `text` looks like in a cell of `size`, with lines one pixel thick.
     fn picture(text: &str, size: [u16; 2]) -> Vec<String> {
         let pixels = draw(text, size, 1).expect("a shape");
-        let ink: Vec<char> = pixels.chunks(4).map(|pixel| if pixel[3] == 255 { '#' } else { '.' }).collect();
+        let ink: Vec<char> = pixels.iter().map(|ink| if *ink == 255 { '#' } else { '.' }).collect();
         ink.chunks(size[0].into()).map(|row| row.iter().collect()).collect()
     }
 
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn an_arrow_and_its_mirror_meet() {
-        let width = |text| draw(text, [10, 20], 1).unwrap().chunks(4).map(|pixel| u32::from(pixel[3])).sum::<u32>();
+        let width = |text| draw(text, [10, 20], 1).unwrap().into_iter().map(u32::from).sum::<u32>();
         assert_eq!(width("\u{e0b0}").abs_diff(width("\u{e0b2}")) / 255, 0);
         assert!(width("\u{e0b0}").abs_diff(255 * 100) < 255 * 3, "half of the cell");
     }

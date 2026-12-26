@@ -29,9 +29,10 @@ impl Quad {
     }
 
     const fn glyph([x, y]: [i16; 2], glyph: Glyph, color: Rgb) -> Self {
-        let color = if glyph.colored { [255; 3] } else { color };
+        // Nothing else is transparent, so the shader takes that for "it has its own".
+        let color = if glyph.colored { [0; 4] } else { opaque(color) };
         let position = [x.saturating_add(glyph.offset[0]), y.saturating_add(glyph.offset[1])];
-        Self { position, size: glyph.size, source: glyph.at, color: opaque(color) }
+        Self { position, size: glyph.size, source: glyph.at, color }
     }
 }
 
@@ -39,7 +40,7 @@ const fn opaque([r, g, b]: Rgb) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-/// Lets the CPU write where the GPU reads, on machines where they share memory.
+/// Lets the CPU write where the GPU reads. Every Mac can.
 pub const IN_PLACE: wgpu::Features = wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
 
 /// How to show the cursor right now, whatever style the program chose.
@@ -73,8 +74,8 @@ pub struct Painter {
     /// The size of what's painted, and the characters: what the shader reads.
     bindings: wgpu::BindGroup,
     size: [u32; 2],
-    /// Every character drawn so far, four bytes a pixel.
-    atlas: Vec<u8>,
+    /// Every character drawn so far.
+    atlas: wgpu::Buffer,
     glyphs: Glyphs,
     /// Kept between frames for its memory.
     quads: Vec<Quad>,
@@ -112,10 +113,11 @@ impl Painter {
             multiview_mask: None,
             cache: None,
         });
-        let atlas = vec![0; ATLAS as usize * ATLAS as usize * 4];
+        let glyphs = Glyphs::new(font_size);
+        let atlas = new_atlas(&device, glyphs.height());
         let size = [0, 0];
         let bindings = bind(&device, &pipeline, size, &atlas);
-        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs: Glyphs::new(font_size), quads: vec![] }
+        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![] }
     }
 
     /// Sets the size of the font, in physical pixels, and returns the size of a cell.
@@ -195,47 +197,93 @@ impl Painter {
     /// Uploads what the draw call needs and returns the quads.
     ///
     /// Not through `Queue::write_buffer` or a texture: both copy with the GPU, and one copy a
-    /// frame is enough for Metal's driver to hold 160 MB more. What changed gets a new
-    /// buffer instead, written in place.
+    /// frame is enough for Metal's driver to hold 160 MB more. The CPU writes in place instead,
+    /// and only what's new.
     fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
-        let mut again = false;
+        let mut emptied = false;
         while compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
-            // Full: start over with only what this frame uses, and then with more room for it.
-            if again && !self.glyphs.grow() {
+            if self.glyphs.grow() {
+                continue;
+            }
+            // As large as it gets: start over with only what this frame uses.
+            if emptied {
                 break;
             }
-            again = true;
+            emptied = true;
             self.glyphs.clear();
             uploads.clear();
         }
-        self.atlas.resize(ATLAS as usize * self.glyphs.height() as usize * 4, 0);
-        let changed = self.size != size || !uploads.is_empty();
-        for upload in &uploads {
-            stamp(&mut self.atlas, upload);
-        }
-        if changed {
-            self.size = size;
+        let room = atlas_size(self.glyphs.height());
+        let resized = self.size != size;
+        self.size = size;
+        if self.atlas.size() != room {
+            self.replace_atlas(room.min(self.atlas.size()));
+        } else if resized {
             self.bindings = bind(&self.device, &self.pipeline, size, &self.atlas);
         }
+        self.write(&uploads);
         filled_buffer(&self.device, wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&self.quads))
     }
-}
 
-/// Copies a character to its place in the atlas.
-fn stamp(atlas: &mut [u8], Upload { glyph, pixels }: &Upload) {
-    let [x, y] = glyph.at.map(usize::from);
-    let (width, stride) = (usize::from(glyph.size[0]) * 4, ATLAS as usize * 4);
-    for (row, line) in pixels.chunks_exact(width.max(1)).enumerate() {
-        atlas[(y + row) * stride + x * 4..][..width].copy_from_slice(line);
+    /// Makes one of the size that the glyphs need, with the first `kept` bytes of the old one.
+    fn replace_atlas(&mut self, kept: u64) {
+        let atlas = new_atlas(&self.device, self.glyphs.height());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_buffer_to_buffer(&self.atlas, 0, &atlas, 0, kept);
+        self.queue.submit([encoder.finish()]);
+        self.atlas = atlas;
+        self.bindings = bind(&self.device, &self.pipeline, self.size, &self.atlas);
+    }
+
+    /// Copies new characters to their places in the atlas.
+    fn write(&self, uploads: &[Upload]) {
+        if uploads.is_empty() {
+            return;
+        }
+        // It waits for the last frame, which is on the screen by now.
+        self.atlas.map_async(wgpu::MapMode::Write, .., |_| ());
+        let done = self.device.poll(wgpu::PollType::wait_indefinitely());
+        done.expect("the GPU finishes a frame");
+        let mut atlas = self.atlas.get_mapped_range_mut(..).expect("it was just mapped");
+        for Upload { glyph, pixels } in uploads {
+            let [x, y] = glyph.at.map(usize::from);
+            let width = usize::from(glyph.size[0]) * if glyph.colored { 4 } else { 1 };
+            for (row, line) in pixels.chunks_exact(width.max(1)).enumerate() {
+                let start = (y + row) * ATLAS as usize + x;
+                atlas.slice(start..start + width).copy_from_slice(line);
+            }
+        }
+        drop(atlas);
+        self.atlas.unmap();
     }
 }
 
-fn bind(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, size: [u32; 2], atlas: &[u8]) -> wgpu::BindGroup {
+fn new_atlas(device: &wgpu::Device, height: u32) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("atlas"),
+        size: atlas_size(height),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::MAP_WRITE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn atlas_size(height: u32) -> u64 {
+    u64::from(ATLAS) * u64::from(height)
+}
+
+fn bind(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    size: [u32; 2],
+    atlas: &wgpu::Buffer,
+) -> wgpu::BindGroup {
     #[expect(clippy::cast_precision_loss, reason = "no screen has 16 million pixels a side")]
     let size = size.map(|side| side as f32);
     let size = filled_buffer(device, wgpu::BufferUsages::UNIFORM, bytemuck::bytes_of(&size));
-    let atlas = filled_buffer(device, wgpu::BufferUsages::STORAGE, atlas);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("cells"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -248,11 +296,10 @@ fn bind(device: &wgpu::Device, pipeline: &wgpu::RenderPipeline, size: [u32; 2], 
 
 /// A buffer that holds `bytes`, which can't be empty.
 fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8]) -> wgpu::Buffer {
-    let in_place = device.features().contains(IN_PLACE);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: bytes.len() as u64,
-        usage: usage | if in_place { wgpu::BufferUsages::MAP_WRITE } else { wgpu::BufferUsages::empty() },
+        usage: usage | wgpu::BufferUsages::MAP_WRITE,
         mapped_at_creation: true,
     });
     buffer.get_mapped_range_mut(..).expect("it was created mapped").copy_from_slice(bytes);
@@ -488,12 +535,63 @@ mod tests {
     fn a_screen_with_more_characters_than_the_atlas_holds_is_drawn_whole() {
         let characters: Vec<char> = ('\u{4e00}'..).take(1000).collect();
         let mut painter = shot::painter(48.0).expect("a GPU, or something that acts as one");
+        let height = painter.glyphs.height();
         let crowded = rows(&mut painter, &characters);
-        assert!(painter.glyphs.height() > ATLAS, "they don't fit at first");
+        assert!(painter.glyphs.height() > height, "they don't fit at first");
         for (row, alone) in crowded.iter().zip(characters.chunks(40)) {
             painter.glyphs = Glyphs::new(48.0);
             assert!(row.iter().any(|&level| level > 0 && level < 255), "there are letters in it");
             assert!(*row == rows(&mut painter, alone)[0], "{alone:?} look the same with the others and without");
         }
+    }
+
+    /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large
+    /// screen of a benchmark that no cache survives.
+    #[test]
+    #[ignore = "it measures; run it alone, in release"]
+    fn new_characters_in_every_frame() {
+        const COLS: u16 = 78;
+        const FRAMES: u32 = 150;
+        let mut painter = shot::painter(48.0).expect("a GPU, or something that acts as one");
+        let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
+        let size = wgpu::Extent3d { width: width * u32::from(COLS), height: height * 20, depth_or_array_layers: 1 };
+        let texture = painter.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: painter.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut seed = 1_u32;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % below
+        };
+        let mut times = vec![];
+        for _ in 0..FRAMES {
+            let cells = (0..780).flat_map(|_| {
+                let mut wide = cell(&char::from_u32(0x4e00 + random(20_901)).expect("an ideograph").to_string(), None);
+                let style = random(8);
+                wide.look = Look { wide: true, bold: style == 0, italic: style == 1, ..Look::default() };
+                [wide, cell("", None)]
+            });
+            let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
+            let started = std::time::Instant::now();
+            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, margin: 0 };
+            painter.paint(&view, [size.width, size.height], scene);
+            times.push(started.elapsed());
+            painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
+        }
+        let height = painter.glyphs.height();
+        for (name, times) in [("first", &mut times[..30].to_vec()), ("last", &mut times[120..].to_vec())] {
+            times.sort_unstable();
+            println!("{name} 30 frames: half take {:.1?}, the slowest {:.1?}", times[15], times[29]);
+        }
+        println!("the atlas has {} MB", atlas_size(height) >> 20);
     }
 }
