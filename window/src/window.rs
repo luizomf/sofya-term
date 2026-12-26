@@ -439,7 +439,7 @@ impl TerminalWindow {
     /// Closes one whose session is over, or is another window's now.
     pub fn lose(&mut self, tab: u64) {
         if let Some(index) = self.tabs.iter().position(|one| one.id == tab) {
-            self.remove(index).is_over();
+            self.remove(index).forget_note();
         }
     }
 

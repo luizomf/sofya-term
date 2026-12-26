@@ -71,8 +71,8 @@ impl Tab {
         self.note.renew(&self.place);
     }
 
-    /// Its session is over, or is another window's now, which wrote so.
-    pub fn is_over(&self) {
+    /// Its session is over, and it does not come back. Or another window has it now, and wrote so.
+    pub fn forget_note(&self) {
         if Note::read(&self.place).is_some_and(|note| note.window == self.note.window) {
             forget(&self.place);
         }
@@ -164,10 +164,10 @@ mod tests {
         assert_eq!(Note::read(&tab.place), Some(tab.note.clone()));
         let theirs = Note { window: 2, ..Note::default() };
         theirs.write(&tab.place);
-        tab.is_over();
+        tab.forget_note();
         assert_eq!(Note::read(&tab.place), Some(theirs));
         tab.note.write(&tab.place);
-        tab.is_over();
+        tab.forget_note();
         assert_eq!(Note::read(&tab.place), None);
         fs::remove_dir_all(tab.place.socket.parent().unwrap()).unwrap();
     }
