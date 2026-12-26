@@ -259,12 +259,13 @@ impl TerminalWindow {
         match event {
             WindowEvent::CloseRequested => return Some(Wish::Close),
             WindowEvent::RedrawRequested => self.paint(),
+            // After a change of scale too, as when it moves to another display: winit says so first,
+            // with the size still to come, and a program would be told of one that never was.
             WindowEvent::Resized(size) => {
                 (self.config.width, self.config.height) = (size.width.max(1), size.height.max(1));
                 self.surface.configure(&self.device, &self.config);
                 self.fit();
             }
-            WindowEvent::ScaleFactorChanged { .. } => self.fit(),
             WindowEvent::Focused(focused) => {
                 if !focused {
                     self.note_area(); // it may crash later

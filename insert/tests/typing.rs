@@ -4,7 +4,7 @@
 
 use std::{
     cell::RefCell,
-    env, fs,
+    env, fs, mem,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -32,6 +32,8 @@ struct App {
     window: Option<Window>,
     /// The text that was reported, and the keys, in brackets.
     heard: String,
+    /// The window has another scale, and its new size should be next.
+    rescaled: bool,
     /// What was dropped.
     dropped: Rc<RefCell<Vec<String>>>,
     end: Option<Instant>,
@@ -60,6 +62,10 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let rescaled = matches!(event, WindowEvent::ScaleFactorChanged { .. });
+        if mem::replace(&mut self.rescaled, rescaled) {
+            assert!(matches!(event, WindowEvent::Resized(_)), "the terminal waits for it to fit again: {event:?}");
+        }
         match event {
             WindowEvent::Ime(Ime::Commit(text)) => self.heard += &text,
             WindowEvent::KeyboardInput {
@@ -157,6 +163,7 @@ fn main() {
     events.with_activation_policy(ActivationPolicy::Prohibited);
     let mut app = App::default();
     events.build().expect("the main thread").run_app(&mut app).expect("an app");
+    assert!(!app.rescaled, "a new scale, and no size after it");
     assert_eq!(app.heard, PICKED.concat() + "[a]🔪[b][\\r]", "each once, and in order");
     let [files, real, address] = &app.dropped.borrow()[..] else { panic!("{:?}", app.dropped) };
     assert_eq!(files, "/a\\ b/ate\u{301}.png /c");
