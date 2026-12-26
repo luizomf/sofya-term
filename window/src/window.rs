@@ -29,7 +29,7 @@ use winit::{
 use crate::{
     Outcome,
     chrome::{Chrome, pick_emoji},
-    keys::{self, Shortcut},
+    keys::{self, Shortcut, Side},
     link::{Link, News},
     memory,
     open::open,
@@ -110,6 +110,7 @@ pub struct TerminalWindow {
     font_size: f32,
     title: String,
     modifiers: ModifiersState,
+    option: Side,
     focused: bool,
     /// Nobody can see it, so nothing is drawn.
     hidden: bool,
@@ -194,6 +195,7 @@ impl TerminalWindow {
             font_size,
             title: String::new(),
             modifiers: ModifiersState::empty(),
+            option: Side::Left,
             focused,
             hidden: false,
             last_key: now,
@@ -278,6 +280,7 @@ impl TerminalWindow {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
+                self.option = Side::of(modifiers);
                 self.seek_address();
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
@@ -286,7 +289,7 @@ impl TerminalWindow {
                     if pressed {
                         return self.obey(shortcut);
                     }
-                } else if let Some(key) = keys::translate(&event, self.modifiers) {
+                } else if let Some(key) = keys::translate(&event, self.modifiers, self.option) {
                     if pressed {
                         self.last_key = Instant::now();
                         self.window.set_cursor_visible(false); // until the mouse moves
