@@ -16,6 +16,8 @@ import tempfile
 from pathlib import Path
 
 TABS = 10
+# Where the window of `just bench sofya` was.
+LAST = Path.home() / ".local/state/sofya-dev/bench.window"
 
 
 def main() -> None:
@@ -28,6 +30,9 @@ def main() -> None:
         front = order == TABS // 2
         note = [f"another-start 1 {order} {int(front)}", "", *(command if front else [])]
         (sessions / f"{order + 2}.tab").write_text("\0".join(note))
+        # On the same screen as the window with one tab: not all of them draw as often.
+        if LAST.exists():
+            shutil.copy(LAST, sessions / f"{order + 2}.window")
     environment = os.environ | {"XDG_RUNTIME_DIR": str(runtime)}
     subprocess.run([sofya, "--font-size", "10.5", "--pace", pace], env=environment, check=False)
     for lock in sessions.glob("*.lock"):
