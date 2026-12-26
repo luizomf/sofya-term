@@ -139,7 +139,7 @@ pub fn servers() -> Outcome<Vec<Server>> {
 
 /// The process of a server that answers: one that left leaves its number, which may be another
 /// program's by now. To try its lock would tell too, and make one that is just starting give up.
-fn alive(place: &Place) -> Option<u32> {
+pub fn alive(place: &Place) -> Option<u32> {
     UnixStream::connect(&place.socket).ok().and_then(|_| server(place).0)
 }
 

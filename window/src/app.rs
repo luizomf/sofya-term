@@ -13,7 +13,7 @@ use crate::{
     Outcome,
     link::News,
     painter::Gpu,
-    quit::may_quit,
+    quit::{end_one, may_quit},
     report,
     sessions::{self, Session, note},
     tab::Told,
@@ -212,6 +212,10 @@ impl ApplicationHandler<Told> for App {
                 let (sessions, place) = window.close_all();
                 self.closed.push(Closed { window: window.born, place, sessions });
                 self.settle(events, Ok(()));
+            }
+            Some(Wish::End) => {
+                let ended = end_one(&window.tab().place);
+                self.settle(events, ended);
             }
             Some(Wish::OpenTab) => {
                 let place = window.next();

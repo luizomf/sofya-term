@@ -1,4 +1,5 @@
-//! Command Q: the shells end with the windows, unless one is busy and its user has second thoughts.
+//! What ends shells: Command Q all of them, and Shift Command W the one that shows. When something
+//! runs in them the user is asked first, and may have second thoughts.
 
 use std::{collections::HashMap, path::Path, process::Command};
 
@@ -6,10 +7,11 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn};
 use objc2_foundation::{NSAppleEventManager, NSString, ns_string};
 use rustix::process::{Pid, Signal, kill_process};
+use sofya_wire::Place;
 
 use crate::{
     Outcome, report,
-    sessions::{Server, servers},
+    sessions::{Server, alive, servers},
 };
 
 /// In the event that ends the user's session: why it does. One from the Dock doesn't say.
@@ -33,34 +35,66 @@ pub fn may_quit() -> bool {
 /// False if the user would rather not.
 fn end_all() -> Outcome<bool> {
     let found = servers()?;
-    let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
-    let listed = listed.map(|listed| String::from_utf8_lossy(&listed.stdout).into_owned()).unwrap_or_default();
-    let busy = busy(&found, &parse(&listed));
-    if !busy.is_empty() && !confirm(&busy) {
+    let busy = what_runs(&found);
+    if !busy.is_empty() && !QUIT.confirm(&busy) {
         return Ok(false);
     }
     // The answer may have taken long. Those that left meanwhile may have left their number to
     // another program, and nobody was asked about those that came.
     let asked = |server: &Server| found.iter().any(|before| before.process == server.process);
-    for Server { process, .. } in servers()?.into_iter().filter(asked) {
-        let process = process.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
-        // It fails when that one has just left. The shell hears that its terminal is gone.
-        let _ = kill_process(process, Signal::TERM);
-    }
+    servers()?.into_iter().filter(asked).try_for_each(|server| end(server.process))?;
     Ok(true)
 }
 
-fn confirm(busy: &[String]) -> bool {
-    let Some(main) = MainThreadMarker::new() else { return false };
-    let alert = NSAlert::new(main);
-    alert.setMessageText(ns_string!("Quit Sofya and end what is running?"));
-    alert.setInformativeText(&NSString::from_str(&format!(
-        "Still running: {}.\n\nCommand W closes a window and leaves its shell running.",
-        busy.join(", ")
-    )));
-    alert.addButtonWithTitle(ns_string!("Quit"));
-    alert.addButtonWithTitle(ns_string!("Cancel"));
-    alert.runModal() == NSAlertFirstButtonReturn
+/// Ends the shell of one session, if its user doesn't mind. Its tab closes when it's gone.
+pub fn end_one(place: &Place) -> Outcome<()> {
+    // One that isn't there has just left, and its tab is about to know.
+    let Some(process) = alive(place) else { return Ok(()) };
+    let busy = what_runs(&[Server { process, seen: true }]);
+    // The answer may have taken long here too.
+    if (busy.is_empty() || END.confirm(&busy)) && alive(place) == Some(process) {
+        end(process)?;
+    }
+    Ok(())
+}
+
+/// The shell hears that its terminal is gone.
+fn end(server: u32) -> Outcome<()> {
+    let process = server.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
+    let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
+    Ok(())
+}
+
+struct Question {
+    text: &'static str,
+    /// What leaves the shells alone.
+    instead: &'static str,
+    yes: &'static str,
+}
+
+const QUIT: Question = Question {
+    text: "Quit Sofya and end what is running?",
+    instead: "Command W closes a tab and leaves its shell running.",
+    yes: "Quit",
+};
+
+const END: Question = Question {
+    text: "End this shell and what is running in it?",
+    instead: "Command W closes the tab and leaves its shell running.",
+    yes: "End",
+};
+
+impl Question {
+    fn confirm(&self, busy: &[String]) -> bool {
+        let Some(main) = MainThreadMarker::new() else { return false };
+        let alert = NSAlert::new(main);
+        alert.setMessageText(&NSString::from_str(self.text));
+        let still = format!("Still running: {}.\n\n{}", busy.join(", "), self.instead);
+        alert.setInformativeText(&NSString::from_str(&still));
+        alert.addButtonWithTitle(&NSString::from_str(self.yes));
+        alert.addButtonWithTitle(ns_string!("Cancel"));
+        alert.runModal() == NSAlertFirstButtonReturn
+    }
 }
 
 struct Process<'a> {
@@ -86,6 +120,12 @@ fn parse(listed: &str) -> Vec<Process<'_>> {
 fn word(line: &str) -> Option<(&str, &str)> {
     let line = line.trim_start();
     line.split_once(' ').or_else(|| (!line.is_empty()).then_some((line, "")))
+}
+
+fn what_runs(servers: &[Server]) -> Vec<String> {
+    let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
+    let listed = listed.map(|listed| String::from_utf8_lossy(&listed.stdout).into_owned()).unwrap_or_default();
+    busy(servers, &parse(&listed))
 }
 
 /// What would be lost: the names of programs that aren't a shell waiting for its user. A server
@@ -129,6 +169,12 @@ fn has_script(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        env, fs,
+        os::unix::{net::UnixListener, process::ExitStatusExt},
+        process,
+    };
+
     use super::*;
 
     fn found(listed: &str) -> Vec<String> {
@@ -170,5 +216,24 @@ mod tests {
     #[test]
     fn a_command_instead_of_a_shell_is_busy() {
         assert_eq!(found("11 10 ttys001 top\n"), ["top"]);
+    }
+
+    /// A program that runs nothing stands for a server whose shell waits.
+    #[test]
+    fn ending_one_shell_leaves_the_others() {
+        let directory = env::temp_dir().join(format!("sofya-end-{}", process::id()));
+        let [mut one, mut other] = [(); 2].map(|()| Command::new("/bin/sleep").arg("100").spawn().unwrap());
+        let [mine, theirs, left] = ["main", "2", "3"].map(|name| Place::inside(&directory, name).unwrap());
+        fs::write(&mine.lock, format!("{} 5", one.id())).unwrap();
+        fs::write(&theirs.lock, format!("{} 5", other.id())).unwrap();
+        fs::write(&left.lock, format!("{} 5", other.id())).unwrap();
+        let _listening = [&mine, &theirs].map(|place| UnixListener::bind(&place.socket).unwrap());
+        end_one(&left).unwrap(); // nobody answers there, and the number may be anyone's
+        end_one(&mine).unwrap();
+        assert_eq!(one.wait().unwrap().signal(), Some(Signal::TERM.as_raw()));
+        assert_eq!(other.try_wait().unwrap(), None, "it goes on");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

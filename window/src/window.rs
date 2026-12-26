@@ -68,6 +68,8 @@ pub enum Wish {
     Close,
     /// The window, with all its tabs.
     CloseAll,
+    /// The shell of the tab that shows.
+    End,
 }
 
 /// Where the contents of a window are, in physical pixels.
@@ -287,7 +289,8 @@ impl TerminalWindow {
         self.font_size
     }
 
-    fn tab(&self) -> &Tab {
+    /// The one that shows.
+    pub fn tab(&self) -> &Tab {
         &self.tabs[self.current]
     }
 
@@ -562,6 +565,7 @@ impl TerminalWindow {
             Shortcut::OpenTab => return Some(Wish::OpenTab),
             Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
+            Shortcut::End => return Some(Wish::End),
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),
             Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
             Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),

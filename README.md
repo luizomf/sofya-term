@@ -25,9 +25,9 @@ target/release/sofya --shot window.ppm             # no window: a picture of it 
 `just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
 
 A session ends when its shell does, and goes on when its window is closed or crashes.
-Opening Sofya brings back every session that has no window, each where it was. Command Q is the one
-that ends them all, and asks first when something is running. What runs inside tmux goes on even
-then, since tmux keeps it.
+Opening Sofya brings back every session that has no window, each where it was. Shift Command W
+ends one, and Command Q ends them all: both ask first when something is running. What runs inside
+tmux goes on even then, since tmux keeps it.
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
@@ -48,6 +48,7 @@ Linux too, and nobody tried yet.
 | Shift Control Tab, Shift Command [ | to the one before |
 | Command M | minimize the window |
 | Command W | close the tab, and the window with its last one; the shell goes on |
+| Shift Command W | end the shell of the tab, and close it |
 | Shift Command T | bring back the last tab or window that was closed |
 | Command Q | end every shell, and quit |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |

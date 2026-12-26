@@ -32,12 +32,16 @@ pub enum Shortcut {
     Reopen,
     /// The tab, and the window with its last one.
     Close,
+    /// The shell of the tab, which closes with it.
+    End,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
     Type(&'static str),
 }
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
-    find_shortcut(&event.key_without_modifiers(), modifiers)
+    let shortcut = find_shortcut(&event.key_without_modifiers(), modifiers);
+    // A key held down a little long doesn't end one shell after the other.
+    shortcut.filter(|shortcut| *shortcut != Shortcut::End || !event.repeat)
 }
 
 fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
@@ -49,6 +53,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
+        // These and no other, since it can't be undone.
+        Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("[" | "{") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}") if command && modifiers.shift_key() => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
@@ -246,6 +252,16 @@ mod tests {
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));
         assert_eq!((tab(ModifiersState::empty()), tab(shift)), (None, None), "which programs know");
+    }
+
+    #[test]
+    fn a_shell_ends_by_no_other_key() {
+        let (command, control, shift) = (ModifiersState::SUPER, ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let find = |modifiers| find_shortcut(&Logical::Character("w".into()), modifiers);
+        assert_eq!((find(command), find(command | shift)), (Some(Shortcut::Close), Some(Shortcut::End)));
+        for modifiers in [shift, control | shift, command | control | shift, command | ModifiersState::ALT | shift] {
+            assert_eq!(find(modifiers), None);
+        }
     }
 
     #[test]
