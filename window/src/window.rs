@@ -5,17 +5,19 @@
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
 use std::{
+    fmt,
     fs::File,
     io::{LineWriter, Write},
     mem,
     ops::RangeInclusive,
     path::Path,
+    str::FromStr,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use arboard::Clipboard;
-use sofya_wire::{Act, Button, Pointer, Request, Size, VERSION};
+use sofya_wire::{Act, Button, Place, Pointer, Request, Size, VERSION};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
@@ -28,10 +30,11 @@ use crate::{
     Outcome,
     chrome::Chrome,
     keys::{self, Shortcut},
-    link::{Link, News, Which},
+    link::{Link, News},
     memory,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
+    sessions::{Session, write_note},
     theme::THEME,
 };
 
@@ -54,7 +57,43 @@ const LINES_PER_NOTCH: f32 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wish {
     Open,
+    Reopen,
     Close,
+}
+
+/// Where the contents of a window are, in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+}
+
+impl Area {
+    pub fn has_middle_in(&self, corner: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> bool {
+        let inside = |at: i32, length: u32, from: i32, room: u32| {
+            (from..from.saturating_add_unsigned(room)).contains(&at.saturating_add_unsigned(length / 2))
+        };
+        inside(self.position.x, self.size.width, corner.x, size.width)
+            && inside(self.position.y, self.size.height, corner.y, size.height)
+    }
+}
+
+impl fmt::Display for Area {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { position: PhysicalPosition { x, y }, size: PhysicalSize { width, height } } = self;
+        write!(to, "{x} {y} {width} {height}")
+    }
+}
+
+impl FromStr for Area {
+    type Err = Box<dyn std::error::Error>;
+
+    fn from_str(text: &str) -> Outcome<Self> {
+        let words: Vec<_> = text.split_whitespace().collect();
+        let [x, y, width, height] = words[..] else { return Err("an area has four numbers".into()) };
+        let position = PhysicalPosition::new(x.parse()?, y.parse()?);
+        Ok(Self { position, size: PhysicalSize::new(width.parse()?, height.parse()?) })
+    }
 }
 
 pub struct TerminalWindow {
@@ -65,6 +104,8 @@ pub struct TerminalWindow {
     device: wgpu::Device,
     painter: Painter,
     link: Link,
+    session: String,
+    place: Place,
     grid: Size,
     font_size: f32,
     title: String,
@@ -86,14 +127,14 @@ pub struct TerminalWindow {
 }
 
 impl TerminalWindow {
-    /// The same size as `beside` and a little to its right and below, not to hide it.
+    /// In this area, or wherever the system likes.
     pub fn open(
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
         proxy: &EventLoopProxy<(WindowId, News)>,
-        which: Which<'_>,
+        session: Session,
         font_size: f32,
-        beside: Option<&Self>,
+        area: Option<Area>,
         pace: Option<&Path>,
     ) -> Outcome<Self> {
         let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
@@ -104,13 +145,8 @@ impl TerminalWindow {
             attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         }
         attributes = Chrome::attributes(attributes);
-        if let Some(Self { window, .. }) = beside.filter(|beside| beside.window.fullscreen().is_none()) {
-            let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(window.scale_factor());
-            // winit takes the position it's given for that of the contents, below the title.
-            let PhysicalPosition { x, y } = window.inner_position()?;
-            attributes = attributes
-                .with_inner_size(window.inner_size())
-                .with_position(PhysicalPosition::new(x + step.x, y + step.y));
+        if let Some(Area { position, size }) = area {
+            attributes = attributes.with_inner_size(size).with_position(position);
         }
         let window = Arc::new(events.create_window(attributes)?);
         // Without this a dead key loses its accent.
@@ -134,7 +170,8 @@ impl TerminalWindow {
         let grid = grid_size([width, height], margin(scale), painter.set_font_size(font_size * scale));
         let (proxy, id) = (proxy.clone(), window.id());
         let attach = Request::Attach { version: VERSION, size: grid, colors: Box::new(THEME) };
-        let link = Link::open(which, &attach, move |news| {
+        let (name, files) = (session.name.clone(), session.place.clone());
+        let link = Link::open(session, &attach, move |news| {
             let _ = proxy.send_event((id, news)); // it fails when the app is gone, and nobody is left to tell
         })?;
         let focused = window.has_focus();
@@ -148,6 +185,8 @@ impl TerminalWindow {
             device: device.clone(),
             painter,
             link,
+            session: name,
+            place: files,
             grid,
             font_size,
             title: String::new(),
@@ -170,6 +209,31 @@ impl TerminalWindow {
 
     pub const fn font_size(&self) -> f32 {
         self.font_size
+    }
+
+    /// The name of the session it shows.
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// None in full screen, where it's the screen's and not its own.
+    fn area(&self) -> Option<Area> {
+        let position = self.window.inner_position().ok().filter(|_| self.window.fullscreen().is_none())?;
+        Some(Area { position, size: self.window.inner_size() })
+    }
+
+    /// The same size and a little to the right and below, not to hide this one.
+    pub fn area_beside(&self) -> Option<Area> {
+        let Area { position: PhysicalPosition { x, y }, size } = self.area()?;
+        let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(self.window.scale_factor());
+        Some(Area { position: PhysicalPosition::new(x + step.x, y + step.y), size })
+    }
+
+    /// Writes down where the window is, for the next one that shows this session.
+    pub fn note_area(&self) {
+        if let Some(area) = self.area() {
+            write_note(&self.place, &area.to_string());
+        }
     }
 
     pub fn hear(&mut self, news: News) {
@@ -195,6 +259,9 @@ impl TerminalWindow {
             }
             WindowEvent::ScaleFactorChanged { .. } => self.fit(),
             WindowEvent::Focused(focused) => {
+                if !focused {
+                    self.note_area(); // it may crash later
+                }
                 self.focused = focused;
                 self.last_key = Instant::now();
                 self.link.send(&Request::Focus(focused));
@@ -250,6 +317,7 @@ impl TerminalWindow {
     fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
         match shortcut {
             Shortcut::Open => return Some(Wish::Open),
+            Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
             Shortcut::Copy => self.link.send(&Request::Copy),
             Shortcut::Paste => match Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
@@ -469,5 +537,15 @@ mod tests {
         assert_eq!(grid(832, 512), (80, 24));
         assert_eq!(grid(831, 511), (79, 23));
         assert_eq!(grid(0, 0), (1, 1), "a window being minimized");
+    }
+
+    #[test]
+    fn a_window_comes_back_only_where_it_can_be_seen() {
+        let area: Area = "-100 40 960 640".parse().unwrap();
+        assert_eq!(area.to_string(), "-100 40 960 640");
+        let screen = PhysicalSize::new(1920, 1080);
+        assert!(area.has_middle_in(PhysicalPosition::new(0, 0), screen));
+        assert!(!area.has_middle_in(PhysicalPosition::new(1920, 0), screen), "that one is on the right");
+        assert!("".parse::<Area>().is_err() && "1 2 3".parse::<Area>().is_err());
     }
 }

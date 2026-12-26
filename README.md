@@ -16,7 +16,7 @@ source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 
 ```sh
 cargo build --release                              # both programs, which stay side by side
-target/release/sofya                               # a shell you left, or a new one
+target/release/sofya                               # the shells you left, or a new one
 target/release/sofya --session notes -e vim        # another session, with something else in it
 target/release/sofya --font-size 24
 target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
@@ -24,9 +24,10 @@ target/release/sofya --shot window.ppm             # no window: a picture of it 
 
 `just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
 
-A session ends when its shell does, and goes on when its window is closed. The next window that
-opens brings back the first session that has none, so none is lost: a new shell starts only when
-all of them can be seen. With `--session`, a window takes the session from the one that has it.
+A session ends when its shell does, and goes on when its window is closed or crashes.
+Opening Sofya brings back every session that has no window, each where it was. Command Q is the one
+that ends them all, and asks first when something is running. What runs inside tmux goes on even
+then, since tmux keeps it.
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
@@ -39,9 +40,11 @@ Linux too, and nobody tried yet.
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
-| Command N | another window: a shell that was left, or a new one |
+| Command N | a new shell |
 | Command M | minimize the window |
-| Command W, Command Q | close the window, or all of them; the shells go on |
+| Command W | close the window; its shell goes on |
+| Shift Command T | bring back the last window that was closed |
+| Command Q | end every shell, and quit |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |
@@ -80,6 +83,7 @@ helps to know what a yes means:
 | `server` | `sofya-server`: the PTY, the emulator, and the way keys are written for the program |
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
+| `quit` | lets the window ask before the app quits |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or

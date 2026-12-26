@@ -20,6 +20,8 @@ pub enum Shortcut {
     Bar,
     Minimize,
     Open,
+    /// The last window that was closed.
+    Reopen,
     Close,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
     Type(&'static str),
@@ -36,6 +38,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("f") if command && modifiers.control_key() => Shortcut::FullScreen,
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
+        Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
         _ if more || command == option => return None,
         Logical::Named(NamedKey::ArrowLeft) => Shortcut::Type(if command { "\x01" } else { "\x1bb" }),
         Logical::Named(NamedKey::ArrowRight) => Shortcut::Type(if command { "\x05" } else { "\x1bf" }),
@@ -157,6 +160,7 @@ mod tests {
         assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Bar));
         assert_eq!(find("d", command), None);
+        assert_eq!(find("t", command | ModifiersState::SHIFT), Some(Shortcut::Reopen));
         let left = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowLeft), modifiers);
         assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
         assert_eq!(left(command), Some(Shortcut::Type("\x01")), "to the start of the line");

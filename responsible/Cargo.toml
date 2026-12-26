@@ -10,7 +10,7 @@ publish.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "=0.2.192"
 
-# The only crate with unsafe code, so that the others go on without any.
+# Unsafe code stays in crates like this one, so that the others go on without any.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

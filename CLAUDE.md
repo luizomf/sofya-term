@@ -18,6 +18,8 @@ just app      # builds target/Sofya.app
 just bench    # memory, CPU and speed: `just bench sofya ghostty` puts them side by side
 ```
 
+It takes a Mac: Core Text draws the letters, and there is no other way yet.
+
 `just check` is there to help you. It's as strict as we could make it because a machine can point
 at the file and line the moment something looks doubtful, and you keep your attention for the
 design. Run it often, and read what it says as a colleague's note: it's usually right about the
@@ -38,7 +40,7 @@ next one of us hears about it right away.
 | `wire` | what the two programs say to each other |
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
-| `responsible` | the one call that needs unsafe code, which the others forbid |
+| `responsible`, `quit` | the two calls that need unsafe code, which the others forbid |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar and the handle that moves
 the window. The painter gets a scene and some rectangles to put over it, and knows of neither.

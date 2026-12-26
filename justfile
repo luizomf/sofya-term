@@ -27,6 +27,7 @@ lint:
 python:
     @ruff format --quiet --diff . || { echo "not formatted: run just fix"; exit 1; }
     @ruff check --quiet --output-format concise .
+    @mkdir -p target
     @ty check --output-format concise . > target/ty.txt 2>&1 || { cat target/ty.txt; exit 1; }
 
 # ShellCheck doesn't read zsh, which gets its own look at the syntax.
@@ -42,6 +43,7 @@ spelling:
 # Licenses, known holes, where the code comes from, and what nothing uses
 [private]
 dependencies:
+    @mkdir -p target
     @cargo deny --locked --log-level error check --hide-inclusion-graph > target/deny.txt 2>&1 || { cat target/deny.txt; exit 1; }
     @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
 

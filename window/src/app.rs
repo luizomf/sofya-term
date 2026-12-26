@@ -11,10 +11,12 @@ use winit::{
 
 use crate::{
     Outcome,
-    link::{News, Which},
+    link::News,
     painter::Gpu,
+    quit::may_quit,
     report,
-    window::{TerminalWindow, Wish},
+    sessions::{self, Session, note},
+    window::{Area, TerminalWindow, Wish},
 };
 
 #[derive(Clone)]
@@ -32,19 +34,24 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn which(&self) -> Which<'_> {
-        match &self.session {
-            Some(session) => Which::Named(session, &self.command),
-            None if self.command.is_empty() => Which::Free,
-            None => Which::New(&self.command),
+    /// Those to show: the one that was asked for, or all that lost their window, or a new one.
+    pub fn sessions(&self) -> Outcome<Vec<Session>> {
+        if let Some(name) = &self.session {
+            return Ok(vec![sessions::join(name, &self.command)?]);
         }
+        let mut found = if self.command.is_empty() { sessions::unseen()? } else { vec![] };
+        if found.is_empty() {
+            found.push(sessions::start_new(&self.command)?);
+        }
+        Ok(found)
     }
 }
 
 /// Until the last window is closed, which the shells don't notice.
 pub fn run(options: Options) -> Outcome<()> {
     let events = EventLoop::with_user_event().build()?;
-    let mut app = App { options, proxy: events.create_proxy(), gpu: None, windows: vec![], error: None };
+    let mut app =
+        App { options, proxy: events.create_proxy(), gpu: None, windows: vec![], closed: vec![], error: None };
     events.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
 }
@@ -55,18 +62,50 @@ struct App {
     /// All the windows draw with the same one. The first of them finds it.
     gpu: Option<Gpu>,
     windows: Vec<TerminalWindow>,
+    /// The sessions of windows that were closed, the last one at the end.
+    closed: Vec<String>,
     /// Why the last window closed, when it wasn't the user's wish.
     error: Option<Box<dyn std::error::Error>>,
 }
 
 impl App {
-    fn open(&mut self, events: &ActiveEventLoop, which: Which<'_>, beside: Option<WindowId>) -> Outcome<()> {
-        let beside = self.windows.iter().find(|window| Some(window.id()) == beside);
-        let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
+    fn open(&mut self, events: &ActiveEventLoop, session: Session, area: Option<Area>, font_size: f32) -> Outcome<()> {
         // It has room for the frames of one window.
-        let pace = self.options.pace.as_deref().filter(|_| beside.is_none());
-        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, which, font_size, beside, pace)?;
+        let pace = self.options.pace.as_deref().filter(|_| self.windows.is_empty());
+        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, session, font_size, area, pace)?;
         self.windows.push(window);
+        Ok(())
+    }
+
+    /// Those whose windows are gone, each where it was.
+    fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
+        for session in self.options.sessions()? {
+            self.reopen(events, session)?;
+        }
+        Ok(())
+    }
+
+    fn reopen(&mut self, events: &ActiveEventLoop, session: Session) -> Outcome<()> {
+        let area = note(&session.place).parse().ok().filter(|area| is_visible(events, area));
+        let font_size = self.windows.last().map_or(self.options.font_size, TerminalWindow::font_size);
+        self.open(events, session, area, font_size)
+    }
+
+    /// A new shell, in a window beside this one.
+    fn open_beside(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
+        let beside = self.windows.iter().find(|window| window.id() == id);
+        let area = beside.and_then(TerminalWindow::area_beside);
+        let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
+        self.open(events, sessions::start_new(&[])?, area, font_size)
+    }
+
+    /// Brings back the last window that was closed and whose shell is still there.
+    fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
+        while let Some(name) = self.closed.pop() {
+            if let Some(session) = sessions::take(&name)? {
+                return self.reopen(events, session);
+            }
+        }
         Ok(())
     }
 
@@ -96,8 +135,10 @@ impl ApplicationHandler<(WindowId, News)> for App {
                 // Or a Mac set to prefer tabs makes one of each new window.
                 events.set_allows_automatic_window_tabbing(false);
             }
-            let options = self.options.clone();
-            let opened = self.open(events, options.which(), None);
+            if !sofya_quit::ask_first(may_quit) {
+                eprintln!("quitting will leave the shells running");
+            }
+            let opened = self.open_all(events);
             self.settle(events, opened);
         }
     }
@@ -122,9 +163,17 @@ impl ApplicationHandler<(WindowId, News)> for App {
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match window.handle(event) {
-            Some(Wish::Close) => self.close(events, id, Ok(())),
+            Some(Wish::Close) => {
+                window.note_area();
+                self.closed.push(window.session().to_owned());
+                self.close(events, id, Ok(()));
+            }
             Some(Wish::Open) => {
-                let opened = self.open(events, Which::Free, Some(id));
+                let opened = self.open_beside(events, id);
+                self.settle(events, opened);
+            }
+            Some(Wish::Reopen) => {
+                let opened = self.undo_close(events);
                 self.settle(events, opened);
             }
             None => {}
@@ -132,4 +181,9 @@ impl ApplicationHandler<(WindowId, News)> for App {
         let next: Option<Instant> = self.windows.iter().filter_map(TerminalWindow::next_blink).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
+}
+
+/// Not on a screen that's gone, nor under the edge of one: its middle can be seen.
+fn is_visible(events: &ActiveEventLoop, area: &Area) -> bool {
+    events.available_monitors().any(|monitor| area.has_middle_in(monitor.position(), monitor.size()))
 }
