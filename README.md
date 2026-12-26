@@ -50,6 +50,7 @@ Linux too, and nobody tried yet.
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
+| Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 
 A file dragged into the window is pasted as its path, the way a shell wants it written. Text and

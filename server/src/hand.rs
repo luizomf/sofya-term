@@ -9,9 +9,12 @@ use libghostty_vt::{
     key::Mods,
     mode::Mode,
     mouse::{self, Encoder, EncoderSize, Event, Position},
-    point::{Coordinate, Point},
+    point::{Coordinate, Point, Space},
     screen::Screen,
-    selection::gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
+    selection::{
+        Order,
+        gesture::{Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
+    },
     terminal::ScrollViewport,
 };
 use sofya_wire::{Act, Button, Pointer, Size};
@@ -39,6 +42,13 @@ pub struct Hand {
     owner: Option<(Owner, Button)>,
     /// Where it was last.
     pointer: Option<Pointer>,
+    /// The drag moves an end of what was selected before, and doesn't select anew.
+    adjusting: bool,
+    /// What it adjusts is a block.
+    block: bool,
+    /// Where Shift and the button went down in a program that has the mouse, until it's known
+    /// whether it's a click.
+    undecided: Option<Pointer>,
     started: Instant,
 }
 
@@ -58,6 +68,9 @@ impl Hand {
             release: ReleaseEvent::new()?,
             owner: None,
             pointer: None,
+            adjusting: false,
+            block: false,
+            undecided: None,
             started: Instant::now(),
         })
     }
@@ -98,10 +111,72 @@ impl Hand {
     pub fn tick(&mut self, terminal: &Terminal<'_>, size: Size) -> Result<()> {
         let Some(pointer) = self.pointer else { return Ok(()) };
         let [x, y] = pointer.at.map(f64::from);
-        self.tick.set_position(x, y)?.set_rectangle(pointer.alt)?;
+        self.tick.set_position(x, y)?.set_rectangle(pointer.alt || self.block)?;
         let selected = self.tick.apply(&mut self.gesture, terminal, cell(pointer, size), geometry(size))?;
         terminal.set_selection(selected)?;
         Ok(())
+    }
+
+    /// Selects nothing yet, or a word or a line if it's the second or the third click.
+    fn begin(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
+        (self.adjusting, self.block) = (false, false);
+        let [x, y] = pointer.at.map(f64::from);
+        self.press.set_position(x, y)?.set_time(self.started.elapsed())?;
+        self.press.set_repeat_distance(f64::from(size.cell[0]))?;
+        let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
+        terminal.set_selection(self.press.apply(&mut self.gesture, terminal, at)?)?;
+        Ok(())
+    }
+
+    /// Selects up to the mouse.
+    fn stretch(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
+        let [x, y] = pointer.at.map(f64::from);
+        self.drag.set_position(x, y)?.set_rectangle(pointer.alt || self.block)?;
+        let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
+        let selected = self.drag.apply(&mut self.gesture, terminal, at, geometry(size))?;
+        // What was selected before isn't lost by a hand that went too far.
+        if selected.is_some() || !self.adjusting {
+            terminal.set_selection(selected)?;
+        }
+        Ok(())
+    }
+
+    /// Brings the nearer end of the selection to the mouse, as browsers do. In Ghostty it's always
+    /// the last one that moved, and to fix one end loses the other. The gesture learns of a press
+    /// at the end that stays, and the rest is a drag from there.
+    fn adjust(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
+        let Some(selection) = terminal.selection()? else { return Ok(()) };
+        let selection = selection.to_ordered(Order::Forward)?;
+        let mouse = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
+        let [Some(start), Some(end), Some(mouse)] = [
+            terminal.point_from_grid_ref(selection.start(), Space::Screen)?,
+            terminal.point_from_grid_ref(selection.end(), Space::Screen)?,
+            terminal.point_from_grid_ref(mouse, Space::Screen)?,
+        ] else {
+            return Ok(());
+        };
+        self.block = selection.rectangle();
+        self.adjusting = true;
+        let width = u64::from(size.cell[0].max(1));
+        // In pixels, and as if all the rows were one, unless each has its own part of a block.
+        let along = |at: Coordinate| {
+            let row = if self.block { 0 } else { u64::from(at.y) * u64::from(size.cols) };
+            (row + u64::from(at.x)) * width
+        };
+        let inside = u64::try_from(pointer.at[0]).unwrap_or(0).min(u64::from(size.cols) * width - 1) % width;
+        let at = along(mouse) + inside;
+        let from_end = at.abs_diff(along(start)) <= at.abs_diff(along(end) + width);
+        let up_from_end = if self.block { mouse.y.abs_diff(start.y) <= mouse.y.abs_diff(end.y) } else { from_end };
+        let fixed =
+            Coordinate { x: if from_end { end.x } else { start.x }, y: if up_from_end { end.y } else { start.y } };
+        // The side of the cell says whether it's in or out when the mouse goes past it.
+        let edge = u32::from(fixed.x) * u32::from(size.cell[0])
+            + if from_end { u32::from(size.cell[0].max(1)) - 1 } else { 0 };
+        self.gesture.reset(terminal);
+        self.press.set_position(edge.into(), 0.0)?;
+        self.press.set_time(Duration::ZERO)?; // so that no click after it counts as its second
+        self.press.apply(&mut self.gesture, terminal, terminal.grid_ref(Point::Screen(fixed))?)?;
+        self.stretch(terminal, size, pointer)
     }
 
     fn selecting(&self) -> bool {
@@ -141,22 +216,35 @@ impl Hand {
     }
 
     fn select(&mut self, terminal: &mut Terminal<'_>, size: Size, pointer: Pointer, out: &mut Vec<u8>) -> Result<()> {
-        let [x, y] = pointer.at.map(f64::from);
         match pointer.act {
             Act::Wheel(lines) => return scroll(terminal, size, lines, out),
             Act::Press(Button::Left) => {
-                self.press.set_position(x, y)?.set_time(self.started.elapsed())?;
-                self.press.set_repeat_distance(f64::from(size.cell[0]))?;
-                let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
-                terminal.set_selection(self.press.apply(&mut self.gesture, terminal, at)?)?;
+                let only_shift = pointer.shift && !pointer.alt && !pointer.ctrl;
+                self.undecided = None;
+                if !only_shift || terminal.selection()?.is_none() {
+                    self.begin(terminal, size, pointer)?;
+                } else if terminal.is_mouse_tracking()? {
+                    // There, a drag with Shift is the only way to select something else.
+                    self.undecided = Some(pointer);
+                } else {
+                    self.adjust(terminal, size, pointer)?;
+                }
             }
             Act::Move if self.selecting() => {
-                self.drag.set_position(x, y)?.set_rectangle(pointer.alt)?;
-                let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
-                let selected = self.drag.apply(&mut self.gesture, terminal, at, geometry(size))?;
-                terminal.set_selection(selected)?;
+                if let Some(from) = self.undecided {
+                    let slip = u32::from(size.cell[0] / 4);
+                    if from.at.iter().zip(pointer.at).all(|(from, to)| from.abs_diff(to) <= slip) {
+                        return Ok(());
+                    }
+                    self.undecided = None;
+                    self.begin(terminal, size, from)?;
+                }
+                self.stretch(terminal, size, pointer)?;
             }
             Act::Release(Button::Left) => {
+                if let Some(from) = self.undecided.take() {
+                    self.adjust(terminal, size, from)?;
+                }
                 let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
                 self.release.apply(&mut self.gesture, terminal, Some(at))?;
             }
@@ -267,6 +355,82 @@ mod tests {
         let mut terminal = terminal("abcd\r\nefgh");
         sent(&mut terminal, &drag([1, 0], [2, 1]).map(|pointer| Pointer { alt: true, ..pointer }));
         assert_eq!(selected(&terminal).unwrap().unwrap(), "bc\nfg");
+    }
+
+    /// With Shift: at the left of a cell, or at its right.
+    fn shift_click(col: i32, row: i32, right: bool) -> [Pointer; 2] {
+        let at = [col * 10 + if right { 9 } else { 1 }, row * 20 + 10];
+        [Act::Press(Button::Left), Act::Release(Button::Left)].map(|act| Pointer { at, shift: true, ..over(0, 0, act) })
+    }
+
+    /// What is selected after each of these, all by the same hand.
+    fn selections(terminal: &mut Terminal<'_>, steps: &[&[Pointer]]) -> Vec<String> {
+        let (mut hand, mut out) = (Hand::new().unwrap(), vec![]);
+        let mut step = |pointers: &&[Pointer]| {
+            for &pointer in *pointers {
+                hand.follow(terminal, SIZE, pointer, &mut out).unwrap();
+            }
+            selected(terminal).unwrap().unwrap_or_default()
+        };
+        steps.iter().map(&mut step).collect()
+    }
+
+    #[test]
+    fn a_click_with_shift_moves_the_nearer_end_and_the_other_stays() {
+        for asks_for_the_mouse in ["", "\x1b[?1002;1006h"] {
+            let mut terminal = terminal(&format!("0123456789\r\nabcdefghij{asks_for_the_mouse}"));
+            let first = drag([4, 0], [6, 0]).map(|pointer| Pointer { shift: true, ..pointer });
+            let steps = [
+                &first[..],
+                &shift_click(8, 0, true),
+                &shift_click(2, 0, false),
+                &shift_click(1, 1, true),
+                &shift_click(4, 0, false),
+                &shift_click(9, 0, true),
+            ];
+            let expected = ["456", "45678", "2345678", "23456789\nab", "456789\nab", "456789"].map(String::from);
+            assert_eq!(selections(&mut terminal, &steps), expected, "{asks_for_the_mouse:?}");
+        }
+    }
+
+    #[test]
+    fn a_hand_that_slips_adjusts_too_and_one_that_drags_goes_on() {
+        let mut terminal = terminal("0123456789");
+        let [press, release] = shift_click(7, 0, true);
+        let to = |x: i32, act| Pointer { at: [x, 10], act, ..press };
+        let slip = [press, to(80, Act::Move), to(80, Act::Release(Button::Left))];
+        let steps = [&drag([3, 0], [5, 0])[..], &slip, &[press, to(99, Act::Move)], &[to(1, Act::Move)], &[release]];
+        assert_eq!(selections(&mut terminal, &steps), ["345", "34567", "3456789", "012", "012"]);
+    }
+
+    /// Where a click alone is the program's, there would be no other way to start over.
+    #[test]
+    fn in_a_program_that_has_the_mouse_a_drag_with_shift_selects_anew() {
+        let mut terminal = terminal("0123456789\x1b[?1002;1006h");
+        let shift = |pointer| Pointer { shift: true, ..pointer };
+        let [press, release] = shift_click(7, 0, true);
+        let slip = Pointer { act: Act::Move, at: [80, 11], ..press };
+        let steps = [&drag([1, 0], [2, 0]).map(shift)[..], &drag([5, 0], [6, 0]).map(shift), &[press, slip, release]];
+        assert_eq!(selections(&mut terminal, &steps), ["12", "56", "567"]);
+    }
+
+    #[test]
+    fn a_block_stays_one_and_a_click_alone_lets_go() {
+        let mut terminal = terminal("0123456789\r\nabcdefghij\r\nABCDEFGHIJ");
+        let block = drag([3, 0], [4, 1]).map(|pointer| Pointer { alt: true, ..pointer });
+        let click = [over(8, 2, Act::Press(Button::Left)), over(8, 2, Act::Release(Button::Left))];
+        let steps = [&block[..], &shift_click(6, 2, true), &shift_click(1, 2, false), &click, &shift_click(5, 0, true)];
+        let expected = ["34\nde", "3456\ndefg\nDEFG", "123456\nbcdefg\nBCDEFG", "", ""];
+        assert_eq!(selections(&mut terminal, &steps), expected);
+    }
+
+    #[test]
+    fn an_end_that_scrolled_away_can_stay_there() {
+        let mut terminal = terminal("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        terminal.scroll_viewport(ScrollViewport::Top).unwrap();
+        assert_eq!(selections(&mut terminal, &[&drag([0, 0], [2, 0])]), ["one"]);
+        terminal.scroll_viewport(ScrollViewport::Bottom).unwrap();
+        assert_eq!(selections(&mut terminal, &[&shift_click(2, 2, true)]), ["one\ntwo\nthree\nfour\nfive\nsix"]);
     }
 
     #[test]
