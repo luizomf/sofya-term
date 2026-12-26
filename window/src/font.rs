@@ -590,8 +590,8 @@ mod tests {
     #[test]
     fn a_letter_and_its_accent_look_the_same_together_and_apart() {
         let font = font();
-        for bold in [false, true] {
-            let draw = |text| font.draw(text, Style { bold, ..PLAIN });
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let draw = |text| font.draw(text, Style { bold, italic, ..PLAIN });
             for (whole, parts) in [("á", "a\u{301}"), ("ç", "c\u{327}"), ("ã", "a\u{303}"), ("ô", "o\u{302}")] {
                 assert!(ink(&draw(whole)) > ink(&draw(&parts[..1])), "{whole} has more to it than its letter");
                 assert_eq!(draw(whole), draw(parts), "{whole}");
@@ -717,7 +717,10 @@ mod tests {
     #[test]
     fn a_letter_the_font_lacks_comes_from_another() {
         let font = font();
-        assert!(ink(&font.draw("日", Style { room: Room::Wide, ..PLAIN })) > 100);
+        for text in ["日", "한", "👨‍👩‍👧"] {
+            assert!(ink(&font.draw(text, Style { room: Room::Wide, ..PLAIN })) > 100, "{text}");
+        }
+        assert!(ink(&font.draw("⏵", PLAIN)) > 20);
         assert_eq!(font.draw(" ", PLAIN), Image::default());
     }
 }

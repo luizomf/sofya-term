@@ -610,6 +610,17 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_shows_before_the_first_letter_of_a_line() {
+        let cursor = Cursor { col: 0, row: 0, shape: Shape::Bar, blinking: false, color: [8; 3] };
+        let frame = Frame { cols: 1, cells: vec![cell("", None)], ..Frame::default() };
+        let without = quads(&frame, CursorLook::Active);
+        let with = quads(&Frame { cursor: Some(cursor), ..frame }, CursorLook::Active);
+        assert_eq!(with.len(), without.len() + 1);
+        let bar = with.last().unwrap();
+        assert!(bar.position[0] >= 0 && bar.size[0] > 0 && bar.size[1] > 0, "{bar:?}");
+    }
+
+    #[test]
     fn a_dead_key_shows_whether_or_not_the_cursor_does() {
         let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: true, color: [8; 3] };
         let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), ..Frame::default() };

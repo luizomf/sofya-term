@@ -331,6 +331,67 @@ fn what_scrolled_away_is_still_there() {
 }
 
 #[test]
+fn what_is_printed_leaves_the_view_alone_and_typing_goes_back_to_the_prompt() {
+    let server = Server::start("back", &sh("echo first; seq 100; read -r word; echo printed; read -r word; sleep 60"));
+    let mut window = server.window();
+    window.see("100");
+    window.type_in("\r");
+    window.point(0, 0, Act::Wheel(-1_000_000));
+    window.see("first");
+    window.ask(&Request::Copy); // nothing to copy, and nothing to move
+    thread::sleep(Duration::from_millis(100));
+    assert!(window.frame.text().starts_with("first"), "{}", window.frame.text());
+    window.type_in("typed");
+    window.see("printed\ntyped");
+}
+
+#[test]
+fn a_program_can_put_the_colors_back_and_they_are_the_ones_of_the_window() {
+    let script = "stty raw -echo; printf '\\033]4;1;#ffffff\\007\\033]104\\007\\033[31mred\\033[0m '; \
+                  printf '\\033]10;?\\033\\\\'; head -c 25 | tr '\\033' E; printf '\\033]11;?\\033\\\\'; \
+                  head -c 25 | tr '\\033' E; printf ' done'; sleep 60";
+    let server = Server::start("colors", &sh(script));
+    let mut window = server.window();
+    window.see("done");
+    assert_eq!(window.frame.cells[0].fg, [4; 3], "the red of the window");
+    let answers = window.frame.text().replace('\n', "");
+    assert!(answers.contains("]10;rgb:0101/0101/0101"), "{answers}");
+    assert!(answers.contains("]11;rgb:0202/0202/0202"), "{answers}");
+}
+
+#[test]
+fn a_reset_forgets_what_a_program_that_died_had_asked_for() {
+    let script = "stty raw -echo; printf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?2004h\\033[?1004h\\033cready'; \
+                  head -c 5 | tr '\\033' E; sleep 60";
+    let server = Server::start("reset", &sh(script));
+    let mut window = server.window();
+    window.see("ready");
+    window.ask(&Request::Focus(true));
+    window.point(0, 0, Act::Press(Button::Left));
+    window.point(0, 0, Act::Release(Button::Left));
+    window.ask(&Request::Paste("paste".into()));
+    window.see("readypaste");
+}
+
+#[test]
+fn a_program_that_failed_is_over_like_any_other() {
+    let server = Server::start("false", &sh("read -r word; false; exit"));
+    let mut window = server.window();
+    window.type_in("\r");
+    while let Some(reply) = window.hear() {
+        assert!(matches!(reply, Reply::Update(_)), "{reply:?}");
+    }
+}
+
+#[test]
+fn a_shell_from_the_dock_starts_at_home() {
+    let server = Server::start_as("dock", &sh("pwd; sleep 60"), |server| {
+        server.current_dir("/").env("HOME", "/usr/lib");
+    });
+    server.window().see("/usr/lib");
+}
+
+#[test]
 fn a_held_frame_waits_for_the_program_to_let_go() {
     let script =
         "printf 'before\\033[?2026h'; sleep 0.3; printf ' half'; sleep 0.3; printf ' whole\\033[?2026l'; sleep 60";

@@ -351,6 +351,23 @@ mod tests {
     }
 
     #[test]
+    fn three_clicks_take_a_line_whole_even_when_it_goes_on_in_the_next_row() {
+        let mut terminal = terminal("before\r\none two three");
+        let click = [over(1, 2, Act::Press(Button::Left)), over(1, 2, Act::Release(Button::Left))];
+        sent(&mut terminal, &click.repeat(3));
+        assert_eq!(selected(&terminal).unwrap().unwrap(), "one two three");
+    }
+
+    #[test]
+    fn a_click_that_slips_into_the_next_cell_selects_nothing() {
+        let mut terminal = terminal("one two");
+        let at = |x, act| Pointer { at: [x, 10], ..over(0, 0, act) };
+        let slip = [at(9, Act::Press(Button::Left)), at(11, Act::Move), at(11, Act::Release(Button::Left))];
+        sent(&mut terminal, &slip);
+        assert_eq!(selected(&terminal).unwrap(), None);
+    }
+
+    #[test]
     fn with_alt_it_selects_a_block() {
         let mut terminal = terminal("abcd\r\nefgh");
         sent(&mut terminal, &drag([1, 0], [2, 1]).map(|pointer| Pointer { alt: true, ..pointer }));

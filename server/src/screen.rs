@@ -196,4 +196,27 @@ mod tests {
         assert_eq!((frame.cols, frame.cells.len()), (3, 6));
         assert_eq!(frame.text(), "abc\ndef");
     }
+
+    #[test]
+    fn a_line_that_got_room_to_go_on_is_copied_as_one() {
+        let (mut terminal, _, _) = film(5, 3, b"aaaaa");
+        terminal.resize(6, 3, 10, 20).unwrap();
+        terminal.vt_write(b"b");
+        terminal.set_selection(terminal.select_all().unwrap()).unwrap();
+        assert_eq!(crate::words::selected(&terminal).unwrap().unwrap(), "aaaaab");
+    }
+
+    #[test]
+    fn a_heart_that_asks_for_colors_takes_two_cells() {
+        let (_, _, frame) = film(4, 1, "\x1b[?2027h❤\u{fe0f}|".as_bytes());
+        assert!(frame.cells[0].look.wide);
+        assert_eq!(frame.cells[2].text, "|");
+    }
+
+    #[test]
+    fn bold_leaves_the_color_alone() {
+        let (_, _, frame) = film(2, 1, b"\x1b[31ma\x1b[1mb");
+        assert!(frame.cells[1].look.bold);
+        assert_eq!(frame.cells[1].fg, frame.cells[0].fg);
+    }
 }
