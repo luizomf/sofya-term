@@ -16,7 +16,7 @@ use crate::{
     quit::may_quit,
     report,
     sessions::{self, Session, note},
-    window::{Area, TerminalWindow, Wish},
+    window::{Area, Stay, TerminalWindow, Wish},
 };
 
 #[derive(Clone)]
@@ -69,10 +69,10 @@ struct App {
 }
 
 impl App {
-    fn open(&mut self, events: &ActiveEventLoop, session: Session, area: Option<Area>, font_size: f32) -> Outcome<()> {
+    fn open(&mut self, events: &ActiveEventLoop, session: Session, stay: Stay, font_size: f32) -> Outcome<()> {
         // It has room for the frames of one window.
         let pace = self.options.pace.as_deref().filter(|_| self.windows.is_empty());
-        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, session, font_size, area, pace)?;
+        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, session, font_size, stay, pace)?;
         self.windows.push(window);
         Ok(())
     }
@@ -86,17 +86,18 @@ impl App {
     }
 
     fn reopen(&mut self, events: &ActiveEventLoop, session: Session) -> Outcome<()> {
-        let area = note(&session.place).parse().ok().filter(|area| is_visible(events, area));
+        let mut stay = Stay::read(&note(&session.place));
+        stay.area = stay.area.filter(|area| is_visible(events, area));
         let font_size = self.windows.last().map_or(self.options.font_size, TerminalWindow::font_size);
-        self.open(events, session, area, font_size)
+        self.open(events, session, stay, font_size)
     }
 
     /// A new shell, in a window beside this one.
     fn open_beside(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| window.id() == id);
-        let area = beside.and_then(TerminalWindow::area_beside);
+        let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
-        self.open(events, sessions::start_new(&[])?, area, font_size)
+        self.open(events, sessions::start_new(&[])?, stay, font_size)
     }
 
     /// Brings back the last window that was closed and whose shell is still there.
@@ -157,14 +158,20 @@ impl ApplicationHandler<(WindowId, News)> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         if let StartCause::ResumeTimeReached { .. } = cause {
             self.windows.iter().for_each(TerminalWindow::blink);
+            self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
         }
+    }
+
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let next: Option<Instant> = self.windows.iter().filter_map(TerminalWindow::next_wake).min();
+        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match window.handle(event) {
             Some(Wish::Close) => {
-                window.note_area();
+                window.note();
                 self.closed.push(window.session().to_owned());
                 self.close(events, id, Ok(()));
             }
@@ -178,8 +185,6 @@ impl ApplicationHandler<(WindowId, News)> for App {
             }
             None => {}
         }
-        let next: Option<Instant> = self.windows.iter().filter_map(TerminalWindow::next_blink).min();
-        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 

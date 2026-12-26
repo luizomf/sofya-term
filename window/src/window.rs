@@ -52,6 +52,12 @@ const BLINK: Duration = Duration::from_millis(600);
 /// How long the cursor blinks after the last key.
 const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
+/// Longer than macOS takes to fill the screen with a window.
+const ENTRY: Duration = Duration::from_secs(1);
+/// Enough for a few windows, one after the other.
+const ENTRIES: u32 = 20;
+/// In a window's note.
+const FULL_SCREEN: &str = "full";
 
 /// What only the app can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +81,31 @@ impl Area {
         };
         inside(self.position.x, self.size.width, corner.x, size.width)
             && inside(self.position.y, self.size.height, corner.y, size.height)
+    }
+}
+
+/// How a window was, for the next one that shows its session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stay {
+    /// Its own, which in full screen is the one it goes back to. None for wherever the system likes.
+    pub area: Option<Area>,
+    pub full_screen: bool,
+}
+
+impl fmt::Display for Stay {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(area) = self.area {
+            write!(to, "{area}")?;
+        }
+        if self.full_screen { write!(to, " {FULL_SCREEN}") } else { Ok(()) }
+    }
+}
+
+impl Stay {
+    /// What can't be read is as if it hadn't been written.
+    pub fn read(note: &str) -> Self {
+        let full = note.trim_end().strip_suffix(FULL_SCREEN);
+        Self { area: full.unwrap_or(note).parse().ok(), full_screen: full.is_some() }
     }
 }
 
@@ -114,6 +145,10 @@ pub struct TerminalWindow {
     focused: bool,
     /// Nobody can see it, so nothing is drawn.
     hidden: bool,
+    /// Where it was before it took the whole screen, or is.
+    area: Option<Area>,
+    /// While it goes back to full screen: when to see whether it did, and how often it tried.
+    entering: Option<(Instant, u32)>,
     last_key: Instant,
     composing: String,
     pace: Option<LineWriter<File>>,
@@ -130,14 +165,14 @@ pub struct TerminalWindow {
 }
 
 impl TerminalWindow {
-    /// In this area, or wherever the system likes.
+    /// As the last one was.
     pub fn open(
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
         proxy: &EventLoopProxy<(WindowId, News)>,
         session: Session,
         font_size: f32,
-        area: Option<Area>,
+        stay: Stay,
         pace: Option<&Path>,
     ) -> Outcome<Self> {
         let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
@@ -148,10 +183,14 @@ impl TerminalWindow {
             attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         }
         attributes = Chrome::attributes(attributes);
-        if let Some(Area { position, size }) = area {
+        if let Some(Area { position, size }) = stay.area {
             attributes = attributes.with_inner_size(size).with_position(position);
         }
         let window = Arc::new(events.create_window(attributes)?);
+        if let Some(Area { position, .. }) = stay.area {
+            // Again: macOS opens it on the main display, wherever it was asked for.
+            window.set_outer_position(position);
+        }
         // Without this a dead key loses its accent.
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
@@ -181,7 +220,7 @@ impl TerminalWindow {
         let focused = window.has_focus();
         link.send(&Request::Focus(focused));
         let now = Instant::now();
-        Ok(Self {
+        let mut opened = Self {
             chrome: Chrome::new(Arc::clone(&window), move |text| tell(News::Dropped(text))),
             window,
             surface,
@@ -198,6 +237,8 @@ impl TerminalWindow {
             option: Side::Left,
             focused,
             hidden: false,
+            area: None,
+            entering: stay.full_screen.then_some((now, 0)),
             last_key: now,
             composing: String::new(),
             pace: pace.map(File::create).transpose()?.map(LineWriter::new),
@@ -206,7 +247,11 @@ impl TerminalWindow {
             address: None,
             caret: [0; 4],
             opening: false,
-        })
+        };
+        opened.area = opened.own_area();
+        // Only now, or it would have no other size to go back to.
+        opened.enter_full_screen();
+        Ok(opened)
     }
 
     pub fn id(&self) -> WindowId {
@@ -223,23 +268,39 @@ impl TerminalWindow {
     }
 
     /// None in full screen, where it's the screen's and not its own.
-    fn area(&self) -> Option<Area> {
+    fn own_area(&self) -> Option<Area> {
         let position = self.window.inner_position().ok().filter(|_| self.window.fullscreen().is_none())?;
         Some(Area { position, size: self.window.inner_size() })
     }
 
     /// The same size and a little to the right and below, not to hide this one.
     pub fn area_beside(&self) -> Option<Area> {
-        let Area { position: PhysicalPosition { x, y }, size } = self.area()?;
+        let Area { position: PhysicalPosition { x, y }, size } = self.own_area()?;
         let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(self.window.scale_factor());
         Some(Area { position: PhysicalPosition::new(x + step.x, y + step.y), size })
     }
 
-    /// Writes down where the window is, for the next one that shows this session.
-    pub fn note_area(&self) {
-        if let Some(area) = self.area() {
-            write_note(&self.place, &area.to_string());
+    /// Writes down how the window is, for the next one that shows this session.
+    pub fn note(&self) {
+        let stay = Stay { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
+        write_note(&self.place, &stay.to_string());
+    }
+
+    /// macOS takes one window there at a time, and refuses the others: they ask again.
+    pub fn enter_full_screen(&mut self) {
+        let Some((when, tries)) = self.entering.filter(|(when, _)| *when <= Instant::now()) else { return };
+        if self.window.fullscreen().is_some() || tries == ENTRIES {
+            self.entering = None;
+            return;
         }
+        self.window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        self.entering = Some((when + ENTRY, tries + 1));
+    }
+
+    fn toggle_full_screen(&mut self) {
+        self.entering = None;
+        let full = self.window.fullscreen().is_some();
+        self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
     }
 
     pub fn hear(&mut self, news: News) {
@@ -256,6 +317,9 @@ impl TerminalWindow {
         if self.chrome.takes(&event) {
             return None;
         }
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+            self.area = self.own_area().or(self.area);
+        }
         match event {
             WindowEvent::CloseRequested => return Some(Wish::Close),
             WindowEvent::RedrawRequested => self.paint(),
@@ -268,7 +332,7 @@ impl TerminalWindow {
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
-                    self.note_area(); // it may crash later
+                    self.note(); // it may crash later
                 }
                 self.focused = focused;
                 self.last_key = Instant::now();
@@ -341,8 +405,8 @@ impl TerminalWindow {
             Shortcut::Emoji => pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
-                let full = self.window.fullscreen().is_some();
-                self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+                self.toggle_full_screen();
+                self.note(); // Command Q doesn't wait for it
             }
             Shortcut::Type(text) => {
                 self.last_key = Instant::now();
@@ -516,8 +580,13 @@ impl TerminalWindow {
         }
     }
 
+    /// When there's something to do, if nothing happens before.
+    pub fn next_wake(&self) -> Option<Instant> {
+        self.next_blink().into_iter().chain(self.entering.map(|(when, _)| when)).min()
+    }
+
     /// When the cursor has to be drawn again, if it does.
-    pub fn next_blink(&self) -> Option<Instant> {
+    fn next_blink(&self) -> Option<Instant> {
         let still = self.last_key.elapsed();
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
         (self.blinking() && still < RESTLESS).then(|| self.last_key + BLINK * (blinks + 1))
@@ -575,6 +644,21 @@ mod tests {
     fn what_is_picked_goes_where_the_cursor_is() {
         assert_eq!(caret([0, 0], [10, 20], 16), [16, 16, 10, 20], "past the margin");
         assert_eq!(caret([79, 23], [10, 20], 16), [806, 476, 10, 20]);
+    }
+
+    #[test]
+    fn full_screen_is_remembered_with_the_size_to_go_back_to() {
+        let area = "-100 40 960 640".parse().ok();
+        for stay in [
+            Stay { area, full_screen: true },
+            Stay { area, full_screen: false },
+            Stay { area: None, full_screen: true },
+            Stay::default(),
+        ] {
+            assert_eq!(Stay::read(&stay.to_string()), stay);
+        }
+        assert_eq!(Stay::read("-100 40 960 640").area, area, "what the first versions wrote");
+        assert_eq!(Stay::read("nonsense"), Stay::default());
     }
 
     #[test]
