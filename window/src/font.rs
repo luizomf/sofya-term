@@ -5,7 +5,7 @@
 //! 1.4.0's `font/face/coretext.zig` and `font/Collection.zig`, so that the pixels are the same.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, slice};
 
 use core_foundation::{
     attributed_string::CFMutableAttributedString,
@@ -88,10 +88,10 @@ struct Face {
 }
 
 /// Glyphs of one font, each with its place on the line.
-struct Run {
-    font: CTFont,
-    glyphs: Vec<u16>,
-    places: Vec<CGPoint>,
+pub struct Run {
+    pub font: CTFont,
+    pub glyphs: Vec<u16>,
+    pub places: Vec<CGPoint>,
 }
 
 pub struct Font {
@@ -369,7 +369,7 @@ fn typeset(text: &str, font: &CTFont) -> CTLine {
 }
 
 /// Turns text into glyphs. Those that `font` doesn't have come from fonts that the system picks.
-fn shape(text: &str, font: &CTFont) -> Vec<Run> {
+pub fn shape(text: &str, font: &CTFont) -> Vec<Run> {
     let attribute = CFString::from_static_string(FONT);
     let runs = typeset(text, font).glyph_runs();
     let runs = runs.iter().filter_map(|run| {
@@ -377,6 +377,24 @@ fn shape(text: &str, font: &CTFont) -> Vec<Run> {
         Some(Run { font, glyphs: run.glyphs().into_owned(), places: run.positions().into_owned() })
     });
     runs.collect()
+}
+
+/// Draws glyphs as they are, for no cell in particular. The offset is from the start of the line's
+/// baseline.
+pub fn draw_run(run: &Run) -> Image {
+    let ink = ink(slice::from_ref(run));
+    if ink.size.width <= 0.0 || ink.size.height <= 0.0 {
+        return Image::default();
+    }
+    let [left, bottom] = [ink.origin.x.floor(), ink.origin.y.floor()];
+    let far = [ink.origin.x + ink.size.width - left, ink.origin.y + ink.size.height - bottom];
+    let size = far.map(|length| whole(length.ceil()));
+    let colored = run.font.symbolic_traits() & kCTFontColorGlyphsTrait != 0;
+    let canvas = Canvas::new(size.map(i16::unsigned_abs), colored);
+    canvas.context.translate(-left, -bottom);
+    run.font.draw_glyphs(&run.glyphs, &run.places, canvas.context.clone());
+    let offset = [whole(left), -whole(bottom) - size[1]];
+    Image { offset, size: size.map(i16::unsigned_abs), colored, pixels: canvas.pixels() }
 }
 
 /// The rectangle that the glyphs cover, from the start of the line's baseline.
@@ -410,7 +428,7 @@ fn lean(ink: CGRect, slant: f64) -> CGRect {
 }
 
 /// How far `text` moves the pen.
-fn advance(text: &str, font: &CTFont) -> f64 {
+pub fn advance(text: &str, font: &CTFont) -> f64 {
     typeset(text, font).get_typographic_bounds().width
 }
 

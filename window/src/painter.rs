@@ -12,7 +12,7 @@ use winit::window::Window;
 use crate::{
     Outcome,
     fit::Metrics,
-    font::{self, Room, Style},
+    font::{self, Image, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
     theme::SELECTED,
 };
@@ -68,16 +68,25 @@ pub struct Scene<'a> {
     pub composing: &'a str,
     /// The one under the pointer, to underline.
     pub link: Option<&'a Link>,
-    /// Around the text, in pixels.
-    pub margin: i16,
+    /// The corner of the first cell, in pixels.
+    pub origin: [i16; 2],
 }
 
-/// A plain rectangle over the scene, in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Something over the scene: a plain rectangle, or an image. In pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     pub at: [i16; 2],
     pub size: [u16; 2],
     pub color: Rgb,
+    pub image: Option<Part>,
+}
+
+/// As much of an image as its mark is large.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub image: Arc<Image>,
+    /// Its upper left corner.
+    pub from: [u16; 2],
 }
 
 /// What draws, for as many windows as there are.
@@ -215,7 +224,7 @@ impl Painter {
     }
 
     /// Paints `scene` out of sight and returns its pixels, four bytes each.
-    pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>, marks: &[Mark]) -> Outcome<Vec<u8>> {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shot"),
@@ -228,7 +237,7 @@ impl Painter {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        self.paint(&texture.create_view(&wgpu::TextureViewDescriptor::default()), [width, height], scene, &[]);
+        self.paint(&texture.create_view(&wgpu::TextureViewDescriptor::default()), [width, height], scene, marks);
 
         let stride = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -262,7 +271,9 @@ impl Painter {
         let mut uploads = vec![];
         let mut emptied = false;
         self.glyphs.begin();
-        while let Err(pause) = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads) {
+        while let Err(pause) = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads)
+            .and_then(|()| cover(marks, &mut self.glyphs, &mut uploads, &mut self.quads))
+        {
             if pause == Pause::Crowded {
                 self.glyphs.prepare(texts(scene.frame));
                 continue;
@@ -278,7 +289,6 @@ impl Painter {
             self.glyphs.clear();
             uploads.clear();
         }
-        self.quads.extend(marks.iter().map(|&Mark { at, size, color }| Quad::solid(at, size, color)));
         let room = atlas_size(self.glyphs.height());
         let resized = self.size != size;
         self.size = size;
@@ -385,13 +395,13 @@ fn compose(
     uploads: &mut Vec<Upload>,
     quads: &mut Vec<Quad>,
 ) -> Result<(), Pause> {
-    let Scene { frame, cursor: look, composing, link, margin } = scene;
+    let Scene { frame, cursor: look, composing, link, origin } = scene;
     let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
-        let along = |index: usize, step: u16| {
-            i16::try_from(index * usize::from(step)).unwrap_or(i16::MAX).saturating_add(margin)
+        let along = |index: usize, step: u16, start: i16| {
+            i16::try_from(index * usize::from(step)).unwrap_or(i16::MAX).saturating_add(start)
         };
-        [along(col, width), along(row, height)]
+        [along(col, width, origin[0]), along(row, height, origin[1])]
     };
     quads.clear();
     quads.push(Quad::solid([0, 0], [u16::MAX >> 1; 2], frame.background));
@@ -490,6 +500,22 @@ fn compose(
     Ok(())
 }
 
+/// Adds what goes over it.
+fn cover(marks: &[Mark], glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
+    for &Mark { at, size, color, ref image } in marks {
+        quads.push(match image {
+            None => Quad::solid(at, size, color),
+            Some(Part { image, from }) => {
+                let glyph = glyphs.place(image, uploads)?;
+                let across = if glyph.colored { 4 * from[0] } else { from[0] };
+                let source = [glyph.at[0] + across, glyph.at[1] + from[1]];
+                Quad::glyph(at, Glyph { at: source, size, offset: [0, 0], ..glyph }, color)
+            }
+        });
+    }
+    Ok(())
+}
+
 /// What the frame has to say, cell by cell.
 fn texts(frame: &Frame) -> impl Iterator<Item = (&str, Style)> {
     let cells = frame.rows().flat_map(|row| row.iter().enumerate().map(move |(x, cell)| (cell, roomy(row, x))));
@@ -551,7 +577,7 @@ mod tests {
     fn quads_composing(frame: &Frame, cursor: CursorLook, composing: &str) -> Vec<Quad> {
         let mut quads = vec![];
         compose(
-            Scene { frame, cursor, composing, link: None, margin: 5 },
+            Scene { frame, cursor, composing, link: None, origin: [5, 5] },
             &mut Glyphs::new(20.0),
             &mut vec![],
             &mut quads,
@@ -649,8 +675,8 @@ mod tests {
         });
         let frame = Frame { cols: 80, cells: cells.collect(), ..Frame::default() };
         let count = u32::try_from(characters.len() / COLS).expect("a few");
-        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, margin: 0 };
-        let pixels = painter.shot([width * 80, height * count], scene).expect("a picture");
+        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+        let pixels = painter.shot([width * 80, height * count], scene, &[]).expect("a picture");
         pixels.chunks((width * 80 * height * 4) as usize).map(<[u8]>::to_vec).collect()
     }
 
@@ -678,6 +704,23 @@ mod tests {
         assert!(painter.glyphs.height() > height, "these need more room");
         painter.glyphs.begin();
         assert!(rows(&mut painter, &first) == before, "they were copied to the larger one");
+    }
+
+    #[test]
+    fn a_mark_shows_the_part_of_its_image_that_it_asks_for() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        // A column of ink on the right, and an image with colors of its own.
+        let ink = Image { size: [3, 2], pixels: vec![0, 0, 255, 0, 0, 255], ..Image::default() };
+        let blue = Image { size: [1, 2], colored: true, pixels: [[9, 9, 9, 255], [0, 0, 255, 255]].concat(), ..ink };
+        let part = |image: &Image, from| Some(Part { image: Arc::new(image.clone()), from });
+        let mark = |x, image| Mark { at: [x, 0], size: [1, 1], color: [200, 100, 50], image };
+        let marks =
+            [mark(0, None), mark(1, part(&ink, [1, 0])), mark(2, part(&ink, [2, 1])), mark(3, part(&blue, [0, 1]))];
+        let frame = Frame::default();
+        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+        let pixels = painter.shot([4, 1], scene, &marks).expect("a picture");
+        let colors: Vec<_> = pixels.chunks(4).map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
+        assert_eq!(colors, [[200, 100, 50], [0, 0, 0], [200, 100, 50], [0, 0, 255]]);
     }
 
     /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large
@@ -717,7 +760,7 @@ mod tests {
             });
             let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
             let started = std::time::Instant::now();
-            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, margin: 0 };
+            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
             painter.paint(&view, [size.width, size.height], scene, &[]);
             times.push(started.elapsed());
             painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");

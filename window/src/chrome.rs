@@ -1,5 +1,5 @@
-//! What surrounds the terminal: the bar with the title, and the handle that moves a window
-//! without one. The terminal has all the rest, and knows nothing of these.
+//! What surrounds the terminal: the bar with the title, the row of tabs under it, and the handle
+//! that moves a window without a bar. The terminal has all the rest, and knows nothing of these.
 
 use std::sync::Arc;
 
@@ -8,12 +8,17 @@ use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowSt
 use objc2_foundation::{NSUserDefaults, ns_string};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
-    event::{ElementState, WindowEvent},
+    event::{ElementState, MouseButton, WindowEvent},
     platform::macos::WindowAttributesExtMacOS,
     window::{CursorIcon, Theme, Window, WindowAttributes},
 };
 
-use crate::{painter::Mark, theme::THEME};
+use crate::{
+    label::Labels,
+    painter::Mark,
+    row::{self, Row},
+    theme::THEME,
+};
 
 /// How far from the top the mouse makes the handle show, in logical pixels.
 const NEAR: f64 = 150.0;
@@ -24,14 +29,47 @@ const HANDLE: LogicalSize<f64> = LogicalSize::new(90.0, 14.0);
 const DOT: u16 = 3;
 const STEP: i16 = 7;
 const DROP: i16 = 3;
+/// How far the mouse may slip in a click on the handle, before it moves the window.
+const SLIP: f64 = 3.0;
+
+/// Whose something that the mouse did is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    /// The terminal's.
+    Through,
+    /// Ours, and it's done.
+    Taken,
+    /// A click on this tab.
+    Tab(usize),
+}
+
+/// What the mouse is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Under {
+    Terminal,
+    Tabs,
+    /// Over a tab too, when there are any.
+    Handle,
+}
 
 pub struct Chrome {
     window: Arc<Window>,
     bar: bool,
+    /// The titles of the tabs, and which one is in front.
+    titles: Vec<String>,
+    front: usize,
+    /// For the titles, on a screen of this scale.
+    labels: Option<(f32, Labels)>,
+    /// What to paint, until something changes: the size, the scale or whether the handle shows.
+    drawn: Option<((u32, f32, bool), Vec<Mark>)>,
     /// The handle shows.
     near: bool,
-    /// The mouse is on it.
-    over: bool,
+    under: Under,
+    /// Where it is.
+    mouse: LogicalPosition<f64>,
+    /// Where a button went down on the handle, over a tab. Nobody knows yet whether that's a click
+    /// for the tab.
+    pressed: Option<LogicalPosition<f64>>,
     /// How many of its buttons went down on the terminal, which has the mouse until they're up.
     lent: u8,
 }
@@ -63,7 +101,28 @@ impl Chrome {
                 }
             }
         }
-        Self { window, bar: false, near: false, over: false, lent: 0 }
+        Self {
+            window,
+            bar: false,
+            titles: vec![],
+            front: 0,
+            labels: None,
+            drawn: None,
+            near: false,
+            under: Under::Terminal,
+            mouse: LogicalPosition::new(0.0, 0.0),
+            pressed: None,
+            lent: 0,
+        }
+    }
+
+    /// There are tabs with these titles, and this one is in front.
+    pub fn name(&mut self, titles: Vec<String>, front: usize) {
+        if (&titles, front) != (&self.titles, self.front) {
+            (self.titles, self.front) = (titles, front);
+            self.drawn = None;
+            self.window.request_redraw();
+        }
     }
 
     /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
@@ -89,42 +148,87 @@ impl Chrome {
         self.approach(None);
     }
 
-    /// Takes what the mouse does to the handle. False when it's for the terminal.
-    pub fn takes(&mut self, event: &WindowEvent) -> bool {
+    /// Looks at each event first, for what the mouse does to the handle and to the tabs.
+    pub fn touch(&mut self, event: &WindowEvent) -> Touch {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.approach(Some(position.to_logical(self.window.scale_factor())));
-                self.over
+                self.mouse = position.to_logical(self.window.scale_factor());
+                if self.pressed.is_some_and(|from| has_slipped(from, self.mouse)) {
+                    self.pressed = None;
+                    self.drag();
+                }
+                self.approach(Some(self.mouse));
+                if self.under == Under::Terminal { Touch::Through } else { Touch::Taken }
             }
             WindowEvent::CursorLeft { .. } => {
                 self.approach(None);
-                false
+                Touch::Through
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } => {
-                if self.over {
-                    self.grab();
-                } else {
-                    self.lent += 1;
-                }
-                self.over
-            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.press(*button),
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
-                let ours = self.lent == 0;
-                self.lent = self.lent.saturating_sub(1);
-                ours
+                if self.lent > 0 {
+                    self.lent -= 1;
+                    return Touch::Through;
+                }
+                let clicked = self.pressed.take().and_then(|_| self.tab_under_mouse());
+                clicked.map_or(Touch::Taken, Touch::Tab)
             }
-            _ => false,
+            _ => Touch::Through,
         }
     }
 
-    /// What to paint over the terminal.
-    pub fn marks(&self) -> Vec<Mark> {
-        if !self.near || self.is_full_screen() {
-            return vec![];
+    fn press(&mut self, button: MouseButton) -> Touch {
+        let tab = self.tab_under_mouse().filter(|_| button == MouseButton::Left);
+        match (self.under, tab) {
+            (Under::Terminal, _) => {
+                self.lent += 1;
+                return Touch::Through;
+            }
+            (Under::Tabs, Some(tab)) => return Touch::Tab(tab),
+            (Under::Tabs, None) => {}
+            // It may be a click for the tab.
+            (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),
+            (Under::Handle, _) => self.grab(),
         }
-        let scale = if self.window.scale_factor() < 1.5 { 1 } else { 2 };
-        let middle = i16::try_from(self.window.inner_size().width / 2).unwrap_or(i16::MAX);
-        dots(middle, scale).into()
+        Touch::Taken
+    }
+
+    fn row(&self) -> Row {
+        Row { tabs: self.titles.len(), width: self.window.inner_size().width, scale: self.scale() }
+    }
+
+    fn tab_under_mouse(&self) -> Option<usize> {
+        self.row().find(self.mouse.to_physical::<f64>(self.window.scale_factor()).into())
+    }
+
+    /// What to paint over the terminal.
+    pub fn marks(&mut self) -> &[Mark] {
+        let row = self.row();
+        let handle = self.near && !self.is_full_screen();
+        let key = (row.width, row.scale, handle);
+        if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
+            let mut marks = if row::height(row.tabs, row.scale) == 0 {
+                vec![]
+            } else {
+                let labels = self.labels.take().filter(|(scale, _)| scale.total_cmp(&row.scale).is_eq());
+                let labels = labels.unwrap_or_else(|| (row.scale, Labels::new(row::FONT_SIZE * row.scale)));
+                row.marks(&self.titles, self.front, &mut self.labels.insert(labels).1)
+            };
+            if handle {
+                let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
+                let scale = if row.scale < 1.5 { 1 } else { 2 };
+                // Between the edge of the window and the tabs there's just the room for them.
+                let drop = if row.tabs > 1 { scale / 2 } else { DROP * scale };
+                marks.extend(dots([middle, drop], scale));
+            }
+            self.drawn = Some((key, marks));
+        }
+        self.drawn.as_ref().map_or(&[], |(_, marks)| marks)
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
     }
 
     fn is_full_screen(&self) -> bool {
@@ -133,15 +237,24 @@ impl Chrome {
 
     /// `at` is where the mouse is, if it's in the window.
     fn approach(&mut self, at: Option<LogicalPosition<f64>>) {
-        let at = at.filter(|_| !self.bar && self.lent == 0 && !self.is_full_screen());
+        let at = at.filter(|_| self.lent == 0);
+        let on_tab = at.is_some() && self.tab_under_mouse().is_some();
+        let at = at.filter(|_| !self.bar && !self.is_full_screen());
         let width = self.window.inner_size().to_logical::<f64>(self.window.scale_factor()).width;
         let near = at.is_some_and(|at| at.y < NEAR);
-        let over = at.is_some_and(|at| is_on_handle(at, width));
-        if over != self.over {
-            self.over = over;
-            self.window.set_cursor(if over { CursorIcon::Default } else { CursorIcon::Text });
+        let under = if at.is_some_and(|at| is_on_handle(at, width)) {
+            Under::Handle
+        } else if on_tab {
+            Under::Tabs
+        } else {
+            Under::Terminal
+        };
+        let ours = under != Under::Terminal;
+        if ours != (self.under != Under::Terminal) {
+            self.window.set_cursor(if ours { CursorIcon::Default } else { CursorIcon::Text });
         }
-        if over {
+        self.under = under;
+        if ours {
             self.window.set_cursor_visible(true); // a key may have hidden it
         }
         if near != self.near {
@@ -152,18 +265,33 @@ impl Chrome {
 
     /// Moves the window, or does what a double click on a bar does on this Mac.
     fn grab(&self) {
-        let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
-        if click.is_some_and(|click| click.clickCount() == 2) {
+        if is_double_click() {
             let wish = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleActionOnDoubleClick"));
             match wish.map(|wish| wish.to_string()).as_deref() {
                 Some("None") => {}
                 Some("Minimize") => self.window.set_minimized(true),
                 _ => self.window.set_maximized(!self.window.is_maximized()),
             }
-        } else if let Err(error) = self.window.drag_window() {
+        } else {
+            self.drag();
+        }
+    }
+
+    fn drag(&self) {
+        if let Err(error) = self.window.drag_window() {
             eprintln!("the window can't be moved: {error}");
         }
     }
+}
+
+/// Whether what the mouse does now is the second click of two.
+fn is_double_click() -> bool {
+    let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
+    click.is_some_and(|click| click.clickCount() == 2)
+}
+
+fn has_slipped(from: LogicalPosition<f64>, to: LogicalPosition<f64>) -> bool {
+    (to.x - from.x).hypot(to.y - from.y) > SLIP
 }
 
 /// Opens the system's list of emoji and symbols, which it does by itself only for an app with an
@@ -179,12 +307,12 @@ fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
 }
 
 /// Each is a square without its corners: at this size, a circle.
-fn dots(middle: i16, scale: i16) -> [Mark; 6] {
+fn dots([middle, top]: [i16; 2], scale: i16) -> [Mark; 6] {
     let color = THEME.foreground.map(|level| level / 10 * 7);
     let size = DOT * scale.unsigned_abs();
-    let corner = |step| [middle - size.cast_signed() / 2 + step * scale, DROP * scale];
-    let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color };
-    let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color };
+    let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];
+    let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color, image: None };
+    let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color, image: None };
     let [left, center, right] = [-STEP, 0, STEP].map(corner);
     [across(left), down(left), across(center), down(center), across(right), down(right)]
 }
@@ -206,5 +334,12 @@ mod tests {
         assert!(on(480.0, 0.0) && on(436.0, 13.9) && on(524.0, 7.0));
         assert!(!on(434.0, 7.0) && !on(526.0, 7.0), "beside it");
         assert!(!on(480.0, 14.0), "below it");
+    }
+
+    #[test]
+    fn a_click_on_the_handle_may_shake_a_little() {
+        let slips = |x, y| has_slipped(LogicalPosition::new(480.0, 7.0), LogicalPosition::new(x, y));
+        assert!(!slips(480.0, 7.0) && !slips(482.0, 9.0));
+        assert!(slips(484.0, 7.0) && slips(480.0, 11.0));
     }
 }

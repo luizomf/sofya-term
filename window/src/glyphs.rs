@@ -1,6 +1,10 @@
 //! Characters drawn once each into a texture that the painter copies from.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 use compact_str::CompactString;
 use sofya_wire::Underline;
@@ -50,6 +54,26 @@ pub enum Pause {
 enum Key {
     Text(CompactString, Style),
     Underline(Underline),
+    Other(Same),
+}
+
+/// An image that somebody else drew. It's known by where it is in memory, which nothing else can
+/// take while this is kept.
+#[derive(Clone, Debug)]
+struct Same(Arc<Image>);
+
+impl PartialEq for Same {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Same {}
+
+impl Hash for Same {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).hash(state);
+    }
 }
 
 pub struct Glyphs {
@@ -122,6 +146,11 @@ impl Glyphs {
         self.keep(Key::Underline(kind), uploads)
     }
 
+    /// An image that's no character.
+    pub fn place(&mut self, image: &Arc<Image>, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
+        self.keep(Key::Other(Same(Arc::clone(image))), uploads)
+    }
+
     fn keep(&mut self, key: Key, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         if let Some(glyph) = self.known.get(&key) {
             return Ok(*glyph);
@@ -144,6 +173,7 @@ impl Glyphs {
                 }
             },
             Key::Underline(kind) => self.font.underline(*kind),
+            Key::Other(Same(image)) => Image::clone(image),
         };
         let width = if colored { 4 * size[0] } else { size[0] };
         let glyph = Glyph { at: self.reserve([width, size[1]]).ok_or(Pause::Full)?, size, offset, colored };
@@ -243,6 +273,17 @@ mod tests {
         }
         let images = |uploads: Vec<Upload>| uploads.into_iter().map(|it| (it.glyph, it.pixels)).collect::<Vec<_>>();
         assert!(images(uploads) == images(expected), "the same pixels in the same places");
+    }
+
+    #[test]
+    fn the_image_of_another_has_a_place_of_its_own() {
+        let (mut glyphs, mut uploads) = (Glyphs::new(26.0), vec![]);
+        let image = |level| Arc::new(Image { size: [4, 1], pixels: vec![level; 4], ..Image::default() });
+        let (one, same) = (image(9), image(9));
+        let first = glyphs.place(&one, &mut uploads);
+        assert_eq!(glyphs.place(&one, &mut uploads), first);
+        assert_ne!(glyphs.place(&same, &mut uploads), first, "nobody compares the pixels");
+        assert_eq!(uploads.len(), 2);
     }
 
     #[test]

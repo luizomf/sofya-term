@@ -28,12 +28,13 @@ use winit::{
 
 use crate::{
     Outcome,
-    chrome::{Chrome, pick_emoji},
+    chrome::{Chrome, Touch, pick_emoji},
     keys::{self, Shortcut, Side},
     link::News,
     memory,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
+    row,
     sessions::{Session, write_note},
     tab::{NAME, Tab, Told},
 };
@@ -231,7 +232,8 @@ impl TerminalWindow {
 
         let scale = scale(&window);
         let mut painter = Painter::new(gpu, config.format, font_size * scale);
-        let grid = grid_size([width, height], margin(scale), painter.set_font_size(font_size * scale));
+        let origin = origin(sessions.len(), scale);
+        let grid = grid_size([width, height], origin, painter.set_font_size(font_size * scale));
         let tabs =
             sessions.into_iter().map(|session| Tab::open(session, grid, teller(proxy))).collect::<Outcome<Vec<_>>>()?;
         let focused = window.has_focus();
@@ -267,6 +269,7 @@ impl TerminalWindow {
             caret: [0; 4],
             opening: false,
         };
+        opened.name();
         opened.area = opened.own_area();
         // Only now, or it would have no other size to go back to.
         opened.enter_full_screen();
@@ -283,6 +286,11 @@ impl TerminalWindow {
 
     fn tab(&self) -> &Tab {
         &self.tabs[self.current]
+    }
+
+    /// Where the first cell is.
+    fn origin(&self) -> [i16; 2] {
+        origin(self.tabs.len(), scale(&self.window))
     }
 
     fn send(&self, request: &Request) {
@@ -306,7 +314,9 @@ impl TerminalWindow {
     /// Shows a session in a tab of its own, at this place or after the last.
     pub fn add(&mut self, session: Session, place: usize) -> Outcome<()> {
         let place = place.min(self.tabs.len());
-        self.tabs.insert(place, Tab::open(session, self.grid, teller(&self.proxy))?);
+        let grid = self.grid_with(self.tabs.len() + 1);
+        self.tabs.insert(place, Tab::open(session, grid, teller(&self.proxy))?);
+        self.fit();
         if place <= self.current {
             self.current += 1;
         }
@@ -343,7 +353,13 @@ impl TerminalWindow {
         self.last_key = Instant::now(); // so that the cursor shows at once
         self.address = None;
         self.follow();
+        self.name();
+    }
+
+    /// Shows the titles, each where it belongs.
+    fn name(&mut self) {
         self.window.set_title(self.tab().title());
+        self.chrome.name(self.tabs.iter().map(|tab| tab.title().to_owned()).collect(), self.current);
     }
 
     /// Closes the tab that shows, and returns its session, which goes on, and where it was.
@@ -375,6 +391,10 @@ impl TerminalWindow {
             self.held.clear();
             self.current = index.min(self.tabs.len() - 1);
             self.enter();
+        }
+        if !self.tabs.is_empty() {
+            self.name();
+            self.fit();
         }
         tab
     }
@@ -422,8 +442,8 @@ impl TerminalWindow {
         let shows = index == self.current;
         match news {
             News::NewFrame => {
-                if self.tabs[index].takes_title() && shows {
-                    self.window.set_title(self.tab().title());
+                if self.tabs[index].takes_title() {
+                    self.name();
                 }
                 if shows {
                     self.follow();
@@ -440,8 +460,13 @@ impl TerminalWindow {
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
-        if self.chrome.takes(&event) {
-            return None;
+        match self.chrome.touch(&event) {
+            Touch::Through => {}
+            Touch::Taken => return None,
+            Touch::Tab(index) => {
+                self.show(index);
+                return None;
+            }
         }
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
             self.area = self.own_area().or(self.area);
@@ -499,9 +524,9 @@ impl TerminalWindow {
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
-                let margin = f64::from(margin(scale(&self.window)));
+                let [left, top] = self.origin().map(f64::from);
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
-                let pointer = [x, y].map(|at| (at - margin).floor() as i32);
+                let pointer = [x - left, y - top].map(|at| at.floor() as i32);
                 self.pointer = pointer;
                 self.window.set_cursor_visible(true);
                 self.point(Act::Move);
@@ -613,11 +638,16 @@ impl TerminalWindow {
         }
     }
 
-    /// Tells the sessions how many cells the window has now.
-    fn fit(&mut self) {
+    /// How many cells the window has, with so many tabs.
+    fn grid_with(&mut self, tabs: usize) -> Size {
         let scale = scale(&self.window);
         let cell = self.painter.set_font_size(self.font_size * scale);
-        let grid = grid_size([self.config.width, self.config.height], margin(scale), cell);
+        grid_size([self.config.width, self.config.height], origin(tabs, scale), cell)
+    }
+
+    /// Tells the sessions how many cells the window has now.
+    fn fit(&mut self) {
+        let grid = self.grid_with(self.tabs.len());
         self.grid = grid;
         // Those that don't show too, or their programs would draw again each time that they do.
         self.tabs.iter_mut().for_each(|tab| tab.fit(grid));
@@ -629,7 +659,7 @@ impl TerminalWindow {
     /// input method suggests. While a program hides the cursor, that's where it was last seen.
     fn place_caret(&mut self) {
         let Some(cursor) = self.tab().link.frame().cursor else { return };
-        let caret = caret([cursor.col, cursor.row], self.grid.cell, margin(scale(&self.window)));
+        let caret = caret([cursor.col, cursor.row], self.grid.cell, self.origin());
         if caret != self.caret {
             self.caret = caret;
             let [left, top, width, height] = caret;
@@ -675,9 +705,9 @@ impl TerminalWindow {
             cursor: look,
             composing: &self.composing,
             link: self.address.as_ref(),
-            margin: margin(scale(&self.window)),
+            origin: self.origin(),
         };
-        self.painter.paint(&view, size, scene, &self.chrome.marks());
+        self.painter.paint(&view, size, scene, self.chrome.marks());
         let parsing = frame.parsing;
         drop(frame);
         self.window.pre_present_notify();
@@ -741,25 +771,31 @@ fn scale(window: &Window) -> f32 {
     window.scale_factor() as f32
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
-pub fn margin(scale: f32) -> i16 {
-    (MARGIN * scale).round() as i16
+/// Where the first cell is, in pixels, in a window with so many tabs: past the margin, and below
+/// their row.
+pub fn origin(tabs: usize, scale: f32) -> [i16; 2] {
+    #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
+    let margin = (MARGIN * scale).round() as i16;
+    [margin, margin + row::height(tabs, scale)]
 }
 
 /// The cell at this column and row: its corner and its size, in pixels.
-fn caret(at: [u16; 2], cell: [u16; 2], margin: i16) -> [u32; 4] {
-    let [left, top] = [0, 1].map(|axis| u32::from(at[axis]) * u32::from(cell[axis]) + u32::from(margin.unsigned_abs()));
+fn caret(at: [u16; 2], cell: [u16; 2], origin: [i16; 2]) -> [u32; 4] {
+    let along = |axis: usize| u32::from(at[axis]) * u32::from(cell[axis]) + u32::from(origin[axis].unsigned_abs());
+    let [left, top] = [along(0), along(1)];
     let [width, height] = cell.map(u32::from);
     [left, top, width, height]
 }
 
-/// How many whole cells fit, never less than one.
-pub fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> Size {
-    let fit = |length: u32, step: u16| {
-        let room = length.saturating_sub(2 * u32::from(margin.unsigned_abs()));
+/// How many whole cells fit, never less than one. On the right and at the bottom there's as much
+/// room as on the left.
+pub fn grid_size([width, height]: [u32; 2], origin: [i16; 2], cell: [u16; 2]) -> Size {
+    let [left, top] = origin.map(|start| u32::from(start.unsigned_abs()));
+    let fit = |length: u32, start: u32, step: u16| {
+        let room = length.saturating_sub(start + left);
         u16::try_from(room / u32::from(step)).unwrap_or(u16::MAX).max(1)
     };
-    Size { cols: fit(width, cell[0]), rows: fit(height, cell[1]), cell }
+    Size { cols: fit(width, left, cell[0]), rows: fit(height, top, cell[1]), cell }
 }
 
 #[cfg(test)]
@@ -769,7 +805,7 @@ mod tests {
     #[test]
     fn the_grid_is_the_whole_cells_that_fit_inside_the_margin() {
         let grid = |width, height| {
-            let Size { cols, rows, .. } = grid_size([width, height], 16, [10, 20]);
+            let Size { cols, rows, .. } = grid_size([width, height], [16, 16], [10, 20]);
             (cols, rows)
         };
         assert_eq!(grid(832, 512), (80, 24));
@@ -778,9 +814,15 @@ mod tests {
     }
 
     #[test]
+    fn the_second_tab_costs_the_terminal_a_few_rows_and_the_others_nothing() {
+        let rows = |tabs| grid_size([1920, 1280], origin(tabs, 2.0), [16, 32]).rows;
+        assert_eq!([1, 2, 3, 20].map(rows), [39, 37, 37, 37]);
+    }
+
+    #[test]
     fn what_is_picked_goes_where_the_cursor_is() {
-        assert_eq!(caret([0, 0], [10, 20], 16), [16, 16, 10, 20], "past the margin");
-        assert_eq!(caret([79, 23], [10, 20], 16), [806, 476, 10, 20]);
+        assert_eq!(caret([0, 0], [10, 20], [16, 16]), [16, 16, 10, 20], "past the margin");
+        assert_eq!(caret([79, 23], [10, 20], [16, 68]), [806, 528, 10, 20], "and below the tabs");
     }
 
     #[test]

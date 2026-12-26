@@ -17,7 +17,7 @@ use crate::{
     link::{Link, News},
     painter::{CursorLook, Gpu, Painter, Scene},
     theme::THEME,
-    window::{SIZE, grid_size, margin},
+    window::{SIZE, grid_size, origin},
 };
 
 /// Time for a program to draw something.
@@ -28,8 +28,8 @@ const SCALE: f32 = 2.0;
 pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let PhysicalSize { width, height } = SIZE.to_physical(SCALE.into());
     let mut painter = painter(options.font_size * SCALE)?;
-    let margin = margin(SCALE);
-    let size = grid_size([width, height], margin, painter.set_font_size(options.font_size * SCALE));
+    let origin = origin(1, SCALE);
+    let size = grid_size([width, height], origin, painter.set_font_size(options.font_size * SCALE));
     let attach = Request::Attach { version: VERSION, size, colors: Box::new(THEME) };
     let session = options.sessions()?.into_iter().next().ok_or("no session")?;
     let (tell, news) = mpsc::channel();
@@ -44,8 +44,8 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
         }
     }
     let frame = link.frame();
-    let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, margin };
-    let pixels = painter.shot([width, height], scene)?;
+    let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, origin };
+    let pixels = painter.shot([width, height], scene, &[])?;
     drop(frame);
     Ok(write_ppm(BufWriter::new(File::create(path)?), [width, height], &pixels)?)
 }

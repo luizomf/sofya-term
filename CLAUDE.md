@@ -45,8 +45,10 @@ next one of us hears about it right away.
 | `window` | letters, theme, keyboard, mouse and GPU |
 | `responsible`, `quit`, `insert` | the calls to macOS that need unsafe code, which the others forbid |
 
-In `window`, `chrome.rs` has what surrounds the terminal: the title bar and the handle that moves
-the window. The painter gets a scene and some rectangles to put over it, and knows of neither.
+In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
+moves the window. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
+writes the titles. The painter gets a scene and some marks to put over it, rectangles and images, and
+knows of none of these. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one shell.
 
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.

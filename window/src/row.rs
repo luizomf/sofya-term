@@ -1,0 +1,221 @@
+//! The row of tabs, above the terminal and under the title bar when there's one. It's only
+//! numbers: where each tab is, and what to paint there. Whoever asks for it has the mouse and the
+//! window. All of it is in pixels, but for the constants.
+
+use std::sync::Arc;
+
+use sofya_wire::Rgb;
+
+use crate::{
+    font::Image,
+    label::Labels,
+    painter::{Mark, Part},
+    theme::THEME,
+};
+
+/// In logical pixels: above the tabs, their own height, between two of them, at both ends of the
+/// row, and around a title.
+const TOP: f32 = 4.0;
+const HEIGHT: f32 = 22.0;
+const GAP: f32 = 6.0;
+const SIDE: f32 = 8.0;
+const PADDING: f32 = 8.0;
+/// Of a corner.
+const RADIUS: f32 = 6.0;
+/// Of the titles.
+pub const FONT_SIZE: f32 = 12.0;
+
+/// How much of the text's color there is in a tab, and in its title: the one in front, and the
+/// others.
+const FRONT: [f32; 2] = [0.21, 1.0];
+const BEHIND: [f32; 2] = [0.055, 0.88];
+
+/// What the terminal gives up to it: nothing when there's only one tab.
+pub fn height(tabs: usize, scale: f32) -> i16 {
+    if tabs < 2 { 0 } else { whole((TOP + HEIGHT) * scale) }
+}
+
+/// Of tabs of the same width, which fill the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub tabs: usize,
+    pub width: u32,
+    pub scale: f32,
+}
+
+impl Row {
+    /// Which tab is here, or nearest. None below the row, or without one.
+    pub fn find(&self, [x, y]: [f64; 2]) -> Option<usize> {
+        (y < f64::from(height(self.tabs, self.scale))).then(|| self.nearest(x))
+    }
+
+    pub fn nearest(&self, x: f64) -> usize {
+        let after = (1..self.tabs).take_while(|index| f64::from(self.edges(*index)[0]) <= x);
+        after.last().unwrap_or(0)
+    }
+
+    /// The left and the right of a tab.
+    fn edges(&self, index: usize) -> [i32; 2] {
+        let side = i32::from(whole(SIDE * self.scale));
+        let tabs = i32::try_from(self.tabs).unwrap_or(i32::MAX).max(1);
+        let room = i32::try_from(self.width).unwrap_or(i32::MAX).saturating_sub(2 * side).max(0);
+        // With so many tabs that there's hardly room for them, the space between goes first.
+        let gap = i32::from(whole(GAP * self.scale)).min(room / tabs / 4);
+        let start = |index: usize| {
+            let all = i64::from(room + gap) * i64::try_from(index).unwrap_or(i64::MAX);
+            side + i32::try_from(all / i64::from(tabs)).unwrap_or(i32::MAX)
+        };
+        [start(index), start(index + 1) - gap]
+    }
+
+    /// The tabs with these titles, `front` being the lighter one.
+    pub fn marks(&self, titles: &[String], front: usize, labels: &mut Labels) -> Vec<Mark> {
+        let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
+        let padding = f64::from(PADDING * self.scale);
+        let baseline = top + whole(f32::midpoint(height.into(), labels.cap_height()));
+        let radius = whole(RADIUS * self.scale);
+        let mut marks = vec![];
+        for (index, title) in titles.iter().enumerate() {
+            let [tab, letters] = if index == front { FRONT } else { BEHIND }.map(tint);
+            let [left, right] = self.edges(index);
+            let width = (right - left).max(0);
+            let radius = radius.min(i16::try_from(width / 2).unwrap_or(i16::MAX));
+            marks.extend(rounded([left, top.into()], [width, height.into()], radius, tab));
+            let room = [f64::from(left) + padding, f64::from(right) - padding];
+            let placed = labels.center(title, room, baseline).into_iter();
+            marks.extend(placed.map(|(at, image)| {
+                let size = image.size;
+                Mark { at, size, color: letters, image: Some(Part { image, from: [0, 0] }) }
+            }));
+        }
+        marks
+    }
+}
+
+/// So much of the text's color over the background's.
+fn tint(share: f32) -> Rgb {
+    let mix = |axis: usize| {
+        let [from, to] = [THEME.background, THEME.foreground].map(|color| f32::from(color[axis]));
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's between two of them")]
+        let level = share.mul_add(to - from, from).round() as u8;
+        level
+    };
+    [mix(0), mix(1), mix(2)]
+}
+
+/// A rectangle with round corners: the four quarters of a disc, and what is between them.
+fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], radius: i16, color: Rgb) -> Vec<Mark> {
+    let radius = i32::from(radius);
+    let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| {
+        let at = [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+        let size = [width, height].map(|length| u16::try_from(length).unwrap_or(0));
+        Mark { at, size, color, image }
+    };
+    let disc = Arc::new(disc(u16::try_from(radius).unwrap_or(0)));
+    let corner = |right: bool, below: bool| {
+        let from = [right, below].map(|far| if far { disc.size[0] / 2 } else { 0 });
+        let at = [if right { left + width - radius } else { left }, if below { top + height - radius } else { top }];
+        mark(at, [radius, radius], Some(Part { image: Arc::clone(&disc), from }))
+    };
+    vec![
+        corner(false, false),
+        corner(true, false),
+        corner(false, true),
+        corner(true, true),
+        mark([left + radius, top], [width - 2 * radius, height], None),
+        mark([left, top + radius], [radius, height - 2 * radius], None),
+        mark([left + width - radius, top + radius], [radius, height - 2 * radius], None),
+    ]
+}
+
+/// How much of each pixel it covers.
+fn disc(radius: u16) -> Image {
+    let (side, middle) = (2 * radius, f32::from(radius));
+    let ink = |x: u16, y: u16| {
+        let far = |at: u16| f32::from(at) + 0.5 - middle;
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's clamped")]
+        let ink = ((middle + 0.5 - far(x).hypot(far(y))).clamp(0.0, 1.0) * 255.0).round() as u8;
+        ink
+    };
+    let pixels = (0..side).flat_map(|y| (0..side).map(move |x| ink(x, y))).collect();
+    Image { offset: [0, 0], size: [side, side], colored: false, pixels }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a few dozen pixels")]
+const fn whole(length: f32) -> i16 {
+    length.round() as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn row(tabs: usize, width: u32) -> Row {
+        Row { tabs, width, scale: 2.0 }
+    }
+
+    #[test]
+    fn one_tab_has_no_row() {
+        assert_eq!((height(1, 2.0), height(2, 2.0), height(9, 1.0)), (0, 52, 26));
+        assert_eq!(row(1, 1920).find([100.0, 0.0]), None);
+    }
+
+    #[test]
+    fn tabs_of_one_width_fill_the_window() {
+        for (tabs, width) in [(2, 1920), (3, 1921), (7, 3456), (40, 1920)] {
+            let row = row(tabs, width);
+            let edges: Vec<_> = (0..tabs).map(|index| row.edges(index)).collect();
+            assert_eq!((edges[0][0], edges[tabs - 1][1]), (16, i32::try_from(width).unwrap() - 16), "from end to end");
+            let widths: Vec<_> = edges.iter().map(|[left, right]| right - left).collect();
+            assert!(widths.iter().max().unwrap() - widths.iter().min().unwrap() <= 1, "{widths:?}");
+            assert!(edges.windows(2).all(|pair| pair[0][1] < pair[1][0]), "with something between them");
+        }
+    }
+
+    #[test]
+    fn a_window_too_small_for_its_tabs_is_no_problem() {
+        let mut labels = Labels::new(FONT_SIZE * 2.0);
+        for (tabs, width) in [(300, 400), (3, 10), (2, 0)] {
+            let titles = vec!["title".to_owned(); tabs];
+            row(tabs, width).marks(&titles, 0, &mut labels);
+            assert!(row(tabs, width).nearest(200.0) < tabs);
+        }
+    }
+
+    #[test]
+    fn a_click_finds_its_tab() {
+        let row = row(3, 1920);
+        assert_eq!(row.find([0.0, 10.0]), Some(0), "the very corner");
+        assert_eq!(row.find([960.0, 0.0]), Some(1), "above it too");
+        assert_eq!(row.find([1919.0, 51.0]), Some(2));
+        assert_eq!(row.find([960.0, 52.0]), None, "the terminal");
+        assert_eq!(row.nearest(-5.0), 0, "the mouse left the window with a button down");
+        assert_eq!(row.nearest(9999.0), 2);
+    }
+
+    #[test]
+    fn the_title_is_in_the_middle_of_its_tab_and_never_out_of_it() {
+        let mut labels = Labels::new(FONT_SIZE * 2.0);
+        let row = row(3, 1920);
+        for title in ["zsh", &"a very long title ".repeat(20)] {
+            let titles = vec![title.to_owned(); 3];
+            let marks = row.marks(&titles, 1, &mut labels);
+            let letters = marks.iter().filter(|mark| mark.image.as_ref().is_some_and(|part| part.image.size[0] != 24));
+            let middle = letters.filter(|mark| (row.edges(1)[0]..row.edges(1)[1]).contains(&mark.at[0].into()));
+            let middle: Vec<_> = middle.collect();
+            let left = i32::from(middle[0].at[0]) - row.edges(1)[0];
+            let last = middle.last().unwrap();
+            let right = row.edges(1)[1] - i32::from(last.at[0]) - i32::from(last.size[0]);
+            assert!((left - right).abs() <= 4 && left >= 16, "{left} on one side, {right} on the other");
+        }
+    }
+
+    #[test]
+    fn a_disc_is_round() {
+        let Image { pixels, .. } = disc(12);
+        let at = |x: usize, y: usize| pixels[y * 24 + x];
+        assert_eq!((at(0, 0), at(12, 12)), (0, 255));
+        assert_eq!(at(3, 4), at(20, 19), "the same on both sides");
+        assert!((1..255).contains(&at(3, 3)), "and smooth at its edge");
+    }
+}

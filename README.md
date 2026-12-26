@@ -54,14 +54,16 @@ Linux too, and nobody tried yet.
 | Command Backspace | delete to the start of the line |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
+| click on a tab | show it |
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 
 A file dragged into the window, or copied in the Finder, is pasted as its path, the way a shell wants
 it written. Text and addresses are pasted as they are.
 
-The window opens without a title bar. To move it, take the mouse to the top and drag the three
-dots that show up in the middle.
+With two tabs or more there's a row of them above the terminal, each with the title that its program
+gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
+dots that show up in the middle; a click there is still for the tab below them.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
