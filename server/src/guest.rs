@@ -72,10 +72,11 @@ impl Guest {
 pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()> {
     let mut written = 0;
     let result = loop {
-        if written == bytes.len() {
+        let left = bytes.get(written..).unwrap_or_default();
+        if left.is_empty() {
             break Ok(());
         }
-        match stream.write(&bytes[written..]) {
+        match stream.write(left) {
             Ok(0) => break Err(ErrorKind::WriteZero.into()),
             Ok(more) => written += more,
             Err(error) if error.kind() == ErrorKind::WouldBlock => break Ok(()),

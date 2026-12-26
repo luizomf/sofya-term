@@ -19,6 +19,13 @@ codegen-units = 1
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+redundant_lifetimes = "deny"
+single_use_lifetimes = "deny"
+trivial_casts = "deny"
+trivial_numeric_casts = "deny"
+unit_bindings = "deny"
+unused_lifetimes = "deny"
+unused_qualifications = "deny"
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
@@ -26,3 +33,22 @@ pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 # An `io::Result` already says what can go wrong; a section repeating it is filler.
 missing_errors_doc = "allow"
+# From `restriction`, those that catch mistakes. The server and `wire` add their own at the top of
+# main.rs and lib.rs: a panic there takes the shell with it.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+exit = "deny"
+filetype_is_file = "deny"
+float_cmp_const = "deny"
+infinite_loop = "deny"
+lossy_float_literal = "deny"
+mem_forget = "deny"
+panic = "deny"
+rc_mutex = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"
+verbose_file_reads = "deny"

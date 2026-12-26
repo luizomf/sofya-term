@@ -27,8 +27,8 @@ use core_text::{
     line::CTLine,
 };
 
+use read_fonts::{FontData, FontRead, tables::cmap::Cmap, types::GlyphId};
 use sofya_wire::Underline;
-use ttf_parser::cmap;
 
 use crate::{
     fit::{Area, Design, Fit, Metrics, Sizing},
@@ -297,11 +297,10 @@ impl Characters {
 
     /// True as well when the table makes no sense, and only trying can tell.
     fn has(&self, character: char) -> bool {
-        let table = self.0.as_ref().and_then(|table| cmap::Table::parse(table.bytes()));
-        table.is_none_or(|table| {
-            let mut tables = table.subtables.into_iter().filter(cmap::Subtable::is_unicode);
-            tables.any(|table| table.glyph_index(character.into()).is_some())
-        })
+        let table = self.0.as_ref().and_then(|table| Cmap::read(FontData::new(table.bytes())).ok());
+        let glyph = |table: Cmap<'_>| table.best_subtable()?.2.map_codepoint(character);
+        // The first glyph of a font is what it shows for what it doesn't have.
+        table.is_none_or(|table| glyph(table).is_some_and(|glyph| glyph != GlyphId::NOTDEF))
     }
 }
 

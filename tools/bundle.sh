@@ -1,8 +1,8 @@
-#!/bin/zsh
+#!/bin/bash
 # Make target/Sofya.app, to open from the Dock or the Finder.
-set -eu
-cd ${0:A:h}/..
-cargo build --release
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --release --locked
 app=target/Sofya.app
 mkdir -p $app/Contents/{MacOS,Resources}
 cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
@@ -29,4 +29,4 @@ plutil -lint -s $app/Contents/Info.plist
 # Without a certificate: enough for the Mac that made it.
 codesign --force --sign - $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
-echo $PWD/$app
+echo "$PWD/$app"

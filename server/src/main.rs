@@ -5,6 +5,9 @@
 //! It starts the command, or the user's shell, when the first window says how big it is,
 //! and leaves when the command ends. Windows start it by themselves.
 
+// A panic here takes the shell with it.
+#![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
+
 mod guest;
 mod hand;
 mod keys;

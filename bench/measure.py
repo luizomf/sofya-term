@@ -2,7 +2,7 @@
 
     python3 bench/measure.py NAME ROOT_EXECUTABLE -- COMMAND THAT OPENS THE TERMINAL ...
 
-bench/run.zsh knows the commands. In them, `{run}` stands for the workload to run inside the
+bench/run.sh knows the commands. In them, `{run}` stands for the workload to run inside the
 terminal, as separate arguments, and `{pace}` for a file where the terminal may log its frames.
 Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or whose path
 starts like it) counts; the shell and what it runs don't.
@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -121,6 +122,55 @@ def wait_for(path: Path, seconds: float = 30) -> str:
     sys.exit(f"{path.name} never came: the terminal did not run the workload")
 
 
+Sample = tuple[float, float, float]
+"""When, the CPU used until then in seconds, and the memory in MB."""
+
+
+def phases_of(run: Path) -> list[tuple[float, str]]:
+    text = (run / "phases").read_text() if (run / "phases").exists() else ""
+    return [(float(at), what) for at, what in (line.split() for line in text.splitlines())]
+
+
+def watch(root: int, bundle: str, run: Path, look: Path) -> tuple[list[Sample], set[str], int]:
+    """Samples the terminal until the workload ends. Returns its windows and processes too."""
+    samples: list[Sample] = []
+    seen: set[str] = set()
+    used: dict[int, float] = {}
+    count = 0
+    next_look = 0.0
+    while not (phases := phases_of(run)) or phases[-1][1] != "done":
+        now = time.time()
+        memory = 0.0
+        count = 0
+        for pid in descendants(root):
+            if executable(pid).startswith(bundle) and (got := usage(pid)):
+                used[pid], footprint = got  # a dead process keeps the CPU it had used
+                memory += footprint
+                count += 1
+        samples.append((now, sum(used.values()), memory))
+        if now > next_look:
+            seen.add(subprocess.run([look, str(root)], capture_output=True, text=True, check=True).stdout.strip())
+            next_look = now + 5
+        time.sleep(0.5)
+    return samples, seen, count
+
+
+def summary(samples: list[Sample], start: float, end: float) -> dict[str, float | str]:
+    seconds = round(end - start, 2)
+    match [sample for sample in samples if start <= sample[0] <= end]:
+        case [first, *_, last] as inside:
+            wall, cpu = last[0] - first[0], last[1] - first[1]
+            return {
+                "seconds": seconds,
+                "cpu_percent": round(100 * cpu / wall, 2),
+                "cpu_seconds": round(cpu, 2),
+                "mb_median": round(statistics.median(sample[2] for sample in inside)),
+                "mb_max": round(max(sample[2] for sample in inside)),
+            }
+        case _:
+            return {"seconds": seconds, "note": "too short to sample"}
+
+
 def main() -> None:
     name, wanted, _, *command = sys.argv[1:]
     make_file()
@@ -142,66 +192,32 @@ def main() -> None:
     if (size := wait_for(run / "size")) != GRID != "":
         os.kill(root, signal.SIGTERM)
         sys.exit(f"the grid is {size}, not {GRID}")
-    bundle = wanted.split("/Contents/")[0]
-    samples: list[tuple[float, float, float]] = []
-    seen: set[str] = set()
-    used: dict[int, float] = {}
-    count = 0
-    phases: list[tuple[float, str]] = []
-    next_look = 0.0
-    while not phases or phases[-1][1] != "done":
-        now = time.time()
-        memory = 0.0
-        count = 0
-        for pid in descendants(root):
-            if executable(pid).startswith(bundle) and (got := usage(pid)):
-                used[pid], footprint = got  # a dead process keeps the CPU it had used
-                memory += footprint
-                count += 1
-        samples.append((now, sum(used.values()), memory))
-        if now > next_look:
-            seen.add(subprocess.run([look, str(root)], capture_output=True, text=True, check=True).stdout.strip())
-            next_look = now + 5
-        text = (run / "phases").read_text() if (run / "phases").exists() else ""
-        phases = [(float(at), what) for at, what in (line.split() for line in text.splitlines())]
-        time.sleep(0.5)
-
+    samples, seen, count = watch(root, wanted.split("/Contents/")[0], run, look)
+    phases = phases_of(run)
     result = {
         "name": name,
         "load_before": round(load, 2),
         "size": size,
         "processes": count,
         "window": sorted(seen),
-        "phases": {},
+        "phases": {phase: summary(samples, start, end) for (start, phase), (end, _) in pairwise(phases)},
     }
-    for (start, phase), (end, _) in zip(phases, phases[1:], strict=False):
-        inside = [s for s in samples if start <= s[0] <= end]
-        if len(inside) < 2:
-            result["phases"][phase] = {"seconds": round(end - start, 2), "note": "too short to sample"}
-            continue
-        wall, cpu = inside[-1][0] - inside[0][0], inside[-1][1] - inside[0][1]
-        result["phases"][phase] = {
-            "seconds": round(end - start, 2),
-            "cpu_percent": round(100 * cpu / wall, 2),
-            "cpu_seconds": round(cpu, 2),
-            "mb_median": round(statistics.median(s[2] for s in inside)),
-            "mb_max": round(max(s[2] for s in inside)),
-        }
     if (run / "scenes").exists():
         result["scenes"] = json.loads((run / "scenes").read_text())
-    if (run / "pace").exists():
-        result["pace"] = pace(run / "pace", dict((phase, at) for at, phase in phases))
+    started = {phase: at for at, phase in phases}
+    if (run / "pace").exists() and "film" in started:
+        result["pace"] = pace(run / "pace", started["film"])
     with contextlib.suppress(ProcessLookupError):
         os.kill(root, signal.SIGTERM)
     result["load_after"] = round(os.getloadavg()[0], 2)
     keep(result)
 
 
-def pace(log: Path, phases: dict[str, float]) -> dict[str, float]:
+def pace(log: Path, film: float) -> dict[str, float]:
     """Gaps between the frames drawn during the film, in ms, without its first second."""
     lines = (tuple(map(float, line.split())) for line in log.read_text().splitlines())
-    frames = [at / 1000 for at, *_ in lines if phases["film"] + 1 < at / 1000 < phases["film"] + 59]
-    gaps = sorted(1000 * (after - before) for before, after in zip(frames, frames[1:], strict=False))
+    frames = [at / 1000 for at, *_ in lines if film + 1 < at / 1000 < film + 59]
+    gaps = sorted(1000 * (after - before) for before, after in pairwise(frames))
     fps = len(gaps) / (frames[-1] - frames[0])
     return {"fps": round(fps, 2), "p99_ms": round(gaps[int(0.99 * len(gaps))], 1), "max_ms": round(gaps[-1], 1)}
 

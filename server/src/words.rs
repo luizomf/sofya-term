@@ -69,16 +69,18 @@ fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) ->
     let Some(start) = terminal.point_from_grid_ref(word.start(), Space::Viewport)? else { return Ok(None) };
     let text = text(terminal, word)?;
     let Some(at) = SCHEMES.iter().filter_map(|scheme| text.find(scheme)).min() else { return Ok(None) };
-    let address = without_punctuation(&text[at..]);
+    let Some((before, address)) = text.split_at_checked(at) else { return Ok(None) };
+    let address = without_punctuation(address);
     let length = |text: &str| u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
-    let first = start.y * u32::from(cols) + u32::from(start.x) + length(&text[..at]);
+    let first = start.y * u32::from(cols) + u32::from(start.x) + length(before);
     let cells = length(address);
     Ok((first..first.saturating_add(cells)).contains(&index).then(|| found(address.into(), first, cells, cols)))
 }
 
 /// Without what belongs to the sentence around it.
 fn without_punctuation(mut address: &str) -> &str {
-    while let Some(last) = address.chars().last() {
+    let mut left = address.chars();
+    while let Some(last) = left.next_back() {
         let opened = |open: char| address.matches(open).count() >= address.matches(last).count();
         let belongs = match last {
             ')' => opened('('),
@@ -88,7 +90,7 @@ fn without_punctuation(mut address: &str) -> &str {
         if belongs {
             break;
         }
-        address = &address[..address.len() - last.len_utf8()];
+        address = left.as_str();
     }
     address
 }

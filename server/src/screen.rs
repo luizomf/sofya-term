@@ -75,7 +75,9 @@ fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors) -> Result<Cell> {
         if style.inverse { (bg.unwrap_or_else(|| rgb(colors.background)), Some(fg)) } else { (fg, bg) };
     if style.faint {
         let behind = cell.bg.unwrap_or_else(|| rgb(colors.background));
-        cell.fg = std::array::from_fn(|i| cell.fg[i].midpoint(behind[i]));
+        for (own, behind) in cell.fg.iter_mut().zip(behind) {
+            *own = own.midpoint(behind);
+        }
     }
     cell.look = Look {
         wide: source.raw_cell()?.wide()? == CellWide::Wide,
@@ -86,7 +88,7 @@ fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors) -> Result<Cell> {
     cell.underline = underline(style.underline).map(|line| {
         let own = match style.underline_color {
             StyleColor::None => None,
-            StyleColor::Palette(index) => Some(rgb(colors.palette[usize::from(index.0)])),
+            StyleColor::Palette(index) => colors.palette.get(usize::from(index.0)).copied().map(rgb),
             StyleColor::Rgb(color) => Some(rgb(color)),
         };
         (line, own.unwrap_or(cell.fg))

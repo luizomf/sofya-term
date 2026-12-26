@@ -19,6 +19,7 @@ import sys
 import termios
 import time
 import tty
+from pathlib import Path
 
 ROWS, COLS = 47, 142
 END = b"\x1b[?2026l"
@@ -29,10 +30,10 @@ def record(file: str, seconds: str, *program: str) -> None:
     pid, fd = pty.fork()
     if pid == 0:
         time.sleep(0.3)  # for the size below
-        os.execvp(program[0], program)
+        os.execvp(program[0], program)  # noqa: S606 - the program is the point
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
     end = time.monotonic() + float(seconds)
-    with open(file, "wb") as out:
+    with Path(file).open("wb") as out:
         while time.monotonic() < end:
             out.write(os.read(fd, 65536))
     os.close(fd)
@@ -40,8 +41,7 @@ def record(file: str, seconds: str, *program: str) -> None:
 
 
 def play(file: str, result: str) -> None:
-    with open(file, "rb") as film:
-        frames = [frame + END for frame in film.read().split(END)[:-1]]
+    frames = [frame + END for frame in Path(file).read_bytes().split(END)[:-1]]
     size = os.get_terminal_size()
     before = termios.tcgetattr(0)
     tty.setraw(0)
@@ -63,7 +63,10 @@ def play(file: str, result: str) -> None:
     finally:
         termios.tcsetattr(0, termios.TCSANOW, before)
     answers.sort()
-    at = lambda share: round(answers[min(int(share * len(answers)), len(answers) - 1)], 1)
+
+    def at(share: float) -> float:
+        return round(answers[min(int(share * len(answers)), len(answers) - 1)], 1)
+
     summary = {
         "grid": f"{size.lines}x{size.columns}",
         "frames": len(frames),
@@ -71,7 +74,7 @@ def play(file: str, result: str) -> None:
         "answer_ms": {"median": at(0.5), "p99": at(0.99), "max": at(1)},
         "late_frames": late,
     }
-    with open(result, "a") as out:
+    with Path(result).open("a") as out:
         out.write(json.dumps(summary) + "\n")
 
 

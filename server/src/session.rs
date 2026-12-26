@@ -166,7 +166,7 @@ impl OnPtyWrite for Wishes {
 
 impl OnXtversion for Wishes {
     fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
-        Some(concat!("Sofya Term ", env!("CARGO_PKG_VERSION")).as_bytes())
+        Some(concat!("sofya ", env!("CARGO_PKG_VERSION")).as_bytes())
     }
 }
 
@@ -264,9 +264,10 @@ impl Session {
         let tick = self.hand.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
         sleep(&mut waiting, frame.into_iter().chain(tick).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
-        let stirred = |index: usize| !waiting[index].revents().is_empty();
-        let from_shell = waiting[0].revents().intersects(PollFlags::IN | gone);
-        Ok((from_shell, stirred(1), (2..waiting.len()).map(stirred).collect()))
+        let mut events = waiting.iter().map(PollFd::revents);
+        let from_shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
+        let mut stirred = events.map(|events| !events.is_empty());
+        Ok((from_shell, stirred.next() == Some(true), stirred.collect()))
     }
 
     /// How long until a window may be shown what changed.
@@ -285,7 +286,7 @@ impl Session {
                 Ok(0) => return Ok(false),
                 Ok(read) => {
                     let arrived = Instant::now();
-                    self.terminal.vt_write(&buffer[..read]);
+                    self.terminal.vt_write(buffer.get(..read).unwrap_or_default());
                     last = Instant::now();
                     self.parsing += last - arrived;
                 }
@@ -377,7 +378,7 @@ impl Session {
                     let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
                     let mut buffer = [0; 8];
                     let length = event.encode(&mut buffer)?;
-                    self.outgoing.extend_from_slice(&buffer[..length]);
+                    self.outgoing.extend_from_slice(buffer.get(..length).unwrap_or_default());
                 }
             }
             Request::Resize(size) => self.resize(size)?,

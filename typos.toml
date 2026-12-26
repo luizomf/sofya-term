@@ -1,0 +1,11 @@
+[files]
+# Hashes of commits, which spell nothing, and notices, which stay as they came.
+extend-exclude = ["bench/results.jsonl", "licenses"]
+
+[default.extend-words]
+# A field of macOS's mach_timebase_info.
+numer = "numer"
+
+[default.extend-identifiers]
+# A rule of Ruff.
+CPY001 = "CPY001"

@@ -104,11 +104,14 @@ impl Frame {
         self.selected.resize(update.rows.into(), None);
         for line in update.lines {
             let start = usize::from(line.row) * width;
-            if let Some(cells) = self.cells.get_mut(start..start + width).filter(|_| line.cells.len() == width) {
+            if line.cells.len() == width
+                && let Some(cells) = self.cells.get_mut(start..start + width)
+                && let Some(selected) = self.selected.get_mut(usize::from(line.row))
+            {
                 for (old, new) in cells.iter_mut().zip(line.cells) {
                     *old = new;
                 }
-                self.selected[usize::from(line.row)] = line.selected;
+                *selected = line.selected;
             }
         }
         self.background = update.background;
@@ -122,7 +125,9 @@ impl Frame {
     #[must_use]
     pub fn text(&self) -> String {
         let line = |row: &[Cell]| {
-            let blank = |index: usize| index > 0 && row[index - 1].look.wide;
+            let blank = |index: usize| {
+                index.checked_sub(1).and_then(|before| row.get(before)).is_some_and(|before| before.look.wide)
+            };
             let text = |(index, cell): (usize, &Cell)| match cell.text.as_str() {
                 "" if blank(index) => String::new(),
                 "" => " ".into(),

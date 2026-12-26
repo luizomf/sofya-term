@@ -1,0 +1,17 @@
+line-length = 120
+target-version = "py313"
+
+[lint]
+select = ["ALL"]
+ignore = [
+  "COM812", # the formatter has its own way with commas
+  "CPY001", # the license is in LICENSE
+  "D1",     # a docstring on everything ends up repeating names
+  "D203",   # D211 is its opposite
+  "D213",   # and D212 of this one
+  "D401",   # "The terminal is..." says it better than "Return the terminal..."
+  "INP",    # these are programs, not a package
+  "S603",   # running programs is what a benchmark does,
+  "S607",   # and finding them in PATH is the point
+  "T201",   # printing too
+]

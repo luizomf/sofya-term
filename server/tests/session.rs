@@ -1,5 +1,7 @@
 //! The server as a window sees it: over its socket, one process to another.
 
+#![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
+
 use std::{
     env, fs,
     os::unix::{fs::PermissionsExt, net::UnixStream},
@@ -257,7 +259,7 @@ fn a_program_that_asks_who_we_are_gets_an_answer() {
 #[test]
 fn a_program_that_asks_our_name_gets_it() {
     let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 16 | tr '\\033' E; sleep 60"));
-    server.window().see("EP>|Sofya Term");
+    server.window().see("EP>|sofya 0");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 """Turn Ghostty's table of Nerd Font icons into window/src/icons.rs.
 
-    curl -O https://raw.githubusercontent.com/ghostty-org/ghostty/v1.4.0/src/font/nerd_font_tables.zig
-    python3 tools/icons.py nerd_font_tables.zig > window/src/icons.rs
+curl -O https://raw.githubusercontent.com/ghostty-org/ghostty/v1.4.0/src/font/nerd_font_tables.zig
+python3 tools/icons.py nerd_font_tables.zig > window/src/icons.rs
 """
 
 import re
@@ -37,8 +37,10 @@ const ICON: Fit = Fit { align: [Center1; 2], ..Fit::SYMBOL };
 
 
 def numbers(source: str, name: str) -> list[int]:
-    body = re.search(rf"{name}: \[\d+\]\w+ = \.\{{(.*?)\}};", source, re.DOTALL)[1]
-    return [int(number) for number in re.findall(r"\d+", body)]
+    body = re.search(rf"{name}: \[\d+\]\w+ = \.\{{(.*?)\}};", source, re.DOTALL)
+    if body is None:
+        sys.exit(f"no {name} in that file: did Ghostty change it?")
+    return [int(number) for number in re.findall(r"\d+", body[1])]
 
 
 def rule(body: str) -> str:

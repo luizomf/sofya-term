@@ -13,11 +13,10 @@ const HEADER: usize = size_of::<u32>();
 
 /// Appends `message` to `out`.
 pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
-    let start = out.len();
-    out.extend_from_slice(&[0; HEADER]);
-    postcard::to_io(message, &mut *out).map_err(invalid)?;
-    let length = u32::try_from(out.len() - start - HEADER).map_err(invalid)?;
-    out[start..start + HEADER].copy_from_slice(&length.to_le_bytes());
+    let message = postcard::to_stdvec(message).map_err(invalid)?;
+    let length = u32::try_from(message.len()).map_err(invalid)?;
+    out.extend_from_slice(&length.to_le_bytes());
+    out.extend_from_slice(&message);
     Ok(())
 }
 
@@ -32,7 +31,7 @@ impl Inbox {
         loop {
             match stream.read(&mut buffer) {
                 Ok(read) => {
-                    self.0.extend_from_slice(&buffer[..read]);
+                    self.0.extend_from_slice(buffer.get(..read).unwrap_or_default());
                     return Ok(read > 0);
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}

@@ -22,7 +22,7 @@ target/release/sofya --font-size 24
 target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
 ```
 
-`tools/bundle.zsh` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
+`just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
 
 A session ends when its shell does, and goes on when its window is closed. The next window that
 opens brings back the first session that has none, so none is lost: a new shell starts only when
@@ -76,17 +76,17 @@ stops blinking 10 seconds after the last key, and no GPU copies in an ordinary f
 ## Test
 
 ```sh
-cargo test
-cargo test -- --ignored     # with the tmux and vim that are installed
-cargo clippy --all-targets
-bench/letters.zsh        # in this terminal and in another, side by side
+just setup                      # once: the tools, and the hook that checks before each push
+just check                      # format, lints, tests, licenses, spelling and secrets
+just test-slow                  # with the tmux and vim that are installed, and 300 MB of output
+bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```
 
 ## Measure
 
 ```sh
-FILM=film TERMBENCH=termbench bench/run.zsh sofya ghostty
+FILM=film TERMBENCH=termbench just bench sofya ghostty
 ```
 
 It opens each terminal with a window of the same size, runs the same things in it, and reads the

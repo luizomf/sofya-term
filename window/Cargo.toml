@@ -10,8 +10,8 @@ publish.workspace = true
 [dependencies]
 bytemuck = { version = "=1.25.0", features = ["derive"] }
 pollster = "=0.4.0"
+read-fonts = "=0.47.0"
 sofya-wire.workspace = true
-ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
 wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
 winit = "=0.30.13"
 

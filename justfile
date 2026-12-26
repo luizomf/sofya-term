@@ -1,0 +1,74 @@
+# `just check` before every push; `just setup` once in a new clone.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# What a push needs. Each line stands alone: run the one that failed until it passes.
+check: format lint python shell spelling dependencies test history
+
+# What can be fixed by itself
+fix:
+    cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets --locked
+    cargo fmt
+    ruff check --quiet --fix-only .
+    ruff format --quiet .
+    typos --write-changes
+
+[private]
+format:
+    @cargo fmt --check -- -l || { echo "not formatted: run just fix"; exit 1; }
+
+# Without the advice to turn a lint off, which CLAUDE.md has a better answer to.
+[private]
+lint:
+    @cargo clippy --quiet --workspace --all-targets --locked -- -D warnings 2>&1 | sed '/= help: to override/d; /= help: for further/d'
+    @RUSTDOCFLAGS="-D warnings" cargo doc --quiet --workspace --no-deps --document-private-items --locked
+
+[private]
+python:
+    @ruff format --quiet --diff . || { echo "not formatted: run just fix"; exit 1; }
+    @ruff check --quiet --output-format concise .
+    @ty check --output-format concise . > target/ty.txt 2>&1 || { cat target/ty.txt; exit 1; }
+
+# ShellCheck doesn't read zsh, which gets its own look at the syntax.
+[private]
+shell:
+    @shellcheck --format gcc bench/*.sh tools/*.sh .githooks/*
+    @for file in bench/*.zsh; do zsh -n "$file" || exit; done
+
+[private]
+spelling:
+    @typos --format brief
+
+# Licenses, known holes, where the code comes from, and what nothing uses
+[private]
+dependencies:
+    @cargo deny --locked --log-level error check --hide-inclusion-graph > target/deny.txt 2>&1 || { cat target/deny.txt; exit 1; }
+    @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
+
+[private]
+test:
+    @cargo test --quiet --workspace --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
+
+# Whoever gets the repository gets every commit of it: no secrets, no paths of someone's home.
+[private]
+history:
+    @gitleaks git --no-banner --redact --log-level error --verbose .
+    @found=$(git log -E --grep='/(Users|home)/[a-z]|claude\.ai/code/' --format='%h %s'); [ -z "$found" ] || { echo "$found"; echo "a path or a private link in these messages: reword them before the push"; exit 1; }
+
+# The slow tests too: a window's worth of new characters in every frame, and 300 MB of output
+test-slow:
+    cargo test --release --workspace --locked -- --ignored --nocapture
+
+# target/Sofya.app, to open from the Dock
+app:
+    tools/bundle.sh
+
+# Memory, CPU and speed, beside another terminal: just bench sofya ghostty
+bench *terminals="sofya":
+    cargo build --release --locked
+    bench/run.sh {{ terminals }}
+
+# What `check` runs, and the hook that runs it before each push
+setup:
+    brew install --quiet cargo-deny cargo-shear gitleaks ruff shellcheck ty typos-cli
+    git config core.hooksPath .githooks

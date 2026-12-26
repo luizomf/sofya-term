@@ -1,0 +1,52 @@
+# Sofya Term
+
+> Strangers read all of this, history included, and an old commit can't be taken back. Write every
+> commit, comment and issue for them: generic names, no personal context, no machine names or home
+> paths.
+
+A terminal that stays: a server keeps the shell and the screen, a window draws them. Close the
+window and what was running goes on. A black screen and good letters come before any feature, and
+the bar is Ghostty, in how it looks and in what it costs.
+
+## Working here
+
+```sh
+just setup    # once in a new clone: the tools, and the hook that runs `just check` before a push
+just check    # everything a push needs: format, lints, tests, licenses, spelling, secrets
+just fix      # what can be fixed by itself
+just app      # builds target/Sofya.app
+just bench    # memory, CPU and speed: `just bench sofya ghostty` puts them side by side
+```
+
+`just check` is there to help you. It's as strict as we could make it because a machine can point
+at the file and line the moment something looks doubtful, and you keep your attention for the
+design. Run it often, and read what it says as a colleague's note: it's usually right about the
+code, so fix the code.
+
+When it's wrong here, say so in the code: `#[expect(lint, reason = "...")]` on the smallest piece
+that needs it. The server and `wire` are stricter still, since a panic there takes the shell with
+it. When a rule keeps asking for worse code, turn it off in `Cargo.toml`, with the reason
+beside it.
+
+Found a bug the checks let through? The fix brings the check that would have caught it, so the
+next one of us hears about it right away.
+
+## Where things go
+
+| Crate | What it does |
+| --- | --- |
+| `wire` | what the two programs say to each other |
+| `server` | the shell, the emulator, and how keys are written for programs |
+| `window` | letters, theme, keyboard, mouse and GPU |
+
+The split is held by the compiler: the server can't draw, and the window can't parse. When
+something seems to need both, it's usually a new message in `wire`.
+
+## Taste
+
+- Simple first. Small functions with names that say what they do, and the standard library before
+  a dependency.
+- The user chooses a font and a theme. Everything else is ours to get right.
+- Letters are judged on a screen, by eye, at native size: `bench/letters.zsh` here and in Ghostty,
+  side by side.
+- A claim about speed or memory comes with a number from `just bench`.

@@ -4,6 +4,9 @@
 //! This is the only thing the two share. The server knows nothing of fonts, windows or
 //! which key a person pressed on what keyboard; a window knows nothing of escape sequences.
 
+// A panic here takes the shell with it.
+#![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
+
 mod frame;
 mod place;
 mod post;

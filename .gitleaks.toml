@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "home-path"
+description = "The path of someone's home: write ~ or $HOME"
+regex = '''/(?:Users|home)/[a-z][a-z0-9._-]+'''
