@@ -4,10 +4,14 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs, hint,
+    fs::{self, File},
+    hint,
     io::{self, ErrorKind, Read},
     iter, mem,
-    os::unix::net::{UnixListener, UnixStream},
+    os::{
+        fd::AsFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -48,6 +52,9 @@ const LINGER: Duration = Duration::from_micros(50);
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBACK_LINES: usize = 30_000;
+/// Undoes what a program that died may have left: a frame that never ends, part of the screen that
+/// scrolls alone, colors, no cursor, and the mouse, the focus and the keys in its own terms.
+const TIDY: &str = "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004l\x1b[=0u\x1b[>4;0m";
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
@@ -77,40 +84,18 @@ const OTHERS: [&str; 23] = [
     "ZELLIJ_",
 ];
 
-/// Until the command ends. Then its tab has nothing to come back for, and its note goes, whether or
-/// not a window is there to see it.
+/// Until the shell ends, or the command does well. Then its tab has nothing to come back for, and its
+/// note goes, whether or not a window is there to see it.
 pub fn run(listener: &UnixListener, command: &[OsString], tab: &Path) -> Outcome<()> {
     let mut guests = vec![];
     let (size, colors) = first_window(listener, &mut guests)?;
-
-    let (pty, pts) = open_pty()?;
-    fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
-    pty.resize(pty_size(size))?;
-    let mut child = match program(command).spawn(pts) {
-        Ok(child) => child,
-        Err(error) => {
-            // Or the window would only see that it's over, as when a shell ends well.
-            let name = command.first().cloned().unwrap_or_else(shell);
-            let reason = format!("{} didn't start: {error}", name.display());
-            for guest in &mut guests {
-                let _ = guest.tell(&Reply::Refused(reason.clone())); // it may have left
-            }
-            return Err(reason.into());
-        }
-    };
-    // Its end closes with the shell. The PTY may not: what the shell left running still has it.
-    let (over, end) = UnixStream::pair()?;
-    let waiter = thread::spawn(move || {
-        let status = child.wait();
-        drop(end);
-        status
-    });
+    let (pty, mut pts) = open_pty(size)?;
     let mut session = Session::new(pty, size, &colors, guests)?;
-    session.run(listener, &over)?;
-    let status = waiter.join().map_err(|_| "the shell could not be waited for")??;
-    if status.code().is_none() {
-        // Not its own idea, nor its user's: this is also how a Mac that's turned off ends it.
-        return Err(format!("it was ended by {status}").into());
+    while let Some(trouble) = session.play(listener, command, pts)? {
+        match session.ask(listener, &trouble)? {
+            Some(next) => pts = next,
+            None => break,
+        }
     }
     match fs::remove_file(tab) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
@@ -197,9 +182,17 @@ fn is_of_another(name: &OsStr) -> bool {
         .any(|other| if other.ends_with('_') { name.starts_with(other.as_bytes()) } else { name == other.as_bytes() })
 }
 
+/// One of this size, which nobody waits for.
+fn open_pty(size: Size) -> Outcome<(Pty, Pts)> {
+    let (pty, pts) = try_open_pty()?;
+    fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
+    pty.resize(pty_size(size))?;
+    Ok((pty, pts))
+}
+
 /// On a Mac it fails when somebody else opens one at the same moment, with a code (-6) that the
 /// kernel keeps for itself and means "again".
-fn open_pty() -> pty_process::Result<(Pty, Pts)> {
+fn try_open_pty() -> pty_process::Result<(Pty, Pts)> {
     let mut opened = open();
     for _ in 0..20 {
         if opened.is_ok() {
@@ -325,6 +318,69 @@ impl Session {
         };
         session.paint(colors)?;
         Ok(session)
+    }
+
+    /// Runs the command until it ends, and returns what went wrong. A shell ends however it likes.
+    fn play(&mut self, listener: &UnixListener, command: &[OsString], pts: Pts) -> Outcome<Option<String>> {
+        let name = command.first().cloned().unwrap_or_else(shell);
+        let name = name.display();
+        let mut child = match program(command).spawn(pts) {
+            Ok(child) => child,
+            Err(error) if command.is_empty() => {
+                // Or the window would only see that it's over, as when a shell ends well.
+                let reason = format!("{name} didn't start: {error}");
+                for guest in &mut self.guests {
+                    let _ = guest.tell(&Reply::Refused(reason.clone())); // it may have left
+                }
+                return Err(reason.into());
+            }
+            Err(error) => return Ok(Some(format!("{name} didn't start: {error}"))),
+        };
+        let status = self.watch(listener, move || child.wait())??;
+        match status.code() {
+            // Not its own idea, nor its user's: this is also how a Mac that's turned off ends it.
+            None if command.is_empty() => Err(format!("{name} was ended by {status}").into()),
+            None => Ok(Some(format!("{name} was ended by {status}"))),
+            Some(0) => Ok(None),
+            Some(_) if command.is_empty() => Ok(None),
+            Some(code) => Ok(Some(format!("{name} ended with status {code}"))),
+        }
+    }
+
+    /// Leaves on the screen what the command said, with what happened to it, and waits for its user
+    /// to want it again or to be done with it. A tab that closed by itself would take the reason
+    /// along, and a Mac that just started may have no network yet for an ssh. Returns where to run it.
+    fn ask(&mut self, listener: &UnixListener, trouble: &str) -> Outcome<Option<Pts>> {
+        let (pty, pts) = open_pty(self.size)?;
+        self.pty = pty;
+        self.outgoing.clear();
+        let question = "Enter runs it again, and Control D closes the tab.";
+        if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
+            self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
+        }
+        self.terminal.vt_write(format!("{TIDY}\r\n{trouble}. {question}\r\n").as_bytes());
+        self.held_since = None;
+        self.stale = true;
+        // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
+        let mut typed = File::from(pts.as_fd().try_clone_to_owned()?);
+        self.watch(listener, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))
+    }
+
+    /// Serves the windows until this returns, which it does on a thread of its own.
+    fn watch<T: Send + 'static>(
+        &mut self,
+        listener: &UnixListener,
+        wait: impl FnOnce() -> T + Send + 'static,
+    ) -> Outcome<T> {
+        // Its end closes with the shell. The PTY may not: what the shell left running still has it.
+        let (over, end) = UnixStream::pair()?;
+        let waiter = thread::spawn(move || {
+            let result = wait();
+            drop(end);
+            result
+        });
+        self.run(listener, &over)?;
+        waiter.join().map_err(|_| "the shell could not be waited for".into())
     }
 
     /// Until the shell ends, or closes its terminal.

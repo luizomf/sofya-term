@@ -76,6 +76,11 @@ impl Drop for Server {
     }
 }
 
+/// Instead of the one that whoever runs the tests has.
+fn plain_shell(server: &mut Command) {
+    server.env("SHELL", "/bin/sh");
+}
+
 fn attach(version: u32) -> Request {
     let colors = Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] };
     Request::Attach { version, size: SIZE, colors: Box::new(colors) }
@@ -98,6 +103,13 @@ impl Window {
 
     fn type_in(&mut self, text: &str) {
         self.ask(&Request::Text(text.into()));
+    }
+
+    /// A key without text, or Control and a letter.
+    fn press(&mut self, code: &str, letter: Option<char>) {
+        let (code, ctrl, text) = (code.into(), letter.is_some(), letter.map(String::from));
+        let key = Key { code, action: Action::Press, shift: false, ctrl, alt: false, plain: letter, text };
+        self.ask(&Request::Key(key));
     }
 
     /// The mouse, at the right of a cell.
@@ -240,30 +252,87 @@ fn the_server_leaves_with_the_shell() {
 /// With a window or without one, or its command would run again after the Mac is turned on.
 #[test]
 fn what_ended_by_itself_leaves_no_note_and_what_was_killed_does() {
-    for (script, kept) in [("sleep 0.5", false), ("sleep 0.5; exit 3", false), ("sleep 0.5; kill -9 $$", true)] {
-        let mut server = Server::start("note", &sh(script));
-        drop(server.window());
+    let mut server = Server::start("well", &sh("sleep 0.3"));
+    fs::write(&server.place.tab, "a note").unwrap();
+    drop(server.window());
+    server.process.wait().unwrap();
+    assert!(!server.place.tab.exists());
+    for (end, kept) in [("exit 3", false), ("kill -9 $$", true)] {
+        let mut server = Server::start_as("ends", &[], plain_shell);
         fs::write(&server.place.tab, "a note").unwrap();
+        let mut window = server.window();
+        window.see("$");
+        window.type_in(&format!("sleep 0.3; {end}\r"));
+        window.see("$ sleep"); // or it would leave with the window, before it was typed
+        drop(window);
         server.process.wait().unwrap();
-        assert_eq!(server.place.tab.exists(), kept, "{script}");
+        assert_eq!(server.place.tab.exists(), kept, "{end}");
     }
+}
+
+/// As ssh does when the network isn't there yet.
+#[test]
+fn a_command_that_failed_stays_until_its_user_decides() {
+    let script = "echo \"$(cat tries)x\" > tries; printf '\\033[?1049h\\033[?1003h\\033[>1u'; cat tries; exit 7";
+    let mut server = Server::start_as("again", &sh(script), |server| {
+        let home = server.get_envs().find(|(name, _)| *name == "XDG_RUNTIME_DIR").and_then(|(_, home)| home);
+        server.current_dir(PathBuf::from(home.unwrap()));
+    });
+    fs::write(&server.place.tab, "a note").unwrap();
+    let mut window = server.window();
+    window.see("sh ended with status 7");
+    drop(window);
+    let mut window = server.window();
+    window.see("sh ended with status 7");
+    let tries = || fs::read_to_string(server.home.join("tries")).unwrap();
+    assert_eq!(tries(), "x\n", "it doesn't try again by itself, nor for a new window");
+    window.point(3, 3, Act::Move); // whoever asked for the mouse is gone
+    window.press("Enter", None);
+    let end = Instant::now() + PATIENCE;
+    while tries() != "xx\n" {
+        assert!(Instant::now() < end, "Enter did nothing");
+        thread::sleep(Duration::from_millis(10));
+    }
+    window.wait(|screen| screen.matches("status 7").count() == 2, "the second failure");
+    assert!(server.place.tab.exists(), "it comes back if the Mac is turned off now");
+    window.press("KeyD", Some('d'));
+    while window.hear().is_some() {}
+    server.process.wait().unwrap();
+    assert!(!server.place.tab.exists(), "its user is done with it");
 }
 
 /// It isn't the end of a shell, which closes the window and says nothing.
 #[test]
-fn a_window_hears_what_did_not_start_and_why() {
-    let stale = |server: &mut Command| {
+fn a_window_hears_that_a_shell_did_not_start_and_why() {
+    let mut server = Server::start_as("absent", &[], |server| {
         server.env("SHELL", "/no/such/shell");
-    };
-    for (name, command) in [("/no/such/program", &["/no/such/program"][..]), ("/no/such/shell", &[])] {
-        let mut server = Server::start_as("absent", command, stale);
-        let mut window = server.window();
-        let Some(Reply::Refused(reason)) = window.hear() else { panic!("{name}: no reason came") };
-        assert!(reason.starts_with(name) && reason.contains("No such file"), "{reason}");
-        assert_eq!(window.hear(), None);
-        assert!(!server.process.wait().unwrap().success());
-        assert!(!server.place.socket.exists());
-    }
+    });
+    let mut window = server.window();
+    let Some(Reply::Refused(reason)) = window.hear() else { panic!("no reason came") };
+    assert!(reason.starts_with("/no/such/shell") && reason.contains("No such file"), "{reason}");
+    assert_eq!(window.hear(), None);
+    assert!(!server.process.wait().unwrap().success());
+    assert!(!server.place.socket.exists());
+}
+
+#[test]
+fn a_failure_is_told_below_the_last_one() {
+    let server = Server::start("below", &sh("echo one; exit 7"));
+    let mut window = server.window();
+    window.see("status 7");
+    window.press("Enter", None);
+    window.wait(|screen| screen.matches("status 7").count() == 2, "another failure");
+    let screen = window.frame.text();
+    assert_eq!(screen.lines().filter(|line| *line == "one").count(), 2, "nothing written over:\n{screen}");
+}
+
+/// It may be on a disk that isn't there yet.
+#[test]
+fn a_command_that_did_not_start_stays_too() {
+    let server = Server::start("missing", &["/no/such/program"]);
+    server
+        .window()
+        .wait(|screen| screen.replace('\n', "").contains("/no/such/program didn't start: No such file"), "why");
 }
 
 #[test]
@@ -386,10 +455,11 @@ fn a_reset_forgets_what_a_program_that_died_had_asked_for() {
 }
 
 #[test]
-fn a_program_that_failed_is_over_like_any_other() {
-    let server = Server::start("false", &sh("read -r word; false; exit"));
+fn a_shell_whose_last_command_failed_is_over_like_any_other() {
+    let server = Server::start_as("false", &[], plain_shell);
     let mut window = server.window();
-    window.type_in("\r");
+    window.see("$");
+    window.type_in("false; exit\r");
     while let Some(reply) = window.hear() {
         assert!(matches!(reply, Reply::Update(_)), "{reply:?}");
     }

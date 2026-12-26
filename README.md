@@ -33,6 +33,9 @@ When the Mac is turned off the shells end too. The next time that you open Sofya
 each with a new shell in the folder where the old one was. What ran in it is gone, unless the tab was
 opened with a command (`-e`): that one runs again.
 
+A command that fails keeps its tab open, with what it said: Enter runs it again, and Control D closes
+the tab. An ssh from before the network was up is one Enter away.
+
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
 
