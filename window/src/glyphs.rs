@@ -1,10 +1,11 @@
 //! Characters drawn once each into a texture that the painter copies from.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sofya_wire::Underline;
 
 use crate::{
+    crowd::Crowd,
     fit::Metrics,
     font::{Font, Image, Style},
 };
@@ -16,6 +17,8 @@ pub const ATLAS: u32 = 4096;
 const HEIGHT: u32 = 512;
 /// 64 MB, which is every ideograph at 24 points.
 const TALLEST: u32 = 32 * HEIGHT;
+/// How many new characters a frame may have before it's worth asking for help: 5 ms of them.
+const FEW: usize = 32;
 
 /// Where a character is in the atlas, and where it goes from the corner of its cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +36,15 @@ pub struct Upload {
     pub pixels: Vec<u8>,
 }
 
+/// Why a frame can't be composed yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pause {
+    /// The atlas has no more room: make it `grow`, or `clear` it.
+    Full,
+    /// Many characters are new: `prepare` them all.
+    Crowded,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Text(String, Style),
@@ -43,6 +55,11 @@ pub struct Glyphs {
     font: Font,
     size: f32,
     known: HashMap<Key, Glyph>,
+    /// Drawn ahead, for a place in the atlas when a frame finds them.
+    drawn: HashMap<(String, Style), Image>,
+    /// How many this frame had to draw by itself.
+    alone: usize,
+    crowd: Option<Crowd>,
     /// The next free place, filled left to right and top to bottom.
     free: [u16; 2],
     /// The tallest character in the current row.
@@ -53,7 +70,17 @@ pub struct Glyphs {
 impl Glyphs {
     /// `size` is the font's, in physical pixels.
     pub fn new(size: f32) -> Self {
-        Self { font: Font::new(size.into()), size, known: HashMap::new(), free: [0, 0], row: 0, height: HEIGHT }
+        Self {
+            font: Font::new(size.into()),
+            size,
+            known: HashMap::new(),
+            drawn: HashMap::new(),
+            alone: 0,
+            crowd: None,
+            free: [0, 0],
+            row: 0,
+            height: HEIGHT,
+        }
     }
 
     pub const fn size(&self) -> f32 {
@@ -69,18 +96,34 @@ impl Glyphs {
         self.height
     }
 
-    /// None when the atlas is full: make it `grow`, or `clear` it, and compose the frame again.
-    pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Option<Glyph> {
+    /// Starts a frame.
+    pub fn begin(&mut self) {
+        self.alone = 0;
+        self.drawn.clear();
+    }
+
+    /// Draws at once those that aren't known yet.
+    pub fn prepare<'a>(&mut self, texts: impl Iterator<Item = (&'a str, Style)>) {
+        let plain = texts.map(|(text, style)| (text.to_owned(), self.font.simplest(text, style)));
+        let new: HashSet<_> =
+            plain.filter(|(text, style)| !self.known.contains_key(&Key::Text(text.clone(), *style))).collect();
+        let crowd = self.crowd.get_or_insert_with(|| Crowd::new(self.size.into()));
+        self.drawn = crowd.draw(&new.into_iter().collect::<Vec<_>>()).into_iter().collect();
+        self.alone = 0;
+    }
+
+    /// After a pause, compose the frame again.
+    pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         self.keep(Key::Text(text.to_owned(), style), uploads)
     }
 
-    pub fn underline(&mut self, kind: Underline, uploads: &mut Vec<Upload>) -> Option<Glyph> {
+    pub fn underline(&mut self, kind: Underline, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         self.keep(Key::Underline(kind), uploads)
     }
 
-    fn keep(&mut self, key: Key, uploads: &mut Vec<Upload>) -> Option<Glyph> {
+    fn keep(&mut self, key: Key, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         if let Some(glyph) = self.known.get(&key) {
-            return Some(*glyph);
+            return Ok(*glyph);
         }
         if let Key::Text(text, style) = &key
             && let plain = self.font.simplest(text, *style)
@@ -88,17 +131,24 @@ impl Glyphs {
         {
             let glyph = self.keep(Key::Text(text.clone(), plain), uploads)?;
             self.known.insert(key, glyph);
-            return Some(glyph);
+            return Ok(glyph);
         }
         let Image { offset, size, colored, pixels } = match &key {
-            Key::Text(text, style) => self.font.draw(text, *style),
+            Key::Text(text, style) => match self.drawn.remove(&(text.clone(), *style)) {
+                Some(image) => image,
+                None if self.alone == FEW => return Err(Pause::Crowded),
+                None => {
+                    self.alone += 1;
+                    self.font.draw(text, *style)
+                }
+            },
             Key::Underline(kind) => self.font.underline(*kind),
         };
         let width = if colored { 4 * size[0] } else { size[0] };
-        let glyph = Glyph { at: self.reserve([width, size[1]])?, size, offset, colored };
+        let glyph = Glyph { at: self.reserve([width, size[1]]).ok_or(Pause::Full)?, size, offset, colored };
         uploads.push(Upload { glyph, pixels });
         self.known.insert(key, glyph);
-        Some(glyph)
+        Ok(glyph)
     }
 
     pub fn clear(&mut self) {
@@ -164,6 +214,7 @@ mod tests {
         let mut glyphs = Glyphs::new(60.0);
         let mut uploads = vec![];
         for text in ('!'..='~').map(String::from) {
+            glyphs.begin();
             glyphs.find(&text, PLAIN, &mut uploads).expect("room for the letters");
         }
         let mut used = vec![false; (ATLAS * ATLAS) as usize];
@@ -177,16 +228,37 @@ mod tests {
     }
 
     #[test]
+    fn a_crowd_draws_what_one_would() {
+        let (mut together, mut alone) = (Glyphs::new(26.0), Glyphs::new(26.0));
+        let (mut uploads, mut expected) = (vec![], vec![]);
+        let texts: Vec<_> = ('!'..='~').chain('ぁ'..='ん').map(String::from).collect();
+        let mut styled = texts.iter().map(|text| (text.as_str(), PLAIN));
+        assert!(styled.clone().any(|(text, style)| together.find(text, style, &mut uploads) == Err(Pause::Crowded)));
+        together.prepare(styled.clone());
+        assert!(styled.all(|(text, style)| together.find(text, style, &mut uploads).is_ok()));
+        for text in &texts {
+            alone.begin();
+            alone.find(text, PLAIN, &mut expected).expect("room for them");
+        }
+        let images = |uploads: Vec<Upload>| uploads.into_iter().map(|it| (it.glyph, it.pixels)).collect::<Vec<_>>();
+        assert!(images(uploads) == images(expected), "the same pixels in the same places");
+    }
+
+    #[test]
     fn a_full_atlas_says_so_and_can_be_emptied() {
         let mut glyphs = Glyphs::new(200.0);
         let mut characters = ('!'..='~').map(String::from);
         let mut uploads = vec![];
-        assert!(characters.any(|text| glyphs.find(&text, PLAIN, &mut uploads).is_none()));
+        assert!(characters.any(|text| {
+            glyphs.begin();
+            glyphs.find(&text, PLAIN, &mut uploads) == Err(Pause::Full)
+        }));
         glyphs.clear();
-        assert!(glyphs.find("a", PLAIN, &mut uploads).is_some());
+        assert!(glyphs.find("a", PLAIN, &mut uploads).is_ok());
         assert!(glyphs.grow());
         for text in ('!'..='~').map(String::from) {
-            assert!(glyphs.find(&text, PLAIN, &mut uploads).is_some(), "twice as tall, all of them fit");
+            glyphs.begin();
+            assert!(glyphs.find(&text, PLAIN, &mut uploads).is_ok(), "twice as tall, all of them fit");
         }
     }
 }

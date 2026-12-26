@@ -11,6 +11,7 @@
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 
 mod app;
+mod crowd;
 mod fit;
 mod font;
 mod glyphs;

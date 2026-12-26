@@ -12,7 +12,7 @@ use crate::{
     Outcome,
     fit::Metrics,
     font::{self, Room, Style},
-    glyphs::{ATLAS, Glyph, Glyphs, Upload},
+    glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
     theme::SELECTED,
 };
 
@@ -251,7 +251,12 @@ impl Painter {
     fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
         let mut emptied = false;
-        while compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads).is_none() {
+        self.glyphs.begin();
+        while let Err(pause) = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads) {
+            if pause == Pause::Crowded {
+                self.glyphs.prepare(texts(scene.frame));
+                continue;
+            }
             if self.glyphs.grow() {
                 continue;
             }
@@ -356,8 +361,13 @@ fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8])
     buffer
 }
 
-/// Turns the frame into rectangles. None when the atlas has no room for one of its characters.
-fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Option<()> {
+/// Turns the frame into rectangles.
+fn compose(
+    scene: Scene<'_>,
+    glyphs: &mut Glyphs,
+    uploads: &mut Vec<Upload>,
+    quads: &mut Vec<Quad>,
+) -> Result<(), Pause> {
     let Scene { frame, cursor: look, composing, link, margin } = scene;
     let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
@@ -391,7 +401,6 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
         }
     }
     let mut write = |cell: &Cell, spare: bool, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
-        let Look { bold, italic, wide, strikethrough: struck } = cell.look;
         if let Some((kind, line_color)) = cell.underline {
             // Under the letters, which stay readable over a line of another color.
             let color = if color == cell.fg { line_color } else { color };
@@ -400,23 +409,16 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
                 _ => Quad::glyph(at, glyphs.underline(kind, uploads)?, color),
             });
         }
-        if !cell.text.is_empty() && cell.text != " " {
-            let room = if wide {
-                Room::Wide
-            } else if spare {
-                Room::Spare
-            } else {
-                Room::Cell
-            };
-            let glyph = glyphs.find(&cell.text, Style { bold, italic, room }, uploads)?;
+        if !is_blank(cell) {
+            let glyph = glyphs.find(&cell.text, style(cell, spare), uploads)?;
             if glyph.size != [0, 0] {
                 quads.push(Quad::glyph(at, glyph, color));
             }
         }
-        if struck {
+        if cell.look.strikethrough {
             quads.push(Quad::solid(below(at, strikethrough[0]), [width, strikethrough[1]], color));
         }
-        Some(())
+        Ok(())
     };
     for (y, row) in frame.rows().enumerate() {
         let selected = selected(frame, y);
@@ -427,9 +429,9 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
         }
     }
 
-    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Some(()) };
+    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Ok(()) };
     let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
-    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Some(()) };
+    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(()) };
     let at = place(x, y);
     if !composing.is_empty() {
         for (offset, character) in composing.chars().enumerate() {
@@ -439,7 +441,7 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
             let underline = Some((Underline::Single, fg));
             write(&Cell { text: character.into(), underline, fg, ..Cell::default() }, false, at, fg, quads)?;
         }
-        return Some(());
+        return Ok(());
     }
     let line = underline[1];
     let wide = if cell.look.wide { 2 * width } else { width };
@@ -460,7 +462,30 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
             write(cell, roomy(row, x), at, cell.bg.unwrap_or(frame.background), quads)?;
         }
     }
-    Some(())
+    Ok(())
+}
+
+/// What the frame has to say, cell by cell.
+fn texts(frame: &Frame) -> impl Iterator<Item = (&str, Style)> {
+    let cells = frame.rows().flat_map(|row| row.iter().enumerate().map(move |(x, cell)| (cell, roomy(row, x))));
+    cells.filter(|(cell, _)| !is_blank(cell)).map(|(cell, spare)| (cell.text.as_str(), style(cell, spare)))
+}
+
+fn is_blank(cell: &Cell) -> bool {
+    cell.text.is_empty() || cell.text == " "
+}
+
+/// `spare` says that the cell after this one can be used.
+const fn style(cell: &Cell, spare: bool) -> Style {
+    let Look { bold, italic, wide, .. } = cell.look;
+    let room = if wide {
+        Room::Wide
+    } else if spare {
+        Room::Spare
+    } else {
+        Room::Cell
+    };
+    Style { bold, italic, room }
 }
 
 /// The first and the last column of what's selected in this row.
