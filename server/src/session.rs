@@ -3,7 +3,7 @@
 
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     hint,
     io::{self, ErrorKind, Read},
     iter, mem,
@@ -46,6 +46,33 @@ const LINGER: Duration = Duration::from_micros(50);
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const SCROLLBACK_LINES: usize = 30_000;
+/// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
+/// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
+/// tmux would refuse to start, taking itself for one inside another.
+const OTHERS: [&str; 22] = [
+    "ALACRITTY_",
+    "COLORFGBG",
+    "GHOSTTY_",
+    "GNOME_TERMINAL_",
+    "INSIDE_EMACS",
+    "ITERM_",
+    "KITTY_",
+    "KONSOLE_",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+    "OMXTERM_",
+    "STY",
+    "TERMCAP",
+    "TERMINFO",
+    "TERM_",
+    "TMUX",
+    "TMUX_PANE",
+    "VSCODE_",
+    "VTE_VERSION",
+    "WEZTERM_",
+    "WINDOWID",
+    "ZELLIJ_",
+];
 
 /// Until the command ends.
 pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
@@ -120,11 +147,22 @@ fn program(command: &[OsString]) -> Command {
     if cfg!(target_os = "macos") && env::var_os("LANG").is_none_or(|lang| lang.is_empty()) {
         program = program.env("LANG", "en_US.UTF-8");
     }
+    for (name, _) in env::vars_os().filter(|(name, _)| is_of_another(name)) {
+        program = program.env_remove(name);
+    }
     program
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "sofya")
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
+}
+
+/// Whether this variable is about the terminal that Sofya was started from.
+fn is_of_another(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    OTHERS
+        .iter()
+        .any(|other| if other.ends_with('_') { name.starts_with(other.as_bytes()) } else { name == other.as_bytes() })
 }
 
 /// On a Mac it fails when somebody else opens one at the same moment, with a code (-6) that the
