@@ -14,8 +14,7 @@ pub enum Shortcut {
     Paste,
     Bigger,
     Smaller,
-    /// The size the letters had at first.
-    FirstSize,
+    OwnSize,
     FullScreen,
     Close,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
@@ -41,7 +40,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("c") => Shortcut::Copy,
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
-        Logical::Character("0") => Shortcut::FirstSize,
+        Logical::Character("0") => Shortcut::OwnSize,
         Logical::Character("w") => Shortcut::Close,
         _ => return None,
     })

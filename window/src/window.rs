@@ -16,7 +16,6 @@ use std::{
 };
 
 use arboard::Clipboard;
-use objc2_foundation::{NSUserDefaults, ns_string};
 use toyterm_wire::{Act, Button, Pointer, Request, Size, VERSION};
 use winit::{
     application::ApplicationHandler,
@@ -31,13 +30,15 @@ use crate::{
     Outcome,
     keys::{self, Shortcut},
     link::{Link, News},
+    memory,
     open::open,
     painter::{CursorLook, IN_PLACE, Painter, Scene},
     theme::THEME,
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
-/// In logical pixels.
+/// Of the letters, in logical pixels.
+pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
 /// Around the text, in logical pixels.
 const MARGIN: f32 = 8.0;
@@ -61,9 +62,7 @@ pub struct Options {
 
 /// Until the shell ends or the window is closed, which the shell doesn't notice.
 pub fn run(options: Options) -> Outcome<()> {
-    // A held letter repeats, instead of offering its accents. For this app only.
-    let press_and_hold = ns_string!("ApplePressAndHoldEnabled");
-    NSUserDefaults::standardUserDefaults().setBool_forKey(false, press_and_hold);
+    memory::let_keys_repeat();
     let events = EventLoop::with_user_event().build()?;
     let mut app = App { options, proxy: events.create_proxy(), terminal: None, error: None };
     events.run_app(&mut app)?;
@@ -131,7 +130,6 @@ struct TerminalWindow {
     link: Link,
     grid: Size,
     font_size: f32,
-    first_font_size: f32,
     title: String,
     modifiers: ModifiersState,
     focused: bool,
@@ -204,7 +202,6 @@ impl TerminalWindow {
             link,
             grid,
             font_size: options.font_size,
-            first_font_size: options.font_size,
             title: String::new(),
             modifiers: ModifiersState::empty(),
             focused: true,
@@ -288,7 +285,7 @@ impl TerminalWindow {
             },
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
-            Shortcut::FirstSize => self.set_font_size(self.first_font_size),
+            Shortcut::OwnSize => self.set_font_size(FONT_SIZE),
             Shortcut::FullScreen => {
                 let full = self.window.fullscreen().is_some();
                 self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
@@ -303,6 +300,7 @@ impl TerminalWindow {
 
     fn set_font_size(&mut self, size: f32) {
         self.font_size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        memory::keep_font_size(self.font_size);
         self.fit();
     }
 

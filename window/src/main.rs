@@ -3,7 +3,7 @@
 //!     toyterm                        your shell, where you left it
 //!     toyterm --session NAME         another one; the first is called main
 //!     toyterm -e COMMAND ARGS...     something else than your shell, in a new session
-//!     toyterm --font-size PIXELS
+//!     toyterm --font-size PIXELS     without it, the one chosen last with Command + and -
 //!     toyterm --pace FILE            log each frame: when, and milliseconds spent parsing and painting
 //!     toyterm --shot FILE            open no window: save what it shows after two seconds as a PPM image
 
@@ -16,6 +16,7 @@ mod glyphs;
 mod icons;
 mod keys;
 mod link;
+mod memory;
 mod open;
 mod painter;
 mod shapes;
@@ -29,7 +30,7 @@ use std::{
     process::{Command, ExitCode},
 };
 
-use window::{FONT_SIZES, Options};
+use window::{FONT_SIZE, FONT_SIZES, Options};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -61,7 +62,13 @@ fn run() -> Outcome<()> {
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options { font_size: 13.0, shot: None, pace: None, session: "main".into(), command: vec![] };
+    let mut options = Options {
+        font_size: memory::font_size().filter(|size| FONT_SIZES.contains(size)).unwrap_or(FONT_SIZE),
+        shot: None,
+        pace: None,
+        session: "main".into(),
+        command: vec![],
+    };
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {

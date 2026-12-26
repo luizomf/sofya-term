@@ -32,7 +32,7 @@ Linux too, and nobody tried yet.
 | | |
 | --- | --- |
 | Command C, Command V | copy, paste |
-| Command +, Command -, Command 0 | larger and smaller letters, and as they were |
+| Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
 | Command W, Command Q | close the window; the shell goes on |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
