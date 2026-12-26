@@ -114,6 +114,9 @@ mod tests {
         assert_eq!(sent_after(b"\x1b[?1h", named_key("ArrowUp")), b"\x1bOA");
         assert_eq!(sent_after(b"\x1b[>1u", Key { ctrl: true, ..letter('i', "i") }), b"\x1b[105;5u");
         assert_eq!(sent_after(b"\x1b[>1u", Key { shift: true, ..named_key("Enter") }), b"\x1b[13;2u");
+        // What tmux asks for with `extended-keys`.
+        assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Enter") }), b"\x1b[27;2;13~");
+        assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Tab") }), b"\x1b[27;2;9~");
     }
 
     #[test]

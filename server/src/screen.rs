@@ -42,6 +42,7 @@ impl Camera {
                 blinking: cursor.blinking,
                 color: rgb(colors.cursor.unwrap_or(colors.foreground)),
             }),
+            title: String::from_utf8_lossy(terminal.title()?).into_owned(),
             ..Update::default()
         };
         let mut found = self.rows.update(&snapshot)?;
@@ -53,7 +54,8 @@ impl Camera {
                 while let Some(source) = sources.next() {
                     cells.push(read_cell(source, &colors)?);
                 }
-                update.lines.push(Line { row, cells });
+                let selected = source.selection()?.map(|columns| [columns.start_x, columns.end_x]);
+                update.lines.push(Line { row, selected, cells });
             }
         }
         snapshot.clean()?;
@@ -163,6 +165,17 @@ mod tests {
         frame.apply(update);
         assert_eq!(frame.text(), "one\nTWO");
         assert_eq!(camera.shoot(&terminal, true).unwrap().lines.len(), 2, "a window that just came needs it all");
+    }
+
+    #[test]
+    fn a_selection_alone_is_a_change_too() {
+        let (terminal, mut camera, mut frame) = film(5, 2, b"one\r\ntwo");
+        terminal.set_selection(terminal.select_all().unwrap()).unwrap();
+        frame.apply(camera.shoot(&terminal, false).unwrap());
+        assert_eq!(frame.selected, [Some([0, 4]), Some([0, 2])]);
+        terminal.set_selection(None).unwrap();
+        frame.apply(camera.shoot(&terminal, false).unwrap());
+        assert_eq!(frame.selected, [None, None]);
     }
 
     #[test]

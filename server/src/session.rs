@@ -14,12 +14,14 @@ use std::{
 use libghostty_vt::{
     Terminal,
     color::{PaletteIndex, Rgb as VtRgb},
-    effect::OnPtyWrite,
+    effect::{ClipboardMime, ClipboardWrite, OnClipboardWrite, OnPtyWrite, Replied},
+    focus,
     key::Encoder,
     mode::Mode,
+    paste,
     terminal::ScrollViewport,
 };
-use pty_process::blocking::{Command, Pty, open};
+use pty_process::blocking::{Command, Pts, Pty, open};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
@@ -29,8 +31,10 @@ use toyterm_wire::{Colors, Reply, Request, Rgb, Size};
 use crate::{
     Outcome,
     guest::{Guest, write_some},
+    hand::{self, Hand},
     keys::encode,
     screen::Camera,
+    words,
 };
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
@@ -44,7 +48,7 @@ pub fn run(listener: &UnixListener, command: &[OsString]) -> Outcome<()> {
     let mut guests = vec![];
     let (size, colors) = first_window(listener, &mut guests)?;
 
-    let (pty, pts) = open()?;
+    let (pty, pts) = open_pty()?;
     fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
     pty.resize(pty_size(size))?;
     let mut child = program(command).spawn(pts)?;
@@ -113,6 +117,20 @@ fn program(command: &[OsString]) -> Command {
     program.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TERM_PROGRAM", "toyterm")
 }
 
+/// On a Mac it fails when somebody else opens one at the same moment, with a code (-6) that the
+/// kernel keeps for itself and means "again".
+fn open_pty() -> pty_process::Result<(Pty, Pts)> {
+    let mut opened = open();
+    for _ in 0..20 {
+        if opened.is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+        opened = open();
+    }
+    opened
+}
+
 fn pty_size(size: Size) -> pty_process::Size {
     let [width, height] = size.cell;
     pty_process::Size::new_with_pixel(
@@ -123,13 +141,29 @@ fn pty_size(size: Size) -> pty_process::Size {
     )
 }
 
-/// Answers to a program's questions (where is the cursor? who are you?), until they are written.
+/// What the terminal wants done, until it is.
 #[derive(Default)]
-struct Replies(Vec<u8>);
+struct Wishes {
+    /// For the program: answers to its questions (where is the cursor? who are you?), and pastes.
+    say: Vec<u8>,
+    /// Programs may write to the clipboard. Nobody answers one that wants to read it.
+    copy: Option<String>,
+}
 
-impl OnPtyWrite for Replies {
+impl OnPtyWrite for Wishes {
     fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
-        self.0.extend_from_slice(data);
+        self.say.extend_from_slice(data);
+    }
+}
+
+impl OnClipboardWrite for Wishes {
+    fn on_clipboard_write<'t>(&mut self, _: &'t Terminal<'_>, write: ClipboardWrite<'t>) -> Replied {
+        let text = write.contents().find(|content| content.mime.starts_with(b"text/plain"));
+        // An empty one asks to clear the clipboard, which has more in it than the program knows.
+        if let Some(text) = text.filter(|text| !text.data.is_empty()) {
+            self.copy = Some(String::from_utf8_lossy(text.data).into_owned());
+        }
+        write.reply(Ok(())).finish()
     }
 }
 
@@ -138,6 +172,8 @@ struct Session {
     terminal: Terminal<'static>,
     camera: Camera,
     encoder: Encoder<'static>,
+    hand: Hand,
+    size: Size,
     guests: Vec<Guest>,
     /// Bytes on their way to the program.
     outgoing: Vec<u8>,
@@ -147,6 +183,7 @@ struct Session {
     stale: bool,
     held_since: Option<Instant>,
     next_frame: Instant,
+    next_tick: Instant,
 }
 
 impl Session {
@@ -158,18 +195,21 @@ impl Session {
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
-        terminal.register_effects(Replies::default())?.with_on_pty_write()?;
+        terminal.register_effects(Wishes::default())?.with_on_pty_write()?.with_on_clipboard_write()?;
         let mut session = Self {
             pty,
             terminal,
             camera: Camera::new()?,
             encoder: Encoder::new()?,
+            hand: Hand::new()?,
+            size,
             guests,
             outgoing: vec![],
             parsing: Duration::ZERO,
             stale: true,
             held_since: None,
             next_frame: Instant::now(),
+            next_tick: Instant::now(),
         };
         session.paint(colors)?;
         Ok(session)
@@ -177,16 +217,18 @@ impl Session {
 
     fn run(&mut self, listener: &UnixListener) -> Outcome<()> {
         let mut buffer = vec![0; 64 * 1024];
-        self.serve(&vec![true; self.guests.len()])?;
+        self.serve(&vec![true; self.guests.len()]);
         loop {
             let (from_shell, knocking, talking) = self.sleep(listener)?;
             if knocking {
                 welcome(listener, &mut self.guests);
             }
-            self.serve(&talking)?;
+            self.serve(&talking);
             if from_shell && !self.listen(&mut buffer)? {
                 return Ok(());
             }
+            self.drag_on()?;
+            self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
             self.show()?;
         }
@@ -194,13 +236,15 @@ impl Session {
 
     /// Returns whether the shell has output (or is gone), whether someone is at the door, and
     /// which guests can be read or written.
-    fn sleep(&self, listener: &UnixListener) -> io::Result<(bool, bool, Vec<bool>)> {
+    fn sleep(&self, listener: &UnixListener) -> Outcome<(bool, bool, Vec<bool>)> {
         let mut shell = PollFlags::IN;
         shell.set(PollFlags::OUT, !self.outgoing.is_empty());
         let mut waiting = vec![PollFd::new(&self.pty, shell), PollFd::new(listener, PollFlags::IN)];
         waiting.extend(self.guests.iter().map(|guest| PollFd::new(&guest.stream, guest.waiting_for())));
         let due = self.stale && self.guests.iter().any(Guest::ready);
-        sleep(&mut waiting, due.then(|| self.wait_for_frame()))?;
+        let frame = due.then(|| self.wait_for_frame());
+        let tick = self.hand.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
+        sleep(&mut waiting, frame.into_iter().chain(tick).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let stirred = |index: usize| !waiting[index].revents().is_empty();
         let from_shell = waiting[0].revents().intersects(PollFlags::IN | gone);
@@ -238,19 +282,21 @@ impl Session {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
-        self.outgoing.append(&mut self.terminal.effect_handler_mut::<Replies>()?.0);
         Ok(true)
     }
 
     /// Hears the guests that stirred, and forgets the ones that left.
-    fn serve(&mut self, stirred: &[bool]) -> Outcome<()> {
+    fn serve(&mut self, stirred: &[bool]) {
         // Someone who just came in isn't among those `poll` told about.
         let stirred = stirred.iter().copied().chain(iter::repeat(false));
         for (mut guest, stirred) in mem::take(&mut self.guests).into_iter().zip(stirred) {
             if stirred {
                 let mut heard = guest.flush().and_then(|()| guest.listen()).and_then(|()| guest.request());
                 while let Ok(Some(request)) = heard {
-                    self.answer(&mut guest, request)?;
+                    // What a window got wrong is no reason to lose the shell.
+                    if let Err(error) = self.answer(&mut guest, request) {
+                        eprintln!("a request failed: {error}");
+                    }
                     heard = guest.request();
                 }
                 if heard.is_err() {
@@ -261,34 +307,90 @@ impl Session {
         }
         let shown = self.guests.iter().filter_map(|guest| guest.attached).max();
         self.guests.retain(|guest| guest.attached.is_none() || guest.attached == shown);
-        Ok(())
     }
 
     fn answer(&mut self, guest: &mut Guest, request: Request) -> Outcome<()> {
-        let typed = self.outgoing.len();
         match request {
             Request::Attach { size, colors, .. } => {
                 guest.attached = Some(Instant::now());
                 guest.fresh = true;
+                self.hand = Hand::new()?; // the window before may have left with a button down
                 self.paint(&colors)?;
                 self.resize(size)?;
             }
-            Request::Key(key) => encode(&mut self.encoder, &self.terminal, key, &mut self.outgoing)?,
-            Request::Text(text) => self.outgoing.extend_from_slice(text.as_bytes()),
-            Request::Resize(size) => self.resize(size)?,
-            Request::Scroll(lines) => {
-                self.terminal.scroll_viewport(ScrollViewport::Delta(isize::try_from(lines)?))?;
-                self.stale = true;
+            Request::Key(key) => {
+                let before = self.outgoing.len();
+                encode(&mut self.encoder, &self.terminal, key, &mut self.outgoing)?;
+                if self.outgoing.len() > before {
+                    self.typed()?;
+                }
             }
+            Request::Text(text) => {
+                self.outgoing.extend_from_slice(text.as_bytes());
+                self.typed()?;
+            }
+            Request::Paste(text) => {
+                // Anything goes but control codes, which the terminal takes out: whoever pastes a
+                // line break into a program that doesn't tell pastes apart means it.
+                let options = paste::Options::new().with_allow_unsafe(true);
+                let mimes = [ClipboardMime::new(b"text/plain")];
+                self.terminal.paste(options, &mimes, |_, out| out.write_all(text.as_bytes()))?;
+                self.typed()?;
+            }
+            Request::Pointer(pointer) => {
+                self.stale |= self.hand.follow(&mut self.terminal, self.size, pointer, &mut self.outgoing)?;
+            }
+            Request::Copy => {
+                if let Some(text) = words::selected(&self.terminal)? {
+                    guest.tell(&Reply::Clipboard(text))?;
+                }
+            }
+            Request::Find(at) => guest.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
+            Request::Focus(focused) => {
+                if self.terminal.mode(Mode::FOCUS_EVENT)? {
+                    let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
+                    let mut buffer = [0; 8];
+                    let length = event.encode(&mut buffer)?;
+                    self.outgoing.extend_from_slice(&buffer[..length]);
+                }
+            }
+            Request::Resize(size) => self.resize(size)?,
         }
-        if self.outgoing.len() > typed {
-            self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
+        Ok(())
+    }
+
+    /// Whoever types looks at the prompt, and is done with the selection.
+    fn typed(&mut self) -> Outcome<()> {
+        self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
+        self.terminal.set_selection(None)?;
+        self.stale = true;
+        Ok(())
+    }
+
+    /// Scrolls while a selection is held past the edge.
+    fn drag_on(&mut self) -> Outcome<()> {
+        if self.hand.scrolls(&self.terminal)? && Instant::now() >= self.next_tick {
+            self.hand.tick(&self.terminal, self.size)?;
+            self.next_tick = Instant::now() + hand::TICK;
             self.stale = true;
         }
         Ok(())
     }
 
+    /// Does what the terminal wants done.
+    fn grant(&mut self) -> Outcome<()> {
+        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
+        self.outgoing.append(&mut wishes.say);
+        if let Some(text) = wishes.copy.take()
+            && let Some(window) = self.guests.iter_mut().find(|guest| guest.attached.is_some())
+        {
+            let _ = window.tell(&Reply::Clipboard(text)); // if it's gone, the next `poll` says so
+        }
+        Ok(())
+    }
+
     fn resize(&mut self, size: Size) -> Outcome<()> {
+        self.size = size;
         self.pty.resize(pty_size(size))?;
         self.terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
         self.held_since = None;

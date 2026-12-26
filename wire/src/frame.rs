@@ -61,6 +61,8 @@ pub struct Update {
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
+    /// What the program calls itself. Empty when it doesn't say.
+    pub title: String,
     pub lines: Vec<Line>,
     /// What the output behind it took to parse.
     pub parsing: Duration,
@@ -70,6 +72,8 @@ pub struct Update {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub row: u16,
+    /// The first and the last column of what's selected in it.
+    pub selected: Option<[u16; 2]>,
     pub cells: Vec<Cell>,
 }
 
@@ -78,6 +82,9 @@ pub struct Line {
 pub struct Frame {
     pub cols: u16,
     pub cells: Vec<Cell>,
+    /// For each row, the first and the last column of what's selected in it.
+    pub selected: Vec<Option<[u16; 2]>>,
+    pub title: String,
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
@@ -94,17 +101,20 @@ impl Frame {
         let width = usize::from(update.cols);
         self.cols = update.cols;
         self.cells.resize_with(width * usize::from(update.rows), Cell::default);
+        self.selected.resize(update.rows.into(), None);
         for line in update.lines {
             let start = usize::from(line.row) * width;
             if let Some(cells) = self.cells.get_mut(start..start + width).filter(|_| line.cells.len() == width) {
                 for (old, new) in cells.iter_mut().zip(line.cells) {
                     *old = new;
                 }
+                self.selected[usize::from(line.row)] = line.selected;
             }
         }
         self.background = update.background;
         self.foreground = update.foreground;
         self.cursor = update.cursor;
+        self.title = update.title;
         self.parsing = update.parsing;
     }
 
@@ -130,7 +140,7 @@ mod tests {
 
     fn line(row: u16, text: &str) -> Line {
         let cell = |character: char| Cell { text: character.into(), ..Cell::default() };
-        Line { row, cells: text.chars().map(cell).collect() }
+        Line { row, selected: None, cells: text.chars().map(cell).collect() }
     }
 
     #[test]
@@ -155,7 +165,12 @@ mod tests {
         cells[1].look.wide = true;
         cells[2].text.clear();
         let mut frame = Frame::default();
-        frame.apply(Update { cols: 4, rows: 1, lines: vec![Line { row: 0, cells }], ..Update::default() });
+        frame.apply(Update {
+            cols: 4,
+            rows: 1,
+            lines: vec![Line { row: 0, selected: None, cells }],
+            ..Update::default()
+        });
         assert_eq!(frame.text(), "a日b");
     }
 }

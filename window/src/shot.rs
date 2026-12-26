@@ -42,7 +42,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
         }
     }
     let frame = link.frame();
-    let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", margin };
+    let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, margin };
     let pixels = painter.shot([width, height], scene)?;
     drop(frame);
     Ok(write_ppm(BufWriter::new(File::create(path)?), [width, height], &pixels)?)

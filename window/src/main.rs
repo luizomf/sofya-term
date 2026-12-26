@@ -16,19 +16,43 @@ mod glyphs;
 mod icons;
 mod keys;
 mod link;
+mod open;
 mod painter;
 mod shapes;
 mod shot;
 mod theme;
 mod window;
 
-use std::{env, ffi::OsString};
+use std::{
+    env,
+    ffi::OsString,
+    process::{Command, ExitCode},
+};
 
-use window::Options;
+use window::{FONT_SIZES, Options};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
-fn main() -> Outcome<()> {
+fn main() -> ExitCode {
+    let Err(error) = run() else { return ExitCode::SUCCESS };
+    eprintln!("toyterm: {error}");
+    if in_bundle() {
+        alert(&error.to_string());
+    }
+    ExitCode::FAILURE
+}
+
+/// Opened from the Dock or the Finder, where nobody reads what is printed.
+fn in_bundle() -> bool {
+    env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents"))
+}
+
+fn alert(message: &str) {
+    let script = "on run argv\ndisplay alert \"toyterm\" message (item 1 of argv)\nend run";
+    let _ = Command::new("/usr/bin/osascript").args(["-e", script, message]).status(); // it was printed too
+}
+
+fn run() -> Outcome<()> {
     let options = parse(env::args_os().skip(1))?;
     match &options.shot {
         Some(path) => shot::take(&options, path),
@@ -43,7 +67,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
         match argument.to_str() {
             Some("--font-size") => {
                 let size = value()?;
-                let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| (4.0..=100.0).contains(size));
+                let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
                 options.font_size = size.ok_or("--font-size goes from 4 to 100")?;
             }
             Some("--shot") => options.shot = Some(value()?.into()),

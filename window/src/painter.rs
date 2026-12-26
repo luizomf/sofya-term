@@ -2,12 +2,13 @@
 //! the cursor.
 
 use bytemuck::{Pod, Zeroable};
-use toyterm_wire::{Cell, Frame, Look, Rgb, Shape, Underline};
+use toyterm_wire::{Cell, Frame, Link, Look, Rgb, Shape, Underline};
 
 use crate::{
     fit::Metrics,
     font::{self, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Upload},
+    theme::SELECTED,
 };
 
 #[repr(C)]
@@ -58,6 +59,8 @@ pub struct Scene<'a> {
     pub cursor: CursorLook,
     /// What an input method is still composing, such as an accent waiting for its letter.
     pub composing: &'a str,
+    /// The one under the pointer, to underline.
+    pub link: Option<&'a Link>,
     /// Around the text, in pixels.
     pub margin: i16,
 }
@@ -259,7 +262,7 @@ fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8])
 
 /// Turns the frame into rectangles. None when the atlas has no room for one of its characters.
 fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Option<()> {
-    let Scene { frame, cursor: look, composing, margin } = scene;
+    let Scene { frame, cursor: look, composing, link, margin } = scene;
     let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
         let along = |index: usize, step: u16| {
@@ -278,6 +281,17 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
                 quads.push(Quad::solid(place(x, y), [width.saturating_mul(cells), height], color));
             }
             x += run.len();
+        }
+        if let Some([start, end]) = selected(frame, y) {
+            let cells = end.saturating_sub(start).saturating_add(1);
+            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], SELECTED.background));
+        }
+    }
+    if let Some(link) = link {
+        let first = usize::from(link.start[1]) * usize::from(frame.cols) + usize::from(link.start[0]);
+        for index in first..frame.cells.len().min(first + usize::from(link.cells)) {
+            let at = place(index % usize::from(frame.cols), index / usize::from(frame.cols));
+            quads.push(Quad::solid(below(at, underline[0]), [width, underline[1]], frame.cells[index].fg));
         }
     }
     let mut write = |cell: &Cell, spare: bool, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
@@ -309,8 +323,11 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
         Some(())
     };
     for (y, row) in frame.rows().enumerate() {
+        let selected = selected(frame, y);
         for (x, cell) in row.iter().enumerate() {
-            write(cell, roomy(row, x), place(x, y), cell.fg, quads)?;
+            let selected = selected.is_some_and(|[start, end]| (start.into()..=end.into()).contains(&x));
+            let color = if selected { SELECTED.foreground } else { cell.fg };
+            write(cell, roomy(row, x), place(x, y), color, quads)?;
         }
     }
 
@@ -350,6 +367,11 @@ fn compose(scene: Scene<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, qua
     Some(())
 }
 
+/// The first and the last column of what's selected in this row.
+fn selected(frame: &Frame, row: usize) -> Option<[u16; 2]> {
+    frame.selected.get(row).copied().flatten()
+}
+
 /// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and it
 /// isn't one of several in a row, which look better all the same size.
 ///
@@ -378,8 +400,13 @@ mod tests {
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         let mut quads = vec![];
-        compose(Scene { frame, cursor, composing: "", margin: 5 }, &mut Glyphs::new(20.0), &mut vec![], &mut quads)
-            .expect("room in the atlas");
+        compose(
+            Scene { frame, cursor, composing: "", link: None, margin: 5 },
+            &mut Glyphs::new(20.0),
+            &mut vec![],
+            &mut quads,
+        )
+        .expect("room in the atlas");
         quads
     }
 
@@ -400,6 +427,19 @@ mod tests {
         assert_eq!(drawn.len(), 3, "the window, and two runs of red");
         assert_eq!(drawn[1], Quad::solid([5, 5], [2 * width, height], [255, 0, 0]));
         assert_eq!(drawn[2].size, [width, height]);
+    }
+
+    #[test]
+    fn what_is_selected_has_colors_of_its_own() {
+        let red = Some([255, 0, 0]);
+        let cells = vec![cell("a", red), cell("b", red), cell("c", red)];
+        let frame = Frame { cols: 3, cells, selected: vec![Some([1, 1])], ..Frame::default() };
+        let [width, height] = Glyphs::new(20.0).metrics().cell;
+        let drawn = quads(&frame, CursorLook::Hidden);
+        let at = [5_i16.saturating_add_unsigned(width), 5];
+        assert_eq!(drawn[2], Quad::solid(at, [width, height], SELECTED.background), "over the red");
+        let colors: Vec<_> = drawn[3..].iter().map(|quad| quad.color[0]).collect();
+        assert_eq!(colors, [9, SELECTED.foreground[0], 9]);
     }
 
     #[test]
@@ -439,7 +479,7 @@ mod tests {
         });
         let frame = Frame { cols: 80, cells: cells.collect(), ..Frame::default() };
         let count = u32::try_from(characters.len() / COLS).expect("a few");
-        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", margin: 0 };
+        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, margin: 0 };
         let pixels = painter.shot([width * 80, height * count], scene).expect("a picture");
         pixels.chunks((width * 80 * height * 4) as usize).map(<[u8]>::to_vec).collect()
     }

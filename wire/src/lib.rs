@@ -16,7 +16,7 @@ pub use post::Inbox;
 pub use post::pack;
 
 /// Both sides must agree on it. Any change to what's in this crate changes it.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub type Rgb = [u8; 3];
 
@@ -32,15 +32,24 @@ pub enum Request {
     Key(Key),
     /// What an input method made, such as "é".
     Text(String),
+    Paste(String),
+    Pointer(Pointer),
+    /// The answer is a `Clipboard`, or nothing when no text is selected.
+    Copy,
+    /// What's at this column and row? The answer is a `Link`.
+    Find([u16; 2]),
+    /// Whether the window has the keyboard.
+    Focus(bool),
     Resize(Size),
-    /// By so many lines, up being negative.
-    Scroll(i32),
 }
 
 /// What the server answers. When the shell ends, it hangs up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     Update(Update),
+    /// Text for the clipboard: what was selected, or what a program copied.
+    Clipboard(String),
+    Link(Option<Link>),
     /// And why.
     Refused(String),
 }
@@ -76,6 +85,42 @@ pub struct Key {
     pub plain: Option<char>,
     /// What the key types with Shift and the layout applied.
     pub text: Option<String>,
+}
+
+/// The mouse. The server knows whether the program asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pointer {
+    pub act: Act,
+    /// In pixels, from the corner of the first cell. A drag may go outside.
+    pub at: [i32; 2],
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Act {
+    Press(Button),
+    Release(Button),
+    Move,
+    /// By so many lines, up being negative.
+    Wheel(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub address: String,
+    /// The column and row of its first cell.
+    pub start: [u16; 2],
+    /// It goes on in the next row when it has more than fit.
+    pub cells: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

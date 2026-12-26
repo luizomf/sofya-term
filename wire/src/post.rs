@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn messages_come_out_whole_however_the_bytes_arrive() {
-        let sent = [Request::Text("Olá 👋".into()), Request::Scroll(-3)];
+        let sent = [Request::Text("Olá 👋".into()), Request::Find([3, 4])];
         let mut bytes = vec![];
         for request in &sent {
             pack(request, &mut bytes).unwrap();

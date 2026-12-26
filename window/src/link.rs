@@ -22,6 +22,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     NewFrame,
+    /// Text for the clipboard.
+    Copied(String),
+    /// What is where the window asked.
+    Found(Option<toyterm_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
     Over(Result<(), String>),
 }
@@ -55,7 +59,8 @@ impl Link {
         link.send(attach);
         let (stream, frame) = (link.stream.try_clone()?, Arc::clone(&link.frame));
         thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(stream, &frame, &tell).map_err(|error| error.to_string());
+            let news = follow(stream, &frame, &tell)
+                .map_err(|error| format!("{error}. To end it, and what runs in it: {}", end(&place)));
             tell(News::Over(news));
         })?;
         Ok(link)
@@ -81,11 +86,20 @@ fn follow(mut stream: UnixStream, frame: &Mutex<Frame>, tell: &impl Fn(News)) ->
                 frame.lock().unwrap_or_else(PoisonError::into_inner).apply(update);
                 tell(News::NewFrame);
             }
+            Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
+            Some(Reply::Link(link)) => tell(News::Found(link)),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None if inbox.fill(&mut stream)? => {}
             None => return Ok(()),
         }
     }
+}
+
+/// How to end a server of another version, which can't be asked to.
+fn end(place: &Place) -> String {
+    let process = fs::read_to_string(&place.lock).unwrap_or_default();
+    // The first version didn't write it down.
+    if process.is_empty() { "pkill toyterm-server".into() } else { format!("kill {process}") }
 }
 
 /// Starts a server, which is beside this program, and waits for it to answer.

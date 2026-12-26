@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use toyterm_wire::{Colors, Frame, Inbox, Place, Reply, Request, Size, VERSION, pack};
+use toyterm_wire::{
+    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSION, pack,
+};
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -51,8 +53,13 @@ impl Server {
         }
     }
 
+    /// A window that hasn't said it is one.
+    fn stranger(&self) -> Window {
+        Window { stream: self.knock(), inbox: Inbox::default(), frame: Frame::default(), clipboard: None }
+    }
+
     fn window(&self) -> Window {
-        let mut window = Window { stream: self.knock(), inbox: Inbox::default(), frame: Frame::default() };
+        let mut window = self.stranger();
         window.ask(&attach(VERSION));
         window
     }
@@ -76,6 +83,7 @@ struct Window {
     stream: UnixStream,
     inbox: Inbox,
     frame: Frame,
+    clipboard: Option<String>,
 }
 
 impl Window {
@@ -87,6 +95,23 @@ impl Window {
 
     fn type_in(&mut self, text: &str) {
         self.ask(&Request::Text(text.into()));
+    }
+
+    /// The mouse, at the right of a cell.
+    fn point(&mut self, col: i32, row: i32, act: Act) {
+        let at = [col * 10 + 9, row * 20 + 10];
+        self.ask(&Request::Pointer(Pointer { act, at, shift: false, ctrl: false, alt: false }));
+    }
+
+    /// Waits for text to come for the clipboard.
+    fn copied(&mut self) -> String {
+        loop {
+            match self.hear().expect("the server is there") {
+                Reply::Clipboard(text) => return text,
+                Reply::Update(update) => self.frame.apply(update),
+                other => panic!("not a copy, but {other:?}"),
+            }
+        }
     }
 
     /// None when the server hung up.
@@ -107,11 +132,16 @@ impl Window {
     }
 
     fn wait(&mut self, done: impl Fn(&str) -> bool, wanted: &str) {
+        self.until(|frame| done(&frame.text()), wanted);
+    }
+
+    fn until(&mut self, done: impl Fn(&Frame) -> bool, wanted: &str) {
         let end = Instant::now() + PATIENCE;
-        while !done(&self.frame.text()) {
+        while !done(&self.frame) {
             assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
             match self.hear() {
                 Some(Reply::Update(update)) => self.frame.apply(update),
+                Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
             }
         }
@@ -189,7 +219,7 @@ fn a_new_window_takes_the_place_of_the_old_one() {
 fn a_window_from_another_version_is_told_so() {
     let server = Server::start("version", &sh("echo hello; sleep 60"));
     let _window = server.window();
-    let mut stranger = Window { stream: server.knock(), inbox: Inbox::default(), frame: Frame::default() };
+    let mut stranger = server.stranger();
     stranger.ask(&attach(VERSION + 1));
     assert!(matches!(stranger.hear(), Some(Reply::Refused(_))));
 }
@@ -241,7 +271,7 @@ fn what_scrolled_away_is_still_there() {
     let server = Server::start("scroll", &sh("echo first; seq 5000; sleep 60"));
     let mut window = server.window();
     window.see("5000");
-    window.ask(&Request::Scroll(-1_000_000));
+    window.point(0, 0, Act::Wheel(-1_000_000));
     window.see("first");
 }
 
@@ -255,4 +285,96 @@ fn a_held_frame_waits_for_the_program_to_let_go() {
     let first = window.frame.text();
     assert!(first == "before" || first == "before half whole", "a half-drawn screen: {first}");
     window.see("before half whole");
+}
+
+#[test]
+fn what_is_selected_can_be_copied_and_typing_lets_go_of_it() {
+    let server = Server::start("copy", &sh("echo one two; cat"));
+    let mut window = server.window();
+    window.see("one two");
+    window.point(3, 0, Act::Press(Button::Left));
+    window.point(6, 0, Act::Move);
+    window.point(6, 0, Act::Release(Button::Left));
+    window.ask(&Request::Copy);
+    assert_eq!(window.copied(), "two");
+    window.until(|frame| frame.selected[0] == Some([4, 6]), "the selection");
+    window.type_in("typed");
+    window.see("typed");
+    window.until(|frame| frame.selected[0].is_none(), "nothing selected");
+}
+
+#[test]
+fn a_program_can_copy() {
+    let server = Server::start("osc52", &sh("printf '\\033]52;c;T2zDoSDwn5GL\\007'; sleep 60"));
+    assert_eq!(server.window().copied(), "Olá 👋");
+}
+
+#[test]
+fn a_paste_is_marked_for_programs_that_ask_and_cannot_pretend_to_end() {
+    let script = "stty raw -echo; printf '\\033[?2004hready'; head -c 22 | tr '\\033' E; sleep 60";
+    let server = Server::start("paste", &sh(script));
+    let mut window = server.window();
+    window.see("ready");
+    window.ask(&Request::Paste("a\nb\x1b[201~c".into()));
+    window.see("E[200~a");
+    window.see("b [201~cE[201~");
+}
+
+#[test]
+fn a_program_that_asks_knows_when_the_window_has_the_keyboard() {
+    let script = "stty raw -echo; printf ready; head -c 1 >/dev/null; printf '\\033[?1004h'; printf on; \
+                  head -c 6 | tr '\\033' E; sleep 60";
+    let server = Server::start("focus", &sh(script));
+    let mut window = server.window();
+    window.see("ready");
+    window.ask(&Request::Focus(true)); // nobody asked yet
+    window.type_in("x");
+    window.see("on");
+    window.ask(&Request::Focus(false));
+    window.ask(&Request::Focus(true));
+    window.see("E[OE[I");
+}
+
+#[test]
+fn the_title_comes_with_the_screen_and_a_new_window_knows_it() {
+    let server = Server::start("title", &sh("printf '\\033]2;Olá\\007ready'; sleep 60"));
+    server.window().see("ready");
+    let mut second = server.window();
+    second.see("ready");
+    assert_eq!(second.frame.title, "Olá");
+}
+
+#[test]
+fn an_impossible_request_costs_nothing_but_itself() {
+    let server = Server::start("nonsense", &["/bin/cat"]);
+    let mut window = server.window();
+    window.ask(&Request::Resize(Size { cols: 0, rows: 0, cell: [0, 0] }));
+    window.point(-1000, 1000, Act::Press(Button::Left));
+    window.ask(&Request::Find([999, 999]));
+    window.ask(&Request::Resize(SIZE));
+    while window.hear().expect("the server is there") != Reply::Link(None) {}
+    window.type_in("still here");
+    window.see("still here");
+}
+
+/// The fastest a Mac repeats a held key is once every 15 ms.
+#[test]
+fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
+    let server = Server::start("held-key", &["/bin/cat"]);
+    let mut window = server.window();
+    let press = |action| {
+        let (plain, text) = (Some('j'), Some("j".into()));
+        Request::Key(Key { code: "KeyJ".into(), action, shift: false, ctrl: false, alt: false, plain, text })
+    };
+    window.ask(&press(Action::Press));
+    for count in 1..=66 {
+        let asked = Instant::now();
+        window.wait(|screen| screen.matches('j').count() == count, "each one, before the next");
+        // The first one waits for the program to start.
+        assert!(count == 1 || asked.elapsed() < Duration::from_millis(100), "it took {:?}", asked.elapsed());
+        thread::sleep(Duration::from_millis(15).saturating_sub(asked.elapsed()));
+        if count < 66 {
+            window.ask(&press(Action::Repeat));
+        }
+    }
 }

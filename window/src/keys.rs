@@ -1,11 +1,51 @@
-//! Which key was pressed, in the words the server knows.
+//! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
 
 use toyterm_wire::{Action, Key};
 use winit::{
     event::{ElementState, KeyEvent},
-    keyboard::{Key as Logical, ModifiersState, PhysicalKey},
+    keyboard::{Key as Logical, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
+
+/// What the window does by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Copy,
+    Paste,
+    Bigger,
+    Smaller,
+    /// The size the letters had at first.
+    FirstSize,
+    FullScreen,
+    Close,
+    /// Types this, as other terminals on a Mac do: shells know it, and not the key.
+    Type(&'static str),
+}
+
+pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
+    find_shortcut(&event.key_without_modifiers(), modifiers)
+}
+
+fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
+    let (command, option) = (modifiers.super_key(), modifiers.alt_key());
+    let more = modifiers.control_key() || modifiers.shift_key();
+    Some(match key.as_ref() {
+        Logical::Character("f") if command && modifiers.control_key() => Shortcut::FullScreen,
+        Logical::Character("=" | "+") if command => Shortcut::Bigger,
+        _ if more || command == option => return None,
+        Logical::Named(NamedKey::ArrowLeft) => Shortcut::Type(if command { "\x01" } else { "\x1bb" }),
+        Logical::Named(NamedKey::ArrowRight) => Shortcut::Type(if command { "\x05" } else { "\x1bf" }),
+        _ if option => return None,
+        Logical::Named(NamedKey::Backspace) => Shortcut::Type("\x15"),
+        Logical::Named(NamedKey::Enter) => Shortcut::FullScreen,
+        Logical::Character("c") => Shortcut::Copy,
+        Logical::Character("v") => Shortcut::Paste,
+        Logical::Character("-") => Shortcut::Smaller,
+        Logical::Character("0") => Shortcut::FirstSize,
+        Logical::Character("w") => Shortcut::Close,
+        _ => return None,
+    })
+}
 
 /// None for what is not the shell's business: Command belongs to the window.
 pub fn translate(event: &KeyEvent, modifiers: ModifiersState) -> Option<Key> {
@@ -55,7 +95,7 @@ fn describe(
 
 #[cfg(test)]
 mod tests {
-    use winit::keyboard::{KeyCode, NamedKey};
+    use winit::keyboard::KeyCode;
 
     use super::*;
 
@@ -84,6 +124,21 @@ mod tests {
     fn option_is_alt_unless_it_typed_a_symbol() {
         assert!(letter("b", KeyCode::KeyB, "b", ModifiersState::ALT).unwrap().alt);
         assert!(!letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).unwrap().alt);
+    }
+
+    #[test]
+    fn shortcuts_are_the_ones_of_a_mac() {
+        let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
+        let command = ModifiersState::SUPER;
+        assert_eq!(find("c", command), Some(Shortcut::Copy));
+        assert_eq!(find("c", ModifiersState::CONTROL), None, "which interrupts");
+        assert_eq!(find("c", ModifiersState::ALT), None);
+        assert_eq!(find("=", command | ModifiersState::SHIFT), Some(Shortcut::Bigger), "typed as a +");
+        assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
+        let left = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowLeft), modifiers);
+        assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
+        assert_eq!(left(command), Some(Shortcut::Type("\x01")), "to the start of the line");
+        assert_eq!(left(ModifiersState::empty()), None);
     }
 
     #[test]

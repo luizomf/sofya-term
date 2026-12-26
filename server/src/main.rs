@@ -6,15 +6,17 @@
 //! and leaves when the command ends. Windows start it by themselves.
 
 mod guest;
+mod hand;
 mod keys;
 mod screen;
 mod session;
+mod words;
 
 use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write},
     os::unix::{fs::PermissionsExt, net::UnixListener},
 };
 
@@ -35,10 +37,13 @@ fn main() -> Outcome<()> {
     // Out of the terminal it may have been started from, so that closing that one spares it.
     // It fails when it's already so.
     let _ = rustix::process::setsid();
-    let lock = File::create(&place.lock)?;
+    let mut lock = File::options().create(true).truncate(false).write(true).open(&place.lock)?;
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
+    // For who has to end a server that speaks an older version, and can't ask it.
+    lock.set_len(0)?;
+    write!(lock, "{}", std::process::id())?;
     let listener = listen(&place)?;
     let ended = session::run(&listener, &command);
     fs::remove_file(&place.socket)?;

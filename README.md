@@ -4,8 +4,8 @@ A terminal in two programs. A server keeps the shell and the screen; a window sh
 the window, or let it crash, and what was running goes on: the next window finds it as it was.
 
 It has colors, styles, wide characters, icons, emoji, scrollback (the wheel), resizing, dead
-keys and input methods, and Option as Alt on the left. It doesn't have copy and paste or mouse
-reporting yet. The font and the theme are all there is to choose, for now in the code.
+keys and input methods, and Option as Alt on the left. The mouse selects, or goes to the program
+that asks for it. The font and the theme are all there is to choose, for now in the code.
 
 ## Run
 
@@ -24,6 +24,23 @@ A session ends when its shell does. One window shows it at a time: a new one tak
 
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
+
+## Keys and mouse
+
+| | |
+| --- | --- |
+| Command C, Command V | copy, paste |
+| Command +, Command -, Command 0 | larger and smaller letters, and as they were |
+| Command Enter, Control Command F | full screen, and back |
+| Command W, Command Q | close the window; the shell goes on |
+| Command ← →, Option ← → | to the ends of the line, a word at a time |
+| Command Backspace | delete to the start of the line |
+| Command click | open the address under the mouse; a file is only shown in its folder |
+| Shift | select in a program that has the mouse |
+| Option, dragging | select a block |
+
+A program can write to the clipboard (OSC 52), as tmux does, and never read it. A held letter
+repeats, instead of offering its accents: toyterm turns that off for itself only.
 
 ## How it works
 

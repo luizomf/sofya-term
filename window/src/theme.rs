@@ -2,6 +2,14 @@
 
 use toyterm_wire::{Colors, Rgb};
 
+/// What's selected, whatever color it had.
+pub const SELECTED: Selected = Selected { foreground: rgb(0xf0_f0_ff), background: rgb(0x0050_5064) };
+
+pub struct Selected {
+    pub foreground: Rgb,
+    pub background: Rgb,
+}
+
 /// The only one, for now.
 pub const THEME: Colors = Colors {
     foreground: rgb(0xf0_f0_ff),

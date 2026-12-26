@@ -1,4 +1,4 @@
-//! The window: takes the keyboard and the wheel, and paints the latest frame.
+//! The window: takes the keyboard and the mouse, and paints the latest frame.
 //!
 //! It draws only when something changed. That matters beyond the CPU: a Metal driver keeps
 //! hundreds of megabytes ready for an app that keeps drawing, and gives them back about a
@@ -8,29 +8,37 @@ use std::{
     ffi::OsString,
     fs::File,
     io::{LineWriter, Write},
+    mem,
+    ops::RangeInclusive,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use toyterm_wire::{Request, Size, VERSION};
+use arboard::Clipboard;
+use objc2_foundation::{NSUserDefaults, ns_string};
+use toyterm_wire::{Act, Button, Pointer, Request, Size, VERSION};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseScrollDelta, StartCause, WindowEvent},
+    event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::ModifiersState,
-    window::{Window, WindowId},
+    window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
 use crate::{
-    Outcome, keys,
+    Outcome,
+    keys::{self, Shortcut},
     link::{Link, News},
+    open::open,
     painter::{CursorLook, IN_PLACE, Painter, Scene},
     theme::THEME,
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
+/// In logical pixels.
+pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
 /// Around the text, in logical pixels.
 const MARGIN: f32 = 8.0;
 const BLINK: Duration = Duration::from_millis(600);
@@ -53,6 +61,9 @@ pub struct Options {
 
 /// Until the shell ends or the window is closed, which the shell doesn't notice.
 pub fn run(options: Options) -> Outcome<()> {
+    // A held letter repeats, instead of offering its accents. For this app only.
+    let press_and_hold = ns_string!("ApplePressAndHoldEnabled");
+    NSUserDefaults::standardUserDefaults().setBool_forKey(false, press_and_hold);
     let events = EventLoop::with_user_event().build()?;
     let mut app = App { options, proxy: events.create_proxy(), terminal: None, error: None };
     events.run_app(&mut app)?;
@@ -85,10 +96,12 @@ impl ApplicationHandler<News> for App {
     }
 
     fn user_event(&mut self, events: &ActiveEventLoop, news: News) {
-        match (news, &self.terminal) {
-            (News::NewFrame, Some(terminal)) => terminal.window.request_redraw(),
-            (News::NewFrame, None) => {}
+        match (news, &mut self.terminal) {
             (News::Over(result), _) => self.finish(events, result.map_err(Into::into)),
+            (_, None) => {}
+            (News::NewFrame, Some(terminal)) => terminal.follow(),
+            (News::Found(link), Some(terminal)) => terminal.point_out(link),
+            (News::Copied(text), _) => copy(text),
         }
     }
 
@@ -103,7 +116,7 @@ impl ApplicationHandler<News> for App {
         match event {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::RedrawRequested => terminal.paint(),
-            event => terminal.handle(event),
+            event => terminal.handle(events, event),
         }
         events.set_control_flow(terminal.next_blink().map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -118,6 +131,8 @@ struct TerminalWindow {
     link: Link,
     grid: Size,
     font_size: f32,
+    first_font_size: f32,
+    title: String,
     modifiers: ModifiersState,
     focused: bool,
     /// Nobody can see it, so nothing is drawn.
@@ -127,6 +142,12 @@ struct TerminalWindow {
     pace: Option<LineWriter<File>>,
     /// The part of a line the wheel has moved so far.
     wheel: f32,
+    /// Where the mouse is, in pixels from the first cell.
+    pointer: [i32; 2],
+    /// The address under it, while Command is down.
+    address: Option<toyterm_wire::Link>,
+    /// The button that's down opened an address, and the server knows nothing of it.
+    opening: bool,
 }
 
 impl TerminalWindow {
@@ -135,11 +156,13 @@ impl TerminalWindow {
         #[cfg(target_os = "macos")]
         let attributes = {
             use winit::platform::macos::{OptionAsAlt, WindowAttributesExtMacOS};
-            attributes.with_option_as_alt(OptionAsAlt::OnlyLeft)
+            // A click on a window that's behind only brings it forward.
+            attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false)
         };
         let window = Arc::new(events.create_window(attributes)?);
         // Without this a dead key loses its accent.
         window.set_ime_allowed(true);
+        window.set_cursor(CursorIcon::Text);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(Arc::clone(&window))?;
@@ -181,6 +204,8 @@ impl TerminalWindow {
             link,
             grid,
             font_size: options.font_size,
+            first_font_size: options.font_size,
+            title: String::new(),
             modifiers: ModifiersState::empty(),
             focused: true,
             hidden: false,
@@ -188,10 +213,13 @@ impl TerminalWindow {
             composing: String::new(),
             pace: options.pace.as_deref().map(File::create).transpose()?.map(LineWriter::new),
             wheel: 0.0,
+            pointer: [0; 2],
+            address: None,
+            opening: false,
         })
     }
 
-    fn handle(&mut self, event: WindowEvent) {
+    fn handle(&mut self, events: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::Resized(size) => {
                 (self.config.width, self.config.height) = (size.width.max(1), size.height.max(1));
@@ -202,17 +230,27 @@ impl TerminalWindow {
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 self.last_key = Instant::now();
+                self.link.send(&Request::Focus(focused));
                 self.window.request_redraw();
             }
             WindowEvent::Occluded(hidden) => {
                 self.hidden = hidden;
                 self.window.request_redraw();
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.seek_address();
+            }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                if let Some(key) = keys::translate(&event, self.modifiers) {
-                    if event.state == ElementState::Pressed {
+                let pressed = event.state == ElementState::Pressed;
+                if let Some(shortcut) = keys::shortcut(&event, self.modifiers) {
+                    if pressed {
+                        self.obey(events, shortcut);
+                    }
+                } else if let Some(key) = keys::translate(&event, self.modifiers) {
+                    if pressed {
                         self.last_key = Instant::now();
+                        self.window.set_cursor_visible(false); // until the mouse moves
                     }
                     self.link.send(&Request::Key(key));
                 }
@@ -227,7 +265,103 @@ impl TerminalWindow {
                 self.window.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
+            WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
+                let margin = f64::from(margin(scale(&self.window)));
+                #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
+                let pointer = [x, y].map(|at| (at - margin).floor() as i32);
+                self.pointer = pointer;
+                self.window.set_cursor_visible(true);
+                self.point(Act::Move);
+                self.seek_address();
+            }
+            WindowEvent::MouseInput { state, button, .. } => self.click(state, button),
             _ => {}
+        }
+    }
+
+    fn obey(&mut self, events: &ActiveEventLoop, shortcut: Shortcut) {
+        match shortcut {
+            Shortcut::Copy => self.link.send(&Request::Copy),
+            Shortcut::Paste => match Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+                Ok(text) => self.link.send(&Request::Paste(text)),
+                Err(error) => eprintln!("nothing to paste: {error}"),
+            },
+            Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
+            Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
+            Shortcut::FirstSize => self.set_font_size(self.first_font_size),
+            Shortcut::FullScreen => {
+                let full = self.window.fullscreen().is_some();
+                self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+            }
+            Shortcut::Close => events.exit(),
+            Shortcut::Type(text) => {
+                self.last_key = Instant::now();
+                self.link.send(&Request::Text(text.into()));
+            }
+        }
+    }
+
+    fn set_font_size(&mut self, size: f32) {
+        self.font_size = size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        self.fit();
+    }
+
+    /// Shows what came from the server.
+    fn follow(&mut self) {
+        let frame = self.link.frame();
+        if frame.title != self.title {
+            self.title.clone_from(&frame.title);
+            self.window.set_title(if self.title.is_empty() { "toyterm" } else { &self.title });
+        }
+        drop(frame);
+        self.seek_address(); // what's under the mouse may be something else now
+        self.window.request_redraw();
+    }
+
+    fn point(&self, act: Act) {
+        let (shift, ctrl, alt) = (self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key());
+        self.link.send(&Request::Pointer(Pointer { act, at: self.pointer, shift, ctrl, alt }));
+    }
+
+    fn click(&mut self, state: ElementState, button: MouseButton) {
+        let button = match button {
+            MouseButton::Left => Button::Left,
+            MouseButton::Middle => Button::Middle,
+            MouseButton::Right => Button::Right,
+            _ => return,
+        };
+        let pressed = state == ElementState::Pressed;
+        if button == Button::Left {
+            if let Some(link) = self.address.as_ref().filter(|_| pressed) {
+                open(&link.address);
+                self.opening = true;
+                return;
+            }
+            if mem::take(&mut self.opening) {
+                return;
+            }
+        }
+        self.point(if pressed { Act::Press(button) } else { Act::Release(button) });
+    }
+
+    /// With Command down, asks the server whether the mouse is over an address.
+    fn seek_address(&mut self) {
+        if !self.modifiers.super_key() {
+            return self.point_out(None);
+        }
+        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.grid.cell[axis])));
+        if let [Ok(col), Ok(row)] = at {
+            self.link.send(&Request::Find([col, row]));
+        }
+    }
+
+    fn point_out(&mut self, address: Option<toyterm_wire::Link>) {
+        // Command may be up again by the time the answer comes.
+        let address = address.filter(|_| self.modifiers.super_key());
+        if address != self.address {
+            self.window.set_cursor(if address.is_some() { CursorIcon::Pointer } else { CursorIcon::Text });
+            self.address = address;
+            self.window.request_redraw();
         }
     }
 
@@ -253,7 +387,7 @@ impl TerminalWindow {
         self.wheel -= lines;
         if lines != 0.0 {
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few lines at a time")]
-            self.link.send(&Request::Scroll(lines as i32));
+            self.point(Act::Wheel(lines as i32));
         }
     }
 
@@ -276,8 +410,13 @@ impl TerminalWindow {
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = self.link.frame();
         let size = [self.config.width, self.config.height];
-        let scene =
-            Scene { frame: &frame, cursor: look, composing: &self.composing, margin: margin(scale(&self.window)) };
+        let scene = Scene {
+            frame: &frame,
+            cursor: look,
+            composing: &self.composing,
+            link: self.address.as_ref(),
+            margin: margin(scale(&self.window)),
+        };
         self.painter.paint(&view, size, scene);
         let parsing = frame.parsing;
         drop(frame);
@@ -310,6 +449,12 @@ impl TerminalWindow {
         let still = self.last_key.elapsed();
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
         (self.blinking() && still < RESTLESS).then(|| self.last_key + BLINK * (blinks + 1))
+    }
+}
+
+fn copy(text: String) {
+    if let Err(error) = Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
+        eprintln!("the clipboard didn't take it: {error}");
     }
 }
 
