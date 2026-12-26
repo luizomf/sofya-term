@@ -328,10 +328,11 @@ impl TerminalWindow {
             Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
             Shortcut::Copy => self.link.send(&Request::Copy),
-            Shortcut::Paste => match Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
-                Ok(text) => self.link.send(&Request::Paste(text)),
-                Err(error) => eprintln!("nothing to paste: {error}"),
-            },
+            Shortcut::Paste => {
+                if let Some(text) = sofya_insert::copied() {
+                    self.link.send(&Request::Paste(text));
+                }
+            }
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(FONT_SIZE),

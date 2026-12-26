@@ -1,4 +1,4 @@
-//! What is dragged into a window. winit 0.30 takes files alone, by their paths; this takes text and
+//! What is dragged into a window, or pasted. winit 0.30 takes files alone, by their paths; this takes text and
 //! addresses too, and does with all of it what Ghostty 1.4.0 does in
 //! `NSPasteboard+Extension.swift` and `Ghostty.Shell.swift`.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
@@ -39,6 +39,13 @@ pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(String) + 'static) -> b
     let [file, text] = types();
     view.registerForDraggedTypes(&NSArray::from_slice(&[file, text]));
     true
+}
+
+/// What Command V pastes: as with what is dropped, a file is its path. With one copied in the Finder
+/// comes its name, as text, which leads nowhere.
+#[must_use]
+pub fn copied() -> Option<String> {
+    contents(&NSPasteboard::generalPasteboard())
 }
 
 fn types() -> [&'static NSPasteboardType; 2] {
@@ -133,7 +140,38 @@ fn escaped(path: &str) -> String {
 mod tests {
     use std::process::Command;
 
-    use super::escaped;
+    use objc2::runtime::ProtocolObject;
+    use objc2_foundation::NSString;
+
+    use super::*;
+
+    /// A clipboard of its own, with what each item is, and the text for it.
+    fn pasted(items: &[&[(&NSPasteboardType, &str)]]) -> Option<String> {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let items: Vec<_> = items
+            .iter()
+            .map(|kinds| {
+                let item = NSPasteboardItem::new();
+                for (kind, text) in *kinds {
+                    assert!(item.setString_forType(&NSString::from_str(text), kind));
+                }
+                ProtocolObject::from_retained(item)
+            })
+            .collect();
+        board.clearContents();
+        assert!(board.writeObjects(&NSArray::from_retained_slice(&items)));
+        contents(&board)
+    }
+
+    #[test]
+    fn a_file_from_the_finder_is_its_path_and_not_its_name() {
+        let [file, text] = types();
+        let copied: [&[_]; 2] =
+            [&[(text, "a b.png"), (file, "file:///x/a%20b.png")], &[(file, "file:///x/c"), (text, "c")]];
+        assert_eq!(pasted(&copied).as_deref(), Some("/x/a\\ b.png /x/c"));
+        assert_eq!(pasted(&[&[(text, "two\nlines, a b")]]).as_deref(), Some("two\nlines, a b"));
+        assert_eq!(pasted(&[&[(&NSString::from_str("public.png"), "a picture")]]), None);
+    }
 
     #[test]
     fn a_plain_path_stays_as_it_is_and_the_others_get_backslashes() {

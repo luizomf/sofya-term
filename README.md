@@ -53,8 +53,8 @@ Linux too, and nobody tried yet.
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 
-A file dragged into the window is pasted as its path, the way a shell wants it written. Text and
-addresses are pasted as they are.
+A file dragged into the window, or copied in the Finder, is pasted as its path, the way a shell wants
+it written. Text and addresses are pasted as they are.
 
 The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle.
