@@ -40,8 +40,10 @@ const FAMILIES: [&str; 2] = ["FiraCode Nerd Font", "Menlo"];
 /// For what it doesn't have, before anything the system may suggest: these keep to a grid. Only
 /// the first is asked for a bold or an italic, as in Ghostty, which brings its own copy of it.
 const STYLED_FALLBACK: &str = "JetBrains Mono";
-/// The last one has ⏺, ⎿ and ℹ. It's where Ghostty finds them, and macOS alone may not.
-const FALLBACKS: [&str; 2] = ["Menlo", "STIX Two Math"];
+/// Ghostty asks every font that has the character, and takes the one with the most glyphs among
+/// those that keep to a grid: that's `JuliaMono` where it's installed. The last one doesn't, and is
+/// where Ghostty finds ⏺, ⎿ and ℹ on a Mac with no more fonts than it came with.
+const FALLBACKS: [&str; 3] = ["JuliaMono", "Menlo", "STIX Two Math"];
 const EMOJI: &str = "Apple Color Emoji";
 
 /// How far an upright letter leans when the font has no italic: 15 degrees.
@@ -303,7 +305,8 @@ impl Characters {
 
 /// Whether text that takes two cells isn't an emoji, though it could be one: it says so, or it's
 /// one of the six that Unicode has as text unless they say otherwise. All the others are emoji even
-/// when a font for text has them, as Fira Code has 🌐 and ⚡. There, Ghostty takes the font's.
+/// when a font for text has them, as Fira Code has 🌐 and ⚡. Ghostty takes the font's, and this is
+/// where we differ on purpose.
 fn is_text(text: &str) -> bool {
     text.ends_with('\u{fe0e}') || ["〰", "〽", "㊗", "㊙", "🈂", "🈷"].contains(&text)
 }
@@ -609,14 +612,21 @@ mod tests {
     #[test]
     fn a_character_comes_from_the_font_that_ghostty_takes_it_from() {
         let font = font();
-        // From `ghostty +show-face`, one character at a time.
+        let or = |family| if find("JuliaMono", 26.0).is_some() { "JuliaMono" } else { family };
+        // From `ghostty +show-face`, one character at a time, with JuliaMono and without it.
         for (family, text, room) in [
             ("FiraCode Nerd Font", "⌘", Room::Cell),
             ("JetBrains Mono", "⚠", Room::Cell),
-            ("Menlo", "✻", Room::Cell),
-            ("STIX Two Math", "⏺", Room::Cell),
-            ("STIX Two Math", "⎿", Room::Cell),
-            ("STIX Two Math", "ℹ", Room::Cell),
+            ("JetBrains Mono", "✶", Room::Cell),
+            (or("Menlo"), "✻", Room::Cell),
+            (or("Menlo"), "✽", Room::Cell),
+            (or("Menlo"), "✳", Room::Cell),
+            (or("Menlo"), "✢", Room::Cell),
+            (or("STIX Two Math"), "⏺", Room::Cell),
+            (or("STIX Two Math"), "⏸", Room::Cell),
+            (or("STIX Two Math"), "⏹", Room::Cell),
+            (or("STIX Two Math"), "⎿", Room::Cell),
+            (or("STIX Two Math"), "ℹ", Room::Cell),
             ("Apple Color Emoji", "☕", Room::Wide),
             ("Apple Color Emoji", "⚡\u{fe0f}", Room::Wide),
         ] {
@@ -628,15 +638,22 @@ mod tests {
     #[test]
     fn an_emoji_has_colors_unless_it_is_text_by_default_or_says_so() {
         let font = font();
-        let colored = |text, room| font.draw(text, Style { italic: true, room, ..PLAIN }).colored;
-        for text in ["🌐", "⚡", "✅", "💀", "🇧🇷", "❤\u{fe0f}", "㊗\u{fe0f}"] {
-            assert!(colored(text, Room::Wide), "{text}");
-        }
-        for text in ["🌐\u{fe0e}", "⚡\u{fe0e}", "〰", "〽", "㊗", "㊙", "🈂", "🈷", "水"] {
-            assert!(!colored(text, Room::Wide), "{text}");
-        }
-        for text in ["❤", "☀", "✔", "🌐\u{fe0e}"] {
-            assert!(!colored(text, Room::Cell), "{text}");
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let colored = |text, room| font.draw(text, Style { bold, italic, room }).colored;
+            for text in
+                ["🌐", "⚡", "✅", "💀", "🇧🇷", "❤\u{fe0f}", "㊗\u{fe0f}", "✳\u{fe0f}", "❇\u{fe0f}", "*\u{fe0f}\u{20e3}"]
+            {
+                assert!(colored(text, Room::Wide), "{text}, bold {bold}, italic {italic}");
+            }
+            for text in ["🌐\u{fe0e}", "⚡\u{fe0e}", "〰", "〽", "㊗", "㊙", "🈂", "🈷", "水"] {
+                assert!(!colored(text, Room::Wide), "{text}, bold {bold}, italic {italic}");
+            }
+            // The last six are what Claude Code shows while it works.
+            for text in ["❤", "☀", "✔", "❇", "⏺", "⏸", "⏹", "·", "✢", "✳", "✶", "✻", "✽"] {
+                for room in [Room::Cell, Room::Spare] {
+                    assert!(!colored(text, room), "{text}, bold {bold}, italic {italic}");
+                }
+            }
         }
     }
 
