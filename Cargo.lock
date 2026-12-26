@@ -2020,9 +2020,20 @@ dependencies = [
  "pollster",
  "read-fonts",
  "rustix 1.1.7",
+ "sofya-insert",
  "sofya-quit",
  "sofya-wire",
  "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "sofya-insert"
+version = "0.1.0"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "winit",
 ]
 

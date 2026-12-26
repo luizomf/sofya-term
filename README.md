@@ -37,6 +37,7 @@ Linux too, and nobody tried yet.
 | | |
 | --- | --- |
 | Command C, Command V | copy, paste |
+| Control Command Space, or the Globe key | pick an emoji |
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
@@ -84,6 +85,7 @@ helps to know what a yes means:
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
 | `quit` | lets the window ask before the app quits |
+| `insert` | lets in text that no key typed, such as an emoji picked from a list |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is
 in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or

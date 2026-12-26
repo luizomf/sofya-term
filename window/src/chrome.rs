@@ -53,6 +53,9 @@ impl Chrome {
             native.setBackgroundColor(Some(&NSColor::blackColor()));
             // Or the system goes on dragging it by where the bar would be: the first rows of text.
             native.setMovable(false);
+            if !native.contentView().is_some_and(|view| sofya_insert::take_text(&view)) {
+                eprintln!("an emoji picked from the system's list won't be typed");
+            }
         }
         Self { window, bar: false, near: false, over: false, lent: 0 }
     }
@@ -154,6 +157,14 @@ impl Chrome {
         } else if let Err(error) = self.window.drag_window() {
             eprintln!("the window can't be moved: {error}");
         }
+    }
+}
+
+/// Opens the system's list of emoji and symbols, which it does by itself only for an app with an
+/// Edit menu.
+pub fn pick_emoji() {
+    if let Some(main) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main).orderFrontCharacterPalette(None);
     }
 }
 

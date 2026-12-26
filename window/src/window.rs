@@ -28,7 +28,7 @@ use winit::{
 
 use crate::{
     Outcome,
-    chrome::Chrome,
+    chrome::{Chrome, pick_emoji},
     keys::{self, Shortcut},
     link::{Link, News},
     memory,
@@ -122,6 +122,8 @@ pub struct TerminalWindow {
     pointer: [i32; 2],
     /// The address under it, while Command is down.
     address: Option<sofya_wire::Link>,
+    /// Where the system was told that text goes: its corner and its size, in pixels.
+    caret: [u32; 4],
     /// The button that's down opened an address, and the server knows nothing of it.
     opening: bool,
 }
@@ -199,6 +201,7 @@ impl TerminalWindow {
             wheel: 0.0,
             pointer: [0; 2],
             address: None,
+            caret: [0; 4],
             opening: false,
         })
     }
@@ -328,6 +331,7 @@ impl TerminalWindow {
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(FONT_SIZE),
             Shortcut::Bar => self.chrome.toggle_bar(),
+            Shortcut::Emoji => pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
                 let full = self.window.fullscreen().is_some();
@@ -355,6 +359,7 @@ impl TerminalWindow {
             self.window.set_title(if self.title.is_empty() { NAME } else { &self.title });
         }
         drop(frame);
+        self.place_caret();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
     }
@@ -415,7 +420,20 @@ impl TerminalWindow {
             self.grid = grid;
             self.link.send(&Request::Resize(grid));
         }
+        self.place_caret();
         self.window.request_redraw();
+    }
+
+    /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
+    /// input method suggests. While a program hides the cursor, that's where it was last seen.
+    fn place_caret(&mut self) {
+        let Some(cursor) = self.link.frame().cursor else { return };
+        let caret = caret([cursor.col, cursor.row], self.grid.cell, margin(scale(&self.window)));
+        if caret != self.caret {
+            self.caret = caret;
+            let [left, top, width, height] = caret;
+            self.window.set_ime_cursor_area(PhysicalPosition::new(left, top), PhysicalSize::new(width, height));
+        }
     }
 
     fn scroll(&mut self, delta: MouseScrollDelta) {
@@ -515,6 +533,13 @@ pub fn margin(scale: f32) -> i16 {
     (MARGIN * scale).round() as i16
 }
 
+/// The cell at this column and row: its corner and its size, in pixels.
+fn caret(at: [u16; 2], cell: [u16; 2], margin: i16) -> [u32; 4] {
+    let [left, top] = [0, 1].map(|axis| u32::from(at[axis]) * u32::from(cell[axis]) + u32::from(margin.unsigned_abs()));
+    let [width, height] = cell.map(u32::from);
+    [left, top, width, height]
+}
+
 /// How many whole cells fit, never less than one.
 pub fn grid_size([width, height]: [u32; 2], margin: i16, cell: [u16; 2]) -> Size {
     let fit = |length: u32, step: u16| {
@@ -537,6 +562,12 @@ mod tests {
         assert_eq!(grid(832, 512), (80, 24));
         assert_eq!(grid(831, 511), (79, 23));
         assert_eq!(grid(0, 0), (1, 1), "a window being minimized");
+    }
+
+    #[test]
+    fn what_is_picked_goes_where_the_cursor_is() {
+        assert_eq!(caret([0, 0], [10, 20], 16), [16, 16, 10, 20], "past the margin");
+        assert_eq!(caret([79, 23], [10, 20], 16), [806, 476, 10, 20]);
     }
 
     #[test]

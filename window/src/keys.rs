@@ -18,6 +18,8 @@ pub enum Shortcut {
     FullScreen,
     /// Shows the title bar, or hides it.
     Bar,
+    /// Opens the list of emoji and symbols.
+    Emoji,
     Minimize,
     Open,
     /// The last window that was closed.
@@ -36,6 +38,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     let more = modifiers.control_key() || modifiers.shift_key();
     Some(match key.as_ref() {
         Logical::Character("f") if command && modifiers.control_key() => Shortcut::FullScreen,
+        Logical::Named(NamedKey::Space) if command && modifiers.control_key() => Shortcut::Emoji,
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
@@ -160,6 +163,9 @@ mod tests {
         assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Bar));
         assert_eq!(find("d", command), None);
+        let space = |modifiers| find_shortcut(&Logical::Named(NamedKey::Space), modifiers);
+        assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
+        assert_eq!(space(ModifiersState::CONTROL), None, "which programs know");
         assert_eq!(find("t", command | ModifiersState::SHIFT), Some(Shortcut::Reopen));
         let left = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowLeft), modifiers);
         assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
