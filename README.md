@@ -71,6 +71,8 @@ helps to know what a yes means:
 - `sofya-server` is the one macOS holds responsible, or a shell would lose its permissions when its
   window closed. macOS has no public way to arrange that: Sofya uses the private one that iTerm2,
   Chromium and LLDB use, and goes on without it if it's ever gone.
+- In tmux, the one that answers is whoever started its server. From a shell in Sofya that's Sofya,
+  until that shell ends; from login, tmux itself.
 - Keep the app in Applications. In the Desktop, Documents or Downloads, macOS asks whether Sofya may
   read its own folder, and no shell starts until you answer.
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks

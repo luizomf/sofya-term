@@ -57,9 +57,10 @@ history:
     @gitleaks git --no-banner --redact --log-level error --verbose .
     @found=$(git log -E --grep='/(Users|home)/[a-z]|claude\.ai/code/' --format='%h %s'); [ -z "$found" ] || { echo "$found"; echo "a path or a private link in these messages: reword them before the push"; exit 1; }
 
-# The slow tests too: a window's worth of new characters in every frame, and 300 MB of output
+# The slow tests: a window's worth of new characters in every frame, and 300 MB of output. What
+# `responsible` ignores are steps of its test, which alone would wait for someone to give permission.
 test-slow:
-    cargo test --release --workspace --locked -- --ignored --nocapture
+    cargo test --release --workspace --exclude sofya-responsible --locked -- --ignored --nocapture
 
 # target/Sofya.app, to open from the Dock
 app:
