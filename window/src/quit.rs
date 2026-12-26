@@ -3,15 +3,14 @@
 
 use std::{collections::HashMap, path::Path, process::Command};
 
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn};
-use objc2_foundation::{NSAppleEventManager, NSString, ns_string};
+use objc2_foundation::NSAppleEventManager;
 use rustix::process::{Pid, Signal, kill_process};
 use sofya_wire::Place;
 
 use crate::{
     Outcome,
     note::forget,
+    question::confirm,
     report,
     sessions::{Server, alive, servers},
 };
@@ -90,14 +89,7 @@ const END: Question = Question {
 
 impl Question {
     fn confirm(&self, busy: &[String]) -> bool {
-        let Some(main) = MainThreadMarker::new() else { return false };
-        let alert = NSAlert::new(main);
-        alert.setMessageText(&NSString::from_str(self.text));
-        let still = format!("Still running: {}.\n\n{}", busy.join(", "), self.instead);
-        alert.setInformativeText(&NSString::from_str(&still));
-        alert.addButtonWithTitle(&NSString::from_str(self.yes));
-        alert.addButtonWithTitle(ns_string!("Cancel"));
-        alert.runModal() == NSAlertFirstButtonReturn
+        confirm(self.text, &format!("Still running: {}.\n\n{}", busy.join(", "), self.instead), self.yes)
     }
 }
 

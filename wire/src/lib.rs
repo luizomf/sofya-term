@@ -60,6 +60,12 @@ pub enum Request {
     /// Whether the window has the keyboard.
     Focus(bool),
     Resize(Size),
+    /// What a `Risky` brought, once its user wants it all the same. Since version 3, like the rest.
+    PasteAnyway(String),
+    /// Empties the screen and what scrolled away.
+    Clear,
+    SelectAll,
+    Scroll(Scroll),
 }
 
 impl Request {
@@ -76,6 +82,7 @@ impl Request {
             | Self::Find(_)
             | Self::Focus(_)
             | Self::Resize(_) => 2,
+            Self::PasteAnyway(_) | Self::Clear | Self::SelectAll | Self::Scroll(_) => 3,
         }
     }
 }
@@ -92,6 +99,17 @@ pub enum Reply {
     Refused(String),
     /// The screen, since version 3.
     Screen(Update, Extras),
+    /// A paste that was held back: the program would take each line for a command, and run it.
+    Risky(String),
+}
+
+/// Through what scrolled away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scroll {
+    Top,
+    Bottom,
+    PageUp,
+    PageDown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

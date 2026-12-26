@@ -28,6 +28,8 @@ pub enum News {
     NewFrame,
     /// Text for the clipboard.
     Copied(String),
+    /// Text that waits for its user to say whether to paste it.
+    Risky(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
@@ -140,6 +142,7 @@ fn follow(
                 fed = true;
             }
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
+            Some(Reply::Risky(text)) => tell(News::Risky(text)),
             Some(Reply::Link(link)) => tell(News::Found(link)),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None => {
@@ -177,27 +180,28 @@ mod tests {
 
     const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 
-    /// Of a link to a server that wrote this down: how it attached, and what it was sent besides.
-    fn attached_to(said: &str) -> u32 {
+    /// How a link attached to a server that wrote this down, and what it sent when it was asked to
+    /// clear the screen.
+    fn attached_to(said: &str) -> (u32, Option<Request>) {
         let directory = env::temp_dir().join(format!("sofya-speaks-{}-{}", process::id(), said.len()));
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, said).unwrap();
         let claim = Claim::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
         let session = Session { name: "main".into(), stream, claim, place, note: Note::default() };
-        drop(Link::open(session, SIZE, |_| ()).unwrap());
+        Link::open(session, SIZE, |_| ()).unwrap().send(&Request::Clear);
         fs::remove_dir_all(&directory).unwrap();
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
         let Some(Request::Attach { version, .. }) = inbox.take().unwrap() else { panic!("it attaches first") };
-        version
+        (version, inbox.take().unwrap())
     }
 
     #[test]
     fn each_server_is_spoken_to_in_its_own_version() {
-        assert_eq!(attached_to("123 2"), 2, "one that was there before this build");
-        assert_eq!(attached_to("123 2 3"), 3);
-        assert_eq!(attached_to("123 2 900"), *VERSIONS.end(), "a newer one that still knows us");
+        assert_eq!(attached_to("123 2"), (2, None), "it would hang up on what it doesn't know");
+        assert_eq!(attached_to("123 2 3"), (3, Some(Request::Clear)));
+        assert_eq!(attached_to("123 2 900"), (*VERSIONS.end(), Some(Request::Clear)), "it still knows us");
     }
 
     #[test]

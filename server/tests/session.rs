@@ -12,7 +12,7 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Size, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Place, Pointer, Reply, Request, Scroll, Size, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -564,6 +564,88 @@ fn a_paste_is_marked_for_programs_that_ask_and_cannot_pretend_to_end() {
     window.ask(&Request::Paste("a\nb\x1b[201~c".into()));
     window.see("E[200~a");
     window.see("b [201~cE[201~");
+}
+
+/// `sh` and `cat` are such programs, and so is a password prompt.
+#[test]
+fn a_paste_with_a_line_break_waits_for_an_answer_where_it_would_run() {
+    let server = Server::start("risky", &sh("cat"));
+    let mut window = server.window();
+    window.ask(&Request::Paste("one line".into()));
+    window.see("one line");
+    window.ask(&Request::Paste("; echo\n".into()));
+    let held = loop {
+        match window.hear() {
+            Some(Reply::Risky(text)) => break text,
+            Some(Reply::Screen(update, _)) => window.frame.apply(update),
+            other => panic!("not held back, but {other:?}"),
+        }
+    };
+    assert_eq!((held.as_str(), window.frame.text().as_str()), ("; echo\n", "one line"), "and nothing of it came");
+    window.ask(&Request::PasteAnyway(held));
+    window.see("one line; echo\none line; echo");
+
+    let mut older = server.stranger();
+    older.ask(&attach(2));
+    older.ask(&Request::Paste("old\n".into()));
+    while !older.frame.text().contains("old\nold") {
+        match older.hear() {
+            Some(Reply::Update(update)) => older.frame.apply(update),
+            other => panic!("it can't ask, so it goes through, but {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn clearing_leaves_the_line_of_the_cursor_or_asks_the_shell_for_its_prompt() {
+    let numbers = "n=0; while [ $n -lt 50 ]; do n=$((n+1)); echo line $n; done; printf 'last '";
+    let server = Server::start("clear", &sh(&format!("{numbers}; cat")));
+    let mut window = server.window();
+    window.see("last");
+    window.ask(&Request::Clear);
+    window.wait(|screen| screen == "last", "only the last line");
+    window.ask(&Request::Scroll(Scroll::Top));
+    window.type_in("typed\r");
+    window.wait(|screen| screen == "last typed\ntyped", "the cursor where it was, and nothing above it");
+
+    let prompt = r"stty raw -echo; printf 'old\r\n\033]133;A\007$ \033]133;B\007'; head -c1 | od -An -tx1";
+    let server = Server::start("clear-prompt", &sh(&format!("{prompt}; sleep 60")));
+    let mut window = server.window();
+    window.see("$");
+    window.ask(&Request::Clear);
+    window.see("0c");
+    assert!(!window.frame.text().contains("old"));
+}
+
+#[test]
+fn a_program_that_has_the_whole_screen_keeps_it() {
+    let server = Server::start("clear-whole", &sh("printf '\\033[?1049habove\\r\\nbelow'; cat"));
+    let mut window = server.window();
+    window.see("below");
+    window.ask(&Request::Clear);
+    window.type_in(" typed");
+    window.wait(|screen| screen == "above\nbelow typed", "everything still there");
+}
+
+#[test]
+fn the_keys_go_through_what_scrolled_away_and_select_it_all() {
+    let numbers = "n=0; while [ $n -lt 50 ]; do n=$((n+1)); echo line $n; done; sleep 60";
+    let server = Server::start("scroll-keys", &sh(numbers));
+    let mut window = server.window();
+    window.see("line 50");
+    for (scroll, first) in [
+        (Scroll::Top, "line 1"),
+        (Scroll::PageDown, "line 11"),
+        (Scroll::Bottom, "line 42"),
+        (Scroll::PageUp, "line 32"),
+    ] {
+        window.ask(&Request::Scroll(scroll));
+        window.wait(|screen| screen.lines().next() == Some(first), first);
+    }
+    window.ask(&Request::SelectAll);
+    window.ask(&Request::Copy);
+    let copied = window.copied();
+    assert_eq!((copied.lines().next(), copied.lines().last()), (Some("line 1"), Some("line 50")));
 }
 
 #[test]

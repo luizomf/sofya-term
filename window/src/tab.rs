@@ -110,7 +110,7 @@ impl Tab {
 
 /// A program may write anything in a title, and what it shows may come from anywhere. This leaves
 /// what can be read in a line, in the order it was written.
-fn one_line(title: &str) -> String {
+pub fn one_line(title: &str) -> String {
     let hidden = |character: &char| {
         // The last ones turn the direction of the text around, or take no room.
         character.is_control() && !character.is_whitespace()

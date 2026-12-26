@@ -35,6 +35,7 @@ use crate::{
     note::push_apart,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
+    question::confirm_paste,
     row,
     sessions::{Errand, Session, write_note},
     tab::{NAME, Tab, Told},
@@ -524,6 +525,11 @@ impl TerminalWindow {
                     self.follow();
                 }
             }
+            News::Risky(text) => {
+                if confirm_paste(&text) {
+                    self.tabs[index].link.send(&Request::PasteAnyway(text));
+                }
+            }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => copy(text),
             News::Found(_) | News::Over(_) => {}
@@ -633,6 +639,9 @@ impl TerminalWindow {
                     self.paste(text);
                 }
             }
+            Shortcut::SelectAll => self.send(&Request::SelectAll),
+            Shortcut::Clear => self.send(&Request::Clear),
+            Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(FONT_SIZE),

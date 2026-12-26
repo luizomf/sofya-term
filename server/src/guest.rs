@@ -61,6 +61,11 @@ impl Guest {
         Ok(request)
     }
 
+    /// Whether it can ask its user about a paste, or has to be taken at its word.
+    pub const fn can_ask(&self) -> bool {
+        self.version >= 3
+    }
+
     pub fn show(&mut self, update: Update, extras: Extras) -> io::Result<()> {
         self.tell(&if self.version < 3 { Reply::Update(update) } else { Reply::Screen(update, extras) })
     }

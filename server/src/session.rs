@@ -33,7 +33,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
-use sofya_wire::{Colors, Reply, Request, Rgb, Size};
+use sofya_wire::{Colors, Reply, Request, Rgb, Scroll, Size};
 
 use crate::{
     Outcome,
@@ -527,12 +527,15 @@ impl Session {
                 self.typed()?;
             }
             Request::Paste(text) => {
-                // Anything goes but control codes, which the terminal takes out: whoever pastes a
-                // line break into a program that doesn't tell pastes apart means it.
-                let options = paste::Options::new().with_allow_unsafe(true);
-                let mimes = [ClipboardMime::new(b"text/plain")];
-                self.terminal.paste(options, &mimes, |_, out| out.write_all(text.as_bytes()))?;
-                self.typed()?;
+                // A program that tells pastes apart waits for its user, and the terminal takes out
+                // the codes that would say that the paste is over.
+                let sure = self.terminal.mode(Mode::BRACKETED_PASTE)? || !guest.can_ask();
+                if !self.paste(&text, sure)? {
+                    guest.tell(&Reply::Risky(text))?;
+                }
+            }
+            Request::PasteAnyway(text) => {
+                self.paste(&text, true)?;
             }
             Request::Pointer(pointer) => {
                 self.stale |= self.hand.follow(&mut self.terminal, self.size, pointer, &mut self.outgoing)?;
@@ -552,7 +555,55 @@ impl Session {
                 }
             }
             Request::Resize(size) => self.resize(size)?,
+            Request::Clear => self.clear()?,
+            Request::SelectAll => {
+                self.terminal.set_selection(self.terminal.select_all()?)?;
+                self.stale = true;
+            }
+            Request::Scroll(scroll) => {
+                let page = isize::try_from(self.size.rows)?;
+                self.terminal.scroll_viewport(match scroll {
+                    Scroll::Top => ScrollViewport::Top,
+                    Scroll::Bottom => ScrollViewport::Bottom,
+                    Scroll::PageUp => ScrollViewport::Delta(-page),
+                    Scroll::PageDown => ScrollViewport::Delta(page),
+                })?;
+                self.stale = true;
+            }
         }
+        Ok(())
+    }
+
+    /// Writes it as a paste, without control codes. False if it holds a line break and nobody is
+    /// `sure`: then nothing is written.
+    fn paste(&mut self, text: &str, sure: bool) -> Outcome<bool> {
+        let options = paste::Options::new().with_allow_unsafe(sure);
+        let mimes = [ClipboardMime::new(b"text/plain")];
+        match self.terminal.paste(options, &mimes, |_, out| out.write_all(text.as_bytes())) {
+            Ok(_) => self.typed()?,
+            Err(libghostty_vt::Error::Rejected) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+        Ok(true)
+    }
+
+    /// As Ghostty does: all of it at a prompt, which the shell then draws again, and otherwise what's
+    /// above the cursor. A program that has the whole screen is left alone, and so is one that's in
+    /// the middle of a sequence, whose rest would show as text.
+    fn clear(&mut self) -> Outcome<()> {
+        if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? || !self.terminal.is_vt_ground()? {
+            return Ok(());
+        }
+        self.terminal.set_selection(None)?;
+        if self.terminal.is_cursor_at_prompt()? {
+            self.terminal.vt_write(b"\x1b[2J\x1b[3J"); // the first may put lines where the second looks
+            self.outgoing.push(b'\x0c');
+        } else {
+            let (above, column) = (self.terminal.cursor_y()?, self.terminal.cursor_x()? + 1);
+            let lift = if above == 0 { String::new() } else { format!("\x1b[H\x1b[{above}M\x1b[1;{column}H") };
+            self.terminal.vt_write(format!("\x1b[3J{lift}").as_bytes());
+        }
+        self.stale = true;
         Ok(())
     }
 

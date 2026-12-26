@@ -26,6 +26,7 @@ mod memory;
 mod note;
 mod open;
 mod painter;
+mod question;
 mod quit;
 mod row;
 mod sessions;

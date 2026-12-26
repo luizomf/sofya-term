@@ -54,6 +54,10 @@ Linux too, and nobody tried yet.
 | | |
 | --- | --- |
 | Command C, Command V | copy, paste |
+| Command A | select everything, with what scrolled away |
+| Command K | empty the screen, and forget what scrolled away |
+| Command Home, Command End | to the beginning of what scrolled away, back to the end |
+| Command Page Up, Command Page Down | a page at a time |
 | Control Command Space, or the Globe key | pick an emoji |
 | Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
 | Command Enter, Control Command F | full screen, and back |
@@ -109,12 +113,14 @@ helps to know what a yes means:
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
   again.
 
+Text with a line break, pasted or dropped into a program that can't tell a paste from typing, would
+run at once: Sofya shows it and asks first. Most shells and editors do tell (bracketed paste), and
+there it waits for you. **Inside tmux the question never comes**, in Sofya or any other terminal:
+tmux says that it tells pastes apart, and then types them into whatever is in the pane. Read what
+you paste into `sh` or an old ssh there.
+
 ## Less safe than in Ghostty
 
-- **Several lines pasted, or dropped, into a program that doesn't tell a paste from typing run at
-  once, with no question.** Most shells and editors do tell (bracketed paste), and there a paste
-  waits for you. The ones that don't are the likes of `sh`, `cat`, a password prompt, or an old
-  shell at the other end of ssh. Ghostty asks first. Until Sofya does, read what you paste there.
 - **There is no secure keyboard entry.** Ghostty turns it on at a password prompt, so that no other
   app can read the keys. Here, an app that you allowed to monitor the keyboard (System Settings,
   Privacy & Security, Input Monitoring or Accessibility) reads what you type, passwords included.

@@ -1,6 +1,6 @@
 //! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
 
-use sofya_wire::{Action, Key};
+use sofya_wire::{Action, Key, Scroll};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
     keyboard::{Key as Logical, ModifiersKeyState, ModifiersState, NamedKey, PhysicalKey},
@@ -12,6 +12,10 @@ use winit::{
 pub enum Shortcut {
     Copy,
     Paste,
+    SelectAll,
+    /// Empties the screen and what scrolled away.
+    Clear,
+    Scroll(Scroll),
     Bigger,
     Smaller,
     OwnSize,
@@ -74,6 +78,12 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         _ if option => return None,
         Logical::Named(NamedKey::Backspace) => Shortcut::Type("\x15"),
         Logical::Named(NamedKey::Enter) => Shortcut::FullScreen,
+        Logical::Named(NamedKey::Home) => Shortcut::Scroll(Scroll::Top),
+        Logical::Named(NamedKey::End) => Shortcut::Scroll(Scroll::Bottom),
+        Logical::Named(NamedKey::PageUp) => Shortcut::Scroll(Scroll::PageUp),
+        Logical::Named(NamedKey::PageDown) => Shortcut::Scroll(Scroll::PageDown),
+        Logical::Character("a") => Shortcut::SelectAll,
+        Logical::Character("k") => Shortcut::Clear,
         Logical::Character("c") => Shortcut::Copy,
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
@@ -241,6 +251,11 @@ mod tests {
         assert_eq!(left(ModifiersState::ALT), Some(Shortcut::Type("\x1bb")), "a word back");
         assert_eq!(left(command), Some(Shortcut::Type("\x01")), "to the start of the line");
         assert_eq!(left(ModifiersState::empty()), None);
+        assert_eq!((find("a", command), find("k", command)), (Some(Shortcut::SelectAll), Some(Shortcut::Clear)));
+        assert_eq!(find("k", ModifiersState::CONTROL), None, "which shells know");
+        let page = |modifiers| find_shortcut(&Logical::Named(NamedKey::PageUp), modifiers);
+        assert_eq!(page(command), Some(Shortcut::Scroll(Scroll::PageUp)));
+        assert_eq!(page(ModifiersState::empty()), None, "which programs know");
     }
 
     #[test]
