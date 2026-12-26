@@ -2,7 +2,7 @@
 //!
 //!     sofya                        the tabs whose windows are gone, or a new one
 //!     sofya --session NAME         that one, even if another window has it
-//!     sofya -e COMMAND ARGS...     something else than your shell, in a new session
+//!     sofya -e COMMAND ARGS...     something else than your shell, in a tab of the app that runs
 //!     sofya --font-size PIXELS     without it, the one chosen last with Command + and -
 //!     sofya --pace FILE            log each frame: when, and milliseconds spent parsing and painting
 //!     sofya --shot FILE            open no window: save what it shows after two seconds as a PPM image
@@ -13,6 +13,7 @@ compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 mod app;
 mod chrome;
 mod crowd;
+mod door;
 mod fit;
 mod font;
 mod glyphs;
@@ -35,11 +36,17 @@ mod window;
 
 use std::{
     env,
+    ffi::OsStr,
     ffi::OsString,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{self, PathBuf},
     process::{Command, ExitCode},
 };
 
 use app::Options;
+use door::{Ask, door};
+use sessions::Errand;
 use window::{FONT_SIZE, FONT_SIZES};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -62,10 +69,18 @@ fn report(error: &dyn std::error::Error) {
 
 fn run() -> Outcome<()> {
     let options = parse(env::args_os().skip(1))?;
-    match &options.shot {
-        Some(path) => shot::take(&options, path),
-        None => app::run(options),
+    if let Some(path) = &options.shot {
+        return shot::take(&options, path);
     }
+    // With any other option it's for a window of its own.
+    if env::args_os().nth(1).is_some_and(|first| first == "-e") {
+        let folder = env::current_dir().ok();
+        let errand = Errand { command: options.command.clone(), folder, environment: env::vars_os().collect() };
+        if let Some(answer) = door::ask(&door()?, &Ask::Open(errand)) {
+            return answer.map_err(Into::into);
+        }
+    }
+    app::run(options)
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
@@ -91,9 +106,8 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
             }
             Some("-e") => {
                 options.command = arguments.by_ref().collect();
-                if options.command.is_empty() {
-                    return Err("-e needs a command".into());
-                }
+                let program = options.command.first_mut().ok_or("-e needs a command")?;
+                *program = find(program, &env::var_os("PATH").unwrap_or_default()).into();
             }
             _ => {
                 return Err(format!(
@@ -104,6 +118,19 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
         }
     }
     Ok(options)
+}
+
+/// Where a program is, as a shell finds it. The app that starts it may know less than the shell where
+/// it was typed: it's another one, or the same after the Mac was turned off and on.
+fn find(program: &OsStr, folders: &OsStr) -> PathBuf {
+    let runs = |path: &PathBuf| fs::metadata(path).is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0);
+    let found = if program.as_encoded_bytes().contains(&b'/') {
+        Some(program.into())
+    } else {
+        env::split_paths(folders).map(|folder| folder.join(program)).find(runs)
+    };
+    // Whoever starts it says that it isn't there.
+    found.and_then(|found| path::absolute(found).ok()).unwrap_or_else(|| program.into())
 }
 
 #[cfg(test)]
@@ -118,8 +145,18 @@ mod tests {
     fn everything_after_e_belongs_to_the_command() {
         let options = parsed("--font-size 11 -e vim --shot x").unwrap();
         assert!((options.font_size - 11.0).abs() < f32::EPSILON);
-        assert_eq!(options.command, ["vim", "--shot", "x"]);
+        assert!(options.command[0].as_encoded_bytes().ends_with(b"vim"));
+        assert_eq!(options.command[1..], ["--shot", "x"]);
         assert_eq!(options.shot, None);
+    }
+
+    #[test]
+    fn a_program_is_where_the_shell_finds_it() {
+        let found = |program: &str| find(program.as_ref(), "/no/such/folder:/etc:/bin:/usr/bin".as_ref());
+        assert_eq!(found("sh"), PathBuf::from("/bin/sh"));
+        assert_eq!(found("hosts"), PathBuf::from("hosts"), "it's in /etc, and no program");
+        assert_eq!(found("/etc/../bin/sh"), PathBuf::from("/etc/../bin/sh"));
+        assert_eq!(found("./it"), env::current_dir().unwrap().join("it"));
     }
 
     #[test]

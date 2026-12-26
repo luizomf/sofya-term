@@ -7,6 +7,7 @@ use winit::window::WindowId;
 
 use crate::{
     Outcome,
+    door::{Ask, Caller},
     link::{Link, News},
     note::{Note, forget},
     sessions::{Session, folder},
@@ -19,12 +20,14 @@ pub const NAME: &str = "Sofya";
 const LONGEST: usize = 256;
 
 /// What reaches the app from outside its windows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Told {
     /// By the server of this tab.
     Tab(u64, News),
     /// The app was opened again, as by a click in the Dock.
     Opened,
+    /// By another `sofya`, which waits for the answer.
+    Asked(Ask, Caller),
     /// The user dragged this into the window.
     Dropped(WindowId, String),
 }
@@ -182,7 +185,7 @@ mod tests {
             let mut bytes = vec![];
             pack(&Reply::Update(Update { title: title.into(), ..Update::default() }), &mut bytes).unwrap();
             std::io::Write::write_all(&mut server, &bytes).unwrap();
-            assert_eq!(told.recv().unwrap(), Told::Tab(tab.id, News::NewFrame));
+            assert!(matches!(told.recv().unwrap(), Told::Tab(id, News::NewFrame) if id == tab.id));
             assert!(tab.takes_title());
             assert_eq!(tab.title(), shown);
             assert!(!tab.takes_title(), "the same one");

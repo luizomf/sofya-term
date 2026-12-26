@@ -465,6 +465,22 @@ fn a_shell_whose_last_command_failed_is_over_like_any_other() {
     }
 }
 
+/// After what is in the PATH, so that nothing of the user's changes.
+#[test]
+fn a_shell_finds_sofya_beside_its_server() {
+    let own = PathBuf::from(env!("CARGO_BIN_EXE_sofya-server")).canonicalize().unwrap();
+    let own = own.parent().unwrap().display().to_string();
+    let twice = format!("/bin:{own}:/usr/bin");
+    for (path, wanted) in [("/bin:/usr/bin", format!("/bin:/usr/bin:{own}")), (&twice, twice.clone())] {
+        let server = Server::start_as("path", &sh("echo \"[$PATH]\"; sleep 60"), |server| {
+            server.env("PATH", path);
+        });
+        let mut window = server.window();
+        window.wait(|screen| screen.contains(']'), "the end");
+        assert_eq!(window.frame.text().replace('\n', "").trim(), format!("[{wanted}]"));
+    }
+}
+
 #[test]
 fn a_shell_from_the_dock_starts_at_home() {
     let server = Server::start_as("dock", &sh("pwd; sleep 60"), |server| {

@@ -1,0 +1,197 @@
+//! Where the app hears from another `sofya`. One typed as `sofya -e COMMAND` leaves the command to
+//! the app that runs, which opens a tab for it.
+//!
+//! Whoever knocks can start programs, as whoever reaches a server can: the door is a socket beside
+//! theirs, which only the same user can open.
+
+use std::{
+    io::{self, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sofya_wire::{Inbox, listen, pack};
+
+use crate::{
+    Outcome,
+    sessions::{Errand, directory},
+};
+
+/// How long either side waits for what the other has ready.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Another build may be at the other side: new ones go last, and none changes. One that isn't
+/// understood gets no answer.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ask {
+    /// Runs this in a tab.
+    Open(Errand),
+    /// This app has started, and wants the door. No answer when the other leaves it.
+    Door,
+}
+
+/// None if all went well, or why it didn't.
+type Answer = Option<String>;
+
+/// Whoever asked, and waits.
+#[derive(Debug)]
+pub struct Caller(UnixStream);
+
+impl Caller {
+    pub fn answer(mut self, answer: &Outcome<()>) {
+        let answer: Answer = answer.as_ref().err().map(ToString::to_string);
+        let _ = say(&mut self.0, &answer); // it may have left
+    }
+}
+
+/// Not `.sock`, which is how a session is found.
+pub fn door() -> Outcome<PathBuf> {
+    Ok(directory()?.join("door"))
+}
+
+/// Asks the app that runs. None if there isn't one, or it left instead of answering.
+pub fn ask(door: &Path, ask: &Ask) -> Option<Result<(), String>> {
+    // It answers when it's done, and its user may be answering a question of its own.
+    let answer: Answer = exchange(UnixStream::connect(door).ok()?, ask).ok()??;
+    Some(answer.map_or(Ok(()), Err))
+}
+
+/// From now on `tell` hears, on a thread of its own, of all who ask. Another app that runs keeps the
+/// door, unless it leaves.
+pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Result<()> {
+    let end = Instant::now() + PATIENCE;
+    if let Ok(stream) = UnixStream::connect(door) {
+        stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user, and so for long
+        if let Ok(Some(_)) = exchange::<Answer>(stream, &Ask::Door) {
+            return Ok(());
+        }
+        while UnixStream::connect(door).is_ok() {
+            if Instant::now() > end {
+                return Ok(()); // it stays after all
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let listener = listen(door)?;
+    thread::Builder::new().name("door".into()).spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            // Whoever connects and says nothing would keep the others out.
+            let heard = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| hear(&mut stream));
+            if let Ok(Some(ask)) = heard {
+                tell(ask, Caller(stream));
+            }
+        }
+    })?;
+    Ok(())
+}
+
+fn exchange<T: DeserializeOwned>(mut stream: UnixStream, ask: &Ask) -> io::Result<Option<T>> {
+    say(&mut stream, ask)?;
+    hear(&mut stream)
+}
+
+fn say(stream: &mut UnixStream, message: &impl Serialize) -> io::Result<()> {
+    let mut bytes = vec![];
+    pack(message, &mut bytes)?;
+    stream.write_all(&bytes)
+}
+
+/// None if the other side hung up instead.
+fn hear<T: DeserializeOwned>(stream: &mut UnixStream) -> io::Result<Option<T>> {
+    let mut inbox = Inbox::default();
+    loop {
+        if let Some(message) = inbox.take()? {
+            return Ok(Some(message));
+        }
+        if !inbox.fill(stream)? {
+            return Ok(None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, ffi::OsString, fs, os::unix::ffi::OsStringExt, process, sync::mpsc};
+
+    use super::*;
+
+    fn place(name: &str) -> PathBuf {
+        env::temp_dir().join(format!("sofya-door-{name}-{}", process::id()))
+    }
+
+    /// Opens a door whose app does as it's told.
+    fn app(door: &Path, answer: Option<Result<(), &'static str>>) -> mpsc::Receiver<Ask> {
+        let (tell, told) = mpsc::channel();
+        open(door, move |ask, caller| {
+            tell.send(ask).unwrap_or_default();
+            if let Some(answer) = answer {
+                caller.answer(&answer.map_err(Into::into));
+            }
+        })
+        .unwrap();
+        told
+    }
+
+    #[test]
+    fn a_command_arrives_as_it_was_typed() {
+        let door = place("errand");
+        let odd = OsString::from_vec(vec![b'a', 0xff, b'\n']);
+        let errand = Errand {
+            command: vec!["ssh".into(), "".into(), odd.clone()],
+            folder: Some("/a folder".into()),
+            environment: vec![("PATH".into(), odd)],
+        };
+        assert_eq!(ask(&door, &Ask::Open(errand.clone())), None, "nobody is there");
+        let told = app(&door, Some(Ok(())));
+        assert_eq!(ask(&door, &Ask::Open(errand.clone())), Some(Ok(())));
+        assert_eq!(told.recv().unwrap(), Ask::Open(errand));
+        fs::remove_file(&door).unwrap();
+    }
+
+    #[test]
+    fn whoever_asks_hears_what_went_wrong() {
+        let door = place("wrong");
+        app(&door, Some(Err("there are too many")));
+        assert_eq!(ask(&door, &Ask::Door), Some(Err("there are too many".into())));
+        fs::remove_file(&door).unwrap();
+    }
+
+    #[test]
+    fn a_stranger_costs_nothing_but_its_own_call() {
+        let door = place("stranger");
+        let told = app(&door, Some(Ok(())));
+        let mut stranger = UnixStream::connect(&door).unwrap();
+        stranger.write_all(&[3, 0, 0, 0, 99, 99, 99]).unwrap();
+        let answer: Option<Answer> = hear(&mut stranger).unwrap();
+        assert_eq!(answer, None, "from a build that asks for more than this one knows");
+        assert_eq!(ask(&door, &Ask::Door), Some(Ok(())));
+        assert_eq!(told.recv().unwrap(), Ask::Door);
+        fs::remove_file(&door).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_stays_keeps_the_door() {
+        let door = place("keep");
+        let first = app(&door, Some(Ok(())));
+        let second = app(&door, Some(Ok(())));
+        assert_eq!(first.recv().unwrap(), Ask::Door, "asked for by the second");
+        ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
+        assert_eq!(first.recv().unwrap(), Ask::Open(Errand::default()));
+        assert!(second.try_recv().is_err());
+        fs::remove_file(&door).unwrap();
+    }
+
+    /// One that crashed left its door behind, and one that leaves closes it when it's gone.
+    #[test]
+    fn a_door_that_nobody_minds_is_taken() {
+        let door = place("dead");
+        drop(listen(&door).unwrap());
+        let told = app(&door, Some(Ok(())));
+        ask(&door, &Ask::Door).unwrap().unwrap();
+        assert_eq!(told.recv().unwrap(), Ask::Door);
+        fs::remove_file(&door).unwrap();
+    }
+}

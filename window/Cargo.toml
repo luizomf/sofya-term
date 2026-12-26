@@ -13,6 +13,7 @@ compact_str.workspace = true
 pollster = "=0.4.0"
 read-fonts = "=0.47.0"
 rustix.workspace = true
+serde.workspace = true
 sofya-app.workspace = true
 sofya-insert.workspace = true
 sofya-kernel.workspace = true

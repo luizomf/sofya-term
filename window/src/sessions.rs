@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::{Deserialize, Serialize};
 use sofya_wire::{Place, VERSION};
 
 use crate::{
@@ -37,6 +38,15 @@ pub struct Session {
     pub place: Place,
     /// Where its last tab was.
     pub note: Note,
+}
+
+/// What to start in a new session. By default the user's shell, where and as this program is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Errand {
+    pub command: Vec<OsString>,
+    pub folder: Option<PathBuf>,
+    /// All its variables, or none for those of this program.
+    pub environment: Vec<(OsString, OsString)>,
 }
 
 /// A file that a window locks while it shows a session, so that others know. It's let go of even
@@ -82,7 +92,7 @@ pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
         None => {
             let left = Note::left(&place).filter(|_| command.is_empty());
             let note = left.unwrap_or_else(|| Note { command: command.into(), ..Note::default() });
-            (start(&place, name, &note)?, note)
+            (start(&place, name, &note, &[])?, note)
         }
     };
     claim.hold(); // or the window that has it does, until it hears that it lost it
@@ -91,14 +101,15 @@ pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
 }
 
 /// A new one, in the first name that nobody uses, nor will when what the Mac ended comes back.
-pub fn start_new(command: &[OsString]) -> Outcome<Session> {
-    let note = Note { command: command.into(), ..Note::default() };
+pub fn start_new(errand: Errand) -> Outcome<Session> {
+    let Errand { command, folder, environment } = errand;
+    let note = Note { folder, command, ..Note::default() };
     for number in 1_u32.. {
         let name = if number == 1 { FIRST.into() } else { number.to_string() };
         let place = Place::new(&name)?;
         let claim = Claim::new(&place)?;
         if claim.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
-            let stream = start(&place, &name, &note)?;
+            let stream = start(&place, &name, &note, &environment)?;
             return Ok(Session { name, stream, claim, place, note });
         }
     }
@@ -129,7 +140,7 @@ fn start_again(name: &str) -> Outcome<Option<Session>> {
     if !claim.hold() || knock(&place)?.is_some() {
         return Ok(None); // the name has another session by now
     }
-    let stream = start(&place, name, &note)?;
+    let stream = start(&place, name, &note, &[])?;
     Ok(Some(Session { name: name.into(), stream, claim, place, note }))
 }
 
@@ -200,11 +211,14 @@ pub fn folder(place: &Place) -> Option<PathBuf> {
 
 /// Of all that run, and of those that did when the Mac was turned off.
 fn names() -> Outcome<Vec<String>> {
-    let place = Place::new(FIRST)?;
-    let directory = place.socket.parent().ok_or("a socket is in a directory")?;
-    let files = fs::read_dir(directory)?.filter_map(|entry| Some(entry.ok()?.path()));
+    let files = fs::read_dir(directory()?)?.filter_map(|entry| Some(entry.ok()?.path()));
     let files = files.filter(|path| path.extension().is_some_and(|kind| kind == "sock" || kind == "tab"));
     Ok(in_order(files.filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned())).collect()))
+}
+
+/// Where the files of all the sessions are. Nobody else can enter.
+pub fn directory() -> Outcome<PathBuf> {
+    Ok(Place::new(FIRST)?.socket.parent().ok_or("a socket is in a directory")?.into())
 }
 
 /// By age, as far as names tell: main, 2, 3 and so on, and then those that a person chose.
@@ -246,7 +260,7 @@ fn knock(place: &Place) -> io::Result<Option<UnixStream>> {
 }
 
 /// Starts a server, which is beside this program, for what the note says, and waits for it to answer.
-fn start(place: &Place, session: &str, note: &Note) -> Outcome<UnixStream> {
+fn start(place: &Place, session: &str, note: &Note, environment: &[(OsString, OsString)]) -> Outcome<UnixStream> {
     let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
     // Out of the app it has no name or reasons to show in a request for permission.
     let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
@@ -256,6 +270,9 @@ fn start(place: &Place, session: &str, note: &Note) -> Outcome<UnixStream> {
         server.args(responsible.then_some("--responsible")).args(["--session", session]).args(&note.command);
         server.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.try_clone()?);
         folder.map(|folder| server.current_dir(folder));
+        if !environment.is_empty() {
+            server.env_clear().envs(environment.iter().map(|(name, value)| (name, value)));
+        }
         server.spawn()
     };
     // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.

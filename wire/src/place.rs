@@ -2,12 +2,17 @@
 
 use std::{
     env,
-    fs::DirBuilder,
+    fs::{self, DirBuilder, Permissions},
     io::{self, ErrorKind},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        net::UnixListener,
+    },
     path::{Path, PathBuf},
     sync::LazyLock,
 };
+
+use rustix::{fs::Mode, process::umask};
 
 const INSTALLED: &str = "sofya";
 
@@ -60,9 +65,24 @@ impl Place {
     }
 }
 
+/// Takes the place of a socket that nobody listens to any more. Only the user can connect: nobody
+/// else enters the directory, nor may use the socket.
+pub fn listen(socket: &Path) -> io::Result<UnixListener> {
+    match fs::remove_file(socket) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let own = umask(Mode::RWXG | Mode::RWXO);
+    let listener = UnixListener::bind(socket);
+    umask(own); // a shell's is the user's business
+    let listener = listener?;
+    fs::set_permissions(socket, Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, process};
+    use std::process;
 
     use super::*;
 
@@ -72,9 +92,20 @@ mod tests {
         Place::inside(&directory, "main").unwrap();
         assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o700);
 
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&directory, Permissions::from_mode(0o755)).unwrap();
         assert_eq!(Place::inside(&directory, "main").unwrap_err().kind(), ErrorKind::PermissionDenied);
         fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_socket_is_private_and_takes_the_place_of_a_dead_one() {
+        let directory = env::temp_dir().join(format!("sofya-listen-{}", process::id()));
+        let place = Place::inside(&directory, "main").unwrap();
+        for _ in 0..2 {
+            let _listener = listen(&place.socket).unwrap();
+            assert_eq!(fs::metadata(&place.socket).unwrap().mode() & 0o777, 0o600);
+        }
+        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

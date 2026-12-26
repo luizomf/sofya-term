@@ -11,7 +11,7 @@ publish.workspace = true
 compact_str.workspace = true
 postcard = { version = "=1.2.0", features = ["use-std"] }
 rustix.workspace = true
-serde = { version = "=1.0.230", features = ["derive"] }
+serde.workspace = true
 
 [lints]
 workspace = true

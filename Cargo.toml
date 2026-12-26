@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 compact_str = { version = "=0.10.0", features = ["serde"] }
 rustix = { version = "=1.1.7", features = ["event", "fs", "process"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 sofya-app = { path = "app" }
 sofya-insert = { path = "insert" }
 sofya-kernel = { path = "kernel" }

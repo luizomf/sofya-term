@@ -17,7 +17,8 @@ source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 ```sh
 cargo build --release                              # both programs, which stay side by side
 target/release/sofya                               # the shells you left, or a new one
-target/release/sofya --session notes -e vim        # another session, with something else in it
+target/release/sofya -e ssh somewhere              # something else than your shell
+target/release/sofya --session notes -e vim        # in a session with a name
 target/release/sofya --font-size 24
 target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
 ```
@@ -34,6 +35,12 @@ What runs inside tmux goes on even then, since tmux keeps it.
 When the Mac is turned off the shells end too. The next time that you open Sofya the tabs are there,
 each with a new shell in the folder where the old one was. What ran in it is gone, unless the tab was
 opened with a command (`-e`): that one runs again.
+
+`sofya -e` typed while the app runs opens a tab in the window that you used last: the one where you
+typed it, if it was in Sofya, tmux included. The tab starts in the same folder and with the same
+variables, and the terminal doesn't wait for it. With another option before `-e` it's a window of its
+own, as when no app runs. Shells in Sofya find `sofya` by themselves, at the end of the `PATH`. Those of a
+tmux that was already running don't.
 
 A command that fails keeps its tab open, with what it said: Enter runs it again, and Control D closes
 the tab. An ssh from before the network was up is one Enter away.

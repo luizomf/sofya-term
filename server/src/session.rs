@@ -164,6 +164,11 @@ fn program(command: &[OsString]) -> Command {
     if cfg!(target_os = "macos") && env::var_os("LANG").is_none_or(|lang| lang.is_empty()) {
         program = program.env("LANG", "en_US.UTF-8");
     }
+    // So that `sofya` is found when it's typed there. Whatever else has that name comes first.
+    let own = env::current_exe().ok().and_then(|own| Some(own.canonicalize().ok()?.parent()?.to_owned()));
+    if let Some(path) = env::var_os("PATH").zip(own).and_then(|(path, own)| with_folder(&path, &own)) {
+        program = program.env("PATH", path);
+    }
     for (name, _) in env::vars_os().filter(|(name, _)| is_of_another(name)) {
         program = program.env_remove(name);
     }
@@ -172,6 +177,16 @@ fn program(command: &[OsString]) -> Command {
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "sofya")
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
+}
+
+/// None if it's there already.
+fn with_folder(path: &OsStr, folder: &Path) -> Option<OsString> {
+    let mut folders: Vec<_> = env::split_paths(path).collect();
+    if folders.iter().any(|one| one == folder) {
+        return None;
+    }
+    folders.push(folder.into());
+    env::join_paths(folders).ok()
 }
 
 /// Whether this variable is about the terminal that Sofya was started from.
@@ -322,8 +337,8 @@ impl Session {
 
     /// Runs the command until it ends, and returns what went wrong. A shell ends however it likes.
     fn play(&mut self, listener: &UnixListener, command: &[OsString], pts: Pts) -> Outcome<Option<String>> {
-        let name = command.first().cloned().unwrap_or_else(shell);
-        let name = name.display();
+        let program_name = command.first().cloned().unwrap_or_else(shell);
+        let name = program_name.display();
         let mut child = match program(command).spawn(pts) {
             Ok(child) => child,
             Err(error) if command.is_empty() => {
@@ -337,6 +352,7 @@ impl Session {
             Err(error) => return Ok(Some(format!("{name} didn't start: {error}"))),
         };
         let status = self.watch(listener, move || child.wait())??;
+        let name = Path::new(&program_name).file_name().unwrap_or(&program_name).display();
         match status.code() {
             // Not its own idea, nor its user's: this is also how a Mac that's turned off ends it.
             None if command.is_empty() => Err(format!("{name} was ended by {status}").into()),

@@ -2044,6 +2044,7 @@ dependencies = [
  "pollster",
  "read-fonts",
  "rustix 1.1.7",
+ "serde",
  "sofya-app",
  "sofya-insert",
  "sofya-kernel",

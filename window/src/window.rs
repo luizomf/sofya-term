@@ -350,6 +350,12 @@ impl TerminalWindow {
         self.current + 1
     }
 
+    /// Brings it to the front, and the app with it.
+    pub fn raise(&self) {
+        self.window.set_minimized(false);
+        self.window.focus_window();
+    }
+
     /// Shows a session in a tab of its own, at this place or after the last.
     pub fn add(&mut self, mut session: Session, place: usize) -> Outcome<()> {
         let place = place.min(self.tabs.len());

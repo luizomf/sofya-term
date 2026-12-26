@@ -20,12 +20,11 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, ErrorKind, Write},
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    io::Write,
 };
 
-use rustix::fs::{FlockOperation, Mode, flock};
-use sofya_wire::{Place, VERSION};
+use rustix::fs::{FlockOperation, flock};
+use sofya_wire::{Place, VERSION, listen};
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -52,23 +51,9 @@ fn main() -> Outcome<()> {
     // For a window of another version, which can't ask: who to end, and why not to try.
     lock.set_len(0)?;
     write!(lock, "{} {VERSION}", std::process::id())?;
-    let listener = listen(&place)?;
+    let listener = listen(&place.socket)?; // one that's there is from a server that died: we hold the lock
+    listener.set_nonblocking(true)?;
     let ended = session::run(&listener, &command, &place.tab);
     fs::remove_file(&place.socket)?;
     ended
-}
-
-/// Only the user can connect: nobody else enters the directory, nor may use the socket.
-fn listen(place: &Place) -> io::Result<UnixListener> {
-    match fs::remove_file(&place.socket) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-        _ => {} // one left by a server that died: we hold the lock, so it isn't in use
-    }
-    let own = rustix::process::umask(Mode::RWXG | Mode::RWXO);
-    let listener = UnixListener::bind(&place.socket);
-    rustix::process::umask(own); // the shell's is the user's business
-    let listener = listener?;
-    fs::set_permissions(&place.socket, fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
 }
