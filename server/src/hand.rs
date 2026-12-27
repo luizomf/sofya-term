@@ -19,6 +19,8 @@ use libghostty_vt::{
 };
 use sofya_wire::{Act, Button, Pointer, Size};
 
+use crate::words::address_at;
+
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// Between one line and the next, while a selection is dragged past the edge.
 pub const TICK: Duration = Duration::from_millis(15);
@@ -42,6 +44,8 @@ pub struct Hand {
     owner: Option<(Owner, Button)>,
     /// Where it was last.
     pointer: Option<Pointer>,
+    /// Where two clicks took an address, which stays whole until the mouse leaves that cell.
+    address: Option<Coordinate>,
     /// The drag moves an end of what was selected before, and doesn't select anew.
     adjusting: bool,
     /// What it adjusts is a block.
@@ -68,6 +72,7 @@ impl Hand {
             release: ReleaseEvent::new()?,
             owner: None,
             pointer: None,
+            address: None,
             adjusting: false,
             block: false,
             undecided: None,
@@ -117,14 +122,19 @@ impl Hand {
         Ok(())
     }
 
-    /// Selects nothing yet, or a word or a line if it's the second or the third click.
+    /// Selects nothing yet, or a word, or an address, or a line if it's the second or the third click.
     fn begin(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
         (self.adjusting, self.block) = (false, false);
         let [x, y] = pointer.at.map(f64::from);
         self.press.set_position(x, y)?.set_time(self.started.elapsed())?;
         self.press.set_repeat_distance(f64::from(size.cell[0]))?;
-        let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
-        terminal.set_selection(self.press.apply(&mut self.gesture, terminal, at)?)?;
+        let place = cell(pointer, size);
+        let at = terminal.grid_ref(Point::Viewport(place))?;
+        let selected = self.press.apply(&mut self.gesture, terminal, at)?;
+        let twice = self.gesture.query(terminal).click_count()? == 2;
+        let address = if twice { address_at(terminal, place)? } else { None };
+        self.address = address.is_some().then_some(place);
+        terminal.set_selection(address.or(selected))?;
         Ok(())
     }
 
@@ -220,7 +230,7 @@ impl Hand {
             Act::Wheel(lines) => return scroll(terminal, size, lines, out),
             Act::Press(Button::Left) => {
                 let only_shift = pointer.shift && !pointer.alt && !pointer.ctrl;
-                self.undecided = None;
+                (self.undecided, self.address) = (None, None);
                 if !only_shift || terminal.selection()?.is_none() {
                     self.begin(terminal, size, pointer)?;
                 } else if terminal.is_mouse_tracking()? {
@@ -239,6 +249,10 @@ impl Hand {
                     self.undecided = None;
                     self.begin(terminal, size, from)?;
                 }
+                if self.address == Some(cell(pointer, size)) {
+                    return Ok(());
+                }
+                self.address = None;
                 self.stretch(terminal, size, pointer)?;
             }
             Act::Release(Button::Left) => {
@@ -348,6 +362,16 @@ mod tests {
         assert_eq!(selected(&terminal).unwrap().unwrap(), "two");
         sent(&mut terminal, &click.repeat(3));
         assert_eq!(selected(&terminal).unwrap().unwrap(), "one two");
+    }
+
+    #[test]
+    fn two_clicks_take_an_address_whole_and_a_drag_from_there_takes_words() {
+        let mut terminal = terminal("at https://a.b/c:1?d=(e). so");
+        let at = |x, act| Pointer { at: [x, 30], ..over(0, 0, act) };
+        let [down, up] = [at(5, Act::Press(Button::Left)), at(5, Act::Release(Button::Left))];
+        let steps = [&[down, up, down][..], &[at(7, Act::Move)], &[at(55, Act::Move)], &[up]];
+        let address = "https://a.b/c:1?d=(e)";
+        assert_eq!(selections(&mut terminal, &steps), [address, address, "//a.b/c", "//a.b/c"]);
     }
 
     #[test]

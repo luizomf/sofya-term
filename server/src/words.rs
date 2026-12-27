@@ -45,7 +45,8 @@ pub fn link(terminal: &Terminal<'_>, [col, row]: [u16; 2]) -> Result<Option<Link
     let index = u32::from(row) * u32::from(cols) + u32::from(col);
     let address = target(there(index)?)?;
     if address.is_empty() {
-        return written(terminal, there(index)?, index, cols);
+        let written = written(terminal, there(index)?, index, cols)?;
+        return Ok(written.map(|(address, first, end)| found(address, first, end - first, cols)));
     }
     let same = |index: u32| there(index).and_then(target).is_ok_and(|other| other == address);
     let first = (0..index).rev().take_while(|&index| same(index)).last().unwrap_or(index);
@@ -73,8 +74,17 @@ fn target(cell: GridRef<'_>) -> Result<String> {
     Ok(String::from_utf8_lossy(&buffer).into_owned())
 }
 
-/// The address in the text around `cell`, if it's in one.
-fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) -> Result<Option<Link>> {
+/// All of the address written at this cell of the view, if there's one.
+pub fn address_at<'t>(terminal: &'t Terminal<'_>, at: Coordinate) -> Result<Option<Selection<'t>>> {
+    let cols = terminal.cols()?;
+    let index = at.y * u32::from(cols) + u32::from(at.x);
+    let Some((_, first, end)) = written(terminal, cell(terminal, index, cols)?, index, cols)? else { return Ok(None) };
+    Ok(Some(Selection::new(terminal, cell(terminal, first, cols)?, cell(terminal, end - 1, cols)?, false)))
+}
+
+/// The address in the text around `cell`, if it's in one, with the first cell that has it and the one
+/// after the last.
+fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) -> Result<Option<(String, u32, u32)>> {
     let Some(word) = terminal.select_word(cell).with_boundary_codepoints(&EDGES).finish()? else { return Ok(None) };
     // None when it starts above the view.
     let Some(start) = terminal.point_from_grid_ref(word.start(), Space::Viewport)? else { return Ok(None) };
@@ -82,7 +92,7 @@ fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) ->
     let Some((before, address, scheme)) = address(&text) else { return Ok(None) };
     let first = after(terminal, start.y * u32::from(cols) + u32::from(start.x), before, cols)?;
     let end = after(terminal, first, address, cols)?;
-    Ok((first..end).contains(&index).then(|| found(format!("{scheme}{address}"), first, end - first, cols)))
+    Ok((first..end).contains(&index).then(|| (format!("{scheme}{address}"), first, end)))
 }
 
 /// What comes before the address in this word, the address, and the scheme that it lacks.
