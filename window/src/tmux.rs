@@ -2,7 +2,7 @@
 //! started.
 
 use std::{
-    io,
+    io::{self, Read},
     path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
@@ -12,8 +12,14 @@ use std::{
 
 /// A tmux answers in a few milliseconds, and a new tab waits no longer than this for one that hangs.
 const PATIENCE: Duration = Duration::from_millis(300);
+/// Bytes of an answer: a hundred clients in deep folders.
+const MOST: u64 = 16 * 1024;
 
 /// Of the pane that this process shows, if it's a client of a tmux at the usual socket.
+///
+/// It asks the same file that the client runs, wherever it is, since another version may not talk to
+/// its server. Any program can have that name, but this one already runs in front of the user, as the
+/// user, and asking lets it do nothing that it can't do by itself.
 pub fn folder(client: u32) -> Option<PathBuf> {
     let tmux = sofya_kernel::program(client).filter(|program| program.ends_with("tmux"))?;
     // It takes the one who asks for one who can't read an accent, unless told so with -u.
@@ -24,7 +30,8 @@ fn ask(question: &mut Command, client: u32) -> Option<PathBuf> {
     let mut asked = question.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let answer = asked.stdout.take()?;
     let (tell, told) = mpsc::channel();
-    thread::spawn(move || tell.send(io::read_to_string(answer)));
+    // Past the limit it closes the pipe, which ends whatever goes on writing.
+    thread::spawn(move || tell.send(io::read_to_string(answer.take(MOST))));
     let answer = told.recv_timeout(PATIENCE);
     let _ = asked.kill(); // it fails when it's done, as it should be
     let _ = asked.wait();
@@ -32,7 +39,9 @@ fn ask(question: &mut Command, client: u32) -> Option<PathBuf> {
 }
 
 fn find(answer: &str, client: u32) -> Option<PathBuf> {
-    let folder = answer.lines().find_map(|line| line.strip_prefix(&format!("{client} ")))?;
+    // The limit may have cut the last line short, and half a path is another folder.
+    let mut lines = answer.split_inclusive('\n').filter_map(|line| line.strip_suffix('\n'));
+    let folder = lines.find_map(|line| line.strip_prefix(&format!("{client} ")))?;
     (!folder.is_empty()).then(|| folder.into())
 }
 
@@ -48,6 +57,15 @@ mod tests {
         assert_eq!(find(answer, 123), Some("/with a space and ç".into()));
         assert_eq!(find(answer, 12), Some("/one".into()));
         assert_eq!((find(answer, 1), find(answer, 2)), (None, None));
+        assert_eq!(find("12 /one\n123 /tw", 123), None, "it was cut short");
+    }
+
+    #[test]
+    fn one_that_never_ends_its_answer_is_read_only_so_far() {
+        // As a script would, whose own child goes on when it's killed.
+        let mut flood = Command::new("/bin/sh");
+        flood.args(["-c", "/usr/bin/yes '1 /one' & wait"]);
+        assert_eq!(ask(&mut flood, 1), Some("/one".into()));
     }
 
     #[test]
