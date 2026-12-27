@@ -39,6 +39,9 @@ use pty_process::blocking::{Command, Pts, Pty, open};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
+    io::Errno,
+    process::{Pid, test_kill_process_group},
+    termios::tcgetpgrp,
 };
 use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rest, Rgb, Scroll, Size, State};
 
@@ -61,6 +64,8 @@ const FRAME: Duration = Duration::from_millis(8);
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
 const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
+/// What a program may ask to hear of from then on: the theme, the size and the focus.
+const REPORTS: [Mode; 3] = [Mode::COLOR_SCHEME_REPORT, Mode::IN_BAND_RESIZE, Mode::FOCUS_EVENT];
 /// What there's a description of on any machine.
 const TERM: &str = "xterm-256color";
 pub const SCROLLBACK_LINES: usize = 30_000;
@@ -68,8 +73,9 @@ pub const SCROLLBACK_LINES: usize = 30_000;
 /// images go.
 pub const IMAGES: u64 = 128_000_000;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
-/// scrolls alone, colors, no cursor, and the mouse, the focus and the keys in its own terms.
-const TIDY: &str = "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004l\x1b[=0u\x1b[>4;0m";
+/// scrolls alone, colors, no cursor, `REPORTS`, and the mouse and the keys in its own terms.
+const TIDY: &str =
+    "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004;2031;2048l\x1b[=0u\x1b[>4;0m";
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
@@ -155,7 +161,7 @@ fn welcome(listener: &UnixListener, guests: &mut Vec<Guest>) {
 fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()> {
     let timeout = timeout.map(|timeout| Timespec::try_from(timeout).unwrap_or_default());
     match poll(waiting, timeout.as_ref()) {
-        Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+        Ok(_) | Err(Errno::INTR) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
@@ -374,6 +380,8 @@ struct Session {
     /// Something changed since the last frame.
     stale: bool,
     held_since: Option<Instant>,
+    /// For each of `REPORTS` that's on, the process group that was in front when it was asked for.
+    askers: [Option<Pid>; REPORTS.len()],
     next_frame: Instant,
     next_tick: Instant,
     /// For what moves in the images: when that began, and since then, when the next picture of it is due.
@@ -433,6 +441,7 @@ impl Session {
             parsing: Duration::ZERO,
             stale: true,
             held_since: None,
+            askers: [None; REPORTS.len()],
             next_frame: Instant::now(),
             next_tick: Instant::now(),
             born: Instant::now(),
@@ -595,7 +604,7 @@ impl Session {
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 // Linux says EIO, not end of file, when the last program closes the PTY.
-                Err(error) if error.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => return Ok(false),
+                Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => return Ok(false),
                 Err(error) => return Err(error.into()),
             }
             self.stale = true;
@@ -605,7 +614,21 @@ impl Session {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
+        self.watch_reports()?;
         Ok(true)
+    }
+
+    /// Turns off a report when the program that asked for it is gone. The shell that comes back to the
+    /// front would take it for something typed.
+    fn watch_reports(&mut self) -> Outcome<()> {
+        for (mode, asker) in REPORTS.into_iter().zip(&mut self.askers) {
+            if asker.is_some_and(|asker| test_kill_process_group(asker) == Err(Errno::SRCH)) {
+                self.terminal.set_mode(mode, false)?;
+            }
+            let on = self.terminal.mode(mode)?;
+            *asker = if on { asker.or_else(|| tcgetpgrp(&self.pty).ok()) } else { None };
+        }
+        Ok(())
     }
 
     /// Hears the guests that stirred, and forgets the ones that left.
@@ -635,6 +658,7 @@ impl Session {
     }
 
     fn answer(&mut self, guest: &mut Guest, request: Request) -> Outcome<()> {
+        self.watch_reports()?;
         match request {
             Request::Attach { size, colors, .. } => {
                 guest.attached = Some(Instant::now());

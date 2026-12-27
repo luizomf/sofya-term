@@ -422,6 +422,28 @@ fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
     window.see("E[?997;1n");
 }
 
+/// It never took back that it wanted to hear of the theme, the size and the focus.
+#[test]
+fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
+    // With `set -m` each program is a job, as in a shell that someone types in. And `head` would take more
+    // than the byte it's asked for.
+    let script = r#"stty raw -echo; set -m
+        sh -c 'printf "\033[?1004;2031;2048hasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
+        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+    let server = Server::start("reports", &sh(script));
+    let mut window = server.window();
+    window.see("asked");
+    window.ask(&Request::Text("q".into()));
+    window.see("prompt");
+    let mut window = server.stranger();
+    let colors = Colors { foreground: [2; 3], background: [1; 3], ..colors() };
+    window.ask(&Request::Attach { version: *VERSIONS.end(), size: SIZE, colors: Box::new(colors) });
+    window.ask(&Request::Resize(Size { cols: 50, ..SIZE }));
+    window.ask(&Request::Focus(false));
+    window.ask(&Request::Text("typed".into()));
+    window.see("prompt typed");
+}
+
 /// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.
 #[test]
 fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
