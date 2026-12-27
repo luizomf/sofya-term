@@ -19,6 +19,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Write},
+    process::ExitCode,
 };
 
 use libghostty_vt::sys::PNG_DECODER;
@@ -29,7 +30,13 @@ static PNG: png::Decoder = png::Decoder::new();
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
-fn main() -> Outcome<()> {
+fn main() -> ExitCode {
+    let Err(error) = run() else { return ExitCode::SUCCESS };
+    eprintln!("sofya-server: {error}");
+    ExitCode::FAILURE
+}
+
+fn run() -> Outcome<()> {
     let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
     // Only the first: further on they may be the command's.
     match arguments.peek().and_then(|first| first.to_str()) {

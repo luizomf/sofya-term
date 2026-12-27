@@ -687,7 +687,7 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
     for (argument, code, answer) in [
         ("--help", 0, "sofya-server [--responsible]"),
         ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
-        ("--tabs", 1, "unknown argument --tabs"),
+        ("--tabs", 1, "sofya-server: unknown argument --tabs;"),
     ] {
         let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
