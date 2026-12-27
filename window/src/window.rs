@@ -698,9 +698,11 @@ impl TerminalWindow {
                 let [left, top] = self.origin().map(f64::from);
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
                 let pointer = [x - left, y - top].map(|at| at.floor() as i32);
-                self.pointer = pointer;
                 self.window.set_cursor_visible(true);
-                self.point(Act::Move);
+                // winit says where it is with each click too.
+                if mem::replace(&mut self.pointer, pointer) != pointer {
+                    self.point(Act::Move);
+                }
                 self.seek_address();
             }
             WindowEvent::MouseInput { state, button, .. } => self.click(state, button),
