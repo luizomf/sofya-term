@@ -101,6 +101,9 @@ pub enum Layer {
     AboveText,
 }
 
+/// More than the server keeps, in bytes.
+const LARGEST: usize = 1 << 28;
+
 /// Four bytes for each pixel: red, green, blue and how opaque it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picture {
@@ -191,7 +194,12 @@ impl Frame {
 
     /// Takes in more of a picture. The first piece begins it.
     pub fn collect(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) {
-        let known = self.pictures.entry(picture).or_insert_with(|| Picture { size, pixels: vec![] });
+        let known = self.pictures.entry(picture).or_insert_with(|| {
+            // All the room at once. One that grows leaves behind a freed block of each size, and macOS
+            // keeps them.
+            let room = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
+            Picture { size, pixels: Vec::with_capacity(room.unwrap_or(0).min(LARGEST)) }
+        });
         known.pixels.extend_from_slice(pixels);
     }
 

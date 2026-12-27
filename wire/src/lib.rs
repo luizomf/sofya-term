@@ -108,7 +108,7 @@ pub enum Reply {
     Notice(Notice),
     /// The next piece of a picture that the next screen shows for the first time.
     Pixels {
-        /// Another one, or other pixels in its place, never has this number.
+        /// Another one, or other pixels in its place, never has this number, not even from another server.
         picture: u64,
         size: [u32; 2],
         #[serde(with = "bytes")]
@@ -307,5 +307,52 @@ mod tests {
             pack(reply, &mut bytes).unwrap();
         }
         assert_eq!(bytes, include_bytes!("version2.bin"));
+    }
+
+    /// The same for what came with version 3, as it was when it was first installed.
+    #[test]
+    fn what_version_3_said_keeps_its_bytes() {
+        let requests = [
+            Request::PasteAnyway("a\nb".into()),
+            Request::Clear,
+            Request::SelectAll,
+            Request::Scroll(Scroll::Top),
+            Request::Scroll(Scroll::Bottom),
+            Request::Scroll(Scroll::PageUp),
+            Request::Scroll(Scroll::PageDown),
+        ];
+        let progress = |state, percent| Some(Progress { state, percent });
+        let placement = |layer| Placement {
+            picture: 1 << 41 | 7,
+            layer,
+            at: [-3, 300],
+            size: [640, 480],
+            from: [[1, 2], [320, 240]],
+        };
+        let placements = [Layer::Back, Layer::BelowText, Layer::AboveText].map(placement).into();
+        let extras = [
+            Extras { caret: Some([3, 200]), progress: progress(State::Going, Some(50)), placements },
+            Extras { progress: progress(State::Failed, None), ..Extras::default() },
+            Extras { progress: progress(State::Paused, Some(100)), ..Extras::default() },
+        ];
+        let replies = [
+            Reply::Risky("a\nb".into()),
+            Reply::Bell,
+            Reply::Notice(Notice { title: "é".into(), body: "done".into() }),
+            Reply::Pixels { picture: 1 << 41 | 7, size: [1, 2], pixels: vec![0, 127, 128, 255, 1, 2, 3, 4] },
+        ];
+        assert!(requests.iter().all(|request| request.since() == 3));
+        assert!(replies.iter().all(|reply| reply.since() == 3));
+        let mut bytes = vec![];
+        for request in &requests {
+            pack(request, &mut bytes).unwrap();
+        }
+        for extras in extras {
+            pack(&Reply::Screen(Update::default(), extras), &mut bytes).unwrap();
+        }
+        for reply in &replies {
+            pack(reply, &mut bytes).unwrap();
+        }
+        assert_eq!(bytes, include_bytes!("version3.bin"));
     }
 }

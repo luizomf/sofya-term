@@ -495,7 +495,7 @@ impl Session {
         let progress = self.terminal.effect_handler::<Wishes>()?.progress;
         let progress = progress.map(|(_, since)| LONGEST_PROGRESS.saturating_sub(since.elapsed()));
         let picture = self.next_picture.filter(|_| self.guests.iter().any(Guest::ready));
-        let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()));
+        let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()).max(self.wait_for_frame()));
         sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
@@ -691,11 +691,11 @@ impl Session {
         Ok(())
     }
 
-    /// Moves the images that move, while somebody looks.
+    /// Moves the images that move, while somebody looks, and no faster than frames go.
     fn animate(&mut self) -> Outcome<()> {
         let now = self.born.elapsed();
         let due = self.next_picture.is_some_and(|next| next <= now);
-        if (due || self.stale) && self.guests.iter().any(Guest::ready) {
+        if (due || self.stale) && self.guests.iter().any(Guest::ready) && self.wait_for_frame().is_zero() {
             let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
             self.next_picture = self.terminal.kitty_graphics()?.tick_animation(now)?.map(Duration::from_millis);
             self.stale |= due;

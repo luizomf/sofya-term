@@ -101,7 +101,8 @@ In tmux, a program has to send notifications past it (`allow-passthrough on`), a
 progress of the pane in front.
 
 Programs can show images (the Kitty protocol, as in Ghostty: no sixel), still or moving, and keep 128
-MB of them in each of the terminal's two screens; the oldest go first. `kitten icat`, `timg`, yazi and
+MB of them in each of the terminal's two screens; the oldest go first. The window has its own copies of
+those in view. `kitten icat`, `timg`, yazi and
 snacks.nvim do. In tmux they need `allow-passthrough on`, `timg` needs `-pk`, and snacks.nvim, when
 tmux has `extended-keys on`, needs `SNACKS_GHOSTTY=1` in its variables.
 
@@ -141,8 +142,9 @@ there it waits for you. **Inside tmux the question never comes**, in Sofya or an
 tmux says that it tells pastes apart, and then types them into whatever is in the pane. Read what
 you paste into `sh` or an old ssh there.
 
-A program may ask for an image by the name of its file, as in Ghostty, and one far away, over ssh, may
-too. It hears whether that worked, never what's in the file. One that says that the file is temporary
+A program may ask for an image by the name of its file, or of a piece of shared memory, as in Ghostty,
+and one far away, over ssh, may too. It hears whether that worked, never what's in there. Shared memory
+is removed once it's read. One that says that the file is temporary
 has it deleted, if it's in the temporary folder and has `tty-graphics-protocol` in its path.
 
 ## Less safe than in Ghostty

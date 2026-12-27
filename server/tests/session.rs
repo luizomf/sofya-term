@@ -423,6 +423,11 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
     window.type_in("more");
     window.see("more");
     assert_eq!(picture(&window.frame), Some(&red_and_blue), "it isn't sent again");
+    let another = Server::start("another-image", &sh(&script));
+    let mut tab = another.window();
+    tab.until(|frame| picture(frame).is_some(), "an image");
+    let number = |window: &Window| window.frame.extras.placements[0].picture;
+    assert_ne!(number(&window), number(&tab), "the tabs of a window share what it draws with");
     drop(window);
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some(), "an image");
@@ -433,14 +438,22 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
 
 #[test]
 fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
-    let script = "f=$(mktemp); head -c 4000000 /dev/zero | tr '\\0' a > $f; \
-                  printf '\\033_Ga=T,f=32,s=1000,v=1000,t=f,q=2;%s\\033\\\\' $(printf $f | base64); \
+    // More than the library lets in by itself, on the other screen and after a reset.
+    let script = "f=$(mktemp); head -c 16000000 /dev/zero | tr '\\0' a > $f; \
+                  printf '\\033[?1049h\\033_Ga=T,f=32,s=2000,v=2000,t=f,q=2;%s\\033\\\\' $(printf $f | base64); \
+                  read x; printf '\\033c'; echo reset; read x; \
+                  printf '\\033_Ga=T,f=32,s=2000,v=2000,t=f,q=2;%s\\033\\\\' $(printf $f | base64); \
                   read x; rm $f; sleep 60";
     let server = Server::start("large-image", &sh(script));
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some(), "an image");
+    window.type_in("\r");
+    window.see("reset");
+    assert_eq!(picture(&window.frame), None);
+    window.type_in("\r");
+    window.until(|frame| picture(frame).is_some(), "an image");
     let found = picture(&window.frame).unwrap();
-    assert_eq!((found.size, found.pixels.len()), ([1000, 1000], 4_000_000));
+    assert_eq!((found.size, found.pixels.len()), ([2000, 2000], 16_000_000));
     assert!(found.pixels.iter().all(|byte| *byte == b'a'));
     window.type_in("\r");
     window.ask(&Request::Clear);

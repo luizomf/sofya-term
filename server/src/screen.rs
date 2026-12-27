@@ -1,5 +1,7 @@
 //! Pictures of the terminal's screen, as the plain data that a window gets.
 
+use std::process;
+
 use libghostty_vt::{
     RenderState, Terminal,
     error::Result,
@@ -91,6 +93,12 @@ impl Camera {
     }
 }
 
+/// The terminal counts the images of this process. The tabs of a window have one each, and the window
+/// tells pictures apart by this number alone.
+fn number(generation: u64) -> u64 {
+    u64::from(process::id()) << 40 | generation
+}
+
 /// Those in sight, in the order to draw them, and the images that they show.
 fn placements(
     images: &mut ImageIterator<'static>,
@@ -111,7 +119,7 @@ fn placements(
         let along =
             |cells: i32, step: u16, offset: u32| cells.saturating_mul(step.into()).saturating_add_unsigned(offset);
         let placement = Placement {
-            picture: one.image_generation()?,
+            picture: number(one.image_generation()?),
             layer,
             at: [
                 along(one.viewport_col()?, cell[0], one.cell_offset_x()?),
