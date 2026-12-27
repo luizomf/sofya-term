@@ -3,7 +3,7 @@
 use sofya_wire::{Action, Key, Scroll, Seek};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
-    keyboard::{Key as Logical, ModifiersKeyState, ModifiersState, NamedKey, PhysicalKey},
+    keyboard::{Key as Logical, KeyCode, ModifiersKeyState, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
@@ -152,7 +152,13 @@ fn describe(
     }
     let plain = match logical {
         Logical::Character(text) => text.chars().next(),
+        Logical::Named(NamedKey::Space) => Some(' '),
         _ => None,
+    };
+    // winit tells of a modifier's key first, and of the modifier later.
+    let down = action != Action::Release;
+    let is_down = |modifier: ModifiersState, left: KeyCode, right: KeyCode| {
+        if [left, right].map(PhysicalKey::Code).contains(&physical) { down } else { modifiers.contains(modifier) }
     };
     let typed = text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control)).map(ToOwned::to_owned);
     // Option is spent once it chose what was typed: a π, or the [ of a German keyboard.
@@ -166,9 +172,9 @@ fn describe(
             PhysicalKey::Unidentified(_) => String::new(),
         },
         action,
-        shift: modifiers.shift_key(),
-        ctrl: modifiers.control_key(),
-        alt: modifiers.alt_key() && !spent,
+        shift: is_down(ModifiersState::SHIFT, KeyCode::ShiftLeft, KeyCode::ShiftRight),
+        ctrl: is_down(ModifiersState::CONTROL, KeyCode::ControlLeft, KeyCode::ControlRight),
+        alt: is_down(ModifiersState::ALT, KeyCode::AltLeft, KeyCode::AltRight) && !spent,
         plain,
         text,
     })
@@ -176,8 +182,6 @@ fn describe(
 
 #[cfg(test)]
 mod tests {
-    use winit::keyboard::KeyCode;
-
     use super::*;
 
     /// With the left Option, if any.
@@ -207,6 +211,30 @@ mod tests {
     fn control_codes_become_the_letter_again() {
         let key = letter("c", KeyCode::KeyC, "\u{3}", ModifiersState::CONTROL).unwrap();
         assert_eq!(key.text.as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn a_space_is_a_character_too() {
+        let space = |text, modifiers| {
+            let logical = Logical::Named(NamedKey::Space);
+            describe(PhysicalKey::Code(KeyCode::Space), &logical, text, modifiers, Side::Left, Action::Press).unwrap()
+        };
+        let key = space(Some("\0"), ModifiersState::CONTROL);
+        assert_eq!((key.plain, key.text.as_deref(), key.ctrl), (Some(' '), Some(" "), true));
+        assert_eq!(space(Some(" "), ModifiersState::empty()).text.as_deref(), Some(" "));
+    }
+
+    /// Winit still says that it's up as it goes down, and the other way around.
+    #[test]
+    fn a_modifier_is_down_from_its_own_press_to_its_own_release() {
+        let shift = |action, modifiers| {
+            let logical = Logical::Named(NamedKey::Shift);
+            let key = PhysicalKey::Code(KeyCode::ShiftRight);
+            describe(key, &logical, None, modifiers, Side::Left, action).unwrap()
+        };
+        assert!(shift(Action::Press, ModifiersState::empty()).shift);
+        let up = shift(Action::Release, ModifiersState::SHIFT | ModifiersState::CONTROL);
+        assert_eq!((up.shift, up.ctrl), (false, true));
     }
 
     #[test]
