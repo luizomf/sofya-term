@@ -234,8 +234,8 @@ pub struct TerminalWindow {
     last_key: Instant,
     composing: String,
     pace: Option<LineWriter<File>>,
-    /// The part of a line the wheel has moved so far.
-    wheel: f32,
+    /// The part of a column and of a line the wheel has moved so far.
+    wheel: [f32; 2],
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
     /// The buttons that went down in the tab that shows.
@@ -332,7 +332,7 @@ impl TerminalWindow {
             last_key: now,
             composing: String::new(),
             pace: pace.map(File::create).transpose()?.map(LineWriter::new),
-            wheel: 0.0,
+            wheel: [0.0; 2],
             pointer: [0; 2],
             held: vec![],
             address: None,
@@ -458,7 +458,7 @@ impl TerminalWindow {
         if self.is_focused() {
             self.send(&Request::Focus(true));
         }
-        self.wheel = 0.0;
+        self.wheel = [0.0; 2];
         self.last_key = Instant::now(); // so that the cursor shows at once
         self.point_out(None);
         if self.is_focused() {
@@ -676,12 +676,14 @@ impl TerminalWindow {
                     if pressed {
                         self.press_in_search(&event);
                     }
-                } else if let Some(key) = keys::translate(&event, self.modifiers, self.option) {
-                    if pressed {
+                } else {
+                    let request = keys::translate(&event, self.modifiers, self.option);
+                    // Command is for the mouse too.
+                    if pressed && matches!(request, Request::Key(_)) {
                         self.typed();
                         self.window.set_cursor_visible(false); // until the mouse moves
                     }
-                    self.send(&Request::Key(key));
+                    self.send(&request);
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
@@ -833,7 +835,7 @@ impl TerminalWindow {
         let Tab { search, link, .. } = self.tab();
         let shown = search.as_ref().map(|search| {
             let composing = if search.typing { self.composing.as_str() } else { "" };
-            Shown::new(search, composing, link.frame().matches.as_ref(), !link.searches())
+            Shown::new(search, composing, &link.frame(), !link.searches())
         });
         self.chrome.show_search(shown);
         self.place_caret();
@@ -940,16 +942,23 @@ impl TerminalWindow {
     }
 
     fn scroll(&mut self, delta: MouseScrollDelta) {
-        self.wheel -= match delta {
-            MouseScrollDelta::LineDelta(_, notches) => whole_notches(notches) * LINES_PER_NOTCH,
+        let moved = match delta {
+            MouseScrollDelta::LineDelta(across, notches) => [across.round(), whole_notches(notches) * LINES_PER_NOTCH],
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
-            MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y as f32 / f32::from(self.grid.cell[1]),
+            MouseScrollDelta::PixelDelta(PhysicalPosition { x, y }) => {
+                let [width, height] = self.grid.cell.map(f32::from);
+                [x as f32 / width, y as f32 / height]
+            }
         };
-        let lines = self.wheel.trunc();
-        self.wheel -= lines;
-        if lines != 0.0 {
-            #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few lines at a time")]
-            self.point(Act::Wheel(lines as i32));
+        let acts: [fn(i32) -> Act; 2] = [Act::Sideways, Act::Wheel];
+        for (axis, act) in acts.into_iter().enumerate() {
+            self.wheel[axis] -= moved[axis];
+            let whole = self.wheel[axis].trunc();
+            self.wheel[axis] -= whole;
+            if whole != 0.0 {
+                #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few at a time")]
+                self.point(act(whole as i32));
+            }
         }
     }
 

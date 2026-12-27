@@ -1,6 +1,6 @@
 //! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
 
-use sofya_wire::{Action, Key, Scroll, Seek};
+use sofya_wire::{Action, Key, Request, Scroll, Seek};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
     keyboard::{Key as Logical, KeyCode, ModifiersKeyState, ModifiersState, NamedKey, PhysicalKey},
@@ -129,14 +129,26 @@ impl Side {
     }
 }
 
-/// None for what is not the shell's business: Command belongs to the window.
-pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> Option<Key> {
+/// What a key that isn't a shortcut is for the server.
+pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> Request {
     let action = match (event.state, event.repeat) {
         (ElementState::Released, _) => Action::Release,
         (ElementState::Pressed, true) => Action::Repeat,
         (ElementState::Pressed, false) => Action::Press,
     };
-    describe(event.physical_key, &event.key_without_modifiers(), event.text.as_deref(), modifiers, option, action)
+    let logical = event.key_without_modifiers();
+    let key = describe(event.physical_key, &logical, event.text.as_deref(), modifiers, option, action);
+    let command = [KeyCode::SuperLeft, KeyCode::SuperRight].map(PhysicalKey::Code);
+    if is_down(event.physical_key, command, modifiers.super_key(), action) {
+        Request::Command(key)
+    } else {
+        Request::Key(key)
+    }
+}
+
+/// Whether a modifier is, which has these two keys: winit tells of them first, and of it later.
+fn is_down(physical: PhysicalKey, keys: [PhysicalKey; 2], before: bool, action: Action) -> bool {
+    if keys.contains(&physical) { action != Action::Release } else { before }
 }
 
 fn describe(
@@ -146,26 +158,21 @@ fn describe(
     modifiers: ModifiersState,
     option: Side,
     action: Action,
-) -> Option<Key> {
-    if modifiers.super_key() {
-        return None;
-    }
+) -> Key {
     let plain = match logical {
         Logical::Character(text) => text.chars().next(),
         Logical::Named(NamedKey::Space) => Some(' '),
         _ => None,
     };
-    // winit tells of a modifier's key first, and of the modifier later.
-    let down = action != Action::Release;
     let is_down = |modifier: ModifiersState, left: KeyCode, right: KeyCode| {
-        if [left, right].map(PhysicalKey::Code).contains(&physical) { down } else { modifiers.contains(modifier) }
+        is_down(physical, [left, right].map(PhysicalKey::Code), modifiers.contains(modifier), action)
     };
     let typed = text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control)).map(ToOwned::to_owned);
     // Option is spent once it chose what was typed: a π, or the [ of a German keyboard.
     let spent = typed.as_deref().is_some_and(|text| option == Side::Right || !text.is_ascii());
     // The character before Ctrl turned it into a control code.
     let text = typed.or_else(|| plain.filter(|_| modifiers.control_key()).map(String::from));
-    Some(Key {
+    Key {
         code: match physical {
             // winit names them after the W3C values.
             PhysicalKey::Code(code) => format!("{code:?}"),
@@ -177,7 +184,7 @@ fn describe(
         alt: is_down(ModifiersState::ALT, KeyCode::AltLeft, KeyCode::AltRight) && !spent,
         plain,
         text,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -185,31 +192,30 @@ mod tests {
     use super::*;
 
     /// With the left Option, if any.
-    fn letter(plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Option<Key> {
+    fn letter(plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Key {
         beside(Side::Left, plain, code, text, modifiers)
     }
 
-    fn beside(option: Side, plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Option<Key> {
+    fn beside(option: Side, plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Key {
         let logical = Logical::Character(plain.into());
         describe(PhysicalKey::Code(code), &logical, Some(text), modifiers, option, Action::Press)
     }
 
     #[test]
     fn a_key_goes_by_its_w3c_name_with_what_it_typed() {
-        let key = letter("a", KeyCode::KeyA, "A", ModifiersState::SHIFT).unwrap();
+        let key = letter("a", KeyCode::KeyA, "A", ModifiersState::SHIFT);
         assert_eq!((key.code.as_str(), key.plain, key.text.as_deref()), ("KeyA", Some('a'), Some("A")));
         assert!(key.shift && !key.ctrl && !key.alt);
 
         let tab = Logical::Named(NamedKey::Tab);
         let key =
-            describe(PhysicalKey::Code(KeyCode::Tab), &tab, None, ModifiersState::SHIFT, Side::Left, Action::Press)
-                .unwrap();
+            describe(PhysicalKey::Code(KeyCode::Tab), &tab, None, ModifiersState::SHIFT, Side::Left, Action::Press);
         assert_eq!((key.code.as_str(), key.plain, key.text), ("Tab", None, None));
     }
 
     #[test]
     fn control_codes_become_the_letter_again() {
-        let key = letter("c", KeyCode::KeyC, "\u{3}", ModifiersState::CONTROL).unwrap();
+        let key = letter("c", KeyCode::KeyC, "\u{3}", ModifiersState::CONTROL);
         assert_eq!(key.text.as_deref(), Some("c"));
     }
 
@@ -217,7 +223,7 @@ mod tests {
     fn a_space_is_a_character_too() {
         let space = |text, modifiers| {
             let logical = Logical::Named(NamedKey::Space);
-            describe(PhysicalKey::Code(KeyCode::Space), &logical, text, modifiers, Side::Left, Action::Press).unwrap()
+            describe(PhysicalKey::Code(KeyCode::Space), &logical, text, modifiers, Side::Left, Action::Press)
         };
         let key = space(Some("\0"), ModifiersState::CONTROL);
         assert_eq!((key.plain, key.text.as_deref(), key.ctrl), (Some(' '), Some(" "), true));
@@ -230,7 +236,7 @@ mod tests {
         let shift = |action, modifiers| {
             let logical = Logical::Named(NamedKey::Shift);
             let key = PhysicalKey::Code(KeyCode::ShiftRight);
-            describe(key, &logical, None, modifiers, Side::Left, action).unwrap()
+            describe(key, &logical, None, modifiers, Side::Left, action)
         };
         assert!(shift(Action::Press, ModifiersState::empty()).shift);
         let up = shift(Action::Release, ModifiersState::SHIFT | ModifiersState::CONTROL);
@@ -239,24 +245,24 @@ mod tests {
 
     #[test]
     fn option_is_alt_unless_it_typed_a_symbol() {
-        assert!(letter("b", KeyCode::KeyB, "b", ModifiersState::ALT).unwrap().alt);
-        assert!(!letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).unwrap().alt);
+        assert!(letter("b", KeyCode::KeyB, "b", ModifiersState::ALT).alt);
+        assert!(!letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).alt);
     }
 
     /// Which of these are on the keys varies: a German keyboard has [ on the 5, with Option.
     #[test]
     fn the_right_option_types_and_the_left_is_alt_whatever_the_key_has() {
         let (option, shift) = (ModifiersState::ALT, ModifiersState::SHIFT);
-        let typed = beside(Side::Right, "5", KeyCode::Digit5, "[", option).unwrap();
+        let typed = beside(Side::Right, "5", KeyCode::Digit5, "[", option);
         assert_eq!((typed.text.as_deref(), typed.alt), (Some("["), false));
-        assert!(!beside(Side::Right, "7", KeyCode::Digit7, "\\", option | shift).unwrap().alt);
-        assert!(beside(Side::Left, "5", KeyCode::Digit5, "5", option).unwrap().alt);
-        assert!(beside(Side::Left, "2", KeyCode::Digit2, "@", option | shift).unwrap().alt, "Alt and an @");
-        let control = beside(Side::Right, "c", KeyCode::KeyC, "\u{3}", option | ModifiersState::CONTROL).unwrap();
+        assert!(!beside(Side::Right, "7", KeyCode::Digit7, "\\", option | shift).alt);
+        assert!(beside(Side::Left, "5", KeyCode::Digit5, "5", option).alt);
+        assert!(beside(Side::Left, "2", KeyCode::Digit2, "@", option | shift).alt, "Alt and an @");
+        let control = beside(Side::Right, "c", KeyCode::KeyC, "\u{3}", option | ModifiersState::CONTROL);
         assert!(control.alt, "it typed nothing");
         let arrow = Logical::Named(NamedKey::ArrowUp);
         let code = PhysicalKey::Code(KeyCode::ArrowUp);
-        assert!(describe(code, &arrow, None, option, Side::Right, Action::Press).unwrap().alt);
+        assert!(describe(code, &arrow, None, option, Side::Right, Action::Press).alt);
     }
 
     /// Whether the keyboard has a ç or makes it with Option.
@@ -267,11 +273,18 @@ mod tests {
         {
             for action in [Action::Press, Action::Repeat] {
                 let logical = Logical::Character(plain.into());
-                let key =
-                    describe(PhysicalKey::Code(code), &logical, Some("ç"), modifiers, Side::Right, action).unwrap();
+                let key = describe(PhysicalKey::Code(code), &logical, Some("ç"), modifiers, Side::Right, action);
                 assert_eq!((key.text.as_deref(), key.alt, key.action), (Some("ç"), false, action));
             }
         }
+    }
+
+    #[test]
+    fn command_goes_from_its_own_press_to_its_own_release() {
+        let command = [KeyCode::SuperLeft, KeyCode::SuperRight].map(PhysicalKey::Code);
+        let is_down = |code, before, action| is_down(PhysicalKey::Code(code), command, before, action);
+        assert!(is_down(KeyCode::SuperRight, false, Action::Press) && is_down(KeyCode::KeyS, true, Action::Press));
+        assert!(!is_down(KeyCode::SuperLeft, true, Action::Release) && !is_down(KeyCode::KeyS, false, Action::Press));
     }
 
     #[test]
@@ -333,10 +346,5 @@ mod tests {
         for modifiers in [shift, control | shift, command | control | shift, command | ModifiersState::ALT | shift] {
             assert_eq!(find(modifiers), None);
         }
-    }
-
-    #[test]
-    fn command_belongs_to_the_window() {
-        assert_eq!(letter("q", KeyCode::KeyQ, "q", ModifiersState::SUPER), None);
     }
 }

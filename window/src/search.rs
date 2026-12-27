@@ -1,7 +1,7 @@
 //! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
 //! typed there, and what to paint. The server does the looking.
 
-use sofya_wire::{Matches, Seek};
+use sofya_wire::{Frame, Matches, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
@@ -112,8 +112,8 @@ pub struct Shown {
 
 impl Shown {
     /// `composing` is what an input method has yet to finish. A server that is `old` can't look.
-    pub fn new(search: &Search, composing: &str, matches: Option<&Matches>, old: bool) -> Self {
-        let count = matches.map(|&Matches { total, current, looking, .. }| {
+    pub fn new(search: &Search, composing: &str, frame: &Frame, old: bool) -> Self {
+        let count = frame.matches.as_ref().map(|&Matches { total, current, looking, .. }| {
             if looking && total == 0 {
                 return "…".into();
             }
@@ -122,7 +122,7 @@ impl Shown {
         Self {
             text: if old { String::new() } else { format!("{}{composing}", search.text) },
             hint: if old { "Only in shells opened from now on" } else { "Search" },
-            count: count.unwrap_or_default(),
+            count: count.unwrap_or_else(|| if frame.too_many { "Too many".into() } else { String::new() }),
             caret: search.typing && !old,
             all: search.all && composing.is_empty(),
         }
@@ -254,24 +254,27 @@ mod tests {
     #[test]
     fn the_count_says_which_one_of_how_many() {
         let count = |total, current, looking| {
-            Shown::new(&typed("a"), "", Some(&Matches { total, current, spans: vec![], looking }), false).count
+            let matches = Some(Matches { total, current, spans: vec![], looking });
+            Shown::new(&typed("a"), "", &Frame { matches, ..Frame::default() }, false).count
         };
         assert_eq!((count(7, None, true), count(7, Some(0), false)), ("-/7".into(), "1/7".into()));
         assert_eq!((count(0, None, true), count(0, None, false)), ("…".into(), "-/0".into()));
-        assert_eq!(Shown::new(&typed("a"), "", None, false).count, "");
+        let none = |too_many| Shown::new(&typed("a"), "", &Frame { too_many, ..Frame::default() }, false).count;
+        assert_eq!((none(false), none(true)), (String::new(), "Too many".into()));
     }
 
     #[test]
     fn everything_stays_in_the_bar_however_narrow_the_window() {
         let mut look = Look::new(2.0);
-        let matches = Matches { total: 123_456, current: Some(7), ..Matches::default() };
+        let matches = Some(Matches { total: 123_456, current: Some(7), ..Matches::default() });
+        let frame = Frame { matches, ..Frame::default() };
         for text in ["a", &"a long text to look for ".repeat(9)] {
             for window in [1920, 300, 40] {
                 let area = area(window, 52, 2.0);
                 let [left, top, width, height] = area;
                 let mut search = typed(text);
                 search.focus();
-                for mark in Shown::new(&search, "´", Some(&matches), false).marks(area, 2.0, &mut look) {
+                for mark in Shown::new(&search, "´", &frame, false).marks(area, 2.0, &mut look) {
                     let [x, y] = mark.at.map(i32::from);
                     let [wide, high] = mark.size.map(i32::from);
                     assert!(y >= top && y + high <= top + height, "{mark:?}");

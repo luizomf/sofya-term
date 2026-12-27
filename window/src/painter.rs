@@ -489,6 +489,11 @@ fn compose(
             let covered = inks.iter_mut().take(usize::from(end) + 1).skip(start.into());
             covered.for_each(|ink| *ink = foreground);
         }
+        for [first, last] in frame.overlines.get(y).into_iter().flatten() {
+            for (x, ink) in inks.iter().enumerate().take(usize::from(*last) + 1).skip((*first).into()) {
+                quads.push(Quad::solid(place(x, y), [width, underline[1]], *ink));
+            }
+        }
         for (x, (cell, ink)) in row.iter().zip(&inks).enumerate() {
             write(cell, roomy(row, x), place(x, y), *ink, quads)?;
         }
@@ -686,6 +691,15 @@ mod tests {
         assert_eq!(drawn[2], Quad::solid(at, [width, height], SELECTED.background), "over the red");
         let colors: Vec<_> = drawn[3..].iter().map(|quad| quad.color[0]).collect();
         assert_eq!(colors, [9, SELECTED.foreground[0], 9]);
+    }
+
+    #[test]
+    fn an_overline_goes_along_the_top_of_its_cells() {
+        let cells = ["a", " ", "c"].map(|text| cell(text, None)).into();
+        let frame = Frame { cols: 3, cells, overlines: vec![vec![[0, 1]]], ..Frame::default() };
+        let Metrics { cell: [width, _], underline, .. } = *Glyphs::new(20.0).metrics();
+        let line = |x: i16| Quad::solid([5 + x * width.cast_signed(), 5], [width, underline[1]], [9; 3]);
+        assert_eq!(quads(&frame, CursorLook::Hidden)[1..3], [line(0), line(1)]);
     }
 
     #[test]

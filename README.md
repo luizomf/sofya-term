@@ -110,6 +110,7 @@ says which field is wrong, and goes on without that one.
 | Command Q | end every shell, and quit |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
+| Command | on a link, show where it goes, at the bottom |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
 | click on a tab, or drag it | show it, move it along the row |
@@ -148,6 +149,9 @@ MB of them in each of the terminal's two screens; the oldest go first. The windo
 those in view. One that would take more than that by itself doesn't show. `kitten icat`, `timg`, yazi and
 snacks.nvim do. In tmux they need `allow-passthrough on`, `timg` needs `-pk`, and snacks.nvim, when
 tmux has `extended-keys on`, needs `SNACKS_GHOSTTY=1` in its variables.
+
+A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
+as Neovim does. Not through tmux, which has no way to say it.
 
 Asked for its name (XTVERSION), Sofya says `ghostty 1.4.0 (sofya …)`: programs that know what a
 terminal can do by its name know that one, and what answers inside is Ghostty's. tmux is one of them,

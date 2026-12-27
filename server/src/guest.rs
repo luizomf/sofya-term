@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
-use sofya_wire::{Extras, Inbox, Matches, Reply, Request, Update, VERSIONS, pack};
+use sofya_wire::{Extras, Inbox, Matches, Reply, Request, Rest, Update, VERSIONS, pack};
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
 const PIECE: usize = 1 << 16;
@@ -100,10 +100,11 @@ impl Guest {
     }
 
     /// With what was found, if it knows what that is.
-    pub fn show(&mut self, update: Update, extras: Extras, matches: Option<Matches>) -> io::Result<()> {
+    pub fn show(&mut self, update: Update, extras: Extras, matches: Option<Matches>, rest: Rest) -> io::Result<()> {
         self.pictures = extras.placements.iter().map(|placement| placement.picture).collect();
         self.tell(&match matches {
             _ if self.version < 3 => Reply::Update(update),
+            matches if self.version >= 5 => Reply::Whole(update, extras, matches, rest),
             Some(matches) if self.version >= 4 => Reply::Searched(update, extras, matches),
             _ => Reply::Screen(update, extras),
         })

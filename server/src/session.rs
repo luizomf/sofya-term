@@ -40,14 +40,14 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
-use sofya_wire::{Colors, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State};
+use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rest, Rgb, Scroll, Size, State};
 
 use crate::{
     Outcome,
     gate::Gate,
     guest::{Guest, write_some},
     hand::{self, Hand},
-    keys::{encode, types},
+    keys::{encode, knows_command, types},
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
     search::Search,
@@ -380,6 +380,8 @@ struct Session {
     next_picture: Option<Duration>,
     /// While the window looks for something.
     search: Option<Search>,
+    /// The last one ended because of that.
+    too_many: bool,
 }
 
 impl Session {
@@ -435,6 +437,7 @@ impl Session {
             born: Instant::now(),
             next_picture: None,
             search: None,
+            too_many: false,
         };
         session.paint(colors)?;
         Ok(session)
@@ -636,15 +639,15 @@ impl Session {
                 guest.attached = Some(Instant::now());
                 guest.fresh = true;
                 self.hand = Hand::new()?; // the window before may have left with a button down
-                self.search = None; // that was its business
+                (self.search, self.too_many) = (None, false); // that was its business
                 self.paint(&colors)?;
                 self.resize(size)?;
             }
-            Request::Key(key) => {
-                let (before, types) = (self.outgoing.len(), types(&key));
-                encode(&mut self.encoder, &self.terminal, key, &mut self.outgoing)?;
-                if types && self.outgoing.len() > before {
-                    self.typed()?;
+            Request::Key(key) => self.press(key, false)?,
+            Request::Command(key) => {
+                // Others would take it for something else, as bash does an arrow.
+                if knows_command(&mut self.encoder, &self.terminal)? {
+                    self.press(key, true)?;
                 }
             }
             Request::Text(text) => {
@@ -696,7 +699,7 @@ impl Session {
                 self.stale = true;
             }
             Request::Search(text) if text.is_empty() => {
-                self.search = None;
+                (self.search, self.too_many) = (None, false);
                 self.stale = true;
             }
             Request::Search(text) => {
@@ -705,6 +708,7 @@ impl Session {
                     none => none.insert(Search::new(&self.terminal)?),
                 };
                 search.look_for(&mut self.terminal, &text)?;
+                self.too_many = false;
                 self.stale = true;
             }
             Request::Seek(to) => {
@@ -717,6 +721,15 @@ impl Session {
                     guest.tell(&Reply::Selected(text))?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn press(&mut self, key: Key, command: bool) -> Outcome<()> {
+        let (before, types) = (self.outgoing.len(), types(&key));
+        encode(&mut self.encoder, &self.terminal, key, command, &mut self.outgoing)?;
+        if types && self.outgoing.len() > before {
+            self.typed()?;
         }
         Ok(())
     }
@@ -792,11 +805,16 @@ impl Session {
         if let Some(search) = self.search.as_mut().filter(|search| !search.done) {
             let news = search.go_on(&mut self.terminal);
             match news.and_then(|news| Ok((news, search.is_too_much()?))) {
-                Ok((_, true)) => self.give_up_search("there are too many matches"),
+                Ok((_, true)) => self.find_too_many(),
                 Ok((news, false)) => self.stale |= news,
                 Err(error) => self.give_up_search(&error.to_string()),
             }
         }
+    }
+
+    fn find_too_many(&mut self) {
+        self.give_up_search("there are too many matches");
+        self.too_many = true;
     }
 
     /// Nothing that goes wrong with it is worth a shell.
@@ -811,7 +829,7 @@ impl Session {
         match search.matches(&self.terminal).and_then(|matches| Ok((matches, search.is_too_much()?))) {
             Ok((matches, false)) => Some(matches),
             Ok((_, true)) => {
-                self.give_up_search("there are too many matches");
+                self.find_too_many();
                 None
             }
             Err(error) => {
@@ -885,7 +903,7 @@ impl Session {
         }
         let matches = self.matches();
         let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
-        let Shot { mut update, mut extras, images } =
+        let Shot { mut update, mut extras, overlines, images } =
             self.camera.shoot(&self.terminal, self.size.cell, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
@@ -899,7 +917,7 @@ impl Session {
         let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
         extras.progress = wishes.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
-        let _ = window.show(update, extras, matches);
+        let _ = window.show(update, extras, matches, Rest { too_many: self.too_many, overlines });
         // With the frame, and so never faster than the window takes them.
         if mem::take(&mut wishes.rang) {
             let _ = window.tell(&Reply::Bell);

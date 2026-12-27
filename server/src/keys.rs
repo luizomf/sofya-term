@@ -8,12 +8,19 @@ use libghostty_vt::{
 };
 use sofya_wire::{Action, Key};
 
-/// Appends to `out` what `press` means to the program running in `terminal`.
-pub fn encode(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>, press: Key, out: &mut Vec<u8>) -> Result<()> {
+/// Appends to `out` what `press` means to the program running in `terminal`, along with Command or not.
+pub fn encode(
+    encoder: &mut Encoder<'_>,
+    terminal: &Terminal<'_>,
+    press: Key,
+    command: bool,
+    out: &mut Vec<u8>,
+) -> Result<()> {
     let mut mods = Mods::empty();
     mods.set(Mods::SHIFT, press.shift);
     mods.set(Mods::CTRL, press.ctrl);
     mods.set(Mods::ALT, press.alt);
+    mods.set(Mods::SUPER, command);
     // Shift is spent when all it did was choose the character.
     let shifted = press.text.as_deref().is_some_and(|text| press.plain.is_none_or(|plain| !text.starts_with(plain)));
     let mut event = Event::new()?;
@@ -31,6 +38,16 @@ pub fn encode(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>, press: Key, ou
         event.set_unshifted_codepoint(plain);
     }
     encoder.set_options_from_terminal(terminal).set_macos_option_as_alt(OptionAsAlt::True).encode_to_vec(&event, out)
+}
+
+/// Whether the program asked for Kitty's protocol, the only one with a place for Command. The terminal
+/// doesn't tell, but there Escape isn't a lone byte, and with every other it is.
+pub fn knows_command(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>) -> Result<bool> {
+    let mut bytes = vec![];
+    let mut event = Event::new()?;
+    event.set_key(key::Key::Escape).set_action(key::Action::Press);
+    encoder.set_options_from_terminal(terminal).encode_to_vec(&event, &mut bytes)?;
+    Ok(bytes != b"\x1b")
 }
 
 /// Ghostty names keys after the W3C `code` values too, so most of this is the same word twice.
@@ -55,13 +72,14 @@ fn named(code: &str) -> key::Key {
         F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20,
         KeyA => A, KeyB => B, KeyC => C, KeyD => D, KeyE => E, KeyF => F, KeyG => G, KeyH => H, KeyI => I,
         KeyJ => J, KeyK => K, KeyL => L, KeyM => M, KeyN => N, KeyO => O, KeyP => P, KeyQ => Q, KeyR => R,
-        KeyS => S, KeyT => T, KeyU => U, KeyV => V, KeyW => W, KeyX => X, KeyY => Y, KeyZ => Z
+        KeyS => S, KeyT => T, KeyU => U, KeyV => V, KeyW => W, KeyX => X, KeyY => Y, KeyZ => Z,
+        SuperLeft => MetaLeft, SuperRight => MetaRight
     )
 }
 
 /// Whether it's more than a hand on its way to a chord, or off a key. Some programs ask for those too.
 pub fn types(key: &Key) -> bool {
-    let modifier = ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|name| key.code.starts_with(name));
+    let modifier = ["Shift", "Control", "Alt", "Super", "CapsLock"].iter().any(|name| key.code.starts_with(name));
     key.action != Action::Release && !modifier
 }
 
@@ -80,10 +98,14 @@ mod tests {
 
     /// The bytes `press` sends to a program that first printed `output`.
     fn sent_after(output: &[u8], press: Key) -> Vec<u8> {
+        sent_with(false, output, press)
+    }
+
+    fn sent_with(command: bool, output: &[u8], press: Key) -> Vec<u8> {
         let mut terminal = Terminal::new(80, 24).unwrap();
         terminal.vt_write(output);
         let mut bytes = vec![];
-        encode(&mut Encoder::new().unwrap(), &terminal, press, &mut bytes).unwrap();
+        encode(&mut Encoder::new().unwrap(), &terminal, press, command, &mut bytes).unwrap();
         bytes
     }
 
@@ -126,6 +148,21 @@ mod tests {
         // What tmux asks for with `extended-keys`.
         assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Enter") }), b"\x1b[27;2;13~");
         assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Tab") }), b"\x1b[27;2;9~");
+    }
+
+    #[test]
+    fn command_reaches_only_the_programs_that_know_it() {
+        assert_eq!(sent_with(true, b"\x1b[>1u", letter('s', "s")), b"\x1b[115;9u");
+        assert_eq!(sent_with(true, b"\x1b[>1u", Key { shift: true, ..letter('s', "S") }), b"\x1b[115;10u");
+        assert_eq!(sent_with(true, b"\x1b[>1u", named_key("SuperLeft")), b"", "alone it says nothing");
+        assert_eq!(sent_with(true, b"\x1b[>8u", named_key("SuperLeft")), b"\x1b[57444;9u", "unless asked");
+        let knows = |output: &[u8]| {
+            let mut terminal = Terminal::new(80, 24).unwrap();
+            terminal.vt_write(output);
+            knows_command(&mut Encoder::new().unwrap(), &terminal).unwrap()
+        };
+        assert!(knows(b"\x1b[>1u") && knows(b"\x1b[>31u"));
+        assert!(!knows(b"") && !knows(b"\x1b[>4;2m") && !knows(b"\x1b[?1h") && !knows(b"\x1b[>1u\x1b[<u"));
     }
 
     #[test]

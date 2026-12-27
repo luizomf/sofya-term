@@ -12,7 +12,7 @@ use libghostty_vt::{
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Placement, Rgb, Shape, Underline, Update};
+use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Overline, Placement, Rgb, Shape, Underline, Update};
 
 /// Keeps what reading a screen needs between frames, so that only the rows that
 /// changed are read again.
@@ -32,6 +32,7 @@ const MOST_PLACEMENTS: usize = 4096;
 pub struct Shot {
     pub update: Update,
     pub extras: Extras,
+    pub overlines: Vec<Overline>,
     /// Of each placement, the number by which the terminal knows its image.
     pub images: Vec<u32>,
 }
@@ -74,6 +75,7 @@ impl Camera {
             title: String::from_utf8_lossy(terminal.title()?).into_owned(),
             ..Update::default()
         };
+        let mut overlines = vec![];
         let mut found = self.rows.update(&snapshot)?;
         for row in 0..rows {
             let Some(source) = found.next() else { break };
@@ -81,7 +83,11 @@ impl Camera {
                 let mut cells = Vec::with_capacity(cols.into());
                 let mut sources = self.cells.update(source)?;
                 while let Some(source) = sources.next() {
-                    cells.push(read_cell(source, &colors, &mut self.text)?);
+                    let (cell, overline) = read_cell(source, &colors, &mut self.text)?;
+                    if overline {
+                        extend(&mut overlines, row, u16::try_from(cells.len()).unwrap_or(u16::MAX));
+                    }
+                    cells.push(cell);
                 }
                 let selected = source.selection()?.map(|columns| [columns.start_x, columns.end_x]);
                 update.lines.push(Line { row, selected, cells });
@@ -89,7 +95,15 @@ impl Camera {
         }
         let (images, placements) = placements(&mut self.images, &snapshot, cell)?;
         snapshot.clean()?;
-        Ok(Shot { update, extras: Extras { caret, placements, ..Extras::default() }, images })
+        Ok(Shot { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
+    }
+}
+
+/// By one more cell: the next one of the last line, or the first of another.
+fn extend(overlines: &mut Vec<Overline>, row: u16, col: u16) {
+    match overlines.last_mut() {
+        Some(last) if last.row == row && last.cols[1] + 1 == col => last.cols[1] = col,
+        _ => overlines.push(Overline { row, cols: [col, col] }),
     }
 }
 
@@ -135,7 +149,8 @@ fn placements(
     Ok(found.into_iter().map(|((_, _, image), placement)| (image, placement)).unzip())
 }
 
-fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String) -> Result<Cell> {
+/// And whether there's a line above it.
+fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String) -> Result<(Cell, bool)> {
     let style = source.style()?;
     let mut cell = Cell::default();
     if !style.invisible {
@@ -168,7 +183,7 @@ fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String)
         };
         (line, own.unwrap_or(cell.fg))
     });
-    Ok(cell)
+    Ok((cell, style.overline))
 }
 
 const fn underline(style: style::Underline) -> Option<Underline> {

@@ -98,7 +98,7 @@ impl Hand {
         match pointer.act {
             Act::Press(button) => self.owner = Some((owner, button)),
             Act::Release(_) => self.owner = None,
-            Act::Move | Act::Wheel(_) => {}
+            Act::Move | Act::Wheel(_) | Act::Sideways(_) => {}
         }
         match owner {
             Owner::Program => self.report(terminal, size, pointer, out)?,
@@ -208,6 +208,10 @@ impl Hand {
                 let button = if lines < 0 { mouse::Button::Four } else { mouse::Button::Five };
                 (mouse::Action::Press, Some(button), lines.unsigned_abs().min(size.rows.into()))
             }
+            Act::Sideways(columns) => {
+                let button = if columns < 0 { mouse::Button::Six } else { mouse::Button::Seven };
+                (mouse::Action::Press, Some(button), columns.unsigned_abs().min(size.cols.into()))
+            }
         };
         self.event.set_action(action).set_button(button).set_mods(mods).set_position(Position { x, y });
         self.encoder.set_options_from_terminal(terminal).set_any_button_pressed(self.owner.is_some()).set_size(
@@ -262,7 +266,7 @@ impl Hand {
                 let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
                 self.release.apply(&mut self.gesture, terminal, Some(at))?;
             }
-            Act::Press(_) | Act::Release(_) | Act::Move => {}
+            Act::Press(_) | Act::Release(_) | Act::Move | Act::Sideways(_) => {}
         }
         Ok(())
     }
@@ -515,5 +519,13 @@ mod tests {
         assert_eq!(sent(&mut terminal("\x1b[?1049h\x1b[?1h"), &wheel), "\x1bOA\x1bOA");
         assert_eq!(sent(&mut terminal("\x1b[?1049h\x1b[?1007l"), &wheel), "");
         assert_eq!(sent(&mut terminal("1\r\n2\r\n3\r\n4"), &wheel), "");
+    }
+
+    #[test]
+    fn the_wheel_to_the_sides_is_only_for_programs_that_ask() {
+        let [left, right] = [-2, 1].map(|columns| [over(0, 0, Act::Sideways(columns))]);
+        assert_eq!(sent(&mut terminal("\x1b[?1000;1006h"), &left), "\x1b[<66;1;1M\x1b[<66;1;1M");
+        assert_eq!(sent(&mut terminal("\x1b[?1000;1006h"), &right), "\x1b[<67;1;1M");
+        assert_eq!(sent(&mut terminal("\x1b[?1049h"), &left), "", "it isn't an arrow");
     }
 }

@@ -160,7 +160,7 @@ fn follow(
             Some(Reply::Pixels { picture, size, pixels }) => {
                 frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
             }
-            Some(reply @ (Reply::Update(_) | Reply::Screen(..) | Reply::Searched(..))) => {
+            Some(reply @ (Reply::Update(_) | Reply::Screen(..) | Reply::Searched(..) | Reply::Whole(..))) => {
                 held = held || claim.hold(); // ours as soon as the window that had it leaves
                 show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
                 tell(News::NewFrame);
@@ -191,6 +191,7 @@ fn show(reply: Reply, frame: &mut Frame) {
         Reply::Update(update) => frame.apply(update),
         Reply::Screen(update, extras) => frame.show(update, extras),
         Reply::Searched(update, extras, matches) => frame.show_matches(update, extras, matches),
+        Reply::Whole(update, extras, matches, rest) => frame.show_whole(update, extras, matches, rest),
         _ => {}
     }
 }

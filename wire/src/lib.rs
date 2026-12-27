@@ -16,8 +16,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Shape, Span, State,
-    Underline, Update,
+    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Overline, Picture, Placement, Progress, Rest, Shape, Span,
+    State, Underline, Update,
 };
 pub use place::{Place, listen};
 pub use post::{Inbox, pack};
@@ -30,7 +30,7 @@ pub use post::{Inbox, pack};
 ///
 /// That takes no code for each version as long as what was said once keeps its bytes. New messages
 /// go after the others, in a new version, and none that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 2..=4;
+pub const VERSIONS: RangeInclusive<u32> = 2..=5;
 
 /// The newest one that they speak too.
 #[must_use]
@@ -75,6 +75,8 @@ pub enum Request {
     Seek(Seek),
     /// The answer is a `Selected`, or nothing when no text is.
     Selected,
+    /// A key with Command, for the programs that want those. Since version 5.
+    Command(Key),
 }
 
 impl Request {
@@ -82,6 +84,7 @@ impl Request {
     #[must_use]
     pub const fn since(&self) -> u32 {
         match self {
+            Self::Pointer(Pointer { act: Act::Sideways(_), .. }) | Self::Command(_) => 5,
             Self::Attach { .. }
             | Self::Key(_)
             | Self::Text(_)
@@ -127,6 +130,8 @@ pub enum Reply {
     Searched(Update, Extras, Matches),
     /// What's selected, for who wants to look for it.
     Selected(String),
+    /// The screen, since version 5, whether or not there's something to look for.
+    Whole(Update, Extras, Option<Matches>, Rest),
 }
 
 /// Bytes all at once. One by one, a picture would take a hundred times longer.
@@ -150,6 +155,7 @@ impl Reply {
             Self::Update(_) | Self::Clipboard(_) | Self::Link(_) | Self::Refused(_) => 2,
             Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) | Self::Pixels { .. } => 3,
             Self::Searched(..) | Self::Selected(_) => 4,
+            Self::Whole(..) => 5,
         }
     }
 }
@@ -238,6 +244,8 @@ pub enum Act {
     Move,
     /// By so many lines, up being negative.
     Wheel(i32),
+    /// By so many columns, left being negative. Since version 5.
+    Sideways(i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -409,5 +417,36 @@ mod tests {
             pack(reply, &mut bytes).unwrap();
         }
         assert_eq!(bytes, include_bytes!("version4.bin"));
+    }
+
+    /// And with version 5.
+    #[test]
+    fn what_version_5_said_keeps_its_bytes() {
+        let key = Key {
+            code: "KeyS".into(),
+            action: Action::Press,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            plain: Some('s'),
+            text: None,
+        };
+        let pointer = Pointer { act: Act::Sideways(-3), at: [300, -5], shift: false, ctrl: false, alt: true };
+        let requests = [Request::Command(key), Request::Pointer(pointer)];
+        let rest = Rest { too_many: true, overlines: vec![Overline { row: 300, cols: [2, 200] }] };
+        let replies = [
+            Reply::Whole(Update::default(), Extras::default(), Some(Matches::default()), Rest::default()),
+            Reply::Whole(Update::default(), Extras::default(), None, rest),
+        ];
+        assert!(requests.iter().all(|request| request.since() == 5));
+        assert!(replies.iter().all(|reply| reply.since() == 5));
+        let mut bytes = vec![];
+        for request in &requests {
+            pack(request, &mut bytes).unwrap();
+        }
+        for reply in &replies {
+            pack(reply, &mut bytes).unwrap();
+        }
+        assert_eq!(bytes, include_bytes!("version5.bin"));
     }
 }

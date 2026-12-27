@@ -132,7 +132,7 @@ impl Window {
         loop {
             match self.hear().expect("the server is there") {
                 Reply::Clipboard(text) => return text,
-                Reply::Screen(update, _) => self.frame.apply(update),
+                Reply::Whole(update, ..) => self.frame.apply(update),
                 other => panic!("not a copy, but {other:?}"),
             }
         }
@@ -166,6 +166,9 @@ impl Window {
             match self.hear() {
                 Some(Reply::Screen(update, extras)) => self.frame.show(update, extras),
                 Some(Reply::Searched(update, extras, matches)) => self.frame.show_matches(update, extras, matches),
+                Some(Reply::Whole(update, extras, matches, rest)) => {
+                    self.frame.show_whole(update, extras, matches, rest);
+                }
                 Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
@@ -261,6 +264,12 @@ fn an_older_window_goes_on_with_a_newer_server() {
     let screen = older.hear();
     let Some(Reply::Update(update)) = screen else { panic!("it only knows updates, and got {screen:?}") };
     assert_eq!((update.cols, update.rows), (SIZE.cols, SIZE.rows));
+    for version in 3..*VERSIONS.end() {
+        let mut older = server.stranger();
+        older.ask(&attach(version));
+        let screen = older.hear();
+        assert!(matches!(screen, Some(Reply::Screen(..))), "one of version {version} got {screen:?}");
+    }
     server.window().until(|frame| frame.cursor.is_none() && frame.extras.caret == Some([5, 0]), "a hidden cursor");
 }
 
@@ -548,7 +557,7 @@ fn a_letter_comes_with_the_first_frame_after_its_key() {
     thread::sleep(Duration::from_millis(300)); // for `cat`, and so that no frame has to wait for the last
     for typed in ["a", "ab", "abc"] {
         window.type_in(&typed[typed.len() - 1..]);
-        let Some(Reply::Screen(update, extras)) = window.hear() else { panic!("no frame") };
+        let Some(Reply::Whole(update, extras, ..)) = window.hear() else { panic!("no frame") };
         window.frame.show(update, extras);
         assert!(window.frame.text().contains(&format!("ready{typed}")), "{}", window.frame.text());
         thread::sleep(Duration::from_millis(20));
@@ -614,7 +623,7 @@ fn a_shell_whose_last_command_failed_is_over_like_any_other() {
     window.see("$");
     window.type_in("false; exit\r");
     while let Some(reply) = window.hear() {
-        assert!(matches!(reply, Reply::Screen(..)), "{reply:?}");
+        assert!(matches!(reply, Reply::Whole(..)), "{reply:?}");
     }
 }
 
@@ -714,7 +723,7 @@ fn a_paste_with_a_line_break_waits_for_an_answer_where_it_would_run() {
     let held = loop {
         match window.hear() {
             Some(Reply::Risky(text)) => break text,
-            Some(Reply::Screen(update, _)) => window.frame.apply(update),
+            Some(Reply::Whole(update, ..)) => window.frame.apply(update),
             other => panic!("not held back, but {other:?}"),
         }
     };
@@ -828,9 +837,9 @@ fn a_search_that_finds_far_too_much_ends_and_the_next_one_begins() {
     window.ask(&Request::Search("x".into()));
     // It may be over before there's any to show. In a frame that has this letter, no matches means that.
     window.type_in("k");
-    window.until(|frame| frame.matches.is_none() && frame.text().contains('k'), "it gave up");
+    window.until(|frame| frame.too_many && frame.matches.is_none() && frame.text().contains('k'), "it gave up");
     window.ask(&Request::Search("end".into()));
-    window.until(|frame| found(frame) == (1, None), "what's there once");
+    window.until(|frame| found(frame) == (1, None) && !frame.too_many, "what's there once");
 }
 
 #[test]
@@ -876,6 +885,42 @@ fn a_search_left_open_ends_when_far_too_much_comes_and_the_shell_still_listens()
     assert!(pressed.elapsed() < Duration::from_secs(2), "{:?}", pressed.elapsed());
 }
 
+#[test]
+fn a_line_above_some_letters_stays_while_other_lines_change() {
+    let script = "printf 'a\\033[53mbc\\033[55md\\033[53me\\033[0m\\r\\nready '; read -r go; printf '\\033[1;3Hx'; cat";
+    let server = Server::start("overline", &sh(script));
+    let mut window = server.window();
+    let above = |frame: &Frame| frame.overlines.first().cloned().unwrap_or_default();
+    window.until(|frame| frame.text().contains("ready"), "all of it");
+    assert_eq!(above(&window.frame), [[1, 2], [4, 4]]);
+    window.type_in("go");
+    window.see("ready go");
+    assert_eq!(above(&window.frame), [[1, 2], [4, 4]], "another line changed");
+    window.type_in("\r");
+    window.see("abxde");
+    assert_eq!(above(&window.frame), [[1, 1], [4, 4]]);
+}
+
+#[test]
+fn command_and_the_wheel_to_the_sides_reach_a_program_that_asks() {
+    let script = "stty raw -echo; printf '\\033[>1u\\033[?1000;1006hready '; head -c 18 | tr '\\033' E; sleep 60";
+    let server = Server::start("command", &sh(script));
+    let mut window = server.window();
+    window.see("ready");
+    let (code, plain, text) = ("KeyS".into(), Some('s'), Some("s".into()));
+    window.ask(&Request::Command(Key {
+        code,
+        action: Action::Press,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        plain,
+        text,
+    }));
+    window.point(0, 0, Act::Sideways(-1));
+    window.see("E[115;9uE[<66;1;1M");
+}
+
 /// As tmux, which keeps what scrolled away for itself.
 #[test]
 fn in_a_program_that_has_the_whole_screen_only_that_is_searched() {
@@ -919,7 +964,7 @@ fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
     assert_eq!(next.frame.matches, None);
     next.ask(&Request::SelectAll);
     next.ask(&Request::Selected);
-    let answer = std::iter::from_fn(|| next.hear()).find(|reply| !matches!(reply, Reply::Screen(..)));
+    let answer = std::iter::from_fn(|| next.hear()).find(|reply| !matches!(reply, Reply::Whole(..)));
     assert_eq!(answer, Some(Reply::Selected("word".into())));
 }
 
@@ -927,7 +972,7 @@ fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
 fn call(window: &mut Window) -> Reply {
     loop {
         match window.hear().expect("the server is there") {
-            Reply::Screen(update, extras) => {
+            Reply::Whole(update, extras, ..) => {
                 window.frame.apply(update);
                 window.frame.extras = extras;
             }
@@ -989,7 +1034,7 @@ fn progress_that_nobody_repeats_is_forgotten() {
     window.until(|frame| frame.extras.progress.is_some(), "some progress");
     window.stream.set_read_timeout(Some(PATIENCE * 2)).unwrap();
     while window.frame.extras.progress.is_some() {
-        let Some(Reply::Screen(update, extras)) = window.hear() else { panic!("only frames come") };
+        let Some(Reply::Whole(update, extras, ..)) = window.hear() else { panic!("only frames come") };
         window.frame.apply(update);
         window.frame.extras = extras;
     }

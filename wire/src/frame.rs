@@ -123,6 +123,23 @@ pub struct Span {
     pub current: bool,
 }
 
+/// What came with version 5.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    /// What the user looks for is in so many places that the server gave up.
+    pub too_many: bool,
+    /// Of the lines in the update.
+    pub overlines: Vec<Overline>,
+}
+
+/// A line above some cells, in the color of their text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overline {
+    pub row: u16,
+    /// The first and the last.
+    pub cols: [u16; 2],
+}
+
 /// More than the server keeps, in bytes.
 const LARGEST: usize = 1 << 28;
 
@@ -172,6 +189,9 @@ pub struct Frame {
     pub extras: Extras,
     /// None when nobody looks for anything.
     pub matches: Option<Matches>,
+    pub too_many: bool,
+    /// For each row, the first and the last columns of each line above its cells.
+    pub overlines: Vec<Vec<[u16; 2]>>,
     /// Those that it shows, and pieces of those that the next one will.
     pub pictures: HashMap<u64, Picture>,
 }
@@ -188,6 +208,7 @@ impl Frame {
         self.cols = update.cols;
         self.cells.resize_with(width * usize::from(update.rows), Cell::default);
         self.selected.resize(update.rows.into(), None);
+        self.overlines.resize(update.rows.into(), vec![]);
         for line in update.lines {
             let start = usize::from(line.row) * width;
             if line.cells.len() == width
@@ -198,13 +219,14 @@ impl Frame {
                     *old = new;
                 }
                 *selected = line.selected;
+                self.overlines.get_mut(usize::from(line.row)).map(Vec::clear);
             }
         }
         self.background = update.background;
         self.foreground = update.foreground;
         self.cursor = update.cursor;
         self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]), ..Extras::default() };
-        self.matches = None;
+        (self.matches, self.too_many) = (None, false);
         self.title = update.title;
         self.parsing = update.parsing;
     }
@@ -221,6 +243,17 @@ impl Frame {
     pub fn show_matches(&mut self, update: Update, extras: Extras, matches: Matches) {
         self.show(update, extras);
         self.matches = Some(matches);
+    }
+
+    /// The same, with all that there is since version 5.
+    pub fn show_whole(&mut self, update: Update, extras: Extras, matches: Option<Matches>, rest: Rest) {
+        self.show(update, extras);
+        (self.matches, self.too_many) = (matches, rest.too_many);
+        for Overline { row, cols } in rest.overlines {
+            if let Some(overlines) = self.overlines.get_mut(usize::from(row)) {
+                overlines.push(cols);
+            }
+        }
     }
 
     /// Takes in more of a picture. The first piece begins it.
