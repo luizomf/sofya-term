@@ -1,6 +1,6 @@
 //! A screen at one moment, as plain data.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,35 @@ pub struct Extras {
     /// out of sight.
     pub caret: Option<[u16; 2]>,
     pub progress: Option<Progress>,
+    /// In the order to draw them.
+    pub placements: Vec<Placement>,
+}
+
+/// A picture on the screen, or a part of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
+    pub picture: u64,
+    pub layer: Layer,
+    /// Its corner, in pixels from the first cell. It may be out of the screen.
+    pub at: [i32; 2],
+    pub size: [u32; 2],
+    /// The corner and the size of what it shows, in pixels of the picture.
+    pub from: [[u32; 2]; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Layer {
+    /// Even below the background of the cells.
+    Back,
+    BelowText,
+    AboveText,
+}
+
+/// Four bytes for each pixel: red, green, blue and how opaque it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picture {
+    pub size: [u32; 2],
+    pub pixels: Vec<u8>,
 }
 
 /// How far a program says that it is in what it's doing.
@@ -116,10 +145,12 @@ pub struct Frame {
     pub cursor: Option<Cursor>,
     pub parsing: Duration,
     pub extras: Extras,
+    /// Those that it shows, and pieces of those that the next one will.
+    pub pictures: HashMap<u64, Picture>,
 }
 
 impl Frame {
-    pub fn rows(&self) -> impl Iterator<Item = &[Cell]> {
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = &[Cell]> {
         self.cells.chunks(usize::from(self.cols).max(1))
     }
 
@@ -148,6 +179,20 @@ impl Frame {
         self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]), ..Extras::default() };
         self.title = update.title;
         self.parsing = update.parsing;
+    }
+
+    /// All that there is to know of the next screen. A picture that it doesn't show is forgotten: the
+    /// server knows that, and sends it again if it comes back.
+    pub fn show(&mut self, update: Update, extras: Extras) {
+        self.apply(update);
+        self.pictures.retain(|picture, _| extras.placements.iter().any(|placement| placement.picture == *picture));
+        self.extras = extras;
+    }
+
+    /// Takes in more of a picture. The first piece begins it.
+    pub fn collect(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) {
+        let known = self.pictures.entry(picture).or_insert_with(|| Picture { size, pixels: vec![] });
+        known.pixels.extend_from_slice(pixels);
     }
 
     /// What a person would read, without the blanks at the end of a line or of the screen.
@@ -193,6 +238,27 @@ mod tests {
         let mut frame = Frame::default();
         frame.apply(Update { cols: 3, rows: 1, lines: vec![line(7, "far"), line(0, "long")], ..Update::default() });
         assert_eq!(frame.text(), "");
+    }
+
+    #[test]
+    fn a_frame_keeps_the_pictures_that_it_shows_and_no_other() {
+        let placement =
+            |picture| Placement { picture, layer: Layer::AboveText, at: [0, 0], size: [2, 1], from: [[0, 0], [2, 1]] };
+        let with = |pictures: &[u64]| Extras {
+            placements: pictures.iter().copied().map(placement).collect(),
+            ..Extras::default()
+        };
+        let mut frame = Frame::default();
+        for picture in [1, 2] {
+            frame.collect(picture, [2, 1], &[1, 2, 3, 4]);
+            frame.collect(picture, [2, 1], &[5, 6, 7, 8]);
+        }
+        frame.show(Update::default(), with(&[1, 2, 2]));
+        assert_eq!(frame.pictures[&1], Picture { size: [2, 1], pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] });
+        frame.show(Update::default(), with(&[2]));
+        assert_eq!(frame.pictures.keys().collect::<Vec<_>>(), [&2]);
+        frame.show(Update::default(), with(&[]));
+        assert!(frame.pictures.is_empty());
     }
 
     #[test]

@@ -10,6 +10,8 @@ use serde::{Serialize, de::DeserializeOwned};
 /// Nothing we send comes near this: it means the other side speaks something else.
 const LONGEST: usize = 64 << 20;
 const HEADER: usize = size_of::<u32>();
+/// What an inbox or an outbox keeps for the next message. Pictures take more, and are rare.
+pub const ROOM: usize = 1 << 20;
 
 /// Appends `message` to `out`.
 pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
@@ -50,6 +52,9 @@ impl Inbox {
         let Some(message) = rest.get(..length) else { return Ok(None) };
         let message = postcard::from_bytes(message).map_err(invalid)?;
         self.0.drain(..HEADER + length);
+        if self.0.is_empty() {
+            self.0.shrink_to(ROOM);
+        }
         Ok(Some(message))
     }
 }

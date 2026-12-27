@@ -23,8 +23,11 @@ use std::{
     io::Write,
 };
 
+use libghostty_vt::sys::{PNG_DECODER, RustPngDecoder};
 use rustix::fs::{FlockOperation, flock};
 use sofya_wire::{Place, VERSIONS, listen};
+
+static PNG: RustPngDecoder = RustPngDecoder::new();
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -40,6 +43,9 @@ fn main() -> Outcome<()> {
     };
     let command: Vec<OsString> = arguments.collect();
     let place = Place::new(name.to_str().ok_or("a session's name is text")?)?;
+
+    // It fails only when there's one already.
+    let _ = PNG_DECODER.install_with(|| &PNG);
 
     // Out of the terminal it may have been started from, so that closing that one spares it.
     // It fails when it's already so.

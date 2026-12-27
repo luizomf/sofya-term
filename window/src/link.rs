@@ -138,6 +138,9 @@ fn follow(
     let mut fed = false;
     loop {
         match inbox.take()? {
+            Some(Reply::Pixels { picture, size, pixels }) => {
+                frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
+            }
             Some(reply @ (Reply::Update(_) | Reply::Screen(..))) => {
                 claim.hold(); // ours as soon as the window that had it leaves
                 show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
@@ -166,10 +169,7 @@ fn follow(
 fn show(reply: Reply, frame: &mut Frame) {
     match reply {
         Reply::Update(update) => frame.apply(update),
-        Reply::Screen(update, extras) => {
-            frame.apply(update);
-            frame.extras = extras;
-        }
+        Reply::Screen(update, extras) => frame.show(update, extras),
         _ => {}
     }
 }

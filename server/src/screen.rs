@@ -3,12 +3,14 @@
 use libghostty_vt::{
     RenderState, Terminal,
     error::Result,
-    render::{CellIteration, CellIterator, Colors, Dirty, RowIterator},
+    render::{
+        CellIteration, CellIterator, Colors, Dirty, ImageIterator, ImageLayer, ImageProtocol, RowIterator, Snapshot,
+    },
     screen::CellWide,
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use sofya_wire::{Cell, Cursor, Extras, Line, Look, Rgb, Shape, Underline, Update};
+use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Placement, Rgb, Shape, Underline, Update};
 
 /// Keeps what reading a screen needs between frames, so that only the rows that
 /// changed are read again.
@@ -16,9 +18,25 @@ pub struct Camera {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
+    images: ImageIterator<'static>,
     /// The text of one cell.
     text: String,
 }
+
+/// Of images on one screen. Far more than anybody can tell apart, and few enough to send.
+const MOST_PLACEMENTS: usize = 4096;
+
+/// What a camera brings.
+pub struct Shot {
+    pub update: Update,
+    pub extras: Extras,
+    /// Of each placement, the number by which the terminal knows its image.
+    pub images: Vec<u32>,
+}
+
+/// Stands for a part of an image, which its colors tell: text that programs such as tmux move around
+/// without knowing what it is.
+const PLACEHOLDER: char = '\u{10eeee}';
 
 impl Camera {
     pub fn new() -> Result<Self> {
@@ -26,12 +44,13 @@ impl Camera {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
+            images: ImageIterator::new()?,
             text: String::new(),
         })
     }
 
-    /// What changed since the last time, or `everything`.
-    pub fn shoot(&mut self, terminal: &Terminal<'_>, everything: bool) -> Result<(Update, Extras)> {
+    /// What changed since the last time, or `everything`. A cell has so many pixels.
+    pub fn shoot(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<Shot> {
         let snapshot = self.state.update(terminal)?;
         let colors = snapshot.colors()?;
         let cursor = snapshot.cursor()?;
@@ -66,9 +85,46 @@ impl Camera {
                 update.lines.push(Line { row, selected, cells });
             }
         }
+        let (images, placements) = placements(&mut self.images, &snapshot, cell)?;
         snapshot.clean()?;
-        Ok((update, Extras { caret, ..Extras::default() }))
+        Ok(Shot { update, extras: Extras { caret, placements, ..Extras::default() }, images })
     }
+}
+
+/// Those in sight, in the order to draw them, and the images that they show.
+fn placements(
+    images: &mut ImageIterator<'static>,
+    snapshot: &Snapshot<'static, '_>,
+    cell: [u16; 2],
+) -> Result<(Vec<u32>, Vec<Placement>)> {
+    let mut found = vec![];
+    let mut all = images.update(snapshot)?;
+    while let Some(one) = all.next() {
+        if !matches!(one.protocol(), Ok(ImageProtocol::Kitty)) {
+            continue;
+        }
+        let layer = match one.layer()? {
+            ImageLayer::BelowBackground => Layer::Back,
+            ImageLayer::BelowText => Layer::BelowText,
+            ImageLayer::AboveText => Layer::AboveText,
+        };
+        let along =
+            |cells: i32, step: u16, offset: u32| cells.saturating_mul(step.into()).saturating_add_unsigned(offset);
+        let placement = Placement {
+            picture: one.image_generation()?,
+            layer,
+            at: [
+                along(one.viewport_col()?, cell[0], one.cell_offset_x()?),
+                along(one.viewport_row()?, cell[1], one.cell_offset_y()?),
+            ],
+            size: [one.pixel_width()?, one.pixel_height()?],
+            from: [[one.source_x()?, one.source_y()?], [one.source_width()?, one.source_height()?]],
+        };
+        found.push(((layer, one.z()?, one.image_id()?), placement));
+    }
+    found.sort_by_key(|(order, _)| *order);
+    found.truncate(MOST_PLACEMENTS);
+    Ok(found.into_iter().map(|((_, _, image), placement)| (image, placement)).unzip())
 }
 
 fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String) -> Result<Cell> {
@@ -76,7 +132,9 @@ fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String)
     let mut cell = Cell::default();
     if !style.invisible {
         source.graphemes_utf8(text)?;
-        cell.text = text.as_str().into();
+        if !text.starts_with(PLACEHOLDER) {
+            cell.text = text.as_str().into();
+        }
     }
     let fg = source.fg_color()?.map_or_else(|| rgb(colors.foreground), rgb);
     let bg = source.bg_color()?.map(rgb);
@@ -135,12 +193,14 @@ mod tests {
 
     use super::*;
 
+    const CELL: [u16; 2] = [10, 20];
+
     fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, Camera, Frame) {
         let mut terminal = Terminal::new(cols, rows).unwrap();
         terminal.vt_write(output);
         let mut camera = Camera::new().unwrap();
         let mut frame = Frame::default();
-        frame.apply(camera.shoot(&terminal, true).unwrap().0);
+        frame.apply(camera.shoot(&terminal, CELL, true).unwrap().update);
         (terminal, camera, frame)
     }
 
@@ -171,21 +231,25 @@ mod tests {
     fn a_second_shot_brings_only_what_changed() {
         let (mut terminal, mut camera, mut frame) = film(3, 2, b"one\r\ntwo");
         terminal.vt_write(b"\rTWO");
-        let update = camera.shoot(&terminal, false).unwrap().0;
+        let update = camera.shoot(&terminal, CELL, false).unwrap().update;
         assert_eq!(update.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
         frame.apply(update);
         assert_eq!(frame.text(), "one\nTWO");
-        assert_eq!(camera.shoot(&terminal, true).unwrap().0.lines.len(), 2, "a window that just came needs it all");
+        assert_eq!(
+            camera.shoot(&terminal, CELL, true).unwrap().update.lines.len(),
+            2,
+            "a window that just came needs it all"
+        );
     }
 
     /// As editors do, and what is being typed has to go somewhere all the same.
     #[test]
     fn a_hidden_cursor_is_still_somewhere() {
         let (mut terminal, mut camera, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
-        let (update, extras) = camera.shoot(&terminal, false).unwrap();
+        let Shot { update, extras, .. } = camera.shoot(&terminal, CELL, false).unwrap();
         assert_eq!((update.cursor, extras.caret), (None, Some([3, 1])));
         terminal.vt_write("\x1b[?25h\r日\x1b[D".as_bytes());
-        let (update, extras) = camera.shoot(&terminal, false).unwrap();
+        let Shot { update, extras, .. } = camera.shoot(&terminal, CELL, false).unwrap();
         assert_eq!(extras.caret, Some([0, 1]), "in the first of its two cells");
         assert_eq!(update.cursor.map(|cursor| [cursor.col, cursor.row]), extras.caret);
     }
@@ -194,10 +258,10 @@ mod tests {
     fn a_selection_alone_is_a_change_too() {
         let (terminal, mut camera, mut frame) = film(5, 2, b"one\r\ntwo");
         terminal.set_selection(terminal.select_all().unwrap()).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap().0);
+        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
         assert_eq!(frame.selected, [Some([0, 4]), Some([0, 2])]);
         terminal.set_selection(None).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap().0);
+        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
         assert_eq!(frame.selected, [None, None]);
     }
 
@@ -205,7 +269,7 @@ mod tests {
     fn a_narrower_screen_reflows_what_was_written() {
         let (mut terminal, mut camera, mut frame) = film(6, 2, b"abcdef");
         terminal.resize(3, 2, 10, 20).unwrap();
-        frame.apply(camera.shoot(&terminal, false).unwrap().0);
+        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
         assert_eq!((frame.cols, frame.cells.len()), (3, 6));
         assert_eq!(frame.text(), "abc\ndef");
     }
@@ -231,5 +295,56 @@ mod tests {
         let (_, _, frame) = film(2, 1, b"\x1b[31ma\x1b[1mb");
         assert!(frame.cells[1].look.bold);
         assert_eq!(frame.cells[1].fg, frame.cells[0].fg);
+    }
+
+    /// A terminal of 20 columns that takes images, with this printed on it, and what a window has to
+    /// draw then.
+    fn draw(output: &str) -> (Terminal<'static>, Vec<Placement>) {
+        let mut terminal = Terminal::new(20, 5).unwrap();
+        terminal.resize(20, 5, CELL[0].into(), CELL[1].into()).unwrap();
+        terminal.set_kitty_image_storage_limit(Some(1_000_000)).unwrap();
+        terminal.vt_write(output.as_bytes());
+        let shot = Camera::new().unwrap().shoot(&terminal, CELL, true).unwrap();
+        assert_eq!(shot.images.len(), shot.extras.placements.len());
+        (terminal, shot.extras.placements)
+    }
+
+    /// Four red pixels, two in each of two rows.
+    const RED: &str = "f=24,s=2,v=2;/wAA/wAA/wAA/wAA";
+
+    #[test]
+    fn an_image_is_where_it_was_printed_and_goes_out_of_sight_with_the_text() {
+        let (mut terminal, placements) = draw(&format!("ab\x1b_Ga=T,c=3,r=2,q=2,{RED}\x1b\\"));
+        let [placement] = placements[..] else { panic!("one image, not {placements:?}") };
+        assert_eq!((placement.at, placement.size), ([20, 0], [30, 40]));
+        assert_eq!((placement.from, placement.layer), ([[0, 0], [2, 2]], Layer::AboveText));
+        terminal.vt_write(b"\x1b[5;1H\n");
+        let mut camera = Camera::new().unwrap();
+        let shot = camera.shoot(&terminal, CELL, true).unwrap();
+        assert_eq!(shot.extras.placements[0].at, [20, -20], "half of it still shows");
+        terminal.vt_write(b"\n");
+        assert_eq!(camera.shoot(&terminal, CELL, false).unwrap().images, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn images_come_from_the_back_to_the_front() {
+        let image = |id: u32, z: i32| format!("\x1b_Ga=T,i={id},z={z},q=2,{RED}\x1b\\");
+        let (_, placements) = draw(&[image(1, 5), image(2, -1), image(3, i32::MIN), image(4, 1)].concat());
+        let layers: Vec<_> = placements.iter().map(|placement| placement.layer).collect();
+        assert_eq!(layers, [Layer::Back, Layer::BelowText, Layer::AboveText, Layer::AboveText]);
+        assert!(placements[2].picture > placements[3].picture, "the later one is behind, by its z");
+    }
+
+    /// How images get through tmux: the picture is sent past it, and the text says where it goes.
+    #[test]
+    fn placeholders_show_their_image_and_no_text() {
+        let row = |row: char| format!("\u{10eeee}{row}\u{305}\u{10eeee}{row}\u{30d}");
+        let text = format!("\x1b[38;5;7m{}\r\n{}\x1b[0m", row('\u{305}'), row('\u{30d}'));
+        let (terminal, placements) = draw(&format!("\x1b_Ga=T,U=1,i=7,c=2,r=2,q=2,{RED}\x1b\\{text}"));
+        let bottom = placements.iter().map(|one| one.at[1] + i32::try_from(one.size[1]).unwrap()).max();
+        assert_eq!((placements[0].at, bottom), ([0, 10], Some(30)), "a square in the middle of a tall box");
+        let mut frame = Frame::default();
+        frame.apply(Camera::new().unwrap().shoot(&terminal, CELL, true).unwrap().update);
+        assert_eq!(frame.text(), "");
     }
 }

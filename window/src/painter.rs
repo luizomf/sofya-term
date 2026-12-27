@@ -1,11 +1,11 @@
 //! Draws a [`Frame`] with one instanced draw call: backgrounds, then characters, then
-//! the cursor.
+//! the cursor. Pictures go between these, and break it into a few.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
 use compact_str::ToCompactString;
-use sofya_wire::{Cell, Frame, Link, Look, Rgb, Shape, Underline};
+use sofya_wire::{Cell, Frame, Layer, Link, Look, Rgb, Shape, Underline};
 
 use winit::window::Window;
 
@@ -14,6 +14,7 @@ use crate::{
     fit::Metrics,
     font::{self, Image, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
+    pictures::Pictures,
     theme::SELECTED,
 };
 
@@ -145,47 +146,40 @@ pub struct Painter {
     glyphs: Glyphs,
     /// Kept between frames for its memory.
     quads: Vec<Quad>,
+    layers: Layers,
+    pictures: Pictures,
+}
+
+/// How many of a scene's rectangles come before the pictures of each layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Layers {
+    back: usize,
+    below_text: usize,
+    above_text: usize,
 }
 
 impl Painter {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat, font_size: f32) -> Self {
         let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
         let shader = device.create_shader_module(wgpu::include_wgsl!("painter.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cells"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Quad>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &Quad::ATTRIBUTES,
-                })],
+        let pipeline = new_pipeline(
+            &device,
+            &shader,
+            format,
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<Quad>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &Quad::ATTRIBUTES,
             },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: None,
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         let glyphs = Glyphs::new(font_size);
         let atlas = new_atlas(&device, glyphs.height());
         atlas.unmap();
         let size = [0, 0];
         let bindings = bind(&device, &pipeline, size, &atlas);
-        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![] }
+        let pictures = Pictures::new(device.clone(), format);
+        let layers = Layers::default();
+        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![], layers, pictures }
     }
 
     /// Sets the size of the font, in physical pixels, and returns the size of a cell.
@@ -200,6 +194,8 @@ impl Painter {
     /// Paints `scene`, and `marks` over it, on the whole of `target`, which is `size` pixels.
     pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: &[Mark]) {
         let quads = self.prepare(size, scene, marks);
+        self.pictures.prepare(scene.frame, size, scene.origin);
+        let screen = self.screen(size, scene);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cells"),
@@ -211,12 +207,38 @@ impl Painter {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
-        pass.set_vertex_buffer(0, quads.slice(..));
-        pass.draw(0..4, 0..u32::try_from(self.quads.len()).unwrap_or(u32::MAX));
+        let mut drawn = 0;
+        let mut draw = |pass: &mut wgpu::RenderPass<'_>, until: usize| {
+            let until = u32::try_from(until).unwrap_or(u32::MAX);
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bindings, &[]);
+            pass.set_vertex_buffer(0, quads.slice(..));
+            pass.set_scissor_rect(0, 0, size[0], size[1]);
+            pass.draw(0..4, drawn..until);
+            drawn = until;
+        };
+        if !self.pictures.is_empty() {
+            let Layers { back, below_text, above_text } = self.layers;
+            for (until, layer) in [(back, Layer::Back), (below_text, Layer::BelowText), (above_text, Layer::AboveText)]
+            {
+                draw(&mut pass, until);
+                self.pictures.draw(&mut pass, layer, screen.clone());
+            }
+        }
+        draw(&mut pass, self.quads.len());
         drop(pass);
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// The pixels that belong to the program, across and down.
+    fn screen(&self, size: [u32; 2], Scene { frame, origin, .. }: Scene<'_>) -> [Range<u32>; 2] {
+        let cell = self.glyphs.metrics().cell;
+        let along = |start: i16, step: u16, count: usize, most: u32| {
+            let start = u32::try_from(start).unwrap_or(0).min(most);
+            let length = u32::try_from(count).unwrap_or(u32::MAX).saturating_mul(step.into());
+            start..start.saturating_add(length).min(most)
+        };
+        [along(origin[0], cell[0], frame.cols.into(), size[0]), along(origin[1], cell[1], frame.rows().len(), size[1])]
     }
 
     pub fn present(&self, texture: wgpu::SurfaceTexture) {
@@ -271,9 +293,18 @@ impl Painter {
         let mut uploads = vec![];
         let mut emptied = false;
         self.glyphs.begin();
-        while let Err(pause) = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads)
-            .and_then(|()| cover(marks, &mut self.glyphs, &mut uploads, &mut self.quads))
-        {
+        loop {
+            let layers = compose(scene, &mut self.glyphs, &mut uploads, &mut self.quads);
+            let pause = match layers {
+                Ok(layers) => {
+                    self.layers = layers;
+                    match cover(marks, &mut self.glyphs, &mut uploads, &mut self.quads) {
+                        Ok(()) => break,
+                        Err(pause) => pause,
+                    }
+                }
+                Err(pause) => pause,
+            };
             if pause == Pause::Crowded {
                 self.glyphs.prepare(texts(scene.frame));
                 continue;
@@ -342,6 +373,40 @@ impl Painter {
     }
 }
 
+/// One that draws rectangles, each of them an instance.
+pub fn new_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+    instances: wgpu::VertexBufferLayout<'_>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: None,
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(instances)],
+        },
+        primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: None,
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// It comes mapped.
 fn new_atlas(device: &wgpu::Device, height: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -376,7 +441,7 @@ fn bind(
 }
 
 /// A buffer that holds `bytes`, which can't be empty.
-fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8]) -> wgpu::Buffer {
+pub fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8]) -> wgpu::Buffer {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: bytes.len() as u64,
@@ -388,13 +453,13 @@ fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8])
     buffer
 }
 
-/// Turns the frame into rectangles.
+/// Turns the frame into rectangles, and says where its pictures go among them.
 fn compose(
     scene: Scene<'_>,
     glyphs: &mut Glyphs,
     uploads: &mut Vec<Upload>,
     quads: &mut Vec<Quad>,
-) -> Result<(), Pause> {
+) -> Result<Layers, Pause> {
     let Scene { frame, cursor: look, composing, link, origin } = scene;
     let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
@@ -405,21 +470,10 @@ fn compose(
     };
     quads.clear();
     quads.push(Quad::solid([0, 0], [u16::MAX >> 1; 2], frame.background));
+    let mut layers = Layers { back: quads.len(), ..Layers::default() };
 
-    for (y, row) in frame.rows().enumerate() {
-        let mut x = 0;
-        for run in row.chunk_by(|a, b| a.bg == b.bg) {
-            if let Some(color) = run[0].bg {
-                let cells = u16::try_from(run.len()).unwrap_or(u16::MAX);
-                quads.push(Quad::solid(place(x, y), [width.saturating_mul(cells), height], color));
-            }
-            x += run.len();
-        }
-        if let Some([start, end]) = selected(frame, y) {
-            let cells = end.saturating_sub(start).saturating_add(1);
-            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], SELECTED.background));
-        }
-    }
+    backgrounds(frame, [width, height], place, quads);
+    layers.below_text = quads.len();
     if let Some(link) = link {
         let first = usize::from(link.start[1]) * usize::from(frame.cols) + usize::from(link.start[0]);
         for index in first..frame.cells.len().min(first + usize::from(link.cells)) {
@@ -471,11 +525,13 @@ fn compose(
                 quads,
             )?;
         }
-        return Ok(());
+        layers.above_text = quads.len();
+        return Ok(layers);
     }
-    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Ok(()) };
+    layers.above_text = quads.len();
+    let Some(cursor) = frame.cursor.filter(|_| look != CursorLook::Hidden) else { return Ok(layers) };
     let (x, y) = (usize::from(cursor.col), usize::from(cursor.row));
-    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(()) };
+    let Some(cell) = frame.cells.get(y * usize::from(frame.cols) + x) else { return Ok(layers) };
     let at = place(x, y);
     let line = underline[1];
     let wide = if cell.look.wide { 2 * width } else { width };
@@ -496,7 +552,31 @@ fn compose(
             write(cell, roomy(row, x), at, cell.bg.unwrap_or(frame.background), quads)?;
         }
     }
-    Ok(())
+    layers.above_text = quads.len();
+    Ok(layers)
+}
+
+/// Those of the cells that have one, and of what's selected.
+fn backgrounds(
+    frame: &Frame,
+    [width, height]: [u16; 2],
+    place: impl Fn(usize, usize) -> [i16; 2],
+    quads: &mut Vec<Quad>,
+) {
+    for (y, row) in frame.rows().enumerate() {
+        let mut x = 0;
+        for run in row.chunk_by(|a, b| a.bg == b.bg) {
+            if let Some(color) = run[0].bg {
+                let cells = u16::try_from(run.len()).unwrap_or(u16::MAX);
+                quads.push(Quad::solid(place(x, y), [width.saturating_mul(cells), height], color));
+            }
+            x += run.len();
+        }
+        if let Some([start, end]) = selected(frame, y) {
+            let cells = end.saturating_sub(start).saturating_add(1);
+            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], SELECTED.background));
+        }
+    }
 }
 
 /// Adds what goes over it.
@@ -564,7 +644,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Cursor, Extras};
+    use sofya_wire::{Cursor, Extras, Picture, Placement};
 
     use super::*;
     use crate::shot;
@@ -723,6 +803,57 @@ mod tests {
         let pixels = painter.shot([4, 1], scene, &marks).expect("a picture");
         let colors: Vec<_> = pixels.chunks(4).map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
         assert_eq!(colors, [[200, 100, 50], [0, 0, 0], [200, 100, 50], [0, 0, 255]]);
+    }
+
+    #[test]
+    fn pictures_go_between_the_layers_and_stay_on_the_screen() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
+        let picture = |color: [u8; 4]| Picture { size: [1, 1], pixels: color.into() };
+        let placement = |picture, layer, col: u32| Placement {
+            picture,
+            layer,
+            at: [i32::try_from(col * width).unwrap(), 0],
+            size: [width, 10 * height],
+            from: [[0, 0], [1, 1]],
+        };
+        // Four cells with a background, then four without; in each group, a picture on all but the first.
+        let red = Some([255, 0, 0]);
+        let cells = (0..8).map(|col| cell(if col % 4 == 2 { "\u{2588}" } else { "" }, red.filter(|_| col < 4)));
+        let placements = (0..8).map(|col| {
+            let layer = [Layer::Back, Layer::Back, Layer::BelowText, Layer::AboveText][col as usize % 4];
+            placement(if col % 4 == 0 { 9 } else { u64::from(col % 4 == 3) }, layer, col)
+        });
+        let extras = Extras { placements: placements.collect(), ..Extras::default() };
+        let pictures = [(0, picture([0, 0, 255, 255])), (1, picture([0, 255, 0, 128]))].into();
+        let frame = Frame { cols: 8, cells: cells.collect(), extras, pictures, ..Frame::default() };
+        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+        let pixels = painter.shot([8 * width, 2 * height], scene, &[]).expect("a picture");
+        let at = |col: u32, y: u32| {
+            let start = ((y * 8 * width + col * width + width / 2) * 4) as usize;
+            [pixels[start], pixels[start + 1], pixels[start + 2]]
+        };
+        let row: Vec<_> = (0..8).map(|col| at(col, height / 2)).collect();
+        assert_eq!(row[..4], [[255, 0, 0], [255, 0, 0], [9; 3], [127, 128, 0]], "over a background");
+        assert_eq!(row[4..], [[0; 3], [0, 0, 255], [9; 3], [0, 128, 0]], "over nothing");
+        assert!((0..8).all(|col| at(col, height + 1) == [0; 3]), "there is one row of cells");
+    }
+
+    #[test]
+    fn a_picture_is_scaled_and_shows_the_part_asked_for() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let shades = [0, 100, 200, 40].map(|level: u8| [level, level, level, 255]).concat();
+        let mut show = |size: [u32; 2], from| {
+            let placement = Placement { picture: 1, layer: Layer::AboveText, at: [0, 0], size, from };
+            let extras = Extras { placements: vec![placement], ..Extras::default() };
+            let pictures = [(1, Picture { size: [4, 1], pixels: shades.clone() })].into();
+            let frame = Frame { cols: 1, cells: vec![cell("", None)], extras, pictures, ..Frame::default() };
+            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+            let pixels = painter.shot([4, 1], scene, &[]).expect("a picture");
+            pixels.chunks(4).map(|pixel| pixel[0]).collect::<Vec<_>>()
+        };
+        assert_eq!(show([4, 1], [[0, 0], [4, 1]]), [0, 100, 200, 40], "as it is");
+        assert_eq!(show([4, 1], [[1, 0], [2, 1]]), [75, 125, 175, 160], "twice as wide, from its middle");
     }
 
     /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large

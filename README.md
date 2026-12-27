@@ -98,13 +98,20 @@ One that says how far it is (OSC 9;4) gets a line along the top: blue, red when 
 when it waits, and darker when it doesn't know how long it will take.
 
 In tmux, a program has to send notifications past it (`allow-passthrough on`), and tmux tells of the
-progress of the pane in front if its settings say that the terminal knows it:
-`set -as terminal-features 'xterm-256color:progressbar'`.
+progress of the pane in front.
+
+Programs can show images (the Kitty protocol, as in Ghostty: no sixel), still or moving, and keep 128
+MB of them in each of the terminal's two screens; the oldest go first. `kitten icat`, `timg`, yazi and
+snacks.nvim do. In tmux they need `allow-passthrough on`, `timg` needs `-pk`, and snacks.nvim, when
+tmux has `extended-keys on`, needs `SNACKS_GHOSTTY=1` in its variables.
+
+Asked for its name (XTVERSION), Sofya says `ghostty 1.4.0 (sofya …)`: programs that know what a
+terminal can do by its name know that one, and what answers inside is Ghostty's. tmux is one of them,
+and lets links, progress and whole frames through. `TERM_PROGRAM` is `sofya`.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
-Links whose text isn't their address (OSC 8) open too. tmux drops them unless its settings say that
-the terminal knows them: `set -as terminal-features 'xterm-256color:hyperlinks'`.
+Links whose text isn't their address (OSC 8) open too.
 
 ## Permissions
 
@@ -133,6 +140,10 @@ there it waits for you. **Inside tmux the question never comes**, in Sofya or an
 tmux says that it tells pastes apart, and then types them into whatever is in the pane. Read what
 you paste into `sh` or an old ssh there.
 
+A program may ask for an image by the name of its file, as in Ghostty, and one far away, over ssh, may
+too. It hears whether that worked, never what's in the file. One that says that the file is temporary
+has it deleted, if it's in the temporary folder and has `tty-graphics-protocol` in its path.
+
 ## Less safe than in Ghostty
 
 - **There is no secure keyboard entry.** Ghostty turns it on at a password prompt, so that no other
@@ -158,7 +169,8 @@ in a directory that only its user can enter (`$XDG_RUNTIME_DIR/sofya`, or
 and folder it was in, and the command it was opened with, arguments included. A copy of the app
 outside an Applications folder uses `sofya-dev` instead, and leaves your sessions alone. A frame
 carries only the rows that changed, and one is made only when the window took the last: a slow
-window skips frames, and never holds the shell. The window sends its colors when it attaches, since
+window skips frames, and never holds the shell. An image is sent once, before the first frame that
+shows it, and forgotten by the window with the first that doesn't. The window sends its colors when it attaches, since
 programs ask for them.
 
 A shell keeps the server it was born with, so a new build has to go on with the servers of older

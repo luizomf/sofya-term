@@ -27,6 +27,7 @@ mod memory;
 mod note;
 mod open;
 mod painter;
+mod pictures;
 mod question;
 mod quit;
 mod row;

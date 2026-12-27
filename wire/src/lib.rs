@@ -15,10 +15,11 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-pub use frame::{Cell, Cursor, Extras, Frame, Line, Look, Progress, Shape, State, Underline, Update};
+pub use frame::{
+    Cell, Cursor, Extras, Frame, Layer, Line, Look, Picture, Placement, Progress, Shape, State, Underline, Update,
+};
 pub use place::{Place, listen};
-pub use post::Inbox;
-pub use post::pack;
+pub use post::{Inbox, ROOM, pack};
 
 /// The versions of the messages that this build speaks.
 ///
@@ -105,6 +106,27 @@ pub enum Reply {
     Bell,
     /// A program has something to say to its user, who may be elsewhere.
     Notice(Notice),
+    /// The next piece of a picture that the next screen shows for the first time.
+    Pixels {
+        /// Another one, or other pixels in its place, never has this number.
+        picture: u64,
+        size: [u32; 2],
+        #[serde(with = "bytes")]
+        pixels: Vec<u8>,
+    },
+}
+
+/// Bytes all at once. One by one, a picture would take a hundred times longer.
+mod bytes {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_bytes(bytes)
+    }
+
+    pub fn deserialize<'from, D: Deserializer<'from>>(from: D) -> Result<Vec<u8>, D::Error> {
+        <&[u8]>::deserialize(from).map(<[u8]>::to_vec)
+    }
 }
 
 impl Reply {
@@ -113,7 +135,7 @@ impl Reply {
     pub const fn since(&self) -> u32 {
         match self {
             Self::Update(_) | Self::Clipboard(_) | Self::Link(_) | Self::Refused(_) => 2,
-            Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) => 3,
+            Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) | Self::Pixels { .. } => 3,
         }
     }
 }

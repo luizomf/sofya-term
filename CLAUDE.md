@@ -48,7 +48,8 @@ next one of us hears about it right away.
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
 writes the titles. The painter gets a scene and some marks to put over it, rectangles and images, and
-knows of none of these. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one shell,
+knows of none of these. What programs show with the Kitty protocol is a `Picture` in the code, and
+`pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one shell,
 and `note.rs` what's written down of it for the next window.
 
 The app outlives its windows: `app.rs` has them all, `door.rs` hears from a `sofya` that somebody types, and

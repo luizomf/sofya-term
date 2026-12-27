@@ -12,8 +12,8 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Notice, Place, Pointer, Progress, Reply, Request, Scroll, Size,
-    State, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Notice, Picture, Place, Pointer, Progress, Reply, Request, Scroll,
+    Size, State, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -158,10 +158,8 @@ impl Window {
         while !done(&self.frame) {
             assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
             match self.hear() {
-                Some(Reply::Screen(update, extras)) => {
-                    self.frame.apply(update);
-                    self.frame.extras = extras;
-                }
+                Some(Reply::Screen(update, extras)) => self.frame.show(update, extras),
+                Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
             }
@@ -391,25 +389,80 @@ fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
     window.see("E[48;6;38;60;190t");
 }
 
-/// It would send them, and leave a hole where each should be. The question after it, which has an
-/// answer, shows that the first has none: on both screens, and after a reset.
+/// On both screens, and after a reset, which must not turn images off.
 #[test]
-fn a_program_that_asks_whether_we_draw_images_hears_nothing() {
-    let ask = "\\033_Gi=31,a=q,s=1,v=1,f=24,t=d;AAAA\\033\\\\\\033[5n";
+fn a_program_that_asks_whether_we_draw_images_hears_yes() {
+    let ask = "\\033_Gi=31,a=q,s=1,v=1,f=24,t=d;AAAA\\033\\\\";
     let script = format!(
         "stty raw -echo; for before in '' '\\033[?1049h' '\\033c' '\\033[?1049h'; do printf \"$before\"; \
-         printf '{ask}'; head -c 4 | tr '\\033' E; done; printf ' done'; sleep 60"
+         printf '{ask}'; head -c 12 | tr '\\033' E; done; printf ' done'; sleep 60"
     );
     let server = Server::start("images", &sh(&script));
     let mut window = server.window();
     window.see("done");
-    assert_eq!(window.frame.text().trim(), "E[0n done");
+    assert_eq!(window.frame.text().trim(), "E_Gi=31;OKE\\ done");
+}
+
+/// The picture on the screen, when there's one.
+fn picture(frame: &Frame) -> Option<&Picture> {
+    frame.pictures.get(&frame.extras.placements.first()?.picture)
 }
 
 #[test]
+fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
+    // Red and blue, in PNG.
+    const PIXELS: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==";
+    let script =
+        format!("printf '\\033_Ga=T,f=100,q=2;{PIXELS}\\033\\\\'; read x; printf '\\033_Ga=d\\033\\\\'; sleep 60");
+    let server = Server::start("image", &sh(&script));
+    let red_and_blue = Picture { size: [2, 1], pixels: vec![255, 0, 0, 255, 0, 0, 255, 255] };
+    let mut window = server.window();
+    window.until(|frame| picture(frame).is_some(), "an image");
+    assert_eq!(picture(&window.frame), Some(&red_and_blue));
+    window.type_in("more");
+    window.see("more");
+    assert_eq!(picture(&window.frame), Some(&red_and_blue), "it isn't sent again");
+    drop(window);
+    let mut window = server.window();
+    window.until(|frame| picture(frame).is_some(), "an image");
+    assert_eq!(picture(&window.frame), Some(&red_and_blue), "to one that comes later");
+    window.type_in("\r");
+    window.until(|frame| frame.extras.placements.is_empty(), "no image");
+}
+
+#[test]
+fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
+    let script = "f=$(mktemp); head -c 4000000 /dev/zero | tr '\\0' a > $f; \
+                  printf '\\033_Ga=T,f=32,s=1000,v=1000,t=f,q=2;%s\\033\\\\' $(printf $f | base64); \
+                  read x; rm $f; sleep 60";
+    let server = Server::start("large-image", &sh(script));
+    let mut window = server.window();
+    window.until(|frame| picture(frame).is_some(), "an image");
+    let found = picture(&window.frame).unwrap();
+    assert_eq!((found.size, found.pixels.len()), ([1000, 1000], 4_000_000));
+    assert!(found.pixels.iter().all(|byte| *byte == b'a'));
+    window.type_in("\r");
+    window.ask(&Request::Clear);
+    window.until(|frame| frame.extras.placements.is_empty(), "no image");
+}
+
+#[test]
+fn an_image_that_moves_goes_on_by_itself() {
+    let script = "printf '\\033_Ga=T,i=1,f=24,s=1,v=1,q=2;/wAA\\033\\\\\\033_Ga=f,i=1,f=24,s=1,v=1,z=40,q=2;AAD/\\033\\\\'; \
+                  printf '\\033_Ga=a,i=1,r=1,z=40,s=3,v=1,q=2\\033\\\\'; sleep 60";
+    let server = Server::start("moving-image", &sh(script));
+    let mut window = server.window();
+    for color in [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]] {
+        window.until(|frame| picture(frame).is_some_and(|picture| picture.pixels == color), "the next picture");
+    }
+}
+
+/// Programs pick how to draw by it, and tmux what to let through.
+#[test]
 fn a_program_that_asks_our_name_gets_it() {
-    let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 16 | tr '\\033' E; sleep 60"));
-    server.window().see("EP>|sofya 0");
+    let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 30 | tr '\\033' E; sleep 60"));
+    server.window().see("EP>|ghostty 1.4.0 (sofya 0");
 }
 
 #[test]
@@ -888,18 +941,17 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     assert!(late < Duration::from_millis(100), "it went on for {late:?}");
 }
 
-/// It only passes them on to a terminal that it was told knows them.
+/// It only passes them on to a terminal that knows them, and tells that by our name.
 #[test]
 #[ignore = "it needs tmux"]
-fn a_link_with_another_text_gets_through_tmux() {
+fn links_and_progress_get_through_tmux() {
     let socket = format!("sofya-link-{}", std::process::id());
     let tmux = Tmux(&socket);
-    let script = "printf '\\033]8;;https://example.com/hidden\\033\\\\text\\033]8;;\\033\\\\'; sleep 60";
-    let features = ["set", "-s", "terminal-features[4]", "xterm-256color:hyperlinks", ";"];
-    let start = [&["tmux", "-f", "/dev/null", "-L", tmux.0][..], &features, &["new-session", script]].concat();
-    let server = Server::start("link", &start);
+    let script = "sleep 1; printf '\\033]9;4;1;50\\033\\\\\\033]8;;https://example.com/hidden\\033\\\\text\\033]8;;\\033\\\\'; sleep 60";
+    let server = Server::start("link", &["tmux", "-f", "/dev/null", "-L", tmux.0, "new-session", script]);
     let mut window = server.window();
     window.see("text");
+    window.until(|frame| frame.extras.progress.is_some_and(|progress| progress.percent == Some(50)), "half of it");
     window.ask(&Request::Find([1, 0]));
     let link = loop {
         if let Reply::Link(link) = window.hear().expect("the server is there") {
@@ -907,6 +959,22 @@ fn a_link_with_another_text_gets_through_tmux() {
         }
     };
     assert_eq!((link.address.as_str(), link.start, link.cells), ("https://example.com/hidden", [0, 0], 4));
+}
+
+/// Sent past tmux, and shown where the characters that stand for it are, which tmux moves.
+#[test]
+#[ignore = "it needs tmux"]
+fn an_image_gets_through_tmux() {
+    let socket = format!("sofya-image-{}", std::process::id());
+    let tmux = Tmux(&socket);
+    let script = "printf '\\033Ptmux;\\033\\033_Ga=T,U=1,i=7,c=1,r=1,f=24,s=1,v=1,q=2;/wAA\\033\\033\\\\\\033\\\\'; \
+                  printf 'one\\r\\n\\033[38;5;7m\\364\\216\\273\\256\\314\\205\\314\\205\\033[0m'; sleep 60";
+    let pass = ["set", "-g", "allow-passthrough", "on", ";"];
+    let start = [&["tmux", "-f", "/dev/null", "-L", tmux.0][..], &pass, &["new-session", script]].concat();
+    let server = Server::start("tmux-image", &start);
+    let mut window = server.window();
+    window.until(|frame| picture(frame).is_some_and(|picture| picture.pixels == [255, 0, 0, 255]), "an image");
+    assert!((20..40).contains(&window.frame.extras.placements[0].at[1]), "in the second row");
 }
 
 #[test]

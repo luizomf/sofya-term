@@ -2,6 +2,7 @@
 //! until one of them has something to say.
 
 use std::{
+    borrow::Cow,
     env,
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -26,6 +27,7 @@ use libghostty_vt::{
     },
     focus,
     key::Encoder,
+    kitty::graphics::{Image, ImageFormat},
     mode::Mode,
     paste,
     report::SizeReportSize,
@@ -43,7 +45,7 @@ use crate::{
     guest::{Guest, write_some},
     hand::{self, Hand},
     keys::encode,
-    screen::Camera,
+    screen::{Camera, Shot},
     words,
 };
 
@@ -57,6 +59,9 @@ const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
 const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
 const SCROLLBACK_LINES: usize = 30_000;
+/// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
+/// images go.
+const IMAGES: u64 = 128_000_000;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
 /// scrolls alone, colors, no cursor, and the mouse, the focus and the keys in its own terms.
 const TIDY: &str = "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004l\x1b[=0u\x1b[>4;0m";
@@ -293,8 +298,11 @@ impl OnPtyWrite for Wishes {
 }
 
 impl OnXtversion for Wishes {
+    /// What answers inside is Ghostty's, and programs know what that one can do: tmux lets links, progress
+    /// and whole frames through, and the ones that show images dare to. Ours alone, they take for a
+    /// terminal that can do nothing. `TERM_PROGRAM` tells the two apart.
     fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
-        Some(concat!("sofya ", env!("CARGO_PKG_VERSION")).as_bytes())
+        Some(concat!("ghostty 1.4.0 (sofya ", env!("CARGO_PKG_VERSION"), ")").as_bytes())
     }
 }
 
@@ -333,16 +341,26 @@ struct Session {
     held_since: Option<Instant>,
     next_frame: Instant,
     next_tick: Instant,
+    /// For what moves in the images: when that began, and since then, when the next picture of it is due.
+    born: Instant,
+    next_picture: Option<Duration>,
 }
 
 impl Session {
     fn new(pty: Pty, size: Size, colors: &Colors, guests: Vec<Guest>) -> Outcome<Self> {
         let mut terminal = Terminal::new(size.cols, size.rows)?;
+        // Only this tells it how large a cell is, and so where an image goes.
+        terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
         // Whichever limit comes first wins, and the default one for bytes holds a few hundred lines.
         terminal.set_scrollback_max_bytes(Some(usize::MAX))?;
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
-        // Nothing here draws images, so nobody may be told that they can be drawn.
-        terminal.set_kitty_image_storage_limit(0)?;
+        // From wherever Ghostty takes them too. A program that shows a file only names it, and waits for
+        // an answer; the temporary ones are deleted once they're read, if their name says they may.
+        terminal
+            .set_kitty_image_storage_limit(Some(IMAGES))?
+            .allow_kitty_image_from_file(true)?
+            .allow_kitty_image_from_shared_mem(true)?
+            .set_kitty_image_temp_file_dir(Some(env::temp_dir().as_path()))?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
@@ -369,6 +387,8 @@ impl Session {
             held_since: None,
             next_frame: Instant::now(),
             next_tick: Instant::now(),
+            born: Instant::now(),
+            next_picture: None,
         };
         session.paint(colors)?;
         Ok(session)
@@ -455,6 +475,7 @@ impl Session {
             self.forget_progress()?;
             self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
+            self.animate()?;
             self.show()?;
             if over {
                 return Ok(());
@@ -473,7 +494,9 @@ impl Session {
         let tick = self.hand.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
         let progress = self.terminal.effect_handler::<Wishes>()?.progress;
         let progress = progress.map(|(_, since)| LONGEST_PROGRESS.saturating_sub(since.elapsed()));
-        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).min())?;
+        let picture = self.next_picture.filter(|_| self.guests.iter().any(Guest::ready));
+        let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()));
+        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
         let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
@@ -637,6 +660,7 @@ impl Session {
             return Ok(());
         }
         self.terminal.set_selection(None)?;
+        self.terminal.vt_write(b"\x1b_Ga=d,d=A,q=2\x1b\\"); // every image, wherever it is
         if self.terminal.is_cursor_at_prompt()? {
             self.terminal.vt_write(b"\x1b[2J\x1b[3J"); // the first may put lines where the second looks
             self.outgoing.push(b'\x0c');
@@ -663,6 +687,18 @@ impl Session {
             self.hand.tick(&self.terminal, self.size)?;
             self.next_tick = Instant::now() + hand::TICK;
             self.stale = true;
+        }
+        Ok(())
+    }
+
+    /// Moves the images that move, while somebody looks.
+    fn animate(&mut self) -> Outcome<()> {
+        let now = self.born.elapsed();
+        let due = self.next_picture.is_some_and(|next| next <= now);
+        if (due || self.stale) && self.guests.iter().any(Guest::ready) {
+            let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+            self.next_picture = self.terminal.kitty_graphics()?.tick_animation(now)?.map(Duration::from_millis);
+            self.stale |= due;
         }
         Ok(())
     }
@@ -721,11 +757,17 @@ impl Session {
             return Ok(());
         }
         let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
-        let (mut update, mut extras) = self.camera.shoot(&self.terminal, window.fresh)?;
+        let Shot { mut update, mut extras, images } =
+            self.camera.shoot(&self.terminal, self.size.cell, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
         self.stale = false;
         self.next_frame = Instant::now() + FRAME;
+        let mut images = images.into_iter();
+        extras.placements.retain(|placement| {
+            let image = images.next().unwrap_or_default();
+            window.has(placement.picture) || give(window, &self.terminal, image, placement.picture)
+        });
         let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
         extras.progress = wishes.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
@@ -739,6 +781,31 @@ impl Session {
         }
         Ok(())
     }
+}
+
+/// Sends an image to a window that doesn't have it. False if there's nothing to show yet: the program
+/// may still be sending it.
+fn give(window: &mut Guest, terminal: &Terminal<'_>, image: u32, picture: u64) -> bool {
+    let Ok(graphics) = terminal.kitty_graphics() else { return false };
+    let Some(image) = graphics.image(image) else { return false };
+    let Some((size, pixels)) = pixels(&image) else { return false };
+    window.give(picture, size, &pixels).is_ok() // if it's gone, the next `poll` says so
+}
+
+/// How large an image is, and its pixels, with four bytes for each.
+fn pixels<'g>(image: &'g Image<'_>) -> Option<([u32; 2], Cow<'g, [u8]>)> {
+    let (size, data) = ([image.width().ok()?, image.height().ok()?], image.data().ok()??);
+    let pixels: Cow<'_, [u8]> = match image.format().ok()? {
+        ImageFormat::Rgba => data.into(),
+        ImageFormat::Rgb => data.as_chunks().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect(),
+        ImageFormat::GrayAlpha => {
+            data.as_chunks().0.iter().flat_map(|[level, a]| [*level, *level, *level, *a]).collect()
+        }
+        ImageFormat::Gray => data.iter().flat_map(|level| [*level, *level, *level, 255]).collect(),
+        _ => return None,
+    };
+    let expected = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
+    (expected == Some(pixels.len()) && !pixels.is_empty()).then_some((size, pixels))
 }
 
 const fn vt([r, g, b]: Rgb) -> VtRgb {
