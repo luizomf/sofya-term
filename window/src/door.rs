@@ -15,12 +15,10 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use sofya_wire::{Inbox, listen, pack};
+use sofya_panes::{List, listen};
+use sofya_wire::{Inbox, pack};
 
-use crate::{
-    Outcome,
-    sessions::{SpawnRequest, directory},
-};
+use crate::{Outcome, sessions::SpawnRequest};
 
 /// How long either side waits for what the other has ready.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -35,6 +33,8 @@ pub enum Ask {
     Open(SpawnRequest),
     /// This app has started, and wants the door. No answer when the other leaves it.
     Door,
+    /// Shows this pane.
+    Show(u32),
 }
 
 /// None if all went well, or why it didn't.
@@ -59,9 +59,8 @@ impl Caller {
     }
 }
 
-/// Not `.sock`, which is how a session is found.
-pub fn door() -> Outcome<PathBuf> {
-    Ok(directory()?.join("door"))
+pub fn door(list: &List) -> PathBuf {
+    list.state().join("door")
 }
 
 /// Asks the app that runs. None if there isn't one, or it left instead of answering.
@@ -158,7 +157,16 @@ mod tests {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt, sync::mpsc};
 
     use super::*;
-    use crate::{folder::Folder, sessions::tests::abandon};
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
+
+    use crate::folder::Folder;
+
+    /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
+    /// this one: a program that another test starts may get hold of a listener, and answer for it.
+    fn abandon(path: &Path) {
+        let socket = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        bind(socket, &SocketAddrUnix::new(path).unwrap()).unwrap();
+    }
 
     fn place() -> (Folder, PathBuf) {
         let folder = Folder::new();
@@ -192,6 +200,24 @@ mod tests {
         let told = app(&door, Some(Ok(())));
         assert_eq!(ask(&door, &Ask::Open(request.clone())), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Open(request));
+    }
+
+    /// Another build may be at the other side, so these stay as they are.
+    #[test]
+    fn what_is_asked_keeps_its_bytes() {
+        let bytes = |ask: &Ask| {
+            let mut bytes = vec![];
+            pack(ask, &mut bytes).unwrap();
+            bytes
+        };
+        let request = SpawnRequest {
+            command: vec!["ls".into()],
+            folder: Some("/a".into()),
+            environment: vec![("A".into(), "b".into())],
+        };
+        assert_eq!(bytes(&Ask::Open(request))[4..], *b"\0\x01\0\x02ls\x01\x02/a\x01\0\x01A\0\x01b");
+        assert_eq!(bytes(&Ask::Door)[4..], [1]);
+        assert_eq!(bytes(&Ask::Show(300))[4..], [2, 0xac, 2]);
     }
 
     #[test]

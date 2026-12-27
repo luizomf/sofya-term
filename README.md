@@ -32,16 +32,19 @@ macOS asks for something in the name of Sofya.
 ## First steps
 
 Closing a tab or a window leaves its shell running, and opening Sofya brings it back. To end a shell, leave it as
-always (`exit`), or press Shift Command W.
+always (`exit`), or press Shift Command W. A tab can hold many windows, as in tmux:
+[sessions and windows](docs/using.md#sessions-and-windows) says how to open them, find them and put them to sleep.
 
 | | |
 | --- | --- |
-| Command T, Command N | a new shell in a tab, in a window |
+| Command T, Command N | a new session in a tab, in a window of the app |
+| Control B, then `c` | another window in this session |
+| Control B, then `x` | put this window to sleep; going to it wakes it |
 | Command 1 to 9, Control Tab | go to another tab |
 | Command W | close the tab; the shell goes on |
-| Shift Command W | end the shell, and close its tab |
+| Shift Command W | end the window that shows, for good |
 | Shift Command T | bring back the last tab or window that was closed |
-| Command Q | end every shell, and quit; if something runs, or a shell has no window, it asks first, and Enter leaves them running |
+| Command Q | put every window to sleep, and quit; if something runs, or a session has no tab, it asks first, and Enter leaves them running |
 | Command F | search |
 | Command click | open the link under the mouse |
 | Shift Command D | show the title bar, or hide it again |

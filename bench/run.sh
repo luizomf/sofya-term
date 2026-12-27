@@ -16,11 +16,11 @@ for name in "$@"; do
   case $name in
     sofya)
       app=$PWD/target/release/sofya
-      command=("$app" --session bench --font-size 10.5 --pace "{pace}" -e "{run}")
+      command=(python3 bench/tabs.py 1 "$app" "{pace}" "{run}")
       grid="48 145" ;;
     sofya-tabs)
       app=$PWD/target/release/sofya
-      command=(python3 bench/tabs.py "$app" "{pace}" "{run}")
+      command=(python3 bench/tabs.py 10 "$app" "{pace}" "{run}")
       grid="46 145" ;;
     ghostty)
       app=/Applications/Ghostty.app/Contents/MacOS/ghostty
@@ -37,7 +37,5 @@ for name in "$@"; do
     *) echo "unknown terminal $name" >&2; exit 1 ;;
   esac
   GRID=$grid caffeinate -du python3 bench/measure.py "$name" "$app" -- "${command[@]}"
-  # Its window didn't live to see the end, and the next start of the Mac would run all this again.
-  [[ $name != sofya ]] || rm -f "${XDG_RUNTIME_DIR:-$HOME/.local/state}/sofya-dev/bench.tab"
   sleep 5
 done

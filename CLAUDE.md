@@ -18,7 +18,7 @@ just app      # builds target/Sofya.app
 just bench    # memory, CPU and speed: `just bench sofya ghostty` puts them side by side
 ```
 
-A copy outside an Applications folder has sessions of its own (`sofya-dev`), so nothing you try
+A copy outside an Applications folder has sessions of its own (`sofya-dev`, or wherever `SOFYA_STATE_DIR` says), so nothing you try
 ends or shows the shells of the app you use.
 
 It takes a Mac: Core Text draws the letters, and there is no other way yet.
@@ -36,6 +36,9 @@ beside it.
 Found a bug the checks let through? The fix brings the check that would have caught it, so that it
 can't come back unnoticed.
 
+A change that somebody can see or type comes with its doc in the same commit: `docs/using.md`, and
+`sofya --help` for a command. Start from what they want to do, for someone who has never seen it.
+
 ## Where things go
 
 | Crate | What it does |
@@ -43,6 +46,8 @@ can't come back unnoticed.
 | `wire` | what the two programs say to each other |
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
+| `panes` | the list of windows, awake or asleep, and how one wakes, sleeps and ends |
+| `cli` | the commands: `sofya ls`, `sofya new-window` and the others |
 | `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify` | the calls to macOS that need unsafe code, which the others forbid |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that

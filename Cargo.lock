@@ -1977,9 +1977,11 @@ dependencies = [
  "serde_json",
  "sofya-app",
  "sofya-canvas",
+ "sofya-cli",
  "sofya-insert",
  "sofya-kernel",
  "sofya-notify",
+ "sofya-panes",
  "sofya-wire",
  "wgpu",
  "winit",
@@ -2013,6 +2015,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofya-cli"
+version = "0.1.0"
+dependencies = [
+ "sofya-panes",
+]
+
+[[package]]
 name = "sofya-insert"
 version = "0.1.0"
 dependencies = [
@@ -2040,6 +2049,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sofya-panes"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "sofya-kernel",
+ "sofya-wire",
+]
+
+[[package]]
 name = "sofya-responsible"
 version = "0.1.0"
 dependencies = [
@@ -2054,6 +2074,7 @@ dependencies = [
  "pty-process",
  "rustix 1.1.7",
  "sofya-kernel",
+ "sofya-panes",
  "sofya-responsible",
  "sofya-wire",
 ]
@@ -2064,7 +2085,6 @@ version = "0.1.0"
 dependencies = [
  "compact_str",
  "postcard",
- "rustix 1.1.7",
  "serde",
 ]
 

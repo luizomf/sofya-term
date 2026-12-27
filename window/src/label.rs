@@ -50,14 +50,27 @@ impl Labels {
 
     /// Writes `text` between these two, in the middle, or as much of it as fits.
     pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
+        let line = self.cut(text, right - left);
+        let end = line.last().map_or(0.0, |letter| letter.to);
+        self.write(line, left + (right - left - end) / 2.0, baseline, color)
+    }
+
+    /// The same, from the left.
+    pub fn start(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
+        let line = self.cut(text, right - left);
+        self.write(line, left, baseline, color)
+    }
+
+    /// As much of `text` as fits, and an ellipsis if that isn't all.
+    fn cut(&self, text: &str, width: f64) -> Vec<Letter> {
         let mut line = self.set(text);
         let end = |line: &[Letter]| line.last().map_or(0.0, |letter| letter.to);
-        if end(&line) > right - left {
-            let room = right - left - advance(MORE, &self.font);
-            line.truncate(line.iter().take_while(|letter| letter.to <= room).count());
+        if end(&line) > width {
+            let room = width - advance(MORE, &self.font);
             if room < 0.0 {
                 return vec![];
             }
+            line.truncate(line.iter().take_while(|letter| letter.to <= room).count());
             let start = end(&line);
             line.extend(self.set(MORE).into_iter().map(|letter| Letter {
                 from: letter.from + start,
@@ -65,7 +78,10 @@ impl Labels {
                 ..letter
             }));
         }
-        let start = left + (right - left - end(&line)) / 2.0;
+        line
+    }
+
+    fn write(&mut self, line: Vec<Letter>, start: f64, baseline: i16, color: Rgb) -> Vec<Mark> {
         line.into_iter().filter_map(|letter| self.draw(&letter, start + letter.from, baseline, color)).collect()
     }
 

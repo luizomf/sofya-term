@@ -1,0 +1,216 @@
+//! The questions as macOS takes them.
+
+use std::{
+    ffi::{OsString, c_int},
+    fs::File,
+    io,
+    mem::MaybeUninit,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::ffi::OsStringExt,
+    },
+    path::{Path, PathBuf},
+    ptr,
+};
+
+/// The PID of a child of a process that still runs, or None if it has none.
+#[must_use]
+pub fn child(pid: u32) -> Option<u32> {
+    let mut found: [c_int; 16] = [0; 16];
+    let room = c_int::try_from(size_of_val(&found)).ok()?;
+    // SAFETY: it writes no more than the room there is.
+    unsafe { libc::proc_listchildpids(pid.try_into().ok()?, found.as_mut_ptr().cast(), room) };
+    // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
+    found.into_iter().find(|child| *child > 0)?.try_into().ok()
+}
+
+/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
+#[must_use]
+pub fn foreground(pid: u32) -> Option<u32> {
+    let mut about = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = c_int::try_from(size_of_val(&about)).ok()?;
+    // SAFETY: it writes no more than the size of what it's asked for.
+    let written =
+        unsafe { libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDTBSDINFO, 0, about.as_mut_ptr().cast(), size) };
+    if written != size {
+        return None;
+    }
+    // SAFETY: all of it was written, and it's numbers, for which any bits will do.
+    let group = unsafe { about.assume_init() }.e_tpgid;
+    (group != 0).then_some(group) // the first of a group gives it its number
+}
+
+/// The processes of a process group.
+#[must_use]
+pub fn members(group: u32) -> Vec<u32> {
+    let mut found: [c_int; 64] = [0; 64];
+    let (Ok(group), Ok(room)) = (c_int::try_from(group), c_int::try_from(size_of_val(&found))) else { return vec![] };
+    // SAFETY: it writes no more than the room there is.
+    unsafe { libc::proc_listpgrppids(group, found.as_mut_ptr().cast(), room) };
+    // As in `child`, those it didn't fill are 0.
+    found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
+}
+
+/// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it
+/// was given: what `ps` prints doesn't say where one ends.
+#[must_use]
+pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
+    let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.try_into().ok()?];
+    // SAFETY: it only answers with a number: how long all the arguments of a program may be.
+    let most = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
+    let mut answer = vec![0_u8; usize::try_from(most).ok()?];
+    let mut size = answer.len();
+    // SAFETY: the question has three parts, `size` is how much there's room for, and nothing is set.
+    let failed = unsafe {
+        libc::sysctl(question.as_mut_ptr(), 3, answer.as_mut_ptr().cast(), &raw mut size, ptr::null_mut(), 0)
+    };
+    answer.truncate(size);
+    if failed == 0 { split_arguments(&answer) } else { None }
+}
+
+/// How many there are, the file that runs, as many nulls as it takes to align what follows, and then the
+/// arguments. After them comes the environment, which is nobody's business.
+fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
+    let (count, rest) = answer.split_first_chunk()?;
+    let count = usize::try_from(c_int::from_ne_bytes(*count)).ok()?;
+    let rest = &rest[rest.iter().position(|byte| *byte == 0)?..];
+    let rest = &rest[rest.iter().position(|byte| *byte != 0)?..];
+    let arguments: Vec<_> =
+        rest.split(|byte| *byte == 0).take(count).map(|one| OsString::from_vec(one.into())).collect();
+    (arguments.len() == count).then_some(arguments)
+}
+
+/// The path of the executable that a process runs.
+#[must_use]
+pub fn program(pid: u32) -> Option<PathBuf> {
+    let mut path = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
+    let room = u32::try_from(path.len()).ok()?;
+    // SAFETY: it writes no more than the room there is.
+    let length = unsafe { libc::proc_pidpath(pid.try_into().ok()?, path.as_mut_ptr().cast(), room) };
+    path.truncate(usize::try_from(length).ok()?);
+    (!path.is_empty()).then(|| OsString::from_vec(path).into())
+}
+
+/// The current working directory of a process of this user.
+#[must_use]
+pub fn cwd(pid: u32) -> Option<PathBuf> {
+    let mut places = MaybeUninit::<libc::proc_vnodepathinfo>::uninit();
+    let size = c_int::try_from(size_of_val(&places)).ok()?;
+    // SAFETY: it writes no more than the size of what it's asked for.
+    let written = unsafe {
+        libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDVNODEPATHINFO, 0, places.as_mut_ptr().cast(), size)
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: all of it was written, and it's numbers, for which any bits will do.
+    let places = unsafe { places.assume_init() };
+    let path = places.pvi_cdir.vip_path.as_flattened().iter().map(|byte| byte.to_ne_bytes()[0]);
+    let path: Vec<u8> = path.take_while(|byte| *byte != 0).collect();
+    (!path.is_empty()).then(|| OsString::from_vec(path).into())
+}
+
+/// Has what was written to this file reach the disk before anything that's written later, to any file. It
+/// doesn't wait for the disk, as `File::sync_all` does.
+///
+/// # Errors
+/// When the disk refuses.
+pub fn write_before(file: &File) -> io::Result<()> {
+    // SAFETY: the file is open, and nothing else is given.
+    let failed = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == -1;
+    if failed { file.sync_all() } else { Ok(()) } // not every disk can
+}
+
+/// What happens to the files of a folder: that some come or go, and not what's written in them.
+#[derive(Debug)]
+pub struct Changes {
+    queue: OwnedFd,
+    /// It has to stay open.
+    _folder: File,
+}
+
+impl Changes {
+    /// From now on.
+    ///
+    /// # Errors
+    /// When there's no such folder, or no more files may be open.
+    pub fn of(folder: &Path) -> io::Result<Self> {
+        let folder = File::open(folder)?;
+        // SAFETY: it only returns a number.
+        let queue = unsafe { libc::kqueue() };
+        if queue == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: it was opened above, and nobody else has it.
+        let queue = unsafe { OwnedFd::from_raw_fd(queue) };
+        let wanted = libc::kevent {
+            ident: usize::try_from(folder.as_raw_fd()).map_err(io::Error::other)?,
+            filter: libc::EVFILT_VNODE,
+            flags: libc::EV_ADD | libc::EV_CLEAR,
+            fflags: libc::NOTE_WRITE,
+            data: 0,
+            udata: ptr::null_mut(),
+        };
+        // SAFETY: there's one event to add, no room for any to come out, and no time to wait.
+        let failed = unsafe { libc::kevent(queue.as_raw_fd(), &raw const wanted, 1, ptr::null_mut(), 0, ptr::null()) };
+        if failed == -1 { Err(io::Error::last_os_error()) } else { Ok(Self { queue, _folder: folder }) }
+    }
+
+    /// Waits for the next one. Many that come together count as one.
+    ///
+    /// # Errors
+    /// When the system has a reason not to tell, which it never gave.
+    pub fn wait(&self) -> io::Result<()> {
+        let mut event = MaybeUninit::<libc::kevent>::uninit();
+        loop {
+            // SAFETY: there's room for the one event that it may write, which nobody reads.
+            let found =
+                unsafe { libc::kevent(self.queue.as_raw_fd(), ptr::null(), 0, event.as_mut_ptr(), 1, ptr::null()) };
+            if found != -1 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, sync::mpsc, thread, time::Duration};
+
+    use super::*;
+
+    #[test]
+    fn an_answer_cut_short_is_none() {
+        let answer = [&1_i32.to_ne_bytes()[..], b"/bin/sh\0\0\0sh\0A=1\0"].concat();
+        assert_eq!(split_arguments(&answer), Some(vec!["sh".into()]));
+        for length in [0, 3, 4, 8, 11, 13] {
+            assert_eq!(split_arguments(&answer[..length]), None, "{length}");
+        }
+        let more = [&9_i32.to_ne_bytes()[..], b"/bin/sh\0sh\0"].concat();
+        assert_eq!(split_arguments(&more), None);
+    }
+
+    #[test]
+    fn whoever_waits_hears_of_each_file_that_comes_or_goes() {
+        const SOON: Duration = Duration::from_secs(5);
+        let folder = env::temp_dir().join(format!("sofya-changes-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let changes = Changes::of(&folder).unwrap();
+        fs::write(folder.join("before"), "").unwrap(); // and before anyone waits
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || while changes.wait().is_ok() && tell.send(()).is_ok() {});
+        told.recv_timeout(SOON).unwrap();
+        fs::rename(folder.join("before"), folder.join("after")).unwrap();
+        told.recv_timeout(SOON).unwrap();
+        while told.recv_timeout(SOON / 50).is_ok() {}
+        fs::write(folder.join("after"), "more").unwrap();
+        assert!(told.recv_timeout(SOON / 50).is_err(), "the same files are there");
+        fs::remove_file(folder.join("after")).unwrap();
+        told.recv_timeout(SOON).unwrap();
+        fs::remove_dir(&folder).unwrap();
+    }
+}

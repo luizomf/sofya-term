@@ -4,9 +4,13 @@
 
 use std::{
     cell::Cell,
-    env, fs, mem,
+    env,
+    fs::{self, DirBuilder},
     net::Shutdown,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt},
+        net::UnixStream,
+    },
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -15,8 +19,9 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process};
+use sofya_panes::{List, Pane, Place};
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress, Reply, Request,
     Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
@@ -27,6 +32,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 struct Server {
     process: Child,
     home: PathBuf,
+    list: List,
     place: Place,
 }
 
@@ -39,14 +45,15 @@ impl Server {
     fn start_as(name: &str, command: &[&str], prepare: impl FnOnce(&mut Command)) -> Self {
         // Short: a socket's path has at most 104 bytes.
         let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
-        fs::create_dir(&home).unwrap();
+        DirBuilder::new().mode(0o700).create(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-        server.args(["--session", "test"]).args(command).env("XDG_RUNTIME_DIR", &home).stdin(Stdio::null());
+        server.args(["--pane", "7"]).args(command).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
         prepare(&mut server);
+        let list = List::at(&home).unwrap();
+        let place = list.place(7);
+        fs::write(&place.file, "{}").unwrap();
         let process = server.spawn().unwrap();
-        let directory = if cfg!(target_os = "macos") { "sofya-dev" } else { "sofya" };
-        let place = Place::inside(&home.join(directory), "test").unwrap();
-        Self { process, home, place }
+        Self { process, home, list, place }
     }
 
     fn knock(&self) -> UnixStream {
@@ -65,13 +72,8 @@ impl Server {
 
     /// A window that hasn't said it is one.
     fn stranger(&self) -> Window {
-        let mut window = Window {
-            stream: self.knock(),
-            inbox: Inbox::default(),
-            frame: Frame::default(),
-            clipboard: None,
-            saw: false,
-        };
+        let mut window =
+            Window { stream: self.knock(), inbox: Inbox::default(), frame: Frame::default(), clipboard: None };
         window.ask(&Request::Hello(*VERSIONS.end()));
         window
     }
@@ -93,7 +95,7 @@ impl Drop for Server {
 
 /// What it writes goes with it.
 fn at_home(server: &mut Command) {
-    let home = server.get_envs().find(|(name, _)| *name == "XDG_RUNTIME_DIR").and_then(|(_, home)| home);
+    let home = server.get_envs().find(|(name, _)| *name == "SOFYA_STATE_DIR").and_then(|(_, home)| home);
     server.current_dir(PathBuf::from(home.unwrap()));
 }
 
@@ -116,8 +118,6 @@ struct Window {
     inbox: Inbox,
     frame: Frame,
     clipboard: Option<String>,
-    /// The last reply was a screen, and the server has yet to hear that it came.
-    saw: bool,
 }
 
 impl Window {
@@ -159,11 +159,7 @@ impl Window {
     fn hear(&mut self) -> Option<Reply> {
         loop {
             if let Some(reply) = self.inbox.take().unwrap() {
-                self.saw = matches!(reply, Reply::Screen(_));
                 return Some(reply);
-            }
-            if mem::take(&mut self.saw) {
-                self.ask(&Request::Seen);
             }
             let more = self.inbox.fill(&mut self.stream);
             if !more.unwrap_or_else(|error| panic!("{error}, and the screen says:\n{}", self.frame.text())) {
@@ -192,6 +188,12 @@ impl Window {
             }
         }
     }
+}
+
+/// What there is of the pane.
+fn files(server: &Server) -> Vec<String> {
+    let files = fs::read_dir(server.list.folder()).unwrap();
+    files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect()
 }
 
 const fn sh(script: &str) -> [&str; 3] {
@@ -243,8 +245,8 @@ fn a_second_server_leaves_the_first_alone() {
     let mut window = server.window();
     window.see("first");
     let second = Command::new(env!("CARGO_BIN_EXE_sofya-server"))
-        .args(["--session", "test", "/bin/echo", "second"])
-        .env("XDG_RUNTIME_DIR", &server.home)
+        .args(["--pane", "7", "/bin/echo", "second"])
+        .env("SOFYA_STATE_DIR", &server.home)
         .status()
         .unwrap();
     assert!(second.success());
@@ -379,9 +381,10 @@ fn a_window_that_lost_its_shell_to_another_may_have_it_back() {
 
 /// As when something far away carries the messages, and keeps megabytes of them.
 #[test]
-fn a_window_that_says_nothing_has_few_screens_on_their_way() {
+fn a_window_that_says_which_screens_it_took_has_few_on_their_way() {
     let server = Server::start("unseen", &sh("while :; do seq 1000; done"));
     let mut window = server.stranger();
+    window.ask(&Request::Seen);
     window.ask(&attach());
     window.stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
     let mut screens = 0;
@@ -419,25 +422,84 @@ fn the_server_leaves_with_the_shell() {
     assert!(!server.place.socket.exists());
 }
 
-/// With a window or without one, or its command would run again after the Mac is turned on.
+/// With a window or without one.
 #[test]
-fn what_ended_by_itself_leaves_no_note_and_what_was_killed_does() {
+fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it() {
     let mut server = Server::start("well", &sh("sleep 0.3"));
-    fs::write(&server.place.tab, "a note").unwrap();
     drop(server.window());
     server.process.wait().unwrap();
-    assert!(!server.place.tab.exists());
+    assert_eq!(files(&server), [""; 0], "nothing is left of it");
     for (end, kept) in [("exit 3", false), ("kill -9 $$", true)] {
         let mut server = Server::start_as("ends", &[], plain_shell);
-        fs::write(&server.place.tab, "a note").unwrap();
         let mut window = server.window();
         window.see("$");
         window.type_in(&format!("sleep 0.3; {end}\r"));
         window.see("$ sleep"); // or it would leave with the window, before it was typed
         drop(window);
         server.process.wait().unwrap();
-        assert_eq!(server.place.tab.exists(), kept, "{end}");
+        assert_eq!(server.place.file.exists(), kept, "{end}");
     }
+}
+
+/// It's all there is to wake it by.
+#[test]
+fn the_list_knows_where_a_shell_is_and_how_large_and_forgets_nothing_else() {
+    let server = Server::start_as("kept", &[], |server| {
+        plain_shell(server);
+        at_home(server);
+    });
+    let pane = || server.list.read().unwrap().remove(0);
+    fs::write(&server.place.file, r#"{"session": "a", "order": 3, "later": [1], "folder": "/no/such/folder"}"#)
+        .unwrap();
+    let kept = |done: &dyn Fn(&Pane) -> bool| {
+        let end = Instant::now() + PATIENCE;
+        while !done(&pane()) {
+            assert!(Instant::now() < end, "{:?}", pane());
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!((pane().session.as_str(), pane().order), ("a", 3));
+        assert!(fs::read_to_string(&server.place.file).unwrap().contains("later"), "a newer build's");
+    };
+    let mut window = server.window();
+    kept(&|pane| pane.size == Some([40, 10]));
+    assert_eq!(pane().folder, Some("/no/such/folder".into()), "it may be there the next time");
+    window.type_in("cd /usr\r");
+    kept(&|pane| pane.folder == Some("/usr".into()));
+    window.ask(&Request::Resize(Size { cols: 50, ..SIZE }));
+    kept(&|pane| pane.size == Some([50, 10]));
+    server.list.remove(7).unwrap();
+    window.type_in("cd /\r");
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!server.place.file.exists(), "nobody brings it back");
+}
+
+#[test]
+fn a_server_for_a_pane_that_is_not_in_the_list_does_not_start() {
+    let server = Server::start("nobody", &sh("sleep 60"));
+    let mut other = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
+    let other = other.args(["--pane", "8"]).env("SOFYA_STATE_DIR", &server.home).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&other.stderr), "sofya-server: there's no pane %8\n");
+}
+
+/// As one that a command makes, while its user looks elsewhere.
+#[test]
+fn with_a_size_a_program_starts_before_there_is_a_window() {
+    let script = "stty size > size; echo \"$SOFYA_PANE\" > pane; echo ready; sleep 60";
+    let server = Server::start_as("sized", &sh(script), |server| {
+        let command: Vec<_> = server.get_args().skip(2).map(ToOwned::to_owned).collect();
+        let mut sized = Command::new(server.get_program());
+        sized.args(["--pane", "7", "--size", "90x20"]).args(command);
+        sized.envs(server.get_envs().filter_map(|(name, value)| Some((name, value?)))).stdin(Stdio::null());
+        *server = sized;
+        at_home(server);
+    });
+    let end = Instant::now() + PATIENCE;
+    while !fs::read_to_string(server.home.join("pane")).is_ok_and(|pane| pane == "%7\n") {
+        assert!(Instant::now() < end, "it never started");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::read_to_string(server.home.join("size")).unwrap(), "20 90\n");
+    server.window().see("ready");
 }
 
 /// As ssh does when the network isn't there yet.
@@ -445,7 +507,6 @@ fn what_ended_by_itself_leaves_no_note_and_what_was_killed_does() {
 fn a_command_that_failed_stays_until_its_user_decides() {
     let script = "echo \"$(cat tries)x\" > tries; printf '\\033[?1049h\\033[?1003h\\033[>1u'; cat tries; exit 7";
     let mut server = Server::start_as("again", &sh(script), at_home);
-    fs::write(&server.place.tab, "a note").unwrap();
     let mut window = server.window();
     window.see("sh ended with status 7");
     drop(window);
@@ -461,11 +522,11 @@ fn a_command_that_failed_stays_until_its_user_decides() {
         thread::sleep(Duration::from_millis(10));
     }
     window.wait(|screen| screen.matches("status 7").count() == 2, "the second failure");
-    assert!(server.place.tab.exists(), "it comes back if the Mac is turned off now");
+    assert!(server.place.file.exists(), "it comes back if the Mac is turned off now");
     window.press("KeyD", Some('d'));
     while window.hear().is_some() {}
     server.process.wait().unwrap();
-    assert!(!server.place.tab.exists(), "its user is done with it");
+    assert!(!server.place.file.exists(), "its user is done with it");
 }
 
 /// It isn't the end of a shell, which closes the window and says nothing.
@@ -479,7 +540,7 @@ fn a_window_hears_that_a_shell_did_not_start_and_why() {
     assert!(reason.starts_with("/no/such/shell") && reason.contains("No such file"), "{reason}");
     assert_eq!(window.hear(), None);
     assert!(!server.process.wait().unwrap().success());
-    assert!(!server.place.socket.exists());
+    assert!(server.place.file.exists(), "nobody ended it, and it may start the next time");
 }
 
 #[test]
@@ -989,7 +1050,7 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
         let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-        server.arg(argument).env("XDG_RUNTIME_DIR", &home).stdin(Stdio::null());
+        server.arg(argument).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
         let mut process = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let end = Instant::now() + PATIENCE;
         while process.try_wait().unwrap().is_none() && Instant::now() < end {

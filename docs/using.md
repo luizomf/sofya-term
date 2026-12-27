@@ -1,7 +1,7 @@
 # Using Sofya
 
 - [Starting it](#starting-it) from a terminal, with a command or a session of its own
-- [Sessions](#sessions): what closing, quitting and restarting do to your shells
+- [Sessions and windows](#sessions-and-windows): open, sleep and end them, and what quitting does
 - [Keys and mouse](#keys-and-mouse)
 - [Tabs and the title bar](#tabs-and-the-title-bar)
 - [Search](#search)
@@ -19,7 +19,7 @@ The app opens from Applications or the Dock. From a shell in Sofya, or with the 
 ```sh
 sofya                                  # the shells you left, or a new one
 sofya -e ssh somewhere                 # something else than your shell
-sofya --session notes -e vim           # in a session with a name
+sofya attach -t notes                  # the session with this name
 sofya --font-size 24
 sofya --shot window.ppm                # no window: a picture of it after two seconds
 sofya --help                           # the other options
@@ -32,30 +32,51 @@ half a minute to take the command. With another option before `-e` it's a window
 runs. Shells in Sofya find `sofya` by themselves, at the end of the `PATH`. Those of a tmux that was already
 running don't.
 
-## Sessions
+## Sessions and windows
 
-A session is a shell, its screen and the server that keeps them. It ends when its shell does, and goes on
-when its window is closed or crashes.
+A window is one shell with its screen. A session is a name for windows that belong together, and each tab shows
+one session: with a second window, a row at the bottom lists them. macOS calls a window what holds the tabs, and here
+that's a window of the app.
 
-| You | Your shells |
-| --- | --- |
-| close a tab or a window (Command W) | go on, with no window |
-| open Sofya again | come back, in the tabs and windows they were in |
-| end one (Shift Command W) | that one ends; Sofya asks first if something runs in it |
-| quit (Command Q, or Quit in the Dock) | all end; Sofya asks first if something runs, or if some have no window |
-| quit, and answer with Enter | go on, and are there when you open Sofya again |
-| turn the Mac off | all end; nothing asks, and nothing does when you log out either |
+Where the key begins with Control B, let go of it and then press the other.
 
-After the Mac was turned off, the tabs are there the next time that you open Sofya, each with a new shell in
-the folder where the old one was. What ran in it is gone, unless the tab was opened with a command (`-e`): that
-one runs again. What runs inside tmux goes on when you quit Sofya, since tmux keeps it.
+| To | Key | Command |
+| --- | --- | --- |
+| open a window in this session | Control B `c` | `sofya new-window` |
+| open a session in a tab, in a window of the app | Command T, Command N | `sofya new-session` |
+| go to a window | Control B and `1` to `9`, or a click | `sofya attach -t notes:2` |
+| go to the next, the one before, the last one you were in | Control B `n`, `p`, `l` | |
+| name a window, the session | Control B `,` and `$` | `sofya rename-window`, `rename-session` |
+| put a window to sleep, and wake it by going there | Control B `x` | `sofya sleep-window` |
+| end a window for good | `exit`, Control B `&` or Shift Command W | `sofya kill-window` |
+| close a tab, or a window of the app and its tabs | Command W, Option Command W | |
+| bring back the last that was closed | Shift Command T | `sofya attach -t notes` |
+| see them all | | `sofya ls`, `sofya list-windows -a` |
+| quit | Command Q | |
+
+Closing a tab ends nothing: its windows go on, out of sight. Sleeping ends the shell and keeps the window in its place, with
+its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
+it back. The last two ask first if something runs, but not when they're typed as commands.
+
+In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
+
+With tmux, ssh, mosh, screen or zellij in front, Control B goes to that program. For any other, press it twice
+to send one.
+
+Quitting puts every window to sleep, and asks first if something runs or a session has no tab; Enter there leaves them
+all running. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
+where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
+
+The commands work with the app closed too, and `sofya --help` has their options. `-t` takes a session, `session:2`, `session:name`
+or the number that `list-windows` shows (`%17`), always exact; without it, it's the window where you type. `new-window -d` opens
+one without showing it: with no command it sleeps, and a command there gets few variables, none of them from your shell.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build
-if the app was replaced meanwhile. Command T, Command N and Shift Command T work there too. Started by hand from a
+if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a
 terminal, it leaves with its last window.
 
-A command that fails keeps its tab open, with what it said: Enter runs it again, and Control D closes
-the tab. An ssh from before the network was up is one Enter away.
+A command that fails keeps its window open, with what it said: Enter runs it again, and Control D closes
+the window. An ssh from before the network was up is one Enter away.
 
 ## Keys and mouse
 
@@ -77,17 +98,10 @@ the tab. An ssh from before the network was up is one Enter away.
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
 | Shift Command B | hide the row of tabs, or show it again |
-| Command T | a new shell in the same folder, in a tab, or in a window if there's none |
-| Command N | a new shell in the same folder, in a window |
 | Command 1 to 8, Command 9 | to that tab, to the last one |
 | Control Tab, Shift Command ], Shift Command L | to the next tab |
 | Shift Control Tab, Shift Command [, Shift Command H | to the one before |
 | Command M | minimize the window |
-| Command W | close the tab, and the window with its last one; the shell goes on |
-| Option Command W | close the window with all its tabs, as its red button does; the shells go on |
-| Shift Command W | end the shell of the tab, and close it |
-| Shift Command T | bring back the last tab or window that was closed |
-| Command Q | end every shell, and quit; it asks if something runs or has no window |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command | on a link, show where it goes, at the bottom |
@@ -106,8 +120,7 @@ as Neovim does. Not through tmux, which would make an Alt of it, and spoil the l
 
 ## Tabs and the title bar
 
-With two tabs or more there's a row of them above the terminal, each with the title that its program
-gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
+With two tabs or more there's a row of them above the terminal, each with its session and the name of the Mac. The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle; a click there is still for the tab below them. Shift
 Command D shows the title bar, with its buttons.
 
@@ -119,7 +132,7 @@ the three dots stay there in yellow until you've been to it. Each new window ope
 
 The search takes capitals for small letters, and an É only for an É. A program that has the whole screen
 keeps what scrolled away for itself, so in tmux it finds what's on the screen, and the rest is for tmux's
-own search. Shells older than the search don't have it.
+own search.
 
 ## Paste and drop
 

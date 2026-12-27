@@ -32,8 +32,8 @@ pub struct Client {
     status: Option<Status>,
     /// It said which version it speaks.
     known: bool,
-    /// The screens on their way to it.
-    unseen: u32,
+    /// The screens on their way to it, if it says when it took one.
+    unseen: Option<u32>,
     /// The pictures that it has: those of its last frame.
     pictures: HashSet<u64>,
 }
@@ -51,7 +51,7 @@ impl Client {
             watches: false,
             status: None,
             known: false,
-            unseen: 0,
+            unseen: None,
             pictures: HashSet::new(),
         })
     }
@@ -62,7 +62,7 @@ impl Client {
 
     /// A slow window gets the newest frame next, not each one it missed.
     pub fn ready(&self) -> bool {
-        self.attached.is_some() && self.outbox.is_empty() && self.unseen < UNSEEN
+        self.attached.is_some() && self.outbox.is_empty() && self.unseen.is_none_or(|unseen| unseen < UNSEEN)
     }
 
     /// Takes in what it sent. An error when it left.
@@ -89,7 +89,7 @@ impl Client {
                 Some(_) if !self.known => {
                     return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
                 }
-                Some(Request::Seen) => self.unseen = self.unseen.saturating_sub(1),
+                Some(Request::Seen) => self.unseen = Some(self.unseen.unwrap_or(0).saturating_sub(1)),
                 Some(Request::Watch) => self.watches = true,
                 request => return Ok(request),
             }
@@ -111,7 +111,7 @@ impl Client {
 
     pub fn show(&mut self, screen: Screen) -> io::Result<()> {
         self.pictures = screen.placements.iter().map(|placement| placement.picture).collect();
-        self.unseen += 1;
+        self.unseen = self.unseen.map(|unseen| unseen + 1);
         self.tell(&Reply::Screen(Box::new(screen)))
     }
 
@@ -196,6 +196,11 @@ mod tests {
         };
         say(&mut client, Request::Hello(*VERSIONS.end()));
         client.attached = Some(Instant::now());
+        for _ in 0..=UNSEEN {
+            assert!(client.ready(), "one that says nothing of it takes them all");
+            client.show(Screen::default()).unwrap();
+        }
+        say(&mut client, Request::Seen);
         for _ in 0..UNSEEN {
             assert!(client.ready());
             client.show(Screen::default()).unwrap();

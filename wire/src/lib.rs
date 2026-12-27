@@ -8,7 +8,6 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod frame;
-mod place;
 mod post;
 
 use std::{ffi::OsString, ops::RangeInclusive};
@@ -19,7 +18,6 @@ pub use frame::{
     Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Shape, Span, State,
     Underline,
 };
-pub use place::{Place, listen};
 pub use post::{Inbox, pack};
 
 /// The versions of the messages that this build speaks.
@@ -55,7 +53,9 @@ pub enum Request {
     },
     /// The window shows something else, and stays connected.
     Detach,
-    /// The window took a `Screen`. With `UNSEEN` of them on their way, no other comes.
+    /// The window took a `Screen`. From the first of these on, no other comes with `UNSEEN` of them on their
+    /// way, so one that wants that says it before it attaches. A window on the same machine has no need to: its
+    /// socket holds little, and the answers cost a tenth of what a film does.
     Seen,
     /// Asks for a `Status` now, and for another whenever it changes.
     Watch,

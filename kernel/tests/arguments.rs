@@ -1,6 +1,5 @@
 //! What a program was started with, read from outside. It has a process of its own, since the tests beside
 //! the code look for their only child.
-#![cfg(target_os = "macos")]
 
 use std::process::{Command, Stdio};
 

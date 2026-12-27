@@ -11,6 +11,7 @@ use crate::{
     label::Labels,
     painter::{Mark, Part},
     settings,
+    still::Target,
     theme::mix,
 };
 
@@ -21,6 +22,8 @@ const HEIGHT: f32 = 22.0;
 const GAP: f32 = 6.0;
 const SIDE: f32 = 8.0;
 const PADDING: f32 = 8.0;
+/// For a bell, at both ends of a tab: a title doesn't move when it comes.
+const BELL: f32 = 20.0;
 /// Of a corner.
 const RADIUS: f32 = 6.0;
 /// Of the titles.
@@ -104,20 +107,24 @@ impl Row {
         [start(index), start(index + 1) - gap]
     }
 
-    /// The tabs with these titles, `front` being the lighter one.
-    pub fn marks(&self, titles: &[String], front: usize, look: &mut Look) -> Vec<Mark> {
+    /// These tabs, the one that has the number `front` being the lighter one.
+    pub fn marks(&self, tabs: &[Target], front: u64, look: &mut Look) -> Vec<Mark> {
         let Look { labels, disc, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
         let baseline = labels.baseline(top.into(), height.into());
         let mut marks = vec![];
-        for (index, title) in titles.iter().enumerate() {
-            let [tab, letters] = if index == front { FRONT } else { BEHIND }.map(tint);
+        let bell = f64::from(BELL * self.scale);
+        for (index, target) in tabs.iter().enumerate() {
+            let [tab, letters] = if target.id == front { FRONT } else { BEHIND }.map(tint);
             let [left, right] = self.edges(index);
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
-            let room = [f64::from(left) + padding, f64::from(right) - padding];
-            marks.extend(labels.center(title, room, baseline, letters));
+            let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
+            marks.extend(labels.center(&target.text, [left + bell, right - bell], baseline, letters));
+            if target.rang {
+                marks.extend(labels.center("🔔", [right - bell, right], baseline, letters));
+            }
         }
         marks
     }
@@ -181,6 +188,11 @@ mod tests {
 
     use super::*;
 
+    fn targets(titles: &[&str]) -> Vec<Target> {
+        let target = |(id, title): (u64, &&str)| Target { id, text: (*title).into(), ..Target::default() };
+        (0..).zip(titles).map(target).collect()
+    }
+
     const fn row(tabs: usize, width: u32) -> Row {
         Row { tabs, width, scale: 2.0 }
     }
@@ -223,8 +235,7 @@ mod tests {
     fn a_window_too_small_for_its_tabs_is_no_problem() {
         let mut look = Look::new(2.0);
         for (tabs, width) in [(300, 400), (3, 10), (2, 0)] {
-            let titles = vec!["title".to_owned(); tabs];
-            row(tabs, width).marks(&titles, 0, &mut look);
+            row(tabs, width).marks(&targets(&vec!["title"; tabs]), 0, &mut look);
             assert!(row(tabs, width).nearest(200.0) < tabs);
         }
     }
@@ -245,8 +256,7 @@ mod tests {
         let mut look = Look::new(2.0);
         let row = row(3, 1920);
         for title in ["zsh", &"a very long title ".repeat(20)] {
-            let titles = vec![title.to_owned(); 3];
-            let marks = row.marks(&titles, 1, &mut look);
+            let marks = row.marks(&targets(&[title; 3]), 1, &mut look);
             let letters = marks.iter().filter(|mark| mark.image.as_ref().is_some_and(|part| part.image.size[0] != 24));
             let middle = letters.filter(|mark| (row.edges(1)[0]..row.edges(1)[1]).contains(&mark.at[0].into()));
             let middle: Vec<_> = middle.collect();
@@ -258,10 +268,23 @@ mod tests {
     }
 
     #[test]
+    fn a_bell_moves_no_letter() {
+        let mut look = Look::new(2.0);
+        for title in ["zsh", &"a very long title ".repeat(20)] {
+            let mut tabs = targets(&[title; 3]);
+            let before = row(3, 1920).marks(&tabs, 0, &mut look);
+            tabs[1].rang = true;
+            let after = row(3, 1920).marks(&tabs, 0, &mut look);
+            assert_eq!(after.len(), before.len() + 1);
+            assert_eq!(before.iter().filter(|mark| !after.contains(mark)).count(), 0);
+        }
+    }
+
+    #[test]
     fn a_title_that_changes_brings_no_image_but_its_letters() {
         let mut look = Look::new(2.0);
         let mut images = |title: &str, front| {
-            let marks = row(3, 1920).marks(&[title.to_owned(), "b".into(), "c".into()], front, &mut look);
+            let marks = row(3, 1920).marks(&targets(&[title, "b", "c"]), front, &mut look);
             marks.into_iter().filter_map(|mark| Some(Arc::as_ptr(&mark.image?.image))).collect::<HashSet<_>>()
         };
         let before = images("a", 0);

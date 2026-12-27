@@ -1,0 +1,344 @@
+//! A window of a session, as the app sees it: its pane in the list, and the link to its server while it's
+//! awake.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use sofya_panes::{List, Pane, Start, name_after};
+use sofya_wire::{Frame, Request, Size, Status};
+
+use crate::{
+    Outcome,
+    limiter::Limiter,
+    link::{Link, News, Shared, look},
+    search::Search,
+    tab::one_line,
+};
+
+/// Until the program gives a title.
+pub const NAME: &str = "Sofya";
+/// Those that have windows of their own, or something at the other side that may.
+const WITH_THEIR_OWN: [&str; 7] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij", "sofya"];
+
+pub struct View {
+    /// As the list says.
+    pub pane: Pane,
+    /// Of its link. No other link ever has it: what the one before was told may still be on its way.
+    pub id: u64,
+    /// None while it sleeps.
+    link: Option<Link>,
+    /// What came last.
+    frame: Shared,
+    /// The one that it's attached with, while it shows.
+    grid: Option<Size>,
+    status: Option<Status>,
+    /// Another app shows it, or another host.
+    taken: bool,
+    /// Why there's no link, when it isn't that it sleeps.
+    trouble: Option<String>,
+    /// The title as the program gave it, and as it can be shown.
+    said: String,
+    title: String,
+    /// It rang, or printed something, since somebody was there.
+    pub rang: bool,
+    pub printed: bool,
+    pub limiter: Limiter,
+    /// While its bar is open.
+    pub search: Option<Search>,
+}
+
+impl View {
+    pub fn new(pane: Pane) -> Self {
+        Self {
+            pane,
+            id: 0,
+            link: None,
+            frame: Shared::default(),
+            grid: None,
+            status: None,
+            taken: false,
+            trouble: None,
+            said: String::new(),
+            title: String::new(),
+            rang: false,
+            printed: false,
+            limiter: Limiter::default(),
+            search: None,
+        }
+    }
+
+    pub const fn is_awake(&self) -> bool {
+        self.link.is_some()
+    }
+
+    pub fn frame(&self) -> MutexGuard<'_, Frame> {
+        look(&self.frame)
+    }
+
+    pub fn send(&self, request: &Request) {
+        if let Some(link) = &self.link {
+            link.send(request);
+        }
+    }
+
+    /// Takes up a link to its server, if it's awake and has none. Shows nothing yet.
+    pub fn find(&mut self, list: &List, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
+        static COUNT: AtomicU64 = AtomicU64::new(1);
+        if self.link.is_some() {
+            return Ok(());
+        }
+        let Some(stream) = list.knock(self.pane.number)? else { return Ok(()) };
+        let Some(version) = list.version(self.pane.number) else {
+            let end = list.how_to_end(self.pane.number);
+            return Err(format!("it's from another version of Sofya. To end it, and what runs in it: {end}").into());
+        };
+        let id = COUNT.fetch_add(1, Ordering::Relaxed);
+        self.frame = Shared::default(); // the one before was of another shell, or of another link's pictures
+        self.link = Some(Link::open(stream, version, &self.frame, move |news| tell(id, news))?);
+        (self.id, self.trouble, self.taken) = (id, None, false);
+        Ok(())
+    }
+
+    /// The same, and starts a server if there's none. What goes wrong is for its user to read.
+    pub fn wake(&mut self, list: &List, tell: impl Fn(u64, News) + Send + 'static) {
+        let start = || list.start(&self.pane, Start { command: self.pane.runs(), ..Start::default() });
+        let started = if self.link.is_some() { Ok(()) } else { start().map(drop).map_err(Into::into) };
+        self.trouble = None;
+        if let Err(error) = started.and_then(|()| self.find(list, tell)) {
+            self.trouble = Some(one_line(&error.to_string()));
+        }
+    }
+
+    /// Shows it with so many cells, from now on, or again with other colors.
+    pub fn attach(&mut self, grid: Size) {
+        let Some(link) = &self.link else { return };
+        link.attach(grid);
+        (self.grid, self.taken, self.printed) = (Some(grid), false, false);
+        if let Some(search) = &self.search {
+            link.send(&Request::Search(search.text().into())); // the server forgot it
+        }
+    }
+
+    pub fn detach(&mut self) {
+        if self.grid.take().is_some() {
+            self.send(&Request::Detach);
+        }
+    }
+
+    /// Tells the program how many cells it has, if it shows and doesn't know.
+    pub fn fit(&mut self, grid: Size) {
+        if self.grid.is_some_and(|before| before != grid) {
+            self.grid = Some(grid);
+            self.send(&Request::Resize(grid));
+        }
+    }
+
+    /// Another window has it now.
+    pub const fn lose(&mut self) {
+        (self.grid, self.taken) = (None, true);
+    }
+
+    /// Its server is gone. That it slept, or why else, can be read there.
+    pub fn end(&mut self, trouble: Option<String>) {
+        (self.link, self.grid, self.status) = (None, None, None);
+        (self.taken, self.trouble) = (false, trouble);
+        (self.printed, self.search) = (false, None);
+        self.frame = Shared::default();
+    }
+
+    /// What to say over it, when it isn't a shell to type in.
+    pub fn notice(&self) -> Option<String> {
+        if self.grid.is_some() {
+            None
+        } else if let Some(trouble) = &self.trouble {
+            Some(trouble.clone())
+        } else if self.taken {
+            Some("open in another window, Enter brings it back".into())
+        } else if self.link.is_none() {
+            Some("asleep, Enter wakes it".into())
+        } else {
+            None
+        }
+    }
+
+    /// What it shows is from before another window took it.
+    pub const fn is_taken(&self) -> bool {
+        self.taken
+    }
+
+    /// Hears how the shell is.
+    pub fn note(&mut self, status: Status) {
+        if self.grid.is_none() {
+            (self.printed, self.rang) = (status.printed, self.rang || status.rang);
+        }
+        self.set_title(&status.title);
+        self.status = Some(status);
+    }
+
+    /// Whether the last frame came with another title.
+    pub fn takes_title(&mut self) -> bool {
+        let title = self.frame().title.clone();
+        self.set_title(&title)
+    }
+
+    fn set_title(&mut self, said: &str) -> bool {
+        let new = said != self.said;
+        if new {
+            said.clone_into(&mut self.said);
+            self.title = one_line(said);
+        }
+        new
+    }
+
+    /// The program's. None if it gave none.
+    pub fn own_title(&self) -> Option<&str> {
+        (!self.title.is_empty()).then_some(self.title.as_str())
+    }
+
+    /// Whether what runs there has windows of its own, and so Control B is for it. Nobody knows before the
+    /// server says so.
+    pub fn has_its_own_windows(&self) -> bool {
+        let own = |status: &Status| status.programs.iter().any(|program| WITH_THEIR_OWN.contains(&program.as_str()));
+        self.link.is_some() && self.status.as_ref().is_none_or(own)
+    }
+
+    /// Where its shell is, as far as anyone knows.
+    fn folder(&self) -> Option<PathBuf> {
+        let now = self.status.as_ref().and_then(|status| status.folder.clone()).map(PathBuf::from);
+        now.or_else(|| self.pane.folder.clone())
+    }
+
+    /// Its own name, or the one of its folder.
+    pub fn label(&self) -> String {
+        if self.pane.name.is_empty() { name_after(self.folder().as_deref()) } else { self.pane.name.clone() }
+    }
+
+    #[cfg(test)]
+    pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
+        self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{os::unix::net::UnixStream, sync::mpsc};
+
+    use sofya_wire::{Inbox, Reply, Screen, pack};
+
+    use super::*;
+
+    const GRID: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
+
+    /// A view that is awake, the server's end of its link, and what it's told.
+    fn open() -> (View, UnixStream, mpsc::Receiver<News>) {
+        let mut view = View::new(Pane { folder: Some("/me/notes".into()), ..Pane::default() });
+        let (stream, server) = UnixStream::pair().unwrap();
+        let (tell, told) = mpsc::channel();
+        view.link_to(stream, move |news| tell.send(news).unwrap_or_default());
+        (view, server, told)
+    }
+
+    fn heard(server: &mut UnixStream) -> Vec<Request> {
+        let mut inbox = Inbox::default();
+        while inbox.fill(server).unwrap() {}
+        std::iter::from_fn(|| inbox.take().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_program_hears_of_each_new_size_once_and_only_while_it_shows() {
+        let (mut view, mut server, _told) = open();
+        let shorter = Size { rows: 23, ..GRID };
+        view.fit(shorter);
+        view.attach(GRID);
+        for grid in [GRID, shorter, shorter, GRID, GRID] {
+            view.fit(grid);
+        }
+        view.detach();
+        view.detach();
+        view.fit(shorter);
+        drop(view);
+        let heard = heard(&mut server);
+        assert!(matches!(heard[2], Request::Attach { size: GRID, .. }), "{heard:?}");
+        assert_eq!(heard[3..], [Request::Resize(shorter), Request::Resize(GRID), Request::Detach]);
+    }
+
+    #[test]
+    fn a_window_is_named_by_its_folder_or_by_its_user() {
+        let (mut view, _server, _told) = open();
+        assert_eq!(view.label(), "notes");
+        view.note(Status { folder: Some("/me/code".into()), ..Status::default() });
+        assert_eq!(view.label(), "code", "its shell went there");
+        view.pane.name = "tests".into();
+        assert_eq!(view.label(), "tests");
+    }
+
+    #[test]
+    fn a_program_gives_its_title_in_a_frame_or_out_of_sight() {
+        let (mut view, mut server, told) = open();
+        assert_eq!(view.own_title(), None);
+        for (title, shown) in [("vim\n", Some("vim")), ("", None)] {
+            let mut bytes = vec![];
+            pack(&Reply::Screen(Box::new(Screen { title: title.into(), ..Screen::default() })), &mut bytes).unwrap();
+            std::io::Write::write_all(&mut server, &bytes).unwrap();
+            assert_eq!(told.recv().unwrap(), News::NewFrame);
+            assert!(view.takes_title());
+            assert_eq!(view.own_title(), shown);
+            assert!(!view.takes_title(), "the same one");
+        }
+        view.note(Status { title: "top".into(), ..Status::default() });
+        assert_eq!(view.own_title(), Some("top"));
+    }
+
+    #[test]
+    fn what_happens_where_nobody_looks_is_marked_until_somebody_does() {
+        let (mut view, _server, _told) = open();
+        view.note(Status { printed: true, rang: true, ..Status::default() });
+        assert!(view.printed && view.rang);
+        view.attach(GRID);
+        view.rang = false; // the window that shows it has the keyboard
+        view.note(Status { printed: true, rang: true, ..Status::default() });
+        assert!(!view.printed && !view.rang, "from before it showed");
+    }
+
+    #[test]
+    fn control_b_is_for_the_program_that_has_windows_of_its_own_and_nobody_knows_at_first() {
+        let (mut view, _server, _told) = open();
+        assert!(view.has_its_own_windows(), "it may be a tmux");
+        for (programs, own) in [
+            (&["zsh"][..], false),
+            (&["vim"], false),
+            (&["tmux"], true),
+            (&["ssh"], true),
+            (&["mosh-client"], true),
+            (&["sh", "ssh"], true), // a script that goes somewhere
+            (&["sshd"], false),
+            (&[], false),
+        ] {
+            let programs = programs.iter().copied().map(String::from).collect();
+            view.note(Status { programs, ..Status::default() });
+            assert_eq!(view.has_its_own_windows(), own, "{:?}", view.status);
+        }
+        view.end(None);
+        assert!(!view.has_its_own_windows(), "it sleeps, and there's no other way out of it");
+    }
+
+    #[test]
+    fn whoever_cannot_type_reads_why() {
+        let (mut view, _server, _told) = open();
+        view.attach(GRID);
+        assert_eq!(view.notice(), None);
+        view.lose();
+        assert!(view.notice().unwrap().starts_with("open in another window"));
+        view.attach(GRID);
+        assert_eq!(view.notice(), None, "it's back");
+        view.end(None);
+        assert!(view.notice().unwrap().starts_with("asleep"));
+        view.end(Some("vim didn't start".into()));
+        assert_eq!(view.notice().unwrap(), "vim didn't start");
+    }
+}

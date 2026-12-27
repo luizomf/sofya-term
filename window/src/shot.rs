@@ -7,14 +7,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+use sofya_panes::List;
 use winit::dpi::PhysicalSize;
 
 use crate::{
     Outcome,
     app::Options,
     create,
-    link::{Link, News},
+    link::News,
     painter::{CursorLook, Gpu, Painter, Scene},
+    sessions::{SpawnRequest, begin},
+    view::View,
     window::{SIZE, grid_size, origin},
 };
 
@@ -28,11 +31,14 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let mut painter = painter(options.font_size() * SCALE)?;
     let origin = origin(1, SCALE);
     let size = grid_size([width, height], origin, painter.set_font_size(options.font_size() * SCALE));
-    let session = options.one()?;
+    let list = List::open()?;
+    let pane = begin(&list, SpawnRequest { command: options.command.clone(), ..SpawnRequest::default() })?;
+    let mut view = View::new(pane);
     let (tell, news) = mpsc::channel();
-    let link = Link::open(session, size, move |news| {
+    view.find(&list, move |_, news| {
         let _ = tell.send(news); // it fails once the picture is taken
     })?;
+    view.attach(size);
     let end = Instant::now() + POSE;
     while let Ok(news) = news.recv_timeout(end.saturating_duration_since(Instant::now())) {
         if let News::Over(result) = news {
@@ -40,10 +46,11 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
             break;
         }
     }
-    let frame = link.frame();
+    let frame = view.frame();
     let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, origin };
     let pixels = painter.shot([width, height], scene, &[])?;
     drop(frame);
+    list.kill(view.pane.number)?; // it was only for the picture
     Ok(write_ppm(BufWriter::new(create(path)?), [width, height], &pixels)?)
 }
 

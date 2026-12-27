@@ -20,21 +20,25 @@ mod label;
 mod limiter;
 mod link;
 mod memory;
-mod note;
 mod open;
 mod painter;
 mod pictures;
+mod prefix;
 mod question;
 mod quit;
 mod row;
+mod saved;
 mod search;
 mod sessions;
 mod settings;
 mod shapes;
 mod shot;
+mod still;
+mod strip;
 mod tab;
 mod theme;
 mod tmux;
+mod view;
 mod window;
 mod writer;
 
@@ -51,12 +55,20 @@ use std::{
 use app::Options;
 use door::{Ask, door};
 use sessions::SpawnRequest;
+use sofya_panes::List;
 use window::FONT_SIZES;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
-    let Err(error) = run() else { return ExitCode::SUCCESS };
+    let arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    let show = match arguments.first().filter(|first| sofya_cli::is_command(first)).map(|_| sofya_cli::run(&arguments))
+    {
+        Some(sofya_cli::Outcome::Over(code)) => return code,
+        Some(sofya_cli::Outcome::Show(pane)) => Some(pane),
+        None => None,
+    };
+    let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
     // Whoever typed it reads it there.
     if io::stderr().is_terminal() {
         eprintln!("sofya: {error}");
@@ -81,38 +93,45 @@ fn report(error: &dyn std::error::Error) {
     }
 }
 
-fn run() -> Outcome<()> {
-    let options = parse(env::args_os().skip(1))?;
-    if let Some(text) = options.print {
+/// Shows this pane, or what the arguments say.
+fn run(arguments: Vec<OsString>, show: Option<u32>) -> Outcome<()> {
+    let is_for_a_tab = is_for_a_tab(&arguments);
+    let options = match show {
+        Some(pane) => Options { show: Some(pane), ..Options::default() },
+        None => parse(arguments.into_iter())?,
+    };
+    if let Some(text) = &options.print {
         return Ok(io::stdout().write_all(text.as_bytes())?);
     }
     if let Some(path) = &options.shot {
         settings::load();
         return shot::take(&options, path);
     }
-    if is_for_a_tab(env::args_os().skip(1)) {
-        let folder = env::current_dir().ok();
-        let request = SpawnRequest { command: options.command.clone(), folder, environment: env::vars_os().collect() };
-        if let Some(answer) = door::ask(&door()?, &Ask::Open(request)) {
-            return answer.map_err(Into::into);
-        }
+    let list = List::open()?;
+    let request = || {
+        let (command, folder) = (options.command.clone(), env::current_dir().ok());
+        SpawnRequest { command, folder, environment: env::vars_os().collect() }
+    };
+    let ask = show.map(Ask::Show).or_else(|| is_for_a_tab.then(request).map(Ask::Open));
+    if let Some(answer) = ask.and_then(|ask| door::ask(&door(&list), &ask)) {
+        return answer.map_err(Into::into);
     }
     settings::load();
-    app::run(options)
+    app::run(options, list)
 }
 
 /// Only a command, with no other option before it: those are for a window of its own.
-fn is_for_a_tab(mut arguments: impl Iterator<Item = OsString>) -> bool {
-    arguments.next().is_some_and(|first| first == "-e")
+fn is_for_a_tab(arguments: &[OsString]) -> bool {
+    arguments.first().is_some_and(|first| first == "-e")
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options { print: None, font_size: None, shot: None, pace: None, session: None, command: vec![] };
+    let mut options = Options::default();
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
-            Some("--help") => options.print = Some(include_str!("usage.txt")),
-            Some("--version") => options.print = Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n")),
+            Some("--help") => options.print = Some(format!("{}\n{}", include_str!("usage.txt"), sofya_cli::USAGE)),
+            Some("--version") => options.print = Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n").into()),
             Some("--font-size") => {
                 let size = value()?;
                 let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
@@ -120,9 +139,6 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
             }
             Some("--shot") => options.shot = Some(value()?.into()),
             Some("--pace") => options.pace = Some(value()?.into()),
-            Some("--session") => {
-                options.session = Some(value()?.into_string().map_err(|_| "a session's name is text")?);
-            }
             Some("-e") => {
                 options.command = arguments.by_ref().collect();
                 let program = options.command.first_mut().ok_or("-e needs a command")?;
@@ -167,18 +183,22 @@ mod tests {
     #[test]
     fn help_and_version_are_answered_unless_the_command_gets_them() {
         let printed = |line: &str| parsed(line).unwrap().print;
-        assert!(printed("--help").unwrap().contains("sofya --session NAME"));
-        assert_eq!(printed("--font-size 11 --version"), Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n")));
+        let help = printed("--help").unwrap();
+        assert!(help.contains("sofya -e COMMAND") && help.contains("new-window"));
+        assert_eq!(
+            printed("--font-size 11 --version"),
+            Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n").into())
+        );
         assert_eq!(printed("-e git --help"), None);
-        assert_eq!(printed("--session notes -e git --version"), None);
+        assert_eq!(printed("--font-size 11 -e git --version"), None);
     }
 
     #[test]
     fn only_a_bare_command_goes_to_the_app_that_runs() {
-        let goes = |line: &str| is_for_a_tab(line.split_whitespace().map(OsString::from));
+        let goes = |line: &str| is_for_a_tab(&line.split_whitespace().map(OsString::from).collect::<Vec<_>>());
         assert!(goes("-e ssh somewhere"));
-        assert!(goes("-e vim --session x"), "that's for vim");
-        for line in ["", "--session notes", "--session notes -e vim", "--font-size 11 -e vim"] {
+        assert!(goes("-e vim --font-size 11"), "that's for vim");
+        for line in ["", "--font-size 11", "--font-size 11 -e vim"] {
             assert!(!goes(line), "{line}");
         }
     }
@@ -199,7 +219,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_named() {
-        for line in ["-e", "--font-size", "--font-size huge", "--font-size 1000", "--session", "--tabs"] {
+        for line in ["-e", "--font-size", "--font-size huge", "--font-size 1000", "--session", "--tabs", "lss"] {
             assert!(parsed(line).is_err(), "{line}");
         }
     }

@@ -1,0 +1,18 @@
+Commands for sessions and windows, with the names that tmux gives them:
+
+    ls, list-sessions
+    lsw, list-windows   [-a] [-t SESSION]
+    lsp, list-panes     [-as] [-t WINDOW]     the same, for scripts: a window has one pane
+    new, new-session    [-dP] [-s SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
+    neww, new-window    [-dP] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
+    rename-session      [-t SESSION] NAME
+    renamew, rename-window [-t WINDOW] NAME   an empty one goes back to the folder's
+    kill-session        [-t SESSION]
+    killw, kill-window  [-t WINDOW]           also killp, kill-pane
+    sleep-window        [-t WINDOW]           its shell ends, and it stays in the list
+    attach, attach-session [-t WINDOW]        shows it in the app; also switchc, switch-client
+
+WINDOW is %17, SESSION, SESSION:2 or SESSION:NAME, always exact. Without -t it's the one where this is typed.
+With -d nothing is shown, and without a COMMAND the window sleeps until somebody goes to it. -P prints where
+the new one is. A COMMAND of one word goes to your shell as it is, and more words as they were given.
+It gets few variables, and not those of whoever types this: -e adds one.

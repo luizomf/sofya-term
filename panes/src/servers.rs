@@ -1,0 +1,240 @@
+//! The servers of the panes that are awake: finding them, starting them and ending them.
+
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, ErrorKind, Write},
+    ops::RangeInclusive,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::process::{Pid, Signal, kill_process};
+use sofya_wire::{Inbox, Reply, Request, Status, pack};
+
+use crate::{List, Pane};
+
+/// How long a server may take to start, or to leave.
+const PATIENCE: Duration = Duration::from_secs(5);
+const MOMENT: Duration = Duration::from_millis(5);
+
+/// What a server starts with.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Start<'a> {
+    /// Empty for the user's shell.
+    pub command: &'a [OsString],
+    /// All its variables, or None for those of this program.
+    pub environment: Option<&'a [(OsString, OsString)]>,
+    /// It starts at once, with so many columns and rows, and not with its first window.
+    pub size: Option<[u16; 2]>,
+}
+
+impl List {
+    /// A connection to the server of a pane. None when it's asleep.
+    pub fn knock(&self, pane: u32) -> io::Result<Option<UnixStream>> {
+        match UnixStream::connect(self.place(pane).socket) {
+            Ok(stream) => Ok(Some(stream)),
+            Err(error) if [ErrorKind::NotFound, ErrorKind::ConnectionRefused].contains(&error.kind()) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The process of a server that answers: one that left leaves its number, which may be another program's
+    /// by now. To try its lock would tell too, and make one that is just starting give up.
+    #[must_use]
+    pub fn process(&self, pane: u32) -> Option<u32> {
+        self.knock(pane).ok().flatten().and_then(|_| self.said(pane).0)
+    }
+
+    /// Of a process that is there: which one, and the versions of the messages that it speaks, as it wrote them
+    /// down.
+    fn said(&self, pane: u32) -> (Option<u32>, Option<RangeInclusive<u32>>) {
+        let said = fs::read_to_string(self.place(pane).lock).unwrap_or_default();
+        let mut numbers = said.split_whitespace().map_while(|word| word.parse().ok());
+        (numbers.next(), numbers.next().zip(numbers.next()).map(|(oldest, newest)| oldest..=newest))
+    }
+
+    /// In which version to talk to the server of a pane. None if it knows none of ours.
+    #[must_use]
+    pub fn version(&self, pane: u32) -> Option<u32> {
+        sofya_wire::shared(&self.said(pane).1?)
+    }
+
+    /// For a server of another version, which can't be asked to.
+    #[must_use]
+    pub fn how_to_end(&self, pane: u32) -> String {
+        self.said(pane).0.map_or_else(|| "pkill sofya-server".into(), |process| format!("kill {process}"))
+    }
+
+    /// How a pane is now. None when it's asleep, or when its server is of another version.
+    #[must_use]
+    pub fn status(&self, pane: u32) -> Option<Status> {
+        let mut stream = self.knock(pane).ok()??;
+        stream.set_read_timeout(Some(PATIENCE)).ok()?;
+        let mut question = vec![];
+        pack(&Request::Hello(self.version(pane)?), &mut question).ok()?;
+        pack(&Request::Watch, &mut question).ok()?;
+        stream.write_all(&question).ok()?;
+        let mut inbox = Inbox::default();
+        loop {
+            match inbox.take().ok()? {
+                Some(Reply::Status(status)) => return Some(*status),
+                None if !inbox.fill(&mut stream).ok()? => return None,
+                Some(_) | None => {}
+            }
+        }
+    }
+
+    /// Where the shell of a pane is, or whatever it runs instead. Where it was, if it's asleep.
+    #[must_use]
+    pub fn folder_of(&self, pane: &Pane) -> Option<PathBuf> {
+        let now = self.process(pane.number).and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        now.or_else(|| pane.folder.clone())
+    }
+
+    /// Starts a server for a pane, unless it has one, and waits for it to answer. The program is beside this one.
+    pub fn start(&self, pane: &Pane, how: Start<'_>) -> io::Result<UnixStream> {
+        let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
+        self.start_with(&program, pane, how)
+    }
+
+    /// The same, with a server from elsewhere.
+    pub fn start_with(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<UnixStream> {
+        let end = Instant::now() + PATIENCE;
+        let mut server = self.spawn(program, pane, how)?;
+        loop {
+            if let Some(stream) = self.knock(pane.number)? {
+                return Ok(stream);
+            }
+            let left = server.try_wait()?;
+            if left.is_some_and(|status| !status.success()) || Instant::now() > end {
+                let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
+                return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
+            }
+            thread::sleep(MOMENT);
+            if left.is_some() && self.knock(pane.number)?.is_none() {
+                // It gave way to another, which has yet to answer or was on its way out.
+                server = self.spawn(program, pane, how)?;
+            }
+        }
+    }
+
+    fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<Child> {
+        let log = self.place(pane.number).log;
+        let log = fs::File::create(&log)
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", log.display())))?;
+        // Out of the app it has no name or reasons to show in a request for permission.
+        let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
+        let spawn = |folder: Option<&Path>| {
+            let mut server = Command::new(program);
+            server.args(responsible.then_some("--responsible")).arg("--pane").arg(pane.number.to_string());
+            if let Some([cols, rows]) = how.size {
+                server.arg("--size").arg(format!("{cols}x{rows}"));
+            }
+            server.args(how.command);
+            server.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.try_clone()?);
+            if let Some(folder) = folder {
+                server.current_dir(folder);
+            }
+            if let Some(environment) = how.environment {
+                server.env_clear().envs(environment.iter().map(|(name, value)| (name, value)));
+            }
+            // Or macOS keeps hundreds of megabytes ready for it, for good, after an image that took them.
+            server.env("MallocLargeCache", "0");
+            server.spawn()
+        };
+        // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
+        let server = spawn(pane.folder.as_deref()).or_else(|_| spawn(env::home_dir().as_deref()));
+        server.map_err(|error| io::Error::new(error.kind(), format!("sofya-server didn't start: {error}")))
+    }
+
+    /// Puts a pane to sleep: its shell ends, and it stays in the list. False if it slept already.
+    pub fn sleep(&self, number: u32) -> io::Result<bool> {
+        let Some(process) = self.process(number) else { return Ok(false) };
+        if let Some(folder) = sofya_kernel::child(process).and_then(sofya_kernel::cwd) {
+            self.edit(number, |pane| {
+                // One that isn't there now may be on a disk that comes back, and its shell began elsewhere.
+                if pane.folder.as_ref().is_none_or(|before| before.is_dir()) {
+                    pane.folder = Some(folder);
+                }
+            })?;
+        }
+        self.end(number, process)?;
+        Ok(true)
+    }
+
+    /// Ends the shell of a pane, if it's awake, and takes it off the list.
+    pub fn kill(&self, number: u32) -> io::Result<()> {
+        // In this order: a pane that sleeps can still be found, and a shell that's on no list can't.
+        if let Some(process) = self.process(number) {
+            self.end(number, process)?;
+        }
+        self.remove(number)
+    }
+
+    /// The shell hears that its terminal is gone. Returns when the server is, too, so that another can start.
+    fn end(&self, number: u32, process: u32) -> io::Result<()> {
+        let process = process.try_into().ok().and_then(Pid::from_raw);
+        let process = process.ok_or_else(|| io::Error::other("a server has a strange number"))?;
+        let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
+        let end = Instant::now() + PATIENCE;
+        while self.knock(number)?.is_some() {
+            if Instant::now() > end {
+                return Err(io::Error::other(format!("%{number} doesn't want to end")));
+            }
+            thread::sleep(MOMENT / 5);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
+
+    use super::*;
+
+    /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
+    /// this one: a program that another test starts may get hold of a listener, and answer for it.
+    fn abandon(path: &Path) {
+        let socket = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        bind(socket, &SocketAddrUnix::new(path).unwrap()).unwrap();
+    }
+
+    fn list(name: &str) -> List {
+        List::at(&env::temp_dir().join(format!("sofya-{name}-{}", std::process::id()))).unwrap()
+    }
+
+    #[test]
+    fn a_server_says_who_it_is_and_what_it_speaks() {
+        let list = list("said");
+        for (said, understood) in
+            [("", (None, None)), ("123", (Some(123), None)), ("123 2 7", (Some(123), Some(2..=7)))]
+        {
+            fs::write(list.place(1).lock, said).unwrap();
+            assert_eq!(list.said(1), understood, "{said:?}");
+        }
+        assert_eq!((list.version(1), list.how_to_end(1)), (None, "kill 123".into()), "from a day that has yet to come");
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+
+    #[test]
+    fn a_number_counts_only_while_its_server_answers() {
+        let list = list("answers");
+        let place = list.place(1);
+        fs::write(&place.lock, "123 1 1").unwrap();
+        assert_eq!(list.process(1), None);
+        abandon(&place.socket);
+        assert_eq!(list.process(1), None, "it crashed, and left its socket");
+        fs::remove_file(&place.socket).unwrap();
+        let _listener = UnixListener::bind(&place.socket).unwrap();
+        assert_eq!(list.process(1), Some(123));
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+}

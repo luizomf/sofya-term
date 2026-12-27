@@ -1,45 +1,37 @@
-"""Open a window with ten tabs, one of them with a program in front and nine shells that wait.
+"""Open a window with so many tabs, the last one with a program in front, and the others with a shell that waits.
 
-python3 bench/tabs.py SOFYA PACE COMMAND ARGS...
+python3 bench/tabs.py TABS SOFYA PACE COMMAND ARGS...
 
-It leaves the notes that such a window would have left before the Mac was turned off, in a
-directory of its own, and Sofya does the rest. bench/run.sh uses it to see what tabs cost.
+What Sofya writes down goes to a folder of its own, which leaves with the window. bench/run.sh uses it.
 """
 
-import contextlib
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
-
-TABS = 10
-# Where the window of `just bench sofya` was.
-LAST = Path.home() / ".local/state/sofya-dev/bench.window"
 
 
 def main() -> None:
-    sofya, pace, *command = sys.argv[1:]
+    tabs, sofya, pace, *command = sys.argv[1:]
     # Short, since a socket's path can't be long.
-    runtime = Path(tempfile.mkdtemp(prefix="sofya-", dir="/tmp"))
-    sessions = runtime / "sofya-dev"
-    sessions.mkdir(mode=0o700)
-    for order in range(TABS):
-        front = order == TABS // 2
-        note = [f"another-start 1 {order} {int(front)}", "", *(command if front else [])]
-        (sessions / f"{order + 2}.tab").write_text("\0".join(note))
-        # On the same screen as the window with one tab: not all of them draw as often.
-        if LAST.exists():
-            shutil.copy(LAST, sessions / f"{order + 2}.window")
-    environment = os.environ | {"XDG_RUNTIME_DIR": str(runtime)}
-    subprocess.run([sofya, "--font-size", "10.5", "--pace", pace], env=environment, check=False)
-    for lock in sessions.glob("*.lock"):
-        with contextlib.suppress(ProcessLookupError, ValueError):
-            if lock.with_suffix(".sock").exists():
-                os.kill(int(lock.read_text().split()[0]), signal.SIGTERM)
-    shutil.rmtree(runtime)
+    state = Path(tempfile.mkdtemp(prefix="sofya-", dir="/tmp"))
+    environment = os.environ | {"SOFYA_STATE_DIR": str(state)}
+    first = [sofya, "--font-size", "10.5", "--pace", pace]
+    # Those after the first go to the app that runs, and return at once.
+    asks = [first] + [[sofya]] * (int(tabs) - 1)
+    asks[-1] = [*asks[-1], "-e", *command]
+    app = subprocess.Popen(asks[0], env=environment)
+    for number, ask in enumerate(asks[1:], start=1):
+        while len(list(state.glob("panes/*.sock"))) < number:
+            time.sleep(0.1)
+        subprocess.run(ask, env=environment, check=True)
+    app.wait()
+    for pane in state.glob("panes/*.json"):
+        subprocess.run([sofya, "kill-window", "-t", f"%{pane.stem}"], env=environment, check=False)
+    shutil.rmtree(state)
 
 
 if __name__ == "__main__":

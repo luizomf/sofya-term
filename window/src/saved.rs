@@ -1,0 +1,292 @@
+//! What the app keeps for the next time: its windows, their tabs, and those that were closed. It's only how
+//! things were laid out. Which shells there are is in the list, and nothing here takes one away.
+
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use sofya_panes::{List, Pane, current, replace, sessions};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+
+use crate::Outcome;
+
+/// How long an app that's leaving may take to let go of the file.
+const PATIENCE: Duration = Duration::from_millis(500);
+
+/// Where a window is, with its title bar if that shows: the next one has none, and the same size. In
+/// physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Area {
+    pub const fn new(position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Self {
+        Self { x: position.x, y: position.y, width: size.width, height: size.height }
+    }
+
+    pub const fn position(&self) -> PhysicalPosition<i32> {
+        PhysicalPosition::new(self.x, self.y)
+    }
+
+    pub const fn size(&self) -> PhysicalSize<u32> {
+        PhysicalSize::new(self.width, self.height)
+    }
+
+    pub fn has_middle_in(&self, corner: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> bool {
+        let inside = |at: i32, length: u32, from: i32, room: u32| {
+            (from..from.saturating_add_unsigned(room)).contains(&at.saturating_add_unsigned(length / 2))
+        };
+        inside(self.x, self.width, corner.x, size.width) && inside(self.y, self.height, corner.y, size.height)
+    }
+}
+
+/// A tab: a session, and the window of it that is in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    pub session: String,
+    pub pane: u32,
+}
+
+/// The state of a window of the app.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedWindow {
+    /// When it was, in nanoseconds since 1970: no other has it, not even one of another day. One that takes up
+    /// its tabs later goes by it too. 0 for one that has yet to be.
+    pub born: u64,
+    /// Its own, which in full screen is the one it goes back to. None for wherever the system likes.
+    pub area: Option<Area>,
+    pub full_screen: bool,
+    /// Which of the tabs is.
+    pub front: usize,
+    pub tabs: Vec<SavedTab>,
+}
+
+/// Tabs that were closed at once: one of a window, or all that it had.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Closed {
+    /// With only those tabs.
+    pub window: SavedWindow,
+    /// The panes of the tabs that stayed at their left.
+    pub left: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub windows: Vec<SavedWindow>,
+    /// The last one at the end.
+    pub closed: Vec<Closed>,
+}
+
+impl Saved {
+    /// None when there's no such file, or nobody can tell what it says.
+    pub fn read(list: &List) -> Option<Self> {
+        serde_json::from_slice(&fs::read(path(list)).ok()?).ok()
+    }
+
+    /// How things begin: each tab with a pane that is there and in one place only, the closed ones back where
+    /// they were if something still runs in them, and with nothing written down, a tab for each session that
+    /// is `awake`.
+    pub fn begin(found: Option<Self>, panes: &[Pane], awake: impl Fn(u32) -> bool) -> Self {
+        let runs = |session: &str| panes.iter().any(|pane| pane.session == session && awake(pane.number));
+        let Some(found) = found else {
+            let tabs = sessions(panes).into_iter().filter(|session| runs(session)).filter_map(|session| {
+                Some(SavedTab { session: session.into(), pane: current(panes, session)?.number })
+            });
+            let windows = tabs.map(|tab| SavedWindow { tabs: vec![tab], ..SavedWindow::default() }).collect();
+            return Self { windows, closed: vec![] };
+        };
+        let mut seen = HashSet::new();
+        let mut windows: Vec<_> =
+            found.windows.into_iter().filter_map(|window| still_there(window, panes, &mut seen)).collect();
+        let mut closed = vec![];
+        for Closed { window, left } in found.closed.into_iter().rev() {
+            let Some(window) = still_there(window, panes, &mut seen) else { continue };
+            if !window.tabs.iter().any(|tab| runs(&tab.session)) {
+                closed.push(Closed { window, left });
+            } else if let Some(open) = windows.iter_mut().find(|open| open.born == window.born && open.born != 0) {
+                let row: Vec<_> = open.tabs.iter().map(|tab| tab.session.as_str()).collect();
+                let place = place_after(&left, &row, panes);
+                open.front += if open.front >= place { window.tabs.len() } else { 0 };
+                open.tabs.splice(place..place, window.tabs);
+            } else {
+                windows.push(window);
+            }
+        }
+        closed.reverse();
+        Self { windows, closed }
+    }
+}
+
+/// Only with the tabs whose sessions are there and nobody else has.
+fn still_there(mut window: SavedWindow, panes: &[Pane], seen: &mut HashSet<String>) -> Option<SavedWindow> {
+    let mut tabs = vec![];
+    let mut front = 0;
+    for (index, tab) in window.tabs.iter().enumerate() {
+        let pane = panes.iter().find(|pane| pane.number == tab.pane).or_else(|| current(panes, &tab.session));
+        let Some(pane) = pane.filter(|pane| seen.insert(pane.session.clone())) else { continue };
+        if index <= window.front {
+            front = tabs.len();
+        }
+        tabs.push(SavedTab { session: pane.session.clone(), pane: pane.number });
+    }
+    (window.tabs, window.front) = (tabs, front);
+    (!window.tabs.is_empty()).then_some(window)
+}
+
+/// Where in a row of these sessions something goes whose neighbours at the left had these panes: after the
+/// last of them that is there, whatever came or went meanwhile.
+pub fn place_after(left: &[u32], row: &[&str], panes: &[Pane]) -> usize {
+    let beside: HashSet<_> =
+        panes.iter().filter(|pane| left.contains(&pane.number)).map(|pane| pane.session.as_str()).collect();
+    row.iter().rposition(|session| beside.contains(session)).map_or(0, |index| index + 1)
+}
+
+/// The file, which only one app writes at a time.
+pub struct Keeper {
+    path: PathBuf,
+    written: Vec<u8>,
+    _lock: File,
+}
+
+impl Keeper {
+    /// None when another app has it.
+    pub fn take(list: &List) -> Outcome<Option<Self>> {
+        let path = path(list);
+        let lock = File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
+        let end = Instant::now() + PATIENCE;
+        while lock.try_lock().is_err() {
+            if Instant::now() > end {
+                return Ok(None);
+            }
+            thread::sleep(PATIENCE / 50);
+        }
+        Ok(Some(Self { path, written: vec![], _lock: lock }))
+    }
+
+    pub fn save(&mut self, saved: &Saved) -> Outcome<()> {
+        let bytes = serde_json::to_vec_pretty(saved)?;
+        if bytes != self.written {
+            replace(&self.path, &bytes)?;
+            self.written = bytes;
+        }
+        Ok(())
+    }
+}
+
+fn path(list: &List) -> PathBuf {
+    list.state().join("windows.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folder::Folder;
+
+    /// `a` has the panes 1 and 2, and `b`, `c` and `d` one each, from 3.
+    fn panes() -> Vec<Pane> {
+        let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
+        [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "d")].map(pane).into()
+    }
+
+    fn window(born: u64, front: usize, tabs: &[(&str, u32)]) -> SavedWindow {
+        let tabs = tabs.iter().map(|(session, pane)| SavedTab { session: (*session).into(), pane: *pane }).collect();
+        SavedWindow { born, front, tabs, ..SavedWindow::default() }
+    }
+
+    fn shown(windows: &[SavedWindow]) -> Vec<String> {
+        let names = |window: &SavedWindow| {
+            let tabs: Vec<_> = window.tabs.iter().map(|tab| format!("{}%{}", tab.session, tab.pane)).collect();
+            format!("{} {}", tabs.join(" "), window.front)
+        };
+        windows.iter().map(names).collect()
+    }
+
+    #[test]
+    fn tabs_come_back_as_they_were_but_for_those_that_ended() {
+        let windows = vec![
+            window(1, 2, &[("a", 2), ("gone", 9), ("b", 3)]),
+            window(2, 0, &[("gone", 8)]),
+            window(3, 0, &[("old name", 4), ("a", 1)]),
+        ];
+        let begun = Saved::begin(Some(Saved { windows, closed: vec![] }), &panes(), |_| false);
+        assert_eq!(shown(&begun.windows), ["a%2 b%3 1", "c%4 0"], "a session has one tab, and keeps it when renamed");
+        let ended = vec![window(1, 0, &[("a", 9)])];
+        let begun = Saved::begin(Some(Saved { windows: ended, closed: vec![] }), &panes(), |_| false);
+        assert_eq!(shown(&begun.windows), ["a%1 0"], "another window of the same session is still there");
+    }
+
+    #[test]
+    fn a_closed_tab_comes_back_to_its_place_if_something_runs_in_it() {
+        let closed = |born, tabs: &[_], left: &[u32]| Closed { window: window(born, 0, tabs), left: left.into() };
+        let saved = Saved {
+            windows: vec![window(1, 1, &[("a", 1), ("d", 5)])],
+            // Of a row that was a, b, c and d: first b, and then c.
+            closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
+        };
+        let begun = Saved::begin(Some(saved.clone()), &panes(), |_| true);
+        assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
+        let begun = Saved::begin(Some(saved.clone()), &panes(), |pane| pane == 3);
+        assert_eq!(shown(&begun.windows), ["a%1 b%3 d%5 2"]);
+        assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
+        let alone = Saved { windows: vec![], ..saved };
+        assert_eq!(shown(&Saved::begin(Some(alone), &panes(), |_| true).windows), ["b%3 c%4 1"]);
+    }
+
+    #[test]
+    fn with_nothing_written_down_what_runs_has_a_tab_and_what_sleeps_does_not() {
+        let begun = Saved::begin(None, &panes(), |pane| pane == 2 || pane == 4);
+        assert_eq!(shown(&begun.windows), ["a%1 0", "c%4 0"]);
+        assert_eq!(Saved::begin(Some(Saved::default()), &panes(), |_| true), Saved::default(), "nobody ever saw them");
+    }
+
+    #[test]
+    fn a_tab_goes_back_beside_its_neighbour_wherever_that_is_now() {
+        let place = |left: &[u32], row: &[&str]| place_after(left, row, &panes());
+        assert_eq!(place(&[], &["a", "b"]), 0);
+        assert_eq!(place(&[1], &["a", "b"]), 1);
+        assert_eq!(place(&[1], &["new", "a", "b"]), 2, "another came before it");
+        assert_eq!(place(&[1, 3], &["a", "c"]), 1, "one of the two was closed too");
+        assert_eq!(place(&[9], &["a", "c"]), 0);
+    }
+
+    #[test]
+    fn one_app_writes_at_a_time_and_what_is_written_reads_the_same() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        assert_eq!(Saved::read(&list), None);
+        let mut keeper = Keeper::take(&list).unwrap().unwrap();
+        assert!(Keeper::take(&list).unwrap().is_none());
+        let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
+        let window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
+        let saved = Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }] };
+        keeper.save(&saved).unwrap();
+        assert_eq!(Saved::read(&list), Some(saved));
+        drop(keeper);
+        assert!(Keeper::take(&list).unwrap().is_some());
+        fs::write(list.state().join("windows.json"), "{\"windows\": [{}").unwrap();
+        assert_eq!(Saved::read(&list), None);
+        fs::write(list.state().join("windows.json"), "{\"later\": 1, \"windows\": [{\"tabs\": []}]}").unwrap();
+        assert_eq!(Saved::read(&list).unwrap().windows.len(), 1, "from a build that keeps more");
+    }
+
+    #[test]
+    fn a_window_comes_back_only_where_it_can_be_seen() {
+        let area = Area { x: -100, y: 40, width: 960, height: 640 };
+        let screen = PhysicalSize::new(1920, 1080);
+        assert!(area.has_middle_in(PhysicalPosition::new(0, 0), screen));
+        assert!(!area.has_middle_in(PhysicalPosition::new(1920, 0), screen), "that one is on the right");
+    }
+}

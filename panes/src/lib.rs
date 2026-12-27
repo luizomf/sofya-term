@@ -1,0 +1,21 @@
+//! The panes that Sofya keeps. Each is a shell with its server, or was one: a pane whose server isn't
+//! there is asleep, and wakes with a new shell in the same folder.
+//!
+//! There's no program in charge of them. The list is a folder with a small file for each pane, which the
+//! window, the servers and the command line all change, one at a time.
+
+// The server changes the list too, and a panic there takes the shell with it.
+#![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
+
+mod list;
+mod names;
+mod place;
+mod servers;
+mod target;
+mod text;
+
+pub use list::{List, Pane, current, index, replace, session, sessions};
+pub use names::{check_session, free_session, name_after};
+pub use place::{Place, listen, state};
+pub use servers::Start;
+pub use target::find;

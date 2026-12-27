@@ -1,10 +1,9 @@
 Sofya Term: a window on a terminal that goes on without it.
 
-    sofya                        the tabs whose windows are gone, or a new one
-    sofya --session NAME         that one, even if another window has it
+    sofya                        the tabs that you left, or a new one
     sofya -e COMMAND ARGS...     something else than your shell, in a tab of the app that runs
     sofya --font-size PIXELS     without it, the one chosen last with Command + and -
     sofya --pace FILE            log each frame: when, and milliseconds spent parsing and painting
-    sofya --shot FILE            open no window: save what it shows after two seconds as a PPM image
+    sofya --shot FILE            open no window: save what a new one shows after two seconds as a PPM image
     sofya --help                 this text
     sofya --version              the version, for a bug report

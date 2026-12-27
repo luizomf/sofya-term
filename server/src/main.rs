@@ -4,6 +4,7 @@
 
 mod client;
 mod image_files;
+mod kept;
 mod keys;
 mod linger;
 mod mouse;
@@ -17,15 +18,18 @@ mod words;
 
 use std::{
     env,
-    ffi::OsString,
-    fs::{self, File},
+    ffi::{OsStr, OsString},
+    fs::File,
     io::{self, Write},
     process::ExitCode,
 };
 
 use libghostty_vt::sys::PNG_DECODER;
 use rustix::fs::{FlockOperation, flock};
-use sofya_wire::{Place, VERSIONS, listen};
+use sofya_panes::{List, listen};
+use sofya_wire::VERSIONS;
+
+use kept::Kept;
 
 static PNG: png::Decoder = png::Decoder::new();
 
@@ -43,23 +47,23 @@ fn run() -> Outcome<()> {
     match arguments.peek().and_then(|first| first.to_str()) {
         Some("--help") => return print(include_str!("usage.txt")),
         Some("--version") => return print(concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
-        Some("--responsible" | "--session") => {}
-        Some(first) if first.starts_with('-') => {
-            return Err(format!("unknown argument {first}; sofya-server --help lists them all").into());
-        }
-        _ => {}
+        Some("--responsible" | "--pane") | None => {}
+        Some(first) => return Err(format!("unknown argument {first}; sofya-server --help lists them all").into()),
     }
     sofya_kernel::hear_signals();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());
         eprintln!("permissions given to the app will end with this window: {error}");
     }
-    let name = match arguments.next_if_eq("--session") {
-        Some(_) => arguments.next().ok_or("--session needs a name")?,
-        None => "main".into(),
+    let pane = arguments.next_if_eq("--pane").and_then(|_| arguments.next()).as_deref().and_then(number);
+    let pane = pane.ok_or("--pane needs the number of one")?;
+    let size = match arguments.next_if_eq("--size") {
+        Some(_) => Some(arguments.next().as_deref().and_then(size).ok_or("--size needs COLUMNSxROWS")?),
+        None => None,
     };
     let command: Vec<OsString> = arguments.collect();
-    let place = Place::new(name.to_str().ok_or("a session's name is text")?)?;
+    let list = List::open()?;
+    let place = list.place(pane);
 
     // It fails only when there's one already.
     let _ = PNG_DECODER.install_with(|| &PNG);
@@ -72,6 +76,9 @@ fn run() -> Outcome<()> {
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
+    if !place.file.exists() {
+        return Err(format!("there's no pane %{pane}").into()); // and nobody would find its shell
+    }
     // For the windows: whom to end, and which versions to speak. One that knows only the oldest
     // reads no further than that, and gets it.
     lock.set_len(0)?;
@@ -79,9 +86,18 @@ fn run() -> Outcome<()> {
     // One that's there is from a server that died: we hold the lock.
     let listener = listen(&place.socket).map_err(|error| format!("{}: {error}", place.socket.display()))?;
     listener.set_nonblocking(true)?;
-    let ended = session::run(&listener, &command, &place.tab);
-    fs::remove_file(&place.socket)?;
-    ended
+    session::run(&listener, &command, size, &mut Kept::new(list, pane))
+}
+
+fn number(text: &OsStr) -> Option<u32> {
+    text.to_str()?.parse().ok()
+}
+
+/// Both at least 1.
+fn size(text: &OsStr) -> Option<[u16; 2]> {
+    let (cols, rows) = text.to_str()?.split_once('x')?;
+    let size = [cols.parse().ok()?, rows.parse().ok()?];
+    (!size.contains(&0)).then_some(size)
 }
 
 fn print(text: &str) -> Outcome<()> {

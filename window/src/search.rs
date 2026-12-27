@@ -99,13 +99,14 @@ impl Search {
     }
 }
 
-/// What the bar says with no text in it.
+/// What the bar says with no text in it, when it looks for something.
 const HINT: &str = "Search";
 
 /// What the bar says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     text: String,
+    hint: String,
     count: String,
     caret: bool,
     all: bool,
@@ -122,10 +123,18 @@ impl Shown {
         });
         Self {
             text: format!("{}{composing}", search.text),
+            hint: HINT.into(),
             count: count.unwrap_or_else(|| if frame.too_many { "Too many".into() } else { String::new() }),
             caret: search.typing,
             all: search.all && composing.is_empty(),
         }
+    }
+
+    /// The same bar, to give something a name. `hint` is the one that it has with nothing there, and `what`
+    /// says whose it is, or what's wrong.
+    pub fn naming(field: &Search, composing: &str, hint: &str, what: &str) -> Self {
+        let text = format!("{}{composing}", field.text);
+        Self { text, hint: hint.into(), count: what.into(), caret: true, all: field.all && composing.is_empty() }
     }
 
     /// `area` is the bar's.
@@ -140,7 +149,7 @@ impl Shown {
         let count = [right - padding - look.labels.width(&self.count), right - padding];
         let gap = if self.count.is_empty() { 0.0 } else { padding };
         let room = [f64::from(left) + padding, count[0] - gap];
-        let (text, color) = if self.text.is_empty() { (HINT, FAINT) } else { (self.text.as_str(), 1.0) };
+        let (text, color) = if self.text.is_empty() { (self.hint.as_str(), FAINT) } else { (self.text.as_str(), 1.0) };
         let (letters, end) = look.labels.tail(text, room, baseline, tint(color));
         let end = if self.text.is_empty() { room[0] } else { end };
         let tall = whole(HEIGHT * scale * 0.6);

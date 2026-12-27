@@ -1,39 +1,33 @@
-//! One shell in a window: the link to its server, and what the window knows of it.
+//! A tab: a session, and the window of it that shows.
 
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use sofya_wire::{Place, Request, Size};
+use sofya_panes::{List, Pane, session};
 use winit::window::WindowId;
 
 use crate::{
-    Outcome,
     door::{Ask, Caller},
     keys::Shortcut,
-    limiter::Limiter,
-    link::{Link, News},
-    note::{Note, forget},
-    search::Search,
-    sessions::{Session, folder, folder_in_sight},
+    link::News,
+    saved::SavedTab,
+    view::View,
 };
 
-/// Until the program gives a title.
-pub const NAME: &str = "Sofya";
 /// In characters: no screen shows more of a title.
 const LONGEST: usize = 256;
 
 /// An event for the app from outside its windows, sent through winit's event loop.
 #[derive(Debug)]
 pub enum AppEvent {
-    /// By the server of this tab.
-    Tab(u64, News),
+    /// By the server at the other end of this link.
+    Link(u64, News),
+    /// Something changed in the list, or a server started or ended.
+    Listed,
     /// The app was opened again, as by a click in the Dock.
     Opened,
     /// With no window to take the key.
     Pressed(Shortcut),
-    /// The user clicked on what a program in this session had to say.
+    /// The user clicked on what a program in this pane had to say.
     Called(String),
     /// By another `sofya`, which waits for the answer.
     Asked(Ask, Caller),
@@ -41,98 +35,99 @@ pub enum AppEvent {
     Dropped(WindowId, String),
 }
 
+/// In this app no other tab shows its session.
 pub struct Tab {
-    /// No other tab ever has it, not even one that shows the same session later: what the first
-    /// one was told may still be on its way.
+    /// No other tab ever has it.
     pub id: u64,
-    pub link: Link,
-    /// The name of the session.
     pub session: String,
-    pub place: Place,
-    /// Where it is, for the window after this one.
-    pub note: Note,
-    /// As the program gave it.
-    said: String,
-    title: String,
-    /// It rang while nobody looked, and nobody has since.
-    pub rang: bool,
-    pub limiter: Limiter,
-    /// While its bar is open.
-    pub search: Option<Search>,
-    grid: Size,
+    /// Those of the session, in order. Never empty, but when the last one ends: then the tab goes too.
+    pub views: Vec<View>,
+    /// The one that shows when the tab does.
+    pub front: usize,
 }
 
 impl Tab {
-    /// `tell` runs on another thread.
-    pub fn open(session: Session, grid: Size, tell: impl Fn(AppEvent) + Send + 'static) -> Outcome<Self> {
-        static COUNT: AtomicU64 = AtomicU64::new(0);
+    /// None if there's no such session.
+    pub fn new(SavedTab { session: name, pane }: &SavedTab, panes: &[Pane]) -> Option<Self> {
+        static COUNT: AtomicU64 = AtomicU64::new(1);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
-        let (name, place, note) = (session.name.clone(), session.place.clone(), session.note.clone());
-        // Before the server hears of it: a window that loses the session reads whose it is now.
-        note.write(&place);
-        let link = Link::open(session, grid, move |news| tell(AppEvent::Tab(id, news)))?;
-        let (said, title, limiter) = (String::new(), String::new(), Limiter::default());
-        Ok(Self { id, link, session: name, place, note, said, title, rang: false, limiter, search: None, grid })
+        let views: Vec<_> = session(panes, name).cloned().map(View::new).collect();
+        let front = views.iter().position(|view| view.pane.number == *pane).unwrap_or(0);
+        (!views.is_empty()).then(|| Self { id, session: name.clone(), views, front })
     }
 
-    /// Tells the program how many cells it has, if it doesn't know.
-    pub fn fit(&mut self, grid: Size) {
-        if grid != self.grid {
-            self.grid = grid;
-            self.link.send(&Request::Resize(grid));
+    pub fn view(&self) -> &View {
+        &self.views[self.front]
+    }
+
+    pub fn view_mut(&mut self) -> &mut View {
+        &mut self.views[self.front]
+    }
+
+    pub fn saved(&self) -> SavedTab {
+        SavedTab { session: self.session.clone(), pane: self.view().pane.number }
+    }
+
+    /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since one that can't be read is no
+    /// reason to close it. False if another window shows now, because the one that did ended.
+    pub fn follow(&mut self, panes: &[Pane], is_there: impl Fn(u32) -> bool) -> bool {
+        let front = self.views.get(self.front).map(|view| view.pane.number);
+        // The session may have another name by now, which its windows know.
+        let known = |view: &View| panes.iter().find(|pane| pane.number == view.pane.number);
+        let named = self.views.get(self.front).and_then(known).or_else(|| self.views.iter().find_map(known));
+        if let Some(pane) = named {
+            self.session.clone_from(&pane.session);
+        }
+        let mut before = std::mem::take(&mut self.views);
+        for pane in session(panes, &self.session) {
+            let view = before.iter().position(|view| view.pane.number == pane.number).map(|at| before.remove(at));
+            let mut view = view.unwrap_or_else(|| View::new(pane.clone()));
+            view.pane = pane.clone();
+            self.views.push(view);
+        }
+        self.views.extend(before.into_iter().filter(|view| is_there(view.pane.number)));
+        self.views.sort_by_key(|view| (view.pane.order, view.pane.number));
+        let place = self.views.iter().position(|view| Some(view.pane.number) == front);
+        self.front = place.unwrap_or_else(|| self.next_after(None));
+        place.is_some()
+    }
+
+    /// Which one to go to when this one ends or sleeps: the last that somebody was in, awake ones first.
+    pub fn next_after(&self, gone: Option<usize>) -> usize {
+        let others = self.views.iter().enumerate().filter(|(index, _)| Some(*index) != gone);
+        others.max_by_key(|(_, view)| (view.is_awake(), view.pane.visited)).map_or(0, |(index, _)| index)
+    }
+
+    /// The one that somebody was in before the one in front.
+    pub fn last(&self) -> usize {
+        let others = self.views.iter().enumerate().filter(|(index, _)| *index != self.front);
+        others.max_by_key(|(_, view)| view.pane.visited).map_or(self.front, |(index, _)| index)
+    }
+
+    /// Takes up links to the windows that are awake, to hear how they are.
+    pub fn listen(&mut self, list: &List, tell: impl Fn(AppEvent) + Clone + Send + 'static) {
+        for view in &mut self.views {
+            let tell = tell.clone();
+            if let Err(error) = view.find(list, move |id, news| tell(AppEvent::Link(id, news))) {
+                eprintln!("%{} can't be heard: {error}", view.pane.number);
+            }
         }
     }
 
-    /// Tells the server of a new theme.
-    pub fn dress(&self) {
-        self.link.attach(self.grid);
-        if let Some(search) = &self.search {
-            self.link.send(&Request::Search(search.text().into()));
-        }
+    pub fn has(&self, pane: u32) -> bool {
+        self.views.iter().any(|view| view.pane.number == pane)
     }
 
-    /// Where its shell is, or was when somebody last looked.
-    pub fn folder(&self) -> Option<PathBuf> {
-        folder(&self.place).or_else(|| self.note.folder.clone())
+    pub fn rang(&self) -> bool {
+        self.views.iter().any(|view| view.rang)
     }
 
-    /// Where its user is, for a shell that begins beside it.
-    pub fn folder_in_sight(&self) -> Option<PathBuf> {
-        folder_in_sight(&self.place).or_else(|| self.note.folder.clone())
-    }
-
-    /// Writes down how it is now.
-    pub fn renew_note(&mut self, shown: bool) {
-        self.note.shown = shown;
-        self.note.folder = self.folder();
-        self.note.renew(&self.place);
-    }
-
-    /// Its session is over, and it does not come back. Or another window has it now, and wrote so.
-    pub fn forget_note(&self) {
-        if Note::read(&self.place).is_some_and(|note| note.window == self.note.window) {
-            forget(&self.place);
-        }
-    }
-
-    /// Whether the last frame came with another title.
-    pub fn takes_title(&mut self) -> bool {
-        let frame = self.link.frame();
-        let new = frame.title != self.said;
-        if new {
-            self.said.clone_from(&frame.title);
-            self.title = one_line(&frame.title);
-        }
-        new
-    }
-
-    pub fn title(&self) -> &str {
-        if self.title.is_empty() { NAME } else { &self.title }
-    }
-
-    /// With a bell, if it rang.
-    pub fn label(&self) -> String {
-        if self.rang { format!("🔔 {}", self.title()) } else { self.title().into() }
+    /// The session and this Mac, or what a program that has windows of its own calls itself: it knows better
+    /// where its user is.
+    pub fn label(&self, host: &str) -> String {
+        let view = self.view();
+        let title = view.own_title().filter(|_| view.has_its_own_windows());
+        title.map_or_else(|| format!("{} · {host}", self.session), Into::into)
     }
 }
 
@@ -150,79 +145,85 @@ pub fn one_line(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::net::UnixStream, sync::mpsc};
+    use std::os::unix::net::UnixStream;
 
-    use sofya_wire::{Inbox, Reply, Screen, pack};
+    use sofya_wire::Status;
 
     use super::*;
-    use crate::{folder::Folder, sessions::WindowLock};
 
-    /// Its folder, a tab, the server's end of its link, and what the app is told.
-    fn open() -> (Folder, Tab, UnixStream, mpsc::Receiver<AppEvent>) {
-        let folder = Folder::new();
-        let place = Place::inside(&folder, "main").unwrap();
-        let window_lock = WindowLock::new(&place).unwrap();
-        assert!(window_lock.hold());
+    fn pane(number: u32, session: &str, visited: u64) -> Pane {
+        Pane { number, session: session.into(), order: number, visited, ..Pane::default() }
+    }
+
+    fn tab(panes: &[Pane], front: u32) -> Tab {
+        Tab::new(&SavedTab { session: "a".into(), pane: front }, panes).unwrap()
+    }
+
+    fn numbers(tab: &Tab) -> Vec<u32> {
+        tab.views.iter().map(|view| view.pane.number).collect()
+    }
+
+    /// Without a server, as far as the tab can tell.
+    fn wake(view: &mut View) -> UnixStream {
         let (stream, server) = UnixStream::pair().unwrap();
-        let (tell, told) = mpsc::channel();
-        let note = Note { window: 1, ..Note::default() };
-        let session = Session { name: "main".into(), stream, window_lock, place, note };
-        let tab = Tab::open(session, GRID, move |news| tell.send(news).unwrap_or_default()).unwrap();
-        (folder, tab, server, told)
-    }
-
-    const GRID: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
-
-    #[test]
-    fn a_program_hears_once_of_each_new_size() {
-        let (_folder, mut tab, mut server, _told) = open();
-        let shorter = Size { rows: 23, ..GRID };
-        for grid in [GRID, shorter, shorter, GRID, GRID] {
-            tab.fit(grid);
-        }
-        drop(tab);
-        let mut inbox = Inbox::default();
-        while inbox.fill(&mut server).unwrap() {}
-        assert!(matches!(inbox.take().unwrap(), Some(Request::Hello(_))));
-        assert!(matches!(inbox.take().unwrap(), Some(Request::Attach { size: GRID, .. })));
-        let resizes: Vec<Request> = std::iter::from_fn(|| inbox.take().unwrap()).collect();
-        assert_eq!(resizes, [Request::Resize(shorter), Request::Resize(GRID)]);
+        view.link_to(stream, |_| ());
+        server
     }
 
     #[test]
-    fn a_closed_tab_leaves_its_session_to_the_next_one() {
-        let (_folder, tab, _server, _told) = open();
-        let next = WindowLock::new(&tab.place).unwrap();
-        assert!(!next.hold());
-        drop(tab);
-        assert!(next.hold(), "at once, or it couldn't be brought back");
+    fn a_tab_follows_its_session_through_the_list() {
+        let panes = [pane(1, "a", 3), pane(2, "a", 1), pane(3, "b", 9)];
+        let mut tab = tab(&panes, 2);
+        assert_eq!((numbers(&tab), tab.front), (vec![1, 2], 1));
+        let more = [pane(1, "a", 3), pane(2, "a", 1), pane(4, "a", 0)];
+        assert!(tab.follow(&more, |_| false));
+        assert_eq!((numbers(&tab), tab.front), (vec![1, 2, 4], 1));
+        let renamed = more.map(|pane| Pane { session: "c".into(), ..pane });
+        assert!(tab.follow(&renamed, |_| false));
+        assert_eq!((tab.session.as_str(), numbers(&tab)), ("c", vec![1, 2, 4]));
+        assert!(!tab.follow(&[renamed[0].clone(), renamed[2].clone()], |_| false), "the one in front ended");
+        assert_eq!((numbers(&tab), tab.front), (vec![1, 4], 0), "the last where somebody was");
+        assert!(!tab.follow(&[], |_| false));
+        assert_eq!(numbers(&tab), [0; 0]);
     }
 
     #[test]
-    fn a_tab_that_is_over_does_not_come_back_unless_another_window_took_it() {
-        let (_folder, tab, _server, _told) = open();
-        assert_eq!(Note::read(&tab.place), Some(tab.note.clone()));
-        let theirs = Note { window: 2, ..Note::default() };
-        theirs.write(&tab.place);
-        tab.forget_note();
-        assert_eq!(Note::read(&tab.place), Some(theirs));
-        tab.note.write(&tab.place);
-        tab.forget_note();
-        assert_eq!(Note::read(&tab.place), None);
+    fn a_window_whose_file_cannot_be_read_stays_in_its_place() {
+        let panes = [pane(1, "a", 3), pane(2, "a", 1), pane(3, "a", 2)];
+        let mut tab = tab(&panes, 2);
+        assert!(tab.follow(&[panes[0].clone(), panes[2].clone()], |number| number == 2));
+        assert_eq!((numbers(&tab), tab.front), (vec![1, 2, 3], 1));
+        assert!(tab.follow(&[], |_| true));
+        assert_eq!((numbers(&tab), tab.session.as_str()), (vec![1, 2, 3], "a"));
     }
 
     #[test]
-    fn a_tab_is_named_by_its_program() {
-        let (_folder, mut tab, mut server, told) = open();
-        assert_eq!(tab.title(), NAME);
-        for (title, shown) in [("vim\n", "vim"), ("", NAME)] {
-            let mut bytes = vec![];
-            pack(&Reply::Screen(Box::new(Screen { title: title.into(), ..Screen::default() })), &mut bytes).unwrap();
-            std::io::Write::write_all(&mut server, &bytes).unwrap();
-            assert!(matches!(told.recv().unwrap(), AppEvent::Tab(id, News::NewFrame) if id == tab.id));
-            assert!(tab.takes_title());
-            assert_eq!(tab.title(), shown);
-            assert!(!tab.takes_title(), "the same one");
+    fn after_one_that_ends_comes_one_that_is_awake() {
+        let panes = [pane(1, "a", 9), pane(2, "a", 1), pane(3, "a", 2), pane(4, "a", 10)];
+        let mut tab = tab(&panes, 4);
+        assert_eq!((tab.next_after(Some(3)), tab.last()), (0, 0), "they all sleep");
+        let _servers = [1, 2].map(|index| wake(&mut tab.views[index]));
+        assert_eq!(tab.next_after(Some(3)), 2);
+        assert_eq!(tab.last(), 0, "that's where its user was, awake or not");
+        let mut alone = Tab::new(&SavedTab { session: "a".into(), pane: 1 }, &panes[..1]).unwrap();
+        assert_eq!((alone.next_after(Some(0)), alone.last()), (0, 0));
+        assert!(!alone.view_mut().rang);
+    }
+
+    #[test]
+    fn a_tab_has_the_name_of_its_session_unless_a_tmux_or_an_ssh_knows_better() {
+        let mut tab = tab(&[pane(1, "a", 0)], 1);
+        let _server = wake(tab.view_mut());
+        let status = |program: &str, title: &str| Status {
+            programs: vec![program.into()],
+            title: title.into(),
+            ..Status::default()
+        };
+        for (program, title, label) in
+            [("vim", "notes.md", "a · my-mac"), ("ssh", "claude · other", "claude · other"), ("ssh", "", "a · my-mac")]
+        {
+            tab.view_mut().note(status(program, title));
+            assert_eq!(tab.label("my-mac"), label);
         }
     }
 

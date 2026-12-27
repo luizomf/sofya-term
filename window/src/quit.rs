@@ -1,19 +1,37 @@
-//! What ends shells: Command Q all of them, and Shift Command W the one that shows. The user is asked
-//! first when something runs in them, or when some have no window: they're easily forgotten.
+//! What ends shells, and asks first when something runs in them: Command Q puts them all to sleep, and
+//! Control B one, or ends it for good as Shift Command W does. Command Q asks too when some have no tab:
+//! they're easily forgotten.
 
-use std::{collections::HashMap, ffi::OsString, path::Path, process::Command};
+use std::{collections::HashMap, ffi::OsString, path::Path, process::Command, thread};
 
-use rustix::process::{Pid, Signal, kill_process};
 use sofya_app::{Question, ask};
-use sofya_wire::Place;
+use sofya_panes::List;
 
-use crate::{
-    Outcome,
-    note::forget,
-    question::confirm,
-    report,
-    sessions::{Server, alive, servers},
-};
+use crate::{Outcome, question::confirm, report, saved::Saved};
+
+/// The server of a pane, and whether somebody sees what it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Server {
+    pane: u32,
+    process: u32,
+    seen: bool,
+}
+
+/// All that run, of whatever version.
+fn servers(list: &List) -> Outcome<Vec<Server>> {
+    let panes = list.read()?;
+    let tabs: Vec<_> =
+        Saved::read(list).unwrap_or_default().windows.into_iter().flat_map(|window| window.tabs).collect();
+    let mut found = vec![];
+    for pane in &panes {
+        if let Some(process) = list.process(pane.number) {
+            let has_tab = tabs.iter().any(|tab| tab.session == pane.session);
+            let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
+            found.push(Server { pane: pane.number, process, seen });
+        }
+    }
+    Ok(found)
+}
 
 /// The options of ssh that have a value, which may be the next word.
 const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
@@ -22,7 +40,7 @@ const SHELLS: [&str; 12] = ["bash", "csh", "dash", "elvish", "fish", "ksh", "log
 
 /// What to ask before the app quits. With nothing to ask its shells end, and it may.
 pub fn before_quitting() -> Option<Question> {
-    let asked = servers().and_then(|found| {
+    let asked = List::open().map_err(Into::into).and_then(|list| servers(&list)).and_then(|found| {
         let Some((question, details)) = what_to_ask(&found, &what_runs(&found)) else {
             return end_all(&found).map(|()| None);
         };
@@ -51,11 +69,18 @@ fn may_quit(question: &str, details: &str, found: &[Server]) -> bool {
     answer.is_some()
 }
 
-/// The answer may have taken long. Those that left meanwhile may have left their number to another
-/// program, and nobody was asked about those that came.
+/// They stay in the list, asleep. The answer may have taken long, and nobody was asked about those that
+/// came meanwhile.
 fn end_all(found: &[Server]) -> Outcome<()> {
-    let asked = |server: &Server| found.iter().any(|before| before.process == server.process);
-    servers()?.into_iter().filter(asked).try_for_each(|server| end(&server))
+    let list = List::open()?;
+    let asked = found.iter().filter(|server| list.process(server.pane) == Some(server.process));
+    // All at once, or the last would wait for the slowest of each of the others.
+    #[expect(clippy::needless_collect, reason = "or each would begin after the one before it ended")]
+    let ended: Vec<_> = thread::scope(|scope| {
+        let ends: Vec<_> = asked.map(|server| scope.spawn(|| list.sleep(server.pane))).collect();
+        ends.into_iter().filter_map(|end| end.join().ok()).collect()
+    });
+    ended.into_iter().try_for_each(|end| end.map(drop)).map_err(Into::into)
 }
 
 /// The question and its details, or None if nobody would miss these: shells in sight that only wait.
@@ -68,10 +93,10 @@ fn what_to_ask(servers: &[Server], busy: &[String]) -> Option<(String, String)> 
     let shells = if all == 1 { "a shell".into() } else { format!("{all} shells") };
     let windows = match unseen {
         0 => String::new(),
-        1 if all == 1 => "It has no window.".into(),
-        _ if unseen == all => "None of them has a window.".into(),
-        1 => "1 of them has no window.".into(),
-        _ => format!("{unseen} of them have no window."),
+        1 if all == 1 => "It has no tab.".into(),
+        _ if unseen == all => "None of them has a tab.".into(),
+        1 => "1 of them has no tab.".into(),
+        _ => format!("{unseen} of them have no tab."),
     };
     let running = if busy.is_empty() { String::new() } else { still_running(busy) };
     let later = "What you leave goes on, and is there when you open Sofya again.";
@@ -83,27 +108,33 @@ fn still_running(busy: &[String]) -> String {
     format!("Still running: {}.", busy.join(", "))
 }
 
-/// Ends the shell of one session, if its user doesn't mind. Its tab closes when it's gone.
-pub fn end_one(place: &Place) -> Outcome<()> {
-    // One that isn't there has just left, and its tab is about to know.
-    let Some(process) = alive(place) else { return Ok(()) };
-    let server = [Server { place: place.clone(), process, seen: true }];
-    let busy = what_runs(&server);
-    let instead = "Command W closes the tab and leaves its shell running.";
-    let details = format!("{}\n\n{instead}", still_running(&busy));
-    let may_end = busy.is_empty() || confirm("End this shell and what is running in it?", &details, "End");
-    // The answer may have taken long here too.
-    if may_end && alive(place) == Some(process) {
-        server.iter().try_for_each(end)?;
-    }
-    Ok(())
+/// What to do with a window: put it to sleep, or end it for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    Sleep,
+    End,
 }
 
-/// The shell hears that its terminal is gone.
-fn end(server: &Server) -> Outcome<()> {
-    forget(&server.place);
-    let process = server.process.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
-    let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
+/// Does it, if its user doesn't mind.
+pub fn end_one(list: &List, pane: u32, fate: Fate) -> Outcome<()> {
+    let process = list.process(pane);
+    if let Some(process) = process {
+        let busy = what_runs(&[Server { pane, process, seen: true }]);
+        let (question, yes) = match fate {
+            Fate::Sleep => ("Put this window to sleep, and end what is running in it?", "Sleep"),
+            Fate::End => ("End this window and what is running in it?", "End"),
+        };
+        if !busy.is_empty() && !confirm(question, &still_running(&busy), yes) {
+            return Ok(());
+        }
+    }
+    // The answer may have taken long, and what runs there now may be something else.
+    if list.process(pane) == process {
+        match fate {
+            Fate::Sleep => drop(list.sleep(pane)?),
+            Fate::End => list.kill(pane)?,
+        }
+    }
     Ok(())
 }
 
@@ -163,7 +194,7 @@ fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Opt
                         // shown: there may be a password.
                         let host = if program == "ssh" { host(process.id) } else { None };
                         let host = host.map_or_default(|host| format!(" to {host}"));
-                        busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no window)" }));
+                        busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no tab)" }));
                     }
                 }
             }
@@ -208,14 +239,18 @@ mod tests {
     use std::{
         fs,
         os::unix::{net::UnixListener, process::ExitStatusExt},
+        thread::sleep,
+        time::Duration,
     };
 
-    use super::*;
-    use crate::{folder::Folder, note::Note};
+    use rustix::process::Signal;
+    use sofya_panes::Pane;
 
-    fn server(process: u32, seen: bool) -> Server {
-        let place = Place::inside(&Folder::new(), "main").unwrap();
-        Server { place, process, seen }
+    use super::*;
+    use crate::folder::Folder;
+
+    const fn server(process: u32, seen: bool) -> Server {
+        Server { pane: 1, process, seen }
     }
 
     fn found(listed: &str) -> Vec<String> {
@@ -244,7 +279,7 @@ mod tests {
             15 11 ?? prompt-helper\n\
             21 20 ttys002 /bin/bash build.sh\n\
             30 1 ttys003 someone-else\n";
-        assert_eq!(found(listed), ["vim", "sleep", "bash (no window)"]);
+        assert_eq!(found(listed), ["vim", "sleep", "bash (no tab)"]);
     }
 
     #[test]
@@ -309,13 +344,13 @@ mod tests {
         assert_eq!(asked(&[true, true, true], &[]), None, "they're in sight, and only wait");
         for (seen, busy, question) in [
             (&[true][..], &["vim"][..], "Quit Sofya with a shell open? Still running: vim."),
-            (&[false], &[], "Quit Sofya with a shell open? It has no window."),
-            (&[false, false], &[], "Quit Sofya with 2 shells open? None of them has a window."),
-            (&[true, false], &[], "Quit Sofya with 2 shells open? 1 of them has no window."),
+            (&[false], &[], "Quit Sofya with a shell open? It has no tab."),
+            (&[false, false], &[], "Quit Sofya with 2 shells open? None of them has a tab."),
+            (&[true, false], &[], "Quit Sofya with 2 shells open? 1 of them has no tab."),
             (
                 &[true, false, false],
-                &["vim", "sleep (no window)"],
-                "Quit Sofya with 3 shells open? 2 of them have no window. Still running: vim, sleep (no window).",
+                &["vim", "sleep (no tab)"],
+                "Quit Sofya with 3 shells open? 2 of them have no tab. Still running: vim, sleep (no tab).",
             ),
         ] {
             assert_eq!(asked(seen, busy).as_deref(), Some(question));
@@ -324,23 +359,37 @@ mod tests {
 
     /// A program that runs nothing stands for a server whose shell waits.
     #[test]
-    fn ending_one_shell_leaves_the_others() {
-        let directory = Folder::new();
-        let [mut one, mut other] = [(); 2].map(|()| Command::new("/bin/sleep").arg("100").spawn().unwrap());
-        let [mine, theirs, left] = ["main", "2", "3"].map(|name| Place::inside(&directory, name).unwrap());
-        fs::write(&mine.lock, format!("{} 5", one.id())).unwrap();
-        fs::write(&theirs.lock, format!("{} 5", other.id())).unwrap();
-        fs::write(&left.lock, format!("{} 5", other.id())).unwrap();
-        let _listening = [&mine, &theirs].map(|place| UnixListener::bind(&place.socket).unwrap());
-        for place in [&mine, &theirs] {
-            Note::default().write(place);
+    fn one_window_ends_or_sleeps_and_the_others_go_on() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let add =
+            || list.add(|_| Ok::<_, std::io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap().number;
+        let numbers = [add(), add(), add(), add()];
+        let mut programs = numbers.map(|_| Command::new("/bin/sleep").arg("100").spawn().unwrap());
+        for (number, program) in numbers.iter().zip(&programs) {
+            fs::write(list.place(*number).lock, format!("{} 1 1", program.id())).unwrap();
         }
-        end_one(&left).unwrap(); // nobody answers there, and the number may be anyone's
-        end_one(&mine).unwrap();
-        assert_eq!(one.wait().unwrap().signal(), Some(Signal::TERM.as_raw()));
-        assert_eq!(other.try_wait().unwrap(), None, "it goes on");
-        assert_eq!((Note::read(&mine), Note::read(&theirs)), (None, Some(Note::default())), "and may come back");
-        other.kill().unwrap();
-        other.wait().unwrap();
+        // The last one's isn't there: nobody answers, and the number may be anyone's.
+        let listening = [0, 1, 2].map(|index| UnixListener::bind(list.place(numbers[index]).socket).unwrap());
+        let mut listening = listening.into_iter();
+        for (index, fate) in [(0, Fate::End), (1, Fate::Sleep), (3, Fate::End)] {
+            let listener = if index == 3 { None } else { listening.next() };
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    sleep(Duration::from_millis(100));
+                    drop(listener); // as a server does when it leaves
+                });
+                end_one(&list, numbers[index], fate).unwrap();
+            });
+        }
+        let ended = [0, 1].map(|index: usize| programs[index].wait().unwrap().signal());
+        assert_eq!(ended, [Some(Signal::TERM.as_raw()); 2]);
+        assert!([2, 3].iter().all(|index| programs[*index].try_wait().unwrap().is_none()), "they go on");
+        let left: Vec<_> = list.read().unwrap().iter().map(|pane| pane.number).collect();
+        assert_eq!(left, numbers[1..3], "the one that sleeps is still there");
+        for program in &mut programs[2..] {
+            program.kill().unwrap();
+            program.wait().unwrap();
+        }
     }
 }

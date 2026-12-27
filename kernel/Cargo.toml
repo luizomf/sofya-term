@@ -1,6 +1,6 @@
 [package]
 name = "sofya-kernel"
-description = "What only the kernel of a Mac knows about what runs"
+description = "What only the kernel knows about what runs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[dependencies]
 libc.workspace = true
 
 # Unsafe code stays in crates like this one, so that the others go on without any.

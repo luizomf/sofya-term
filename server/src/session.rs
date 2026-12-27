@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     env,
     ffi::{OsStr, OsString},
-    fs::{self, File},
+    fs::File,
     hint,
     io::{self, ErrorKind, Read},
     iter, mem,
@@ -49,6 +49,7 @@ use crate::{
     Outcome,
     client::{Client, write_some},
     image_files::ImageFiles,
+    kept::Kept,
     keys::{encode, takes_command, types},
     linger::{LINGER, Linger},
     mouse::{self, Mouse},
@@ -67,6 +68,8 @@ const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
 /// What a program may ask to hear of from then on: the theme, the size and the focus.
 const REPORTS: [Mode; 3] = [Mode::COLOR_SCHEME_REPORT, Mode::IN_BAND_RESIZE, Mode::FOCUS_EVENT];
+/// Of a cell, in pixels, until a window says how large its own are.
+const CELL: [u16; 2] = [8, 16];
 /// What there's a description of on any machine.
 const TERM: &str = "xterm-256color";
 pub const SCROLLBACK_LINES: usize = 30_000;
@@ -107,23 +110,24 @@ const OTHERS: [&str; 24] = [
     "ZELLIJ_",
 ];
 
-/// Until the shell ends, or the command does well. Then its tab has nothing to come back for, and its
-/// note goes, whether or not a window is there to see it.
-pub fn run(listener: &UnixListener, command: &[OsString], tab: &Path) -> Outcome<()> {
+/// Until the shell ends, or the command does well, and the pane leaves the list. An error if it was made to end, or
+/// never began: then it stays there, asleep. With a size it starts without a window.
+pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>, kept: &mut Kept) -> Outcome<()> {
     let mut clients = vec![];
-    let (size, colors) = first_window(listener, &mut clients)?;
+    let (size, colors) = match size {
+        Some([cols, rows]) => (Size { cols, rows, cell: CELL }, None),
+        None => first_window(listener, &mut clients).map(|(size, colors)| (size, Some(colors)))?,
+    };
     let (pty, mut pts) = open_pty(size)?;
-    let mut session = Session::new(pty, size, &colors, clients)?;
+    let mut session = Session::new(pty, size, colors.as_ref(), clients, kept)?;
     while let Some(trouble) = session.play(listener, command, pts)? {
         match session.ask(listener, &trouble)? {
             Some(next) => pts = next,
             None => break,
         }
     }
-    match fs::remove_file(tab) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
-    }
+    // While the clients are still here: they look at the list as soon as they hear that it's over.
+    session.kept.forget()
 }
 
 /// Nothing starts before there's a window, whose size is the program's from its first moment.
@@ -176,7 +180,7 @@ fn shell() -> OsString {
     env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
 }
 
-fn program(command: &[OsString]) -> Command {
+fn program(command: &[OsString], pane: u32) -> Command {
     let mut program = match command {
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
@@ -205,6 +209,7 @@ fn program(command: &[OsString]) -> Command {
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "sofya")
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
+        .env("SOFYA_PANE", format!("%{pane}")) // for a `sofya` typed there
 }
 
 /// None if it's there already.
@@ -383,7 +388,7 @@ struct Asker {
     before: Option<Pid>,
 }
 
-struct Session {
+struct Session<'a> {
     pty: Pty,
     terminal: Terminal<'static>,
     reader: GridReader,
@@ -417,10 +422,11 @@ struct Session {
     too_many: bool,
     /// For those who don't look.
     watched: Watched,
+    kept: &'a mut Kept,
 }
 
-impl Session {
-    fn new(pty: Pty, size: Size, colors: &Colors, clients: Vec<Client>) -> Outcome<Self> {
+impl<'a> Session<'a> {
+    fn new(pty: Pty, size: Size, colors: Option<&Colors>, clients: Vec<Client>, kept: &'a mut Kept) -> Outcome<Self> {
         let mut terminal = Terminal::new(size.cols, size.rows)?;
         // Only this tells it how large a cell is, and so where an image goes.
         terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
@@ -477,8 +483,11 @@ impl Session {
             search: None,
             too_many: false,
             watched: Watched::default(),
+            kept,
         };
-        session.paint(colors)?;
+        if let Some(colors) = colors {
+            session.paint(colors)?;
+        }
         Ok(session)
     }
 
@@ -486,7 +495,7 @@ impl Session {
     fn play(&mut self, listener: &UnixListener, command: &[OsString], pts: Pts) -> Outcome<Option<String>> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
-        let mut child = match program(command).spawn(pts) {
+        let mut child = match program(command, self.kept.pane).spawn(pts) {
             Ok(child) => child,
             Err(error) if command.is_empty() => {
                 // Or the window would only see that it's over, as when a shell ends well.
@@ -596,7 +605,15 @@ impl Session {
         let search = self.search.as_ref().filter(|search| !search.done).map(|_| Duration::ZERO);
         sleep(
             &mut waiting,
-            frame.into_iter().chain(self.watched.wait()).chain(tick).chain(progress).chain(picture).chain(search).min(),
+            frame
+                .into_iter()
+                .chain(self.watched.wait())
+                .chain(self.kept.wait())
+                .chain(tick)
+                .chain(progress)
+                .chain(picture)
+                .chain(search)
+                .min(),
         )?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
@@ -696,7 +713,10 @@ impl Session {
     /// So that stays on, and ends with the next program.
     fn note_askers(&mut self) -> Outcome<()> {
         // One that's gone counts while nobody took its place: it asked, and died before this.
-        let front = self.front().or_else(|| tcgetpgrp(&self.pty).ok());
+        let front = tcgetpgrp(&self.pty).ok();
+        if front != self.fronts[0] {
+            self.front(); // asked only then: this runs for each thing that a program prints
+        }
         let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
             *slot = if self.terminal.mode(mode)? { slot.or(asker) } else { None };
@@ -1002,6 +1022,8 @@ impl Session {
             let title = String::from_utf8_lossy(self.terminal.title()?).into_owned();
             let shown = self.is_shown();
             self.watched.look(self.leader, tcgetpgrp(&self.pty).ok(), title, shown);
+            let folder = self.watched.status.folder.as_deref().map(Path::new);
+            self.kept.note(folder, [self.size.cols, self.size.rows]);
             if !shown {
                 let effects = self.terminal.effect_handler_mut::<Effects>()?;
                 let rang = mem::take(&mut effects.rang).then_some(Reply::Bell);
@@ -1011,6 +1033,7 @@ impl Session {
             }
         }
         self.clients.iter_mut().filter(|client| client.watches).for_each(|client| client.inform(&self.watched.status));
+        self.kept.write();
         Ok(())
     }
 
@@ -1021,6 +1044,7 @@ impl Session {
         self.terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
         self.held_since = None;
         self.stale = true;
+        self.watched.stir();
         Ok(())
     }
 

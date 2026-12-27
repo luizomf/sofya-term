@@ -1,0 +1,19 @@
+[package]
+name = "sofya-panes"
+description = "The list of the panes that Sofya keeps, awake or asleep, and how to wake them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sofya-kernel.workspace = true
+sofya-wire.workspace = true
+
+[lints]
+workspace = true
