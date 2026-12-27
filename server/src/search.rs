@@ -21,7 +21,8 @@ use sofya_wire::{Matches, Seek, Span};
 const TURN: Duration = Duration::from_millis(4);
 /// Matches. When lines go, the engine takes each of their matches out by moving all of the older ones, and
 /// nothing can stop it halfway: 50,000 at once take it half a second, and ten times as many a minute. This
-/// many has room to spare for one in every line that's kept, as a date in a log.
+/// many has room for one in every line that's kept, as a date in a log, though not while a program prints
+/// as fast as it can: then the count goes over what there is.
 const MOST: usize = 35_000;
 /// Rows at the top of a view that the window may write over.
 const COVERED: usize = 2;
