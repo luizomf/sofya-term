@@ -673,7 +673,7 @@ impl TerminalWindow {
                     }
                 } else if let Some(key) = keys::translate(&event, self.modifiers, self.option) {
                     if pressed {
-                        self.last_key = Instant::now();
+                        self.typed();
                         self.window.set_cursor_visible(false); // until the mouse moves
                     }
                     self.send(&Request::Key(key));
@@ -681,7 +681,7 @@ impl TerminalWindow {
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.composing.clear();
-                self.last_key = Instant::now();
+                self.typed();
                 if self.is_searching() {
                     self.insert_in_search(&text);
                 } else {
@@ -748,7 +748,7 @@ impl TerminalWindow {
                 self.note(); // Command Q doesn't wait for it
             }
             Shortcut::Type(text) => {
-                self.last_key = Instant::now();
+                self.typed();
                 self.send(&Request::Text(text.into()));
             }
         }
@@ -987,6 +987,12 @@ impl TerminalWindow {
         } else {
             CursorLook::Active
         }
+    }
+
+    /// The cursor shows at once, and blinks again from the start.
+    fn typed(&mut self) {
+        self.last_key = Instant::now();
+        self.blink();
     }
 
     /// Paints only a cursor that has changed. A frame for any other wake would bring the next one, for ever.

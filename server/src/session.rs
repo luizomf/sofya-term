@@ -711,11 +711,13 @@ impl Session {
         Ok(())
     }
 
-    /// Whoever types looks at the prompt, and is done with the selection.
+    /// Whoever types looks at the prompt, and is done with the selection. Often neither changes a thing,
+    /// and a frame for nothing would hold back the next one, with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
+        let bar = self.terminal.scrollbar()?;
+        self.stale |= bar.offset + bar.len < bar.total || self.terminal.selection()?.is_some();
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
         self.terminal.set_selection(None)?;
-        self.stale = true;
         Ok(())
     }
 

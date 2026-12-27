@@ -507,6 +507,21 @@ fn more_typing_than_the_pty_holds_neither_blocks_nor_gets_lost() {
 }
 
 #[test]
+fn a_letter_comes_with_the_first_frame_after_its_key() {
+    let server = Server::start("echo", &sh("stty raw -echo; printf ready; sleep 0.1; exec cat"));
+    let mut window = server.window();
+    window.see("ready");
+    thread::sleep(Duration::from_millis(300)); // for `cat`, and so that no frame has to wait for the last
+    for typed in ["a", "ab", "abc"] {
+        window.type_in(&typed[typed.len() - 1..]);
+        let Some(Reply::Screen(update, extras)) = window.hear() else { panic!("no frame") };
+        window.frame.show(update, extras);
+        assert!(window.frame.text().contains(&format!("ready{typed}")), "{}", window.frame.text());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn what_scrolled_away_is_still_there() {
     let server = Server::start("scroll", &sh("echo first; seq 5000; sleep 60"));
     let mut window = server.window();
