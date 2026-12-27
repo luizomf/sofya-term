@@ -7,6 +7,7 @@ exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
 
 [advisories]
 unmaintained = "workspace" # what we chose ourselves; the rest is for wgpu and winit to replace
+unsound = "all" # wherever it comes from: by default only what we chose ourselves is looked at
 
 [bans]
 wildcards = "deny"

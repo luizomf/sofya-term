@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 compact_str.workspace = true
-postcard = { version = "=1.2.0", features = ["use-std"] }
+postcard = { version = "=1.2.0", default-features = false, features = ["use-std"] }
 rustix.workspace = true
 serde.workspace = true
 
