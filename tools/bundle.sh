@@ -49,7 +49,7 @@ cat > $app/Contents/Info.plist <<END
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p sofya | sed 's/.*[#@]//')</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Luiz Otávio Miranda
-GNU AGPL, version 3 or later</string>
+MIT License</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
 $(wishes)
