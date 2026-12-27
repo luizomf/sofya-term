@@ -7,11 +7,14 @@ use std::{
     time::Instant,
 };
 
-use rustix::event::PollFlags;
+use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
 use sofya_wire::{Extras, Inbox, Reply, Request, Update, VERSIONS, pack};
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
 const PIECE: usize = 1 << 16;
+/// For a whole screen at once, in bytes. macOS gives a socket 8 KB, and each time that it fills up, this
+/// side and the window wake once more.
+const ROOM: usize = 1 << 18;
 
 pub struct Guest {
     pub stream: UnixStream,
@@ -31,6 +34,7 @@ pub struct Guest {
 impl Guest {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
+        let _ = set_socket_send_buffer_size(&stream, ROOM); // or it's only slower
         Ok(Self {
             stream,
             inbox: Inbox::default(),
@@ -142,4 +146,18 @@ pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()
     };
     bytes.drain(..written);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_screen_leaves_at_once() {
+        let (stream, _window) = UnixStream::pair().unwrap();
+        let mut guest = Guest::new(stream).unwrap();
+        guest.attached = Some(Instant::now());
+        guest.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
+        assert!(guest.ready(), "for the next one, with the window yet to read it");
+    }
 }

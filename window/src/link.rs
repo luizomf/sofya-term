@@ -135,14 +135,14 @@ fn follow(
     tell: &impl Fn(News),
 ) -> io::Result<()> {
     let mut inbox = Inbox::default();
-    let mut fed = false;
+    let (mut fed, mut held) = (false, false);
     loop {
         match inbox.take()? {
             Some(Reply::Pixels { picture, size, pixels }) => {
                 frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
             }
             Some(reply @ (Reply::Update(_) | Reply::Screen(..))) => {
-                claim.hold(); // ours as soon as the window that had it leaves
+                held = held || claim.hold(); // ours as soon as the window that had it leaves
                 show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
                 tell(News::NewFrame);
                 fed = true;
