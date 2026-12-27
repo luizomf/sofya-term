@@ -40,16 +40,6 @@ pub fn encode(
     encoder.set_options_from_terminal(terminal).set_macos_option_as_alt(OptionAsAlt::True).encode_to_vec(&event, out)
 }
 
-/// Whether the program asked for Kitty's protocol, the only one with a place for Command. The terminal
-/// doesn't tell, but there Escape isn't a lone byte, and with every other it is.
-pub fn knows_command(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>) -> Result<bool> {
-    let mut bytes = vec![];
-    let mut event = Event::new()?;
-    event.set_key(key::Key::Escape).set_action(key::Action::Press);
-    encoder.set_options_from_terminal(terminal).encode_to_vec(&event, &mut bytes)?;
-    Ok(bytes != b"\x1b")
-}
-
 /// Ghostty names keys after the W3C `code` values too, so most of this is the same word twice.
 fn named(code: &str) -> key::Key {
     macro_rules! translate {
@@ -151,18 +141,18 @@ mod tests {
     }
 
     #[test]
-    fn command_reaches_only_the_programs_that_know_it() {
-        assert_eq!(sent_with(true, b"\x1b[>1u", letter('s', "s")), b"\x1b[115;9u");
-        assert_eq!(sent_with(true, b"\x1b[>1u", Key { shift: true, ..letter('s', "S") }), b"\x1b[115;10u");
-        assert_eq!(sent_with(true, b"\x1b[>1u", named_key("SuperLeft")), b"", "alone it says nothing");
-        assert_eq!(sent_with(true, b"\x1b[>8u", named_key("SuperLeft")), b"\x1b[57444;9u", "unless asked");
-        let knows = |output: &[u8]| {
-            let mut terminal = Terminal::new(80, 24).unwrap();
-            terminal.vt_write(output);
-            knows_command(&mut Encoder::new().unwrap(), &terminal).unwrap()
-        };
-        assert!(knows(b"\x1b[>1u") && knows(b"\x1b[>31u"));
-        assert!(!knows(b"") && !knows(b"\x1b[>4;2m") && !knows(b"\x1b[?1h") && !knows(b"\x1b[>1u\x1b[<u"));
+    fn command_goes_where_there_is_a_way_to_say_it_and_never_types() {
+        let command = |output: &[u8], press| String::from_utf8(sent_with(true, output, press)).unwrap();
+        for output in [&b""[..], b"\x1b[?1h\x1b="] {
+            assert_eq!(command(output, letter('s', "s")), "");
+            assert_eq!(command(output, Key { shift: true, ..letter('s', "S") }), "");
+            assert_eq!(command(output, Key { code: "Space".into(), ..letter(' ', " ") }), "");
+            assert_eq!(command(output, named_key("F5")), "\x1b[15;9~");
+        }
+        assert_eq!(command(b"\x1b[>4;2m", letter('s', "s")), "\x1b[27;9;115~", "as tmux asks");
+        assert_eq!(command(b"\x1b[>1u", letter('s', "s")), "\x1b[115;9u", "as Neovim does");
+        assert_eq!(command(b"\x1b[>1u", named_key("SuperLeft")), "");
+        assert_eq!(command(b"\x1b[>8u", named_key("SuperLeft")), "\x1b[57444;9u");
     }
 
     #[test]

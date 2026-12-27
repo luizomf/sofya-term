@@ -47,7 +47,7 @@ use crate::{
     gate::Gate,
     guest::{Guest, write_some},
     hand::{self, Hand},
-    keys::{encode, knows_command, types},
+    keys::{encode, types},
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
     search::Search,
@@ -651,12 +651,7 @@ impl Session {
                     self.press(key, false)?;
                 }
             }
-            Request::Command(key) => {
-                // Others would take it for something else, as bash does an arrow.
-                if knows_command(&mut self.encoder, &self.terminal)? {
-                    self.press(key, true)?;
-                }
-            }
+            Request::Command(key) => self.press(key, true)?,
             Request::Text(text) => {
                 self.outgoing.extend_from_slice(text.as_bytes());
                 self.typed()?;

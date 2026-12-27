@@ -139,9 +139,13 @@ pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> R
         (ElementState::Pressed, false) => Action::Press,
     };
     let logical = event.key_without_modifiers();
-    let key = describe(event.physical_key, &logical, event.text.as_deref(), modifiers, option, action);
+    let mut key = describe(event.physical_key, &logical, event.text.as_deref(), modifiers, option, action);
     let command = [KeyCode::SuperLeft, KeyCode::SuperRight].map(PhysicalKey::Code);
     if is_down(event.physical_key, command, modifiers.super_key(), action) {
+        // As a Mac has it: with Command, Shift makes no capitals.
+        if !modifiers.alt_key() {
+            key.text = key.text.and(key.plain).map(String::from);
+        }
         Request::Command(key)
     } else {
         Request::Key(key)
