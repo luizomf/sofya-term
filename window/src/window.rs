@@ -204,8 +204,9 @@ pub struct TerminalWindow {
     canvas: Canvas,
     /// When the canvas may rest, if nothing is painted before.
     calm: Option<Instant>,
-    /// When to try again to show the last change.
+    /// When to try again to show the last change, and how many times in a row it couldn't be.
     retry: Option<Instant>,
+    refused: u32,
     /// The cursor's, in the last frame.
     look: CursorLook,
     /// Of the canvas, in pixels.
@@ -310,6 +311,7 @@ impl TerminalWindow {
             canvas,
             calm: None,
             retry: None,
+            refused: 0,
             look: CursorLook::Hidden,
             size,
             painter,
@@ -969,7 +971,8 @@ impl TerminalWindow {
         let parsing = frame.parsing;
         drop(frame);
         self.calm = Some(Instant::now() + CALM);
-        self.retry = (!shown).then(|| Instant::now() + RETRY);
+        self.refused = if shown { 0 } else { self.refused.saturating_add(1) };
+        self.retry = (!shown).then(|| Instant::now() + RETRY * self.refused.min(10)); // it may never be
         self.look = look;
         if let Some(pace) = &mut self.pace {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();

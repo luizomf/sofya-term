@@ -29,8 +29,8 @@ pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// How long to wait for a frame. Most take a few milliseconds, and whoever waits hears no key meanwhile.
 const PATIENCE: Duration = Duration::from_millis(100);
-/// The compositor has one or two in its hands. If it ever keeps more, memory stays where it is.
-const MOST_SHEETS: usize = 4;
+/// Films and floods take up to four. If the compositor ever keeps more, memory stays where it is.
+const MOST_SHEETS: usize = 6;
 
 pub struct Canvas {
     device: wgpu::Device,
