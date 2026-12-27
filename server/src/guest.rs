@@ -1,19 +1,23 @@
 //! Whoever is connected: a window, or something that hasn't said what it is yet.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io::{self, ErrorKind, Write},
     os::unix::net::UnixStream,
     time::Instant,
 };
 
 use rustix::event::PollFlags;
-use sofya_wire::{Extras, Inbox, ROOM, Reply, Request, Update, VERSIONS, pack};
+use sofya_wire::{Extras, Inbox, Reply, Request, Update, VERSIONS, pack};
+
+/// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
+const PIECE: usize = 1 << 16;
 
 pub struct Guest {
     pub stream: UnixStream,
     inbox: Inbox,
-    outbox: Vec<u8>,
+    /// Messages on their way, each forgotten as it leaves.
+    outbox: VecDeque<Vec<u8>>,
     /// Since when it shows the screen.
     pub attached: Option<Instant>,
     /// It has seen nothing yet, so the next update has every line.
@@ -30,7 +34,7 @@ impl Guest {
         Ok(Self {
             stream,
             inbox: Inbox::default(),
-            outbox: vec![],
+            outbox: VecDeque::new(),
             attached: None,
             fresh: true,
             version: *VERSIONS.start(),
@@ -43,7 +47,7 @@ impl Guest {
     }
 
     /// It took the last frame. A slow window gets the newest one next, not each one it missed.
-    pub const fn ready(&self) -> bool {
+    pub fn ready(&self) -> bool {
         self.attached.is_some() && self.outbox.is_empty()
     }
 
@@ -82,9 +86,9 @@ impl Guest {
         self.version < 3 || self.pictures.contains(&picture)
     }
 
-    /// Sends one that the next frame shows, in pieces: neither side has to hold it twice.
+    /// Sends one that the next frame shows, in pieces: the ones that have left take no memory here.
     pub fn give(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) -> io::Result<()> {
-        for piece in pixels.chunks(ROOM) {
+        for piece in pixels.chunks(PIECE) {
             self.tell(&Reply::Pixels { picture, size, pixels: piece.into() })?;
         }
         self.pictures.insert(picture);
@@ -101,13 +105,22 @@ impl Guest {
         if reply.since() > self.version {
             return Ok(());
         }
-        pack(reply, &mut self.outbox)?;
+        let mut message = vec![];
+        pack(reply, &mut message)?;
+        self.outbox.push_back(message);
         self.flush()
     }
 
     /// Writes what the socket has room for; `poll` says when there's more.
     pub fn flush(&mut self) -> io::Result<()> {
-        write_some(&mut self.stream, &mut self.outbox)
+        while let Some(message) = self.outbox.front_mut() {
+            write_some(&mut self.stream, message)?;
+            if !message.is_empty() {
+                break;
+            }
+            self.outbox.pop_front();
+        }
+        Ok(())
     }
 }
 
@@ -128,8 +141,5 @@ pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()
         }
     };
     bytes.drain(..written);
-    if bytes.is_empty() {
-        bytes.shrink_to(ROOM);
-    }
     result
 }

@@ -19,7 +19,7 @@ pub use frame::{
     Cell, Cursor, Extras, Frame, Layer, Line, Look, Picture, Placement, Progress, Shape, State, Underline, Update,
 };
 pub use place::{Place, listen};
-pub use post::{Inbox, ROOM, pack};
+pub use post::{Inbox, pack};
 
 /// The versions of the messages that this build speaks.
 ///
