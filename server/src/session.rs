@@ -47,7 +47,7 @@ use crate::{
     gate::Gate,
     guest::{Guest, write_some},
     hand::{self, Hand},
-    keys::{encode, types},
+    keys::{encode, takes_command, types},
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
     search::Search,
@@ -651,7 +651,11 @@ impl Session {
                     self.press(key, false)?;
                 }
             }
-            Request::Command(key) => self.press(key, true)?,
+            Request::Command(key) => {
+                if takes_command(&mut self.encoder, &self.terminal)? {
+                    self.press(key, true)?;
+                }
+            }
             Request::Text(text) => {
                 self.outgoing.extend_from_slice(text.as_bytes());
                 self.typed()?;

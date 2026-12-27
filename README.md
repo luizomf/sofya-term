@@ -152,9 +152,8 @@ those in view. One that would take more than that by itself doesn't show. `kitte
 snacks.nvim do. In tmux they need `allow-passthrough on`, `timg` needs `-pk`, and snacks.nvim, when
 tmux has `extended-keys on`, needs `SNACKS_GHOSTTY=1` in its variables.
 
-A key with Command that does nothing here goes to the program, if it asked for keys that a shell doesn't
-know: with the Kitty keyboard protocol, as Neovim does, or as tmux does with `extended-keys on`, which
-then makes an Alt of it.
+A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
+as Neovim does. Not through tmux, which would make an Alt of it, and spoil the line at a prompt.
 
 Asked for its name (XTVERSION), Sofya says `ghostty 1.4.0 (sofya …)`: programs that know what a
 terminal can do by its name know that one, and what answers inside is Ghostty's. tmux is one of them,
