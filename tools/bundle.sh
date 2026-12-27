@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
-cargo build --release --locked
+# A panic says in which file it was, and that would be a path of whoever built it. Given this way it adds
+# to the flags of a Cargo config, where RUSTFLAGS would take their place.
+cargo build --release --locked --config "build.rustflags = ['--remap-path-prefix=$HOME=~']"
 # Made beside the last one, which may be running, and takes its place when it's whole.
 app=target/new/Sofya.app
 rm -rf target/new
@@ -55,8 +57,15 @@ $(wishes)
 </plist>
 END
 plutil -lint -s $app/Contents/Info.plist
+if grep -raqF "$HOME" $app; then
+  echo "the path of your home is in the app: does RUSTFLAGS or a Cargo config replace the flag above?" >&2
+  exit 1
+fi
+# For everybody to read, whatever the modes are here.
+chmod -R u=rwX,go=rX $app
 # Without a certificate: enough for the Mac that made it.
-# The server has the name of the app: what the user allows one, the other has.
+# The server goes by the app's identifier here. Signed with a certificate it gets one of its own, with
+# `.sofya-server` at the end. macOS ties what the user allowed to it, so neither should change.
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
 rm -rf target/Sofya.app
