@@ -45,6 +45,7 @@ spelling:
 dependencies:
     @mkdir -p target
     @cargo deny --locked --log-level error check --hide-inclusion-graph > target/deny.txt 2>&1 || { cat target/deny.txt; exit 1; }
+    @cargo about generate --workspace --locked --fail -o target/crates.txt tools/notices.hbs > target/about.txt 2>&1 || { cat target/about.txt; exit 1; }
     @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
 
 [private]
@@ -73,5 +74,5 @@ bench *terminals="sofya":
 
 # What `check` runs, and the hook that runs it before each push
 setup:
-    brew install --quiet cargo-deny cargo-shear gitleaks ruff shellcheck ty typos-cli
+    brew install --quiet cargo-about cargo-deny cargo-shear gitleaks ruff shellcheck ty typos-cli
     git config core.hooksPath .githooks

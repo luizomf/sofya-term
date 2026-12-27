@@ -5,10 +5,13 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
 # Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
+# A newer one may bring other code: its deps/libghostty-vt-third-party.json says what is linked, and the
+# notice of each is in licenses.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "png", "vendored"] }
 pty-process = "0.5.4"
 rustix.workspace = true

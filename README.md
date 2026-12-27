@@ -292,6 +292,10 @@ up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting
 
 ## License
 
+Copyright © 2026 Luiz Otávio Miranda
+
 [GNU Affero General Public License](LICENSE), version 3 or any later one. Code that came
 from another project says so where it is, and its notice is in `licenses`: Ghostty, and Nerd Fonts
-for the table of icons.
+for the table of icons. The other notices there are for code that the build puts in the programs: what
+libghostty-vt brings along, and crates whose own notice is missing or hard to find. The app has them all
+inside, with a list of every crate.

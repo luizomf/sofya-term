@@ -2,6 +2,7 @@
 # Make target/Sofya.app, to open from the Dock or the Finder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
 cargo build --release --locked
 # Made beside the last one, which may be running, and takes its place when it's whole.
 app=target/new/Sofya.app
@@ -10,6 +11,11 @@ mkdir -p $app/Contents/{MacOS,Resources}
 cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
 swift tools/icon.swift target/Sofya.iconset
 iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
+# Ours, and what the others ask to go with their code: a part of Rust itself is inside too.
+cp LICENSE $app/Contents/Resources/
+cp -R licenses $app/Contents/Resources/
+cargo about generate --workspace --locked --fail -o $app/Contents/Resources/licenses/crates.txt tools/notices.hbs
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $app/Contents/Resources/licenses/rust.html
 # macOS asks the user, in the name of the app, before a program inside it gets to these. Without a
 # text here it kills the program, or refuses, and never asks.
 wishes() {
@@ -40,7 +46,8 @@ cat > $app/Contents/Info.plist <<END
   <key>CFBundleName</key><string>Sofya</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p sofya | sed 's/.*[#@]//')</string>
-  <key>NSHumanReadableCopyright</key><string>Sofya Term, under the GNU AGPL, version 3 or later</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Luiz Otávio Miranda
+GNU AGPL, version 3 or later</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
 $(wishes)
