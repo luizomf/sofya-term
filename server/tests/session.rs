@@ -811,8 +811,9 @@ fn a_search_that_finds_far_too_much_ends_and_the_next_one_begins() {
     let mut window = server.window();
     window.see("end");
     window.ask(&Request::Search("x".into()));
-    window.until(|frame| found(frame).0 > 0, "some of them");
-    window.until(|frame| frame.matches.is_none(), "it gave up");
+    // It may be over before there's any to show. In a frame that has this letter, no matches means that.
+    window.type_in("k");
+    window.until(|frame| frame.matches.is_none() && frame.text().contains('k'), "it gave up");
     window.ask(&Request::Search("end".into()));
     window.until(|frame| found(frame) == (1, None), "what's there once");
 }

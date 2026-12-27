@@ -68,14 +68,19 @@ fn main() {
     assert_eq!((canvas.sheets(), pixel(&shown(&view))), (1, [0, 0, 255, 255]), "what shows stays");
 
     // One that takes too long isn't waited for, and shows by itself when it's done.
-    let started = Instant::now();
-    toil(&device, &queue, 20);
-    device.poll(wgpu::PollType::wait_indefinitely()).expect("it ends");
-    let much = 20 * 500 / u32::try_from(started.elapsed().as_millis().max(1)).expect("a short time");
+    let mut much = 20;
     toil(&device, &queue, much);
+    while canvas.show(fill(RED)) == Fate::Shown {
+        much *= 2;
+        toil(&device, &queue, much);
+    }
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("it ends");
+    assert!(canvas.catch_up());
+    toil(&device, &queue, much * 4); // for sure, and for long enough to look at it
     assert_eq!(canvas.show(fill(GREEN)), Fate::Late);
     assert_eq!(canvas.show(|_| panic!("the GPU is busy")), Fate::Unpainted);
     assert_eq!(pixel(&shown(&view)), [0, 0, 255, 255], "the one before");
+    let started = Instant::now();
     while !canvas.catch_up() {
         assert!(started.elapsed() < Duration::from_secs(20), "it never ended");
         thread::sleep(Duration::from_millis(10));
