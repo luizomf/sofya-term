@@ -939,7 +939,7 @@ impl TerminalWindow {
 
     fn scroll(&mut self, delta: MouseScrollDelta) {
         self.wheel -= match delta {
-            MouseScrollDelta::LineDelta(_, lines) => lines * LINES_PER_NOTCH,
+            MouseScrollDelta::LineDelta(_, notches) => whole_notches(notches) * LINES_PER_NOTCH,
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
             MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => y as f32 / f32::from(self.grid.cell[1]),
         };
@@ -1040,6 +1040,11 @@ impl TerminalWindow {
     }
 }
 
+/// The system says less than one of a wheel that turns slowly, and Ghostty goes by one all the same.
+fn whole_notches(notches: f32) -> f32 {
+    if notches == 0.0 { 0.0 } else { notches.abs().max(1.0).copysign(notches) }
+}
+
 fn teller(proxy: &EventLoopProxy<Told>) -> impl Fn(Told) + Send + 'static {
     let proxy = proxy.clone();
     move |told| {
@@ -1098,6 +1103,11 @@ mod tests {
 
     use super::*;
     use crate::{note::Note, sessions::Claim};
+
+    #[test]
+    fn a_wheel_that_turns_slowly_turns_all_the_same() {
+        assert_eq!([0.0, 0.1, -0.1, 1.0, -7.5].map(whole_notches), [0.0, 1.0, -1.0, 1.0, -7.5]);
+    }
 
     #[test]
     fn the_grid_is_the_whole_cells_that_fit_inside_the_margin() {
