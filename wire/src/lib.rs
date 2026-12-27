@@ -84,7 +84,9 @@ impl Request {
     #[must_use]
     pub const fn since(&self) -> u32 {
         match self {
-            Self::Pointer(Pointer { act: Act::Sideways(_), .. }) | Self::Command(_) => 5,
+            Self::Pointer(Pointer { act: Act::Sideways(_), .. })
+            | Self::Command(_)
+            | Self::Scroll(Scroll::PromptUp | Scroll::PromptDown) => 5,
             Self::Attach { .. }
             | Self::Key(_)
             | Self::Text(_)
@@ -175,6 +177,9 @@ pub enum Scroll {
     Bottom,
     PageUp,
     PageDown,
+    /// To where the command before began, if the shell marks them (OSC 133). Since version 5.
+    PromptUp,
+    PromptDown,
 }
 
 /// From one match to the next. The first is the newest, and after the last one comes the first again.
@@ -432,7 +437,12 @@ mod tests {
             text: None,
         };
         let pointer = Pointer { act: Act::Sideways(-3), at: [300, -5], shift: false, ctrl: false, alt: true };
-        let requests = [Request::Command(key), Request::Pointer(pointer)];
+        let requests = [
+            Request::Command(key),
+            Request::Pointer(pointer),
+            Request::Scroll(Scroll::PromptUp),
+            Request::Scroll(Scroll::PromptDown),
+        ];
         let rest = Rest { too_many: true, overlines: vec![Overline { row: 300, cols: [2, 200] }] };
         let replies = [
             Reply::Whole(Update::default(), Extras::default(), Some(Matches::default()), Rest::default()),

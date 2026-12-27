@@ -921,6 +921,48 @@ fn command_and_the_wheel_to_the_sides_reach_a_program_that_asks() {
     window.see("E[115;9uE[<66;1;1M");
 }
 
+#[test]
+fn the_view_goes_from_one_command_to_the_one_before() {
+    let script = r"for n in 1 2 3; do printf '\033]133;A\007%s$ \033]133;B\007go\r\n\033]133;C\007' $n; seq 20; done
+        printf '\033]133;A\007end$ \033]133;B\007'; sleep 60";
+    let server = Server::start("prompts", &sh(script));
+    let mut window = server.window();
+    window.see("end$");
+    for (scroll, top) in [(Scroll::PromptUp, "3$ go"), (Scroll::PromptUp, "2$ go"), (Scroll::PromptDown, "3$ go")] {
+        window.ask(&Request::Scroll(scroll));
+        window.until(|frame| frame.text().starts_with(top), top);
+    }
+}
+
+#[test]
+fn shift_and_an_arrow_are_for_the_selection_while_there_is_one() {
+    let server = Server::start("stretch", &sh("stty raw -echo; printf 'one two '; head -c 6 | tr '\\033' E; sleep 60"));
+    let mut window = server.window();
+    window.see("one two");
+    let arrow = Key {
+        code: "ArrowRight".into(),
+        action: Action::Press,
+        shift: true,
+        ctrl: false,
+        alt: false,
+        plain: None,
+        text: None,
+    };
+    window.point(0, 0, Act::Press(Button::Left));
+    window.point(4, 0, Act::Move);
+    window.point(4, 0, Act::Release(Button::Left));
+    window.until(|frame| frame.selected[0].is_some(), "a selection");
+    let last = |frame: &Frame| frame.selected[0].map(|[_, last]| last);
+    let before = last(&window.frame).unwrap();
+    window.ask(&Request::Key(arrow.clone()));
+    window.until(|frame| last(frame) == Some(before + 1), "one more");
+    window.point(5, 1, Act::Press(Button::Left));
+    window.point(5, 1, Act::Release(Button::Left));
+    window.until(|frame| frame.selected[0].is_none(), "nothing selected");
+    window.ask(&Request::Key(arrow));
+    window.see("E[1;2C");
+}
+
 /// As tmux, which keeps what scrolled away for itself.
 #[test]
 fn in_a_program_that_has_the_whole_screen_only_that_is_searched() {

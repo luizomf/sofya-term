@@ -92,6 +92,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Named(NamedKey::Enter) => Shortcut::FullScreen,
         Logical::Named(NamedKey::Home) => Shortcut::Scroll(Scroll::Top),
         Logical::Named(NamedKey::End) => Shortcut::Scroll(Scroll::Bottom),
+        Logical::Named(NamedKey::ArrowUp) => Shortcut::Scroll(Scroll::PromptUp),
+        Logical::Named(NamedKey::ArrowDown) => Shortcut::Scroll(Scroll::PromptDown),
         Logical::Named(NamedKey::PageUp) => Shortcut::Scroll(Scroll::PageUp),
         Logical::Named(NamedKey::PageDown) => Shortcut::Scroll(Scroll::PageDown),
         Logical::Character("a") => Shortcut::SelectAll,
@@ -317,6 +319,9 @@ mod tests {
         assert_eq!(find("f", ModifiersState::CONTROL), None);
         let page = |modifiers| find_shortcut(&Logical::Named(NamedKey::PageUp), modifiers);
         assert_eq!(page(command), Some(Shortcut::Scroll(Scroll::PageUp)));
+        let up = |modifiers| find_shortcut(&Logical::Named(NamedKey::ArrowUp), modifiers);
+        assert_eq!(up(command), Some(Shortcut::Scroll(Scroll::PromptUp)));
+        assert_eq!((up(ModifiersState::empty()), up(ModifiersState::ALT)), (None, None), "the shell's");
         assert_eq!(page(ModifiersState::empty()), None, "which programs know");
     }
 

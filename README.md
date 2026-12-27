@@ -93,6 +93,7 @@ says which field is wrong, and goes on without that one.
 | Escape | close the search; a click on the terminal leaves it open and types there again |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
 | Command Page Up, Command Page Down | a page at a time |
+| Command ↑ ↓ | to where a command began, if the shell marks it (OSC 133) |
 | Control Command Space, or the Globe key | pick an emoji |
 | Command +, Command -, Command 0 | larger letters, smaller, and back to the size in the settings; remembered |
 | Shift Command , | read the settings again |
@@ -116,6 +117,7 @@ says which field is wrong, and goes on without that one.
 | click on a tab, or drag it | show it, move it along the row |
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
+| Shift ← → ↑ ↓, Page Up, Page Down, Home, End | move the end of what is selected |
 
 A file dragged into the window, or copied in the Finder, is pasted as its path, the way a shell wants
 it written. Text and addresses are pasted as they are.

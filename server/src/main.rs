@@ -18,6 +18,7 @@ mod png;
 mod screen;
 mod search;
 mod session;
+mod stretch;
 mod words;
 
 use std::{

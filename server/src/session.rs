@@ -51,6 +51,7 @@ use crate::{
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
     search::Search,
+    stretch::stretch,
     words,
 };
 
@@ -643,7 +644,13 @@ impl Session {
                 self.paint(&colors)?;
                 self.resize(size)?;
             }
-            Request::Key(key) => self.press(key, false)?,
+            Request::Key(key) => {
+                if stretch(&mut self.terminal, &key)? {
+                    self.stale = true;
+                } else {
+                    self.press(key, false)?;
+                }
+            }
             Request::Command(key) => {
                 // Others would take it for something else, as bash does an arrow.
                 if knows_command(&mut self.encoder, &self.terminal)? {
@@ -695,6 +702,8 @@ impl Session {
                     Scroll::Bottom => ScrollViewport::Bottom,
                     Scroll::PageUp => ScrollViewport::Delta(-page),
                     Scroll::PageDown => ScrollViewport::Delta(page),
+                    Scroll::PromptUp => ScrollViewport::DeltaPrompt(-1),
+                    Scroll::PromptDown => ScrollViewport::DeltaPrompt(1),
                 })?;
                 self.stale = true;
             }
