@@ -864,7 +864,7 @@ fn matches_go_from_the_newest_to_the_oldest_and_around() {
 
 #[test]
 fn a_search_left_open_ends_when_far_too_much_comes_and_the_shell_still_listens() {
-    let script = format!("trap : INT; read -r go; yes {}; echo over; cat", "e".repeat(79));
+    let script = format!("trap : INT; read -r go; yes {}; printf '\\nover'; cat", "e".repeat(79));
     let server = Server::start("search-flood", &sh(&script));
     let mut window = server.window();
     window.ask(&Request::Search("e".into()));
