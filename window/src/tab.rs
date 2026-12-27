@@ -152,7 +152,7 @@ pub fn one_line(title: &str) -> String {
 mod tests {
     use std::{os::unix::net::UnixStream, sync::mpsc};
 
-    use sofya_wire::{Inbox, Reply, Update, pack};
+    use sofya_wire::{Inbox, Reply, Screen, pack};
 
     use super::*;
     use crate::{folder::Folder, sessions::WindowLock};
@@ -183,6 +183,7 @@ mod tests {
         drop(tab);
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
+        assert!(matches!(inbox.take().unwrap(), Some(Request::Hello(_))));
         assert!(matches!(inbox.take().unwrap(), Some(Request::Attach { size: GRID, .. })));
         let resizes: Vec<Request> = std::iter::from_fn(|| inbox.take().unwrap()).collect();
         assert_eq!(resizes, [Request::Resize(shorter), Request::Resize(GRID)]);
@@ -216,7 +217,7 @@ mod tests {
         assert_eq!(tab.title(), NAME);
         for (title, shown) in [("vim\n", "vim"), ("", NAME)] {
             let mut bytes = vec![];
-            pack(&Reply::Update(Update { title: title.into(), ..Update::default() }), &mut bytes).unwrap();
+            pack(&Reply::Screen(Box::new(Screen { title: title.into(), ..Screen::default() })), &mut bytes).unwrap();
             std::io::Write::write_all(&mut server, &bytes).unwrap();
             assert!(matches!(told.recv().unwrap(), AppEvent::Tab(id, News::NewFrame) if id == tab.id));
             assert!(tab.takes_title());

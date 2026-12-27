@@ -9,13 +9,13 @@ use std::{
     time::Duration,
 };
 
-use sofya_wire::{Frame, Inbox, Notice, Place, Reply, Request, Size, VERSIONS, pack};
+use sofya_wire::{Frame, Inbox, Notice, Place, Reply, Request, Size, VERSIONS};
 
 use crate::{
     Outcome,
     sessions::{Session, WindowLock, how_to_end, version},
     settings,
-    writer::Writer,
+    writer::{Queue, Writer},
 };
 
 /// How often a link that nobody looks at takes what came. The server makes no frame before the last
@@ -44,8 +44,6 @@ pub enum News {
 pub struct Link {
     stream: UnixStream,
     writer: Writer,
-    /// What the server speaks.
-    version: u32,
     frame: Arc<Mutex<Frame>>,
     pace: Arc<Pace>,
     thread: Option<JoinHandle<()>>,
@@ -78,40 +76,28 @@ impl Link {
         // With none in common, the server says so itself.
         let version = version(&place).unwrap_or(*VERSIONS.end());
         let writer = Writer::new(stream.try_clone()?)?;
-        let mut link = Self { stream, writer, version, frame: Arc::default(), pace: Arc::default(), thread: None };
+        let mut link = Self { stream, writer, frame: Arc::default(), pace: Arc::default(), thread: None };
+        link.send(&Request::Hello(version));
         link.attach(size);
+        let queue = link.writer.queue().clone();
         let (stream, frame, pace) = (link.stream.try_clone()?, Arc::clone(&link.frame), Arc::clone(&link.pace));
         let thread = thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(stream, &window_lock, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
+            let news =
+                follow(stream, &queue, &window_lock, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
             tell(News::Over(news));
         })?;
         link.thread = Some(thread);
         Ok(link)
     }
 
-    /// The first request, and again when the theme changes: servers of any version take it for that too.
-    /// It ends a search.
+    /// Shows the shell here, and again when the theme changes. It ends a search.
     pub fn attach(&self, size: Size) {
         let colors = Box::new(settings::now().theme.colors.clone());
-        self.send(&Request::Attach { version: self.version, size, colors });
+        self.send(&Request::Attach { size, colors });
     }
 
-    /// What an older server doesn't know is left out: it would hang up, and leave its shell with no
-    /// window that shows it.
     pub fn send(&self, request: &Request) {
-        if request.since() > self.version {
-            return;
-        }
-        let mut message = vec![];
-        if let Err(error) = pack(request, &mut message) {
-            return eprintln!("a request was lost: {error}");
-        }
-        self.writer.write(message);
-    }
-
-    /// Whether the server can look for something: one from before can't.
-    pub const fn searches(&self) -> bool {
-        Request::Selected.since() <= self.version
+        self.writer.queue().send(request);
     }
 
     /// Whether someone looks at what it brings.
@@ -148,6 +134,7 @@ fn explain(error: &io::Error, place: &Place) -> String {
 /// Until either side hangs up.
 fn follow(
     mut stream: UnixStream,
+    queue: &Queue,
     window_lock: &WindowLock,
     frame: &Mutex<Frame>,
     pace: &Pace,
@@ -160,12 +147,15 @@ fn follow(
             Some(Reply::Pixels { picture, size, pixels }) => {
                 frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
             }
-            Some(reply @ (Reply::Update(_) | Reply::Screen(..) | Reply::Searched(..) | Reply::Whole(..))) => {
+            Some(Reply::Screen(screen)) => {
                 held = held || window_lock.hold(); // ours as soon as the window that had it leaves
-                show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
+                frame.lock().unwrap_or_else(PoisonError::into_inner).apply(*screen);
                 tell(News::NewFrame);
+                queue.send(&Request::Seen); // last, since nobody waits for it
                 fed = true;
             }
+            Some(Reply::Taken) => return Ok(()),
+            Some(Reply::Status(_)) => {}
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Selected(text)) => tell(News::Selected(text)),
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
@@ -186,48 +176,35 @@ fn follow(
     }
 }
 
-fn show(reply: Reply, frame: &mut Frame) {
-    match reply {
-        Reply::Update(update) => frame.apply(update),
-        Reply::Screen(update, extras) => frame.show(update, extras),
-        Reply::Searched(update, extras, matches) => frame.show_matches(update, extras, matches),
-        Reply::Whole(update, extras, matches, rest) => frame.show_whole(update, extras, matches, rest),
-        _ => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fs, io::Write, sync::mpsc, time::Instant};
 
-    use sofya_wire::{Cursor, Extras, Shape, Update};
+    use sofya_wire::pack;
 
     use super::*;
     use crate::{folder::Folder, note::Note};
 
     const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 
-    /// How a link attached to a server that wrote this down, and what it sent when it was asked to
-    /// clear the screen.
-    fn attached_to(said: &str) -> (u32, Option<Request>) {
+    /// What a link says to a server that wrote this down.
+    fn greets(said: &str) -> Option<Request> {
         let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, said).unwrap();
         let window_lock = WindowLock::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
         let session = Session { name: "main".into(), stream, window_lock, place, note: Note::default() };
-        Link::open(session, SIZE, |_| ()).unwrap().send(&Request::Clear);
+        drop(Link::open(session, SIZE, |_| ()).unwrap());
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
-        let Some(Request::Attach { version, .. }) = inbox.take().unwrap() else { panic!("it attaches first") };
-        (version, inbox.take().unwrap())
+        inbox.take().unwrap()
     }
 
     #[test]
     fn each_server_is_spoken_to_in_its_own_version() {
-        assert_eq!(attached_to("123 2"), (2, None), "it would hang up on what it doesn't know");
-        assert_eq!(attached_to("123 2 3"), (3, Some(Request::Clear)));
-        assert_eq!(attached_to("123 2 900"), (*VERSIONS.end(), Some(Request::Clear)), "it still knows us");
+        assert_eq!(greets("123 1 1"), Some(Request::Hello(1)));
+        assert_eq!(greets("123 1 900"), Some(Request::Hello(*VERSIONS.end())), "it still knows us");
     }
 
     /// A link in a folder of its own, the server's end, and a lot to say.
@@ -242,13 +219,13 @@ mod tests {
         (folder, Link::open(session, SIZE, |_| ()).unwrap(), server, place, said)
     }
 
-    /// What came to the server after the first message, until it's so many or the link ends.
+    /// What came to the server after the link said who it is, until it's so many or the link ends.
     fn heard(server: &mut UnixStream, most: usize) -> Vec<Request> {
         let (mut inbox, mut heard) = (Inbox::default(), vec![]);
-        while heard.len() <= most && inbox.fill(server).unwrap() {
+        while heard.len() < most + 2 && inbox.fill(server).unwrap() {
             heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
         }
-        assert!(matches!(heard.remove(0), Request::Attach { .. }));
+        assert!(matches!(heard.drain(..2).as_slice(), [Request::Hello(_), Request::Attach { .. }]));
         heard
     }
 
@@ -280,18 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn without_extras_the_caret_is_where_the_cursor_shows() {
-        let cursor = Cursor { col: 3, row: 1, shape: Shape::Block, blinking: false, color: [0; 3] };
-        let mut frame = Frame::default();
-        show(Reply::Update(Update { cursor: Some(cursor), ..Update::default() }), &mut frame);
-        assert_eq!(frame.extras.caret, Some([3, 1]));
-        show(Reply::Update(Update::default()), &mut frame);
-        assert_eq!(frame.extras.caret, None);
-        show(Reply::Screen(Update::default(), Extras { caret: Some([7, 0]), ..Extras::default() }), &mut frame);
-        assert_eq!((frame.cursor, frame.extras.caret), (None, Some([7, 0])));
-    }
-
-    #[test]
     fn a_link_that_nobody_looks_at_takes_its_time() {
         const SOON: Duration = Duration::from_millis(300);
         let directory = Folder::new();
@@ -302,7 +267,7 @@ mod tests {
         let session = Session { name: "main".into(), stream, window_lock, place, note: Note::default() };
         let link = Link::open(session, SIZE, move |news| tell.send(news).unwrap_or_default()).unwrap();
         let mut frame = vec![];
-        pack(&Reply::Update(Update::default()), &mut frame).unwrap();
+        pack(&Reply::Screen(Box::default()), &mut frame).unwrap();
         for _ in 0..3 {
             server.write_all(&frame).unwrap();
             assert_eq!(told.recv_timeout(SOON), Ok(News::NewFrame), "each as it comes");
@@ -327,7 +292,7 @@ mod tests {
         let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         let error = io::Error::other("vim didn't start");
-        fs::write(&place.lock, "123 2").unwrap();
+        fs::write(&place.lock, "123 1 1").unwrap();
         assert_eq!(explain(&error, &place), "vim didn't start");
         fs::write(&place.lock, format!("123 {}", VERSIONS.end() + 1)).unwrap();
         assert!(explain(&error, &place).ends_with("kill 123"));

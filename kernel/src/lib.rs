@@ -55,6 +55,17 @@ pub fn foreground(pid: u32) -> Option<u32> {
     (group != 0).then_some(group) // the first of a group gives it its number
 }
 
+/// The processes of a process group.
+#[must_use]
+pub fn members(group: u32) -> Vec<u32> {
+    let mut found: [c_int; 64] = [0; 64];
+    let (Ok(group), Ok(room)) = (c_int::try_from(group), c_int::try_from(size_of_val(&found))) else { return vec![] };
+    // SAFETY: it writes no more than the room there is.
+    unsafe { libc::proc_listpgrppids(group, found.as_mut_ptr().cast(), room) };
+    // As in `child`, those it didn't fill are 0.
+    found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
+}
+
 /// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it
 /// was given: what `ps` prints doesn't say where one ends.
 #[must_use]

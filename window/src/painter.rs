@@ -500,7 +500,7 @@ fn compose(
     }
 
     // What is being composed shows wherever it goes, whether or not the program shows a cursor there.
-    if let Some([x, y]) = frame.extras.caret.filter(|_| !composing.is_empty()) {
+    if let Some([x, y]) = frame.caret.filter(|_| !composing.is_empty()) {
         for (offset, character) in composing.chars().enumerate() {
             let at = place(usize::from(x) + offset, y.into());
             quads.push(Quad::solid(at, [width, height], frame.background));
@@ -638,7 +638,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Cursor, Extras, Matches, Picture, Placement, Span};
+    use sofya_wire::{Cursor, Matches, Picture, Placement, Span};
 
     use super::*;
     use crate::{shot, theme::OWN};
@@ -747,8 +747,13 @@ mod tests {
     #[test]
     fn a_dead_key_shows_whether_or_not_the_cursor_does() {
         let cursor = Cursor { col: 0, row: 0, shape: Shape::Block, blinking: true, color: [8; 3] };
-        let extras = Extras { caret: Some([0, 0]), ..Extras::default() };
-        let frame = Frame { cols: 1, cells: vec![cell("", None)], cursor: Some(cursor), extras, ..Frame::default() };
+        let frame = Frame {
+            cols: 1,
+            cells: vec![cell("", None)],
+            cursor: Some(cursor),
+            caret: Some([0, 0]),
+            ..Frame::default()
+        };
         let shown = quads_composing(&frame, CursorLook::Active, "´");
         assert_eq!(shown.len(), 4, "the window, its cell, a line under it and the accent");
         assert_eq!(quads_composing(&frame, CursorLook::Hidden, "´"), shown, "between two blinks");
@@ -843,9 +848,9 @@ mod tests {
             let layer = [Layer::Back, Layer::Back, Layer::BelowText, Layer::AboveText][col as usize % 4];
             placement(if col % 4 == 0 { 9 } else { u64::from(col % 4 == 3) }, layer, col)
         });
-        let extras = Extras { placements: placements.collect(), ..Extras::default() };
         let pictures = [(0, picture([0, 0, 255, 255])), (1, picture([0, 255, 0, 128]))].into();
-        let frame = Frame { cols: 8, cells: cells.collect(), extras, pictures, ..Frame::default() };
+        let frame =
+            Frame { cols: 8, cells: cells.collect(), placements: placements.collect(), pictures, ..Frame::default() };
         let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
         let pixels = painter.shot([8 * width, 2 * height], scene, &[]).expect("a picture");
         let at = |col: u32, y: u32| {
@@ -864,9 +869,14 @@ mod tests {
         let shades = [0, 100, 200, 40].map(|level: u8| [level, level, level, 255]).concat();
         let mut show = |size: [u32; 2], from| {
             let placement = Placement { picture: 1, layer: Layer::AboveText, at: [0, 0], size, from };
-            let extras = Extras { placements: vec![placement], ..Extras::default() };
             let pictures = [(1, Picture { size: [4, 1], pixels: shades.clone() })].into();
-            let frame = Frame { cols: 1, cells: vec![cell("", None)], extras, pictures, ..Frame::default() };
+            let frame = Frame {
+                cols: 1,
+                cells: vec![cell("", None)],
+                placements: vec![placement],
+                pictures,
+                ..Frame::default()
+            };
             let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
             let pixels = painter.shot([4, 1], scene, &[]).expect("a picture");
             pixels.chunks(4).map(|pixel| pixel[0]).collect::<Vec<_>>()

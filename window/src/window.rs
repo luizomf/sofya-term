@@ -847,7 +847,7 @@ impl TerminalWindow {
         let Tab { search, link, .. } = self.tab();
         let shown = search.as_ref().map(|search| {
             let composing = if search.typing { self.composing.as_str() } else { "" };
-            Shown::new(search, composing, &link.frame(), !link.searches())
+            Shown::new(search, composing, &link.frame())
         });
         self.chrome.show_search(shown);
         self.place_caret();
@@ -855,7 +855,7 @@ impl TerminalWindow {
 
     /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
-        let progress = self.tab().link.frame().extras.progress;
+        let progress = self.tab().link.frame().progress;
         self.chrome.show_progress(progress);
         self.show_search();
         self.seek_address(); // what's under the mouse may be something else now
@@ -943,7 +943,7 @@ impl TerminalWindow {
         let caret = if self.is_searching() {
             self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
         } else {
-            let Some(at) = self.tab().link.frame().extras.caret else { return };
+            let Some(at) = self.tab().link.frame().caret else { return };
             caret(at, self.grid.cell, self.origin())
         };
         if caret != self.caret {

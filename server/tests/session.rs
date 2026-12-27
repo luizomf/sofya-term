@@ -4,7 +4,7 @@
 
 use std::{
     cell::Cell,
-    env, fs,
+    env, fs, mem,
     net::Shutdown,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
@@ -17,7 +17,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 use sofya_wire::{
     Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
-    Scroll, Seek, Size, Span, State, VERSIONS, pack,
+    Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -65,12 +65,20 @@ impl Server {
 
     /// A window that hasn't said it is one.
     fn stranger(&self) -> Window {
-        Window { stream: self.knock(), inbox: Inbox::default(), frame: Frame::default(), clipboard: None }
+        let mut window = Window {
+            stream: self.knock(),
+            inbox: Inbox::default(),
+            frame: Frame::default(),
+            clipboard: None,
+            saw: false,
+        };
+        window.ask(&Request::Hello(*VERSIONS.end()));
+        window
     }
 
     fn window(&self) -> Window {
         let mut window = self.stranger();
-        window.ask(&attach(*VERSIONS.end()));
+        window.ask(&attach());
         window
     }
 }
@@ -94,8 +102,8 @@ fn plain_shell(server: &mut Command) {
     server.env("SHELL", "/bin/sh");
 }
 
-fn attach(version: u32) -> Request {
-    Request::Attach { version, size: SIZE, colors: Box::new(colors()) }
+fn attach() -> Request {
+    Request::Attach { size: SIZE, colors: Box::new(colors()) }
 }
 
 const fn colors() -> Colors {
@@ -108,6 +116,8 @@ struct Window {
     inbox: Inbox,
     frame: Frame,
     clipboard: Option<String>,
+    /// The last reply was a screen, and the server has yet to hear that it came.
+    saw: bool,
 }
 
 impl Window {
@@ -139,7 +149,7 @@ impl Window {
         loop {
             match self.hear().expect("the server is there") {
                 Reply::Clipboard(text) => return text,
-                Reply::Whole(update, ..) => self.frame.apply(update),
+                Reply::Screen(screen) => self.frame.apply(*screen),
                 other => panic!("not a copy, but {other:?}"),
             }
         }
@@ -149,7 +159,11 @@ impl Window {
     fn hear(&mut self) -> Option<Reply> {
         loop {
             if let Some(reply) = self.inbox.take().unwrap() {
+                self.saw = matches!(reply, Reply::Screen(_));
                 return Some(reply);
+            }
+            if mem::take(&mut self.saw) {
+                self.ask(&Request::Seen);
             }
             let more = self.inbox.fill(&mut self.stream);
             if !more.unwrap_or_else(|error| panic!("{error}, and the screen says:\n{}", self.frame.text())) {
@@ -171,11 +185,7 @@ impl Window {
         while !done(&self.frame) {
             assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
             match self.hear() {
-                Some(Reply::Screen(update, extras)) => self.frame.show(update, extras),
-                Some(Reply::Searched(update, extras, matches)) => self.frame.show_matches(update, extras, matches),
-                Some(Reply::Whole(update, extras, matches, rest)) => {
-                    self.frame.show_whole(update, extras, matches, rest);
-                }
+                Some(Reply::Screen(screen)) => self.frame.apply(*screen),
                 Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
@@ -243,41 +253,144 @@ fn a_second_server_leaves_the_first_alone() {
 }
 
 #[test]
-fn a_new_window_takes_the_place_of_the_old_one() {
-    let server = Server::start("takeover", &sh("echo hello; sleep 60"));
-    let mut old = server.window();
-    old.see("hello");
-    server.window().see("hello");
-    while old.hear().is_some() {}
-}
-
-#[test]
 fn a_window_from_another_version_is_told_so() {
     let server = Server::start("version", &sh("echo hello; sleep 60"));
     let _window = server.window();
     let mut stranger = server.stranger();
-    stranger.ask(&attach(VERSIONS.end() + 1));
+    stranger.ask(&Request::Hello(VERSIONS.end() + 1));
     assert!(matches!(stranger.hear(), Some(Reply::Refused(_))));
+    let mut rude = Window { stream: server.knock(), ..server.stranger() };
+    rude.ask(&attach());
+    assert_eq!(rude.hear(), None, "it has to say its version first");
 }
 
-/// The app was replaced under one that still runs, or an older one was put back.
+/// The versions that a server speaks are where whoever connects can read them first.
 #[test]
 fn an_older_window_goes_on_with_a_newer_server() {
     let server = Server::start("older", &sh("printf 'hello\\033[?25l'; sleep 60"));
-    let mut older = server.stranger();
-    let said = fs::read_to_string(&server.place.lock).unwrap();
-    assert_eq!(said.split_whitespace().nth(1), Some("2"), "all that a window of version 2 reads, and it wants a 2");
-    older.ask(&attach(2));
-    let screen = older.hear();
-    let Some(Reply::Update(update)) = screen else { panic!("it only knows updates, and got {screen:?}") };
-    assert_eq!((update.cols, update.rows), (SIZE.cols, SIZE.rows));
-    for version in 3..*VERSIONS.end() {
+    for version in VERSIONS {
         let mut older = server.stranger();
-        older.ask(&attach(version));
-        let screen = older.hear();
-        assert!(matches!(screen, Some(Reply::Screen(..))), "one of version {version} got {screen:?}");
+        let said = fs::read_to_string(&server.place.lock).unwrap();
+        let said: Vec<u32> = said.split(' ').skip(1).map(|number| number.parse().unwrap()).collect();
+        assert_eq!(said, [*VERSIONS.start(), *VERSIONS.end()]);
+        older.ask(&Request::Hello(version));
+        older.ask(&attach());
+        older.until(|frame| frame.cursor.is_none() && frame.caret == Some([5, 0]), "a hidden cursor");
     }
-    server.window().until(|frame| frame.cursor.is_none() && frame.extras.caret == Some([5, 0]), "a hidden cursor");
+}
+
+/// The next status that says this.
+fn status(watcher: &mut Window, wanted: &str, done: impl Fn(&Status) -> bool) -> Status {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        assert!(Instant::now() < end, "it never came to be {wanted}");
+        match watcher.hear().expect("the server is there") {
+            Reply::Status(status) if done(&status) => return *status,
+            _ => {}
+        }
+    }
+}
+
+fn watcher(server: &Server) -> Window {
+    let mut watcher = server.stranger();
+    watcher.ask(&Request::Watch);
+    watcher
+}
+
+#[test]
+fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
+    let server = Server::start_as("watch", &["/bin/sh"], at_home);
+    let mut watcher = watcher(&server);
+    assert_eq!(status(&mut watcher, "there", |_| true), Status::default(), "nothing runs before there's a window");
+    let mut window = server.window();
+    let now = status(&mut watcher, "running", |status| status.shell.is_some() && status.shown);
+    assert_eq!(now.folder.map(PathBuf::from), Some(server.home.canonicalize().unwrap()));
+    window.type_in("PS1=; cd /; printf '\\033]2;a title\\a'; sleep 100\r");
+    let done = |status: &Status| status.programs == ["sleep"] && status.title == "a title";
+    let now = status(&mut watcher, "in a sleep", done);
+    assert_eq!((now.folder, now.shown, now.printed), (Some("/".into()), true, false));
+    window.ask(&Request::Detach);
+    let _ = status(&mut watcher, "out of sight", |status| !status.shown);
+    watcher.press("KeyC", Some('c'));
+    let now = status(&mut watcher, "back at the shell", |status| status.programs != ["sleep"]);
+    assert!(!now.shown && now.printed, "it showed the Control C");
+    window.ask(&attach());
+    let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
+}
+
+/// The one that leads the group comes first, and it may be a script that runs the program one cares about.
+#[test]
+fn a_status_names_all_the_programs_in_front() {
+    let server = Server::start("programs", &sh("set -m; sh -c 'sleep 100; :'; :"));
+    let _window = server.window();
+    let shell = |name: &str| ["sh", "bash", "dash", "busybox", "zsh"].contains(&name);
+    let now = status(&mut watcher(&server), "in both", |status| status.programs.len() == 2);
+    assert!(shell(&now.programs[0]) && ["sleep", "busybox"].contains(&&*now.programs[1]), "{:?}", now.programs);
+}
+
+/// The window that shows it hears it, and otherwise those who watch, who may light a tab.
+#[test]
+fn a_bell_with_no_window_reaches_those_who_watch() {
+    let script =
+        r"stty raw -echo; printf ready; while :; do dd bs=1 count=1 2>/dev/null >&2; printf '\a\033]9;news\a'; done";
+    let server = Server::start("ring-away", &sh(script));
+    let (mut window, mut watcher) = (server.window(), watcher(&server));
+    window.see("ready");
+    window.type_in("x");
+    assert_eq!([call(&mut window), call(&mut window)], [Reply::Bell, news()]);
+    window.ask(&Request::Detach);
+    let _ = status(&mut watcher, "out of sight", |status| status.shell.is_some() && !status.shown);
+    watcher.type_in("x");
+    let mut heard = vec![];
+    while heard.len() < 3 {
+        match watcher.hear().expect("the server is there") {
+            Reply::Status(status) => heard.extend(status.rang.then_some(Reply::Status(Box::default()))),
+            other => heard.push(other),
+        }
+    }
+    assert_eq!(heard, [Reply::Bell, news(), Reply::Status(Box::default())]);
+    window.ask(&attach());
+    let _ = status(&mut watcher, "seen", |status| status.shown && !status.rang);
+}
+
+fn news() -> Reply {
+    Reply::Notice(Notice { title: String::new(), body: "news".into() })
+}
+
+#[test]
+fn a_window_that_lost_its_shell_to_another_may_have_it_back() {
+    let server = Server::start("taken", &sh("stty raw -echo; echo ready; cat"));
+    let mut first = server.window();
+    first.see("ready");
+    let mut second = server.window();
+    second.see("ready");
+    assert_eq!(call(&mut first), Reply::Taken);
+    second.type_in("one");
+    second.see("one");
+    first.ask(&attach());
+    first.see("one");
+    assert_eq!(call(&mut second), Reply::Taken);
+    first.type_in("two");
+    first.see("onetwo");
+    first.ask(&attach()); // with other colors, and from the same one
+    first.type_in("three");
+    first.see("onetwothree");
+}
+
+/// As when something far away carries the messages, and keeps megabytes of them.
+#[test]
+fn a_window_that_says_nothing_has_few_screens_on_their_way() {
+    let server = Server::start("unseen", &sh("while :; do seq 1000; done"));
+    let mut window = server.stranger();
+    window.ask(&attach());
+    window.stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    let mut screens = 0;
+    while window.inbox.fill(&mut window.stream).is_ok() {
+        screens += std::iter::from_fn(|| window.inbox.take::<Reply>().unwrap()).count();
+    }
+    assert_eq!(screens, usize::try_from(UNSEEN).unwrap());
+    window.ask(&Request::Seen);
+    assert!(window.inbox.fill(&mut window.stream).unwrap(), "and then another one");
 }
 
 /// As a script does to what it starts with `&`. The shell starts no program, since a Control C that comes
@@ -422,7 +535,7 @@ fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
     server.window().see("E[?997;2n");
     let colors = Colors { foreground: [2; 3], background: [1; 3], ..colors() };
     let mut window = server.stranger();
-    window.ask(&Request::Attach { version: *VERSIONS.end(), size: SIZE, colors: Box::new(colors) });
+    window.ask(&Request::Attach { size: SIZE, colors: Box::new(colors) });
     window.see("E[?997;1n");
 }
 
@@ -441,7 +554,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
     window.see("prompt");
     let mut window = server.stranger();
     let colors = Colors { foreground: [2; 3], background: [1; 3], ..colors() };
-    window.ask(&Request::Attach { version: *VERSIONS.end(), size: SIZE, colors: Box::new(colors) });
+    window.ask(&Request::Attach { size: SIZE, colors: Box::new(colors) });
     window.ask(&Request::Resize(Size { cols: 50, ..SIZE }));
     window.ask(&Request::Focus(false));
     window.ask(&Request::Text("typed".into()));
@@ -636,7 +749,7 @@ fn a_program_that_asks_whether_we_draw_images_hears_yes() {
 
 /// The picture on the screen, when there's one.
 fn picture(frame: &Frame) -> Option<&Picture> {
-    frame.pictures.get(&frame.extras.placements.first()?.picture)
+    frame.pictures.get(&frame.placements.first()?.picture)
 }
 
 #[test]
@@ -657,14 +770,14 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
     let another = Server::start("another-image", &sh(&script));
     let mut tab = another.window();
     tab.until(|frame| picture(frame).is_some(), "an image");
-    let number = |window: &Window| window.frame.extras.placements[0].picture;
+    let number = |window: &Window| window.frame.placements[0].picture;
     assert_ne!(number(&window), number(&tab), "the tabs of a window share what it draws with");
     drop(window);
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some(), "an image");
     assert_eq!(picture(&window.frame), Some(&red_and_blue), "to one that comes later");
     window.type_in("\r");
-    window.until(|frame| frame.extras.placements.is_empty(), "no image");
+    window.until(|frame| frame.placements.is_empty(), "no image");
 }
 
 #[test]
@@ -704,7 +817,7 @@ fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
     assert!(found.pixels.iter().all(|byte| *byte == b'a'));
     window.type_in("\r");
     window.ask(&Request::Clear);
-    window.until(|frame| frame.extras.placements.is_empty(), "no image");
+    window.until(|frame| frame.placements.is_empty(), "no image");
 }
 
 #[test]
@@ -759,8 +872,8 @@ fn a_letter_comes_with_the_first_frame_after_its_key() {
     thread::sleep(Duration::from_millis(300)); // for `cat`, and so that no frame has to wait for the last
     for typed in ["a", "ab", "abc"] {
         window.type_in(&typed[typed.len() - 1..]);
-        let Some(Reply::Whole(update, extras, ..)) = window.hear() else { panic!("no frame") };
-        window.frame.show(update, extras);
+        let Some(Reply::Screen(screen)) = window.hear() else { panic!("no frame") };
+        window.frame.apply(*screen);
         assert!(window.frame.text().contains(&format!("ready{typed}")), "{}", window.frame.text());
         thread::sleep(Duration::from_millis(20));
     }
@@ -825,7 +938,7 @@ fn a_shell_whose_last_command_failed_is_over_like_any_other() {
     window.see("$");
     window.type_in("false; exit\r");
     while let Some(reply) = window.hear() {
-        assert!(matches!(reply, Reply::Whole(..)), "{reply:?}");
+        assert!(matches!(reply, Reply::Screen(_)), "{reply:?}");
     }
 }
 
@@ -952,23 +1065,13 @@ fn a_paste_with_a_line_break_waits_for_an_answer_where_it_would_run() {
     let held = loop {
         match window.hear() {
             Some(Reply::Risky(text)) => break text,
-            Some(Reply::Whole(update, ..)) => window.frame.apply(update),
+            Some(Reply::Screen(screen)) => window.frame.apply(*screen),
             other => panic!("not held back, but {other:?}"),
         }
     };
     assert_eq!((held.as_str(), window.frame.text().as_str()), ("; echo\n", "one line"), "and nothing of it came");
     window.ask(&Request::PasteAnyway(held));
     window.see("one line; echo\none line; echo");
-
-    let mut older = server.stranger();
-    older.ask(&attach(2));
-    older.ask(&Request::Paste("old\n".into()));
-    while !older.frame.text().contains("old\nold") {
-        match older.hear() {
-            Some(Reply::Update(update)) => older.frame.apply(update),
-            other => panic!("it can't ask, so it goes through, but {other:?}"),
-        }
-    }
 }
 
 #[test]
@@ -1235,7 +1338,7 @@ fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
     assert_eq!(next.frame.matches, None);
     next.ask(&Request::SelectAll);
     next.ask(&Request::Selected);
-    let answer = std::iter::from_fn(|| next.hear()).find(|reply| !matches!(reply, Reply::Whole(..)));
+    let answer = std::iter::from_fn(|| next.hear()).find(|reply| !matches!(reply, Reply::Screen(_)));
     assert_eq!(answer, Some(Reply::Selected("word".into())));
 }
 
@@ -1243,10 +1346,7 @@ fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
 fn call(window: &mut Window) -> Reply {
     loop {
         match window.hear().expect("the server is there") {
-            Reply::Whole(update, extras, ..) => {
-                window.frame.apply(update);
-                window.frame.extras = extras;
-            }
+            Reply::Screen(screen) => window.frame.apply(*screen),
             other => return other,
         }
     }
@@ -1291,10 +1391,10 @@ fn a_program_shows_how_far_it_is_until_it_takes_it_back() {
     let steps = [(State::Going, Some(40)), (State::Going, None), (State::Failed, Some(70)), (State::Paused, Some(70))];
     for (state, percent) in steps {
         let progress = Some(Progress { state, percent });
-        window.until(|frame| frame.extras.progress == progress, &format!("{progress:?}"));
+        window.until(|frame| frame.progress == progress, &format!("{progress:?}"));
         window.type_in("\r");
     }
-    window.until(|frame| frame.extras.progress.is_none(), "nothing in progress");
+    window.until(|frame| frame.progress.is_none(), "nothing in progress");
 }
 
 #[test]
@@ -1302,12 +1402,11 @@ fn a_program_shows_how_far_it_is_until_it_takes_it_back() {
 fn progress_that_nobody_repeats_is_forgotten() {
     let server = Server::start("forget-progress", &sh(r"printf '\033]9;4;1;40\033\\'; sleep 60"));
     let mut window = server.window();
-    window.until(|frame| frame.extras.progress.is_some(), "some progress");
+    window.until(|frame| frame.progress.is_some(), "some progress");
     window.stream.set_read_timeout(Some(PATIENCE * 2)).unwrap();
-    while window.frame.extras.progress.is_some() {
-        let Some(Reply::Whole(update, extras, ..)) = window.hear() else { panic!("only frames come") };
-        window.frame.apply(update);
-        window.frame.extras = extras;
+    while window.frame.progress.is_some() {
+        let Some(Reply::Screen(screen)) = window.hear() else { panic!("only frames come") };
+        window.frame.apply(*screen);
     }
 }
 
@@ -1488,7 +1587,7 @@ fn links_and_progress_get_through_tmux() {
     let server = Server::start("link", &["tmux", "-f", "/dev/null", "-L", tmux.0, "new-session", script]);
     let mut window = server.window();
     window.see("text");
-    window.until(|frame| frame.extras.progress.is_some_and(|progress| progress.percent == Some(50)), "half of it");
+    window.until(|frame| frame.progress.is_some_and(|progress| progress.percent == Some(50)), "half of it");
     window.ask(&Request::Find([1, 0]));
     let link = loop {
         if let Reply::Link(link) = window.hear().expect("the server is there") {
@@ -1511,7 +1610,7 @@ fn an_image_gets_through_tmux() {
     let server = Server::start("tmux-image", &start);
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some_and(|picture| picture.pixels == [255, 0, 0, 255]), "an image");
-    assert!((20..40).contains(&window.frame.extras.placements[0].at[1]), "in the second row");
+    assert!((20..40).contains(&window.frame.placements[0].at[1]), "in the second row");
 }
 
 #[test]
@@ -1590,6 +1689,47 @@ fn print_much(name: &str) -> Duration {
     fs::remove_file(&file).unwrap();
     println!("{} MB in {took:.2?}, and {frames} frames", line.len() * LINES / 1_000_000);
     took
+}
+
+/// From one end of the socket and back, with the program's answer on the screen: what the window adds is
+/// the same for each. Alone, and in something that draws all of a large window 30 times a second.
+#[test]
+#[ignore = "it measures, and wants a release build and python3"]
+fn how_long_a_key_takes() {
+    const KEYS: usize = 600;
+    const LARGE: Size = Size { cols: 145, rows: 48, cell: [8, 16] };
+    // Whoever draws also answers, or its picture would have the answer in the middle.
+    let film = r#"
+import os, select, time
+cells = "".join(f"\x1b[38;2;{at % 256};90;60;48;2;20;{at // 32};40m+" for at in range(145 * 47))
+draw = lambda text: os.write(1, text.encode())
+draw("\x1b[48;1Hready")
+due = time.monotonic()
+while True:
+    if select.select([0], [], [], max(0, due - time.monotonic()))[0]:
+        draw("\x1b[48;1H\x1b[m" + os.read(0, 1024).decode())
+    else:
+        draw("\x1b[H" + cells)
+        due += 1 / 30
+"#;
+    let film = ["/bin/sh", "-c", "stty raw -echo; exec python3 -c \"$0\"", film];
+    for (name, command) in [("alone", &sh("stty raw -echo; printf ready; exec cat")[..]), ("in a film", &film)] {
+        let server = Server::start(&format!("key-{}", name.len()), command);
+        let mut window = server.stranger();
+        window.ask(&Request::Attach { size: LARGE, colors: Box::new(colors()) });
+        window.see("ready");
+        let key = |count: usize| {
+            thread::sleep(Duration::from_millis(7 + u64::try_from(count % 13).unwrap())); // at any moment of a frame
+            let typed = format!("{count:05}");
+            let started = Instant::now();
+            window.type_in(&format!("\r{typed}"));
+            window.see(&typed);
+            started.elapsed()
+        };
+        let mut took: Vec<_> = (0..KEYS).map(key).collect();
+        took.sort();
+        println!("{name}: {:.2?}, and {:.2?} for the slowest in a hundred", took[KEYS / 2], took[KEYS * 99 / 100]);
+    }
 }
 
 /// Through the most lines that there can be.

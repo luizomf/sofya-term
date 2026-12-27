@@ -11,13 +11,13 @@ mod frame;
 mod place;
 mod post;
 
-use std::ops::RangeInclusive;
+use std::{ffi::OsString, ops::RangeInclusive};
 
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Overline, Picture, Placement, Progress, Rest, Shape, Span,
-    State, Underline, Update,
+    Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Shape, Span, State,
+    Underline,
 };
 pub use place::{Place, listen};
 pub use post::{Inbox, pack};
@@ -25,12 +25,12 @@ pub use post::{Inbox, pack};
 /// The versions of the messages that this build speaks.
 ///
 /// A shell keeps the server it was born with, and the app is replaced meanwhile, so each side has to
-/// get along with an older other one: the server writes its versions down, and the window attaches
-/// with the newest that both speak.
+/// get along with an older other one: the server writes its versions down, and whoever connects
+/// says the newest that both speak.
 ///
-/// That takes no code for each version as long as what was said once keeps its bytes. New messages
-/// go after the others, in a new version, and none that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 2..=5;
+/// What was said once keeps its bytes. New messages go after the others, in a new version, and none
+/// that's here changes.
+pub const VERSIONS: RangeInclusive<u32> = 1..=1;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -42,22 +42,33 @@ pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
 /// A color: red, green and blue.
 pub type Rgb = [u8; 3];
 
-/// What a window asks of the server.
+/// What a client asks of the server. It may be a window, or a program that only wants to know something.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// Attaches the window: the first request of any. The window becomes the one that's shown; another that
-    /// was, is let go.
+    /// The version that the client speaks: the first request of any.
+    Hello(u32),
+    /// Shows the screen in this window, or in the same one with other colors. Another that showed it is
+    /// told so with a `Taken`.
     Attach {
-        version: u32,
         size: Size,
         colors: Box<Colors>,
     },
+    /// The window shows something else, and stays connected.
+    Detach,
+    /// The window took a `Screen`. With `UNSEEN` of them on their way, no other comes.
+    Seen,
+    /// Asks for a `Status` now, and for another whenever it changes.
+    Watch,
     /// A key press, repeat or release, for the program.
     Key(Key),
+    /// A key with Command, for the programs that want those.
+    Command(Key),
     /// What an input method made, such as "é".
     Text(String),
     /// A paste, which the server may hold back with a `Risky`.
     Paste(String),
+    /// Pastes what a `Risky` brought, once its user wants it all the same.
+    PasteAnyway(String),
     /// The mouse did something.
     Pointer(Pointer),
     /// Copies the selected text. The answer is a `Clipboard`, or nothing when no text is selected.
@@ -68,65 +79,28 @@ pub enum Request {
     Focus(bool),
     /// The window's grid has another size.
     Resize(Size),
-    /// Pastes what a `Risky` brought, once its user wants it all the same. Since version 3, like the rest.
-    PasteAnyway(String),
     /// Empties the screen and what scrolled away.
     Clear,
     SelectAll,
     Scroll(Scroll),
-    /// Looks for this from now on, or for nothing if it's empty. The answer is in each screen. Since
-    /// version 4, like the rest.
+    /// Looks for this from now on, or for nothing if it's empty. The answer is in each screen.
     Search(String),
     /// Goes to another match.
     Seek(Seek),
     /// Asks for the selected text, to search for it. The answer is a `Selected`, or nothing when no text is.
     Selected,
-    /// A key with Command, for the programs that want those. Since version 5.
-    Command(Key),
 }
 
-impl Request {
-    /// The first version of the protocol that has this request. A server of one before would hang up.
-    #[must_use]
-    pub const fn since(&self) -> u32 {
-        match self {
-            Self::Pointer(Pointer { act: Act::Sideways(_), .. })
-            | Self::Command(_)
-            | Self::Scroll(Scroll::PromptUp | Scroll::PromptDown) => 5,
-            Self::Attach { .. }
-            | Self::Key(_)
-            | Self::Text(_)
-            | Self::Paste(_)
-            | Self::Pointer(_)
-            | Self::Copy
-            | Self::Find(_)
-            | Self::Focus(_)
-            | Self::Resize(_) => 2,
-            Self::PasteAnyway(_) | Self::Clear | Self::SelectAll | Self::Scroll(_) => 3,
-            Self::Search(_) | Self::Seek(_) | Self::Selected => 4,
-        }
-    }
-}
+/// How many screens may be on their way to a window. The socket alone doesn't tell: whatever carries
+/// it further keeps megabytes of its own, all of them old by the time they arrive.
+pub const UNSEEN: u32 = 2;
 
 /// What the server answers. When the shell ends, it hangs up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
-    /// The screen, for a window of version 2.
-    Update(Update),
-    /// Text for the clipboard: what was selected, or what a program copied.
-    Clipboard(String),
-    /// The link that a `Find` asked for, if there's one.
-    Link(Option<Link>),
-    /// The server refuses the window, for this reason.
+    /// The server refuses the client, for this reason.
     Refused(String),
-    /// The screen, since version 3.
-    Screen(Update, Extras),
-    /// A paste that was held back: the program would take each line for a command, and run it.
-    Risky(String),
-    /// A program rang.
-    Bell,
-    /// A program has something to say to its user, who may be elsewhere.
-    Notice(Notice),
+    Screen(Box<Screen>),
     /// The next piece of a picture that the next screen shows for the first time.
     Pixels {
         /// Another one, or other pixels in its place, never has this number, not even from another server.
@@ -135,12 +109,40 @@ pub enum Reply {
         #[serde(with = "bytes")]
         pixels: Vec<u8>,
     },
-    /// The screen while there's something to look for, since version 4.
-    Searched(Update, Extras, Matches),
+    /// Another window shows it now. This one may attach again.
+    Taken,
+    Status(Box<Status>),
+    /// Text for the clipboard: what was selected, or what a program copied.
+    Clipboard(String),
     /// The selected text that a `Selected` request asked for.
     Selected(String),
-    /// The screen, since version 5, whether or not there's something to look for.
-    Whole(Update, Extras, Option<Matches>, Rest),
+    /// The link that a `Find` asked for, if there's one.
+    Link(Option<Link>),
+    /// A paste that was held back: the program would take each line for a command, and run it.
+    Risky(String),
+    /// A program rang. It comes to the window that shows it, or to those who watch if there's none.
+    Bell,
+    /// A program has something to say to its user, who may be elsewhere. It comes to the same ones.
+    Notice(Notice),
+}
+
+/// How a shell is, for whoever doesn't look at it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    /// The process of the shell, or of the command that runs instead. None when neither does.
+    pub shell: Option<u32>,
+    /// Where it is.
+    pub folder: Option<OsString>,
+    /// The programs in front, by the names of their files: the one that leads the others comes first.
+    pub programs: Vec<String>,
+    /// What the program calls itself. Empty when it doesn't say.
+    pub title: String,
+    /// Whether a window shows it.
+    pub shown: bool,
+    /// It printed something since a window showed it.
+    pub printed: bool,
+    /// It rang since then.
+    pub rang: bool,
 }
 
 /// Bytes all at once. One by one, a picture would take a hundred times longer.
@@ -153,19 +155,6 @@ mod bytes {
 
     pub fn deserialize<'from, D: Deserializer<'from>>(from: D) -> Result<Vec<u8>, D::Error> {
         <&[u8]>::deserialize(from).map(<[u8]>::to_vec)
-    }
-}
-
-impl Reply {
-    /// The first version of the protocol that has this reply. A window of one before would hang up.
-    #[must_use]
-    pub const fn since(&self) -> u32 {
-        match self {
-            Self::Update(_) | Self::Clipboard(_) | Self::Link(_) | Self::Refused(_) => 2,
-            Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) | Self::Pixels { .. } => 3,
-            Self::Searched(..) | Self::Selected(_) => 4,
-            Self::Whole(..) => 5,
-        }
     }
 }
 
@@ -184,7 +173,7 @@ pub enum Scroll {
     Bottom,
     PageUp,
     PageDown,
-    /// To where the command before began, if the shell marks them (OSC 133). Since version 5.
+    /// To where the command before began, if the shell marks them (OSC 133).
     PromptUp,
     PromptDown,
 }
@@ -258,7 +247,7 @@ pub enum Act {
     Move,
     /// By so many lines, up being negative.
     Wheel(i32),
-    /// By so many columns, left being negative. Since version 5.
+    /// By so many columns, left being negative.
     Sideways(i32),
 }
 
@@ -292,9 +281,8 @@ mod tests {
     #[test]
     fn two_builds_speak_the_newest_version_that_both_know() {
         assert_eq!(shared(&VERSIONS), Some(*VERSIONS.end()));
-        assert_eq!(shared(&(2..=2)), Some(2), "an older server");
-        assert_eq!(shared(&(3..=900)), Some(*VERSIONS.end()), "a newer one that remembers us");
-        assert_eq!(shared(&(1..=1)), None);
+        assert_eq!(shared(&(1..=1)), Some(1), "an older server");
+        assert_eq!(shared(&(1..=900)), Some(*VERSIONS.end()), "a newer one that remembers us");
         assert_eq!(shared(&(800..=900)), None, "and one that doesn't");
     }
 }

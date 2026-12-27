@@ -60,30 +60,29 @@ pub enum Shape {
     Underline,
 }
 
-/// A change to the screen since the last one: everything but the lines is always there.
+/// The screen. Of its lines, only those that changed since the last one; the rest is always there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Update {
+pub struct Screen {
     pub cols: u16,
     pub rows: u16,
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
-    /// What the program calls itself. Empty when it doesn't say.
-    pub title: String,
-    pub lines: Vec<Line>,
-    /// What the output behind it took to parse.
-    pub parsing: Duration,
-}
-
-/// What else there is to know about a screen, since version 3. All of it comes each time.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Extras {
     /// The column and row where text goes, even while the program hides the cursor. None when that's
     /// out of sight.
     pub caret: Option<[u16; 2]>,
+    /// What the program calls itself. Empty when it doesn't say.
+    pub title: String,
     pub progress: Option<Progress>,
+    pub lines: Vec<Line>,
     /// In the order to draw them.
     pub placements: Vec<Placement>,
+    /// None when nobody looks for anything, or what they look for is in too many places.
+    pub matches: Option<Matches>,
+    /// What the user looks for is in so many places that the server gave up.
+    pub too_many: bool,
+    /// What the output behind it took to parse.
+    pub parsing: Duration,
 }
 
 /// A picture on the screen, or a part of one.
@@ -107,7 +106,7 @@ pub enum Layer {
     AboveText,
 }
 
-/// The matches that a search has found so far, since version 4.
+/// The matches that a search has found so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Matches {
     pub total: u32,
@@ -127,23 +126,6 @@ pub struct Span {
     pub cols: [u16; 2],
     /// It's the one that the user went to.
     pub current: bool,
-}
-
-/// What came with version 5.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rest {
-    /// What the user looks for is in so many places that the server gave up.
-    pub too_many: bool,
-    /// Of the lines in the update.
-    pub overlines: Vec<Overline>,
-}
-
-/// A line above some cells, in the color of their text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Overline {
-    pub row: u16,
-    /// The first and the last.
-    pub cols: [u16; 2],
 }
 
 /// More than the server keeps, in bytes.
@@ -178,10 +160,12 @@ pub struct Line {
     pub row: u16,
     /// The first and the last column of what's selected in it.
     pub selected: Option<[u16; 2]>,
+    /// The first and the last columns of each line above its cells, in the color of their text.
+    pub overlines: Vec<[u16; 2]>,
     pub cells: Vec<Cell>,
 }
 
-/// The window's copy of the screen, as the updates so far leave it.
+/// The window's copy of the screen, as those that came leave it.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub cols: u16,
@@ -193,8 +177,9 @@ pub struct Frame {
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
     pub parsing: Duration,
-    pub extras: Extras,
-    /// None when nobody looks for anything.
+    pub caret: Option<[u16; 2]>,
+    pub progress: Option<Progress>,
+    pub placements: Vec<Placement>,
     pub matches: Option<Matches>,
     pub too_many: bool,
     /// For each row, the first and the last columns of each line above its cells.
@@ -208,15 +193,15 @@ impl Frame {
         self.cells.chunks(usize::from(self.cols).max(1))
     }
 
-    /// The server sends every line of a screen whose size changed. The extras are only what can be
-    /// told without them, as when the server is too old to send any.
-    pub fn apply(&mut self, update: Update) {
-        let width = usize::from(update.cols);
-        self.cols = update.cols;
-        self.cells.resize_with(width * usize::from(update.rows), Cell::default);
-        self.selected.resize(update.rows.into(), None);
-        self.overlines.resize(update.rows.into(), vec![]);
-        for line in update.lines {
+    /// Takes in the next one. The server sends every line of a screen whose size changed. A picture that
+    /// it doesn't show is forgotten: the server knows that, and sends it again if it comes back.
+    pub fn apply(&mut self, screen: Screen) {
+        let width = usize::from(screen.cols);
+        self.cols = screen.cols;
+        self.cells.resize_with(width * usize::from(screen.rows), Cell::default);
+        self.selected.resize(screen.rows.into(), None);
+        self.overlines.resize(screen.rows.into(), vec![]);
+        for line in screen.lines {
             let start = usize::from(line.row) * width;
             if line.cells.len() == width
                 && let Some(cells) = self.cells.get_mut(start..start + width)
@@ -227,41 +212,15 @@ impl Frame {
                     *old = new;
                 }
                 *selected = line.selected;
-                overlines.clear();
+                *overlines = line.overlines;
             }
         }
-        self.background = update.background;
-        self.foreground = update.foreground;
-        self.cursor = update.cursor;
-        self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]), ..Extras::default() };
-        (self.matches, self.too_many) = (None, false);
-        self.title = update.title;
-        self.parsing = update.parsing;
-    }
-
-    /// All that there is to know of the next screen. A picture that it doesn't show is forgotten: the
-    /// server knows that, and sends it again if it comes back.
-    pub fn show(&mut self, update: Update, extras: Extras) {
-        self.apply(update);
-        self.pictures.retain(|picture, _| extras.placements.iter().any(|placement| placement.picture == *picture));
-        self.extras = extras;
-    }
-
-    /// The same, with what was found in it.
-    pub fn show_matches(&mut self, update: Update, extras: Extras, matches: Matches) {
-        self.show(update, extras);
-        self.matches = Some(matches);
-    }
-
-    /// The same, with all that there is since version 5.
-    pub fn show_whole(&mut self, update: Update, extras: Extras, matches: Option<Matches>, rest: Rest) {
-        self.show(update, extras);
-        (self.matches, self.too_many) = (matches, rest.too_many);
-        for Overline { row, cols } in rest.overlines {
-            if let Some(overlines) = self.overlines.get_mut(usize::from(row)) {
-                overlines.push(cols);
-            }
-        }
+        self.pictures.retain(|picture, _| screen.placements.iter().any(|placement| placement.picture == *picture));
+        (self.background, self.foreground) = (screen.background, screen.foreground);
+        (self.cursor, self.caret) = (screen.cursor, screen.caret);
+        (self.title, self.progress) = (screen.title, screen.progress);
+        (self.matches, self.too_many) = (screen.matches, screen.too_many);
+        (self.placements, self.parsing) = (screen.placements, screen.parsing);
     }
 
     /// Takes in more of a picture. The first piece begins it.
@@ -301,22 +260,22 @@ mod tests {
 
     fn line(row: u16, text: &str) -> Line {
         let cell = |character: char| Cell { text: character.to_compact_string(), ..Cell::default() };
-        Line { row, selected: None, cells: text.chars().map(cell).collect() }
+        Line { row, selected: None, overlines: vec![], cells: text.chars().map(cell).collect() }
     }
 
     #[test]
-    fn an_update_changes_only_the_lines_it_brings() {
+    fn a_screen_changes_only_the_lines_it_brings() {
         let mut frame = Frame::default();
-        let whole = Update { cols: 3, rows: 2, lines: vec![line(0, "one"), line(1, "two")], ..Update::default() };
+        let whole = Screen { cols: 3, rows: 2, lines: vec![line(0, "one"), line(1, "two")], ..Screen::default() };
         frame.apply(whole);
-        frame.apply(Update { cols: 3, rows: 2, lines: vec![line(1, "TWO")], ..Update::default() });
+        frame.apply(Screen { cols: 3, rows: 2, lines: vec![line(1, "TWO")], ..Screen::default() });
         assert_eq!(frame.text(), "one\nTWO");
     }
 
     #[test]
     fn a_line_that_does_not_belong_is_left_out() {
         let mut frame = Frame::default();
-        frame.apply(Update { cols: 3, rows: 1, lines: vec![line(7, "far"), line(0, "long")], ..Update::default() });
+        frame.apply(Screen { cols: 3, rows: 1, lines: vec![line(7, "far"), line(0, "long")], ..Screen::default() });
         assert_eq!(frame.text(), "");
     }
 
@@ -324,20 +283,20 @@ mod tests {
     fn a_frame_keeps_the_pictures_that_it_shows_and_no_other() {
         let placement =
             |picture| Placement { picture, layer: Layer::AboveText, at: [0, 0], size: [2, 1], from: [[0, 0], [2, 1]] };
-        let with = |pictures: &[u64]| Extras {
+        let with = |pictures: &[u64]| Screen {
             placements: pictures.iter().copied().map(placement).collect(),
-            ..Extras::default()
+            ..Screen::default()
         };
         let mut frame = Frame::default();
         for picture in [1, 2] {
             frame.collect(picture, [2, 1], &[1, 2, 3, 4]);
             frame.collect(picture, [2, 1], &[5, 6, 7, 8]);
         }
-        frame.show(Update::default(), with(&[1, 2, 2]));
+        frame.apply(with(&[1, 2, 2]));
         assert_eq!(frame.pictures[&1], Picture { size: [2, 1], pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] });
-        frame.show(Update::default(), with(&[2]));
+        frame.apply(with(&[2]));
         assert_eq!(frame.pictures.keys().collect::<Vec<_>>(), [&2]);
-        frame.show(Update::default(), with(&[]));
+        frame.apply(with(&[]));
         assert!(frame.pictures.is_empty());
     }
 
@@ -347,11 +306,11 @@ mod tests {
         cells[1].look.wide = true;
         cells[2].text.clear();
         let mut frame = Frame::default();
-        frame.apply(Update {
+        frame.apply(Screen {
             cols: 4,
             rows: 1,
-            lines: vec![Line { row: 0, selected: None, cells }],
-            ..Update::default()
+            lines: vec![Line { row: 0, selected: None, overlines: vec![], cells }],
+            ..Screen::default()
         });
         assert_eq!(frame.text(), "a日b");
     }

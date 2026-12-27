@@ -2,7 +2,7 @@
 //! whoever writes to it, and that can't be the thread that all the tabs share.
 
 use std::{
-    convert::Infallible,
+    convert::{Infallible, identity},
     io::Write,
     net::Shutdown,
     os::unix::net::UnixStream,
@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use sofya_wire::{Request, pack};
+
 use crate::Outcome;
 
 /// How long a tab that closes waits for its last words to leave. They take microseconds.
@@ -18,9 +20,23 @@ const GRACE: Duration = Duration::from_millis(50);
 /// And how long they have after that, with nobody waiting. A busy server takes a part of a second.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// Its end for another thread, which may outlive it.
+#[derive(Clone)]
+pub struct Queue(Sender<Option<Vec<u8>>>);
+
+impl Queue {
+    /// In order, and never waits.
+    pub fn send(&self, request: &Request) {
+        let mut message = vec![];
+        if let Err(error) = pack(request, &mut message) {
+            return eprintln!("a request was lost: {error}");
+        }
+        let _ = self.0.send(Some(message)); // it fails when the thread has ended, for the same reason
+    }
+}
+
 pub struct Writer {
-    /// None once it's closed.
-    queue: Option<Sender<Vec<u8>>>,
+    queue: Queue,
     /// Nothing comes: it only ends, when the thread does. None once it's closed.
     end: Option<Receiver<Infallible>>,
     stream: UnixStream,
@@ -29,27 +45,24 @@ pub struct Writer {
 impl Writer {
     pub fn new(mut stream: UnixStream) -> Outcome<Self> {
         let own = stream.try_clone()?;
-        let (queue, messages) = mpsc::channel::<Vec<u8>>();
+        let (queue, messages) = mpsc::channel::<Option<Vec<u8>>>();
         let (ends, end) = mpsc::channel();
         thread::Builder::new().name("writer".into()).spawn(move || {
             let _ends = ends;
             // It fails when the server is gone, and the thread that reads is already saying so.
-            let _ = messages.iter().try_for_each(|message| stream.write_all(&message));
+            let _ = messages.iter().map_while(identity).try_for_each(|message| stream.write_all(&message));
         })?;
-        Ok(Self { queue: Some(queue), end: Some(end), stream: own })
+        Ok(Self { queue: Queue(queue), end: Some(end), stream: own })
     }
 
-    /// In order, and never waits.
-    pub fn write(&self, message: Vec<u8>) {
-        if let Some(queue) = &self.queue {
-            let _ = queue.send(message); // it fails when the thread has ended, for the same reason
-        }
+    pub const fn queue(&self) -> &Queue {
+        &self.queue
     }
 
     /// Lets it finish. What a stuck server hasn't taken by then is dropped, or it would do much later what
     /// nobody waits for any more.
     pub fn close(&mut self) {
-        self.queue = None;
+        let _ = self.queue.0.send(None);
         let Some(end) = self.end.take() else { return };
         if end.recv_timeout(GRACE) == Err(RecvTimeoutError::Disconnected) {
             return;

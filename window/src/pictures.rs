@@ -53,7 +53,7 @@ impl Pictures {
     pub fn prepare(&mut self, frame: &Frame, target: [u32; 2], origin: [i16; 2]) {
         self.tiles.clear();
         self.places = None;
-        let placements = &frame.extras.placements;
+        let placements = &frame.placements;
         self.known.retain(|picture, _| placements.iter().any(|placement| placement.picture == *picture));
         let mut places = vec![];
         for placement in placements {

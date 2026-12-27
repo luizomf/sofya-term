@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
-use sofya_wire::{Extras, Inbox, Matches, Reply, Request, Rest, Update, VERSIONS, pack};
+use sofya_wire::{Inbox, Reply, Request, Screen, Status, UNSEEN, VERSIONS, pack};
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
 const PIECE: usize = 1 << 16;
@@ -24,10 +24,16 @@ pub struct Client {
     outbox: VecDeque<Vec<u8>>,
     /// Since when it shows the screen.
     pub attached: Option<Instant>,
-    /// It has seen nothing yet, so the next update has every line.
+    /// It has to be shown every line, and not only those that change.
     pub fresh: bool,
-    /// What it speaks. The oldest there is, until it says so.
-    version: u32,
+    /// It hears how the shell is.
+    pub watches: bool,
+    /// The last that it heard of that.
+    status: Option<Status>,
+    /// It said which version it speaks.
+    known: bool,
+    /// The screens on their way to it.
+    unseen: u32,
     /// The pictures that it has: those of its last frame.
     pictures: HashSet<u64>,
 }
@@ -42,7 +48,10 @@ impl Client {
             outbox: VecDeque::new(),
             attached: None,
             fresh: true,
-            version: *VERSIONS.start(),
+            watches: false,
+            status: None,
+            known: false,
+            unseen: 0,
             pictures: HashSet::new(),
         })
     }
@@ -51,9 +60,9 @@ impl Client {
         if self.outbox.is_empty() { PollFlags::IN } else { PollFlags::IN | PollFlags::OUT }
     }
 
-    /// It took the last frame. A slow window gets the newest one next, not each one it missed.
+    /// A slow window gets the newest frame next, not each one it missed.
     pub fn ready(&self) -> bool {
-        self.attached.is_some() && self.outbox.is_empty()
+        self.attached.is_some() && self.outbox.is_empty() && self.unseen < UNSEEN
     }
 
     /// Takes in what it sent. An error when it left.
@@ -68,27 +77,27 @@ impl Client {
 
     /// What it asked next, if anything. An error when it makes no sense to this version.
     pub fn request(&mut self) -> io::Result<Option<Request>> {
-        let request = self.inbox.take()?;
-        if let Some(Request::Attach { version, .. }) = request {
-            if !VERSIONS.contains(&version) {
-                let (oldest, newest) = VERSIONS.into_inner();
-                let reason = format!("this server speaks versions {oldest} to {newest}, and the window {version}");
-                self.tell(&Reply::Refused(reason.clone()))?;
-                return Err(io::Error::new(ErrorKind::InvalidData, reason));
+        loop {
+            match self.inbox.take()? {
+                Some(Request::Hello(version)) if VERSIONS.contains(&version) => self.known = true,
+                Some(Request::Hello(version)) => {
+                    let (oldest, newest) = VERSIONS.into_inner();
+                    let reason = format!("this server speaks versions {oldest} to {newest}, and the window {version}");
+                    self.tell(&Reply::Refused(reason.clone()))?;
+                    return Err(io::Error::new(ErrorKind::InvalidData, reason));
+                }
+                Some(_) if !self.known => {
+                    return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
+                }
+                Some(Request::Seen) => self.unseen = self.unseen.saturating_sub(1),
+                Some(Request::Watch) => self.watches = true,
+                request => return Ok(request),
             }
-            self.version = version;
         }
-        Ok(request)
     }
 
-    /// Whether it can ask its user about a paste, or has to be taken at its word.
-    pub const fn can_ask(&self) -> bool {
-        self.version >= 3
-    }
-
-    /// Whether it has this picture, or wouldn't know what to do with one.
     pub fn has(&self, picture: u64) -> bool {
-        self.version < 3 || self.pictures.contains(&picture)
+        self.pictures.contains(&picture)
     }
 
     /// Sends one that the next frame shows, in pieces: the ones that have left take no memory here.
@@ -100,22 +109,28 @@ impl Client {
         Ok(())
     }
 
-    /// With what was found, if it knows what that is.
-    pub fn show(&mut self, update: Update, extras: Extras, matches: Option<Matches>, rest: Rest) -> io::Result<()> {
-        self.pictures = extras.placements.iter().map(|placement| placement.picture).collect();
-        self.tell(&match matches {
-            _ if self.version < 3 => Reply::Update(update),
-            matches if self.version >= 5 => Reply::Whole(update, extras, matches, rest),
-            Some(matches) if self.version >= 4 => Reply::Searched(update, extras, matches),
-            _ => Reply::Screen(update, extras),
-        })
+    pub fn show(&mut self, screen: Screen) -> io::Result<()> {
+        self.pictures = screen.placements.iter().map(|placement| placement.picture).collect();
+        self.unseen += 1;
+        self.tell(&Reply::Screen(Box::new(screen)))
     }
 
-    /// What it wouldn't understand is left out.
-    pub fn tell(&mut self, reply: &Reply) -> io::Result<()> {
-        if reply.since() > self.version {
-            return Ok(());
+    /// How the shell is, unless it knows. One that doesn't listen hears later how it is by then.
+    pub fn inform(&mut self, status: &Status) {
+        if self.outbox.is_empty() && self.status.as_ref() != Some(status) {
+            self.status = Some(status.clone());
+            let _ = self.tell(&Reply::Status(Box::new(status.clone()))); // if it's gone, the next `poll` says so
         }
+    }
+
+    /// Something that isn't worth keeping for one that doesn't listen.
+    pub fn mention(&mut self, news: &Reply) {
+        if self.outbox.is_empty() {
+            let _ = self.tell(news);
+        }
+    }
+
+    pub fn tell(&mut self, reply: &Reply) -> io::Result<()> {
         let mut message = vec![];
         pack(reply, &mut message)?;
         self.outbox.push_back(message);
@@ -166,5 +181,27 @@ mod tests {
         client.attached = Some(Instant::now());
         client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
         assert!(client.ready(), "for the next one, with the window yet to read it");
+    }
+
+    #[test]
+    fn only_so_many_screens_are_on_their_way() {
+        let (stream, mut window) = UnixStream::pair().unwrap();
+        let mut client = Client::new(stream).unwrap();
+        let mut say = |client: &mut Client, request| {
+            let mut bytes = vec![];
+            pack(&request, &mut bytes).unwrap();
+            window.write_all(&bytes).unwrap();
+            client.listen().unwrap();
+            assert_eq!(client.request().unwrap(), None);
+        };
+        say(&mut client, Request::Hello(*VERSIONS.end()));
+        client.attached = Some(Instant::now());
+        for _ in 0..UNSEEN {
+            assert!(client.ready());
+            client.show(Screen::default()).unwrap();
+        }
+        assert!(!client.ready(), "though the socket took them all");
+        say(&mut client, Request::Seen);
+        assert!(client.ready());
     }
 }

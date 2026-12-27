@@ -12,7 +12,7 @@ use libghostty_vt::{
     style::{self, StyleColor},
     terminal::CursorStyle,
 };
-use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Overline, Placement, Rgb, Shape, Underline, Update};
+use sofya_wire::{Cell, Cursor, Layer, Line, Look, Placement, Rgb, Screen, Shape, Underline};
 
 /// Reads the terminal's screen, and keeps what that needs between frames, so that only the rows that
 /// changed are read again.
@@ -30,9 +30,7 @@ const MOST_PLACEMENTS: usize = 4096;
 
 /// What changed on the screen since it was last read, ready to send.
 pub struct GridChanges {
-    pub update: Update,
-    pub extras: Extras,
-    pub overlines: Vec<Overline>,
+    pub screen: Screen,
     /// Of each placement, the number by which the terminal knows its image.
     pub images: Vec<u32>,
 }
@@ -60,7 +58,7 @@ impl GridReader {
         let (cols, rows) = (snapshot.cols()?, snapshot.rows()?);
         let everything = everything || snapshot.dirty()? == Dirty::Full;
         let caret = cursor.viewport.map(|at| [at.x - u16::from(at.at_wide_tail), at.y]);
-        let mut update = Update {
+        let mut screen = Screen {
             cols,
             rows,
             background: rgb(colors.background),
@@ -72,38 +70,39 @@ impl GridReader {
                 blinking: cursor.blinking,
                 color: rgb(colors.cursor.unwrap_or(colors.foreground)),
             }),
+            caret,
             title: String::from_utf8_lossy(terminal.title()?).into_owned(),
-            ..Update::default()
+            ..Screen::default()
         };
-        let mut overlines = vec![];
         let mut found = self.rows.update(&snapshot)?;
         for row in 0..rows {
             let Some(source) = found.next() else { break };
             if everything || source.dirty()? {
-                let mut cells = Vec::with_capacity(cols.into());
+                let (mut cells, mut overlines) = (Vec::with_capacity(cols.into()), vec![]);
                 let mut sources = self.cells.update(source)?;
                 while let Some(source) = sources.next() {
                     let (cell, overline) = read_cell(source, &colors, &mut self.text)?;
                     if overline {
-                        extend(&mut overlines, row, u16::try_from(cells.len()).unwrap_or(u16::MAX));
+                        extend(&mut overlines, u16::try_from(cells.len()).unwrap_or(u16::MAX));
                     }
                     cells.push(cell);
                 }
                 let selected = source.selection()?.map(|columns| [columns.start_x, columns.end_x]);
-                update.lines.push(Line { row, selected, cells });
+                screen.lines.push(Line { row, selected, overlines, cells });
             }
         }
-        let (images, placements) = placements(&mut self.images, &snapshot, cell)?;
+        let images;
+        (images, screen.placements) = placements(&mut self.images, &snapshot, cell)?;
         snapshot.clean()?;
-        Ok(GridChanges { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
+        Ok(GridChanges { screen, images })
     }
 }
 
 /// By one more cell: the next one of the last line, or the first of another.
-fn extend(overlines: &mut Vec<Overline>, row: u16, col: u16) {
+fn extend(overlines: &mut Vec<[u16; 2]>, col: u16) {
     match overlines.last_mut() {
-        Some(last) if last.row == row && last.cols[1] + 1 == col => last.cols[1] = col,
-        _ => overlines.push(Overline { row, cols: [col, col] }),
+        Some([_, last]) if *last + 1 == col => *last = col,
+        _ => overlines.push([col, col]),
     }
 }
 
@@ -223,7 +222,7 @@ mod tests {
         terminal.vt_write(output);
         let mut reader = GridReader::new().unwrap();
         let mut frame = Frame::default();
-        frame.apply(reader.read(&terminal, CELL, true).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, true).unwrap().screen);
         (terminal, reader, frame)
     }
 
@@ -254,12 +253,12 @@ mod tests {
     fn a_second_shot_brings_only_what_changed() {
         let (mut terminal, mut reader, mut frame) = film(3, 2, b"one\r\ntwo");
         terminal.vt_write(b"\rTWO");
-        let update = reader.read(&terminal, CELL, false).unwrap().update;
-        assert_eq!(update.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
-        frame.apply(update);
+        let screen = reader.read(&terminal, CELL, false).unwrap().screen;
+        assert_eq!(screen.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
+        frame.apply(screen);
         assert_eq!(frame.text(), "one\nTWO");
         assert_eq!(
-            reader.read(&terminal, CELL, true).unwrap().update.lines.len(),
+            reader.read(&terminal, CELL, true).unwrap().screen.lines.len(),
             2,
             "a window that just came needs it all"
         );
@@ -269,22 +268,22 @@ mod tests {
     #[test]
     fn a_hidden_cursor_is_still_somewhere() {
         let (mut terminal, mut reader, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
-        let GridChanges { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
-        assert_eq!((update.cursor, extras.caret), (None, Some([3, 1])));
+        let GridChanges { screen, .. } = reader.read(&terminal, CELL, false).unwrap();
+        assert_eq!((screen.cursor, screen.caret), (None, Some([3, 1])));
         terminal.vt_write("\x1b[?25h\r日\x1b[D".as_bytes());
-        let GridChanges { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
-        assert_eq!(extras.caret, Some([0, 1]), "in the first of its two cells");
-        assert_eq!(update.cursor.map(|cursor| [cursor.col, cursor.row]), extras.caret);
+        let GridChanges { screen, .. } = reader.read(&terminal, CELL, false).unwrap();
+        assert_eq!(screen.caret, Some([0, 1]), "in the first of its two cells");
+        assert_eq!(screen.cursor.map(|cursor| [cursor.col, cursor.row]), screen.caret);
     }
 
     #[test]
     fn a_selection_alone_is_a_change_too() {
         let (terminal, mut reader, mut frame) = film(5, 2, b"one\r\ntwo");
         terminal.set_selection(terminal.select_all().unwrap()).unwrap();
-        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().screen);
         assert_eq!(frame.selected, [Some([0, 4]), Some([0, 2])]);
         terminal.set_selection(None).unwrap();
-        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().screen);
         assert_eq!(frame.selected, [None, None]);
     }
 
@@ -292,7 +291,7 @@ mod tests {
     fn a_narrower_screen_reflows_what_was_written() {
         let (mut terminal, mut reader, mut frame) = film(6, 2, b"abcdef");
         terminal.resize(3, 2, 10, 20).unwrap();
-        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().screen);
         assert_eq!((frame.cols, frame.cells.len()), (3, 6));
         assert_eq!(frame.text(), "abc\ndef");
     }
@@ -328,8 +327,8 @@ mod tests {
         terminal.set_kitty_image_storage_limit(Some(1_000_000)).unwrap();
         terminal.vt_write(output.as_bytes());
         let changes = GridReader::new().unwrap().read(&terminal, CELL, true).unwrap();
-        assert_eq!(changes.images.len(), changes.extras.placements.len());
-        (terminal, changes.extras.placements)
+        assert_eq!(changes.images.len(), changes.screen.placements.len());
+        (terminal, changes.screen.placements)
     }
 
     /// Four red pixels, two in each of two rows.
@@ -344,7 +343,7 @@ mod tests {
         terminal.vt_write(b"\x1b[5;1H\n");
         let mut reader = GridReader::new().unwrap();
         let changes = reader.read(&terminal, CELL, true).unwrap();
-        assert_eq!(changes.extras.placements[0].at, [20, -20], "half of it still shows");
+        assert_eq!(changes.screen.placements[0].at, [20, -20], "half of it still shows");
         terminal.vt_write(b"\n");
         assert_eq!(reader.read(&terminal, CELL, false).unwrap().images, Vec::<u32>::new());
     }
@@ -367,7 +366,7 @@ mod tests {
         let bottom = placements.iter().map(|one| one.at[1] + i32::try_from(one.size[1]).unwrap()).max();
         assert_eq!((placements[0].at, bottom), ([0, 10], Some(30)), "a square in the middle of a tall box");
         let mut frame = Frame::default();
-        frame.apply(GridReader::new().unwrap().read(&terminal, CELL, true).unwrap().update);
+        frame.apply(GridReader::new().unwrap().read(&terminal, CELL, true).unwrap().screen);
         assert_eq!(frame.text(), "");
     }
 }

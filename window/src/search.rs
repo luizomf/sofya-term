@@ -99,20 +99,21 @@ impl Search {
     }
 }
 
+/// What the bar says with no text in it.
+const HINT: &str = "Search";
+
 /// What the bar says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     text: String,
-    /// When there's no text.
-    hint: &'static str,
     count: String,
     caret: bool,
     all: bool,
 }
 
 impl Shown {
-    /// `composing` is what an input method has yet to finish. A server that is `old` can't look.
-    pub fn new(search: &Search, composing: &str, frame: &Frame, old: bool) -> Self {
+    /// `composing` is what an input method has yet to finish.
+    pub fn new(search: &Search, composing: &str, frame: &Frame) -> Self {
         let count = frame.matches.as_ref().map(|&Matches { total, current, looking, .. }| {
             if looking && total == 0 {
                 return "…".into();
@@ -120,10 +121,9 @@ impl Shown {
             current.map_or_else(|| format!("-/{total}"), |current| format!("{}/{total}", current + 1))
         });
         Self {
-            text: if old { String::new() } else { format!("{}{composing}", search.text) },
-            hint: if old { "Only in shells opened from now on" } else { "Search" },
+            text: format!("{}{composing}", search.text),
             count: count.unwrap_or_else(|| if frame.too_many { "Too many".into() } else { String::new() }),
-            caret: search.typing && !old,
+            caret: search.typing,
             all: search.all && composing.is_empty(),
         }
     }
@@ -140,7 +140,7 @@ impl Shown {
         let count = [right - padding - look.labels.width(&self.count), right - padding];
         let gap = if self.count.is_empty() { 0.0 } else { padding };
         let room = [f64::from(left) + padding, count[0] - gap];
-        let (text, color) = if self.text.is_empty() { (self.hint, FAINT) } else { (self.text.as_str(), 1.0) };
+        let (text, color) = if self.text.is_empty() { (HINT, FAINT) } else { (self.text.as_str(), 1.0) };
         let (letters, end) = look.labels.tail(text, room, baseline, tint(color));
         let end = if self.text.is_empty() { room[0] } else { end };
         let tall = whole(HEIGHT * scale * 0.6);
@@ -247,11 +247,11 @@ mod tests {
     fn the_count_says_which_one_of_how_many() {
         let count = |total, current, looking| {
             let matches = Some(Matches { total, current, spans: vec![], looking });
-            Shown::new(&typed("a"), "", &Frame { matches, ..Frame::default() }, false).count
+            Shown::new(&typed("a"), "", &Frame { matches, ..Frame::default() }).count
         };
         assert_eq!((count(7, None, true), count(7, Some(0), false)), ("-/7".into(), "1/7".into()));
         assert_eq!((count(0, None, true), count(0, None, false)), ("…".into(), "-/0".into()));
-        let none = |too_many| Shown::new(&typed("a"), "", &Frame { too_many, ..Frame::default() }, false).count;
+        let none = |too_many| Shown::new(&typed("a"), "", &Frame { too_many, ..Frame::default() }).count;
         assert_eq!((none(false), none(true)), (String::new(), "Too many".into()));
     }
 
@@ -266,7 +266,7 @@ mod tests {
                 let [left, top, width, height] = area;
                 let mut search = typed(text);
                 search.focus();
-                for mark in Shown::new(&search, "´", &frame, false).marks(area, 2.0, &mut look) {
+                for mark in Shown::new(&search, "´", &frame).marks(area, 2.0, &mut look) {
                     let [x, y] = mark.at.map(i32::from);
                     let [wide, high] = mark.size.map(i32::from);
                     assert!(y >= top && y + high <= top + height, "{mark:?}");

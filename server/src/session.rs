@@ -43,7 +43,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::tcgetpgrp,
 };
-use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rest, Rgb, Scroll, Size, State};
+use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State, Status};
 
 use crate::{
     Outcome,
@@ -55,6 +55,7 @@ use crate::{
     screen::{GridChanges, GridReader},
     search::Search,
     stretch::stretch,
+    watched::Watched,
     words,
 };
 
@@ -137,12 +138,17 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<(
         for mut client in mem::take(clients) {
             // Only the first request: the session hears the others.
             match client.listen().and_then(|()| client.request()) {
-                Ok(Some(Request::Attach { size, colors, .. })) if found.is_none() => {
+                Ok(Some(Request::Attach { size, colors })) if found.is_none() => {
                     client.attached = Some(Instant::now());
                     clients.insert(0, client);
                     found = Some((size, *colors));
                 }
-                Ok(_) => clients.push(client),
+                Ok(_) => {
+                    if client.watches {
+                        client.inform(&Status::default());
+                    }
+                    clients.push(client);
+                }
                 Err(_) => {} // it left
             }
         }
@@ -409,6 +415,8 @@ struct Session {
     search: Option<Search>,
     /// The last one ended because of that.
     too_many: bool,
+    /// For those who don't look.
+    watched: Watched,
 }
 
 impl Session {
@@ -468,6 +476,7 @@ impl Session {
             next_picture: None,
             search: None,
             too_many: false,
+            watched: Watched::default(),
         };
         session.paint(colors)?;
         Ok(session)
@@ -491,6 +500,7 @@ impl Session {
         };
         self.leader = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
         self.fronts = [self.leader, None];
+        self.watched.stir();
         let status = self.watch(listener, move || child.wait())??;
         let name = Path::new(&program_name).file_name().unwrap_or(&program_name).display();
         match status.code() {
@@ -510,6 +520,8 @@ impl Session {
         let (pty, pts) = open_pty(self.size)?;
         self.pty = pty;
         self.askers = [None; REPORTS.len()]; // they were on the other one
+        self.leader = None;
+        self.watched.stir();
         self.outgoing.clear();
         let question = "Enter runs it again, and Control D closes the tab.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
@@ -560,6 +572,7 @@ impl Session {
             self.animate()?;
             self.search();
             self.show()?;
+            self.tell_watchers()?;
             if over {
                 return Ok(());
             }
@@ -581,7 +594,10 @@ impl Session {
         let picture = self.next_picture.filter(|_| self.clients.iter().any(Client::ready));
         let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()).max(self.wait_for_frame()));
         let search = self.search.as_ref().filter(|search| !search.done).map(|_| Duration::ZERO);
-        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).chain(search).min())?;
+        sleep(
+            &mut waiting,
+            frame.into_iter().chain(self.watched.wait()).chain(tick).chain(progress).chain(picture).chain(search).min(),
+        )?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
         let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
@@ -634,6 +650,8 @@ impl Session {
                 Err(error) => return Err(error.into()),
             }
             self.stale = true;
+            self.watched.printed |= !self.is_shown();
+            self.watched.stir();
             if started.elapsed() > FRAME {
                 break;
             }
@@ -709,20 +727,24 @@ impl Session {
             self.clients.push(client);
         }
         let shown = self.clients.iter().filter_map(|client| client.attached).max();
-        self.clients.retain(|client| client.attached.is_none() || client.attached == shown);
+        for other in self.clients.iter_mut().filter(|client| client.attached.is_some() && client.attached != shown) {
+            other.attached = None;
+            let _ = other.tell(&Reply::Taken); // if it's gone, the next `poll` says so
+        }
     }
 
     fn answer(&mut self, client: &mut Client, request: Request) -> Outcome<()> {
         self.drop_reports()?;
         match request {
-            Request::Attach { size, colors, .. } => {
-                client.attached = Some(Instant::now());
-                client.fresh = true;
-                self.mouse = Mouse::new()?; // the window before may have left with a button down
-                (self.search, self.too_many) = (None, false); // that was its business
-                self.paint(&colors)?;
-                self.resize(size)?;
+            Request::Attach { size, colors } => self.attach(client, size, &colors)?,
+            Request::Detach => {
+                client.attached = None;
+                self.watched.stir();
             }
+            Request::Watch => {
+                client.watches = true;
+            }
+            Request::Hello(_) | Request::Seen => {} // the client knew what to do
             Request::Key(key) => {
                 if stretch(&mut self.terminal, &key)? {
                     self.stale = true;
@@ -742,7 +764,7 @@ impl Session {
             Request::Paste(text) => {
                 // A program that tells pastes apart waits for its user, and the terminal takes out
                 // the codes that would say that the paste is over.
-                let sure = self.terminal.mode(Mode::BRACKETED_PASTE)? || !client.can_ask();
+                let sure = self.terminal.mode(Mode::BRACKETED_PASTE)?;
                 if !self.paste(&text, sure)? {
                     client.tell(&Reply::Risky(text))?;
                 }
@@ -759,14 +781,7 @@ impl Session {
                 }
             }
             Request::Find(at) => client.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
-            Request::Focus(focused) => {
-                if self.terminal.mode(Mode::FOCUS_EVENT)? {
-                    let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
-                    let mut buffer = [0; 8];
-                    let length = event.encode(&mut buffer)?;
-                    self.outgoing.extend_from_slice(buffer.get(..length).unwrap_or_default());
-                }
-            }
+            Request::Focus(focused) => self.focus(focused)?,
             Request::Resize(size) => self.resize(size)?,
             Request::Clear => self.clear()?,
             Request::SelectAll => {
@@ -808,6 +823,27 @@ impl Session {
                     client.tell(&Reply::Selected(text))?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn attach(&mut self, client: &mut Client, size: Size, colors: &Colors) -> Outcome<()> {
+        client.attached = Some(Instant::now());
+        client.fresh = true;
+        (self.watched.printed, self.watched.rang) = (false, false);
+        self.watched.stir();
+        self.mouse = Mouse::new()?; // the window before may have left with a button down
+        (self.search, self.too_many) = (None, false); // that was its business
+        self.paint(colors)?;
+        self.resize(size)
+    }
+
+    fn focus(&mut self, focused: bool) -> Outcome<()> {
+        if self.terminal.mode(Mode::FOCUS_EVENT)? {
+            let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
+            let mut buffer = [0; 8];
+            let length = event.encode(&mut buffer)?;
+            self.outgoing.extend_from_slice(buffer.get(..length).unwrap_or_default());
         }
         Ok(())
     }
@@ -946,9 +982,35 @@ impl Session {
                 let _ = window.tell(&Reply::Clipboard(text)); // if it's gone, the next `poll` says so
             }
         } else {
-            (effects.rang, effects.notice) = (false, None);
+            if effects.rang {
+                self.watched.rang = true;
+                self.watched.stir();
+            }
             self.search = None;
         }
+        Ok(())
+    }
+
+    fn is_shown(&self) -> bool {
+        self.clients.iter().any(|client| client.attached.is_some())
+    }
+
+    /// Tells those who watch how the shell is, if that changed. When no window shows it, they also hear it
+    /// ring, and what it has to say.
+    fn tell_watchers(&mut self) -> Outcome<()> {
+        if self.watched.is_due() {
+            let title = String::from_utf8_lossy(self.terminal.title()?).into_owned();
+            let shown = self.is_shown();
+            self.watched.look(self.leader, tcgetpgrp(&self.pty).ok(), title, shown);
+            if !shown {
+                let effects = self.terminal.effect_handler_mut::<Effects>()?;
+                let rang = mem::take(&mut effects.rang).then_some(Reply::Bell);
+                for news in rang.into_iter().chain(effects.notice.take().map(Reply::Notice)) {
+                    self.clients.iter_mut().filter(|client| client.watches).for_each(|client| client.mention(&news));
+                }
+            }
+        }
+        self.clients.iter_mut().filter(|client| client.watches).for_each(|client| client.inform(&self.watched.status));
         Ok(())
     }
 
@@ -990,21 +1052,21 @@ impl Session {
         }
         let matches = self.matches();
         let Some(window) = self.clients.iter_mut().find(|client| client.ready()) else { return Ok(()) };
-        let GridChanges { mut update, mut extras, overlines, images } =
-            self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
-        update.parsing = mem::take(&mut self.parsing);
+        let GridChanges { mut screen, images } = self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
+        screen.parsing = mem::take(&mut self.parsing);
+        (screen.matches, screen.too_many) = (matches, self.too_many);
         window.fresh = false;
         self.stale = false;
         self.next_frame = Instant::now() + FRAME;
         let mut images = images.into_iter();
-        extras.placements.retain(|placement| {
+        screen.placements.retain(|placement| {
             let image = images.next().unwrap_or_default();
             window.has(placement.picture) || give(window, &self.terminal, image, placement.picture)
         });
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
-        extras.progress = effects.progress.map(|(progress, _)| progress);
+        screen.progress = effects.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
-        let _ = window.show(update, extras, matches, Rest { too_many: self.too_many, overlines });
+        let _ = window.show(screen);
         // With the frame, and so never faster than the window takes them.
         if mem::take(&mut effects.rang) {
             let _ = window.tell(&Reply::Bell);

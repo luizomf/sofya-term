@@ -12,6 +12,7 @@ mod screen;
 mod search;
 mod session;
 mod stretch;
+mod watched;
 mod words;
 
 use std::{
@@ -48,7 +49,6 @@ fn run() -> Outcome<()> {
         }
         _ => {}
     }
-    #[cfg(target_os = "macos")]
     sofya_kernel::hear_signals();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());
