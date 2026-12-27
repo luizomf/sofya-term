@@ -31,6 +31,25 @@ const FONT_SIZE: f32 = 12.0;
 const FRONT: [f32; 2] = [0.21, 1.0];
 const BEHIND: [f32; 2] = [0.055, 0.88];
 
+/// How the user wants the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Shown,
+    Hidden,
+}
+
+impl Wanted {
+    /// With one tab there's none to hide, and to find it gone with the next one would be a surprise.
+    pub const fn toggled(self, tabs: usize) -> Self {
+        if matches!(self, Self::Shown) && tabs > 1 { Self::Hidden } else { Self::Shown }
+    }
+
+    /// How many tabs the row has, when the window has so many.
+    pub const fn in_row(self, tabs: usize) -> usize {
+        if matches!(self, Self::Shown) { tabs } else { 0 }
+    }
+}
+
 /// What the terminal gives up to it: nothing when there's only one tab.
 pub fn height(tabs: usize, scale: f32) -> i16 {
     if tabs < 2 { 0 } else { whole((TOP + HEIGHT) * scale) }
@@ -174,6 +193,22 @@ mod tests {
     fn one_tab_has_no_row() {
         assert_eq!((height(1, 2.0), height(2, 2.0), height(9, 1.0)), (0, 52, 26));
         assert_eq!(row(1, 1920).find([100.0, 0.0]), None);
+    }
+
+    #[test]
+    fn a_hidden_row_takes_no_room_and_has_nothing_to_click() {
+        let hidden = Wanted::Shown.toggled(3);
+        assert_eq!(hidden, Wanted::Hidden);
+        assert_eq!((hidden.in_row(3), height(hidden.in_row(3), 2.0)), (0, 0));
+        assert_eq!(row(hidden.in_row(3), 1920).find([100.0, 0.0]), None);
+        assert_eq!(hidden.in_row(4), 0, "one more tab doesn't bring it back");
+        assert_eq!((hidden.toggled(3), Wanted::Shown.in_row(3)), (Wanted::Shown, 3), "and the same key does");
+    }
+
+    #[test]
+    fn with_one_tab_the_row_can_only_come_back() {
+        assert_eq!(Wanted::Shown.toggled(1), Wanted::Shown);
+        assert_eq!(Wanted::Hidden.toggled(1), Wanted::Shown);
     }
 
     #[test]

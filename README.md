@@ -101,6 +101,7 @@ says which field is wrong, and goes on without that one.
 | Shift Command , | read the settings again |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
+| Shift Command B | hide the row of tabs, or show it again |
 | Command T | a new shell in the same folder, in a tab, or in a window if there's none |
 | Command N | a new shell in the same folder, in a window |
 | Command 1 to 8, Command 9 | to that tab, to the last one |
@@ -132,6 +133,10 @@ With two tabs or more there's a row of them above the terminal, each with the ti
 gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle; a click there is still for the tab below them. To close it with all
 its tabs at once, show the title bar with Shift Command D: its red button does that, and the shells go on.
+
+Shift Command B hides the row and gives its room to the terminal, until you press it again. The window
+keeps its size, the tabs stay, and the keys that change tabs work as before. When a tab rings meanwhile,
+the three dots stay there in yellow until you've been to it. Each new window opens with the row.
 
 A program can call you while you look elsewhere. When one rings, its tab gets a 🔔 until you're back,
 and the icon in the Dock jumps once. When one has something to say (OSC 9 and 777), macOS shows it as

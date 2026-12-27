@@ -7,7 +7,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
 use objc2_foundation::{NSUserDefaults, ns_string};
 use sofya_canvas::Canvas;
-use sofya_wire::{Colors, Progress, State};
+use sofya_wire::{Colors, Progress, Rgb, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
@@ -18,7 +18,7 @@ use winit::{
 use crate::{
     address,
     painter::Mark,
-    row::{self, Look, Row},
+    row::{self, Look, Row, Wanted},
     search::{self, Shown},
     settings,
     theme::mix,
@@ -64,15 +64,23 @@ enum Under {
     Handle,
 }
 
+/// What there is to show of the tabs.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Tabs {
+    pub titles: Vec<String>,
+    pub front: usize,
+    /// One of them did, and its user wasn't there.
+    pub rang: bool,
+}
+
 /// The size of the window, its scale, and whether the handle shows.
 type Pose = (PhysicalSize<u32>, f32, bool);
 
 pub struct Chrome {
     window: Arc<Window>,
     bar: bool,
-    /// The titles of the tabs, and which one is in front.
-    titles: Vec<String>,
-    front: usize,
+    tabs: Tabs,
+    wanted: Wanted,
     /// Of the program in front.
     progress: Option<Progress>,
     /// What its bar says, if it's open.
@@ -126,8 +134,8 @@ impl Chrome {
         Self {
             window,
             bar: false,
-            titles: vec![],
-            front: 0,
+            tabs: Tabs::default(),
+            wanted: Wanted::Shown,
             progress: None,
             search: None,
             address: None,
@@ -151,12 +159,11 @@ impl Chrome {
         }
     }
 
-    /// There are tabs with these titles, and this one is in front.
-    pub fn name(&mut self, titles: Vec<String>, front: usize) {
-        if (&titles, front) != (&self.titles, self.front) {
+    pub fn name(&mut self, tabs: Tabs) {
+        if tabs != self.tabs {
             // One of them came or went, so the one that was being dragged may not be in front.
-            self.dragging &= titles.len() == self.titles.len();
-            (self.titles, self.front) = (titles, front);
+            self.dragging &= tabs.titles.len() == self.tabs.titles.len();
+            self.tabs = tabs;
             self.drawn = None;
             self.window.request_redraw();
         }
@@ -218,6 +225,18 @@ impl Chrome {
         self.approach(None);
     }
 
+    /// Shows the row of tabs, or hides it. The terminal has its room then.
+    pub fn toggle_row(&mut self) {
+        self.wanted = self.wanted.toggled(self.tabs.titles.len());
+        self.dragging = false; // the tab has nowhere to go now
+        self.drawn = None;
+    }
+
+    /// How many tabs the row has, when the window has so many.
+    pub const fn in_row(&self, tabs: usize) -> usize {
+        self.wanted.in_row(tabs)
+    }
+
     /// Looks at each event first, for what the mouse does to the handle and to the tabs.
     pub fn touch(&mut self, event: &WindowEvent) -> Touch {
         match event {
@@ -229,7 +248,7 @@ impl Chrome {
                 }
                 if self.dragging {
                     let place = self.row().nearest(self.mouse.x * self.window.scale_factor());
-                    return if place == self.front { Touch::Taken } else { Touch::Move(place) };
+                    return if place == self.tabs.front { Touch::Taken } else { Touch::Move(place) };
                 }
                 self.approach(Some(self.mouse));
                 if self.under == Under::Terminal { Touch::Through } else { Touch::Taken }
@@ -273,7 +292,8 @@ impl Chrome {
     }
 
     fn row(&self) -> Row {
-        Row { tabs: self.titles.len(), width: self.window.inner_size().width, scale: self.scale() }
+        let tabs = self.in_row(self.tabs.titles.len());
+        Row { tabs, width: self.window.inner_size().width, scale: self.scale() }
     }
 
     fn tab_under_mouse(&self) -> Option<usize> {
@@ -295,7 +315,7 @@ impl Chrome {
                 let area = self.search_area();
                 let look = self.look.insert(look);
                 if has_row {
-                    marks.extend(row.marks(&self.titles, self.front, look));
+                    marks.extend(row.marks(&self.tabs.titles, self.tabs.front, look));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
@@ -306,12 +326,15 @@ impl Chrome {
                 }
             }
             marks.extend(self.progress.map(|progress| line(progress, &row)));
-            if handle {
+            // Without the row nobody would see its bell.
+            let calls = self.tabs.rang && self.wanted == Wanted::Hidden;
+            if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = if row.scale < 1.5 { 1 } else { 2 };
                 // Between the edge of the window and the tabs there's just the room for them.
                 let drop = if row.tabs > 1 { scale / 2 } else { DROP * scale };
-                marks.extend(dots([middle, drop], scale));
+                let color = if calls { settings::now().theme.colors.palette[3] } else { row::tint(0.7) };
+                marks.extend(dots([middle, drop], scale, color));
             }
             self.drawn = Some((key, marks));
         }
@@ -435,8 +458,7 @@ fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
 }
 
 /// Each is a square without its corners: at this size, a circle.
-fn dots([middle, top]: [i16; 2], scale: i16) -> [Mark; 6] {
-    let color = row::tint(0.7);
+fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
     let size = DOT * scale.unsigned_abs();
     let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];
     let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color, image: None };

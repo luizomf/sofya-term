@@ -31,6 +31,8 @@ pub enum Shortcut {
     FullScreen,
     /// Shows the title bar, or hides it.
     Bar,
+    /// The same for the row of tabs.
+    Row,
     /// Opens the list of emoji and symbols.
     Emoji,
     Minimize,
@@ -72,6 +74,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Named(NamedKey::Space) if command && modifiers.control_key() => Shortcut::Emoji,
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
+        Logical::Character("b") if command && modifiers.shift_key() => Shortcut::Row,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
@@ -344,7 +347,8 @@ mod tests {
         assert_eq!(find("[", command), None);
         assert_eq!(find("h", command | shift), Some(Shortcut::PreviousTab), "Command H alone hides the app");
         assert_eq!(find("l", command | shift), Some(Shortcut::NextTab));
-        for letter in ["h", "l"] {
+        assert_eq!(find("b", command | shift), Some(Shortcut::Row));
+        for letter in ["h", "l", "b"] {
             assert_eq!((find(letter, command), find(letter, control)), (None, None), "{letter}");
         }
         let tab = |modifiers| find_shortcut(&Logical::Named(NamedKey::Tab), modifiers);

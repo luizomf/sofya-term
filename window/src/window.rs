@@ -29,7 +29,7 @@ use winit::{
 
 use crate::{
     Outcome,
-    chrome::{Chrome, Touch, canvas, pick_emoji},
+    chrome::{self, Chrome, Touch, canvas, pick_emoji},
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -365,7 +365,7 @@ impl TerminalWindow {
 
     /// Where the first cell is.
     fn origin(&self) -> [i16; 2] {
-        origin(self.tabs.len(), scale(&self.window))
+        origin(self.chrome.in_row(self.tabs.len()), scale(&self.window))
     }
 
     fn send(&self, request: &Request) {
@@ -472,7 +472,11 @@ impl TerminalWindow {
     /// Shows the titles, each where it belongs.
     fn name(&mut self) {
         self.window.set_title(&self.tab().label());
-        self.chrome.name(self.tabs.iter().map(Tab::label).collect(), self.current);
+        self.chrome.name(chrome::Tabs {
+            titles: self.tabs.iter().map(Tab::label).collect(),
+            front: self.current,
+            rang: self.tabs.iter().any(|tab| tab.rang),
+        });
     }
 
     /// Closes the tab that shows, and returns its session, which goes on, and where it was.
@@ -752,6 +756,10 @@ impl TerminalWindow {
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(settings::now().size),
             Shortcut::Bar => self.chrome.toggle_bar(),
+            Shortcut::Row => {
+                self.chrome.toggle_row();
+                self.fit();
+            }
             Shortcut::Emoji => pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
@@ -913,7 +921,7 @@ impl TerminalWindow {
     fn grid_with(&mut self, tabs: usize) -> Size {
         let scale = scale(&self.window);
         let cell = self.painter.set_font_size(self.font_size * scale);
-        grid_size(self.size, origin(tabs, scale), cell)
+        grid_size(self.size, origin(self.chrome.in_row(tabs), scale), cell)
     }
 
     /// Tells the sessions how many cells the window has now.
@@ -1094,8 +1102,7 @@ fn scale(window: &Window) -> f32 {
     window.scale_factor() as f32
 }
 
-/// Where the first cell is, in pixels, in a window with so many tabs: past the margin, and below
-/// their row.
+/// Where the first cell is, in pixels, with so many tabs in the row: past the margin, and below it.
 pub fn origin(tabs: usize, scale: f32) -> [i16; 2] {
     #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
     let margin = (MARGIN * scale).round() as i16;
