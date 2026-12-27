@@ -45,15 +45,13 @@ use crate::{
     guest::{Guest, write_some},
     hand::{self, Hand},
     keys::encode,
+    linger::{LINGER, Linger},
     screen::{Camera, Shot},
     words,
 };
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
 const FRAME: Duration = Duration::from_millis(8);
-/// How long to go on asking for more once the shell has nothing. A PTY holds 1 KB, and sleeping
-/// until the program refills it takes longer than the program does.
-const LINGER: Duration = Duration::from_micros(50);
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
@@ -334,6 +332,7 @@ struct Session {
     guests: Vec<Guest>,
     /// Bytes on their way to the program.
     outgoing: Vec<u8>,
+    linger: Linger,
     /// Spent on output since the last frame.
     parsing: Duration,
     /// Something changed since the last frame.
@@ -382,6 +381,7 @@ impl Session {
             size,
             guests,
             outgoing: vec![],
+            linger: Linger::default(),
             parsing: Duration::ZERO,
             stale: true,
             held_since: None,
@@ -516,17 +516,26 @@ impl Session {
     fn listen(&mut self, buffer: &mut [u8]) -> Outcome<bool> {
         let started = Instant::now();
         let mut last = started;
+        let mut lingers = false;
         loop {
             match self.pty.read(buffer) {
                 Ok(0) => return Ok(false),
                 Ok(read) => {
+                    if mem::take(&mut lingers) {
+                        self.linger.ends(true);
+                    }
                     let arrived = Instant::now();
                     self.terminal.vt_write(buffer.get(..read).unwrap_or_default());
                     last = Instant::now();
                     self.parsing += last - arrived;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    if !lingers && !self.linger.begins() {
+                        break;
+                    }
+                    lingers = true;
                     if last.elapsed() > LINGER {
+                        self.linger.ends(false);
                         break;
                     }
                     hint::spin_loop();

@@ -12,6 +12,7 @@
 mod guest;
 mod hand;
 mod keys;
+mod linger;
 mod screen;
 mod session;
 mod words;
