@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 const BETWEEN: Duration = Duration::from_secs(1);
 const BETWEEN_EQUALS: Duration = Duration::from_secs(5);
 
-/// The rate limiter of bells and notifications, with the last ones that went through. Many programs ring and say why, at once, so neither counts for
-/// the other.
+/// The rate limiter of bells and notifications, with the last ones that went through. Many programs ring and
+/// say why, at once, so neither counts for the other.
 #[derive(Debug, Default)]
 pub struct Limiter {
     ring: Option<Instant>,

@@ -66,8 +66,8 @@ impl Place {
     }
 }
 
-/// Listens on a new socket, in place of one that nobody listens to any more. Only the user can connect: nobody
-/// else enters the directory, nor may use the socket.
+/// Listens on a new socket, in place of one that nobody listens to any more. Only the user can connect:
+/// nobody else enters the directory, nor may use the socket.
 pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     match fs::remove_file(socket) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),

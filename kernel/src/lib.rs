@@ -55,8 +55,8 @@ pub fn foreground(pid: u32) -> Option<u32> {
     (group != 0).then_some(group) // the first of a group gives it its number
 }
 
-/// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it was given: what `ps`
-/// prints doesn't say where one ends.
+/// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it
+/// was given: what `ps` prints doesn't say where one ends.
 #[must_use]
 pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
     let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.try_into().ok()?];

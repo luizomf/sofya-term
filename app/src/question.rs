@@ -7,7 +7,8 @@ use objc2_foundation::{NSString, ns_string};
 static OPEN: AtomicBool = AtomicBool::new(false);
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
-/// Shows an alert with a question, and waits for one of these answers. Enter is the first, and Escape none of them.
+/// Shows an alert with a question, and waits for one of these answers. Enter is the first, and Escape none of
+/// them.
 #[must_use]
 pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     let main = MainThreadMarker::new()?;

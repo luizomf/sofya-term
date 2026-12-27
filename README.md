@@ -47,7 +47,8 @@ always (`exit`), or press Shift Command W.
 | Shift Command D | show the title bar, or hide it again |
 | Command +, Command - | larger letters, smaller |
 
-From a terminal, `sofya -e ssh somewhere` opens a tab that runs a command, and `sofya --help` shows the rest.
+From a shell in Sofya, `sofya -e ssh somewhere` opens a tab that runs a command, and `sofya --help` shows the
+rest.
 
 ## More
 

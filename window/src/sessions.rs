@@ -41,7 +41,8 @@ pub struct Session {
     pub note: Note,
 }
 
-/// A request to start a session: the command, where, and its environment. By default the user's shell, where and as this program is.
+/// A request to start a session: the command, where, and its environment. By default the user's shell, where
+/// and as this program is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpawnRequest {
     pub command: Vec<OsString>,

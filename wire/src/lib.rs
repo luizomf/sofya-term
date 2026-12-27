@@ -45,7 +45,8 @@ pub type Rgb = [u8; 3];
 /// What a window asks of the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// Attaches the window: the first request of any. The window becomes the one that's shown; another that was, is let go.
+    /// Attaches the window: the first request of any. The window becomes the one that's shown; another that
+    /// was, is let go.
     Attach {
         version: u32,
         size: Size,

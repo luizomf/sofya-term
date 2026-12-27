@@ -42,8 +42,8 @@ static ASKING: AtomicBool = AtomicBool::new(false);
 static DECIDED: AtomicBool = AtomicBool::new(false);
 static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// Sets the handler that decides whether to quit: `ask` hears when somebody quits the app, by Command Q, the menu or the Dock. It gives the
-/// question that there is to ask first, if there's one.
+/// Sets the handler that decides whether to quit: `ask` hears when somebody quits the app, by Command Q, the
+/// menu or the Dock. It gives the question that there is to ask first, if there's one.
 ///
 /// A logout or a shutdown doesn't wait for anyone, and never asks.
 ///
@@ -58,8 +58,8 @@ pub fn ask_first(ask: fn() -> Option<Question>) -> bool {
     ASK.set(ask).is_ok() && add(sel!(applicationShouldTerminate:), answer, c"Q@:@")
 }
 
-/// Sets the handler for when the app is opened again: `tell` hears of each click on the app in the Dock, and of whoever opens it while it
-/// runs. False when that can't be arranged, as above.
+/// Sets the handler for when the app is opened again: `tell` hears of each click on the app in the Dock, and
+/// of whoever opens it while it runs. False when that can't be arranged, as above.
 #[must_use]
 pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     let opened: extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, Bool) -> Bool = opened;
@@ -70,7 +70,8 @@ pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     TELL.set(Box::new(tell)).is_ok() && add(sel!(applicationShouldHandleReopen:hasVisibleWindows:), opened, types)
 }
 
-/// Sets the handler of shortcuts for when there's no window: `take` gets the letters that come with Command while no window has the keyboard.
+/// Sets the handler of shortcuts for when no window has the keyboard: `take` gets the letters that come with
+/// Command.
 ///
 /// It hears whether Shift is down too, and says whether the letter was for it.
 pub fn watch_keys(take: impl Fn(&str, bool) -> bool + 'static) {
