@@ -1,7 +1,10 @@
 //! Looks for text on the screen and in what scrolled away, a little at a time: what the shell prints
 //! goes on meanwhile.
 
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 use libghostty_vt::{
     Terminal,
@@ -12,7 +15,7 @@ use libghostty_vt::{
     search::{MatchBuffer, Scroll, Search as Engine, Status},
     terminal::ScrollViewport,
 };
-use sofya_wire::{Matches, Seek, Span};
+use sofya_wire::{MOST_MATCHES, Matches, Seek, Span};
 
 /// How long to look before the shell and the window have their turn.
 const TURN: Duration = Duration::from_millis(4);
@@ -27,6 +30,8 @@ pub struct Search {
     current: Option<TrackedGridRef<'static>>,
     /// Where to go once there's a match.
     seek: Option<Seek>,
+    /// It has been through all of it once.
+    looked: bool,
     /// It knows all that there was the last time that it looked.
     pub done: bool,
 }
@@ -35,13 +40,13 @@ impl Search {
     pub fn new(terminal: &Terminal<'_>) -> Result<Self> {
         let mut engine = Engine::new(terminal)?;
         engine.set_scroll(Scroll::None)?;
-        Ok(Self { engine, buffer: MatchBuffer::new(), current: None, seek: None, done: false })
+        Ok(Self { engine, buffer: MatchBuffer::new(), current: None, seek: None, looked: false, done: false })
     }
 
     /// The same text again changes nothing, and neither do capitals.
     pub fn look_for(&mut self, terminal: &mut Terminal<'_>, text: &str) -> Result<()> {
         self.engine.set_needle(terminal, text)?;
-        (self.seek, self.done) = (None, false);
+        (self.seek, self.looked, self.done) = (None, false, false);
         Ok(())
     }
 
@@ -49,12 +54,22 @@ impl Search {
         (self.seek, self.done) = (Some(to), false);
     }
 
-    /// Takes its turn. True if it found something, or lost it: lines come, and the oldest ones go.
+    /// So many matches that the rest would only take memory.
+    fn is_full(&self) -> Result<bool> {
+        Ok(self.engine.total_matches()? >= MOST_MATCHES as usize)
+    }
+
+    /// Takes its turn. True if it found something, or lost it, as lines come and the oldest ones go, or
+    /// if now it's sure that there's nothing.
     pub fn go_on(&mut self, terminal: &mut Terminal<'static>) -> Result<bool> {
         let (end, before) = (Instant::now() + TURN, self.engine.total_matches()?);
         self.engine.feed(terminal)?;
         loop {
             match self.engine.status()? {
+                _ if self.is_full()? => {
+                    self.done = true;
+                    break;
+                }
                 Status::Running => {
                     self.engine.tick()?;
                 }
@@ -73,7 +88,8 @@ impl Search {
         if let Some(to) = self.seek.take_if(|_| goes) {
             self.follow(terminal, to)?;
         }
-        Ok(goes || found != before)
+        let sure = self.done && !mem::replace(&mut self.looked, true);
+        Ok(goes || sure || found != before)
     }
 
     /// Goes to the next match, and shows it with what's around it unless it's in view.
@@ -100,7 +116,7 @@ impl Search {
         // The engine keeps where its matches are in the terminal's memory, and that's only good until
         // the next line. It may see that there's more to look through, too.
         self.engine.feed(terminal)?;
-        self.done = self.seek.is_none() && self.engine.status()? == Status::Complete;
+        self.done = self.seek.is_none() && (self.engine.status()? == Status::Complete || self.is_full()?);
         let current = self.engine.selected_index()?;
         let own = self.current.as_ref().filter(|_| current.is_some());
         let own = own.map(|own| own.point(Space::Viewport)).transpose()?.flatten();
@@ -121,6 +137,11 @@ impl Search {
             }
         }
         let number = |count| u32::try_from(count).unwrap_or(u32::MAX);
-        Ok(Matches { total: number(self.engine.total_matches()?), current: current.map(number), spans })
+        Ok(Matches {
+            total: number(self.engine.total_matches()?),
+            current: current.map(number),
+            spans,
+            looking: !self.looked,
+        })
     }
 }

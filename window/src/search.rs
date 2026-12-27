@@ -1,7 +1,7 @@
 //! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
 //! typed there, and what to paint. The server does the looking.
 
-use sofya_wire::{Matches, Seek};
+use sofya_wire::{MOST_MATCHES, Matches, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
@@ -113,7 +113,11 @@ pub struct Shown {
 impl Shown {
     /// `composing` is what an input method has yet to finish. A server that is `old` can't look.
     pub fn new(search: &Search, composing: &str, matches: Option<&Matches>, old: bool) -> Self {
-        let count = matches.map(|Matches { total, current, .. }| {
+        let count = matches.map(|&Matches { total, current, looking, .. }| {
+            if looking && total == 0 {
+                return "…".into();
+            }
+            let total = format!("{total}{}", if total < MOST_MATCHES { "" } else { "+" });
             current.map_or_else(|| format!("-/{total}"), |current| format!("{}/{total}", current + 1))
         });
         Self {
@@ -250,16 +254,19 @@ mod tests {
 
     #[test]
     fn the_count_says_which_one_of_how_many() {
-        let count =
-            |total, current| Shown::new(&typed("a"), "", Some(&Matches { total, current, spans: vec![] }), false).count;
-        assert_eq!((count(7, None), count(7, Some(0))), ("-/7".into(), "1/7".into()));
+        let count = |total, current, looking| {
+            Shown::new(&typed("a"), "", Some(&Matches { total, current, spans: vec![], looking }), false).count
+        };
+        assert_eq!((count(7, None, true), count(7, Some(0), false)), ("-/7".into(), "1/7".into()));
+        assert_eq!((count(0, None, true), count(0, None, false)), ("…".into(), "-/0".into()));
+        assert_eq!(count(MOST_MATCHES, Some(8), false), "9/100000+");
         assert_eq!(Shown::new(&typed("a"), "", None, false).count, "");
     }
 
     #[test]
     fn everything_stays_in_the_bar_however_narrow_the_window() {
         let mut look = Look::new(2.0);
-        let matches = Matches { total: 123_456, current: Some(7), spans: vec![] };
+        let matches = Matches { total: 123_456, current: Some(7), ..Matches::default() };
         for text in ["a", &"a long text to look for ".repeat(9)] {
             for window in [1920, 300, 40] {
                 let area = area(window, 52, 2.0);

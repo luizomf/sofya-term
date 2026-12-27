@@ -16,8 +16,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Shape, Span, State,
-    Underline, Update,
+    Cell, Cursor, Extras, Frame, Layer, Line, Look, MOST_MATCHES, Matches, Picture, Placement, Progress, Shape, Span,
+    State, Underline, Update,
 };
 pub use place::{Place, listen};
 pub use post::{Inbox, pack};
@@ -392,7 +392,8 @@ mod tests {
         let requests =
             [Request::Search("é".into()), Request::Seek(Seek::Older), Request::Seek(Seek::Newer), Request::Selected];
         let span = |current| Span { row: 300, cols: [2, 200], current };
-        let matches = Matches { total: 70_000, current: Some(300), spans: vec![span(true), span(false)] };
+        let matches =
+            Matches { total: 70_000, current: Some(300), spans: vec![span(true), span(false)], looking: true };
         let replies = [
             Reply::Searched(Update::default(), Extras::default(), matches),
             Reply::Searched(Update::default(), Extras::default(), Matches::default()),

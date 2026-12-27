@@ -13,8 +13,8 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
-    Scroll, Seek, Size, Span, State, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, MOST_MATCHES, Matches, Notice, Picture, Place, Pointer, Progress,
+    Reply, Request, Scroll, Seek, Size, Span, State, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -790,9 +790,25 @@ fn what_scrolled_away_is_found_and_shown_with_what_is_around_it() {
     assert_eq!(spans, [Span { row: 3, cols: [0, 11], current: true }], "both halves of the last letter");
     assert_eq!(window.frame.text().lines().next(), Some("Line 120 é日 end"));
 
+    window.ask(&Request::Search("no such line".into()));
+    let is_sure = |frame: &Frame| frame.matches.as_ref().is_some_and(|matches| !matches.looking);
+    window.until(|frame| found(frame) == (0, None) && is_sure(frame), "none, and no doubt");
     window.ask(&Request::Search(String::new()));
     window.until(|frame| frame.matches.is_none(), "nothing to look for");
     assert_eq!(window.frame.text().lines().next(), Some("Line 120 é日 end"), "and the view stays");
+}
+
+#[test]
+fn a_search_that_finds_too_many_stops_there() {
+    let server =
+        Server::start("search-most", &sh("yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n 9000; echo end; cat"));
+    let mut window = server.window();
+    window.see("end");
+    window.ask(&Request::Search("x".into()));
+    window.until(|frame| found(frame).0 >= MOST_MATCHES, "as many as it counts");
+    window.ask(&Request::Seek(Seek::Older));
+    window.until(|frame| found(frame).1 == Some(0), "the newest");
+    assert!(found(&window.frame).0 < 2 * MOST_MATCHES, "of 342000");
 }
 
 #[test]

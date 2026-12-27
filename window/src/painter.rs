@@ -692,7 +692,8 @@ mod tests {
     fn what_was_found_shows_and_what_is_selected_goes_over_it() {
         let cells = ["a", "b", "c"].map(|text| cell(text, None)).into();
         let span = |col, current| Span { row: 0, cols: [col, col + 1], current };
-        let matches = Matches { total: 2, current: Some(1), spans: vec![span(0, false), span(1, true)] };
+        let matches =
+            Matches { total: 2, current: Some(1), spans: vec![span(0, false), span(1, true)], ..Matches::default() };
         let frame = Frame { cols: 3, cells, selected: vec![Some([2, 2])], matches: Some(matches), ..Frame::default() };
         let drawn = quads(&frame, CursorLook::Hidden);
         let behind: Vec<_> = drawn[1..4].iter().map(|quad| quad.color).collect();
