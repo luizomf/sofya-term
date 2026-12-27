@@ -7,11 +7,13 @@ terminal, as separate arguments, and `{pace}` for a file where the terminal may 
 Every process whose executable lives in the same bundle as ROOT_EXECUTABLE (or whose path
 starts like it) counts; the shell and what it runs don't.
 
-FILM and TERMBENCH in the environment are programs to run in it. With GRID="ROWS COLS", a
-window of any other size is refused.
+FILM and TERMBENCH in the environment are programs to run in it, and ONLY=film leaves out the rest.
+With GRID="ROWS COLS", a window of any other size is refused.
 
 Memory is the physical footprint, the number `footprint` and Activity Monitor show. CPU is
-the growth of user plus system time over the wall time of a phase, 100% being one core.
+the growth of user plus system time over the wall time of a phase, 100% being one core. A slow
+core takes longer for the same work, and a Mac that's nearly idle picks a core and its clock as it
+likes: `gcycles` and `joules`, which the kernel also counts, say whether it was more work.
 macOS only, standard library only.
 """
 
@@ -38,7 +40,7 @@ KEPT = HERE / "results.jsonl"
 WORSE = 1.15  # less than this is noise
 BUSY = 3.5  # of load; the terminal alone makes about 2.5
 GRID = os.environ.get("GRID", "")
-RUSAGE_INFO_V4 = 4
+RUSAGE_INFO_V6 = 6
 PROC_PIDPATHINFO_MAXSIZE = 4096
 
 libc = ctypes.CDLL("/usr/lib/libSystem.dylib")
@@ -49,7 +51,7 @@ class Timebase(ctypes.Structure):
 
 
 class Usage(ctypes.Structure):
-    """The start of `rusage_info_v4` in <sys/resource.h>; the rest is padding."""
+    """`rusage_info_v6` in <sys/resource.h>, with what isn't used here as padding."""
 
     _fields_ = [
         ("uuid", ctypes.c_uint8 * 16),
@@ -60,7 +62,11 @@ class Usage(ctypes.Structure):
         ("wired_size", ctypes.c_uint64),
         ("resident_size", ctypes.c_uint64),
         ("footprint", ctypes.c_uint64),
-        ("rest", ctypes.c_uint64 * 64),
+        ("other", ctypes.c_uint64 * 22),
+        ("cycles", ctypes.c_uint64),
+        ("others", ctypes.c_uint64 * 9),
+        ("nanojoules", ctypes.c_uint64),
+        ("rest", ctypes.c_uint64 * 32),
     ]
 
 
@@ -68,13 +74,17 @@ timebase = Timebase()
 libc.mach_timebase_info(ctypes.byref(timebase))
 
 
-def usage(pid: int) -> tuple[float, float] | None:
-    """CPU seconds since launch and footprint in MB, or None if it's gone."""
+Used = tuple[float, float, float]
+"""Since a program started: seconds of CPU, billions of cycles, joules."""
+
+
+def usage(pid: int) -> tuple[Used, float] | None:
+    """That, and its footprint in MB, or None if it's gone."""
     info = Usage()
-    if libc.proc_pid_rusage(pid, RUSAGE_INFO_V4, ctypes.byref(info)) != 0:
+    if libc.proc_pid_rusage(pid, RUSAGE_INFO_V6, ctypes.byref(info)) != 0:
         return None
     ticks = (info.user_time + info.system_time) * timebase.numer / timebase.denom
-    return ticks / 1e9, info.footprint / 2**20
+    return (ticks / 1e9, info.cycles / 1e9, info.nanojoules / 1e9), info.footprint / 2**20
 
 
 def executable(pid: int) -> str:
@@ -122,8 +132,8 @@ def wait_for(path: Path, seconds: float = 30) -> str:
     sys.exit(f"{path.name} never came: the terminal did not run the workload")
 
 
-Sample = tuple[float, float, float]
-"""When, the CPU used until then in seconds, and the memory in MB."""
+Sample = tuple[float, Used, float]
+"""When, what was used until then, and the memory in MB."""
 
 
 def phases_of(run: Path) -> list[tuple[float, str]]:
@@ -134,7 +144,7 @@ def watch(root: int, bundle: str, run: Path, look: Path) -> tuple[list[Sample], 
     """Samples the terminal until the workload ends. Returns its windows and processes too."""
     samples: list[Sample] = []
     seen: set[str] = set()
-    used: dict[int, float] = {}
+    used: dict[int, Used] = {}
     count = 0
     next_look = 0.0
     while not (phases := phases_of(run)) or phases[-1][1] != "done":
@@ -143,10 +153,11 @@ def watch(root: int, bundle: str, run: Path, look: Path) -> tuple[list[Sample], 
         count = 0
         for pid in descendants(root):
             if executable(pid).startswith(bundle) and (got := usage(pid)):
-                used[pid], footprint = got  # a dead process keeps the CPU it had used
+                used[pid], footprint = got  # a dead process keeps what it had used
                 memory += footprint
                 count += 1
-        samples.append((now, sum(used.values()), memory))
+        cpu, cycles, joules = (sum(each) for each in zip(*used.values(), strict=True))
+        samples.append((now, (cpu, cycles, joules), memory))
         if now > next_look:
             seen.add(subprocess.run([look, str(root)], capture_output=True, text=True, check=True).stdout.strip())
             next_look = now + 5
@@ -158,11 +169,14 @@ def summary(samples: list[Sample], start: float, end: float) -> dict[str, float 
     seconds = round(end - start, 2)
     match [sample for sample in samples if start <= sample[0] <= end]:
         case [first, *_, last] as inside:
-            wall, cpu = last[0] - first[0], last[1] - first[1]
+            wall = last[0] - first[0]
+            cpu, cycles, joules = (after - before for before, after in zip(first[1], last[1], strict=True))
             return {
                 "seconds": seconds,
                 "cpu_percent": round(100 * cpu / wall, 2),
                 "cpu_seconds": round(cpu, 2),
+                "gcycles": round(cycles, 2),
+                "joules": round(joules, 2),
                 "mb_median": round(statistics.median(sample[2] for sample in inside)),
                 "mb_max": round(max(sample[2] for sample in inside)),
             }
@@ -178,7 +192,7 @@ def main() -> None:
         subprocess.run(["swiftc", "-O", HERE / "windows.swift", "-o", look], check=True)
 
     run = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=SCRATCH))
-    tools = (f"{name}={shlex.quote(os.environ.get(name, ''))}\n" for name in ("FILM", "TERMBENCH"))
+    tools = (f"{name}={shlex.quote(os.environ.get(name, ''))}\n" for name in ("FILM", "ONLY", "TERMBENCH"))
     (run / "tools").write_text("".join(tools))
     workload = ["/bin/zsh", "-f", str(HERE / "workload.zsh"), str(run), str(FILE)]
     command = [part.replace("{pace}", str(run / "pace")) for part in command]
@@ -192,6 +206,7 @@ def main() -> None:
         os.kill(root, signal.SIGTERM)
         sys.exit(f"the grid is {size}, not {GRID}")
     samples, seen, count = watch(root, wanted.split("/Contents/")[0], run, look)
+    (run / "samples").write_text(json.dumps(samples))
     phases = phases_of(run)
     result = {
         "name": name,
@@ -261,14 +276,16 @@ def keep(result: dict) -> None:
     same = [
         old
         for old in map(json.loads, lines)
-        if (old["name"], old["chip"]) == (result["name"], result["chip"]) and load(old) <= BUSY
+        if (old["name"], old["chip"]) == (result["name"], result["chip"])
+        and old["phases"].keys() >= result["phases"].keys()
+        and load(old) <= BUSY
     ]
     before = flat(same[-1]) if same else {}
     for key, now in flat(result).items():
         old = before.get(key)
         more_is_better = key.endswith("fps")
         # Below these, a change of 15% says nothing.
-        floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20, "seconds": 0.8, "cpu_seconds": 0.5}.get(
+        floor = {"cpu_percent": 1, "mb_median": 5, "mb_max": 20, "seconds": 0.8, "cpu_seconds": 0.5, "joules": 0.5}.get(
             key.rsplit(".", 1)[-1], 1
         )
         # With a fixed amount of work, busier only means done sooner: its seconds tell.

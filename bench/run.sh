@@ -3,6 +3,8 @@
 # sofya-tabs is the same in one of ten tabs, and the memory is of the eleven processes.
 # The numbers go to bench/results.jsonl. Each terminal takes about three minutes with its
 # window in front, of the same size whichever it is; leave the machine alone meanwhile.
+# ONLY=film takes a minute and a half. What a film costs moves by a tenth from run to run, so
+# compare in turns: ONLY=film bench/run.sh sofya ghostty ghostty sofya sofya ghostty
 # Two programs of yours, both optional. FILM is a command that draws in full color, 30 frames a
 # second, for over a minute. TERMBENCH is the path to termbench, whose insides scenes.py knows.
 set -euo pipefail
@@ -23,9 +25,9 @@ for name in "$@"; do
     ghostty)
       app=/Applications/Ghostty.app/Contents/MacOS/ghostty
       command=(open -n -a Ghostty --args --window-save-state=never --quit-after-last-window-closed=true
-        --window-width=138 --window-height=46 --font-size=10.5
+        --window-width=140 --window-height=47 --font-size=10.5 --background-opacity=1 --background-blur=false
         --window-position-x=40 --window-position-y=40 -e "{run}")
-      grid="47 143" ;;
+      grid="48 145" ;;
     omxterm)
       # A profile and a config of its own, with the font at 13.
       app=/Applications/OMXTerm.app/Contents/MacOS/OMXTerm
