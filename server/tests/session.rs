@@ -3,6 +3,7 @@
 #![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
 
 use std::{
+    cell::Cell,
     env, fs,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
@@ -804,10 +805,9 @@ fn what_scrolled_away_is_found_and_shown_with_what_is_around_it() {
 }
 
 #[test]
-#[ignore = "it takes ten seconds to print so much: just test-slow"]
 fn a_search_that_finds_far_too_much_ends_and_the_next_one_begins() {
     let server =
-        Server::start("search-most", &sh("yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n 14000; echo end; cat"));
+        Server::start("search-most", &sh("yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n 2000; echo end; cat"));
     let mut window = server.window();
     window.see("end");
     window.ask(&Request::Search("x".into()));
@@ -835,6 +835,29 @@ fn matches_go_from_the_newest_to_the_oldest_and_around() {
     }
     window.type_in("hit four");
     window.until(|frame| found(frame) == (4, Some(3)) && rows(frame) == [0], "a new one, and the same one chosen");
+}
+
+#[test]
+fn a_search_left_open_ends_when_far_too_much_comes_and_the_shell_still_listens() {
+    let script = format!("trap : INT; read -r go; yes {}; echo over; cat", "e".repeat(79));
+    let server = Server::start("search-flood", &sh(&script));
+    let mut window = server.window();
+    window.ask(&Request::Search("e".into()));
+    window.until(|frame| frame.matches.as_ref().is_some_and(|matches| !matches.looking), "it's through");
+    window.type_in("go\r");
+    let most = Cell::new(0);
+    window.until(
+        |frame| {
+            most.set(most.get().max(found(frame).0));
+            frame.matches.is_none()
+        },
+        "it gave up",
+    );
+    assert!(most.get() <= 50_000, "it went on until {}", most.get());
+    let pressed = Instant::now();
+    window.press("KeyC", Some('c'));
+    window.see("over");
+    assert!(pressed.elapsed() < Duration::from_secs(2), "{:?}", pressed.elapsed());
 }
 
 /// As tmux, which keeps what scrolled away for itself.

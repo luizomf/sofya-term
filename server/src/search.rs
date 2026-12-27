@@ -19,8 +19,9 @@ use sofya_wire::{Matches, Seek, Span};
 
 /// How long to look before the shell and the window have their turn.
 const TURN: Duration = Duration::from_millis(4);
-/// Matches.
-const MOST: usize = 500_000;
+/// Matches. When lines go, the engine takes each of their matches out by moving all of the older ones, and
+/// nothing can stop it halfway: 50,000 at once take it half a second, and ten times as many a minute.
+const MOST: usize = 50_000;
 /// Rows at the top of a view that the window may write over.
 const COVERED: usize = 2;
 
@@ -45,7 +46,8 @@ impl Search {
         Ok(Self { engine, buffer: MatchBuffer::new(), current: None, seek: None, looked: false, done: false })
     }
 
-    /// Whether it found so many that they'd take the shell's time and gigabytes: a letter that's everywhere.
+    /// Whether it found so many that they'd take the shell's time: a letter that's everywhere. To be asked
+    /// each time that it has looked, before the shell prints more.
     pub fn is_too_much(&self) -> Result<bool> {
         Ok(self.engine.total_matches()? > MOST)
     }
@@ -141,5 +143,39 @@ impl Search {
             spans,
             looking: !self.looked,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many of all that it may hold go when so many lines come at once, and how long that takes.
+    fn let_go(lines: usize) -> (usize, Duration) {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        terminal.set_scrollback_max_bytes(Some(usize::MAX)).unwrap();
+        terminal.set_scrollback_max_lines(30_000).unwrap();
+        let mut search = Search::new(&terminal).unwrap();
+        search.look_for(&mut terminal, "e").unwrap();
+        while !search.done {
+            search.go_on(&mut terminal).unwrap();
+        }
+        terminal.vt_write(format!("{}\r\n", "e".repeat(50)).repeat(MOST / 50).as_bytes());
+        search.matches(&terminal).unwrap();
+        assert_eq!(search.engine.total_matches().unwrap(), MOST);
+        assert!(!search.is_too_much().unwrap());
+        terminal.vt_write("\r\n".repeat(lines).as_bytes());
+        let started = Instant::now();
+        search.matches(&terminal).unwrap();
+        (MOST - search.engine.total_matches().unwrap(), started.elapsed())
+    }
+
+    #[test]
+    #[ignore = "it measures, and wants a release build"]
+    fn letting_go_of_matches_does_not_stop_the_shell() {
+        // It's slow when most of them go, and not when all do. Which lines go depends on the engine's pages.
+        let worst = (29_000..30_000).step_by(100).map(let_go).max_by_key(|(_, took)| *took).unwrap();
+        println!("{} matches went in {:?}", worst.0, worst.1);
+        assert!(worst.0 > MOST / 2 && worst.1 < Duration::from_secs(2), "{worst:?}");
     }
 }

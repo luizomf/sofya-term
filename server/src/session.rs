@@ -805,8 +805,13 @@ impl Session {
     }
 
     fn matches(&mut self) -> Option<Matches> {
-        match self.search.as_mut()?.matches(&self.terminal) {
-            Ok(matches) => Some(matches),
+        let search = self.search.as_mut()?;
+        match search.matches(&self.terminal).and_then(|matches| Ok((matches, search.is_too_much()?))) {
+            Ok((matches, false)) => Some(matches),
+            Ok((_, true)) => {
+                self.give_up_search("there are too many matches");
+                None
+            }
             Err(error) => {
                 self.give_up_search(&error.to_string());
                 None
