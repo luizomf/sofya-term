@@ -5,13 +5,15 @@
 //! theirs, which only the same user can open.
 
 use std::{
-    io::{self, Write},
+    fs::File,
+    io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sofya_wire::{Inbox, listen, pack};
 
@@ -22,6 +24,8 @@ use crate::{
 
 /// How long either side waits for what the other has ready.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// How long a command waits for the app to take it: enough to answer a question in one of its windows.
+const LONGEST: Duration = Duration::from_secs(30);
 
 /// Another build may be at the other side: new ones go last, and none changes. One that isn't
 /// understood gets no answer.
@@ -41,6 +45,14 @@ type Answer = Option<String>;
 pub struct Caller(UnixStream);
 
 impl Caller {
+    /// Whoever gave up, with Control C or because this took too long, doesn't expect it done later.
+    pub fn waits(&mut self) -> bool {
+        // It has nothing more to say, so what it could send is its leaving.
+        let left = self.0.set_nonblocking(true).and_then(|()| self.0.read(&mut [0]));
+        let waits = left.is_err_and(|error| error.kind() == ErrorKind::WouldBlock);
+        waits && self.0.set_nonblocking(false).is_ok()
+    }
+
     pub fn answer(mut self, answer: &Outcome<()>) {
         let answer: Answer = answer.as_ref().err().map(ToString::to_string);
         let _ = say(&mut self.0, &answer); // it may have left
@@ -54,14 +66,42 @@ pub fn door() -> Outcome<PathBuf> {
 
 /// Asks the app that runs. None if there isn't one, or it left instead of answering.
 pub fn ask(door: &Path, ask: &Ask) -> Option<Result<(), String>> {
-    // It answers when it's done, and its user may be answering a question of its own.
-    let answer: Answer = exchange(UnixStream::connect(door).ok()?, ask).ok()??;
+    ask_within(door, ask, [PATIENCE, LONGEST])
+}
+
+/// The first wait is in silence.
+fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Result<(), String>> {
+    let mut stream = UnixStream::connect(door).ok()?;
+    say(&mut stream, ask).ok()?;
+    if !stirs(&stream, short) {
+        eprintln!("sofya: the app that runs is busy. Is there a question in one of its windows?");
+        if !stirs(&stream, long) {
+            // It won't do it later: it sees that nobody waits.
+            return Some(Err("the app that runs doesn't answer".into()));
+        }
+    }
+    let answer: Answer = hear(&mut stream).ok()??;
     Some(answer.map_or(Ok(()), Err))
+}
+
+/// Whether the other side says something, or leaves, before so long.
+fn stirs(stream: &UnixStream, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    loop {
+        let left = Timespec::try_from(end.saturating_duration_since(Instant::now())).unwrap_or_default();
+        match poll(&mut [PollFd::new(stream, PollFlags::IN)], Some(&left)) {
+            Err(rustix::io::Errno::INTR) => {}
+            stirred => return stirred != Ok(0), // what went wrong shows when it's read
+        }
+    }
 }
 
 /// From now on `tell` hears, on a thread of its own, of all who ask. Another app that runs keeps the
 /// door, unless it leaves.
 pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Result<()> {
+    // Two that start at once would both find nobody, and the second would shut out the first.
+    let turn = File::options().create(true).truncate(false).write(true).open(door.with_file_name("door-lock"))?;
+    turn.lock()?;
     let end = Instant::now() + PATIENCE;
     if let Ok(stream) = UnixStream::connect(door) {
         stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user, and so for long
@@ -76,6 +116,7 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
         }
     }
     let listener = listen(door)?;
+    drop(turn);
     thread::Builder::new().name("door".into()).spawn(move || {
         while let Ok((mut stream, _)) = listener.accept() {
             // Whoever connects and says nothing would keep the others out.
@@ -117,9 +158,16 @@ mod tests {
     use std::{env, ffi::OsString, fs, os::unix::ffi::OsStringExt, process, sync::mpsc};
 
     use super::*;
+    use crate::sessions::tests::abandon;
 
     fn place(name: &str) -> PathBuf {
-        env::temp_dir().join(format!("sofya-door-{name}-{}", process::id()))
+        let directory = env::temp_dir().join(format!("sofya-door-{name}-{}", process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        directory.join("door")
+    }
+
+    fn leave(door: &Path) {
+        fs::remove_dir_all(door.parent().unwrap()).unwrap();
     }
 
     /// Opens a door whose app does as it's told.
@@ -148,7 +196,7 @@ mod tests {
         let told = app(&door, Some(Ok(())));
         assert_eq!(ask(&door, &Ask::Open(errand.clone())), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Open(errand));
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 
     #[test]
@@ -156,7 +204,7 @@ mod tests {
         let door = place("wrong");
         app(&door, Some(Err("there are too many")));
         assert_eq!(ask(&door, &Ask::Door), Some(Err("there are too many".into())));
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 
     #[test]
@@ -169,7 +217,7 @@ mod tests {
         assert_eq!(answer, None, "from a build that asks for more than this one knows");
         assert_eq!(ask(&door, &Ask::Door), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Door);
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 
     #[test]
@@ -181,7 +229,7 @@ mod tests {
         ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
         assert_eq!(first.recv().unwrap(), Ask::Open(Errand::default()));
         assert!(second.try_recv().is_err());
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 
     /// An old build with no window hangs up instead of answering, and is gone a moment later.
@@ -200,7 +248,7 @@ mod tests {
         assert_eq!(old.join().unwrap(), Some(Ask::Door));
         ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
         assert_eq!(new.recv().unwrap(), Ask::Open(Errand::default()));
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 
     #[test]
@@ -208,17 +256,61 @@ mod tests {
         let door = place("left");
         app(&door, None);
         assert_eq!(ask(&door, &Ask::Open(Errand::default())), None);
-        fs::remove_file(&door).unwrap();
+        leave(&door);
+    }
+
+    #[test]
+    fn a_command_that_nobody_takes_is_given_up_and_not_run_later() {
+        let door = place("busy");
+        let (tell, told) = mpsc::channel();
+        open(&door, move |ask, caller| tell.send((ask, caller)).unwrap_or_default()).unwrap();
+        let moment = Duration::from_millis(50);
+        let asked = ask_within(&door, &Ask::Open(Errand::default()), [moment, moment]);
+        assert_eq!(asked, Some(Err("the app that runs doesn't answer".into())));
+        assert!(!told.recv().unwrap().1.waits());
+        let answered = thread::scope(|scope| {
+            let asks = scope.spawn(|| ask_within(&door, &Ask::Open(Errand::default()), [moment, LONGEST]));
+            let (_, mut caller) = told.recv().unwrap();
+            thread::sleep(3 * moment);
+            assert!(caller.waits());
+            caller.answer(&Ok(()));
+            asks.join().unwrap()
+        });
+        assert_eq!(answered, Some(Ok(())));
+        leave(&door);
+    }
+
+    #[test]
+    fn of_those_that_start_at_once_one_has_the_door_and_all_can_reach_it() {
+        let door = place("many");
+        abandon(&door);
+        let (tell, told) = mpsc::channel();
+        thread::scope(|scope| {
+            for app in 0..8 {
+                let (door, tell) = (&door, tell.clone());
+                scope.spawn(move || {
+                    let heard = move |ask, caller: Caller| {
+                        tell.send((app, ask)).unwrap_or_default();
+                        caller.answer(&Ok(()));
+                    };
+                    open(door, heard).unwrap();
+                });
+            }
+        });
+        let asked: Vec<_> = told.try_iter().collect();
+        assert_eq!(asked.len(), 7, "each of the others asked: {asked:?}");
+        assert!(asked.iter().all(|(app, _)| *app == asked[0].0), "the same one: {asked:?}");
+        leave(&door);
     }
 
     /// One that crashed left its door behind.
     #[test]
     fn a_door_that_nobody_minds_is_taken() {
         let door = place("dead");
-        drop(listen(&door).unwrap());
+        abandon(&door);
         let told = app(&door, Some(Ok(())));
         ask(&door, &Ask::Door).unwrap().unwrap();
         assert_eq!(told.recv().unwrap(), Ask::Door);
-        fs::remove_file(&door).unwrap();
+        leave(&door);
     }
 }

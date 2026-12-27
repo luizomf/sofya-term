@@ -183,9 +183,12 @@ impl App {
     }
 
     /// One that has to give way leaves without a word, and whoever asked does as if nobody was there.
-    fn hear(&mut self, events: &ActiveEventLoop, ask: Ask, caller: Caller) {
+    fn hear(&mut self, events: &ActiveEventLoop, ask: Ask, mut caller: Caller) {
         if self.windows.is_empty() && self.build.is_old() {
             return events.exit();
+        }
+        if !caller.waits() {
+            return;
         }
         let done = match ask {
             Ask::Open(errand) => self.run(events, errand),

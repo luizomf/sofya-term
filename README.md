@@ -39,7 +39,8 @@ opened with a command (`-e`): that one runs again.
 
 `sofya -e` typed while the app runs opens a tab in the window that you used last: the one where you
 typed it, if it was in Sofya, tmux included. The tab starts in the same folder and with the same
-variables, and the terminal doesn't wait for it. With another option before `-e` it's a window of its
+variables, and the terminal doesn't wait for it. An app that's busy, with a question for you perhaps, has
+half a minute to take the command. With another option before `-e` it's a window of its
 own, as when no app runs. Shells in Sofya find `sofya` by themselves, at the end of the `PATH`. Those of a
 tmux that was already running don't.
 

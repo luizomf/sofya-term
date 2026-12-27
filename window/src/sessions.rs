@@ -304,10 +304,19 @@ fn gave_up(server: &mut Child) -> io::Result<bool> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::os::unix::net::UnixListener;
 
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
+
     use super::*;
+
+    /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
+    /// this one: a program that another test starts may get hold of a listener, and answer for it.
+    pub fn abandon(path: &Path) {
+        let socket = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+        bind(socket, &SocketAddrUnix::new(path).unwrap()).unwrap();
+    }
 
     #[test]
     fn sessions_come_back_in_the_order_they_were_made() {
@@ -337,10 +346,11 @@ mod tests {
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, "123 2").unwrap();
         assert_eq!(alive(&place), None);
-        let listener = UnixListener::bind(&place.socket).unwrap();
-        assert_eq!(alive(&place), Some(123));
-        drop(listener);
+        abandon(&place.socket);
         assert_eq!(alive(&place), None, "it crashed, and left its socket");
+        fs::remove_file(&place.socket).unwrap();
+        let _listener = UnixListener::bind(&place.socket).unwrap();
+        assert_eq!(alive(&place), Some(123));
         fs::remove_dir_all(&directory).unwrap();
     }
 
