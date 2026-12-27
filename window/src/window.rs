@@ -503,7 +503,9 @@ impl TerminalWindow {
         // is something new.
         self.let_go();
         self.sync(&self.list.read()?, true);
-        self.go_to(pane.number);
+        if !self.go_to(pane.number) && !self.is_empty() {
+            self.enter(false); // somebody ended it already
+        }
         Ok(())
     }
 
@@ -857,7 +859,11 @@ impl TerminalWindow {
         } else {
             self.naming = None;
             match self.list.read() {
-                Ok(panes) => self.sync(&panes, true),
+                // With nothing left here it's for the app, which lets go of the window too.
+                Ok(panes) if panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
+                    self.sync(&panes, true);
+                }
+                Ok(_) => {}
                 Err(error) => eprintln!("the list can't be read: {error}"),
             }
         }

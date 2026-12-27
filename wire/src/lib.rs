@@ -54,8 +54,8 @@ pub enum Request {
     /// The window shows something else, and stays connected.
     Detach,
     /// The window took a `Screen`. From the first of these on, no other comes with `UNSEEN` of them on their
-    /// way, so one that wants that says it before it attaches. A window on the same machine has no need to: its
-    /// socket holds little, and the answers cost a tenth of what a film does.
+    /// way, so one that wants that says it before it attaches: one far away, where megabytes of them may wait.
+    /// A socket of the same machine holds little.
     Seen,
     /// Asks for a `Status` now, and for another whenever it changes.
     Watch,

@@ -62,6 +62,8 @@ use crate::{
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
 const FRAME: Duration = Duration::from_millis(8);
+/// Between two looks at who prints, while nobody asks for anything.
+const GLANCE: Duration = FRAME;
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
@@ -409,6 +411,8 @@ struct Session<'a> {
     leader: Option<Pid>,
     /// The one in front when something was last printed, and the one before it, past those that had ended.
     fronts: [Option<Pid>; 2],
+    /// When that was asked for.
+    looked: Instant,
     /// Who asked for each of `REPORTS` that's on, but for the leader and those it's too late to know.
     askers: [Option<Asker>; REPORTS.len()],
     next_frame: Instant,
@@ -475,6 +479,7 @@ impl<'a> Session<'a> {
             held_since: None,
             leader: None,
             fronts: [None; 2],
+            looked: Instant::now(),
             askers: [None; REPORTS.len()],
             next_frame: Instant::now(),
             next_tick: Instant::now(),
@@ -712,14 +717,29 @@ impl<'a> Session<'a> {
     /// fish does at each prompt, but what it seems to ask for may also be from a program that died at once.
     /// So that stays on, and ends with the next program.
     fn note_askers(&mut self) -> Outcome<()> {
+        let mut asks = false;
+        for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
+            if self.terminal.mode(mode)? {
+                asks |= slot.is_none();
+            } else {
+                *slot = None;
+            }
+        }
+        // This runs for each thing that a program prints, and who prints changes seldom.
+        if !asks && self.looked.elapsed() < GLANCE {
+            return Ok(());
+        }
+        self.looked = Instant::now();
         // One that's gone counts while nobody took its place: it asked, and died before this.
         let front = tcgetpgrp(&self.pty).ok();
         if front != self.fronts[0] {
-            self.front(); // asked only then: this runs for each thing that a program prints
+            self.front();
         }
         let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
-            *slot = if self.terminal.mode(mode)? { slot.or(asker) } else { None };
+            if self.terminal.mode(mode)? {
+                *slot = slot.or(asker);
+            }
         }
         Ok(())
     }
@@ -1021,6 +1041,7 @@ impl<'a> Session<'a> {
         if self.watched.is_due() {
             let title = String::from_utf8_lossy(self.terminal.title()?).into_owned();
             let shown = self.is_shown();
+            self.front(); // which may be another since the last thing that was printed
             self.watched.look(self.leader, tcgetpgrp(&self.pty).ok(), title, shown);
             let folder = self.watched.status.folder.as_deref().map(Path::new);
             self.kept.note(folder, [self.size.cols, self.size.rows]);

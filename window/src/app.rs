@@ -208,6 +208,7 @@ impl App {
         let session = panes.iter().find(|one| one.number == pane).map(|pane| pane.session.clone());
         let tab = SavedTab { session: session.ok_or_else(|| format!("there's no window %{pane}"))?, pane };
         self.follow_list(&panes, true); // it may be newer than what the windows know
+        self.drop_empty();
         let shown = self.windows.iter_mut().position(|window| window.go_to(pane));
         let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
         let index = shown.or(used).or_else(|| self.windows.len().checked_sub(1));
@@ -383,15 +384,19 @@ impl App {
         }
     }
 
+    fn drop_empty(&mut self) {
+        let before = self.windows.len();
+        self.windows.retain(|window| !window.is_empty());
+        self.stale |= self.windows.len() != before;
+    }
+
     /// Lets go of the windows with no tabs. When none is left it rests, or leaves if something went
     /// wrong, and otherwise says what did while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
         if let Some(last) = self.windows.last() {
             self.options.font_size = Some(last.font_size()); // for the one after it
         }
-        let before = self.windows.len();
-        self.windows.retain(|window| !window.is_empty());
-        self.stale |= self.windows.len() != before;
+        self.drop_empty();
         match result {
             Err(error) if !self.windows.is_empty() => report(&*error),
             Ok(()) if !self.windows.is_empty() => {}
@@ -457,10 +462,9 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front by itself, but not the right window.
             AppEvent::Called(pane) => {
-                // It may have ended meanwhile.
-                if pane.parse().is_ok_and(|pane| self.show(events, pane).is_ok()) {
-                    self.settle(events, Ok(()));
-                }
+                // It may have ended meanwhile, and then there's nothing to show or to say.
+                let _ = pane.parse().map(|pane| self.show(events, pane));
+                self.settle(events, Ok(()));
             }
             AppEvent::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter().find(|window| window.id() == id) {

@@ -21,6 +21,12 @@ helps to know what a yes means:
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
   again.
 
+## What stays on the disk
+
+The name, the folder and the command of each window are in `~/.local/state/sofya`, where only you can
+enter, until the window ends. A password in the arguments of `sofya -e` is there too, and what `sofya -e`
+began with runs again when that window wakes. What `-e NAME=VALUE` gives a command isn't written down.
+
 ## Images
 
 A program may ask for an image by the name of its file, or of a piece of shared memory, as in Ghostty,
