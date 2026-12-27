@@ -60,6 +60,8 @@ const FRAME: Duration = Duration::from_millis(8);
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
 const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
+/// What there's a description of on any machine.
+const TERM: &str = "xterm-256color";
 const SCROLLBACK_LINES: usize = 30_000;
 /// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
 /// images go.
@@ -186,7 +188,7 @@ fn program(command: &[OsString]) -> Command {
         program = program.env_remove(name);
     }
     program
-        .env("TERM", "xterm-256color")
+        .env("TERM", TERM)
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "sofya")
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
@@ -388,6 +390,7 @@ impl Session {
         // Whichever limit comes first wins, and the default one for bytes holds a few hundred lines.
         terminal.set_scrollback_max_bytes(Some(usize::MAX))?;
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
+        terminal.set_terminfo_name(TERM.as_bytes())?;
         // From wherever Ghostty takes them too. A program that shows a file only names it, and waits for
         // an answer; `gate` says which files.
         terminal.set_kitty_image_storage_limit(Some(IMAGES))?.allow_kitty_image_from_shared_mem(true)?;

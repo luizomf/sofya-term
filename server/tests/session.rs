@@ -510,6 +510,8 @@ fn an_image_that_moves_goes_on_by_itself() {
 fn a_program_that_asks_our_name_gets_it() {
     let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 30 | tr '\\033' E; sleep 60"));
     server.window().see("EP>|ghostty 1.4.0 (sofya 0");
+    let ask = "stty raw -echo; printf '\\033P+q544e\\033\\\\'; head -c 40 | tr '\\033' E; sleep 60";
+    Server::start("term", &sh(ask)).window().see("EP1+r544E=787465726D2D323536636F6C6F72"); // in hexadecimal
 }
 
 #[test]
