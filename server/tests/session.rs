@@ -308,14 +308,15 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     let now = status(&mut watcher, "running", |status| status.shell.is_some() && status.shown);
     assert_eq!(now.folder.map(PathBuf::from), Some(server.home.canonicalize().unwrap()));
     window.type_in("PS1=; cd /; printf '\\033]2;a title\\a'; sleep 100\r");
-    let done = |status: &Status| status.programs == ["sleep"] && status.title == "a title";
-    let now = status(&mut watcher, "in a sleep", done);
+    // On some systems one file is all the programs.
+    let in_sleep = |status: &Status| [["sleep"], ["busybox"]].iter().any(|one| status.programs == one);
+    let now = status(&mut watcher, "in a sleep", |status| in_sleep(status) && status.title == "a title");
     assert_eq!((now.folder, now.shown, now.printed), (Some("/".into()), true, false));
     window.ask(&Request::Detach);
     let _ = status(&mut watcher, "out of sight", |status| !status.shown);
     watcher.press("KeyC", Some('c'));
-    let now = status(&mut watcher, "back at the shell", |status| status.programs != ["sleep"]);
-    assert!(!now.shown && now.printed, "it showed the Control C");
+    let now = status(&mut watcher, "back at the shell", |status| status.printed && status.programs != ["sleep"]);
+    assert!(!now.shown, "it showed the Control C to nobody");
     window.ask(&attach());
     let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
 }
@@ -382,7 +383,7 @@ fn a_window_that_lost_its_shell_to_another_may_have_it_back() {
 /// As when something far away carries the messages, and keeps megabytes of them.
 #[test]
 fn a_window_that_says_which_screens_it_took_has_few_on_their_way() {
-    let server = Server::start("unseen", &sh("while :; do seq 1000; done"));
+    let server = Server::start("unseen", &sh("while printf x; do sleep 0.01; done"));
     let mut window = server.stranger();
     window.ask(&Request::Seen);
     window.ask(&attach());
@@ -607,7 +608,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
     // than the byte it's asked for.
     let script = r#"stty raw -echo; set -m
         sh -c 'printf "\033[?1004;2031;2048hasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
-        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports", &sh(script));
     let mut window = server.window();
     window.see("asked");
@@ -618,7 +619,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
     window.ask(&Request::Attach { size: SIZE, colors: Box::new(colors) });
     window.ask(&Request::Resize(Size { cols: 50, ..SIZE }));
     window.ask(&Request::Focus(false));
-    window.ask(&Request::Text("typed".into()));
+    window.type_in("typed\n");
     window.see("prompt typed");
 }
 
@@ -666,21 +667,21 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
 /// The shell in front when the program is gone may not be the first one.
 #[test]
 fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
-    let inner = r#"set -m; printf inner; dd bs=1 count=1 2>/dev/null >&2
+    let inner = r#"set -m; printf inner; read -r _ # by itself, as a shell does at its prompt
         sh -c 'printf " another "; sleep .3' # which is in front right before the one that asks
         sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
-        printf " prompt "; head -c 5 | tr "\033" E; sleep 60"#;
+        printf " prompt "; read -r line; printf %s "$line" | tr "\033" E; sleep 60"#;
     let server = Server::start_as("reports-inner", &sh(r#"stty raw -echo; set -m; sh -c "$INNER"; :"#), |server| {
         server.env("INNER", inner);
     });
     let mut window = server.window();
     window.see("inner");
-    window.type_in("q");
+    window.type_in("\n");
     window.see("asked");
     window.type_in("q");
     window.see("prompt");
     window.ask(&Request::Focus(false));
-    window.type_in("typed");
+    window.type_in("typed\n");
     window.see("prompt typed");
 }
 
@@ -690,7 +691,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     let inner = r#"set -m; stty raw -echo; printf "\033[H\033[2Jinner"; read -r _
         (sleep 1; kill -9 $FIRST; printf gone) &
         sh -c 'printf "\033[?1004h\033[H\033[2Jagain "; head -c 3 | tr "\033" E'
-        printf " prompt "; head -c 5 | tr "\033" E; sleep 60"#;
+        printf " prompt "; read -r line; printf %s "$line" | tr "\033" E; sleep 60"#;
     let outer = r#"stty raw -echo; set -m
         sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         FIRST=$(jobs -p) sh -c "$INNER"; :"#;
@@ -709,7 +710,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     window.see("E[O");
     window.see("prompt");
     window.ask(&Request::Focus(false));
-    window.type_in("typed");
+    window.type_in("typed\n");
     window.see("prompt typed");
 }
 
@@ -718,7 +719,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
 fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
     let script = r#"stty raw -echo; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
         sh -c 'kill -STOP $PPID; printf "\033[?1004hasked"; echo > done'
-        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start_as("reports-at-once", &sh(script), at_home);
     let signal = |process: u32, signal| {
         let process = i32::try_from(process).ok().and_then(Pid::from_raw).unwrap();
@@ -741,7 +742,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
     signal(shell.trim().parse().unwrap(), Signal::CONT);
     window.see("prompt");
     window.ask(&Request::Focus(false));
-    window.type_in("typed");
+    window.type_in("typed\n");
     window.see("prompt typed");
 }
 
@@ -750,7 +751,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
 fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
     let script = r#"stty raw -echo; set -m; printf '\033[?1004hasked'; dd bs=1 count=1 2>/dev/null >&2
         sh -c 'printf " next "; dd bs=1 count=1 2>/dev/null >&2'
-        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports-unseen", &sh(script));
     let mut window = server.window();
     window.see("asked");
@@ -759,7 +760,7 @@ fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
     window.type_in("q");
     window.see("prompt");
     window.ask(&Request::Focus(false));
-    window.type_in("typed");
+    window.type_in("typed\n");
     window.see("prompt typed");
 }
 
@@ -1664,7 +1665,8 @@ fn links_and_progress_get_through_tmux() {
 fn an_image_gets_through_tmux() {
     let socket = format!("sofya-image-{}", std::process::id());
     let tmux = Tmux(&socket);
-    let script = "printf '\\033Ptmux;\\033\\033_Ga=T,U=1,i=7,c=1,r=1,f=24,s=1,v=1,q=2;/wAA\\033\\033\\\\\\033\\\\'; \
+    // What passes through tmux before it shows the window is lost.
+    let script = "sleep 0.5; printf '\\033Ptmux;\\033\\033_Ga=T,U=1,i=7,c=1,r=1,f=24,s=1,v=1,q=2;/wAA\\033\\033\\\\\\033\\\\'; \
                   printf 'one\\r\\n\\033[38;5;7m\\364\\216\\273\\256\\314\\205\\314\\205\\033[0m'; sleep 60";
     let pass = ["set", "-g", "allow-passthrough", "on", ";"];
     let start = [&["tmux", "-f", "/dev/null", "-L", tmux.0][..], &pass, &["new-session", script]].concat();

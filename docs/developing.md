@@ -28,6 +28,7 @@ To change something, start with [CLAUDE.md](../CLAUDE.md): it's for people as mu
 just setup                      # once: the tools, and the hook that checks before each push
 just check                      # format, lints, tests, licenses, spelling and secrets
 just test-slow                  # with the tmux and vim that are installed, and 200 MB of output
+just test-linux                 # the servers, the list and the commands, in Docker
 bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```

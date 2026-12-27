@@ -41,6 +41,8 @@ enum Failure {
     Usage(String),
     /// It couldn't be done.
     Other(String),
+    /// Whoever read what it prints has left, as `head` does.
+    Unheard,
 }
 
 impl From<String> for Failure {
@@ -51,7 +53,7 @@ impl From<String> for Failure {
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
-        Self::Other(error.to_string())
+        if error.kind() == io::ErrorKind::BrokenPipe { Self::Unheard } else { Self::Other(error.to_string()) }
     }
 }
 
@@ -81,6 +83,7 @@ pub fn run(words: &[OsString]) -> Outcome {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::FAILURE)
         }
+        Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
     }
 }
 

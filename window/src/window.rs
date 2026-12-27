@@ -473,6 +473,7 @@ impl TerminalWindow {
     /// go, and so do the tabs with no window left.
     pub fn sync(&mut self, panes: &[Pane], asked: bool) {
         let front = self.tabs.get(self.current).map(|tab| tab.id);
+        let saved = self.saved();
         let mut stays = true;
         for tab in &mut self.tabs {
             let same = tab.follow(panes, |pane| self.list.place(pane).file.exists());
@@ -482,13 +483,13 @@ impl TerminalWindow {
         let before = self.tabs[..self.current.min(self.tabs.len())].iter().filter(|tab| tab.views.is_empty()).count();
         self.tabs.retain(|tab| !tab.views.is_empty());
         self.current = (self.current - before).min(self.tabs.len().saturating_sub(1));
+        self.stale |= self.saved() != saved;
         if self.tabs.is_empty() {
             return;
         }
         if stays && front == Some(self.tab().id) {
             self.name(asked);
         } else {
-            self.stale = true;
             self.naming = None;
             self.enter(false);
         }
@@ -498,6 +499,9 @@ impl TerminalWindow {
     pub fn open_window(&mut self) -> Outcome<()> {
         let folder = folder_in_sight(&self.list, &self.view().pane);
         let pane = add_window(&self.list, &self.tab().session, folder)?;
+        // Before the row takes a line. A shell that hears of it draws its prompt again, and out of sight that
+        // is something new.
+        self.let_go();
         self.sync(&self.list.read()?, true);
         self.go_to(pane.number);
         Ok(())

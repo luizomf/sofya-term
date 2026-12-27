@@ -205,7 +205,8 @@ mod tests {
             search.go_on(&mut terminal).unwrap();
             most = most.max(search.engine.total_matches().unwrap());
         }
-        assert!((SCROLLBACK_LINES..MOST * 9 / 10).contains(&most), "{most}");
+        // The library lets go of a page of lines at a time, and how many that is depends on the system.
+        assert!((SCROLLBACK_LINES * 99 / 100..MOST * 9 / 10).contains(&most), "{most}");
     }
 
     #[test]

@@ -21,8 +21,8 @@ def main() -> None:
     environment = os.environ | {"SOFYA_STATE_DIR": str(state)}
     first = [sofya, "--font-size", "10.5", "--pace", pace]
     # Those after the first go to the app that runs, and return at once.
-    asks = [first] + [[sofya]] * (int(tabs) - 1)
-    asks[-1] = [*asks[-1], "-e", *command]
+    asks = [first] + [[sofya, "new-session"]] * (int(tabs) - 1)
+    asks[-1] = [*(first if tabs == "1" else [sofya]), "-e", *command]
     app = subprocess.Popen(asks[0], env=environment)
     for number, ask in enumerate(asks[1:], start=1):
         while len(list(state.glob("panes/*.sock"))) < number:

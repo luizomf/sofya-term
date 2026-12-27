@@ -67,6 +67,10 @@ test-slow:
 app:
     tools/bundle.sh
 
+# What works without a window, tested on Linux in Docker
+test-linux:
+    tools/linux.sh
+
 # Memory, CPU and speed, beside another terminal: just bench sofya ghostty
 bench *terminals="sofya":
     cargo build --release --locked
