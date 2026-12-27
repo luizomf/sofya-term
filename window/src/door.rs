@@ -267,7 +267,13 @@ mod tests {
         let moment = Duration::from_millis(50);
         let asked = ask_within(&door, &Ask::Open(Errand::default()), [moment, moment]);
         assert_eq!(asked, Some(Err("the app that runs doesn't answer".into())));
-        assert!(!told.recv().unwrap().1.waits());
+        let (_, mut caller) = told.recv().unwrap();
+        let end = Instant::now() + LONGEST;
+        // A process that another test starts may hold its socket for a moment.
+        while caller.waits() {
+            assert!(Instant::now() < end, "it left");
+            thread::yield_now();
+        }
         let answered = thread::scope(|scope| {
             let asks = scope.spawn(|| ask_within(&door, &Ask::Open(Errand::default()), [moment, LONGEST]));
             let (_, mut caller) = told.recv().unwrap();
