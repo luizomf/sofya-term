@@ -102,7 +102,7 @@ progress of the pane in front.
 
 Programs can show images (the Kitty protocol, as in Ghostty: no sixel), still or moving, and keep 128
 MB of them in each of the terminal's two screens; the oldest go first. The window has its own copies of
-those in view. `kitten icat`, `timg`, yazi and
+those in view. One that would take more than that by itself doesn't show. `kitten icat`, `timg`, yazi and
 snacks.nvim do. In tmux they need `allow-passthrough on`, `timg` needs `-pk`, and snacks.nvim, when
 tmux has `extended-keys on`, needs `SNACKS_GHOSTTY=1` in its variables.
 
@@ -143,9 +143,13 @@ tmux says that it tells pastes apart, and then types them into whatever is in th
 you paste into `sh` or an old ssh there.
 
 A program may ask for an image by the name of its file, or of a piece of shared memory, as in Ghostty,
-and one far away, over ssh, may too. It hears whether that worked, never what's in there. Shared memory
-is removed once it's read. One that says that the file is temporary
-has it deleted, if it's in the temporary folder and has `tty-graphics-protocol` in its path.
+and one far away, over ssh, may too. It hears whether that worked, which tells it that the file is
+there and how large it is, never what's in there. And it can have two things deleted, whether or not
+they turn out to be images:
+
+- a piece of shared memory that you can read, whatever it's called;
+- a regular file in a temporary folder (`/tmp` or your own), if it says that the file is temporary and
+  its path has `tty-graphics-protocol` anywhere, the names of its folders included.
 
 ## Less safe than in Ghostty
 
@@ -163,7 +167,8 @@ has it deleted, if it's in the temporary folder and has `tty-graphics-protocol` 
 | `responsible` | makes the server the one that macOS asks about |
 | `notify` | shows notifications |
 | `kernel` | knows in which folder a shell is, and one start of the Mac from another |
-| `quit` | lets the window ask before the app quits |
+| `app` | what macOS asks and tells an app: whether it may quit, that it was opened again |
+| `canvas` | shows in the window what the GPU painted |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
 
 The compiler keeps them apart: the server can't draw and the window can't parse. The socket is

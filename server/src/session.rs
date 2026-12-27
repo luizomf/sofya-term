@@ -42,6 +42,7 @@ use sofya_wire::{Colors, Notice, Progress, Reply, Request, Rgb, Scroll, Size, St
 
 use crate::{
     Outcome,
+    gate::Gate,
     guest::{Guest, write_some},
     hand::{self, Hand},
     keys::encode,
@@ -59,14 +60,14 @@ const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
 const SCROLLBACK_LINES: usize = 30_000;
 /// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
 /// images go.
-const IMAGES: u64 = 128_000_000;
+pub const IMAGES: u64 = 128_000_000;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
 /// scrolls alone, colors, no cursor, and the mouse, the focus and the keys in its own terms.
 const TIDY: &str = "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004l\x1b[=0u\x1b[>4;0m";
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
-const OTHERS: [&str; 23] = [
+const OTHERS: [&str; 24] = [
     "ALACRITTY_",
     "COLORFGBG",
     "GHOSTTY_",
@@ -77,6 +78,7 @@ const OTHERS: [&str; 23] = [
     "KONSOLE_",
     "LC_TERMINAL",
     "LC_TERMINAL_VERSION",
+    "MallocLargeCache", // what the window that started the server wants of it alone
     "OMXTERM_",
     "STY",
     "TERMCAP",
@@ -332,6 +334,7 @@ struct Session {
     guests: Vec<Guest>,
     /// Bytes on their way to the program.
     outgoing: Vec<u8>,
+    gate: Gate,
     linger: Linger,
     /// Spent on output since the last frame.
     parsing: Duration,
@@ -354,12 +357,8 @@ impl Session {
         terminal.set_scrollback_max_bytes(Some(usize::MAX))?;
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
         // From wherever Ghostty takes them too. A program that shows a file only names it, and waits for
-        // an answer; the temporary ones are deleted once they're read, if their name says they may.
-        terminal
-            .set_kitty_image_storage_limit(Some(IMAGES))?
-            .allow_kitty_image_from_file(true)?
-            .allow_kitty_image_from_shared_mem(true)?
-            .set_kitty_image_temp_file_dir(Some(env::temp_dir().as_path()))?;
+        // an answer; `gate` says which files.
+        terminal.set_kitty_image_storage_limit(Some(IMAGES))?.allow_kitty_image_from_shared_mem(true)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
@@ -381,6 +380,7 @@ impl Session {
             size,
             guests,
             outgoing: vec![],
+            gate: Gate::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,
             stale: true,
@@ -525,7 +525,7 @@ impl Session {
                         self.linger.ends(true);
                     }
                     let arrived = Instant::now();
-                    self.terminal.vt_write(buffer.get(..read).unwrap_or_default());
+                    self.gate.write(&mut self.terminal, buffer.get(..read).unwrap_or_default())?;
                     last = Instant::now();
                     self.parsing += last - arrived;
                 }
@@ -804,6 +804,10 @@ fn give(window: &mut Guest, terminal: &Terminal<'_>, image: u32, picture: u64) -
 /// How large an image is, and its pixels, with four bytes for each.
 fn pixels<'g>(image: &'g Image<'_>) -> Option<([u32; 2], Cow<'g, [u8]>)> {
     let (size, data) = ([image.width().ok()?, image.height().ok()?], image.data().ok()??);
+    let expected = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?))?;
+    if expected as u64 > IMAGES {
+        return None; // more than a window draws at once
+    }
     let pixels: Cow<'_, [u8]> = match image.format().ok()? {
         ImageFormat::Rgba => data.into(),
         ImageFormat::Rgb => data.as_chunks().0.iter().flat_map(|[r, g, b]| [*r, *g, *b, 255]).collect(),
@@ -813,8 +817,7 @@ fn pixels<'g>(image: &'g Image<'_>) -> Option<([u32; 2], Cow<'g, [u8]>)> {
         ImageFormat::Gray => data.iter().flat_map(|level| [*level, *level, *level, 255]).collect(),
         _ => return None,
     };
-    let expected = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
-    (expected == Some(pixels.len()) && !pixels.is_empty()).then_some((size, pixels))
+    (expected == pixels.len() && !pixels.is_empty()).then_some((size, pixels))
 }
 
 const fn vt([r, g, b]: Rgb) -> VtRgb {

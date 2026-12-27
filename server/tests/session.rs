@@ -438,6 +438,22 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
 }
 
 #[test]
+fn a_file_that_would_hold_whoever_opens_it_is_refused() {
+    let script = "stty raw -echo; d=$(mktemp -d); mkfifo $d/pipe; printf abc > $d/tty-graphics-protocol; \
+                  ask() { printf '\\033_Ga=q,i=1,t=%s,f=24,s=1,v=1;%s\\033\\' $1 $(printf $2 | base64); \
+                  IFS= read -r -d '\\' answer; printf '%s\\r\\n' \"${answer#?}\"; }; \
+                  for file in pipe tty-graphics-protocol; do ask f $d/$file; ask t $d/$file; done; \
+                  ls $d; rm -r $d; echo done; sleep 60";
+    let server = Server::start("pipe", &sh(script));
+    let mut window = server.window();
+    window.see("done");
+    let text = window.frame.text();
+    assert_eq!(text.matches("unsupported medium").count(), 2, "{text}");
+    assert_eq!(text.matches("_Gi=1;OK").count(), 2, "a real one is still read: {text}");
+    assert!(!text.contains("tty-graphics-protocol"), "and deleted, when it's said to be temporary: {text}");
+}
+
+#[test]
 fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
     // More than the library lets in by itself, on the other screen and after a reset.
     let script = "f=$(mktemp); head -c 16000000 /dev/zero | tr '\\0' a > $f; \
@@ -902,10 +918,10 @@ fn programs_have_a_locale_when_nobody_chose_one() {
 /// tmux refuses to start where it finds TMUX, and others draw for the terminal they find named.
 #[test]
 fn what_the_terminal_around_us_said_of_itself_stays_out() {
-    let script = "env | grep -cE '^(TMUX|TMUX_PANE|TERMINFO|TERM_SESSION_ID|KITTY_PID|ZELLIJ)='; \
+    let script = "env | grep -cE '^(TMUX|TMUX_PANE|TERMINFO|TERM_SESSION_ID|KITTY_PID|ZELLIJ|MallocLargeCache)='; \
                   echo \"$TERM_PROGRAM, $TMUX_TMPDIR, $NO_COLOR.\"; cat";
     let around = |server: &mut Command| {
-        for name in ["TMUX", "TMUX_PANE", "TERMINFO", "TERM_SESSION_ID", "KITTY_PID", "ZELLIJ"] {
+        for name in ["TMUX", "TMUX_PANE", "TERMINFO", "TERM_SESSION_ID", "KITTY_PID", "ZELLIJ", "MallocLargeCache"] {
             server.env(name, "/not/ours");
         }
         server.envs([("TERM_PROGRAM", "other"), ("TMUX_TMPDIR", "mine"), ("NO_COLOR", "1")]);

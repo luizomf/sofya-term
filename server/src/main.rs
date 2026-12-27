@@ -9,10 +9,12 @@
 // A panic here takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+mod gate;
 mod guest;
 mod hand;
 mod keys;
 mod linger;
+mod png;
 mod screen;
 mod session;
 mod words;
@@ -24,11 +26,11 @@ use std::{
     io::Write,
 };
 
-use libghostty_vt::sys::{PNG_DECODER, RustPngDecoder};
+use libghostty_vt::sys::PNG_DECODER;
 use rustix::fs::{FlockOperation, flock};
 use sofya_wire::{Place, VERSIONS, listen};
 
-static PNG: RustPngDecoder = RustPngDecoder::new();
+static PNG: png::Decoder = png::Decoder::new();
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 

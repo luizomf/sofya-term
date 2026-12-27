@@ -278,6 +278,8 @@ fn start(place: &Place, session: &str, note: &Note, environment: &[(OsString, Os
         if !environment.is_empty() {
             server.env_clear().envs(environment.iter().map(|(name, value)| (name, value)));
         }
+        // Or macOS keeps hundreds of megabytes ready for it, for good, after an image that took them.
+        server.env("MallocLargeCache", "0");
         server.spawn()
     };
     // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
