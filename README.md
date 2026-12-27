@@ -27,6 +27,7 @@ target/release/sofya -e ssh somewhere              # something else than your sh
 target/release/sofya --session notes -e vim        # in a session with a name
 target/release/sofya --font-size 24
 target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
+target/release/sofya --help                        # the other options
 ```
 
 `just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock. It takes

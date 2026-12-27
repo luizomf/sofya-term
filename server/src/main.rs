@@ -1,11 +1,4 @@
-//! sofya-server: keeps a shell and the state of its terminal while windows come and go.
-//!
-//!     sofya-server [--responsible] [--session NAME] [COMMAND ARGS...]
-//!
-//! It starts the command, or the user's shell, when the first window says how big it is,
-//! and leaves when the command ends. Windows start it by themselves. With `--responsible`, macOS
-//! asks about it, and not about the window, when a program inside wants the microphone.
-
+#![doc = include_str!("usage.txt")]
 // A panic here takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
@@ -25,7 +18,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::Write,
+    io::{self, Write},
 };
 
 use libghostty_vt::sys::PNG_DECODER;
@@ -37,9 +30,19 @@ static PNG: png::Decoder = png::Decoder::new();
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome<()> {
+    let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
+    // Only the first: further on they may be the command's.
+    match arguments.peek().and_then(|first| first.to_str()) {
+        Some("--help") => return print(include_str!("usage.txt")),
+        Some("--version") => return print(concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
+        Some("--responsible" | "--session") => {}
+        Some(first) if first.starts_with('-') => {
+            return Err(format!("unknown argument {first}; sofya-server --help lists them all").into());
+        }
+        _ => {}
+    }
     #[cfg(target_os = "macos")]
     sofya_kernel::hear_signals();
-    let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());
         eprintln!("permissions given to the app will end with this window: {error}");
@@ -70,4 +73,8 @@ fn main() -> Outcome<()> {
     let ended = session::run(&listener, &command, &place.tab);
     fs::remove_file(&place.socket)?;
     ended
+}
+
+fn print(text: &str) -> Outcome<()> {
+    Ok(io::stdout().write_all(text.as_bytes())?)
 }

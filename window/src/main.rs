@@ -1,11 +1,4 @@
-//! Sofya Term: a window on a terminal that goes on without it.
-//!
-//!     sofya                        the tabs whose windows are gone, or a new one
-//!     sofya --session NAME         that one, even if another window has it
-//!     sofya -e COMMAND ARGS...     something else than your shell, in a tab of the app that runs
-//!     sofya --font-size PIXELS     without it, the one chosen last with Command + and -
-//!     sofya --pace FILE            log each frame: when, and milliseconds spent parsing and painting
-//!     sofya --shot FILE            open no window: save what it shows after two seconds as a PPM image
+#![doc = include_str!("usage.txt")]
 
 #[cfg(not(target_os = "macos"))]
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
@@ -48,7 +41,7 @@ use std::{
     ffi::OsStr,
     ffi::OsString,
     fs,
-    io::{self, IsTerminal as _},
+    io::{self, IsTerminal as _, Write as _},
     os::unix::fs::PermissionsExt,
     path::{self, PathBuf},
     process::{Command, ExitCode},
@@ -84,6 +77,9 @@ fn report(error: &dyn std::error::Error) {
 
 fn run() -> Outcome<()> {
     let options = parse(env::args_os().skip(1))?;
+    if let Some(text) = options.print {
+        return Ok(io::stdout().write_all(text.as_bytes())?);
+    }
     if let Some(path) = &options.shot {
         settings::load();
         return shot::take(&options, path);
@@ -105,10 +101,12 @@ fn is_for_a_tab(mut arguments: impl Iterator<Item = OsString>) -> bool {
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options { font_size: None, shot: None, pace: None, session: None, command: vec![] };
+    let mut options = Options { print: None, font_size: None, shot: None, pace: None, session: None, command: vec![] };
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
+            Some("--help") => options.print = Some(include_str!("usage.txt")),
+            Some("--version") => options.print = Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n")),
             Some("--font-size") => {
                 let size = value()?;
                 let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
@@ -124,12 +122,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
                 let program = options.command.first_mut().ok_or("-e needs a command")?;
                 *program = find(program, &env::var_os("PATH").unwrap_or_default()).into();
             }
-            _ => {
-                return Err(format!(
-                    "unknown argument {}; there are -e, --session, --font-size, --pace and --shot",
-                    argument.display()
-                ));
-            }
+            _ => return Err(format!("unknown argument {}; sofya --help lists them all", argument.display())),
         }
     }
     Ok(options)
@@ -163,6 +156,15 @@ mod tests {
         assert!(options.command[0].as_encoded_bytes().ends_with(b"vim"));
         assert_eq!(options.command[1..], ["--shot", "x"]);
         assert_eq!(options.shot, None);
+    }
+
+    #[test]
+    fn help_and_version_are_answered_unless_the_command_gets_them() {
+        let printed = |line: &str| parsed(line).unwrap().print;
+        assert!(printed("--help").unwrap().contains("sofya --session NAME"));
+        assert_eq!(printed("--font-size 11 --version"), Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n")));
+        assert_eq!(printed("-e git --help"), None);
+        assert_eq!(printed("--session notes -e git --version"), None);
     }
 
     #[test]

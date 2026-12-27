@@ -683,6 +683,33 @@ fn a_shell_that_leaves_something_running_ends_all_the_same() {
 }
 
 #[test]
+fn a_question_about_itself_is_answered_and_starts_nothing() {
+    for (argument, code, answer) in [
+        ("--help", 0, "sofya-server [--responsible]"),
+        ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
+        ("--tabs", 1, "unknown argument --tabs"),
+    ] {
+        let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
+        server.arg(argument).env("XDG_RUNTIME_DIR", &home).stdin(Stdio::null());
+        let mut process = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let end = Instant::now() + PATIENCE;
+        while process.try_wait().unwrap().is_none() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _ = process.kill(); // it took the question for a command, and waits for a window
+        let output = process.wait_with_output().unwrap();
+        let left = fs::read_dir(&home).unwrap().count();
+        fs::remove_dir_all(&home).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{argument}");
+        let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(said.contains(answer), "{argument}: {said}");
+        assert_eq!(left, 0, "{argument} left something behind");
+    }
+}
+
+#[test]
 fn a_held_frame_waits_for_the_program_to_let_go() {
     let script =
         "printf 'before\\033[?2026h'; sleep 0.3; printf ' half'; sleep 0.3; printf ' whole\\033[?2026l'; sleep 60";

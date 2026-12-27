@@ -1,0 +1,8 @@
+sofya-server: keeps a shell and the state of its terminal while windows come and go.
+
+    sofya-server [--responsible] [--session NAME] [COMMAND ARGS...]
+    sofya-server --help | --version
+
+It starts the command, or the user's shell, when the first window says how big it is,
+and leaves when the command ends. Windows start it by themselves. With --responsible, macOS
+asks about it, and not about the window, when a program inside wants the microphone.

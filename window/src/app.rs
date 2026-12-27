@@ -28,6 +28,8 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Options {
+    /// What to say, instead of opening a window.
+    pub print: Option<&'static str>,
     /// In logical pixels. None for the usual one.
     pub font_size: Option<f32>,
     /// Where to save a picture, instead of opening a window.
