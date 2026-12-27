@@ -197,6 +197,15 @@ pub struct Colors {
     pub palette: [Rgb; 16],
 }
 
+impl Colors {
+    /// Whether what isn't text is lighter than the text.
+    #[must_use]
+    pub fn is_light(&self) -> bool {
+        let level = |color: Rgb| color.map(u32::from).iter().sum::<u32>();
+        level(self.background) > level(self.foreground)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
     /// The key itself, wherever the layout puts its letter, by its W3C `code`: "`KeyA`", "Enter".

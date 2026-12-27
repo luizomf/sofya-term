@@ -363,7 +363,7 @@ impl Chrome {
 
 /// For a title that can be read.
 fn shade() -> Theme {
-    if settings::now().theme.is_light() { Theme::Light } else { Theme::Dark }
+    if settings::now().theme.colors.is_light() { Theme::Light } else { Theme::Dark }
 }
 
 /// The window's own, which shows through the bar.

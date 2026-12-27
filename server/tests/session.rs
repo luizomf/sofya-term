@@ -86,8 +86,11 @@ fn plain_shell(server: &mut Command) {
 }
 
 fn attach(version: u32) -> Request {
-    let colors = Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] };
-    Request::Attach { version, size: SIZE, colors: Box::new(colors) }
+    Request::Attach { version, size: SIZE, colors: Box::new(colors()) }
+}
+
+const fn colors() -> Colors {
+    Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] }
 }
 
 /// What a window is, without the pixels.
@@ -373,8 +376,21 @@ fn a_resize_reaches_the_program_and_the_screen() {
 
 #[test]
 fn a_program_that_asks_who_we_are_gets_an_answer() {
-    let server = Server::start("who", &sh("stty raw -echo; printf '\\033[c'; head -c 5 | tr '\\033' E; sleep 60"));
-    server.window().see("E[?62");
+    let server = Server::start("who", &sh("stty raw -echo; printf '\\033[c'; head -c 12 | tr '\\033' E; sleep 60"));
+    server.window().see("E[?62;22;52c"); // with colors, and a clipboard to copy to
+}
+
+/// Neovim picks its colors by it, and changes them along with the window.
+#[test]
+fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
+    let script = "stty raw -echo; printf '\\033[?996n\\033[?2031h'; head -c 9 | tr '\\033' E; \
+                  head -c 9 | tr '\\033' E; sleep 60";
+    let server = Server::start("scheme", &sh(script));
+    server.window().see("E[?997;2n");
+    let colors = Colors { foreground: [2; 3], background: [1; 3], ..colors() };
+    let mut window = server.stranger();
+    window.ask(&Request::Attach { version: *VERSIONS.end(), size: SIZE, colors: Box::new(colors) });
+    window.see("E[?997;1n");
 }
 
 /// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.

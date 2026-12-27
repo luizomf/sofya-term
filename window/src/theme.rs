@@ -84,12 +84,6 @@ impl Theme {
         }
         self
     }
-
-    /// Whether what isn't text is lighter than the text.
-    pub fn is_light(&self) -> bool {
-        let level = |color: Rgb| color.map(u32::from).iter().sum::<u32>();
-        level(self.colors.background) > level(self.colors.foreground)
-    }
 }
 
 /// So much of a color over the other.

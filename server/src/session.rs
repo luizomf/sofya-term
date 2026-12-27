@@ -22,15 +22,17 @@ use libghostty_vt::{
     Terminal,
     color::{PaletteIndex, Rgb as VtRgb},
     effect::{
-        ClipboardMime, ClipboardWrite, DesktopNotification, OnBell, OnClipboardWrite, OnDesktopNotification,
-        OnProgressReport, OnPtyWrite, OnSize, OnXtversion, ProgressReport, ProgressState, Replied,
+        ClipboardMime, ClipboardWrite, ConformanceLevel, DesktopNotification, DeviceAttributeFeature, DeviceAttributes,
+        DeviceType, OnBell, OnClipboardWrite, OnColorScheme, OnDesktopNotification, OnDeviceAttributes,
+        OnProgressReport, OnPtyWrite, OnSize, OnXtversion, PrimaryDeviceAttributes, ProgressReport, ProgressState,
+        Replied, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
     },
     focus,
     key::Encoder,
     kitty::graphics::{Image, ImageFormat},
     mode::Mode,
     paste,
-    report::SizeReportSize,
+    report::{ColorScheme, SizeReportSize},
     terminal::ScrollViewport,
 };
 use pty_process::blocking::{Command, Pts, Pty, open};
@@ -255,6 +257,7 @@ struct Stirred {
 /// What the terminal wants done, until it is, and what it asks about its window.
 struct Wishes {
     size: Size,
+    scheme: ColorScheme,
     /// For the program: answers to its questions (where is the cursor? who are you?), and pastes.
     say: Vec<u8>,
     /// Programs may write to the clipboard. Nobody answers one that wants to read it.
@@ -314,6 +317,32 @@ impl OnSize for Wishes {
     }
 }
 
+impl OnColorScheme for Wishes {
+    fn on_color_scheme(&mut self, _: &Terminal<'_>) -> Option<ColorScheme> {
+        Some(self.scheme)
+    }
+}
+
+impl OnDeviceAttributes for Wishes {
+    /// As Ghostty. What the library says by itself leaves out that programs may copy, and some, as
+    /// tmux, only do it where they're told so.
+    fn on_device_attributes(&mut self, _: &Terminal<'_>) -> Option<DeviceAttributes> {
+        const PRIMARY: PrimaryDeviceAttributes = PrimaryDeviceAttributes::new(
+            ConformanceLevel::LEVEL_2,
+            &[DeviceAttributeFeature::ANSI_COLOR, DeviceAttributeFeature::CLIPBOARD],
+        );
+        Some(DeviceAttributes {
+            primary: PRIMARY,
+            secondary: SecondaryDeviceAttributes {
+                device_type: DeviceType::VT220,
+                firmware_version: 10,
+                rom_cartridge: 0,
+            },
+            tertiary: TertiaryDeviceAttributes::default(),
+        })
+    }
+}
+
 impl OnClipboardWrite for Wishes {
     fn on_clipboard_write<'t>(&mut self, _: &'t Terminal<'_>, write: ClipboardWrite<'t>) -> Replied {
         let text = write.contents().find(|content| content.mime.starts_with(b"text/plain"));
@@ -366,13 +395,23 @@ impl Session {
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
         terminal
-            .register_effects(Wishes { size, say: vec![], copy: None, rang: false, notice: None, progress: None })?
+            .register_effects(Wishes {
+                size,
+                scheme: ColorScheme::Dark,
+                say: vec![],
+                copy: None,
+                rang: false,
+                notice: None,
+                progress: None,
+            })?
             .with_on_bell()?
             .with_on_desktop_notification()?
             .with_on_progress_report()?
             .with_on_pty_write()?
             .with_on_clipboard_write()?
             .with_on_size()?
+            .with_on_color_scheme()?
+            .with_on_device_attributes()?
             .with_on_xtversion()?;
         let mut session = Self {
             pty,
@@ -816,6 +855,14 @@ impl Session {
             .set_default_bg_color(Some(vt(colors.background)))?
             .set_default_cursor_color(Some(vt(colors.cursor)))?
             .set_default_color_palette(Some(palette))?;
+        let scheme = if colors.is_light() { ColorScheme::Light } else { ColorScheme::Dark };
+        let asked = self.terminal.mode(Mode::COLOR_SCHEME_REPORT)?;
+        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
+        if mem::replace(&mut wishes.scheme, scheme) != scheme && asked {
+            let mut report = [0; 16];
+            let length = scheme.encode(&mut report)?;
+            wishes.say.extend(report.iter().take(length));
+        }
         Ok(())
     }
 
