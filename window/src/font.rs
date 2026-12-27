@@ -32,10 +32,10 @@ use sofya_wire::Underline;
 
 use crate::{
     fit::{Area, Design, Fit, Metrics, Sizing},
-    icons, shapes,
+    icons, settings, shapes,
 };
 
-/// The first one installed wins.
+/// After the one in the settings. The first one installed wins.
 const FAMILIES: [&str; 2] = ["FiraCode Nerd Font", "Menlo"];
 /// For what it doesn't have, before anything the system may suggest: these keep to a grid. Only
 /// the first is asked for a bold or an italic, as in Ghostty, which brings its own copy of it.
@@ -111,7 +111,9 @@ pub struct Font {
 impl Font {
     /// `size` is in pixels.
     pub fn new(size: f64) -> Self {
-        let regular = FAMILIES.iter().find_map(|family| find(family, size)).expect("a Mac, which has Menlo");
+        let chosen = &settings::now().family;
+        let mut families = chosen.iter().map(String::as_str).chain(FAMILIES);
+        let regular = families.find_map(|family| find(family, size)).expect("a Mac, which has Menlo");
         let design = measure(&regular);
         let tallest = (' '..='~').map(|letter| ink(&shape(&letter.to_string(), &regular)));
         let tallest = tallest.reduce(|a, b| around(&a, &b)).map_or(0.0, |ink| ink.size.height);
@@ -341,6 +343,10 @@ impl Face {
         };
         Self { characters: Characters::of(&font), font, slanted, outline }
     }
+}
+
+pub fn is_installed(family: &str) -> bool {
+    find(family, 1.0).is_some()
 }
 
 /// None when it's not installed: the system answers with another one.

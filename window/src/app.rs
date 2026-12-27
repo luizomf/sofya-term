@@ -16,18 +16,20 @@ use crate::{
     door::{self, Ask, Caller, door},
     keys::{Shortcut, without_window},
     link::News,
+    memory,
     painter::Gpu,
     quit::{end_one, may_quit},
     report,
     sessions::{self, Errand, Session, note},
+    settings,
     tab::Told,
     window::{Area, Stay, Tabs, TerminalWindow, Wish},
 };
 
 #[derive(Clone)]
 pub struct Options {
-    /// In logical pixels.
-    pub font_size: f32,
+    /// In logical pixels. None for the usual one.
+    pub font_size: Option<f32>,
     /// Where to save a picture, instead of opening a window.
     pub shot: Option<PathBuf>,
     /// Where to write, for each frame, when it was drawn and how long that took.
@@ -39,6 +41,10 @@ pub struct Options {
 }
 
 impl Options {
+    pub fn font_size(&self) -> f32 {
+        self.font_size.unwrap_or_else(memory::font_size)
+    }
+
     /// What to show: the session that was asked for, or all there is.
     pub fn windows(&self) -> Outcome<Vec<Tabs>> {
         if self.session.is_none() && self.command.is_empty() { all() } else { Ok(vec![Tabs::one(self.one()?)]) }
@@ -144,7 +150,7 @@ impl App {
         let shown = tabs.sessions.get(tabs.shown);
         let mut stay = shown.map(|session| Stay::read(&note(&session.place))).unwrap_or_default();
         stay.area = stay.area.filter(|area| is_visible(events, area));
-        let font_size = self.windows.last().map_or(self.options.font_size, TerminalWindow::font_size);
+        let font_size = self.windows.last().map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         self.open(events, tabs, stay, font_size)
     }
 
@@ -152,7 +158,7 @@ impl App {
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
-        let font_size = beside.map_or(self.options.font_size, TerminalWindow::font_size);
+        let font_size = beside.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let session = sessions::start_new(beside.map(TerminalWindow::errand).unwrap_or_default())?;
         self.open(events, Tabs::one(session), stay, font_size)
     }
@@ -228,6 +234,14 @@ impl App {
         self.settle(events, opened);
     }
 
+    /// Shows what the settings say by now. Quitting would do it too, and end every shell.
+    fn reload(&mut self) {
+        let before = settings::now().size;
+        settings::load();
+        let size = Some(settings::now().size).filter(|size| size.total_cmp(&before).is_ne());
+        self.windows.iter_mut().for_each(|window| window.dress(size));
+    }
+
     /// A key that no window had.
     fn obey(&mut self, events: &ActiveEventLoop, shortcut: &Shortcut) {
         if self.windows.is_empty() && self.build.is_old() {
@@ -245,7 +259,7 @@ impl App {
     /// wrong, and otherwise says what did while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
         if let Some(last) = self.windows.last() {
-            self.options.font_size = last.font_size(); // for the one after it
+            self.options.font_size = Some(last.font_size()); // for the one after it
         }
         self.windows.retain(|window| !window.is_empty());
         match result {
@@ -375,6 +389,7 @@ impl ApplicationHandler<Told> for App {
                 let opened = self.open_beside(events, Some(id));
                 self.settle(events, opened);
             }
+            Some(Wish::Reload) => self.reload(),
             Some(Wish::Reopen) => {
                 let opened = self.undo_close(events);
                 self.settle(events, opened);

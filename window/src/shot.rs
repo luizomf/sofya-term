@@ -25,9 +25,9 @@ const SCALE: f32 = 2.0;
 
 pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let PhysicalSize { width, height } = SIZE.to_physical(SCALE.into());
-    let mut painter = painter(options.font_size * SCALE)?;
+    let mut painter = painter(options.font_size() * SCALE)?;
     let origin = origin(1, SCALE);
-    let size = grid_size([width, height], origin, painter.set_font_size(options.font_size * SCALE));
+    let size = grid_size([width, height], origin, painter.set_font_size(options.font_size() * SCALE));
     let session = options.one()?;
     let (tell, news) = mpsc::channel();
     let link = Link::open(session, size, move |news| {

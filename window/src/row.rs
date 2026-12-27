@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
-use sofya_wire::Rgb;
+use sofya_wire::{Colors, Rgb};
 
 use crate::{
     font::Image,
     label::Labels,
     painter::{Mark, Part},
-    theme::THEME,
+    settings,
+    theme::mix,
 };
 
 /// In logical pixels: above the tabs, their own height, between two of them, at both ends of the
@@ -109,13 +110,8 @@ impl Row {
 
 /// So much of the text's color over the background's.
 pub fn tint(share: f32) -> Rgb {
-    let mix = |axis: usize| {
-        let [from, to] = [THEME.background, THEME.foreground].map(|color| f32::from(color[axis]));
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's between two of them")]
-        let level = share.mul_add(to - from, from).round() as u8;
-        level
-    };
-    [mix(0), mix(1), mix(2)]
+    let Colors { background, foreground, .. } = settings::now().theme.colors;
+    mix(background, foreground, share)
 }
 
 /// A rectangle with round corners: the four quarters of a disc, and what is between them. One with

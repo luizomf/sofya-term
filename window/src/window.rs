@@ -40,11 +40,12 @@ use crate::{
     row,
     search::{Shown, Wanted},
     sessions::{Errand, Session, write_note},
+    settings,
     tab::{NAME, Tab, Told, one_line},
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
-/// Of the letters, in logical pixels.
+/// Of the letters, in logical pixels, when the settings don't say.
 pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
 /// Around the text, in logical pixels.
@@ -74,6 +75,8 @@ pub enum Wish {
     CloseAll,
     /// The shell of the tab that shows.
     End,
+    /// To read the settings again.
+    Reload,
 }
 
 /// Where the contents of a window are, in physical pixels.
@@ -705,6 +708,7 @@ impl TerminalWindow {
             Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
             Shortcut::End => return Some(Wish::End),
+            Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),
             Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
             Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),
@@ -727,7 +731,7 @@ impl TerminalWindow {
             Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
-            Shortcut::OwnSize => self.set_font_size(FONT_SIZE),
+            Shortcut::OwnSize => self.set_font_size(settings::now().size),
             Shortcut::Bar => self.chrome.toggle_bar(),
             Shortcut::Emoji => pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
@@ -741,6 +745,15 @@ impl TerminalWindow {
             }
         }
         None
+    }
+
+    /// Shows the theme and the font that the settings have by now, and a size if it's a new one.
+    pub fn dress(&mut self, size: Option<f32>) {
+        self.chrome.dress();
+        self.painter.renew_font();
+        self.font_size = size.unwrap_or(self.font_size);
+        self.tabs.iter().for_each(Tab::dress);
+        self.fit();
     }
 
     fn set_font_size(&mut self, size: f32) {

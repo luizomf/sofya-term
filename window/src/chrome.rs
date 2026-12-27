@@ -7,7 +7,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
 use objc2_foundation::{NSUserDefaults, ns_string};
 use sofya_canvas::Canvas;
-use sofya_wire::{Progress, State};
+use sofya_wire::{Colors, Progress, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, MouseButton, WindowEvent},
@@ -19,7 +19,8 @@ use crate::{
     painter::Mark,
     row::{self, Look, Row},
     search::{self, Shown},
-    theme::THEME,
+    settings,
+    theme::mix,
 };
 
 /// How far from the top the mouse makes the handle show, in logical pixels.
@@ -98,14 +99,13 @@ impl Chrome {
             .with_titlebar_transparent(true)
             .with_title_hidden(true)
             .with_titlebar_buttons_hidden(true)
-            .with_theme(Some(Theme::Dark)) // for a title that can be read on black
+            .with_theme(Some(shade()))
     }
 
     /// `take_drop` gets the text of what is dragged into the window.
     pub fn new(window: Arc<Window>, take_drop: impl Fn(String) + 'static) -> Self {
-        // The bar has no color of its own, and the window's shows through.
         if let Some(native) = native(&window) {
-            native.setBackgroundColor(Some(&NSColor::blackColor()));
+            native.setBackgroundColor(Some(&background()));
             // Or the system goes on dragging it by where the bar would be: the first rows of text.
             native.setMovable(false);
             if let Some(view) = native.contentView() {
@@ -132,6 +132,15 @@ impl Chrome {
             pressed: None,
             dragging: false,
             lent: 0,
+        }
+    }
+
+    /// Takes the colors that the settings have by now.
+    pub fn dress(&mut self) {
+        self.drawn = None;
+        self.window.set_theme(Some(shade()));
+        if let Some(native) = native(&self.window) {
+            native.setBackgroundColor(Some(&background()));
         }
     }
 
@@ -352,6 +361,17 @@ impl Chrome {
     }
 }
 
+/// For a title that can be read.
+fn shade() -> Theme {
+    if settings::now().theme.is_light() { Theme::Light } else { Theme::Dark }
+}
+
+/// The window's own, which shows through the bar.
+fn background() -> Retained<NSColor> {
+    let [red, green, blue] = settings::now().theme.colors.background.map(|level| f64::from(level) / 255.0);
+    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
+}
+
 /// Whether what the mouse does now is the second click of two.
 fn is_double_click() -> bool {
     let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
@@ -378,13 +398,13 @@ fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
 /// doesn't know. It stands still: one that moved would be drawn all the time that a program works, which costs more
 /// than most programs do.
 fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
-    let [_, red, _, yellow, blue, ..] = THEME.palette;
+    let Colors { palette: [_, red, _, yellow, blue, ..], background, .. } = settings::now().theme.colors;
     let color = match state {
         State::Going => blue,
         State::Failed => red,
         State::Paused => yellow,
     };
-    let color = if percent.is_some() { color } else { color.map(|level| level / 2) };
+    let color = if percent.is_some() { color } else { mix(background, color, 0.5) };
     let width = row.width * u32::from(percent.unwrap_or(100).min(100)) / 100;
     let size = [u16::try_from(width).unwrap_or(u16::MAX), if row.scale < 1.5 { 1 } else { 2 } * LINE];
     Mark { at: [0, row::height(row.tabs, row.scale)], size, color, image: None }
@@ -392,7 +412,7 @@ fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
 
 /// Each is a square without its corners: at this size, a circle.
 fn dots([middle, top]: [i16; 2], scale: i16) -> [Mark; 6] {
-    let color = THEME.foreground.map(|level| level / 10 * 7);
+    let color = row::tint(0.7);
     let size = DOT * scale.unsigned_abs();
     let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];
     let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color, image: None };

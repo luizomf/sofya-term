@@ -83,6 +83,14 @@ impl Tab {
         }
     }
 
+    /// Tells the server of a new theme.
+    pub fn dress(&self) {
+        self.link.attach(self.grid);
+        if let Some(search) = &self.search {
+            self.link.send(&Request::Search(search.text().into()));
+        }
+    }
+
     /// Where its shell is, or was when somebody last looked.
     pub fn folder(&self) -> Option<PathBuf> {
         folder(&self.place).or_else(|| self.note.folder.clone())

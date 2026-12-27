@@ -15,7 +15,7 @@ use sofya_wire::{Frame, Inbox, Notice, Place, Reply, Request, Size, VERSIONS, pa
 use crate::{
     Outcome,
     sessions::{Claim, Session, how_to_end, version},
-    theme::THEME,
+    settings,
 };
 
 /// How often a link that nobody looks at takes what came. The server makes no frame before the last
@@ -77,7 +77,7 @@ impl Link {
         // With none in common, the server says so itself.
         let version = version(&place).unwrap_or(*VERSIONS.end());
         let mut link = Self { stream, version, frame: Arc::default(), pace: Arc::default(), thread: None };
-        link.send(&Request::Attach { version, size, colors: Box::new(THEME) });
+        link.attach(size);
         let (stream, frame, pace) = (link.stream.try_clone()?, Arc::clone(&link.frame), Arc::clone(&link.pace));
         let thread = thread::Builder::new().name("link".into()).spawn(move || {
             let news = follow(stream, &claim, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
@@ -85,6 +85,13 @@ impl Link {
         })?;
         link.thread = Some(thread);
         Ok(link)
+    }
+
+    /// The first request, and again when the theme changes: servers of any version take it for that too.
+    /// It ends a search.
+    pub fn attach(&self, size: Size) {
+        let colors = Box::new(settings::now().theme.colors.clone());
+        self.send(&Request::Attach { version: self.version, size, colors });
     }
 
     /// What an older server doesn't know is left out: it would hang up, and leave its shell with no

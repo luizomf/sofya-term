@@ -26,6 +26,8 @@ pub enum Shortcut {
     Bigger,
     Smaller,
     OwnSize,
+    /// Reads the settings again.
+    Reload,
     FullScreen,
     /// Shows the title bar, or hides it.
     Bar,
@@ -71,6 +73,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
+        Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
         // These and no other, since it can't be undone.
@@ -254,6 +257,7 @@ mod tests {
         assert_eq!(find("f", command | ModifiersState::CONTROL), Some(Shortcut::FullScreen));
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Bar));
         assert_eq!(find("d", command), None);
+        assert_eq!(find(",", command | ModifiersState::SHIFT), Some(Shortcut::Reload));
         let space = |modifiers| find_shortcut(&Logical::Named(NamedKey::Space), modifiers);
         assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
         assert_eq!(space(ModifiersState::CONTROL), None, "which programs know");

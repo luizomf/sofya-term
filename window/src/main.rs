@@ -33,6 +33,7 @@ mod quit;
 mod row;
 mod search;
 mod sessions;
+mod settings;
 mod shapes;
 mod shot;
 mod tab;
@@ -52,7 +53,7 @@ use std::{
 use app::Options;
 use door::{Ask, door};
 use sessions::Errand;
-use window::{FONT_SIZE, FONT_SIZES};
+use window::FONT_SIZES;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -75,6 +76,7 @@ fn report(error: &dyn std::error::Error) {
 fn run() -> Outcome<()> {
     let options = parse(env::args_os().skip(1))?;
     if let Some(path) = &options.shot {
+        settings::load();
         return shot::take(&options, path);
     }
     if is_for_a_tab(env::args_os().skip(1)) {
@@ -84,6 +86,7 @@ fn run() -> Outcome<()> {
             return answer.map_err(Into::into);
         }
     }
+    settings::load();
     app::run(options)
 }
 
@@ -93,20 +96,14 @@ fn is_for_a_tab(mut arguments: impl Iterator<Item = OsString>) -> bool {
 }
 
 fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, String> {
-    let mut options = Options {
-        font_size: memory::font_size().filter(|size| FONT_SIZES.contains(size)).unwrap_or(FONT_SIZE),
-        shot: None,
-        pace: None,
-        session: None,
-        command: vec![],
-    };
+    let mut options = Options { font_size: None, shot: None, pace: None, session: None, command: vec![] };
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
             Some("--font-size") => {
                 let size = value()?;
                 let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
-                options.font_size = size.ok_or("--font-size goes from 4 to 100")?;
+                options.font_size = Some(size.ok_or("--font-size goes from 4 to 100")?);
             }
             Some("--shot") => options.shot = Some(value()?.into()),
             Some("--pace") => options.pace = Some(value()?.into()),
@@ -153,7 +150,7 @@ mod tests {
     #[test]
     fn everything_after_e_belongs_to_the_command() {
         let options = parsed("--font-size 11 -e vim --shot x").unwrap();
-        assert!((options.font_size - 11.0).abs() < f32::EPSILON);
+        assert_eq!(options.font_size, Some(11.0));
         assert!(options.command[0].as_encoded_bytes().ends_with(b"vim"));
         assert_eq!(options.command[1..], ["--shot", "x"]);
         assert_eq!(options.shot, None);

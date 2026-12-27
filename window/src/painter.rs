@@ -13,7 +13,8 @@ use crate::{
     font::{self, Image, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
     pictures::Pictures,
-    theme::{CURRENT, FOUND, Pair, SELECTED},
+    settings,
+    theme::{CURRENT, FOUND, Pair},
 };
 
 #[repr(C)]
@@ -166,6 +167,11 @@ impl Painter {
             self.glyphs = Glyphs::new(size);
         }
         self.glyphs.metrics().cell
+    }
+
+    /// Takes the font that the settings have by now.
+    pub fn renew_font(&mut self) {
+        self.glyphs = Glyphs::new(self.glyphs.size());
     }
 
     /// Paints `scene`, and `marks` over it, on the whole of `target`, which is `size` pixels.
@@ -441,11 +447,12 @@ fn compose(
         };
         [along(col, width, origin[0]), along(row, height, origin[1])]
     };
+    let selected = settings::now().theme.selected;
     quads.clear();
     quads.push(Quad::solid([0, 0], [u16::MAX >> 1; 2], frame.background));
     let mut layers = Layers { back: quads.len(), ..Layers::default() };
 
-    backgrounds(frame, [width, height], place, quads);
+    backgrounds(frame, selected, [width, height], place, quads);
     layers.below_text = quads.len();
     if let Some(link) = link {
         let first = usize::from(link.start[1]) * usize::from(frame.cols) + usize::from(link.start[0]);
@@ -478,9 +485,9 @@ fn compose(
     for (y, row) in frame.rows().enumerate() {
         inks.clear();
         inks.extend(row.iter().map(|cell| cell.fg));
-        for ([start, end], Pair { foreground, .. }) in covers(frame, y) {
+        for ([start, end], Pair { foreground, .. }) in covers(frame, y, selected) {
             let covered = inks.iter_mut().take(usize::from(end) + 1).skip(start.into());
-            covered.for_each(|ink| *ink = *foreground);
+            covered.for_each(|ink| *ink = foreground);
         }
         for (x, (cell, ink)) in row.iter().zip(&inks).enumerate() {
             write(cell, roomy(row, x), place(x, y), *ink, quads)?;
@@ -536,6 +543,7 @@ fn compose(
 /// Those of the cells that have one, and of what's found or selected.
 fn backgrounds(
     frame: &Frame,
+    selected: Pair,
     [width, height]: [u16; 2],
     place: impl Fn(usize, usize) -> [i16; 2],
     quads: &mut Vec<Quad>,
@@ -549,9 +557,9 @@ fn backgrounds(
             }
             x += run.len();
         }
-        for ([start, end], Pair { background, .. }) in covers(frame, y) {
+        for ([start, end], Pair { background, .. }) in covers(frame, y, selected) {
             let cells = end.saturating_sub(start).saturating_add(1);
-            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], *background));
+            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], background));
         }
     }
 }
@@ -597,11 +605,11 @@ const fn style(cell: &Cell, spare: bool) -> Style {
 
 /// What has other colors than its own in this row, from its first column to its last: what a search
 /// found, and over it what's selected.
-fn covers(frame: &Frame, row: usize) -> impl Iterator<Item = ([u16; 2], &'static Pair)> {
+fn covers(frame: &Frame, row: usize, selected: Pair) -> impl Iterator<Item = ([u16; 2], Pair)> {
     let spans = frame.matches.iter().flat_map(|matches| &matches.spans);
     let found = spans.filter(move |span| usize::from(span.row) == row);
-    let found = found.map(|span| (span.cols, if span.current { &CURRENT } else { &FOUND }));
-    found.chain(frame.selected.get(row).copied().flatten().map(|cols| (cols, &SELECTED)))
+    let found = found.map(|span| (span.cols, if span.current { CURRENT } else { FOUND }));
+    found.chain(frame.selected.get(row).copied().flatten().map(move |cols| (cols, selected)))
 }
 
 /// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and it
@@ -628,7 +636,9 @@ mod tests {
     use sofya_wire::{Cursor, Extras, Matches, Picture, Placement, Span};
 
     use super::*;
-    use crate::shot;
+    use crate::{shot, theme::OWN};
+
+    const SELECTED: Pair = OWN.selected;
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         quads_composing(frame, cursor, "")

@@ -7,7 +7,7 @@ the window, or let it crash, and what was running goes on: the next window finds
 
 It has colors, styles, wide characters, icons, emoji, scrollback (the wheel), resizing, dead
 keys and input methods, and Option as Alt on the left. The mouse selects, or goes to the program
-that asks for it. The font and the theme are all there is to choose, for now in the code.
+that asks for it. The font and the theme are all there is to choose.
 
 ## Run
 
@@ -50,6 +50,36 @@ the tab. An ssh from before the network was up is one Enter away.
 The window needs a Mac, because Core Text draws its letters. The server is meant to run on
 Linux too, and nobody tried yet.
 
+## Settings
+
+There are two, the theme and the font, in `~/.config/sofya/settings.json` (or in `$XDG_CONFIG_HOME`). With
+no file, or without one of them, Sofya has its own.
+
+```json
+{
+  "theme": "~/themes/nord.json",
+  "font": { "family": "FiraCode Nerd Font", "size": 13 }
+}
+```
+
+A theme is a file with 21 colors, and its path starts at home, or in the folder of the settings:
+
+```json
+{
+  "colors": {
+    "background": "#000000", "foreground": "#f0f0ff", "cursor": "#f0f0ff",
+    "selectionBackground": "#505064", "selectionForeground": "#f0f0ff",
+    "black": "#000000", "red": "#ff80aa", "green": "#00ffbf", "yellow": "#ffd480",
+    "blue": "#80aaff", "magenta": "#e2a1f7", "cyan": "#80d4ff", "white": "#f0f0ff",
+    "brightBlack": "#505068", "brightRed": "#ff99bb", "brightGreen": "#66ffd9", "brightYellow": "#fee59a",
+    "brightBlue": "#99bbff", "brightMagenta": "#ebb4fd", "brightCyan": "#99ddff", "brightWhite": "#ffffff"
+  }
+}
+```
+
+Shift Command , reads them again, for the shells that are open too. Sofya never writes in these files. It
+says which field is wrong, and goes on without that one.
+
 ## Keys and mouse
 
 | | |
@@ -64,7 +94,8 @@ Linux too, and nobody tried yet.
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
 | Command Page Up, Command Page Down | a page at a time |
 | Control Command Space, or the Globe key | pick an emoji |
-| Command +, Command -, Command 0 | larger, smaller and ordinary letters, remembered |
+| Command +, Command -, Command 0 | larger letters, smaller, and back to the size in the settings; remembered |
+| Shift Command , | read the settings again |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
 | Command T | a new shell in the same folder, in a tab, or in a window if there's none |

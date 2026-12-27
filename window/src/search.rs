@@ -7,7 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use crate::{
     painter::{Mark, Part},
     row::{Look, rounded, tint, whole},
-    theme::{SELECTED, THEME},
+    settings,
 };
 
 /// In logical pixels: the bar, how far it is from the edges, and what's around its text.
@@ -128,6 +128,7 @@ impl Shown {
     /// `area` is the bar's.
     pub fn marks(&self, area: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
         let [left, top, width, height] = area;
+        let theme = &settings::now().theme;
         let mut marks = rounded([left, top], [width, height], &look.disc, tint(BAR));
         let baseline = f64::from(top) + f64::from(height) / 2.0 + f64::from(look.labels.cap_height()) / 2.0;
         let (padding, right) = (f64::from(PADDING * scale), f64::from(left + width));
@@ -148,7 +149,7 @@ impl Shown {
             image: None,
         };
         if self.all && !self.text.is_empty() {
-            marks.push(line(room[0], end, SELECTED.background));
+            marks.push(line(room[0], end, theme.selected.background));
         }
         let count = look.labels.tail(&self.count, count, baseline).0;
         for (letters, color) in [(letters, color), (count, FAINT)] {
@@ -160,7 +161,7 @@ impl Shown {
             }));
         }
         if self.caret {
-            marks.push(line(end, end + f64::from(scale.max(1.0)), THEME.cursor));
+            marks.push(line(end, end + f64::from(scale.max(1.0)), theme.colors.cursor));
         }
         marks
     }
