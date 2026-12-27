@@ -56,6 +56,35 @@ pub fn front(process: u32) -> Option<u32> {
     (front != 0).then_some(front) // the first of a group gives it its number
 }
 
+/// What a process of this user was started with, its own name first, each part as it was given: what `ps`
+/// prints doesn't say where one ends.
+#[must_use]
+pub fn arguments(process: u32) -> Option<Vec<OsString>> {
+    let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, process.try_into().ok()?];
+    // SAFETY: it only answers with a number: how long all the arguments of a program may be.
+    let most = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
+    let mut answer = vec![0_u8; usize::try_from(most).ok()?];
+    let mut size = answer.len();
+    // SAFETY: the question has three parts, `size` is how much there's room for, and nothing is set.
+    let failed = unsafe {
+        libc::sysctl(question.as_mut_ptr(), 3, answer.as_mut_ptr().cast(), &raw mut size, ptr::null_mut(), 0)
+    };
+    answer.truncate(size);
+    if failed == 0 { split_arguments(&answer) } else { None }
+}
+
+/// How many there are, the file that runs, as many nulls as it takes to align what follows, and then the
+/// arguments. After them comes the environment, which is nobody's business.
+fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
+    let (count, rest) = answer.split_first_chunk()?;
+    let count = usize::try_from(c_int::from_ne_bytes(*count)).ok()?;
+    let rest = &rest[rest.iter().position(|byte| *byte == 0)?..];
+    let rest = &rest[rest.iter().position(|byte| *byte != 0)?..];
+    let arguments: Vec<_> =
+        rest.split(|byte| *byte == 0).take(count).map(|one| OsString::from_vec(one.into())).collect();
+    (arguments.len() == count).then_some(arguments)
+}
+
 /// The file that a process runs.
 #[must_use]
 pub fn program(process: u32) -> Option<PathBuf> {
@@ -114,6 +143,17 @@ mod tests {
         sleep.wait().unwrap();
         assert_eq!((folder(sleep.id()), program(sleep.id()), front(sleep.id())), (None, None, None), "it's gone");
         fs::remove_dir(&place).unwrap();
+    }
+
+    #[test]
+    fn an_answer_cut_short_is_none() {
+        let answer = [&1_i32.to_ne_bytes()[..], b"/bin/sh\0\0\0sh\0A=1\0"].concat();
+        assert_eq!(split_arguments(&answer), Some(vec!["sh".into()]));
+        for length in [0, 3, 4, 8, 11, 13] {
+            assert_eq!(split_arguments(&answer[..length]), None, "{length}");
+        }
+        let more = [&9_i32.to_ne_bytes()[..], b"/bin/sh\0sh\0"].concat();
+        assert_eq!(split_arguments(&more), None);
     }
 
     #[test]

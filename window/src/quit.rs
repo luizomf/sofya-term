@@ -1,7 +1,7 @@
 //! What ends shells: Command Q all of them, and Shift Command W the one that shows. The user is asked
 //! first when something runs in them, or when some have no window: they're easily forgotten.
 
-use std::{collections::HashMap, path::Path, process::Command};
+use std::{collections::HashMap, ffi::OsString, path::Path, process::Command};
 
 use rustix::process::{Pid, Signal, kill_process};
 use sofya_app::{Question, ask};
@@ -135,12 +135,12 @@ fn word(line: &str) -> Option<(&str, &str)> {
 fn what_runs(servers: &[Server]) -> Vec<String> {
     let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
     let listed = listed.map(|listed| String::from_utf8_lossy(&listed.stdout).into_owned()).unwrap_or_default();
-    busy(servers, &parse(&listed))
+    busy(servers, &parse(&listed), |process| host(&sofya_kernel::arguments(process)?).map(Into::into))
 }
 
 /// What would be lost: the names of programs that aren't a shell waiting for its user. A server
 /// that isn't among the processes means that they're not all there, and nobody can tell.
-fn busy(servers: &[Server], processes: &[Process<'_>]) -> Vec<String> {
+fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Option<String>) -> Vec<String> {
     if servers.iter().any(|server| processes.iter().all(|process| process.id != server.process)) {
         return vec!["something that Sofya could not see".into()];
     }
@@ -161,7 +161,7 @@ fn busy(servers: &[Server], processes: &[Process<'_>]) -> Vec<String> {
                     program => {
                         // Two of these would look the same. Nothing else that it was started with is
                         // shown: there may be a password.
-                        let host = host(process.line).filter(|_| program == "ssh");
+                        let host = if program == "ssh" { host(process.id) } else { None };
                         let host = host.map(|host| format!(" to {host}")).unwrap_or_default();
                         busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no window)" }));
                     }
@@ -178,14 +178,18 @@ fn name(line: &str) -> &str {
     Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or(program).trim_start_matches('-')
 }
 
-/// Where an ssh goes. None if that doesn't look like the name of a host.
-fn host(line: &str) -> Option<&str> {
-    let mut words = line.split_whitespace().skip(1);
+/// Where an ssh goes, by what it was started with. None if that doesn't look like the name of a host.
+fn host(arguments: &[OsString]) -> Option<&str> {
+    let (program, mut words) = arguments.split_first().map(|(program, words)| (program, words.iter()))?;
+    if name(program.to_str()?) != "ssh" {
+        return None; // the one that was listed has just left, and this one took its number
+    }
     while let Some(word) = words.next() {
+        let word = word.to_str()?;
         let Some(options) = word.strip_prefix('-') else {
             let host = word.rsplit_once('@').map_or(word, |(_, host)| host);
             let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte);
-            return Some(host).filter(|host| host.bytes().all(is_part));
+            return Some(host).filter(|host| !host.is_empty() && host.bytes().all(is_part));
         };
         if options.find(|option| VALUED.contains(option)).is_some_and(|at| at + 1 == options.len()) {
             words.next();
@@ -217,7 +221,8 @@ mod tests {
 
     fn found(listed: &str) -> Vec<String> {
         let servers = [server(10, true), server(20, false)];
-        busy(&servers, &parse(&format!("10 1 ?? sofya-server\n20 1 ?? sofya-server\n{listed}")))
+        let host = |process| (process == 13).then(|| "somewhere".into());
+        busy(&servers, &parse(&format!("10 1 ?? sofya-server\n20 1 ?? sofya-server\n{listed}")), host)
     }
 
     #[test]
@@ -245,26 +250,45 @@ mod tests {
 
     #[test]
     fn an_ssh_says_where_it_goes_and_nothing_else() {
-        for (line, shown) in [
-            ("ssh somewhere", "ssh to somewhere"),
-            ("/usr/bin/ssh -tt -p 22 -i key me@some.where tmux attach", "ssh to some.where"),
-            ("ssh -p22 -4Cl me ::1", "ssh to ::1"),
-            ("ssh -o SetEnv TOKEN=secret somewhere", "ssh"),
-            ("ssh ssh://me:secret@somewhere", "ssh to somewhere"),
-            ("ssh", "ssh"),
-            ("sshpass -p secret ssh somewhere", "sshpass"),
-            ("mysql -psecret somewhere", "mysql"),
+        let listed = "\
+            11 10 ttys001 ssh -o User secret somewhere\n\
+            12 10 ttys001 sshpass -p secret ssh somewhere\n\
+            13 10 ttys001 /usr/bin/ssh -o User secret somewhere\n\
+            14 10 ttys001 mysql -psecret somewhere\n";
+        assert_eq!(found(listed), ["ssh", "sshpass", "ssh to somewhere", "mysql"], "only one of them could be read");
+    }
+
+    #[test]
+    fn the_host_of_an_ssh_is_no_other_word() {
+        for (arguments, shown) in [
+            (&["ssh", "somewhere"][..], Some("somewhere")),
+            (&["/usr/bin/ssh", "-tt", "-p", "22", "-i", "key", "me@some.where", "tmux", "attach"], Some("some.where")),
+            (&["ssh", "-p22", "-4Cl", "me", "::1"], Some("::1")),
+            (&["ssh", "-o", "ProxyCommand=connect --password secret %h %p", "me:pw@real.host"], Some("real.host")),
+            (&["ssh", "-oProxyCommand=connect --password secret", "real.host"], Some("real.host")),
+            (&["ssh", "-o", "User secret", "real.host"], Some("real.host")),
+            (&["ssh", "-o", "SendEnv A B", "-E", "/logs/my log", "real.host"], Some("real.host")),
+            (&["ssh", "-o", "", "--", "real.host", "secret"], Some("real.host")),
+            (&["ssh", "ssh://me:secret@somewhere"], Some("somewhere")),
+            (&["ssh", "ssh://me:secret@somewhere:22/"], None),
+            (&["ssh", "me:secret word"], None),
+            (&["ssh", ""], None),
+            (&["ssh", "-o"], None),
+            (&["ssh"], None),
+            (&["mysql", "secret"], None),
+            (&[], None),
         ] {
-            assert_eq!(found(&format!("11 10 ttys001 {line}\n")), [shown], "{line}");
+            let arguments: Vec<_> = arguments.iter().map(OsString::from).collect();
+            assert_eq!(host(&arguments), shown, "{arguments:?}");
         }
     }
 
     #[test]
     fn it_asks_when_it_cannot_tell() {
         let servers = [server(10, true)];
-        assert_eq!(busy(&servers, &parse("")).len(), 1, "ps failed");
-        assert_eq!(busy(&servers, &parse("11 1 ?? something\n")).len(), 1);
-        assert_eq!(busy(&[], &parse("")), [""; 0], "nothing to lose");
+        assert_eq!(busy(&servers, &parse(""), |_| None).len(), 1, "ps failed");
+        assert_eq!(busy(&servers, &parse("11 1 ?? something\n"), |_| None).len(), 1);
+        assert_eq!(busy(&[], &parse(""), |_| None), [""; 0], "nothing to lose");
     }
 
     #[test]
