@@ -134,7 +134,7 @@ fn word(line: &str) -> Option<(&str, &str)> {
 
 fn what_runs(servers: &[Server]) -> Vec<String> {
     let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
-    let listed = listed.map(|listed| String::from_utf8_lossy(&listed.stdout).into_owned()).unwrap_or_default();
+    let listed = listed.map_or_default(|listed| String::from_utf8_lossy(&listed.stdout).into_owned());
     busy(servers, &parse(&listed), |process| host(&sofya_kernel::arguments(process)?).map(Into::into))
 }
 
@@ -162,7 +162,7 @@ fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Opt
                         // Two of these would look the same. Nothing else that it was started with is
                         // shown: there may be a password.
                         let host = if program == "ssh" { host(process.id) } else { None };
-                        let host = host.map(|host| format!(" to {host}")).unwrap_or_default();
+                        let host = host.map_or_default(|host| format!(" to {host}"));
                         busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no window)" }));
                     }
                 }

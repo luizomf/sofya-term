@@ -1,0 +1,5 @@
+# The version that Cargo.toml promises, so that what builds here builds for whoever clones it.
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

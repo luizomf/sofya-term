@@ -148,7 +148,7 @@ impl App {
     /// As the one that showed was.
     fn reopen(&mut self, events: &ActiveEventLoop, tabs: Tabs) -> Outcome<()> {
         let shown = tabs.sessions.get(tabs.shown);
-        let mut stay = shown.map(|session| Stay::read(&note(&session.place))).unwrap_or_default();
+        let mut stay = shown.map_or_default(|session| Stay::read(&note(&session.place)));
         stay.area = stay.area.filter(|area| is_visible(events, area));
         let font_size = self.windows.last().map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         self.open(events, tabs, stay, font_size)
@@ -159,7 +159,7 @@ impl App {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
-        let session = sessions::start_new(beside.map(TerminalWindow::errand).unwrap_or_default())?;
+        let session = sessions::start_new(beside.map_or_default(TerminalWindow::errand))?;
         self.open(events, Tabs::one(session), stay, font_size)
     }
 

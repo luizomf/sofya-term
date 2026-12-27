@@ -11,8 +11,14 @@ that asks for it. The font and the theme are all there is to choose.
 
 ## Run
 
-It needs Rust 1.96 and Zig 0.17 (`brew install rustup zig`). The first build downloads the
-source of libghostty-vt from ghostty.org, checks its hash and compiles it.
+It takes a Mac: macOS 13 is the oldest that the app accepts, and nobody tried one that old yet. To
+build it:
+
+- Rust, by [rustup](https://rustup.rs), which gets the version in `rust-toolchain.toml` by itself.
+- [Zig](https://ziglang.org/download/) 0.17, which `brew install zig` has today.
+- Xcode's command line tools (`xcode-select --install`).
+
+The first build downloads the source of libghostty-vt from ghostty.org, checks its hash and compiles it.
 
 ```sh
 cargo build --release                              # both programs, which stay side by side
@@ -23,7 +29,8 @@ target/release/sofya --font-size 24
 target/release/sofya --shot window.ppm             # no window: a picture of it after two seconds
 ```
 
-`just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock.
+`just app` makes `target/Sofya.app`, with both programs in it, to open from the Dock. It takes
+`brew install just`, and `just setup` once.
 
 A session ends when its shell does, and goes on when its window is closed or crashes.
 Opening Sofya brings back every session that has no window, in the tabs and windows they were in.

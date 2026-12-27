@@ -68,7 +68,7 @@ impl Note {
     fn bytes(&self, boot: &str) -> Vec<u8> {
         let Self { window, order, shown, folder, command } = self;
         let numbers = format!("{boot} {window} {order} {}", u8::from(*shown));
-        let folder = folder.as_ref().map(|folder| folder.as_os_str()).unwrap_or_default();
+        let folder = folder.as_ref().map_or_default(|folder| folder.as_os_str());
         let command = command.iter().map(OsString::as_os_str);
         // Nothing that the system takes for a folder or an argument has a null in it.
         let parts: Vec<_> = [OsStr::new(&numbers), folder].into_iter().chain(command).map(OsStr::as_bytes).collect();
