@@ -459,6 +459,87 @@ fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
     window.see("again E[O");
 }
 
+/// The one before is stopped and then killed, or leaves something of its own running for a while.
+#[test]
+fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
+    let stopped = r#"sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
+        first=$(jobs -p); (sleep 1; kill -9 $first) &"#;
+    let leaves = r#"sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 &'"#;
+    for (name, first) in [("stopped", stopped), ("leaves", leaves)] {
+        let script = format!(
+            r#"stty raw -echo; set -m
+            {first}
+            stty raw -echo # which the shell undid for the one that stopped
+            sh -c 'printf "\033[?1004h again "; head -c 3 | tr "\033" E; sleep 60'
+            :"# // or the shell would become its last program
+        );
+        // Only a shell that someone types in goes on when a program is stopped.
+        let server = Server::start(&format!("reports-{name}"), &["/bin/sh", "-ic", &script]);
+        let mut window = server.window();
+        window.see("asked");
+        window.type_in("q");
+        window.see("again");
+        thread::sleep(Duration::from_millis(1500)); // until nothing is left of the first
+        window.ask(&Request::Focus(false));
+        window.see("again E[O");
+    }
+}
+
+/// The shell in front when the program is gone may not be the first one.
+#[test]
+fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
+    let inner = r#"set -m; printf inner; dd bs=1 count=1 2>/dev/null >&2
+        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
+        printf " prompt "; head -c 5 | tr "\033" E; sleep 60"#;
+    let server = Server::start_as("reports-inner", &sh(r#"stty raw -echo; set -m; sh -c "$INNER"; :"#), |server| {
+        server.env("INNER", inner);
+    });
+    let mut window = server.window();
+    window.see("inner");
+    window.type_in("q");
+    window.see("asked");
+    window.type_in("q");
+    window.see("prompt");
+    window.ask(&Request::Focus(false));
+    window.type_in("typed");
+    window.see("prompt typed");
+}
+
+/// One that asked and died at once is taken for the shell itself, until the next one ends.
+#[test]
+fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
+    let script = r#"stty raw -echo; set -m; printf '\033[?1004hasked'; dd bs=1 count=1 2>/dev/null >&2
+        sh -c 'printf " next "; dd bs=1 count=1 2>/dev/null >&2'
+        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+    let server = Server::start("reports-unseen", &sh(script));
+    let mut window = server.window();
+    window.see("asked");
+    window.type_in("q");
+    window.see("next");
+    window.type_in("q");
+    window.see("prompt");
+    window.ask(&Request::Focus(false));
+    window.type_in("typed");
+    window.see("prompt typed");
+}
+
+/// As fish does at each prompt, which takes it back before it runs something.
+#[test]
+fn a_shell_hears_what_it_asked_for_itself() {
+    let script = r#"stty raw -echo; set -m; printf '\033[?1004hfirst'; head -c 3 | tr '\033' E
+        printf '\033[?1004l'; sh -c 'printf " program "; dd bs=1 count=1 2>/dev/null >&2'
+        printf '\033[?1004h second '; IFS= read -r -n 3 heard; printf %s "$heard" | tr '\033' E; sleep 60"#;
+    let server = Server::start("reports-own", &sh(script));
+    let mut window = server.window();
+    window.see("first");
+    window.ask(&Request::Focus(false));
+    window.see("firstE[O");
+    window.type_in("q");
+    window.see("second");
+    window.ask(&Request::Focus(false));
+    window.see("second E[O");
+}
+
 /// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.
 #[test]
 fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {

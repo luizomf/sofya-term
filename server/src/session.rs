@@ -368,6 +368,15 @@ fn is_gone(group: Pid) -> bool {
     test_kill_process_group(group) == Err(Errno::SRCH)
 }
 
+/// Of a report that's on.
+#[derive(Clone, Copy)]
+struct Asker {
+    /// The process group that was in front when it was asked for.
+    group: Pid,
+    /// The one in front before it: the shell that started it, which may run inside another.
+    before: Option<Pid>,
+}
+
 struct Session {
     pty: Pty,
     terminal: Terminal<'static>,
@@ -385,8 +394,12 @@ struct Session {
     /// Something changed since the last frame.
     stale: bool,
     held_since: Option<Instant>,
-    /// For each of `REPORTS` that's on, the process group that was in front when it was asked for.
-    askers: [Option<Pid>; REPORTS.len()],
+    /// The process group of the shell, or of the command that runs instead.
+    leader: Option<Pid>,
+    /// The one in front when something was last printed, and the one before it.
+    fronts: [Option<Pid>; 2],
+    /// Who asked for each of `REPORTS` that's on, but for the leader and those it's too late to know.
+    askers: [Option<Asker>; REPORTS.len()],
     next_frame: Instant,
     next_tick: Instant,
     /// For what moves in the images: when that began, and since then, when the next picture of it is due.
@@ -446,6 +459,8 @@ impl Session {
             parsing: Duration::ZERO,
             stale: true,
             held_since: None,
+            leader: None,
+            fronts: [None; 2],
             askers: [None; REPORTS.len()],
             next_frame: Instant::now(),
             next_tick: Instant::now(),
@@ -474,6 +489,8 @@ impl Session {
             }
             Err(error) => return Ok(Some(format!("{name} didn't start: {error}"))),
         };
+        self.leader = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
+        self.fronts = [self.leader, None];
         let status = self.watch(listener, move || child.wait())??;
         let name = Path::new(&program_name).file_name().unwrap_or(&program_name).display();
         match status.code() {
@@ -492,6 +509,7 @@ impl Session {
     fn ask(&mut self, listener: &UnixListener, trouble: &str) -> Outcome<Option<Pts>> {
         let (pty, pts) = open_pty(self.size)?;
         self.pty = pty;
+        self.askers = [None; REPORTS.len()]; // they were on the other one
         self.outgoing.clear();
         let question = "Enter runs it again, and Control D closes the tab.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
@@ -626,23 +644,41 @@ impl Session {
         Ok(true)
     }
 
-    /// Turns off each report whose program is gone. The shell that comes back to the front would take it
-    /// for something typed.
+    /// The process group in front, if any of it is left.
+    fn front(&self) -> Option<Pid> {
+        tcgetpgrp(&self.pty).ok().filter(|front| !is_gone(*front))
+    }
+
+    /// Turns off each report whose program is gone, if a shell is back in front: it would take it for
+    /// something typed. Any other program there may have asked too, which nothing tells, and keeps it.
     fn drop_reports(&mut self) -> Outcome<()> {
-        for (mode, asker) in REPORTS.into_iter().zip(&mut self.askers) {
-            if asker.take_if(|asker| is_gone(*asker)).is_some() {
+        for (index, mode) in REPORTS.into_iter().enumerate() {
+            let Some(Some(asker)) = self.askers.get(index).copied() else { continue };
+            if !is_gone(asker.group) {
+                continue;
+            }
+            let heir = self.front().filter(|front| ![self.leader, asker.before].contains(&Some(*front)));
+            if heir.is_none() {
                 self.terminal.set_mode(mode, false)?;
+            }
+            if let Some(slot) = self.askers.get_mut(index) {
+                *slot = heir.map(|group| Asker { group, ..asker });
             }
         }
         Ok(())
     }
 
-    /// Writes down who asked for each report that's on. When that one is gone already, whoever is in
-    /// front may have asked too, in the same breath, and keeps it.
+    /// Writes down who asked for each report that's on. Never the leader: a shell may ask for itself, as
+    /// fish does at each prompt, but what it seems to ask for may also be from a program that died at once.
+    /// So that stays on, and ends with the next program.
     fn note_askers(&mut self) -> Outcome<()> {
-        for (mode, asker) in REPORTS.into_iter().zip(&mut self.askers) {
-            let known = asker.filter(|asker| !is_gone(*asker));
-            *asker = if self.terminal.mode(mode)? { known.or_else(|| tcgetpgrp(&self.pty).ok()) } else { None };
+        let front = self.front();
+        if front != self.fronts[0] {
+            self.fronts = [front, self.fronts[0]];
+        }
+        let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
+        for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
+            *slot = if self.terminal.mode(mode)? { slot.or(asker) } else { None };
         }
         Ok(())
     }
