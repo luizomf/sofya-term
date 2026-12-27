@@ -5,14 +5,15 @@ use std::{
     convert::Infallible,
     io::Write,
     os::unix::net::UnixStream,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
     time::Duration,
 };
 
 use crate::Outcome;
 
-/// How long a tab that closes waits for its last words to leave. They take microseconds.
+/// How long a tab that closes waits for its last words to leave. They take microseconds, and a large
+/// paste some milliseconds.
 const GRACE: Duration = Duration::from_millis(50);
 
 pub struct Writer {
@@ -41,9 +42,9 @@ impl Writer {
         }
     }
 
-    /// Lets it finish. If the server isn't reading, it does so by itself whenever that changes.
-    pub fn close(&mut self) {
+    /// Lets it finish. False if the server isn't reading.
+    pub fn close(&mut self) -> bool {
         self.queue = None;
-        let _ = self.end.recv_timeout(GRACE);
+        self.end.recv_timeout(GRACE) == Err(RecvTimeoutError::Disconnected)
     }
 }

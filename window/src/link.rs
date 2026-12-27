@@ -128,8 +128,9 @@ impl Drop for Link {
     /// The other thread is reading, and holds the claim until it can't. Once this returns, any
     /// window may take the session. The server hears that this one left when all that it said has.
     fn drop(&mut self) {
-        self.writer.close();
-        let _ = self.stream.shutdown(Shutdown::Read); // it fails when the server is gone
+        // A server that wakes up much later must not do what nobody waits for any more.
+        let end = if self.writer.close() { Shutdown::Read } else { Shutdown::Both };
+        let _ = self.stream.shutdown(end); // it fails when the server is gone
         self.pace.set(false);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join(); // it fails if that one panicked, and its claim is gone all the same
@@ -231,31 +232,54 @@ mod tests {
         assert_eq!(attached_to("123 2 900"), (*VERSIONS.end(), Some(Request::Clear)), "it still knows us");
     }
 
-    #[test]
-    fn a_server_that_stops_reading_holds_nobody_and_misses_nothing() {
-        let directory = env::temp_dir().join(format!("sofya-stuck-{}", process::id()));
+    /// A link in a folder of its own, the server's end, and a lot to say.
+    fn stuck(name: &str) -> (Link, UnixStream, Place, Vec<Request>) {
+        let directory = env::temp_dir().join(format!("sofya-{name}-{}", process::id()));
         let place = Place::inside(&directory, "main").unwrap();
         let claim = Claim::new(&place).unwrap();
-        let (stream, mut server) = UnixStream::pair().unwrap();
+        let (stream, server) = UnixStream::pair().unwrap();
         let session = Session { name: "main".into(), stream, claim, place: place.clone(), note: Note::default() };
-        let started = Instant::now();
-        let link = Link::open(session, SIZE, |_| ()).unwrap();
         let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
         said.insert(2500, Request::Paste("a large one ".repeat(100_000)));
+        (Link::open(session, SIZE, |_| ()).unwrap(), server, place, said)
+    }
+
+    /// What came to the server after the first message, until it's so many or the link ends.
+    fn heard(server: &mut UnixStream, most: usize) -> Vec<Request> {
+        let (mut inbox, mut heard) = (Inbox::default(), vec![]);
+        while heard.len() <= most && inbox.fill(server).unwrap() {
+            heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
+        }
+        assert!(matches!(heard.remove(0), Request::Attach { .. }));
+        heard
+    }
+
+    #[test]
+    fn a_slow_server_misses_nothing() {
+        let (link, mut server, place, said) = stuck("slow");
+        for request in &said {
+            link.send(request);
+        }
+        thread::sleep(Duration::from_millis(200));
+        let heard = heard(&mut server, said.len());
+        assert!(heard == said, "{} of {}", heard.len(), said.len());
+        drop(link);
+        fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_stops_reading_holds_nobody_and_never_does_the_rest() {
+        let (link, mut server, place, said) = stuck("stuck");
+        let started = Instant::now();
         for request in &said {
             link.send(request);
         }
         drop(link);
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
         assert!(Claim::new(&place).unwrap().hold(), "another window may have it");
-        fs::remove_dir_all(&directory).unwrap();
-        let mut inbox = Inbox::default();
-        let mut heard = vec![];
-        while inbox.fill(&mut server).unwrap() {
-            heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
-        }
-        assert!(matches!(heard.remove(0), Request::Attach { .. }));
-        assert!(heard == said, "{} of {}", heard.len(), said.len());
+        let heard = heard(&mut server, said.len());
+        assert!(heard.len() < 2500 && said.starts_with(&heard), "{} of {}", heard.len(), said.len());
+        fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]
