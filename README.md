@@ -111,7 +111,8 @@ and lets links, progress and whole frames through. `TERM_PROGRAM` is `sofya`.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
-Links whose text isn't their address (OSC 8) open too.
+Links whose text isn't their address (OSC 8) open too. So do sites written without `https://`, when
+they start with `www.` or have a path (`example.com/page`) and end as few files do: `docs.rs/x` doesn't.
 
 ## Permissions
 

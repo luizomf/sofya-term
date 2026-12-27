@@ -13,6 +13,13 @@ use sofya_wire::Link;
 
 /// What a window knows how to open.
 const SCHEMES: [&str; 4] = ["https://", "http://", "mailto:", "file://"];
+/// How the name of a site ends, for one written without its scheme. Not all there are: what's also the
+/// ending of a file or a folder, as in `main.rs`, `README.md` and `Some.app/`, isn't here.
+const ENDINGS: [&str; 39] = [
+    "ai", "ar", "at", "au", "be", "br", "ca", "ch", "cl", "co", "com", "de", "dev", "dk", "edu", "es", "eu", "fi",
+    "fr", "gg", "gov", "ie", "io", "it", "jp", "ly", "me", "mx", "net", "nl", "no", "org", "pt", "se", "tv", "uk",
+    "us", "uy", "xyz",
+];
 /// None of these is in an address. The first is a cell where nothing was written.
 const EDGES: [char; 14] = ['\0', ' ', '\t', '"', '\'', '`', '<', '>', '{', '}', '|', '│', '┃', '║'];
 
@@ -72,12 +79,34 @@ fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) ->
     // None when it starts above the view.
     let Some(start) = terminal.point_from_grid_ref(word.start(), Space::Viewport)? else { return Ok(None) };
     let text = text(terminal, word)?;
-    let Some(at) = SCHEMES.iter().filter_map(|scheme| text.find(scheme)).min() else { return Ok(None) };
-    let Some((before, address)) = text.split_at_checked(at) else { return Ok(None) };
-    let address = without_punctuation(address);
+    let Some((before, address, scheme)) = address(&text) else { return Ok(None) };
     let first = after(terminal, start.y * u32::from(cols) + u32::from(start.x), before, cols)?;
     let end = after(terminal, first, address, cols)?;
-    Ok((first..end).contains(&index).then(|| found(address.into(), first, end - first, cols)))
+    Ok((first..end).contains(&index).then(|| found(format!("{scheme}{address}"), first, end - first, cols)))
+}
+
+/// What comes before the address in this word, the address, and the scheme that it lacks.
+fn address(word: &str) -> Option<(&str, &str, &str)> {
+    let site = without_punctuation(word.trim_start_matches(['(', '[', '*']));
+    if is_site(site) {
+        return Some((word.split_at_checked(word.find(site)?)?.0, site, "https://"));
+    }
+    let at = SCHEMES.iter().filter_map(|scheme| word.find(scheme)).min()?;
+    let (before, address) = word.split_at_checked(at)?;
+    Some((before, without_punctuation(address), ""))
+}
+
+/// Whether this is surely the address of a site: `www.` or a path tells it from any other name with a
+/// point in it. Ghostty takes none of these.
+fn is_site(address: &str) -> bool {
+    let (host, has_path) = address.split_once('/').map_or((address, false), |(host, _)| (host, true));
+    let is_label = |label: &str| {
+        let fits = |character: char| matches!(character, 'a'..='z' | '0'..='9' | '-');
+        !label.is_empty() && label.chars().all(fits) && !label.starts_with('-') && !label.ends_with('-')
+    };
+    let Some((name, ending)) = host.rsplit_once('.') else { return false };
+    let is_named = name.strip_prefix("www.").is_some_and(|name| !name.is_empty());
+    (has_path || is_named) && name.split('.').all(is_label) && ENDINGS.contains(&ending)
 }
 
 /// The cell after `text`, which is written from `index` on. A cell may have several characters, as
@@ -148,6 +177,65 @@ mod tests {
         assert_eq!(link_in(output, [3, 2]), None, "nothing was written there");
         assert_eq!(link_in(output, [99, 99]), None);
         assert_eq!(without_punctuation("https://a/b_(c)"), "https://a/b_(c)");
+    }
+
+    #[test]
+    fn a_site_is_found_without_its_scheme() {
+        let output = "(at x.com.br/a).";
+        assert_eq!(link_in(output, [5, 0]), Some(("https://x.com.br/a".into(), [4, 0], 10)));
+        assert_eq!(link_in(output, [1, 0]), None);
+        assert_eq!(link_in(output, [14, 0]), None, "the parenthesis");
+        for (word, found) in [
+            ("shop4you.example.com/made-by-hand", "shop4you.example.com/made-by-hand"),
+            ("github.com/luizomf/dotfiles.", "github.com/luizomf/dotfiles"),
+            ("**youtu.be/a_b?t=1**", "youtu.be/a_b?t=1"),
+            ("(en.wikipedia.org/wiki/Rust_(language))", "en.wikipedia.org/wiki/Rust_(language)"),
+            ("www.example.com,", "www.example.com"),
+            ("web.archive.org/web/https://a.b/c", "web.archive.org/web/https://a.b/c"),
+        ] {
+            assert_eq!(address(word).map(|(_, address, scheme)| (address, scheme)), Some((found, "https://")));
+        }
+    }
+
+    #[test]
+    fn what_only_looks_like_a_site_is_no_link() {
+        for word in [
+            "main.rs",
+            "README.md",
+            "src/app.rs",
+            "pending/terminal.md:12",
+            "main.rs/lib.rs",
+            "install.sh/x",
+            "nvim.app/Contents",
+            "conf.d/x.conf",
+            "example.com",
+            "1.2.3",
+            "v1.2.3/notes",
+            "192.168.0.1/24",
+            "me@example.com",
+            "me@example.com/x",
+            "git@github.com:me/it.git",
+            "example.com:/etc/hosts",
+            "a.b.c()",
+            "self.io.read()",
+            "System.IO/x",
+            "com.apple.dock/x",
+            "./example.com/x",
+            "~/example.com/x",
+            "/srv/example.com/x",
+            "../www.example.com/x",
+            "www.rs",
+            "www.com",
+            "www.example.com.conf",
+            "www..com/x",
+            "-a.com/x",
+            "and/or",
+            "...",
+            "/",
+            "",
+        ] {
+            assert_eq!(address(word), None, "{word}");
+        }
     }
 
     #[test]
