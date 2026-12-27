@@ -65,7 +65,8 @@ mod mac {
         if code == 0 {
             // SAFETY: always there, for as long as the process.
             let environment = unsafe { libc::_NSGetEnviron() };
-            // SAFETY: no other thread is changing it: this is the first thing the program does.
+            // SAFETY: nobody changes it meanwhile: `env::set_var` is unsafe, and whoever calls it promises that
+            // no other thread is reading.
             let environment = unsafe { environment.read() };
             // SAFETY: the texts live until the end of this function, and both lists end in null.
             code = unsafe {

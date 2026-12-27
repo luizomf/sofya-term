@@ -507,6 +507,8 @@ impl Canvas {
         let space = CGColorSpace::create_with_name(name.as_concrete_TypeRef()).expect("every Mac has it");
         let (depth, format) = if colored { (4, Self::COLORS) } else { (1, Self::ALPHA) };
         let mut bytes = vec![0; width * height * depth];
+        // Core Graphics keeps this pointer, and its crate asks for no unsafe code to take it. It holds
+        // because `bytes` never grows, and outlives `context` in `Canvas` and in `pixels`.
         let memory = Some(bytes.as_mut_ptr().cast());
         let context = CGContext::create_bitmap_context(memory, width, height, 8, width * depth, &space, format);
         context.set_allows_antialiasing(true);
