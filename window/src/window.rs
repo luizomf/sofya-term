@@ -460,7 +460,7 @@ impl TerminalWindow {
         }
         self.wheel = 0.0;
         self.last_key = Instant::now(); // so that the cursor shows at once
-        self.address = None;
+        self.point_out(None);
         if self.is_focused() {
             self.tabs[self.current].rang = false;
         }
@@ -618,21 +618,16 @@ impl TerminalWindow {
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
-        match self.chrome.touch(&event) {
+        let touch = self.chrome.touch(&event);
+        match touch {
             Touch::Through => {}
-            Touch::Taken => return None,
-            Touch::Tab(index) => {
-                self.show(index);
-                return None;
-            }
-            Touch::Move(place) => {
-                self.move_to(place);
-                return None;
-            }
-            Touch::Search => {
-                self.type_in_search(true);
-                return None;
-            }
+            Touch::Taken => self.point_out(None),
+            Touch::Tab(index) => self.show(index),
+            Touch::Move(place) => self.move_to(place),
+            Touch::Search => self.type_in_search(true),
+        }
+        if touch != Touch::Through {
+            return None;
         }
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
             self.area = self.own_area().or(self.area);
@@ -716,6 +711,7 @@ impl TerminalWindow {
                 self.seek_address();
             }
             WindowEvent::MouseInput { state, button, .. } => self.click(state, button),
+            WindowEvent::CursorLeft { .. } => self.point_out(None),
             _ => {}
         }
         None
@@ -902,6 +898,7 @@ impl TerminalWindow {
     fn point_out(&mut self, address: Option<sofya_wire::Link>) {
         // Command may be up again by the time the answer comes.
         let address = address.filter(|_| self.modifiers.super_key());
+        self.chrome.show_address(address.as_ref().map(|link| link.address.as_str()));
         if address != self.address {
             self.window.set_cursor(if address.is_some() { CursorIcon::Pointer } else { CursorIcon::Text });
             self.address = address;

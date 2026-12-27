@@ -9,13 +9,14 @@ use objc2_foundation::{NSUserDefaults, ns_string};
 use sofya_canvas::Canvas;
 use sofya_wire::{Colors, Progress, State};
 use winit::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
     platform::macos::WindowAttributesExtMacOS,
     window::{CursorIcon, Theme, Window, WindowAttributes},
 };
 
 use crate::{
+    address,
     painter::Mark,
     row::{self, Look, Row},
     search::{self, Shown},
@@ -63,6 +64,9 @@ enum Under {
     Handle,
 }
 
+/// The size of the window, its scale, and whether the handle shows.
+type Pose = (PhysicalSize<u32>, f32, bool);
+
 pub struct Chrome {
     window: Arc<Window>,
     bar: bool,
@@ -73,10 +77,12 @@ pub struct Chrome {
     progress: Option<Progress>,
     /// What its bar says, if it's open.
     search: Option<Shown>,
+    /// Where the link under the mouse goes, and whether that's shown at the top.
+    address: Option<(String, bool)>,
     /// For a screen of its scale.
     look: Option<Look>,
-    /// What to paint, until something changes: the size, the scale or whether the handle shows.
-    drawn: Option<((u32, f32, bool), Vec<Mark>)>,
+    /// What to paint, until something changes.
+    drawn: Option<(Pose, Vec<Mark>)>,
     /// The handle shows.
     near: bool,
     under: Under,
@@ -124,6 +130,7 @@ impl Chrome {
             front: 0,
             progress: None,
             search: None,
+            address: None,
             look: None,
             drawn: None,
             near: false,
@@ -165,6 +172,18 @@ impl Chrome {
     pub fn show_search(&mut self, search: Option<Shown>) {
         if search != self.search {
             self.search = search;
+            self.drawn = None;
+            self.window.request_redraw();
+        }
+    }
+
+    /// Of the link under the mouse, if there's one. Never where the mouse is.
+    pub fn show_address(&mut self, address: Option<&str>) {
+        let (height, scale) = (self.window.inner_size().height, self.window.scale_factor());
+        let address = address
+            .map(|address| (address::readable(address), address::is_under(self.mouse.y * scale, height, self.scale())));
+        if address != self.address {
+            self.address = address;
             self.drawn = None;
             self.window.request_redraw();
         }
@@ -265,11 +284,12 @@ impl Chrome {
     pub fn marks(&mut self) -> &[Mark] {
         let row = self.row();
         let handle = self.near && !self.is_full_screen();
-        let key = (row.width, row.scale, handle);
+        let size = self.window.inner_size();
+        let key = (size, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
             let mut marks = vec![];
             let has_row = row::height(row.tabs, row.scale) > 0;
-            if has_row || self.search.is_some() {
+            if has_row || self.search.is_some() || self.address.is_some() {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
                 let area = self.search_area();
@@ -279,6 +299,10 @@ impl Chrome {
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
+                }
+                if let Some((address, at_top)) = &self.address {
+                    let top = at_top.then(|| row::height(row.tabs, row.scale));
+                    marks.extend(address::marks(address, size.into(), top, row.scale, look));
                 }
             }
             marks.extend(self.progress.map(|progress| line(progress, &row)));

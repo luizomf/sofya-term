@@ -10,6 +10,7 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 
+mod address;
 mod app;
 mod build;
 mod calls;
