@@ -33,8 +33,8 @@ that needs it. The server and `wire` are stricter still, since a panic there tak
 it. When a rule keeps asking for worse code, turn it off in `Cargo.toml`, with the reason
 beside it.
 
-Found a bug the checks let through? The fix brings the check that would have caught it, so the
-next one of us hears about it right away.
+Found a bug the checks let through? The fix brings the check that would have caught it, so that it
+can't come back unnoticed.
 
 ## Where things go
 

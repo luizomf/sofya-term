@@ -9,6 +9,9 @@ It has colors, styles, wide characters, icons, emoji, scrollback (the wheel), re
 keys and input methods, and Option as Alt on the left. The mouse selects, or goes to the program
 that asks for it. The font and the theme are all there is to choose.
 
+Sofya is written with Claude, Anthropic's AI, directed by its author, who uses it every day. Every push
+passes the same checks: strict lints, tests, licenses and secrets, with `just check`.
+
 ## Run
 
 It takes a Mac: macOS 13 is the oldest that the app accepts, and nobody tried one that old yet. To
@@ -264,6 +267,8 @@ an app that keeps drawing, and lets go about a second after it stops. Hence a cu
 stops blinking 10 seconds after the last key, and no GPU copies in an ordinary frame.
 
 ## Test
+
+To change something, start with [CLAUDE.md](CLAUDE.md): it's for people as much as for agents.
 
 ```sh
 just setup                      # once: the tools, and the hook that checks before each push
