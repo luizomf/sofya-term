@@ -27,8 +27,8 @@ use wgpu::hal::{self, api::Metal};
 /// Not sRGB: text blends in gamma space, as macOS and browsers do.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-/// How long to wait for a frame. Far more than one takes, but whoever waits hears no key meanwhile.
-const PATIENCE: Duration = Duration::from_secs(1);
+/// How long to wait for a frame. Most take a few milliseconds, and whoever waits hears no key meanwhile.
+const PATIENCE: Duration = Duration::from_millis(100);
 /// The compositor has one or two in its hands. If it ever keeps more, memory stays where it is.
 const MOST_SHEETS: usize = 4;
 
@@ -37,7 +37,7 @@ pub struct Canvas {
     layer: Retained<CALayer>,
     /// In pixels.
     size: [u32; 2],
-    /// As many as it took so far, and the last one shown goes last.
+    /// As many as it took so far, and the last one painted goes last.
     sheets: Vec<Sheet>,
     /// The GPU has yet to finish a frame that took too long.
     late: bool,
@@ -78,8 +78,12 @@ impl Canvas {
     /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done. False when that
     /// can't be now: there's no sheet for it, or the GPU is busy with something else for too long.
     pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> bool {
-        if self.late && !self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
-            return false; // to wait again for the same frame would be to hang along with it
+        if self.late {
+            // To wait again for the same frame would be to hang along with it.
+            if !self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
+                return false;
+            }
+            self.put(); // or a GPU that's always this slow would never show anything
         }
         // The compositor may still be reading one that is no longer the last.
         let before = self.sheets.split_last().map_or(&[][..], |(_, before)| before);
@@ -93,17 +97,21 @@ impl Canvas {
         };
         paint(&sheet.view);
         self.late = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(PATIENCE) }).is_err();
-        if !self.late {
-            let contents: &AnyObject = (*sheet.surface).as_ref();
-            // SAFETY: an `IOSurface` is one of the things that a layer shows.
-            unsafe { self.layer.setContents(Some(contents)) };
-        }
         self.sheets.push(sheet);
+        if !self.late {
+            self.put();
+        }
         !self.late
     }
-}
 
-impl Canvas {
+    /// The last one painted, on the screen.
+    fn put(&self) {
+        let Some(sheet) = self.sheets.last() else { return };
+        let contents: &AnyObject = (*sheet.surface).as_ref();
+        // SAFETY: an `IOSurface` is one of the things that a layer shows.
+        unsafe { self.layer.setContents(Some(contents)) };
+    }
+
     /// Lets go of all but what's on the screen, once nothing has changed for a while.
     pub fn rest(&mut self) {
         self.sheets.drain(..self.sheets.len().saturating_sub(1));

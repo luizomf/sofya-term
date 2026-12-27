@@ -59,7 +59,7 @@ const LINES_PER_NOTCH: f32 = 3.0;
 /// After the last frame, until the memory for the next ones goes. Longer than a blink.
 const CALM: Duration = Duration::from_secs(2);
 /// Between a frame that couldn't be shown and the next try.
-const RETRY: Duration = Duration::from_millis(50);
+const RETRY: Duration = Duration::from_millis(10);
 /// Longer than macOS takes to fill the screen with a window.
 const ENTRY: Duration = Duration::from_secs(1);
 /// Enough for a few windows, one after the other.
