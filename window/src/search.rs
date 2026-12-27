@@ -5,7 +5,7 @@ use sofya_wire::{Frame, Matches, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
-    painter::{Mark, Part},
+    painter::Mark,
     row::{Look, rounded, tint, whole},
     settings,
 };
@@ -133,16 +133,15 @@ impl Shown {
         let [left, top, width, height] = area;
         let theme = &settings::now().theme;
         let mut marks = rounded([left, top], [width, height], &look.disc, tint(BAR));
-        let baseline = f64::from(top) + f64::from(height) / 2.0 + f64::from(look.labels.cap_height()) / 2.0;
+        let baseline = look.labels.baseline(top, height);
         let (padding, right) = (f64::from(PADDING * scale), f64::from(left + width));
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
         let pixel = |at: f64| at.round() as i16;
-        let baseline = pixel(baseline);
         let count = [right - padding - look.labels.width(&self.count), right - padding];
         let gap = if self.count.is_empty() { 0.0 } else { padding };
         let room = [f64::from(left) + padding, count[0] - gap];
         let (text, color) = if self.text.is_empty() { (self.hint, FAINT) } else { (self.text.as_str(), 1.0) };
-        let (letters, end) = look.labels.tail(text, room, baseline);
+        let (letters, end) = look.labels.tail(text, room, baseline, tint(color));
         let end = if self.text.is_empty() { room[0] } else { end };
         let tall = whole(HEIGHT * scale * 0.6);
         let line = |from: f64, to: f64, color| Mark {
@@ -154,15 +153,8 @@ impl Shown {
         if self.all && !self.text.is_empty() {
             marks.push(line(room[0], end, theme.selected.background));
         }
-        let count = look.labels.tail(&self.count, count, baseline).0;
-        for (letters, color) in [(letters, color), (count, FAINT)] {
-            marks.extend(letters.into_iter().map(|(at, image)| Mark {
-                at,
-                size: image.size,
-                color: tint(color),
-                image: Some(Part { image, from: [0, 0] }),
-            }));
-        }
+        marks.extend(letters);
+        marks.extend(look.labels.tail(&self.count, count, baseline, tint(FAINT)).0);
         if self.caret {
             marks.push(line(end, end + f64::from(scale.max(1.0)), theme.colors.cursor));
         }

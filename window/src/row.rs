@@ -109,7 +109,7 @@ impl Row {
         let Look { labels, disc, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
-        let baseline = top + whole(f32::midpoint(height.into(), labels.cap_height()));
+        let baseline = labels.baseline(top.into(), height.into());
         let mut marks = vec![];
         for (index, title) in titles.iter().enumerate() {
             let [tab, letters] = if index == front { FRONT } else { BEHIND }.map(tint);
@@ -117,11 +117,7 @@ impl Row {
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let room = [f64::from(left) + padding, f64::from(right) - padding];
-            let placed = labels.center(title, room, baseline).into_iter();
-            marks.extend(placed.map(|(at, image)| {
-                let size = image.size;
-                Mark { at, size, color: letters, image: Some(Part { image, from: [0, 0] }) }
-            }));
+            marks.extend(labels.center(title, room, baseline, letters));
         }
         marks
     }

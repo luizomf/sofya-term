@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use crate::{
-    painter::{Mark, Part},
+    painter::Mark,
     row::{Look, rounded, tint, whole},
 };
 
@@ -101,24 +101,15 @@ pub fn marks(address: &Shown, window: [u32; 2], top: Option<i16>, scale: f32, lo
         2.0f64.mul_add(padding, look.labels.width(&text)).ceil().min(f64::from((wide - 2 * margin).max(0))) as i32;
     let top = top.map_or(high - margin - height, |top| i32::from(top) + margin);
     let mut marks = rounded([margin, top], [width, height], &look.disc, tint(PLATE));
-    #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
-    let baseline =
-        (f64::from(top) + f64::from(height) / 2.0 + f64::from(look.labels.cap_height()) / 2.0).round() as i16;
+    let (baseline, color) = (look.labels.baseline(top, height), tint(1.0));
     let room = [f64::from(margin) + padding, f64::from(margin + width) - padding];
-    let letters = if address.is_name_cut(room[1] - room[0], |text| look.labels.width(text)) {
+    if address.is_name_cut(room[1] - room[0], |text| look.labels.width(text)) {
         let more = room[0] + look.labels.width(MORE);
-        let mut letters = look.labels.tail(MORE, [room[0], more], baseline).0;
-        letters.extend(look.labels.tail(&address.name, [more, room[1]], baseline).0);
-        letters
+        marks.extend(look.labels.tail(MORE, [room[0], more], baseline, color).0);
+        marks.extend(look.labels.tail(&address.name, [more, room[1]], baseline, color).0);
     } else {
-        look.labels.center(&text, room, baseline)
-    };
-    marks.extend(letters.into_iter().map(|(at, image)| Mark {
-        at,
-        size: image.size,
-        color: tint(1.0),
-        image: Some(Part { image, from: [0, 0] }),
-    }));
+        marks.extend(look.labels.center(&text, room, baseline, color));
+    }
     marks
 }
 

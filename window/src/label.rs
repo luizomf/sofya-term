@@ -6,7 +6,12 @@ use std::{collections::HashMap, sync::Arc};
 use core_graphics::geometry::CGPoint;
 use core_text::font::{self as system, CTFont, kCTFontSystemFontType};
 
-use crate::font::{Image, Run, advance, draw_run, shape};
+use sofya_wire::Rgb;
+
+use crate::{
+    font::{Image, Run, advance, draw_run, shape},
+    painter::{Mark, Part},
+};
 
 /// What stands for the end of a title that doesn't fit.
 const MORE: &str = "…";
@@ -16,9 +21,6 @@ const PLACES: f64 = 4.0;
 
 /// Which font, which glyph of it, and how many of those places it's from the start of a pixel.
 type Key = (String, u16, u8);
-
-/// Letters, and the upper left corner of each.
-pub type Placed = Vec<([i16; 2], Arc<Image>)>;
 
 pub struct Labels {
     font: CTFont,
@@ -40,13 +42,14 @@ impl Labels {
         Self { font: system::new_ui_font_for_language(kCTFontSystemFontType, size.into(), None), drawn: HashMap::new() }
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
-    pub fn cap_height(&self) -> f32 {
-        self.font.cap_height() as f32
+    /// Where to write in a box, for the capitals to be halfway down.
+    #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+    pub fn baseline(&self, top: i32, height: i32) -> i16 {
+        (f64::from(top) + f64::midpoint(height.into(), self.font.cap_height())).round() as i16
     }
 
     /// Writes `text` between these two, in the middle, or as much of it as fits.
-    pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16) -> Placed {
+    pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
         let mut line = self.set(text);
         let end = |line: &[Letter]| line.last().map_or(0.0, |letter| letter.to);
         if end(&line) > right - left {
@@ -63,20 +66,18 @@ impl Labels {
             }));
         }
         let start = left + (right - left - end(&line)) / 2.0;
-        let placed = line.into_iter().map(|letter| self.draw(&letter, start + letter.from, baseline));
-        placed.filter(|(_, image)| !image.pixels.is_empty()).collect()
+        line.into_iter().filter_map(|letter| self.draw(&letter, start + letter.from, baseline, color)).collect()
     }
 
     /// Writes `text` from the left, or its end if it doesn't fit: whoever types is there. Returns where
     /// it ends too.
-    pub fn tail(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16) -> (Placed, f64) {
+    pub fn tail(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> (Vec<Mark>, f64) {
         let line = self.set(text);
         let end = line.last().map_or(0.0, |letter| letter.to);
         let hidden = (end - (right - left).max(0.0)).max(0.0);
         let start = left - hidden;
         let shown = line.into_iter().filter(|letter| letter.from >= hidden);
-        let placed = shown.map(|letter| self.draw(&letter, start + letter.from, baseline));
-        (placed.filter(|(_, image)| !image.pixels.is_empty()).collect(), start + end)
+        (shown.filter_map(|letter| self.draw(&letter, start + letter.from, baseline, color)).collect(), start + end)
     }
 
     pub fn width(&self, text: &str) -> f64 {
@@ -100,7 +101,8 @@ impl Labels {
         letters
     }
 
-    fn draw(&mut self, letter: &Letter, x: f64, baseline: i16) -> ([i16; 2], Arc<Image>) {
+    /// None for one that leaves no ink, as a space.
+    fn draw(&mut self, letter: &Letter, x: f64, baseline: i16, color: Rgb) -> Option<Mark> {
         let place = (x * PLACES).round() / PLACES;
         let (pixel, rest) = (place.floor(), place - place.floor());
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a window has a few thousand")]
@@ -114,7 +116,9 @@ impl Labels {
             }))
         };
         let image = Arc::clone(self.drawn.entry(key).or_insert_with(draw));
-        ([pixel.saturating_add(image.offset[0]), baseline.saturating_add(image.offset[1])], image)
+        let at = [pixel.saturating_add(image.offset[0]), baseline.saturating_add(image.offset[1])];
+        let size = image.size;
+        (!image.pixels.is_empty()).then_some(Mark { at, size, color, image: Some(Part { image, from: [0, 0] }) })
     }
 }
 
@@ -122,21 +126,23 @@ impl Labels {
 mod tests {
     use super::*;
 
-    fn width(letters: &[([i16; 2], Arc<Image>)]) -> i32 {
+    const WHITE: Rgb = [255; 3];
+
+    fn width(letters: &[Mark]) -> i32 {
         let last = letters.last().unwrap();
-        i32::from(last.0[0]) + i32::from(last.1.size[0]) - i32::from(letters[0].0[0])
+        i32::from(last.at[0]) + i32::from(last.size[0]) - i32::from(letters[0].at[0])
     }
 
     #[test]
     fn a_title_that_does_not_fit_ends_in_an_ellipsis() {
         let mut labels = Labels::new(25.0);
-        let mut center = |text: &str, room: f64| labels.center(text, [0.0, room], 40);
+        let mut center = |text: &str, room: f64| labels.center(text, [0.0, room], 40, WHITE);
         let dots = center("…", 500.0);
         let whole = center("a title of some length", 500.0);
         assert_eq!(whole.len(), "atitleofsomelength".len());
         let cut = center("a title of some length", 100.0);
         assert!(cut.len() < whole.len() && width(&cut) <= 100);
-        assert_eq!(cut.last().unwrap().1.size[1], dots[0].1.size[1], "three dots, as tall as those");
+        assert_eq!(cut.last().unwrap().size[1], dots[0].size[1], "three dots, as tall as those");
         assert_eq!(center("a title", 5.0), [], "no room even for that");
         assert_eq!(center("", 100.0), []);
     }
@@ -144,18 +150,18 @@ mod tests {
     #[test]
     fn whoever_types_more_than_fits_sees_the_end_of_it() {
         let mut labels = Labels::new(25.0);
-        let (whole, end) = labels.tail("abc", [10.0, 500.0], 40);
-        assert_eq!((whole.len(), whole[0].0[0] >= 10, end < 100.0), (3, true, true));
-        let (cut, end) = labels.tail(&"abc".repeat(100), [10.0, 110.0], 40);
-        assert!((end - 110.0).abs() < 1.0 && width(&cut) <= 100 && cut[0].0[0] >= 9, "{end}");
-        assert_eq!(labels.tail("", [10.0, 110.0], 40), (vec![], 10.0));
+        let (whole, end) = labels.tail("abc", [10.0, 500.0], 40, WHITE);
+        assert_eq!((whole.len(), whole[0].at[0] >= 10, end < 100.0), (3, true, true));
+        let (cut, end) = labels.tail(&"abc".repeat(100), [10.0, 110.0], 40, WHITE);
+        assert!((end - 110.0).abs() < 1.0 && width(&cut) <= 100 && cut[0].at[0] >= 9, "{end}");
+        assert_eq!(labels.tail("", [10.0, 110.0], 40, WHITE), (vec![], 10.0));
     }
 
     #[test]
     fn titles_that_change_do_not_draw_the_same_letters_again() {
         let mut labels = Labels::new(25.0);
         for number in 0..2000 {
-            labels.center(&format!("building {number} of 2000 ⠋"), [0.0, 640.0], 40);
+            labels.center(&format!("building {number} of 2000 ⠋"), [0.0, 640.0], 40, WHITE);
         }
         assert!(labels.drawn.len() <= 25 * 4, "{} letters", labels.drawn.len());
     }
@@ -164,9 +170,10 @@ mod tests {
     fn what_the_font_does_not_have_comes_from_another() {
         let mut labels = Labels::new(25.0);
         for text in ["日本", "👋", "✳", "e\u{301}"] {
-            let letters = labels.center(text, [0.0, 500.0], 40);
-            assert!(letters.iter().any(|(_, image)| image.pixels.iter().any(|level| *level > 100)), "{text}");
-            assert_eq!(letters[0].1.colored, text == "👋");
+            let letters = labels.center(text, [0.0, 500.0], 40, WHITE);
+            let images: Vec<_> = letters.iter().map(|letter| &letter.image.as_ref().unwrap().image).collect();
+            assert!(images.iter().any(|image| image.pixels.iter().any(|level| *level > 100)), "{text}");
+            assert_eq!(images[0].colored, text == "👋");
         }
     }
 }
