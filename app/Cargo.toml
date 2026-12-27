@@ -7,17 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-
 [target.'cfg(target_os = "macos")'.dependencies]
-block2 = "=0.6.2"
-objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSRunLoop", "NSString", "objc2-core-services"] }
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSRunLoop", "NSString", "objc2-core-services"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSAppleEventDescriptor", "NSDate", "NSError", "NSRunLoop", "NSString", "NSTimer", "objc2-core-services"] }
-winit = "=0.30.13"
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSDate", "NSError", "NSRunLoop", "NSString", "NSTimer", "objc2-core-services"] }
+winit.workspace = true
 
 # It has to be on the main thread, where cargo's own tests aren't.
 [[test]]

@@ -10,10 +10,15 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-compact_str = { version = "=0.10.0", features = ["serde"] }
-pollster = "=0.4.0"
-rustix = { version = "=1.1.7", features = ["event", "fs", "net", "process"] }
-serde = { version = "=1.0.230", features = ["derive"] }
+block2 = "0.6.2"
+compact_str = { version = "0.10.0", features = ["serde"] }
+libc = "0.2.192"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
+pollster = "0.4.0"
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "process"] }
+serde = { version = "1.0.230", features = ["derive"] }
 sofya-app = { path = "app" }
 sofya-canvas = { path = "canvas" }
 sofya-insert = { path = "insert" }
@@ -21,7 +26,8 @@ sofya-kernel = { path = "kernel" }
 sofya-notify = { path = "notify" }
 sofya-responsible = { path = "responsible" }
 sofya-wire = { path = "wire" }
-wgpu = { version = "=31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
+winit = "0.30.13"
 
 [profile.release]
 lto = "thin"
