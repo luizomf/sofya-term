@@ -46,6 +46,7 @@ use std::{
     ffi::OsStr,
     ffi::OsString,
     fs,
+    io::{self, IsTerminal as _},
     os::unix::fs::PermissionsExt,
     path::{self, PathBuf},
     process::{Command, ExitCode},
@@ -60,7 +61,12 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
     let Err(error) = run() else { return ExitCode::SUCCESS };
-    report(&*error);
+    // Whoever typed it reads it there.
+    if io::stderr().is_terminal() {
+        eprintln!("sofya: {error}");
+    } else {
+        report(&*error);
+    }
     ExitCode::FAILURE
 }
 
