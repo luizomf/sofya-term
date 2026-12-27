@@ -45,8 +45,8 @@ pub fn link(terminal: &Terminal<'_>, [col, row]: [u16; 2]) -> Result<Option<Link
     let index = u32::from(row) * u32::from(cols) + u32::from(col);
     let address = target(there(index)?)?;
     if address.is_empty() {
-        let written = written(terminal, there(index)?, index, cols)?;
-        return Ok(written.map(|(address, first, end)| found(address, first, end - first, cols)));
+        let address = written(terminal, there(index)?, index, cols)?;
+        return Ok(address.map(|(address, first, end)| found(address, first, end - first, cols)));
     }
     let same = |index: u32| there(index).and_then(target).is_ok_and(|other| other == address);
     let first = (0..index).rev().take_while(|&index| same(index)).last().unwrap_or(index);

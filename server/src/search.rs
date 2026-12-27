@@ -152,6 +152,7 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SCROLLBACK_LINES;
 
     #[test]
     fn a_search_whose_time_is_up_as_it_ends_is_over() {
@@ -165,7 +166,6 @@ mod tests {
         }
         assert!(!search.matches(&terminal).unwrap().looking && search.done);
     }
-    use crate::session::SCROLLBACK_LINES;
 
     /// How many of all that it may hold go when so many lines come at once, and how long that takes.
     fn let_go(lines: usize) -> (usize, Duration) {

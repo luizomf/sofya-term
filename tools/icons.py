@@ -32,7 +32,7 @@ pub fn rule(icon: char) -> Option<&'static Fit> {
 const ICON: Fit = Fit { align: [Center1; 2], ..Fit::SYMBOL };
 
 #[rustfmt::skip]
-#[expect(clippy::unreadable_literal, reason = "nobody reads these")]
+#[expect(clippy::unreadable_literal, reason = "a program writes them, and nobody edits them")]
 """
 
 

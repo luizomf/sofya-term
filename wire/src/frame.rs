@@ -214,12 +214,13 @@ impl Frame {
             if line.cells.len() == width
                 && let Some(cells) = self.cells.get_mut(start..start + width)
                 && let Some(selected) = self.selected.get_mut(usize::from(line.row))
+                && let Some(overlines) = self.overlines.get_mut(usize::from(line.row))
             {
                 for (old, new) in cells.iter_mut().zip(line.cells) {
                     *old = new;
                 }
                 *selected = line.selected;
-                self.overlines.get_mut(usize::from(line.row)).map(Vec::clear);
+                overlines.clear();
             }
         }
         self.background = update.background;

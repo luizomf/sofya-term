@@ -280,7 +280,9 @@ fn start(place: &Place, session: &str, note: &Note, environment: &[(OsString, Os
         let mut server = Command::new(&program);
         server.args(responsible.then_some("--responsible")).args(["--session", session]).args(&note.command);
         server.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.try_clone()?);
-        folder.map(|folder| server.current_dir(folder));
+        if let Some(folder) = folder {
+            server.current_dir(folder);
+        }
         if !environment.is_empty() {
             server.env_clear().envs(environment.iter().map(|(name, value)| (name, value)));
         }

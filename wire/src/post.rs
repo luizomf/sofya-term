@@ -1,9 +1,6 @@
 //! Messages in a stream of bytes: the length, then the message.
 
-use std::{
-    io::{self, ErrorKind, Read},
-    mem::size_of,
-};
+use std::io::{self, ErrorKind, Read};
 
 use serde::{Serialize, de::DeserializeOwned};
 

@@ -21,7 +21,7 @@ pub fn rule(icon: char) -> Option<&'static Fit> {
 const ICON: Fit = Fit { align: [Center1; 2], ..Fit::SYMBOL };
 
 #[rustfmt::skip]
-#[expect(clippy::unreadable_literal, reason = "nobody reads these")]
+#[expect(clippy::unreadable_literal, reason = "a program writes them, and nobody edits them")]
 static ICONS: [(u32, u32, Fit); 413] = [
     (0x23fb, 0x23fe, Fit { sizing: FitCover1, icon: true, ..ICON }),
     (0x2630, 0x2630, Fit { sizing: Cover, pad: [0.05, 0.05, 0.05, 0.05], cells: 1, icon: true, ..ICON }),
