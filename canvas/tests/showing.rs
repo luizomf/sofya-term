@@ -48,6 +48,9 @@ fn main() {
     }
     assert_eq!(pixel(&reading), [0, 0, 255, 255]);
     reading.decrement_use_count();
+    assert!(canvas.show(fill(RED)) && canvas.sheets() > 1);
+    canvas.rest();
+    assert_eq!((canvas.sheets(), pixel(&shown(&view))), (1, [0, 0, 255, 255]), "what shows stays");
     drop(canvas);
     // SAFETY: nothing else changes the layers of this view.
     assert!(unsafe { view.layer().expect("its own").sublayers() }.is_none_or(|layers| layers.is_empty()));

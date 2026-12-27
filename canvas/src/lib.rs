@@ -90,6 +90,20 @@ impl Canvas {
     }
 }
 
+impl Canvas {
+    /// Lets go of all but what's on the screen, once nothing has changed for a while.
+    pub fn rest(&mut self) {
+        self.sheets.drain(..self.sheets.len().saturating_sub(1));
+        let _ = self.device.poll(wgpu::PollType::Poll); // it frees them now, or with the next frame
+    }
+
+    /// How many frames it has memory for.
+    #[must_use]
+    pub const fn sheets(&self) -> usize {
+        self.sheets.len()
+    }
+}
+
 impl Drop for Canvas {
     fn drop(&mut self) {
         self.layer.removeFromSuperlayer();

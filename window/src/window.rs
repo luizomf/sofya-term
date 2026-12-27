@@ -56,6 +56,8 @@ const BLINK: Duration = Duration::from_millis(600);
 /// How long the cursor blinks after the last key.
 const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
+/// After the last frame, until the memory for the next ones goes. Longer than a blink.
+const CALM: Duration = Duration::from_secs(2);
 /// Longer than macOS takes to fill the screen with a window.
 const ENTRY: Duration = Duration::from_secs(1);
 /// Enough for a few windows, one after the other.
@@ -198,6 +200,10 @@ pub struct TerminalWindow {
     window: Arc<Window>,
     chrome: Chrome,
     canvas: Canvas,
+    /// When the canvas may rest, if nothing is painted before.
+    calm: Option<Instant>,
+    /// The cursor's, in the last frame.
+    look: CursorLook,
     /// Of the canvas, in pixels.
     size: [u32; 2],
     /// What all the tabs draw with.
@@ -298,6 +304,8 @@ impl TerminalWindow {
             chrome: Chrome::new(Arc::clone(&window), move |text| tell(Told::Dropped(id, text))),
             window,
             canvas,
+            calm: None,
+            look: CursorLook::Hidden,
             size,
             painter,
             proxy: proxy.clone(),
@@ -954,6 +962,8 @@ impl TerminalWindow {
         self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
         let parsing = frame.parsing;
         drop(frame);
+        self.calm = Some(Instant::now() + CALM);
+        self.look = look;
         if let Some(pace) = &mut self.pace {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             let [at, parsing, painting] = [now, parsing, started.elapsed()].map(|time| time.as_secs_f64() * 1e3);
@@ -979,15 +989,23 @@ impl TerminalWindow {
         }
     }
 
+    /// Paints only a cursor that has changed. A frame for any other wake would bring the next one, for ever.
     pub fn blink(&self) {
-        if self.blinking() {
+        if self.blinking() && self.cursor_look() != self.look {
             self.window.request_redraw();
+        }
+    }
+
+    /// Gives memory back if it has been still for long enough.
+    pub fn rest(&mut self) {
+        if self.calm.take_if(|calm| *calm <= Instant::now()).is_some() {
+            self.canvas.rest();
         }
     }
 
     /// When there's something to do, if nothing happens before.
     pub fn next_wake(&self) -> Option<Instant> {
-        self.next_blink().into_iter().chain(self.entering.map(|(when, _)| when)).min()
+        self.next_blink().into_iter().chain(self.entering.map(|(when, _)| when)).chain(self.calm).min()
     }
 
     /// When the cursor has to be drawn again, if it does.

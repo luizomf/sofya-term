@@ -341,6 +341,7 @@ impl ApplicationHandler<Told> for App {
         if let StartCause::ResumeTimeReached { .. } = cause {
             self.windows.iter().for_each(TerminalWindow::blink);
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
+            self.windows.iter_mut().for_each(TerminalWindow::rest);
         }
     }
 
