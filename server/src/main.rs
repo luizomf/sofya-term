@@ -37,6 +37,8 @@ static PNG: png::Decoder = png::Decoder::new();
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Outcome<()> {
+    #[cfg(target_os = "macos")]
+    sofya_kernel::hear_signals();
     let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());

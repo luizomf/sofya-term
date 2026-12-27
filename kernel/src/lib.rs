@@ -1,4 +1,4 @@
-//! What only the kernel knows about what runs on this Mac.
+//! What only the kernel knows about what runs on this Mac, and what only it can change.
 #![cfg(target_os = "macos")]
 
 use std::{
@@ -84,6 +84,15 @@ pub fn folder(process: u32) -> Option<PathBuf> {
     let path = places.pvi_cdir.vip_path.as_flattened().iter().map(|byte| byte.to_ne_bytes()[0]);
     let path: Vec<u8> = path.take_while(|byte| *byte != 0).collect();
     (!path.is_empty()).then(|| OsString::from_vec(path).into())
+}
+
+/// Undoes what this process was told to ignore by whoever started it, which what it starts would ignore
+/// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
+pub fn hear_signals() {
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGCHLD] {
+        // SAFETY: it's the default, and no code of ours runs then. It fails only for a signal that isn't one.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
 }
 
 #[cfg(test)]

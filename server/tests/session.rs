@@ -273,6 +273,21 @@ fn an_older_window_goes_on_with_a_newer_server() {
     server.window().until(|frame| frame.cursor.is_none() && frame.extras.caret == Some([5, 0]), "a hidden cursor");
 }
 
+/// As a script does to what it starts with `&`.
+#[test]
+fn control_c_works_though_who_started_the_server_ignores_it() {
+    let server = Server::start_as("deaf", &sh("trap 'echo over' INT; printf ready; sleep 60; sleep 60"), |server| {
+        let mut deaf = Command::new("/bin/sh");
+        deaf.args(["-c", "trap '' INT; exec \"$0\" \"$@\""]).arg(server.get_program()).args(server.get_args());
+        deaf.envs(server.get_envs().filter_map(|(name, value)| Some((name, value?)))).stdin(Stdio::null());
+        *server = deaf;
+    });
+    let mut window = server.window();
+    window.see("ready");
+    window.press("KeyC", Some('c'));
+    window.see("over");
+}
+
 #[test]
 fn the_server_leaves_with_the_shell() {
     let mut server = Server::start("leave", &sh("read -r _"));

@@ -15,5 +15,8 @@ rustix.workspace = true
 sofya-responsible.workspace = true
 sofya-wire.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+sofya-kernel.workspace = true
+
 [lints]
 workspace = true

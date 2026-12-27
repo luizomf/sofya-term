@@ -215,7 +215,7 @@ they turn out to be images:
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
 | `notify` | shows notifications |
-| `kernel` | knows in which folder a shell is, and one start of the Mac from another |
+| `kernel` | knows in which folder a shell is, and one start of the Mac from another; hears signals again |
 | `app` | what macOS asks and tells an app: whether it may quit, that it was opened again |
 | `canvas` | shows in the window what the GPU painted |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
