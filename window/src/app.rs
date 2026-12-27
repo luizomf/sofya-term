@@ -18,7 +18,7 @@ use crate::{
     link::News,
     memory,
     painter::Gpu,
-    quit::{end_one, may_quit},
+    quit::{before_quitting, end_one},
     report,
     sessions::{self, Errand, Session, note},
     settings,
@@ -284,7 +284,7 @@ impl ApplicationHandler<Told> for App {
                 // Or a Mac set to prefer tabs makes one of each new window.
                 events.set_allows_automatic_window_tabbing(false);
             }
-            if !sofya_app::ask_first(may_quit) {
+            if !sofya_app::ask_first(before_quitting) {
                 eprintln!("quitting will leave the shells running");
             }
             let proxy = self.proxy.clone();

@@ -3,11 +3,17 @@
 //! the one it has.
 #![cfg(target_os = "macos")]
 
+mod question;
+
 use std::{
+    cell::Cell,
     ffi::CStr,
-    mem,
+    mem, process,
     ptr::{self, NonNull},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 use block2::RcBlock;
@@ -19,16 +25,31 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSApplicationTerminateReply as Answer, NSEvent, NSEventMask, NSEventModifierFlags as Flags,
 };
+use objc2_foundation::{NSAppleEventManager, NSRunLoop};
 
-static ASK: OnceLock<fn() -> bool> = OnceLock::new();
+pub use question::ask;
+
+/// In the event that ends the user's session: why it does. One from the Dock doesn't say.
+const REASON: u32 = u32::from_be_bytes(*b"why?");
+
+/// What to ask before the app quits. The answer is whether it may.
+pub type Question = Box<dyn FnOnce() -> bool>;
+
+static ASK: OnceLock<fn() -> Option<Question>> = OnceLock::new();
+/// A question of these is open, or about to be.
+static ASKING: AtomicBool = AtomicBool::new(false);
+static DECIDED: AtomicBool = AtomicBool::new(false);
 static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// From now on `ask` says whether the app may quit, by Command Q, the menu, the Dock or a logout.
+/// From now on `ask` hears when somebody quits the app, by Command Q, the menu or the Dock. It gives the
+/// question that there is to ask first, if there's one.
+///
+/// A logout or a shutdown doesn't wait for anyone, and never asks.
 ///
 /// False when that can't be arranged: the event loop has to be there already, and it works only
 /// once.
 #[must_use]
-pub fn ask_first(ask: fn() -> bool) -> bool {
+pub fn ask_first(ask: fn() -> Option<Question>) -> bool {
     let answer: extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> Answer = answer;
     // SAFETY: a function's address. The one who calls it gives it the type back, as the text below says.
     let answer: Imp = unsafe { mem::transmute(answer) };
@@ -85,7 +106,49 @@ fn add(selector: Sel, method: Imp, types: &CStr) -> bool {
 }
 
 extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: &AnyObject) -> Answer {
-    if ASK.get().is_none_or(|ask| ask()) { Answer::TerminateNow } else { Answer::TerminateCancel }
+    if is_logout() {
+        if question::is_open() {
+            // Whoever asked waits further down for an answer, and winit would panic: it hears of the end
+            // while it's still busy with what brought the question.
+            process::exit(0);
+        }
+        return Answer::TerminateNow;
+    }
+    if question::is_open() {
+        question::ask_again();
+        return Answer::TerminateCancel;
+    }
+    if DECIDED.load(Relaxed) {
+        return Answer::TerminateNow;
+    }
+    if ASKING.load(Relaxed) {
+        return Answer::TerminateCancel;
+    }
+    let Some(question) = ASK.get().and_then(|ask| ask()) else { return Answer::TerminateNow };
+    ASKING.store(true, Relaxed);
+    ask_later(question);
+    Answer::TerminateCancel
+}
+
+/// Until this one has its answer macOS takes no other quit, not even that of a logout, so it's no now, and
+/// the app quits by itself if that's what the user wants.
+fn ask_later(question: Question) {
+    let question = Cell::new(Some(question));
+    let ask = RcBlock::new(move || {
+        let may_quit = question.take().is_some_and(|question| question());
+        ASKING.store(false, Relaxed);
+        if may_quit && let Some(main) = MainThreadMarker::new() {
+            DECIDED.store(true, Relaxed);
+            NSApplication::sharedApplication(main).terminate(None);
+        }
+    });
+    // SAFETY: the block stays on this thread, which is the main one, whose loop runs it.
+    unsafe { NSRunLoop::currentRunLoop().performBlock(&ask) };
+}
+
+fn is_logout() -> bool {
+    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    event.is_some_and(|event| event.attributeDescriptorForKeyword(REASON).is_some())
 }
 
 extern "C-unwind" fn opened(_: &AnyObject, _: Sel, _: &AnyObject, _: Bool) -> Bool {

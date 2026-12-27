@@ -1,8 +1,6 @@
 //! What the user is asked before something that can't be undone.
 
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn};
-use objc2_foundation::{NSString, ns_string};
+use sofya_app::ask;
 
 use crate::tab::one_line;
 
@@ -10,15 +8,9 @@ use crate::tab::one_line;
 const LINES: usize = 8;
 const COLUMNS: usize = 80;
 
-/// Waits for the answer. Enter says yes, and Escape no.
+/// Enter says yes, and Escape no.
 pub fn confirm(question: &str, details: &str, yes: &str) -> bool {
-    let Some(main) = MainThreadMarker::new() else { return false };
-    let alert = NSAlert::new(main);
-    alert.setMessageText(&NSString::from_str(question));
-    alert.setInformativeText(&NSString::from_str(details));
-    alert.addButtonWithTitle(&NSString::from_str(yes));
-    alert.addButtonWithTitle(ns_string!("Cancel"));
-    alert.runModal() == NSAlertFirstButtonReturn
+    ask(question, details, &[yes]).is_some()
 }
 
 /// Whether to paste this into a program that takes each line for a command.

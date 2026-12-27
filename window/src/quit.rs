@@ -1,10 +1,10 @@
-//! What ends shells: Command Q all of them, and Shift Command W the one that shows. When something
-//! runs in them the user is asked first, and may have second thoughts.
+//! What ends shells: Command Q all of them, and Shift Command W the one that shows. The user is asked
+//! first when something runs in them, or when some have no window: they're easily forgotten.
 
 use std::{collections::HashMap, path::Path, process::Command};
 
-use objc2_foundation::NSAppleEventManager;
 use rustix::process::{Pid, Signal, kill_process};
+use sofya_app::{Question, ask};
 use sofya_wire::Place;
 
 use crate::{
@@ -15,36 +15,72 @@ use crate::{
     sessions::{Server, alive, servers},
 };
 
-/// In the event that ends the user's session: why it does. One from the Dock doesn't say.
-const REASON: u32 = u32::from_be_bytes(*b"why?");
+/// The options of ssh that have a value, which may be the next word.
+const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 
 const SHELLS: [&str; 12] = ["bash", "csh", "dash", "elvish", "fish", "ksh", "login", "nu", "pwsh", "sh", "tcsh", "zsh"];
 
-/// Whether the app may quit, now that its shells are gone.
-pub fn may_quit() -> bool {
-    // A shutdown doesn't wait for anyone, and ends the shells by itself.
-    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
-    if event.is_some_and(|event| event.attributeDescriptorForKeyword(REASON).is_some()) {
-        return true;
-    }
-    end_all().unwrap_or_else(|error| {
+/// What to ask before the app quits. With nothing to ask its shells end, and it may.
+pub fn before_quitting() -> Option<Question> {
+    let asked = servers().and_then(|found| {
+        let Some((question, details)) = what_to_ask(&found, &what_runs(&found)) else {
+            return end_all(&found).map(|()| None);
+        };
+        let ask: Question = Box::new(move || may_quit(&question, &details, &found));
+        Ok(Some(ask))
+    });
+    asked.unwrap_or_else(|error| {
         report(&*error);
-        true // the shells are safe, and come back with the next window
+        None // the shells are safe, and come back with the next window
     })
 }
 
-/// False if the user would rather not.
-fn end_all() -> Outcome<bool> {
-    let found = servers()?;
-    let busy = what_runs(&found);
-    if !busy.is_empty() && !QUIT.confirm(&busy) {
-        return Ok(false);
+/// Whether it's what the user wants, now that the shells are gone, or stay.
+fn may_quit(question: &str, details: &str, found: &[Server]) -> bool {
+    let answers = match found {
+        [_] => ["Quit and Leave It", "Quit and End It"],
+        _ => ["Quit and Leave Them", "Quit and End Them"],
+    };
+    // Enter is for what can be undone: Command Q is beside Command W.
+    let answer = ask(question, details, &answers);
+    if answer == Some(1)
+        && let Err(error) = end_all(found)
+    {
+        report(&*error); // those that are left come back with the next window
     }
-    // The answer may have taken long. Those that left meanwhile may have left their number to
-    // another program, and nobody was asked about those that came.
+    answer.is_some()
+}
+
+/// The answer may have taken long. Those that left meanwhile may have left their number to another
+/// program, and nobody was asked about those that came.
+fn end_all(found: &[Server]) -> Outcome<()> {
     let asked = |server: &Server| found.iter().any(|before| before.process == server.process);
-    servers()?.into_iter().filter(asked).try_for_each(|server| end(&server))?;
-    Ok(true)
+    servers()?.into_iter().filter(asked).try_for_each(|server| end(&server))
+}
+
+/// The question and its details, or None if nobody would miss these: shells in sight that only wait.
+fn what_to_ask(servers: &[Server], busy: &[String]) -> Option<(String, String)> {
+    let all = servers.len();
+    let unseen = servers.iter().filter(|server| !server.seen).count();
+    if unseen == 0 && busy.is_empty() {
+        return None;
+    }
+    let shells = if all == 1 { "a shell".into() } else { format!("{all} shells") };
+    let windows = match unseen {
+        0 => String::new(),
+        1 if all == 1 => "It has no window.".into(),
+        _ if unseen == all => "None of them has a window.".into(),
+        1 => "1 of them has no window.".into(),
+        _ => format!("{unseen} of them have no window."),
+    };
+    let running = if busy.is_empty() { String::new() } else { still_running(busy) };
+    let later = "What you leave goes on, and is there when you open Sofya again.";
+    let details: Vec<_> = [&windows, &running, later].into_iter().filter(|part| !part.is_empty()).collect();
+    Some((format!("Quit Sofya with {shells} open?"), details.join("\n\n")))
+}
+
+fn still_running(busy: &[String]) -> String {
+    format!("Still running: {}.", busy.join(", "))
 }
 
 /// Ends the shell of one session, if its user doesn't mind. Its tab closes when it's gone.
@@ -53,8 +89,11 @@ pub fn end_one(place: &Place) -> Outcome<()> {
     let Some(process) = alive(place) else { return Ok(()) };
     let server = [Server { place: place.clone(), process, seen: true }];
     let busy = what_runs(&server);
+    let instead = "Command W closes the tab and leaves its shell running.";
+    let details = format!("{}\n\n{instead}", still_running(&busy));
+    let may_end = busy.is_empty() || confirm("End this shell and what is running in it?", &details, "End");
     // The answer may have taken long here too.
-    if (busy.is_empty() || END.confirm(&busy)) && alive(place) == Some(process) {
+    if may_end && alive(place) == Some(process) {
         server.iter().try_for_each(end)?;
     }
     Ok(())
@@ -66,31 +105,6 @@ fn end(server: &Server) -> Outcome<()> {
     let process = server.process.try_into().ok().and_then(Pid::from_raw).ok_or("a server has a strange number")?;
     let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
     Ok(())
-}
-
-struct Question {
-    text: &'static str,
-    /// What leaves the shells alone.
-    instead: &'static str,
-    yes: &'static str,
-}
-
-const QUIT: Question = Question {
-    text: "Quit Sofya and end what is running?",
-    instead: "Command W closes a tab and leaves its shell running.",
-    yes: "Quit",
-};
-
-const END: Question = Question {
-    text: "End this shell and what is running in it?",
-    instead: "Command W closes the tab and leaves its shell running.",
-    yes: "End",
-};
-
-impl Question {
-    fn confirm(&self, busy: &[String]) -> bool {
-        confirm(self.text, &format!("Still running: {}.\n\n{}", busy.join(", "), self.instead), self.yes)
-    }
 }
 
 struct Process<'a> {
@@ -144,7 +158,13 @@ fn busy(servers: &[Server], processes: &[Process<'_>]) -> Vec<String> {
                     "tmux" => {}
                     shell if SHELLS.contains(&shell) && !has_script(process.line) => left.push(process.id),
                     // What it runs in turn is its own business.
-                    program => busy.push(format!("{program}{}", if server.seen { "" } else { " (no window)" })),
+                    program => {
+                        // Two of these would look the same. Nothing else that it was started with is
+                        // shown: there may be a password.
+                        let host = host(process.line).filter(|_| program == "ssh");
+                        let host = host.map(|host| format!(" to {host}")).unwrap_or_default();
+                        busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no window)" }));
+                    }
                 }
             }
         }
@@ -156,6 +176,22 @@ fn busy(servers: &[Server], processes: &[Process<'_>]) -> Vec<String> {
 fn name(line: &str) -> &str {
     let program = word(line).map_or("", |(program, _)| program);
     Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or(program).trim_start_matches('-')
+}
+
+/// Where an ssh goes. None if that doesn't look like the name of a host.
+fn host(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace().skip(1);
+    while let Some(word) = words.next() {
+        let Some(options) = word.strip_prefix('-') else {
+            let host = word.rsplit_once('@').map_or(word, |(_, host)| host);
+            let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte);
+            return Some(host).filter(|host| host.bytes().all(is_part));
+        };
+        if options.find(|option| VALUED.contains(option)).is_some_and(|at| at + 1 == options.len()) {
+            words.next();
+        }
+    }
+    None
 }
 
 /// A shell that was given something to do, and not only options.
@@ -208,6 +244,22 @@ mod tests {
     }
 
     #[test]
+    fn an_ssh_says_where_it_goes_and_nothing_else() {
+        for (line, shown) in [
+            ("ssh somewhere", "ssh to somewhere"),
+            ("/usr/bin/ssh -tt -p 22 -i key me@some.where tmux attach", "ssh to some.where"),
+            ("ssh -p22 -4Cl me ::1", "ssh to ::1"),
+            ("ssh -o SetEnv TOKEN=secret somewhere", "ssh"),
+            ("ssh ssh://me:secret@somewhere", "ssh to somewhere"),
+            ("ssh", "ssh"),
+            ("sshpass -p secret ssh somewhere", "sshpass"),
+            ("mysql -psecret somewhere", "mysql"),
+        ] {
+            assert_eq!(found(&format!("11 10 ttys001 {line}\n")), [shown], "{line}");
+        }
+    }
+
+    #[test]
     fn it_asks_when_it_cannot_tell() {
         let servers = [server(10, true)];
         assert_eq!(busy(&servers, &parse("")).len(), 1, "ps failed");
@@ -218,6 +270,33 @@ mod tests {
     #[test]
     fn a_command_instead_of_a_shell_is_busy() {
         assert_eq!(found("11 10 ttys001 top\n"), ["top"]);
+    }
+
+    #[test]
+    fn it_asks_before_quitting_when_something_may_be_missed() {
+        let asked = |seen: &[bool], busy: &[&str]| {
+            let servers: Vec<_> = seen.iter().map(|seen| server(10, *seen)).collect();
+            let busy: Vec<_> = busy.iter().map(|program| (*program).to_owned()).collect();
+            what_to_ask(&servers, &busy).map(|(question, details)| {
+                let details = details.strip_suffix("What you leave goes on, and is there when you open Sofya again.");
+                format!("{question} {}", details.unwrap().trim_end().replace("\n\n", " "))
+            })
+        };
+        assert_eq!(asked(&[], &[]), None);
+        assert_eq!(asked(&[true, true, true], &[]), None, "they're in sight, and only wait");
+        for (seen, busy, question) in [
+            (&[true][..], &["vim"][..], "Quit Sofya with a shell open? Still running: vim."),
+            (&[false], &[], "Quit Sofya with a shell open? It has no window."),
+            (&[false, false], &[], "Quit Sofya with 2 shells open? None of them has a window."),
+            (&[true, false], &[], "Quit Sofya with 2 shells open? 1 of them has no window."),
+            (
+                &[true, false, false],
+                &["vim", "sleep (no window)"],
+                "Quit Sofya with 3 shells open? 2 of them have no window. Still running: vim, sleep (no window).",
+            ),
+        ] {
+            assert_eq!(asked(seen, busy).as_deref(), Some(question));
+        }
     }
 
     /// A program that runs nothing stands for a server whose shell waits.

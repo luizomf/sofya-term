@@ -30,7 +30,9 @@ Opening Sofya brings back every session that has no window, in the tabs and wind
 With its last window closed the app stays in the Dock, as others do on a Mac, and a click there is the
 same as opening it, or the new build if the app was replaced meanwhile. Command T, Command N and Shift
 Command T work there too. Started by hand from a terminal, it leaves with its last window.
-Shift Command W ends one, and Command Q ends them all: both ask first when something is running.
+Shift Command W ends one, and Command Q ends them all. Both ask first when something is running, and Command
+Q also when some shell has no window. It can leave them all running too, and that's what Enter does then.
+The Quit of the Dock's menu is the same. Logging out or turning the Mac off asks nothing.
 What runs inside tmux goes on even then, since tmux keeps it.
 
 When the Mac is turned off the shells end too. The next time that you open Sofya the tabs are there,
@@ -108,7 +110,7 @@ says which field is wrong, and goes on without that one.
 | Command W | close the tab, and the window with its last one; the shell goes on |
 | Shift Command W | end the shell of the tab, and close it |
 | Shift Command T | bring back the last tab or window that was closed |
-| Command Q | end every shell, and quit |
+| Command Q | end every shell, and quit; it asks if something runs or has no window |
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command | on a link, show where it goes, at the bottom |
@@ -128,7 +130,8 @@ own search. Shells older than the search don't have it.
 
 With two tabs or more there's a row of them above the terminal, each with the title that its program
 gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
-dots that show up in the middle; a click there is still for the tab below them.
+dots that show up in the middle; a click there is still for the tab below them. To close it with all
+its tabs at once, show the title bar with Shift Command D: its red button does that, and the shells go on.
 
 A program can call you while you look elsewhere. When one rings, its tab gets a 🔔 until you're back,
 and the icon in the Dock jumps once. When one has something to say (OSC 9 and 777), macOS shows it as
