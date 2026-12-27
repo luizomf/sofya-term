@@ -40,6 +40,7 @@ mod tab;
 mod theme;
 mod tmux;
 mod window;
+mod writer;
 
 use std::{
     env,

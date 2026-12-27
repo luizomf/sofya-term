@@ -1,8 +1,7 @@
 //! The window's end of the socket.
 
 use std::{
-    io::{self, Write},
-    mem,
+    io, mem,
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -16,6 +15,7 @@ use crate::{
     Outcome,
     sessions::{Claim, Session, how_to_end, version},
     settings,
+    writer::Writer,
 };
 
 /// How often a link that nobody looks at takes what came. The server makes no frame before the last
@@ -43,6 +43,7 @@ pub enum News {
 
 pub struct Link {
     stream: UnixStream,
+    writer: Writer,
     /// What the server speaks.
     version: u32,
     frame: Arc<Mutex<Frame>>,
@@ -76,7 +77,8 @@ impl Link {
         let Session { stream, claim, place, .. } = session;
         // With none in common, the server says so itself.
         let version = version(&place).unwrap_or(*VERSIONS.end());
-        let mut link = Self { stream, version, frame: Arc::default(), pace: Arc::default(), thread: None };
+        let writer = Writer::new(stream.try_clone()?)?;
+        let mut link = Self { stream, writer, version, frame: Arc::default(), pace: Arc::default(), thread: None };
         link.attach(size);
         let (stream, frame, pace) = (link.stream.try_clone()?, Arc::clone(&link.frame), Arc::clone(&link.pace));
         let thread = thread::Builder::new().name("link".into()).spawn(move || {
@@ -100,9 +102,11 @@ impl Link {
         if request.since() > self.version {
             return;
         }
-        let mut bytes = vec![];
-        // It fails when the server is gone, and the other thread is already saying so.
-        let _ = pack(request, &mut bytes).and_then(|()| (&self.stream).write_all(&bytes));
+        let mut message = vec![];
+        if let Err(error) = pack(request, &mut message) {
+            return eprintln!("a request was lost: {error}");
+        }
+        self.writer.write(message);
     }
 
     /// Whether the server can look for something: one from before can't.
@@ -122,9 +126,10 @@ impl Link {
 
 impl Drop for Link {
     /// The other thread is reading, and holds the claim until it can't. Once this returns, any
-    /// window may take the session.
+    /// window may take the session. The server hears that this one left when all that it said has.
     fn drop(&mut self) {
-        let _ = self.stream.shutdown(Shutdown::Both); // it fails when the server already has
+        self.writer.close();
+        let _ = self.stream.shutdown(Shutdown::Read); // it fails when the server is gone
         self.pace.set(false);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join(); // it fails if that one panicked, and its claim is gone all the same
@@ -192,7 +197,7 @@ fn show(reply: Reply, frame: &mut Frame) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process, sync::mpsc, time::Instant};
+    use std::{env, fs, io::Write, process, sync::mpsc, time::Instant};
 
     use sofya_wire::{Cursor, Extras, Shape, Update};
 
@@ -223,6 +228,33 @@ mod tests {
         assert_eq!(attached_to("123 2"), (2, None), "it would hang up on what it doesn't know");
         assert_eq!(attached_to("123 2 3"), (3, Some(Request::Clear)));
         assert_eq!(attached_to("123 2 900"), (*VERSIONS.end(), Some(Request::Clear)), "it still knows us");
+    }
+
+    #[test]
+    fn a_server_that_stops_reading_holds_nobody_and_misses_nothing() {
+        let directory = env::temp_dir().join(format!("sofya-stuck-{}", process::id()));
+        let place = Place::inside(&directory, "main").unwrap();
+        let claim = Claim::new(&place).unwrap();
+        let (stream, mut server) = UnixStream::pair().unwrap();
+        let session = Session { name: "main".into(), stream, claim, place: place.clone(), note: Note::default() };
+        let started = Instant::now();
+        let link = Link::open(session, SIZE, |_| ()).unwrap();
+        let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
+        said.insert(2500, Request::Paste("a large one ".repeat(100_000)));
+        for request in &said {
+            link.send(request);
+        }
+        drop(link);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(Claim::new(&place).unwrap().hold(), "another window may have it");
+        fs::remove_dir_all(&directory).unwrap();
+        let mut inbox = Inbox::default();
+        let mut heard = vec![];
+        while inbox.fill(&mut server).unwrap() {
+            heard.extend(std::iter::from_fn(|| inbox.take::<Request>().unwrap()));
+        }
+        assert!(matches!(heard.remove(0), Request::Attach { .. }));
+        assert!(heard == said, "{} of {}", heard.len(), said.len());
     }
 
     #[test]
