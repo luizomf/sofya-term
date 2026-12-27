@@ -24,6 +24,7 @@ use winit::{
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
+    platform::macos::{OptionAsAlt, WindowAttributesExtMacOS},
     window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId},
 };
 
@@ -261,12 +262,8 @@ impl TerminalWindow {
         pace: Option<&Path>,
     ) -> Outcome<Self> {
         let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
-        #[cfg(target_os = "macos")]
-        {
-            use winit::platform::macos::{OptionAsAlt, WindowAttributesExtMacOS};
-            // A click on a window that's behind only brings it forward.
-            attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
-        }
+        // A click on a window that's behind only brings it forward.
+        attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         attributes = Chrome::attributes(attributes);
         if let Some(Area { position, size }) = stay.area {
             attributes = attributes.with_inner_size(size).with_position(position);

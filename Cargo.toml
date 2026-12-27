@@ -27,7 +27,7 @@ sofya-kernel = { path = "kernel" }
 sofya-notify = { path = "notify" }
 sofya-responsible = { path = "responsible" }
 sofya-wire = { path = "wire" }
-wgpu = { version = "31.0.1", default-features = false, features = ["metal", "std", "vulkan", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["metal", "std", "wgsl"] }
 winit = "0.30.13"
 
 [profile.release]

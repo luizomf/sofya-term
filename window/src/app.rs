@@ -7,6 +7,7 @@ use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    platform::macos::ActiveEventLoopExtMacOS,
     window::WindowId,
 };
 
@@ -280,12 +281,8 @@ impl ApplicationHandler<Told> for App {
     /// winit gives a window only once the app is running.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.windows.is_empty() {
-            #[cfg(target_os = "macos")]
-            {
-                use winit::platform::macos::ActiveEventLoopExtMacOS;
-                // Or a Mac set to prefer tabs makes one of each new window.
-                events.set_allows_automatic_window_tabbing(false);
-            }
+            // Or a Mac set to prefer tabs makes one of each new window.
+            events.set_allows_automatic_window_tabbing(false);
             if !sofya_app::ask_first(before_quitting) {
                 eprintln!("quitting will leave the shells running");
             }
