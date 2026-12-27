@@ -17,7 +17,7 @@ use std::{
 };
 
 use arboard::Clipboard;
-use sofya_canvas::{Canvas, FORMAT};
+use sofya_canvas::{Canvas, FORMAT, Fate};
 use sofya_wire::{Act, Button, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
@@ -207,6 +207,8 @@ pub struct TerminalWindow {
     /// When to try again to show the last change, and how many times in a row it couldn't be.
     retry: Option<Instant>,
     refused: u32,
+    /// The last change is at least on a sheet.
+    painted: bool,
     /// The cursor's, in the last frame.
     look: CursorLook,
     /// Of the canvas, in pixels.
@@ -312,6 +314,7 @@ impl TerminalWindow {
             calm: None,
             retry: None,
             refused: 0,
+            painted: false,
             look: CursorLook::Hidden,
             size,
             painter,
@@ -967,12 +970,12 @@ impl TerminalWindow {
             link: self.address.as_ref(),
             origin: self.origin(),
         };
-        let shown = self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
+        let fate = self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
         let parsing = frame.parsing;
         drop(frame);
         self.calm = Some(Instant::now() + CALM);
-        self.refused = if shown { 0 } else { self.refused.saturating_add(1) };
-        self.retry = (!shown).then(|| Instant::now() + RETRY * self.refused.min(10)); // it may never be
+        self.painted = fate != Fate::Unpainted;
+        self.expect(fate == Fate::Shown);
         self.look = look;
         if let Some(pace) = &mut self.pace {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -1012,8 +1015,21 @@ impl TerminalWindow {
         }
     }
 
+    /// Unless the last frame is on the screen, there's something to do about it soon.
+    fn expect(&mut self, shown: bool) {
+        self.refused = if shown { 0 } else { self.refused.saturating_add(1) };
+        self.retry = (!shown).then(|| Instant::now() + RETRY * self.refused.min(10)); // it may never be
+    }
+
+    /// A frame that's only late isn't painted again: where they all are, that would go on for ever.
     pub fn retry(&mut self) {
-        if self.retry.take_if(|retry| *retry <= Instant::now()).is_some() {
+        if self.retry.take_if(|retry| *retry <= Instant::now()).is_none() {
+            return;
+        }
+        if self.painted {
+            let shown = self.canvas.catch_up();
+            self.expect(shown);
+        } else {
             self.window.request_redraw();
         }
     }

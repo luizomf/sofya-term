@@ -43,6 +43,16 @@ pub struct Canvas {
     late: bool,
 }
 
+/// What became of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    Shown,
+    /// It's painted, and the GPU has yet to finish it: `catch_up` shows it then.
+    Late,
+    /// There's no sheet for it, or the GPU is still busy with the one before.
+    Unpainted,
+}
+
 /// What a frame is painted on.
 struct Sheet {
     surface: CFRetained<IOSurfaceRef>,
@@ -75,30 +85,37 @@ impl Canvas {
         }
     }
 
-    /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done. False when that
-    /// can't be now: there's no sheet for it, or the GPU is busy with something else for too long.
-    pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> bool {
-        if self.late {
-            // To wait again for the same frame would be to hang along with it.
-            if !self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
-                return false;
-            }
-            self.put(); // or a GPU that's always this slow would never show anything
+    /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done, unless that takes
+    /// too long.
+    pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> Fate {
+        // To wait again for the same frame would be to hang along with it.
+        if !self.catch_up() {
+            return Fate::Unpainted;
         }
         // The compositor may still be reading one that is no longer the last.
         let before = self.sheets.split_last().map_or(&[][..], |(_, before)| before);
         let sheet = match before.iter().position(|sheet| !sheet.surface.is_in_use()) {
             Some(free) => self.sheets.remove(free),
-            None if self.sheets.len() >= MOST_SHEETS => return false,
+            None if self.sheets.len() >= MOST_SHEETS => return Fate::Unpainted,
             None => match Sheet::new(&self.device, self.size) {
                 Some(new) => new,
-                None => return false,
+                None => return Fate::Unpainted,
             },
         };
         paint(&sheet.view);
         self.late = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(PATIENCE) }).is_err();
         self.sheets.push(sheet);
-        if !self.late {
+        if self.late {
+            return Fate::Late;
+        }
+        self.put();
+        Fate::Shown
+    }
+
+    /// Shows the frame that was late, if there's one and the GPU is done with it. False if it isn't.
+    pub fn catch_up(&mut self) -> bool {
+        if self.late && self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
+            self.late = false;
             self.put();
         }
         !self.late
