@@ -370,7 +370,12 @@ pub mod tests {
         let second = Claim::new(&place).unwrap();
         assert!(!second.hold());
         drop(first);
-        assert!(second.hold(), "the first window closed, or crashed");
+        let end = Instant::now() + Duration::from_secs(5);
+        // A process that another test starts may hold the file for a moment.
+        while !second.hold() {
+            assert!(Instant::now() < end, "the first window closed, or crashed");
+            thread::yield_now();
+        }
         fs::remove_dir_all(&directory).unwrap();
     }
 }
