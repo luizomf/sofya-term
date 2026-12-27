@@ -109,6 +109,7 @@ says which field is wrong, and goes on without that one.
 | Shift Control Tab, Shift Command [, Shift Command H | to the one before |
 | Command M | minimize the window |
 | Command W | close the tab, and the window with its last one; the shell goes on |
+| Option Command W | close the window with all its tabs, as its red button does; the shells go on |
 | Shift Command W | end the shell of the tab, and close it |
 | Shift Command T | bring back the last tab or window that was closed |
 | Command Q | end every shell, and quit; it asks if something runs or has no window |
@@ -131,8 +132,8 @@ own search. Shells older than the search don't have it.
 
 With two tabs or more there's a row of them above the terminal, each with the title that its program
 gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three
-dots that show up in the middle; a click there is still for the tab below them. To close it with all
-its tabs at once, show the title bar with Shift Command D: its red button does that, and the shells go on.
+dots that show up in the middle; a click there is still for the tab below them. Shift
+Command D shows the title bar, with its buttons.
 
 Shift Command B hides the row and gives its room to the terminal, until you press it again. The window
 keeps its size, the tabs stay, and the keys that change tabs work as before. When a tab rings meanwhile,

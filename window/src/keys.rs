@@ -47,6 +47,8 @@ pub enum Shortcut {
     Reopen,
     /// The tab, and the window with its last one.
     Close,
+    /// The window with all its tabs, as its red button does.
+    CloseAll,
     /// The shell of the tab, which closes with it.
     End,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
@@ -55,8 +57,12 @@ pub enum Shortcut {
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
     let shortcut = find_shortcut(&event.key_without_modifiers(), modifiers);
-    // A key held down a little long doesn't end one shell after the other.
-    shortcut.filter(|shortcut| *shortcut != Shortcut::End || !event.repeat)
+    shortcut.filter(|shortcut| !event.repeat || may_repeat(*shortcut))
+}
+
+/// A key held down a little long doesn't end one shell after the other, nor close all the windows.
+const fn may_repeat(shortcut: Shortcut) -> bool {
+    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll)
 }
 
 /// What a letter with Command does when there's no window to take it.
@@ -81,6 +87,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
         // These and no other, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
+        Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::CloseAll,
         // H and L as in vim: to the left and to the right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
@@ -355,6 +362,16 @@ mod tests {
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));
         assert_eq!((tab(ModifiersState::empty()), tab(shift)), (None, None), "which programs know");
+    }
+
+    #[test]
+    fn a_window_closes_once_for_each_press() {
+        let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
+        let (command, option) = (ModifiersState::SUPER, ModifiersState::ALT);
+        assert_eq!(find("w", command | option), Some(Shortcut::CloseAll));
+        assert_eq!((find("w", option), find("w", command | option | ModifiersState::CONTROL)), (None, None));
+        assert!(!may_repeat(Shortcut::CloseAll) && !may_repeat(Shortcut::End));
+        assert!(may_repeat(Shortcut::NextTab));
     }
 
     #[test]
