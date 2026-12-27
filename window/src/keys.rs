@@ -78,8 +78,9 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
         // These and no other, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
-        Logical::Character("[" | "{") if command && modifiers.shift_key() => Shortcut::PreviousTab,
-        Logical::Character("]" | "}") if command && modifiers.shift_key() => Shortcut::NextTab,
+        // H and L as in vim: to the left and to the right.
+        Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
+        Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
             Shortcut::PreviousTab
@@ -341,6 +342,11 @@ mod tests {
         assert_eq!(find("[", command | shift), Some(Shortcut::PreviousTab));
         assert_eq!(find("]", command | shift), Some(Shortcut::NextTab));
         assert_eq!(find("[", command), None);
+        assert_eq!(find("h", command | shift), Some(Shortcut::PreviousTab), "Command H alone hides the app");
+        assert_eq!(find("l", command | shift), Some(Shortcut::NextTab));
+        for letter in ["h", "l"] {
+            assert_eq!((find(letter, command), find(letter, control)), (None, None), "{letter}");
+        }
         let tab = |modifiers| find_shortcut(&Logical::Named(NamedKey::Tab), modifiers);
         assert_eq!(tab(control), Some(Shortcut::NextTab));
         assert_eq!(tab(control | shift), Some(Shortcut::PreviousTab));

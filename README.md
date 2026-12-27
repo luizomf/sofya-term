@@ -104,8 +104,8 @@ says which field is wrong, and goes on without that one.
 | Command T | a new shell in the same folder, in a tab, or in a window if there's none |
 | Command N | a new shell in the same folder, in a window |
 | Command 1 to 8, Command 9 | to that tab, to the last one |
-| Control Tab, Shift Command ] | to the next tab |
-| Shift Control Tab, Shift Command [ | to the one before |
+| Control Tab, Shift Command ], Shift Command L | to the next tab |
+| Shift Control Tab, Shift Command [, Shift Command H | to the one before |
 | Command M | minimize the window |
 | Command W | close the tab, and the window with its last one; the shell goes on |
 | Shift Command W | end the shell of the tab, and close it |
