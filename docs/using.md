@@ -75,7 +75,7 @@ With its last window closed the app stays in the Dock. A click there is the same
 if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a
 terminal, it leaves with its last window.
 
-A command that fails keeps its window open, with what it said: Enter runs it again, and Control D closes
+A command that fails keeps its window open, with what it said: Enter runs it again, and Control D ends
 the window. An ssh from before the network was up is one Enter away.
 
 ## Keys and mouse

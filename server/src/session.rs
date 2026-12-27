@@ -62,8 +62,6 @@ use crate::{
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
 const FRAME: Duration = Duration::from_millis(8);
-/// Between two looks at who prints, while nobody asks for anything.
-const GLANCE: Duration = FRAME;
 /// A program that says "don't draw yet" and dies must not freeze the window.
 const LONGEST_HOLD: Duration = Duration::from_secs(1);
 /// A program that dies doesn't take back how far it was, and one that lives says it again.
@@ -411,8 +409,6 @@ struct Session<'a> {
     leader: Option<Pid>,
     /// The one in front when something was last printed, and the one before it, past those that had ended.
     fronts: [Option<Pid>; 2],
-    /// When that was asked for.
-    looked: Instant,
     /// Who asked for each of `REPORTS` that's on, but for the leader and those it's too late to know.
     askers: [Option<Asker>; REPORTS.len()],
     next_frame: Instant,
@@ -479,7 +475,6 @@ impl<'a> Session<'a> {
             held_since: None,
             leader: None,
             fronts: [None; 2],
-            looked: Instant::now(),
             askers: [None; REPORTS.len()],
             next_frame: Instant::now(),
             next_tick: Instant::now(),
@@ -537,7 +532,7 @@ impl<'a> Session<'a> {
         self.leader = None;
         self.watched.stir();
         self.outgoing.clear();
-        let question = "Enter runs it again, and Control D closes the tab.";
+        let question = "Enter runs it again, and Control D ends this window.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
             self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
         }
@@ -725,11 +720,10 @@ impl<'a> Session<'a> {
                 *slot = None;
             }
         }
-        // This runs for each thing that a program prints, and who prints changes seldom.
-        if !asks && self.looked.elapsed() < GLANCE {
+        // This runs for each thing that a program prints, and to ask then who it is slows a film down.
+        if !asks {
             return Ok(());
         }
-        self.looked = Instant::now();
         // One that's gone counts while nobody took its place: it asked, and died before this.
         let front = tcgetpgrp(&self.pty).ok();
         if front != self.fronts[0] {
@@ -934,6 +928,8 @@ impl<'a> Session<'a> {
     /// Whoever types looks at the prompt, and is done with the selection. Often neither changes a thing,
     /// and a frame for nothing would hold back the next one, with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
+        self.front(); // it has yet to run what this tells it to, and may be gone by the next look
+        self.watched.hurry();
         let bar = self.terminal.scrollbar()?;
         self.stale |= bar.offset + bar.len < bar.total || self.terminal.selection()?.is_some();
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
@@ -1024,7 +1020,7 @@ impl<'a> Session<'a> {
         } else {
             if effects.rang {
                 self.watched.rang = true;
-                self.watched.stir();
+                self.watched.hurry();
             }
             self.search = None;
         }

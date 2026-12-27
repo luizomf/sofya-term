@@ -25,8 +25,6 @@ use sofya_wire::{
     Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
-/// The server looks at who is in front again and again, and nobody types faster than this at a prompt.
-const A_LOOK: Duration = Duration::from_millis(200);
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -678,7 +676,6 @@ fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
     });
     let mut window = server.window();
     window.see("inner");
-    thread::sleep(A_LOOK);
     window.type_in("\n");
     window.see("asked");
     window.type_in("q");
@@ -705,7 +702,6 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     window.see("asked");
     window.type_in("q");
     window.see("inner");
-    thread::sleep(A_LOOK);
     window.type_in("\n");
     window.see("again");
     window.see("gone");
