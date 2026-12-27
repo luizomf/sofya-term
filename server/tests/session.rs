@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, Signal, kill_process};
 use sofya_wire::{
     Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
     Scroll, Seek, Size, Span, State, VERSIONS, pack,
@@ -532,6 +533,38 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     thread::sleep(Duration::from_millis(300)); // until the outer shell has buried it
     window.ask(&Request::Focus(false));
     window.see("E[O");
+    window.see("prompt");
+    window.ask(&Request::Focus(false));
+    window.type_in("typed");
+    window.see("prompt typed");
+}
+
+/// The server hears of it when nobody is in front: the shell has yet to take its terminal back.
+#[test]
+fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
+    let script = r#"stty raw -echo; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
+        sh -c 'kill -STOP $PPID; printf "\033[?1004hasked"; echo > done'
+        printf ' prompt '; head -c 5 | tr '\033' E; sleep 60"#;
+    let server = Server::start_as("reports-at-once", &sh(script), at_home);
+    let signal = |process: u32, signal| {
+        let process = i32::try_from(process).ok().and_then(Pid::from_raw).unwrap();
+        kill_process(process, signal).unwrap();
+    };
+    let mut window = server.window();
+    window.see("ready");
+    window.type_in("q");
+    thread::sleep(Duration::from_millis(100)); // it has to reach the shell
+    signal(server.process.id(), Signal::STOP);
+    let end = Instant::now() + PATIENCE;
+    while !server.home.join("done").exists() {
+        assert!(Instant::now() < end, "it never asked");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(200)); // and is gone
+    signal(server.process.id(), Signal::CONT);
+    window.see("asked");
+    let shell = fs::read_to_string(server.home.join("shell")).unwrap();
+    signal(shell.trim().parse().unwrap(), Signal::CONT);
     window.see("prompt");
     window.ask(&Request::Focus(false));
     window.type_in("typed");

@@ -677,7 +677,8 @@ impl Session {
     /// fish does at each prompt, but what it seems to ask for may also be from a program that died at once.
     /// So that stays on, and ends with the next program.
     fn note_askers(&mut self) -> Outcome<()> {
-        let front = self.front();
+        // One that's gone counts while nobody took its place: it asked, and died before this.
+        let front = self.front().or_else(|| tcgetpgrp(&self.pty).ok());
         let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
             *slot = if self.terminal.mode(mode)? { slot.or(asker) } else { None };
