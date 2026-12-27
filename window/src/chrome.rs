@@ -78,7 +78,7 @@ pub struct Chrome {
     /// What its bar says, if it's open.
     search: Option<Shown>,
     /// Where the link under the mouse goes, and whether that's shown at the top.
-    address: Option<(String, bool)>,
+    address: Option<(address::Shown, bool)>,
     /// For a screen of its scale.
     look: Option<Look>,
     /// What to paint, until something changes.
