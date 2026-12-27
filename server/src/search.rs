@@ -119,6 +119,7 @@ impl Search {
         // the next line. It may see that there's more to look through, too.
         self.engine.feed(terminal)?;
         self.done = self.seek.is_none() && self.engine.status()? == Status::Complete;
+        self.looked |= self.done; // its turn may have ended just then, and it gets no other
         let current = self.engine.selected_index()?;
         let own = self.current.as_ref().filter(|_| current.is_some());
         let own = own.map(|own| own.point(Space::Viewport)).transpose()?.flatten();
@@ -151,6 +152,19 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_whose_time_is_up_as_it_ends_is_over() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        terminal.vt_write(b"something");
+        let mut search = Search::new(&terminal).unwrap();
+        search.look_for(&mut terminal, "nothing").unwrap();
+        while search.engine.status().unwrap() != Status::Complete {
+            search.engine.feed(&terminal).unwrap();
+            search.engine.tick().unwrap();
+        }
+        assert!(!search.matches(&terminal).unwrap().looking && search.done);
+    }
     use crate::session::SCROLLBACK_LINES;
 
     /// How many of all that it may hold go when so many lines come at once, and how long that takes.
