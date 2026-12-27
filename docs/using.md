@@ -67,12 +67,12 @@ the tab. An ssh from before the network was up is one Enter away.
 | Command F | look for something, on the screen and in what scrolled away |
 | Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
 | Command E | look for what's selected |
-| Escape | close the search; a click on the terminal leaves it open and types there again |
+| Escape, Shift Command F | close the search; a click on the terminal leaves it open and types there again, and then only the second closes it |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
 | Command Page Up, Command Page Down | a page at a time |
 | Command ↑ ↓ | to where a command began, if the shell marks it (OSC 133) |
 | Control Command Space, or the Globe key | pick an emoji |
-| Command +, Command -, Command 0 | larger letters, smaller, and back to the size in the settings; remembered |
+| Command +, Command -, Command 0 | larger letters, smaller (from 4 to 100), and back to the size in the settings; remembered |
 | Shift Command , | read the settings again |
 | Command Enter, Control Command F | full screen, and back |
 | Shift Command D | show the title bar, or hide it again |
@@ -137,8 +137,10 @@ A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 ## Links
 
 With Command down, a link shows where it goes, and a click opens it. Links whose text isn't their address
-(OSC 8) open too. So do sites written without `https://`, when they start with `www.` or have a path
-(`example.com/page`) and end as few files do: `docs.rs/x` doesn't.
+(OSC 8) open too, and so do sites written without `https://`, when they start with `www.` or have a path
+(`example.com/page`) and end as few files do: `docs.rs/x` doesn't. Only sites (`http`, `https`), email
+addresses (`mailto`) and files open, and a file is only shown in its folder. A link of any other kind does
+nothing.
 
 ## Notifications and progress
 

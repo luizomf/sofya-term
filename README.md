@@ -41,7 +41,7 @@ always (`exit`), or press Shift Command W.
 | Command W | close the tab; the shell goes on |
 | Shift Command W | end the shell, and close its tab |
 | Shift Command T | bring back the last tab or window that was closed |
-| Command Q | end every shell, and quit; it asks first if something runs |
+| Command Q | end every shell, and quit; if something runs, or a shell has no window, it asks first, and Enter leaves them running |
 | Command F | search |
 | Command click | open the link under the mouse |
 | Shift Command D | show the title bar, or hide it again |
@@ -58,9 +58,9 @@ rest.
 - [How it works](docs/design.md): the server, the window and what they say to each other
 - [Building, testing and measuring](docs/developing.md)
 
-Sofya is written with Claude, Anthropic's AI, directed by its author. Every push passes the same checks: strict
-lints, tests, licenses and secrets, with `just check`. To change something, start with [CLAUDE.md](CLAUDE.md): it's
-for people as much as for agents.
+Sofya is written with Claude, Anthropic's AI, directed by its author. A hook runs `just check` before each
+push: strict lints, tests, licenses and secrets. To change something, start with [CLAUDE.md](CLAUDE.md): it's for
+people as much as for agents.
 
 ## License
 

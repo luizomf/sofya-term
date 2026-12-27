@@ -25,5 +25,7 @@ A theme is a file with 21 colors, and its path starts at home, or in the folder 
 }
 ```
 
+The size of the font goes from 4 to 100, and each of the files has at most 64 KB.
+
 Shift Command , reads them again, for the shells that are open too. Sofya never writes in these files. It
 says which field is wrong, and goes on without that one.
