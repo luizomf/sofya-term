@@ -16,7 +16,7 @@ use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Overline, Placement, R
 
 /// Reads the terminal's screen, and keeps what that needs between frames, so that only the rows that
 /// changed are read again.
-pub struct ScreenReader {
+pub struct GridReader {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
@@ -29,7 +29,7 @@ pub struct ScreenReader {
 const MOST_PLACEMENTS: usize = 4096;
 
 /// What changed on the screen since it was last read, ready to send.
-pub struct ScreenContents {
+pub struct GridChanges {
     pub update: Update,
     pub extras: Extras,
     pub overlines: Vec<Overline>,
@@ -41,7 +41,7 @@ pub struct ScreenContents {
 /// without knowing what it is.
 const PLACEHOLDER: char = '\u{10eeee}';
 
-impl ScreenReader {
+impl GridReader {
     pub fn new() -> Result<Self> {
         Ok(Self {
             state: RenderState::new()?,
@@ -53,7 +53,7 @@ impl ScreenReader {
     }
 
     /// What changed since the last time, or `everything`. A cell has so many pixels.
-    pub fn read(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<ScreenContents> {
+    pub fn read(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<GridChanges> {
         let snapshot = self.state.update(terminal)?;
         let colors = snapshot.colors()?;
         let cursor = snapshot.cursor()?;
@@ -95,7 +95,7 @@ impl ScreenReader {
         }
         let (images, placements) = placements(&mut self.images, &snapshot, cell)?;
         snapshot.clean()?;
-        Ok(ScreenContents { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
+        Ok(GridChanges { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
     }
 }
 
@@ -218,10 +218,10 @@ mod tests {
 
     const CELL: [u16; 2] = [10, 20];
 
-    fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, ScreenReader, Frame) {
+    fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, GridReader, Frame) {
         let mut terminal = Terminal::new(cols, rows).unwrap();
         terminal.vt_write(output);
-        let mut reader = ScreenReader::new().unwrap();
+        let mut reader = GridReader::new().unwrap();
         let mut frame = Frame::default();
         frame.apply(reader.read(&terminal, CELL, true).unwrap().update);
         (terminal, reader, frame)
@@ -269,10 +269,10 @@ mod tests {
     #[test]
     fn a_hidden_cursor_is_still_somewhere() {
         let (mut terminal, mut reader, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
-        let ScreenContents { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
+        let GridChanges { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
         assert_eq!((update.cursor, extras.caret), (None, Some([3, 1])));
         terminal.vt_write("\x1b[?25h\r日\x1b[D".as_bytes());
-        let ScreenContents { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
+        let GridChanges { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
         assert_eq!(extras.caret, Some([0, 1]), "in the first of its two cells");
         assert_eq!(update.cursor.map(|cursor| [cursor.col, cursor.row]), extras.caret);
     }
@@ -327,9 +327,9 @@ mod tests {
         terminal.resize(20, 5, CELL[0].into(), CELL[1].into()).unwrap();
         terminal.set_kitty_image_storage_limit(Some(1_000_000)).unwrap();
         terminal.vt_write(output.as_bytes());
-        let contents = ScreenReader::new().unwrap().read(&terminal, CELL, true).unwrap();
-        assert_eq!(contents.images.len(), contents.extras.placements.len());
-        (terminal, contents.extras.placements)
+        let changes = GridReader::new().unwrap().read(&terminal, CELL, true).unwrap();
+        assert_eq!(changes.images.len(), changes.extras.placements.len());
+        (terminal, changes.extras.placements)
     }
 
     /// Four red pixels, two in each of two rows.
@@ -342,9 +342,9 @@ mod tests {
         assert_eq!((placement.at, placement.size), ([20, 0], [30, 40]));
         assert_eq!((placement.from, placement.layer), ([[0, 0], [2, 2]], Layer::AboveText));
         terminal.vt_write(b"\x1b[5;1H\n");
-        let mut reader = ScreenReader::new().unwrap();
-        let contents = reader.read(&terminal, CELL, true).unwrap();
-        assert_eq!(contents.extras.placements[0].at, [20, -20], "half of it still shows");
+        let mut reader = GridReader::new().unwrap();
+        let changes = reader.read(&terminal, CELL, true).unwrap();
+        assert_eq!(changes.extras.placements[0].at, [20, -20], "half of it still shows");
         terminal.vt_write(b"\n");
         assert_eq!(reader.read(&terminal, CELL, false).unwrap().images, Vec::<u32>::new());
     }
@@ -367,7 +367,7 @@ mod tests {
         let bottom = placements.iter().map(|one| one.at[1] + i32::try_from(one.size[1]).unwrap()).max();
         assert_eq!((placements[0].at, bottom), ([0, 10], Some(30)), "a square in the middle of a tall box");
         let mut frame = Frame::default();
-        frame.apply(ScreenReader::new().unwrap().read(&terminal, CELL, true).unwrap().update);
+        frame.apply(GridReader::new().unwrap().read(&terminal, CELL, true).unwrap().update);
         assert_eq!(frame.text(), "");
     }
 }

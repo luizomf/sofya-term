@@ -74,7 +74,7 @@ impl Pace {
 impl Link {
     /// Shows a session in a window with so many cells. `tell` runs on a thread of its own.
     pub fn open(session: Session, size: Size, tell: impl Fn(News) + Send + 'static) -> Outcome<Self> {
-        let Session { stream, lock, place, .. } = session;
+        let Session { stream, window_lock, place, .. } = session;
         // With none in common, the server says so itself.
         let version = version(&place).unwrap_or(*VERSIONS.end());
         let writer = Writer::new(stream.try_clone()?)?;
@@ -82,7 +82,7 @@ impl Link {
         link.attach(size);
         let (stream, frame, pace) = (link.stream.try_clone()?, Arc::clone(&link.frame), Arc::clone(&link.pace));
         let thread = thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(stream, &lock, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
+            let news = follow(stream, &window_lock, &frame, &pace, &tell).map_err(|error| explain(&error, &place));
             tell(News::Over(news));
         })?;
         link.thread = Some(thread);
@@ -148,7 +148,7 @@ fn explain(error: &io::Error, place: &Place) -> String {
 /// Until either side hangs up.
 fn follow(
     mut stream: UnixStream,
-    lock: &WindowLock,
+    window_lock: &WindowLock,
     frame: &Mutex<Frame>,
     pace: &Pace,
     tell: &impl Fn(News),
@@ -161,7 +161,7 @@ fn follow(
                 frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
             }
             Some(reply @ (Reply::Update(_) | Reply::Screen(..) | Reply::Searched(..) | Reply::Whole(..))) => {
-                held = held || lock.hold(); // ours as soon as the window that had it leaves
+                held = held || window_lock.hold(); // ours as soon as the window that had it leaves
                 show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
                 tell(News::NewFrame);
                 fed = true;
@@ -213,9 +213,9 @@ mod tests {
         let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, said).unwrap();
-        let lock = WindowLock::new(&place).unwrap();
+        let window_lock = WindowLock::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
-        let session = Session { name: "main".into(), stream, lock, place, note: Note::default() };
+        let session = Session { name: "main".into(), stream, window_lock, place, note: Note::default() };
         Link::open(session, SIZE, |_| ()).unwrap().send(&Request::Clear);
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
@@ -234,9 +234,9 @@ mod tests {
     fn stuck() -> (Folder, Link, UnixStream, Place, Vec<Request>) {
         let folder = Folder::new();
         let place = Place::inside(&folder, "main").unwrap();
-        let lock = WindowLock::new(&place).unwrap();
+        let window_lock = WindowLock::new(&place).unwrap();
         let (stream, server) = UnixStream::pair().unwrap();
-        let session = Session { name: "main".into(), stream, lock, place: place.clone(), note: Note::default() };
+        let session = Session { name: "main".into(), stream, window_lock, place: place.clone(), note: Note::default() };
         let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
         said.insert(2500, Request::Paste("a large one ".repeat(100_000)));
         (folder, Link::open(session, SIZE, |_| ()).unwrap(), server, place, said)
@@ -296,10 +296,10 @@ mod tests {
         const SOON: Duration = Duration::from_millis(300);
         let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
-        let lock = WindowLock::new(&place).unwrap();
+        let window_lock = WindowLock::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
-        let session = Session { name: "main".into(), stream, lock, place, note: Note::default() };
+        let session = Session { name: "main".into(), stream, window_lock, place, note: Note::default() };
         let link = Link::open(session, SIZE, move |news| tell.send(news).unwrap_or_default()).unwrap();
         let mut frame = vec![];
         pack(&Reply::Update(Update::default()), &mut frame).unwrap();

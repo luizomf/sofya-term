@@ -1192,9 +1192,9 @@ mod tests {
         let directory = Folder::new();
         let session = |(name, window, order, shown): (&str, u128, u32, bool)| {
             let place = Place::inside(&directory, name).unwrap();
-            let lock = WindowLock::new(&place).unwrap();
+            let window_lock = WindowLock::new(&place).unwrap();
             let note = Note { window, order, shown, ..Note::default() };
-            Session { name: name.into(), stream: UnixStream::pair().unwrap().0, lock, place, note }
+            Session { name: name.into(), stream: UnixStream::pair().unwrap().0, window_lock, place, note }
         };
         let gather = |found: &[(&str, u128, u32, bool)]| {
             let windows = Tabs::gather(found.iter().copied().map(session).collect());

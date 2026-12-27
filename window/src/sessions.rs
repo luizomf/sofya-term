@@ -35,7 +35,7 @@ const FIRST: &str = "main";
 pub struct Session {
     pub name: String,
     pub stream: UnixStream,
-    pub lock: WindowLock,
+    pub window_lock: WindowLock,
     pub place: Place,
     /// Where its last tab was.
     pub note: Note,
@@ -85,7 +85,7 @@ fn notes(place: &Place) -> PathBuf {
 /// This one, which another window loses. If it isn't there it starts, with a command.
 pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
     let place = Place::new(name)?;
-    let lock = WindowLock::new(&place)?;
+    let window_lock = WindowLock::new(&place)?;
     let (stream, note) = match knock(&place)? {
         Some(_) if !command.is_empty() => {
             return Err(format!("the session {name} already runs something: choose another --session").into());
@@ -97,9 +97,9 @@ pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
             (start(&place, name, &note, &[])?, note)
         }
     };
-    lock.hold(); // or the window that has it does, until it hears that it lost it
+    window_lock.hold(); // or the window that has it does, until it hears that it lost it
     // None of that one's tabs come along.
-    Ok(Session { name: name.into(), stream, lock, place, note: Note { window: 0, ..note } })
+    Ok(Session { name: name.into(), stream, window_lock, place, note: Note { window: 0, ..note } })
 }
 
 /// A new one, in the first name that nobody uses, nor will when what the Mac ended comes back.
@@ -109,10 +109,10 @@ pub fn start_new(request: SpawnRequest) -> Outcome<Session> {
     for number in 1_u32.. {
         let name = if number == 1 { FIRST.into() } else { number.to_string() };
         let place = Place::new(&name)?;
-        let lock = WindowLock::new(&place)?;
-        if lock.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
+        let window_lock = WindowLock::new(&place)?;
+        if window_lock.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
             let stream = start(&place, &name, &note, &environment)?;
-            return Ok(Session { name, stream, lock, place, note });
+            return Ok(Session { name, stream, window_lock, place, note });
         }
     }
     Err("there are too many sessions".into())
@@ -138,26 +138,26 @@ pub fn lost() -> Outcome<Vec<Session>> {
 fn start_again(name: &str) -> Outcome<Option<Session>> {
     let place = Place::new(name)?;
     let Some(note) = Note::left(&place) else { return Ok(None) };
-    let lock = WindowLock::new(&place)?;
-    if !lock.hold() || knock(&place)?.is_some() {
+    let window_lock = WindowLock::new(&place)?;
+    if !window_lock.hold() || knock(&place)?.is_some() {
         return Ok(None); // the name has another session by now
     }
     let stream = start(&place, name, &note, &[])?;
-    Ok(Some(Session { name: name.into(), stream, lock, place, note }))
+    Ok(Some(Session { name: name.into(), stream, window_lock, place, note }))
 }
 
 /// This one, if it runs and has no window.
 pub fn take(name: &str) -> Outcome<Option<Session>> {
     static TOLD: Once = Once::new();
     let place = Place::new(name)?;
-    let lock = WindowLock::new(&place)?;
-    if !lock.hold() {
+    let window_lock = WindowLock::new(&place)?;
+    if !window_lock.hold() {
         return Ok(None);
     }
     let Some(stream) = knock(&place)? else { return Ok(None) };
     if version(&place).is_some() {
         let note = Note::read(&place).unwrap_or_default();
-        return Ok(Some(Session { name: name.into(), stream, lock, place, note }));
+        return Ok(Some(Session { name: name.into(), stream, window_lock, place, note }));
     }
     // It must not keep anyone from having a shell.
     TOLD.call_once(|| {

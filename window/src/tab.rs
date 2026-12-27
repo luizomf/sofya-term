@@ -161,12 +161,12 @@ mod tests {
     fn open() -> (Folder, Tab, UnixStream, mpsc::Receiver<AppEvent>) {
         let folder = Folder::new();
         let place = Place::inside(&folder, "main").unwrap();
-        let lock = WindowLock::new(&place).unwrap();
-        assert!(lock.hold());
+        let window_lock = WindowLock::new(&place).unwrap();
+        assert!(window_lock.hold());
         let (stream, server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
         let note = Note { window: 1, ..Note::default() };
-        let session = Session { name: "main".into(), stream, lock, place, note };
+        let session = Session { name: "main".into(), stream, window_lock, place, note };
         let tab = Tab::open(session, GRID, move |news| tell.send(news).unwrap_or_default()).unwrap();
         (folder, tab, server, told)
     }

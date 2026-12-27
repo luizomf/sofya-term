@@ -52,7 +52,7 @@ use crate::{
     keys::{encode, takes_command, types},
     linger::{LINGER, Linger},
     mouse::{self, Mouse},
-    screen::{ScreenContents, ScreenReader},
+    screen::{GridChanges, GridReader},
     search::Search,
     stretch::stretch,
     words,
@@ -371,7 +371,7 @@ fn is_gone(group: Pid) -> bool {
 struct Session {
     pty: Pty,
     terminal: Terminal<'static>,
-    reader: ScreenReader,
+    reader: GridReader,
     encoder: Encoder<'static>,
     mouse: Mouse,
     size: Size,
@@ -435,7 +435,7 @@ impl Session {
         let mut session = Self {
             pty,
             terminal,
-            reader: ScreenReader::new()?,
+            reader: GridReader::new()?,
             encoder: Encoder::new()?,
             mouse: Mouse::new()?,
             size,
@@ -951,7 +951,7 @@ impl Session {
         }
         let matches = self.matches();
         let Some(window) = self.clients.iter_mut().find(|client| client.ready()) else { return Ok(()) };
-        let ScreenContents { mut update, mut extras, overlines, images } =
+        let GridChanges { mut update, mut extras, overlines, images } =
             self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
