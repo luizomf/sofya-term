@@ -6,6 +6,7 @@ use std::sync::Arc;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
 use objc2_foundation::{NSUserDefaults, ns_string};
+use sofya_canvas::Canvas;
 use sofya_wire::{Progress, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize},
@@ -359,6 +360,11 @@ fn dots([middle, top]: [i16; 2], scale: i16) -> [Mark; 6] {
     let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color, image: None };
     let [left, center, right] = [-STEP, 0, STEP].map(corner);
     [across(left), down(left), across(center), down(center), across(right), down(right)]
+}
+
+/// What to paint on, all over the window.
+pub fn canvas(window: &Window, device: &wgpu::Device) -> Option<Canvas> {
+    Canvas::new(&*native(window)?.contentView()?, device)
 }
 
 /// The window as the system knows it.

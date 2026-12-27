@@ -49,7 +49,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
 
 /// One that has no window to paint.
 pub fn painter(font_size: f32) -> Outcome<Painter> {
-    Ok(Painter::new(&Gpu::hidden()?, wgpu::TextureFormat::Rgba8Unorm, font_size))
+    Ok(Painter::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8Unorm, font_size))
 }
 
 fn write_ppm(mut file: impl Write, [width, height]: [u32; 2], pixels: &[u8]) -> io::Result<()> {

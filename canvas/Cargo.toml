@@ -1,0 +1,39 @@
+[package]
+name = "sofya-canvas"
+description = "Shows what wgpu paints in a window on a Mac, for half the CPU of a surface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "objc2"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGColorSpace"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSDictionary", "NSNull", "NSString"] }
+objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
+objc2-metal = { version = "=0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CALayer", "objc2-core-foundation"] }
+wgpu.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceTypes", "libc"] }
+pollster.workspace = true
+
+# A view has to be on the main thread, where cargo's own tests aren't.
+[[test]]
+name = "showing"
+harness = false
+
+# Unsafe code stays in crates like this one, so that the others go on without any.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+multiple_unsafe_ops_per_block = "deny"
+undocumented_unsafe_blocks = "deny"

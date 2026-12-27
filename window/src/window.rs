@@ -17,6 +17,7 @@ use std::{
 };
 
 use arboard::Clipboard;
+use sofya_canvas::{Canvas, FORMAT};
 use sofya_wire::{Act, Button, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
@@ -28,7 +29,7 @@ use winit::{
 
 use crate::{
     Outcome,
-    chrome::{Chrome, Touch, pick_emoji},
+    chrome::{Chrome, Touch, canvas, pick_emoji},
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -192,9 +193,9 @@ pub struct TerminalWindow {
     pub born: u128,
     window: Arc<Window>,
     chrome: Chrome,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    device: wgpu::Device,
+    canvas: Canvas,
+    /// Of the canvas, in pixels.
+    size: [u32; 2],
     /// What all the tabs draw with.
     painter: Painter,
     proxy: EventLoopProxy<Told>,
@@ -261,22 +262,18 @@ impl TerminalWindow {
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
 
-        let (gpu, surface) = Gpu::for_window(gpu, &window)?;
-        let Gpu { adapter, device, .. } = gpu;
-        let PhysicalSize { width, height } = window.inner_size();
-        let mut config =
-            surface.get_default_config(adapter, width.max(1), height.max(1)).ok_or("no way to draw here")?;
-        // Not sRGB: text blends in gamma space, as macOS and browsers do.
-        config.format = config.format.remove_srgb_suffix();
-        config.desired_maximum_frame_latency = 1;
-        // Without a name for them, the colors would be the screen's own, and louder on a wide one.
-        config.color_space = wgpu::SurfaceColorSpace::Srgb;
-        surface.configure(device, &config);
+        let gpu = match gpu {
+            Some(gpu) => gpu,
+            None => gpu.insert(Gpu::new()?),
+        };
+        let mut canvas = canvas(&window, &gpu.device).ok_or("no way to draw here")?;
+        let size = pixels(window.inner_size());
+        canvas.resize(size);
 
         let scale = scale(&window);
-        let mut painter = Painter::new(gpu, config.format, font_size * scale);
+        let mut painter = Painter::new(gpu, FORMAT, font_size * scale);
         let origin = origin(tabs.sessions.len(), scale);
-        let grid = grid_size([width, height], origin, painter.set_font_size(font_size * scale));
+        let grid = grid_size(size, origin, painter.set_font_size(font_size * scale));
         let born = match tabs.window() {
             0 => SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
             window => window,
@@ -296,9 +293,8 @@ impl TerminalWindow {
             born,
             chrome: Chrome::new(Arc::clone(&window), move |text| tell(Told::Dropped(id, text))),
             window,
-            surface,
-            config,
-            device: device.clone(),
+            canvas,
+            size,
             painter,
             proxy: proxy.clone(),
             tabs,
@@ -617,8 +613,8 @@ impl TerminalWindow {
             // After a change of scale too, as when it moves to another display: winit says so first,
             // with the size still to come, and a program would be told of one that never was.
             WindowEvent::Resized(size) => {
-                (self.config.width, self.config.height) = (size.width.max(1), size.height.max(1));
-                self.surface.configure(&self.device, &self.config);
+                self.size = pixels(size);
+                self.canvas.resize(self.size);
                 self.fit();
             }
             WindowEvent::Focused(focused) => {
@@ -791,7 +787,7 @@ impl TerminalWindow {
     fn grid_with(&mut self, tabs: usize) -> Size {
         let scale = scale(&self.window);
         let cell = self.painter.set_font_size(self.font_size * scale);
-        grid_size([self.config.width, self.config.height], origin(tabs, scale), cell)
+        grid_size(self.size, origin(tabs, scale), cell)
     }
 
     /// Tells the sessions how many cells the window has now.
@@ -831,24 +827,12 @@ impl TerminalWindow {
     }
 
     fn paint(&mut self) {
-        use wgpu::CurrentSurfaceTexture as Texture;
         if self.hidden {
             return;
         }
-        let texture = match self.surface.get_current_texture() {
-            Texture::Success(texture) | Texture::Suboptimal(texture) => texture,
-            Texture::Outdated | Texture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return self.window.request_redraw();
-            }
-            // The next change draws again.
-            Texture::Timeout | Texture::Occluded | Texture::Validation => return,
-        };
         let started = Instant::now();
         let look = self.cursor_look();
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let frame = self.tabs[self.current].link.frame();
-        let size = [self.config.width, self.config.height];
         let scene = Scene {
             frame: &frame,
             cursor: look,
@@ -856,11 +840,10 @@ impl TerminalWindow {
             link: self.address.as_ref(),
             origin: self.origin(),
         };
-        self.painter.paint(&view, size, scene, self.chrome.marks());
+        // What doesn't show now does with the next change.
+        self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
         let parsing = frame.parsing;
         drop(frame);
-        self.window.pre_present_notify();
-        self.painter.present(texture);
         if let Some(pace) = &mut self.pace {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             let [at, parsing, painting] = [now, parsing, started.elapsed()].map(|time| time.as_secs_f64() * 1e3);
@@ -913,6 +896,11 @@ fn copy(text: String) {
     if let Err(error) = Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
         eprintln!("the clipboard didn't take it: {error}");
     }
+}
+
+/// Never zero, which nothing can be painted on.
+fn pixels(size: PhysicalSize<u32>) -> [u32; 2] {
+    [size.width.max(1), size.height.max(1)]
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]

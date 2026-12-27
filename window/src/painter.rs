@@ -7,8 +7,6 @@ use bytemuck::{Pod, Zeroable};
 use compact_str::ToCompactString;
 use sofya_wire::{Cell, Frame, Layer, Link, Look, Rgb, Shape, Underline};
 
-use winit::window::Window;
-
 use crate::{
     Outcome,
     fit::Metrics,
@@ -92,36 +90,15 @@ pub struct Part {
 
 /// What draws, for as many windows as there are.
 pub struct Gpu {
-    instance: wgpu::Instance,
-    pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
+    queue: wgpu::Queue,
 }
 
 impl Gpu {
-    /// One for pictures that nobody sees.
-    pub fn hidden() -> Outcome<Self> {
-        Self::new(wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()), None)
-    }
-
-    /// The one in `gpu`, or a new one, and what it draws on to show in `window`.
-    pub fn for_window<'a>(
-        gpu: &'a mut Option<Self>,
-        window: &Arc<Window>,
-    ) -> Outcome<(&'a Self, wgpu::Surface<'static>)> {
-        if let Some(gpu) = gpu {
-            let surface = gpu.instance.create_surface(Arc::clone(window))?;
-            return Ok((gpu, surface));
-        }
+    pub fn new() -> Outcome<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance.create_surface(Arc::clone(window))?;
-        Ok((gpu.insert(Self::new(instance, Some(&surface))?), surface))
-    }
-
-    fn new(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Outcome<Self> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
-            compatible_surface: surface,
             ..wgpu::RequestAdapterOptions::default()
         }))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -129,7 +106,7 @@ impl Gpu {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..wgpu::DeviceDescriptor::default()
         }))?;
-        Ok(Self { instance, adapter, device, queue })
+        Ok(Self { device, queue })
     }
 }
 
@@ -239,10 +216,6 @@ impl Painter {
             start..start.saturating_add(length).min(most)
         };
         [along(origin[0], cell[0], frame.cols.into(), size[0]), along(origin[1], cell[1], frame.rows().len(), size[1])]
-    }
-
-    pub fn present(&self, texture: wgpu::SurfaceTexture) {
-        self.queue.present(texture);
     }
 
     /// Paints `scene` out of sight and returns its pixels, four bytes each.
