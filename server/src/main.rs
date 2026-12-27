@@ -67,7 +67,8 @@ fn run() -> Outcome<()> {
     // Out of the terminal it may have been started from, so that closing that one spares it.
     // It fails when it's already so.
     let _ = rustix::process::setsid();
-    let mut lock = File::options().create(true).truncate(false).write(true).open(&place.lock)?;
+    let lock = File::options().create(true).truncate(false).write(true).open(&place.lock);
+    let mut lock = lock.map_err(|error| format!("{}: {error}", place.lock.display()))?;
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
@@ -75,7 +76,8 @@ fn run() -> Outcome<()> {
     // reads no further than that, and gets it.
     lock.set_len(0)?;
     write!(lock, "{} {} {}", std::process::id(), VERSIONS.start(), VERSIONS.end())?;
-    let listener = listen(&place.socket)?; // one that's there is from a server that died: we hold the lock
+    // One that's there is from a server that died: we hold the lock.
+    let listener = listen(&place.socket).map_err(|error| format!("{}: {error}", place.socket.display()))?;
     listener.set_nonblocking(true)?;
     let ended = session::run(&listener, &command, &place.tab);
     fs::remove_file(&place.socket)?;

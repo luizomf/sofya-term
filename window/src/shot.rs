@@ -1,7 +1,6 @@
 //! `--shot`: a picture of what a window would show, without opening one.
 
 use std::{
-    fs::File,
     io::{self, BufWriter, Write},
     path::Path,
     sync::mpsc,
@@ -13,6 +12,7 @@ use winit::dpi::PhysicalSize;
 use crate::{
     Outcome,
     app::Options,
+    create,
     link::{Link, News},
     painter::{CursorLook, Gpu, Painter, Scene},
     window::{SIZE, grid_size, origin},
@@ -44,7 +44,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, origin };
     let pixels = painter.shot([width, height], scene, &[])?;
     drop(frame);
-    Ok(write_ppm(BufWriter::new(File::create(path)?), [width, height], &pixels)?)
+    Ok(write_ppm(BufWriter::new(create(path)?), [width, height], &pixels)?)
 }
 
 /// One that has no window to paint.

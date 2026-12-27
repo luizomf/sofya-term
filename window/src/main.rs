@@ -38,12 +38,11 @@ mod writer;
 
 use std::{
     env,
-    ffi::OsStr,
-    ffi::OsString,
-    fs,
+    ffi::{OsStr, OsString},
+    fs::{self, File},
     io::{self, IsTerminal as _, Write as _},
     os::unix::fs::PermissionsExt,
-    path::{self, PathBuf},
+    path::{self, Path, PathBuf},
     process::{Command, ExitCode},
 };
 
@@ -63,6 +62,11 @@ fn main() -> ExitCode {
         report(&*error);
     }
     ExitCode::FAILURE
+}
+
+/// A new file, or an error that says which one it was: the system's own only says what went wrong.
+fn create(path: &Path) -> Outcome<File> {
+    File::create(path).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 /// Says what went wrong, and doesn't wait for anyone to read it.
@@ -184,6 +188,11 @@ mod tests {
         assert_eq!(found("hosts"), PathBuf::from("hosts"), "it's in /etc, and no program");
         assert_eq!(found("/etc/../bin/sh"), PathBuf::from("/etc/../bin/sh"));
         assert_eq!(found("./it"), env::current_dir().unwrap().join("it"));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_made_is_named() {
+        assert!(create(Path::new("/no/such/shot.ppm")).unwrap_err().to_string().starts_with("/no/such/shot.ppm: "));
     }
 
     #[test]

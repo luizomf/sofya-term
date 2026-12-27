@@ -30,6 +30,7 @@ use winit::{
 use crate::{
     Outcome,
     chrome::{self, Chrome, Touch, canvas, pick_emoji},
+    create,
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -328,7 +329,7 @@ impl TerminalWindow {
             entering: stay.full_screen.then_some((now, 0)),
             last_key: now,
             composing: String::new(),
-            pace: pace.map(File::create).transpose()?.map(LineWriter::new),
+            pace: pace.map(create).transpose()?.map(LineWriter::new),
             wheel: [0.0; 2],
             pointer: [0; 2],
             held: vec![],

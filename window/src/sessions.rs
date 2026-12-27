@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use sofya_wire::Place;
 
 use crate::{
-    Outcome,
+    Outcome, create,
     note::{Note, forget},
     report, tmux,
 };
@@ -275,7 +275,7 @@ fn start(place: &Place, session: &str, note: &Note, environment: &[(OsString, Os
     let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
     // Out of the app it has no name or reasons to show in a request for permission.
     let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
-    let log = File::create(&place.log)?;
+    let log = create(&place.log)?;
     let spawn = |folder: Option<&Path>| {
         let mut server = Command::new(&program);
         server.args(responsible.then_some("--responsible")).args(["--session", session]).args(&note.command);
