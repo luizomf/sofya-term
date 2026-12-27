@@ -16,8 +16,8 @@ const PADDING: f32 = 8.0;
 const PLATE: f32 = 0.21;
 /// In characters: no window shows more of one.
 const LONGEST: usize = 1000;
-/// Of the name of a site.
-const LONGEST_SITE: usize = 60;
+/// What stands for the part of a site that has no room.
+const MORE: &str = "…";
 
 /// So that nobody takes it for another. Letters that pass for others, or can't be seen, are shown as the
 /// bytes that they are, and whoever's name comes before the site is left out: it may look like a site.
@@ -32,15 +32,23 @@ pub fn readable(address: &str) -> String {
             }
         }
     }
-    let Some((scheme, rest)) = plain.split_once("://") else { return plain };
-    let (site, path) = rest.split_at(rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len()));
-    let (user, site) = site.rsplit_once('@').map_or(("", site), |(_, site)| ("…@", site));
-    // Its end says whose it is.
-    let (cut, site) = match site.len().checked_sub(LONGEST_SITE) {
-        Some(more @ 1..) => ("…", site.get(more..).unwrap_or_default()),
-        _ => ("", site),
-    };
-    format!("{scheme}://{user}{cut}{site}{path}")
+    let (site, path) = plain.split_at(site(&plain));
+    match site.split_once("://").and_then(|(scheme, site)| Some((scheme, site.rsplit_once('@')?.1))) {
+        Some((scheme, site)) => format!("{scheme}://…@{site}{path}"),
+        None => plain,
+    }
+}
+
+/// Where the name of its site ends, or 0 if it has none. A \ is part of it, as it is to who opens it.
+fn site(address: &str) -> usize {
+    let Some(start) = address.find("://").map(|scheme| scheme + 3) else { return 0 };
+    address.get(start..).and_then(|rest| rest.find(['/', '?', '#'])).map_or(address.len(), |end| start + end)
+}
+
+/// The address up to the end of its site, when that's more than there's room for. Then its end is what
+/// has to show: it says whose the site is.
+fn too_long(address: &str, room: f64, width: impl Fn(&str) -> f64) -> Option<&str> {
+    address.get(..site(address)).filter(|site| width(site) > room)
 }
 
 /// Whether the mouse, so far from the top, is where it goes. Then it goes to the top.
@@ -62,7 +70,16 @@ pub fn marks(text: &str, window: [u32; 2], top: Option<i16>, scale: f32, look: &
     let baseline =
         (f64::from(top) + f64::from(height) / 2.0 + f64::from(look.labels.cap_height()) / 2.0).round() as i16;
     let room = [f64::from(margin) + padding, f64::from(margin + width) - padding];
-    marks.extend(look.labels.center(text, room, baseline).into_iter().map(|(at, image)| Mark {
+    let more = look.labels.width(MORE);
+    let letters = match too_long(text, room[1] - room[0] - more, |text| look.labels.width(text)) {
+        Some(site) => {
+            let mut letters = look.labels.tail(MORE, [room[0], room[0] + more], baseline).0;
+            letters.extend(look.labels.tail(site, [room[0] + more, room[1]], baseline).0);
+            letters
+        }
+        None => look.labels.center(text, room, baseline),
+    };
+    marks.extend(letters.into_iter().map(|(at, image)| Mark {
         at,
         size: image.size,
         color: tint(1.0),
@@ -82,20 +99,31 @@ mod tests {
             ("mailto:me@a.b", "mailto:me@a.b"),
             ("https://good.com@bad.com/good.com", "https://…@bad.com/good.com"),
             ("https://good.com:x@y@bad.com", "https://…@bad.com"),
-            ("https://good.com\\@bad.com", "https://good.com\\@bad.com"),
+            ("https://good.com\\@bad.com/x", "https://…@bad.com/x"),
+            ("https://bad.com\\x@good.com", "https://…@good.com"),
+            ("https://good.com/\\@bad.com", "https://good.com/\\@bad.com"),
+            ("https://good.com?@bad.com", "https://good.com?@bad.com"),
             ("https://g\u{43e}od.com/\u{202e}é d", "https://g%D0%BEod.com/%E2%80%AE%C3%A9%20d"),
         ] {
             assert_eq!(readable(address), shown);
         }
-        let long = readable(&format!("https://good.com.{}.bad.com/x", "a".repeat(200)));
-        assert!(long.starts_with("https://…aaa") && long.ends_with("a.bad.com/x"), "{long}");
         assert!(readable(&"é".repeat(100_000)).len() <= 6 * LONGEST);
+    }
+
+    #[test]
+    fn the_end_of_a_site_shows_in_any_window() {
+        #[expect(clippy::cast_precision_loss, reason = "a few letters")]
+        let width = |text: &str| text.len() as f64;
+        let address = "https://good.com.aaaa.bad.com/a/long/path";
+        assert_eq!(too_long(address, 29.0, width), None, "only the path is cut");
+        assert_eq!(too_long(address, 28.0, width), Some("https://good.com.aaaa.bad.com"));
+        assert_eq!(too_long("mailto:someone@somewhere", 5.0, width), None);
     }
 
     #[test]
     fn it_stays_in_the_window_and_out_of_the_way_of_the_mouse() {
         let mut look = Look::new(2.0);
-        for text in ["https://a.b", &"https://a.b/".repeat(90)] {
+        for text in ["https://a.b", &"https://a.b/".repeat(90), &format!("https://{}/x", "a.b".repeat(90))] {
             for window in [[1920, 1000], [300, 200]] {
                 for top in [None, Some(52)] {
                     for mark in marks(text, window, top, 2.0, &mut look) {
