@@ -82,6 +82,12 @@ impl Drop for Server {
     }
 }
 
+/// What it writes goes with it.
+fn at_home(server: &mut Command) {
+    let home = server.get_envs().find(|(name, _)| *name == "XDG_RUNTIME_DIR").and_then(|(_, home)| home);
+    server.current_dir(PathBuf::from(home.unwrap()));
+}
+
 /// Instead of the one that whoever runs the tests has.
 fn plain_shell(server: &mut Command) {
     server.env("SHELL", "/bin/sh");
@@ -324,10 +330,7 @@ fn what_ended_by_itself_leaves_no_note_and_what_was_killed_does() {
 #[test]
 fn a_command_that_failed_stays_until_its_user_decides() {
     let script = "echo \"$(cat tries)x\" > tries; printf '\\033[?1049h\\033[?1003h\\033[>1u'; cat tries; exit 7";
-    let mut server = Server::start_as("again", &sh(script), |server| {
-        let home = server.get_envs().find(|(name, _)| *name == "XDG_RUNTIME_DIR").and_then(|(_, home)| home);
-        server.current_dir(PathBuf::from(home.unwrap()));
-    });
+    let mut server = Server::start_as("again", &sh(script), at_home);
     fs::write(&server.place.tab, "a note").unwrap();
     let mut window = server.window();
     window.see("sh ended with status 7");
@@ -500,6 +503,35 @@ fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
     window.type_in("q");
     window.see("asked");
     window.type_in("q");
+    window.see("prompt");
+    window.ask(&Request::Focus(false));
+    window.type_in("typed");
+    window.see("prompt typed");
+}
+
+/// The first is stopped in one shell and killed later, while the second runs in a shell inside that one.
+#[test]
+fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside() {
+    let inner = r#"set -m; stty raw -echo; printf "\033[H\033[2Jinner"; read -r _
+        (sleep 1; kill -9 $FIRST; printf gone) &
+        sh -c 'printf "\033[?1004h\033[H\033[2Jagain "; head -c 3 | tr "\033" E'
+        printf " prompt "; head -c 5 | tr "\033" E; sleep 60"#;
+    let outer = r#"stty raw -echo; set -m
+        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
+        FIRST=$(jobs -p) sh -c "$INNER"; :"#;
+    let server = Server::start_as("reports-outside", &["/bin/sh", "-ic", outer], |server| {
+        server.env("INNER", inner);
+    });
+    let mut window = server.window();
+    window.see("asked");
+    window.type_in("q");
+    window.see("inner");
+    window.type_in("\n");
+    window.see("again");
+    window.see("gone");
+    thread::sleep(Duration::from_millis(300)); // until the outer shell has buried it
+    window.ask(&Request::Focus(false));
+    window.see("E[O");
     window.see("prompt");
     window.ask(&Request::Focus(false));
     window.type_in("typed");

@@ -644,9 +644,14 @@ impl Session {
         Ok(true)
     }
 
-    /// The process group in front, if any of it is left.
-    fn front(&self) -> Option<Pid> {
-        tcgetpgrp(&self.pty).ok().filter(|front| !is_gone(*front))
+    /// The process group in front, if any of it is left. Remembers the one before it.
+    fn front(&mut self) -> Option<Pid> {
+        let front = tcgetpgrp(&self.pty).ok().filter(|front| !is_gone(*front));
+        if front != self.fronts[0] {
+            let [last, before] = self.fronts;
+            self.fronts = [front, last.filter(|last| !is_gone(*last)).or(before)];
+        }
+        front
     }
 
     /// Turns off each report whose program is gone, if a shell is back in front: it would take it for
@@ -662,7 +667,7 @@ impl Session {
                 self.terminal.set_mode(mode, false)?;
             }
             if let Some(slot) = self.askers.get_mut(index) {
-                *slot = heir.map(|group| Asker { group, ..asker });
+                *slot = heir.map(|group| Asker { group, before: self.fronts[1] });
             }
         }
         Ok(())
@@ -673,10 +678,6 @@ impl Session {
     /// So that stays on, and ends with the next program.
     fn note_askers(&mut self) -> Outcome<()> {
         let front = self.front();
-        if front != self.fronts[0] {
-            let [last, before] = self.fronts;
-            self.fronts = [front, last.filter(|last| !is_gone(*last)).or(before)];
-        }
         let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
             *slot = if self.terminal.mode(mode)? { slot.or(asker) } else { None };
