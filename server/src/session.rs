@@ -363,6 +363,11 @@ impl OnClipboardWrite for Effects {
     }
 }
 
+/// Whether no process of this group is left.
+fn is_gone(group: Pid) -> bool {
+    test_kill_process_group(group) == Err(Errno::SRCH)
+}
+
 struct Session {
     pty: Pty,
     terminal: Terminal<'static>,
@@ -576,6 +581,8 @@ impl Session {
 
     /// Reads what the shell printed, for at most one frame. False when it's gone.
     fn listen(&mut self, buffer: &mut [u8]) -> Outcome<bool> {
+        // Before the shell's next words: it may ask for the same reports in them.
+        self.drop_reports()?;
         let started = Instant::now();
         let mut last = started;
         let mut lingers = false;
@@ -615,19 +622,27 @@ impl Session {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
-        self.watch_reports()?;
+        self.note_askers()?;
         Ok(true)
     }
 
-    /// Turns off a report when the program that asked for it is gone. The shell that comes back to the
-    /// front would take it for something typed.
-    fn watch_reports(&mut self) -> Outcome<()> {
+    /// Turns off each report whose program is gone. The shell that comes back to the front would take it
+    /// for something typed.
+    fn drop_reports(&mut self) -> Outcome<()> {
         for (mode, asker) in REPORTS.into_iter().zip(&mut self.askers) {
-            if asker.is_some_and(|asker| test_kill_process_group(asker) == Err(Errno::SRCH)) {
+            if asker.take_if(|asker| is_gone(*asker)).is_some() {
                 self.terminal.set_mode(mode, false)?;
             }
-            let on = self.terminal.mode(mode)?;
-            *asker = if on { asker.or_else(|| tcgetpgrp(&self.pty).ok()) } else { None };
+        }
+        Ok(())
+    }
+
+    /// Writes down who asked for each report that's on. When that one is gone already, whoever is in
+    /// front may have asked too, in the same breath, and keeps it.
+    fn note_askers(&mut self) -> Outcome<()> {
+        for (mode, asker) in REPORTS.into_iter().zip(&mut self.askers) {
+            let known = asker.filter(|asker| !is_gone(*asker));
+            *asker = if self.terminal.mode(mode)? { known.or_else(|| tcgetpgrp(&self.pty).ok()) } else { None };
         }
         Ok(())
     }
@@ -659,7 +674,7 @@ impl Session {
     }
 
     fn answer(&mut self, client: &mut Client, request: Request) -> Outcome<()> {
-        self.watch_reports()?;
+        self.drop_reports()?;
         match request {
             Request::Attach { size, colors, .. } => {
                 client.attached = Some(Instant::now());

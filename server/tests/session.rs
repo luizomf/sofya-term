@@ -444,6 +444,21 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
     window.see("prompt typed");
 }
 
+/// The shell says nothing between the two.
+#[test]
+fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
+    let script = r#"stty raw -echo; set -m
+        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
+        sh -c 'printf "\033[?1004h again "; head -c 3 | tr "\033" E; sleep 60'"#;
+    let server = Server::start("reports-again", &sh(script));
+    let mut window = server.window();
+    window.see("asked");
+    window.ask(&Request::Text("q".into()));
+    window.see("again");
+    window.ask(&Request::Focus(false));
+    window.see("again E[O");
+}
+
 /// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.
 #[test]
 fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
