@@ -893,7 +893,7 @@ fn a_search_left_open_ends_when_far_too_much_comes_and_the_shell_still_listens()
         },
         "it gave up",
     );
-    assert!(most.get() <= 32_000, "it went on until {}", most.get());
+    assert!(most.get() <= 35_000, "it went on until {}", most.get());
     let pressed = Instant::now();
     window.press("KeyC", Some('c'));
     window.see("over");

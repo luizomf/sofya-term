@@ -21,8 +21,8 @@ use sofya_wire::{Matches, Seek, Span};
 const TURN: Duration = Duration::from_millis(4);
 /// Matches. When lines go, the engine takes each of their matches out by moving all of the older ones, and
 /// nothing can stop it halfway: 50,000 at once take it half a second, and ten times as many a minute. This
-/// many has room for one in every line that's kept.
-const MOST: usize = 32_000;
+/// many has room to spare for one in every line that's kept, as a date in a log.
+const MOST: usize = 35_000;
 /// Rows at the top of a view that the window may write over.
 const COVERED: usize = 2;
 
@@ -150,12 +150,13 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SCROLLBACK_LINES;
 
     /// How many of all that it may hold go when so many lines come at once, and how long that takes.
     fn let_go(lines: usize) -> (usize, Duration) {
         let mut terminal = Terminal::new(80, 24).unwrap();
         terminal.set_scrollback_max_bytes(Some(usize::MAX)).unwrap();
-        terminal.set_scrollback_max_lines(30_000).unwrap();
+        terminal.set_scrollback_max_lines(SCROLLBACK_LINES).unwrap();
         let mut search = Search::new(&terminal).unwrap();
         search.look_for(&mut terminal, "e").unwrap();
         while !search.done {
@@ -169,6 +170,27 @@ mod tests {
         let started = Instant::now();
         search.matches(&terminal).unwrap();
         (MOST - search.engine.total_matches().unwrap(), started.elapsed())
+    }
+
+    #[test]
+    #[ignore = "it takes half a minute without a release build"]
+    fn one_match_in_every_line_is_not_too_much() {
+        let mut terminal = Terminal::new(80, 50).unwrap();
+        terminal.set_scrollback_max_bytes(Some(usize::MAX)).unwrap();
+        terminal.set_scrollback_max_lines(SCROLLBACK_LINES).unwrap();
+        terminal.vt_write("word\r\n".repeat(SCROLLBACK_LINES).as_bytes());
+        let mut search = Search::new(&terminal).unwrap();
+        search.look_for(&mut terminal, "word").unwrap();
+        while !search.done {
+            search.go_on(&mut terminal).unwrap();
+        }
+        let mut most = 0;
+        for _ in 0..10 {
+            terminal.vt_write("word\r\n".repeat(500).as_bytes());
+            search.go_on(&mut terminal).unwrap();
+            most = most.max(search.engine.total_matches().unwrap());
+        }
+        assert!((SCROLLBACK_LINES..MOST * 9 / 10).contains(&most), "{most}");
     }
 
     #[test]

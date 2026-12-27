@@ -63,7 +63,7 @@ const LONGEST_HOLD: Duration = Duration::from_secs(1);
 const LONGEST_PROGRESS: Duration = Duration::from_secs(15);
 /// What there's a description of on any machine.
 const TERM: &str = "xterm-256color";
-const SCROLLBACK_LINES: usize = 30_000;
+pub const SCROLLBACK_LINES: usize = 30_000;
 /// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
 /// images go.
 pub const IMAGES: u64 = 128_000_000;
