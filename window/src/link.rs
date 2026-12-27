@@ -128,9 +128,8 @@ impl Drop for Link {
     /// The other thread is reading, and holds the claim until it can't. Once this returns, any
     /// window may take the session. The server hears that this one left when all that it said has.
     fn drop(&mut self) {
-        // A server that wakes up much later must not do what nobody waits for any more.
-        let end = if self.writer.close() { Shutdown::Read } else { Shutdown::Both };
-        let _ = self.stream.shutdown(end); // it fails when the server is gone
+        self.writer.close();
+        let _ = self.stream.shutdown(Shutdown::Read); // it fails when the server is gone
         self.pace.set(false);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join(); // it fails if that one panicked, and its claim is gone all the same
@@ -255,15 +254,15 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_server_misses_nothing() {
-        let (link, mut server, place, said) = stuck("slow");
+    fn a_busy_server_misses_nothing_though_the_tab_closed() {
+        let (link, mut server, place, said) = stuck("busy");
         for request in &said {
             link.send(request);
         }
-        thread::sleep(Duration::from_millis(200));
+        drop(link);
+        thread::sleep(Duration::from_millis(400));
         let heard = heard(&mut server, said.len());
         assert!(heard == said, "{} of {}", heard.len(), said.len());
-        drop(link);
         fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();
     }
 
@@ -275,8 +274,9 @@ mod tests {
             link.send(request);
         }
         drop(link);
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
         assert!(Claim::new(&place).unwrap().hold(), "another window may have it");
+        thread::sleep(Duration::from_secs(3));
         let heard = heard(&mut server, said.len());
         assert!(heard.len() < 2500 && said.starts_with(&heard), "{} of {}", heard.len(), said.len());
         fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();

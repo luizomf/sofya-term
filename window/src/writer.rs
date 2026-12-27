@@ -4,6 +4,7 @@
 use std::{
     convert::Infallible,
     io::Write,
+    net::Shutdown,
     os::unix::net::UnixStream,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -12,19 +13,22 @@ use std::{
 
 use crate::Outcome;
 
-/// How long a tab that closes waits for its last words to leave. They take microseconds, and a large
-/// paste some milliseconds.
+/// How long a tab that closes waits for its last words to leave. They take microseconds.
 const GRACE: Duration = Duration::from_millis(50);
+/// And how long they have after that, with nobody waiting. A busy server takes a part of a second.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 pub struct Writer {
     /// None once it's closed.
     queue: Option<Sender<Vec<u8>>>,
-    /// Nothing comes: it only ends, when the thread does.
-    end: Receiver<Infallible>,
+    /// Nothing comes: it only ends, when the thread does. None once it's closed.
+    end: Option<Receiver<Infallible>>,
+    stream: UnixStream,
 }
 
 impl Writer {
     pub fn new(mut stream: UnixStream) -> Outcome<Self> {
+        let own = stream.try_clone()?;
         let (queue, messages) = mpsc::channel::<Vec<u8>>();
         let (ends, end) = mpsc::channel();
         thread::Builder::new().name("writer".into()).spawn(move || {
@@ -32,7 +36,7 @@ impl Writer {
             // It fails when the server is gone, and the thread that reads is already saying so.
             let _ = messages.iter().try_for_each(|message| stream.write_all(&message));
         })?;
-        Ok(Self { queue: Some(queue), end })
+        Ok(Self { queue: Some(queue), end: Some(end), stream: own })
     }
 
     /// In order, and never waits.
@@ -42,9 +46,19 @@ impl Writer {
         }
     }
 
-    /// Lets it finish. False if the server isn't reading.
-    pub fn close(&mut self) -> bool {
+    /// Lets it finish. What a stuck server hasn't taken by then is dropped, or it would do much later what
+    /// nobody waits for any more.
+    pub fn close(&mut self) {
         self.queue = None;
-        self.end.recv_timeout(GRACE) == Err(RecvTimeoutError::Disconnected)
+        let Some(end) = self.end.take() else { return };
+        if end.recv_timeout(GRACE) == Err(RecvTimeoutError::Disconnected) {
+            return;
+        }
+        let Ok(stream) = self.stream.try_clone() else { return };
+        let cut = move || {
+            let _ = end.recv_timeout(PATIENCE);
+            let _ = stream.shutdown(Shutdown::Write); // it fails when the server is gone
+        };
+        let _ = thread::Builder::new().name("last words".into()).spawn(cut); // or they wait for the server
     }
 }
