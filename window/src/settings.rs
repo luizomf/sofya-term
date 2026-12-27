@@ -2,12 +2,15 @@
 //! is only read. What's wrong in it is told by its name, and all the rest counts.
 
 use std::{
-    env, fs,
-    io::ErrorKind,
+    env,
+    fs::{self, OpenOptions},
+    io::{self, ErrorKind, Read as _},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, PoisonError, RwLock},
 };
 
+use rustix::fs::OFlags;
 use serde_json::{Map, Value};
 use sofya_wire::Rgb;
 
@@ -17,6 +20,9 @@ use crate::{
     theme::{OWN, Theme},
     window::{FONT_SIZE, FONT_SIZES},
 };
+
+/// In bytes, and far more than anyone writes by hand.
+const LARGEST: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -104,6 +110,20 @@ fn place(path: &str, file: &Path) -> PathBuf {
     home.unwrap_or_else(|| file.parent().unwrap_or(file).join(path))
 }
 
+/// What's in a file. The name may lead to a pipe, which holds whoever reads it until somebody writes
+/// there, or to a device that never ends.
+fn contents(path: &Path) -> io::Result<Vec<u8>> {
+    let file = OpenOptions::new().read(true).custom_flags(OFlags::NONBLOCK.bits().cast_signed()).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("it isn't a file with text"));
+    }
+    let mut text = vec![];
+    if file.take(LARGEST + 1).read_to_end(&mut text)? as u64 > LARGEST {
+        return Err(io::Error::other("it's too large"));
+    }
+    Ok(text)
+}
+
 /// `#rrggbb`
 fn color(text: &str) -> Option<Rgb> {
     let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6 && !digits.starts_with('+'))?;
@@ -124,11 +144,11 @@ impl Wrong<'_> {
 
     /// The fields of the file.
     fn open(&mut self) -> Option<Map<String, Value>> {
-        let text = fs::read_to_string(self.file).map_err(|error| match error.kind() {
+        let text = contents(self.file).map_err(|error| match error.kind() {
             ErrorKind::NotFound => "it isn't there".into(),
             _ => error.to_string(),
         });
-        match text.and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string())) {
+        match text.and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string())) {
             Ok(fields) => Some(fields),
             Err(error) => {
                 self.found.push(format!("{}: {error}.", self.file.display()));
@@ -199,6 +219,25 @@ mod tests {
         let Theme { colors, selected } = settings.theme;
         let all = [colors.background, colors.foreground, colors.cursor, selected.background, selected.foreground];
         assert!(all.iter().chain(&colors.palette).all(|color| *color == [10, 11, 12]));
+    }
+
+    #[test]
+    fn what_is_no_file_or_too_large_is_said_and_holds_nothing() {
+        let folder = env::temp_dir().join(format!("sofya-settings-odd-{}", process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (pipe, large) = (folder.join("pipe"), folder.join("large"));
+        assert!(process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+        fs::write(&large, vec![b' '; usize::try_from(LARGEST).unwrap() + 1]).unwrap();
+        for (path, wrong) in [
+            (Path::new("/dev/zero"), "isn't a file"),
+            (&pipe, "isn't a file"),
+            (&folder, "isn't a file"),
+            (&large, "too large"),
+        ] {
+            let (settings, found) = read(path);
+            assert!(settings == Settings::default() && found[0].contains(wrong), "{found:?}");
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
