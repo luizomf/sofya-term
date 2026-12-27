@@ -1,0 +1,50 @@
+# Building, testing and measuring
+
+## Build
+
+It takes a Mac, because Core Text draws the letters, and:
+
+- Rust, by [rustup](https://rustup.rs), which gets the version in `rust-toolchain.toml` by itself.
+- [Zig](https://ziglang.org/download/) 0.17, which `brew install zig` has today.
+- Xcode's command line tools (`xcode-select --install`).
+
+The first build downloads the source of libghostty-vt from ghostty.org, checks its hash and compiles it.
+
+```sh
+cargo build --release    # both programs, which stay side by side in target/release
+just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
+```
+
+The server is meant to run on Linux too. It compiles for it, and nobody has run it there yet.
+
+A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
+the app that you use.
+
+## Test
+
+To change something, start with [CLAUDE.md](../CLAUDE.md): it's for people as much as for agents.
+
+```sh
+just setup                      # once: the tools, and the hook that checks before each push
+just check                      # format, lints, tests, licenses, spelling and secrets
+just test-slow                  # with the tmux and vim that are installed, and 300 MB of output
+bench/letters.zsh               # in this terminal and in another, side by side
+python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
+```
+
+## Measure
+
+```sh
+FILM="film --loop" TERMBENCH=path/to/termbench just bench sofya sofya-tabs ghostty
+```
+
+It opens each terminal with a window of the same size, runs the same things in it, and reads the
+memory and the CPU time of its processes from outside: still, with a blinking cursor, printing
+1 GB, with a full scrollback, with a program that draws 30 times a second, with the scenes of
+a benchmark, and one minute later. Those two programs are yours, and optional. The numbers go to
+`bench/results.jsonl`, and what got worse since the last run is marked. The window must stay
+visible, and the machine quiet. `sofya-tabs` does it in one of ten tabs, with a shell in each of
+the others.
+
+`bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
+up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting took.

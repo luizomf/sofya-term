@@ -61,7 +61,7 @@ something seems to need both, it's usually a new message in `wire`.
 ## Taste
 
 - When it's unclear how something should behave, do what Ghostty does. If that has a cost in
-  security, the README says so, in the same commit: what is open, why, and what it means.
+  security, `docs/permissions.md` says so, in the same commit: what is open, why, and what it means.
 - Simple first. Small functions with names that say what they do, and the standard library before
   a dependency.
 - The user chooses a font and a theme. Everything else is ours to get right.
