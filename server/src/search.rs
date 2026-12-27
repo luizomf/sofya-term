@@ -1,0 +1,126 @@
+//! Looks for text on the screen and in what scrolled away, a little at a time: what the shell prints
+//! goes on meanwhile.
+
+use std::time::{Duration, Instant};
+
+use libghostty_vt::{
+    Terminal,
+    error::Result,
+    grid_ref::TrackedGridRef,
+    point::{Point, Space},
+    screen::CellWide,
+    search::{MatchBuffer, Scroll, Search as Engine, Status},
+    terminal::ScrollViewport,
+};
+use sofya_wire::{Matches, Seek, Span};
+
+/// How long to look before the shell and the window have their turn.
+const TURN: Duration = Duration::from_millis(4);
+/// Rows at the top of a view that the window may write over.
+const COVERED: usize = 2;
+
+pub struct Search {
+    engine: Engine<'static>,
+    /// Kept for its memory.
+    buffer: MatchBuffer,
+    /// Where the match that the user went to begins.
+    current: Option<TrackedGridRef<'static>>,
+    /// Where to go once there's a match.
+    seek: Option<Seek>,
+    /// It knows all that there was the last time that it looked.
+    pub done: bool,
+}
+
+impl Search {
+    pub fn new(terminal: &Terminal<'_>) -> Result<Self> {
+        let mut engine = Engine::new(terminal)?;
+        engine.set_scroll(Scroll::None)?;
+        Ok(Self { engine, buffer: MatchBuffer::new(), current: None, seek: None, done: false })
+    }
+
+    /// The same text again changes nothing, and neither do capitals.
+    pub fn look_for(&mut self, terminal: &mut Terminal<'_>, text: &str) -> Result<()> {
+        self.engine.set_needle(terminal, text)?;
+        (self.seek, self.done) = (None, false);
+        Ok(())
+    }
+
+    pub const fn go(&mut self, to: Seek) {
+        (self.seek, self.done) = (Some(to), false);
+    }
+
+    /// Takes its turn. True if it found something, or lost it: lines come, and the oldest ones go.
+    pub fn go_on(&mut self, terminal: &mut Terminal<'static>) -> Result<bool> {
+        let (end, before) = (Instant::now() + TURN, self.engine.total_matches()?);
+        self.engine.feed(terminal)?;
+        loop {
+            match self.engine.status()? {
+                Status::Running => {
+                    self.engine.tick()?;
+                }
+                Status::FeedRequired => self.engine.feed(terminal)?,
+                _ => {
+                    self.done = true;
+                    break;
+                }
+            }
+            if Instant::now() >= end {
+                break;
+            }
+        }
+        let found = self.engine.total_matches()?;
+        let goes = (self.done || found > 0) && self.seek.is_some();
+        if let Some(to) = self.seek.take_if(|_| goes) {
+            self.follow(terminal, to)?;
+        }
+        Ok(goes || found != before)
+    }
+
+    /// Goes to the next match, and shows it with what's around it unless it's in view.
+    fn follow(&mut self, terminal: &mut Terminal<'static>, to: Seek) -> Result<()> {
+        let found = match to {
+            Seek::Older => self.engine.select_next(terminal)?,
+            Seek::Newer => self.engine.select_prev(terminal)?,
+        };
+        let start = found.map(|found| found.selection()).transpose()?.map(|found| found.start());
+        let start = start.map(|start| terminal.point_from_grid_ref(start, Space::Screen)).transpose()?.flatten();
+        let Some(start) = start else { return Ok(()) };
+        self.current = Some(terminal.track_grid_ref(Point::Screen(start))?);
+        let whole = |number| usize::try_from(number).unwrap_or(usize::MAX);
+        let (row, top, rows) =
+            (whole(start.y.into()), whole(terminal.scrollbar()?.offset), usize::from(terminal.rows()?));
+        if !(top + COVERED..top + rows).contains(&row) {
+            terminal.scroll_viewport(ScrollViewport::Row(row.saturating_sub(rows / 3)))?;
+        }
+        Ok(())
+    }
+
+    /// What there is to show of it.
+    pub fn matches(&mut self, terminal: &Terminal<'_>) -> Result<Matches> {
+        // The engine keeps where its matches are in the terminal's memory, and that's only good until
+        // the next line. It may see that there's more to look through, too.
+        self.engine.feed(terminal)?;
+        self.done = self.seek.is_none() && self.engine.status()? == Status::Complete;
+        let current = self.engine.selected_index()?;
+        let own = self.current.as_ref().filter(|_| current.is_some());
+        let own = own.map(|own| own.point(Space::Viewport)).transpose()?.flatten();
+        let (cols, rows) = (terminal.cols()?, terminal.rows()?);
+        let mut spans = vec![];
+        for found in self.engine.viewport_matches(terminal, &mut self.buffer)? {
+            let [start, end] = [found.start(), found.end()].map(|at| terminal.point_from_grid_ref(at, Space::Viewport));
+            // It may be near the view and not in it, or begin above it.
+            let (start, Some(end)) = (start?, end?) else { continue };
+            let from = start.map_or([0, 0], |start| [start.x.into(), start.y]);
+            let last = end.x + u16::from(found.end().cell()?.wide()? == CellWide::Wide);
+            for row in from[1]..=end.y {
+                let Some(row) = u16::try_from(row).ok().filter(|row| *row < rows) else { break };
+                let first = if u32::from(row) == from[1] { from[0] } else { 0 };
+                let last = if u32::from(row) == end.y { last } else { cols - 1 };
+                let first = u16::try_from(first).unwrap_or(u16::MAX);
+                spans.push(Span { row, cols: [first, last], current: start.is_some() && start == own });
+            }
+        }
+        let number = |count| u32::try_from(count).unwrap_or(u32::MAX);
+        Ok(Matches { total: number(self.engine.total_matches()?), current: current.map(number), spans })
+    }
+}

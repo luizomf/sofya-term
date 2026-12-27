@@ -31,6 +31,7 @@ mod pictures;
 mod question;
 mod quit;
 mod row;
+mod search;
 mod sessions;
 mod shapes;
 mod shot;

@@ -48,6 +48,7 @@ use crate::{
     keys::encode,
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
+    search::Search,
     words,
 };
 
@@ -346,6 +347,8 @@ struct Session {
     /// For what moves in the images: when that began, and since then, when the next picture of it is due.
     born: Instant,
     next_picture: Option<Duration>,
+    /// While the window looks for something.
+    search: Option<Search>,
 }
 
 impl Session {
@@ -389,6 +392,7 @@ impl Session {
             next_tick: Instant::now(),
             born: Instant::now(),
             next_picture: None,
+            search: None,
         };
         session.paint(colors)?;
         Ok(session)
@@ -476,6 +480,7 @@ impl Session {
             self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
             self.animate()?;
+            self.search()?;
             self.show()?;
             if over {
                 return Ok(());
@@ -496,7 +501,8 @@ impl Session {
         let progress = progress.map(|(_, since)| LONGEST_PROGRESS.saturating_sub(since.elapsed()));
         let picture = self.next_picture.filter(|_| self.guests.iter().any(Guest::ready));
         let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()).max(self.wait_for_frame()));
-        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).min())?;
+        let search = self.search.as_ref().filter(|search| !search.done).map(|_| Duration::ZERO);
+        sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).chain(search).min())?;
         let gone = PollFlags::HUP | PollFlags::ERR;
         let mut events = waiting.iter().map(PollFd::revents);
         let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
@@ -586,6 +592,7 @@ impl Session {
                 guest.attached = Some(Instant::now());
                 guest.fresh = true;
                 self.hand = Hand::new()?; // the window before may have left with a button down
+                self.search = None; // that was its business
                 self.paint(&colors)?;
                 self.resize(size)?;
             }
@@ -643,6 +650,28 @@ impl Session {
                     Scroll::PageDown => ScrollViewport::Delta(page),
                 })?;
                 self.stale = true;
+            }
+            Request::Search(text) if text.is_empty() => {
+                self.search = None;
+                self.stale = true;
+            }
+            Request::Search(text) => {
+                let search = match &mut self.search {
+                    Some(search) => search,
+                    none => none.insert(Search::new(&self.terminal)?),
+                };
+                search.look_for(&mut self.terminal, &text)?;
+                self.stale = true;
+            }
+            Request::Seek(to) => {
+                if let Some(search) = &mut self.search {
+                    search.go(to);
+                }
+            }
+            Request::Selected => {
+                if let Some(text) = words::selected(&self.terminal)? {
+                    guest.tell(&Reply::Selected(text))?;
+                }
             }
         }
         Ok(())
@@ -712,6 +741,14 @@ impl Session {
         Ok(())
     }
 
+    /// Looks on. What the shell printed since then is seen with the next frame.
+    fn search(&mut self) -> Outcome<()> {
+        if let Some(search) = self.search.as_mut().filter(|search| !search.done) {
+            self.stale |= search.go_on(&mut self.terminal)?;
+        }
+        Ok(())
+    }
+
     fn forget_progress(&mut self) -> Outcome<()> {
         let progress = &mut self.terminal.effect_handler_mut::<Wishes>()?.progress;
         if progress.is_some_and(|(_, since)| since.elapsed() >= LONGEST_PROGRESS) {
@@ -733,6 +770,7 @@ impl Session {
             }
         } else {
             (wishes.rang, wishes.notice) = (false, None);
+            self.search = None;
         }
         Ok(())
     }
@@ -777,10 +815,11 @@ impl Session {
             let image = images.next().unwrap_or_default();
             window.has(placement.picture) || give(window, &self.terminal, image, placement.picture)
         });
+        let matches = self.search.as_mut().map(|search| search.matches(&self.terminal)).transpose()?;
         let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
         extras.progress = wishes.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
-        let _ = window.show(update, extras);
+        let _ = window.show(update, extras, matches);
         // With the frame, and so never faster than the window takes them.
         if mem::take(&mut wishes.rang) {
             let _ = window.tell(&Reply::Bell);

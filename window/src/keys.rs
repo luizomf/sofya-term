@@ -1,6 +1,6 @@
 //! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
 
-use sofya_wire::{Action, Key, Scroll};
+use sofya_wire::{Action, Key, Scroll, Seek};
 use winit::{
     event::{ElementState, KeyEvent, Modifiers},
     keyboard::{Key as Logical, ModifiersKeyState, ModifiersState, NamedKey, PhysicalKey},
@@ -16,6 +16,13 @@ pub enum Shortcut {
     /// Empties the screen and what scrolled away.
     Clear,
     Scroll(Scroll),
+    /// Opens the bar to look for something, or goes back to it.
+    Search,
+    /// Looks for what's selected.
+    SearchSelected,
+    /// To another match.
+    Seek(Seek),
+    EndSearch,
     Bigger,
     Smaller,
     OwnSize,
@@ -64,6 +71,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("=" | "+") if command => Shortcut::Bigger,
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
+        Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
+        Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
         // These and no other, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("[" | "{") if command && modifiers.shift_key() => Shortcut::PreviousTab,
@@ -84,6 +93,9 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Named(NamedKey::PageDown) => Shortcut::Scroll(Scroll::PageDown),
         Logical::Character("a") => Shortcut::SelectAll,
         Logical::Character("k") => Shortcut::Clear,
+        Logical::Character("f") => Shortcut::Search,
+        Logical::Character("e") => Shortcut::SearchSelected,
+        Logical::Character("g") => Shortcut::Seek(Seek::Older),
         Logical::Character("c") => Shortcut::Copy,
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
@@ -253,6 +265,11 @@ mod tests {
         assert_eq!(left(ModifiersState::empty()), None);
         assert_eq!((find("a", command), find("k", command)), (Some(Shortcut::SelectAll), Some(Shortcut::Clear)));
         assert_eq!(find("k", ModifiersState::CONTROL), None, "which shells know");
+        assert_eq!((find("f", command), find("e", command)), (Some(Shortcut::Search), Some(Shortcut::SearchSelected)));
+        assert_eq!(find("f", command | ModifiersState::SHIFT), Some(Shortcut::EndSearch));
+        assert_eq!(find("g", command), Some(Shortcut::Seek(Seek::Older)));
+        assert_eq!(find("g", command | ModifiersState::SHIFT), Some(Shortcut::Seek(Seek::Newer)));
+        assert_eq!(find("f", ModifiersState::CONTROL), None);
         let page = |modifiers| find_shortcut(&Logical::Named(NamedKey::PageUp), modifiers);
         assert_eq!(page(command), Some(Shortcut::Scroll(Scroll::PageUp)));
         assert_eq!(page(ModifiersState::empty()), None, "which programs know");

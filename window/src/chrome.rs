@@ -18,6 +18,7 @@ use winit::{
 use crate::{
     painter::Mark,
     row::{self, Look, Row},
+    search::{self, Shown},
     theme::THEME,
 };
 
@@ -46,6 +47,8 @@ pub enum Touch {
     Tab(usize),
     /// The tab in front was dragged to this place.
     Move(usize),
+    /// A click on the bar that looks for something.
+    Search,
 }
 
 /// What the mouse is on.
@@ -53,6 +56,8 @@ pub enum Touch {
 enum Under {
     Terminal,
     Tabs,
+    /// The bar that looks for something.
+    Search,
     /// Over a tab too, when there are any.
     Handle,
 }
@@ -65,6 +70,8 @@ pub struct Chrome {
     front: usize,
     /// Of the program in front.
     progress: Option<Progress>,
+    /// What its bar says, if it's open.
+    search: Option<Shown>,
     /// For a screen of its scale.
     look: Option<Look>,
     /// What to paint, until something changes: the size, the scale or whether the handle shows.
@@ -116,6 +123,7 @@ impl Chrome {
             titles: vec![],
             front: 0,
             progress: None,
+            search: None,
             look: None,
             drawn: None,
             near: false,
@@ -143,6 +151,20 @@ impl Chrome {
             self.progress = progress;
             self.drawn = None; // whoever says so paints too
         }
+    }
+
+    pub fn show_search(&mut self, search: Option<Shown>) {
+        if search != self.search {
+            self.search = search;
+            self.drawn = None;
+            self.window.request_redraw();
+        }
+    }
+
+    /// Where the bar that looks for something goes: its corner and its size, in pixels.
+    pub fn search_area(&self) -> [i32; 4] {
+        let Row { tabs, width, scale } = self.row();
+        search::area(width, row::height(tabs, scale), scale)
     }
 
     /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
@@ -213,6 +235,7 @@ impl Chrome {
                 self.dragging = true;
                 return Touch::Tab(tab);
             }
+            (Under::Search, _) => return Touch::Search,
             (Under::Tabs, None) => {}
             // It may be a click for the tab.
             (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),
@@ -235,13 +258,20 @@ impl Chrome {
         let handle = self.near && !self.is_full_screen();
         let key = (row.width, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
-            let mut marks = if row::height(row.tabs, row.scale) == 0 {
-                vec![]
-            } else {
+            let mut marks = vec![];
+            let has_row = row::height(row.tabs, row.scale) > 0;
+            if has_row || self.search.is_some() {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                row.marks(&self.titles, self.front, self.look.insert(look))
-            };
+                let area = self.search_area();
+                let look = self.look.insert(look);
+                if has_row {
+                    marks.extend(row.marks(&self.titles, self.front, look));
+                }
+                if let Some(search) = &self.search {
+                    marks.extend(search.marks(area, row.scale, look));
+                }
+            }
             marks.extend(self.progress.map(|progress| line(progress, &row)));
             if handle {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
@@ -268,6 +298,7 @@ impl Chrome {
     fn approach(&mut self, at: Option<LogicalPosition<f64>>) {
         let at = at.filter(|_| self.lent == 0);
         let on_tab = at.is_some() && self.tab_under_mouse().is_some();
+        let on_search = at.is_some_and(|at| self.search.is_some() && self.is_on_search(at));
         let at = at.filter(|_| !self.bar && !self.is_full_screen());
         let width = self.window.inner_size().to_logical::<f64>(self.window.scale_factor()).width;
         let near = at.is_some_and(|at| at.y < NEAR);
@@ -275,6 +306,8 @@ impl Chrome {
             Under::Handle
         } else if on_tab {
             Under::Tabs
+        } else if on_search {
+            Under::Search
         } else {
             Under::Terminal
         };
@@ -290,6 +323,12 @@ impl Chrome {
             self.near = near;
             self.window.request_redraw();
         }
+    }
+
+    fn is_on_search(&self, at: LogicalPosition<f64>) -> bool {
+        let [x, y]: [f64; 2] = at.to_physical::<f64>(self.window.scale_factor()).into();
+        let [left, top, width, height] = self.search_area().map(f64::from);
+        (left..left + width).contains(&x) && (top..top + height).contains(&y)
     }
 
     /// Moves the window, or does what a double click on a bar does on this Mac.

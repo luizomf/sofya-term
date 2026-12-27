@@ -57,6 +57,10 @@ Linux too, and nobody tried yet.
 | Command C, Command V | copy, paste |
 | Command A | select everything, with what scrolled away |
 | Command K | empty the screen, and forget what scrolled away |
+| Command F | look for something, on the screen and in what scrolled away |
+| Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
+| Command E | look for what's selected |
+| Escape | close the search; a click on the terminal leaves it open and types there again |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
 | Command Page Up, Command Page Down | a page at a time |
 | Control Command Space, or the Globe key | pick an emoji |
@@ -83,6 +87,10 @@ Linux too, and nobody tried yet.
 
 A file dragged into the window, or copied in the Finder, is pasted as its path, the way a shell wants
 it written. Text and addresses are pasted as they are.
+
+The search takes capitals for small letters, and an É only for an É. A program that has the whole screen
+keeps what scrolled away for itself, so in tmux it finds what's on the screen, and the rest is for tmux's
+own search. Shells older than the search don't have it.
 
 With two tabs or more there's a row of them above the terminal, each with the title that its program
 gives. The window opens without a title bar. To move it, take the mouse to the top and drag the three

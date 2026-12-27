@@ -101,6 +101,26 @@ pub enum Layer {
     AboveText,
 }
 
+/// What a search has found so far, since version 4.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Matches {
+    pub total: u32,
+    /// Which one the user went to, the newest being 0.
+    pub current: Option<u32>,
+    /// Those in sight.
+    pub spans: Vec<Span>,
+}
+
+/// A match, or the part of it that's in one row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Span {
+    pub row: u16,
+    /// The first and the last.
+    pub cols: [u16; 2],
+    /// It's the one that the user went to.
+    pub current: bool,
+}
+
 /// More than the server keeps, in bytes.
 const LARGEST: usize = 1 << 28;
 
@@ -148,6 +168,8 @@ pub struct Frame {
     pub cursor: Option<Cursor>,
     pub parsing: Duration,
     pub extras: Extras,
+    /// None when nobody looks for anything.
+    pub matches: Option<Matches>,
     /// Those that it shows, and pieces of those that the next one will.
     pub pictures: HashMap<u64, Picture>,
 }
@@ -180,6 +202,7 @@ impl Frame {
         self.foreground = update.foreground;
         self.cursor = update.cursor;
         self.extras = Extras { caret: update.cursor.map(|cursor| [cursor.col, cursor.row]), ..Extras::default() };
+        self.matches = None;
         self.title = update.title;
         self.parsing = update.parsing;
     }
@@ -190,6 +213,12 @@ impl Frame {
         self.apply(update);
         self.pictures.retain(|picture, _| extras.placements.iter().any(|placement| placement.picture == *picture));
         self.extras = extras;
+    }
+
+    /// The same, with what was found in it.
+    pub fn show_matches(&mut self, update: Update, extras: Extras, matches: Matches) {
+        self.show(update, extras);
+        self.matches = Some(matches);
     }
 
     /// Takes in more of a picture. The first piece begins it.

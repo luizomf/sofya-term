@@ -17,6 +17,9 @@ const PLACES: f64 = 4.0;
 /// Which font, which glyph of it, and how many of those places it's from the start of a pixel.
 type Key = (String, u16, u8);
 
+/// Letters, and the upper left corner of each.
+pub type Placed = Vec<([i16; 2], Arc<Image>)>;
+
 pub struct Labels {
     font: CTFont,
     /// Each letter is drawn once, whatever titles come: programs change them all the time.
@@ -42,9 +45,8 @@ impl Labels {
         self.font.cap_height() as f32
     }
 
-    /// Writes `text` between these two, in the middle, or as much of it as fits. Returns the
-    /// letters, and the upper left corner of each.
-    pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16) -> Vec<([i16; 2], Arc<Image>)> {
+    /// Writes `text` between these two, in the middle, or as much of it as fits.
+    pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16) -> Placed {
         let mut line = self.set(text);
         let end = |line: &[Letter]| line.last().map_or(0.0, |letter| letter.to);
         if end(&line) > right - left {
@@ -63,6 +65,22 @@ impl Labels {
         let start = left + (right - left - end(&line)) / 2.0;
         let placed = line.into_iter().map(|letter| self.draw(&letter, start + letter.from, baseline));
         placed.filter(|(_, image)| !image.pixels.is_empty()).collect()
+    }
+
+    /// Writes `text` from the left, or its end if it doesn't fit: whoever types is there. Returns where
+    /// it ends too.
+    pub fn tail(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16) -> (Placed, f64) {
+        let line = self.set(text);
+        let end = line.last().map_or(0.0, |letter| letter.to);
+        let hidden = (end - (right - left).max(0.0)).max(0.0);
+        let start = left - hidden;
+        let shown = line.into_iter().filter(|letter| letter.from >= hidden);
+        let placed = shown.map(|letter| self.draw(&letter, start + letter.from, baseline));
+        (placed.filter(|(_, image)| !image.pixels.is_empty()).collect(), start + end)
+    }
+
+    pub fn width(&self, text: &str) -> f64 {
+        advance(text, &self.font)
     }
 
     fn set(&self, text: &str) -> Vec<Letter> {
@@ -121,6 +139,16 @@ mod tests {
         assert_eq!(cut.last().unwrap().1.size[1], dots[0].1.size[1], "three dots, as tall as those");
         assert_eq!(center("a title", 5.0), [], "no room even for that");
         assert_eq!(center("", 100.0), []);
+    }
+
+    #[test]
+    fn whoever_types_more_than_fits_sees_the_end_of_it() {
+        let mut labels = Labels::new(25.0);
+        let (whole, end) = labels.tail("abc", [10.0, 500.0], 40);
+        assert_eq!((whole.len(), whole[0].0[0] >= 10, end < 100.0), (3, true, true));
+        let (cut, end) = labels.tail(&"abc".repeat(100), [10.0, 110.0], 40);
+        assert!((end - 110.0).abs() < 1.0 && width(&cut) <= 100 && cut[0].0[0] >= 9, "{end}");
+        assert_eq!(labels.tail("", [10.0, 110.0], 40), (vec![], 10.0));
     }
 
     #[test]

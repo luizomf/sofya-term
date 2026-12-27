@@ -39,9 +39,9 @@ pub fn height(tabs: usize, scale: f32) -> i16 {
 /// place among the letters, and a title may change many times a second.
 pub struct Look {
     pub scale: f32,
-    labels: Labels,
+    pub labels: Labels,
     /// Its quarters are the corners.
-    disc: Arc<Image>,
+    pub disc: Arc<Image>,
 }
 
 impl Look {
@@ -108,7 +108,7 @@ impl Row {
 }
 
 /// So much of the text's color over the background's.
-fn tint(share: f32) -> Rgb {
+pub fn tint(share: f32) -> Rgb {
     let mix = |axis: usize| {
         let [from, to] = [THEME.background, THEME.foreground].map(|color| f32::from(color[axis]));
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's between two of them")]
@@ -120,7 +120,7 @@ fn tint(share: f32) -> Rgb {
 
 /// A rectangle with round corners: the four quarters of a disc, and what is between them. One with
 /// no room for them is left square.
-fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Image>, color: Rgb) -> Vec<Mark> {
+pub fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Image>, color: Rgb) -> Vec<Mark> {
     let radius = i32::from(disc.size[0] / 2);
     let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| {
         let at = [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
@@ -160,7 +160,7 @@ fn disc(radius: u16) -> Image {
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a few dozen pixels")]
-const fn whole(length: f32) -> i16 {
+pub const fn whole(length: f32) -> i16 {
     length.round() as i16
 }
 

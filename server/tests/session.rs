@@ -13,8 +13,8 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Notice, Picture, Place, Pointer, Progress, Reply, Request, Scroll,
-    Size, State, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
+    Scroll, Seek, Size, Span, State, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -160,6 +160,7 @@ impl Window {
             assert!(Instant::now() < end, "{wanted:?} never came; the screen says:\n{}", self.frame.text());
             match self.hear() {
                 Some(Reply::Screen(update, extras)) => self.frame.show(update, extras),
+                Some(Reply::Searched(update, extras, matches)) => self.frame.show_matches(update, extras, matches),
                 Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
@@ -732,6 +733,73 @@ fn the_keys_go_through_what_scrolled_away_and_select_it_all() {
     assert_eq!((copied.lines().next(), copied.lines().last()), (Some("line 1"), Some("line 50")));
 }
 
+/// Lines that all have the word, each with its number, and wait for more.
+const LINES: &str = "n=0; while [ $n -lt 500 ]; do n=$((n+1)); echo \"Line $n é日 end\"; done; cat";
+
+fn found(frame: &Frame) -> (u32, Option<u32>) {
+    frame.matches.as_ref().map_or((0, None), |matches| (matches.total, matches.current))
+}
+
+#[test]
+fn what_scrolled_away_is_found_and_shown_with_what_is_around_it() {
+    let server = Server::start("search", &sh(LINES));
+    let mut window = server.window();
+    window.see("Line 500");
+    window.ask(&Request::Search("line".into()));
+    window.until(|frame| found(frame) == (500, None), "all of them, and none chosen");
+    let spans = window.frame.matches.as_ref().unwrap().spans.clone();
+    assert_eq!(spans.len(), 9, "those in sight: {spans:?}");
+    assert!(spans.contains(&Span { row: 0, cols: [0, 3], current: false }));
+
+    window.ask(&Request::Search("LINE 123 é日".into()));
+    window.until(|frame| found(frame) == (1, None), "one, above");
+    window.ask(&Request::Seek(Seek::Older));
+    window.until(|frame| found(frame) == (1, Some(0)) && frame.text().contains("Line 123"), "it, in sight");
+    let Matches { spans, .. } = window.frame.matches.clone().unwrap();
+    assert_eq!(spans, [Span { row: 3, cols: [0, 11], current: true }], "both halves of the last letter");
+    assert_eq!(window.frame.text().lines().next(), Some("Line 120 é日 end"));
+
+    window.ask(&Request::Search(String::new()));
+    window.until(|frame| frame.matches.is_none(), "nothing to look for");
+    assert_eq!(window.frame.text().lines().next(), Some("Line 120 é日 end"), "and the view stays");
+}
+
+#[test]
+fn matches_go_from_the_newest_to_the_oldest_and_around() {
+    let server = Server::start("search-order", &sh("printf 'hit one\\r\\nhit two\\r\\nhit three\\r\\n'; cat"));
+    let mut window = server.window();
+    window.see("three");
+    window.ask(&Request::Search("hit".into()));
+    let rows = |frame: &Frame| {
+        let spans = frame.matches.iter().flat_map(|matches| &matches.spans);
+        spans.filter(|span| span.current).map(|span| span.row).collect::<Vec<_>>()
+    };
+    for (seek, current, row) in
+        [(Seek::Older, 0, 2), (Seek::Older, 1, 1), (Seek::Older, 2, 0), (Seek::Older, 0, 2), (Seek::Newer, 2, 0)]
+    {
+        window.ask(&Request::Seek(seek));
+        window.until(|frame| found(frame) == (3, Some(current)) && rows(frame) == [row], "the next one");
+    }
+    window.type_in("hit four");
+    window.until(|frame| found(frame) == (4, Some(3)) && rows(frame) == [0], "a new one, and the same one chosen");
+}
+
+#[test]
+fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
+    let server = Server::start("search-new", &sh("echo word; cat"));
+    let mut window = server.window();
+    window.see("word");
+    window.ask(&Request::Search("word".into()));
+    window.until(|frame| found(frame).0 == 1, "it's there");
+    let mut next = server.window();
+    next.see("word");
+    assert_eq!(next.frame.matches, None);
+    next.ask(&Request::SelectAll);
+    next.ask(&Request::Selected);
+    let answer = std::iter::from_fn(|| next.hear()).find(|reply| !matches!(reply, Reply::Screen(..)));
+    assert_eq!(answer, Some(Reply::Selected("word".into())));
+}
+
 /// The next reply that isn't a frame.
 fn call(window: &mut Window) -> Reply {
     loop {
@@ -1083,4 +1151,18 @@ fn print_much(name: &str) -> Duration {
     fs::remove_file(&file).unwrap();
     println!("{} MB in {took:.2?}, and {frames} frames", line.len() * LINES / 1_000_000);
     took
+}
+
+/// Through the most lines that there can be.
+#[test]
+#[ignore = "it measures, and wants a release build"]
+fn how_fast_it_finds() {
+    let script = "yes 'a line as long as those that a compiler prints' | head -60000; echo over; cat";
+    let server = Server::start("find-speed", &sh(script));
+    let mut window = server.window();
+    window.see("over");
+    let started = Instant::now();
+    window.ask(&Request::Search("compiler".into()));
+    window.until(|frame| found(frame).0 > 14_000, "nearly all of them");
+    println!("{} in {:.2?}", found(&window.frame).0, started.elapsed());
 }

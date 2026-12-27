@@ -3,9 +3,12 @@
 use sofya_wire::{Colors, Rgb};
 
 /// What's selected, whatever color it had.
-pub const SELECTED: Selected = Selected { foreground: rgb(0xf0_f0_ff), background: rgb(0x0050_5064) };
+pub const SELECTED: Pair = Pair { foreground: rgb(0xf0_f0_ff), background: rgb(0x0050_5064) };
+/// What a search found, and the one that the user went to. As in Ghostty.
+pub const FOUND: Pair = Pair { foreground: rgb(0x00_00_00), background: rgb(0xff_e0_82) };
+pub const CURRENT: Pair = Pair { foreground: rgb(0x00_00_00), background: rgb(0xf2_a5_7e) };
 
-pub struct Selected {
+pub struct Pair {
     pub foreground: Rgb,
     pub background: Rgb,
 }

@@ -15,6 +15,7 @@ use crate::{
     keys::Shortcut,
     link::{Link, News},
     note::{Note, forget},
+    search::Search,
     sessions::{Session, folder},
 };
 
@@ -56,6 +57,8 @@ pub struct Tab {
     /// It rang while nobody looked, and nobody has since.
     pub rang: bool,
     pub calls: Calls,
+    /// While its bar is open.
+    pub search: Option<Search>,
     grid: Size,
 }
 
@@ -69,7 +72,7 @@ impl Tab {
         note.write(&place);
         let link = Link::open(session, grid, move |news| tell(Told::Tab(id, news)))?;
         let (said, title, calls) = (String::new(), String::new(), Calls::default());
-        Ok(Self { id, link, session: name, place, note, said, title, rang: false, calls, grid })
+        Ok(Self { id, link, session: name, place, note, said, title, rang: false, calls, search: None, grid })
     }
 
     /// Tells the program how many cells it has, if it doesn't know.

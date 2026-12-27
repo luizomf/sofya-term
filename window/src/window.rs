@@ -21,7 +21,7 @@ use sofya_canvas::{Canvas, FORMAT};
 use sofya_wire::{Act, Button, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::ModifiersState,
     window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId},
@@ -38,6 +38,7 @@ use crate::{
     painter::{CursorLook, Gpu, Painter, Scene},
     question::confirm_paste,
     row,
+    search::{Shown, Wanted},
     sessions::{Errand, Session, write_note},
     tab::{NAME, Tab, Told, one_line},
 };
@@ -558,9 +559,13 @@ impl TerminalWindow {
                     self.tabs[index].link.send(&Request::PasteAnyway(text));
                 }
             }
+            News::Selected(text) if shows => {
+                self.tabs[index].search.get_or_insert_default().set(&text);
+                self.search();
+            }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => copy(text),
-            News::Bell | News::Notice(_) | News::Found(_) | News::Over(_) => {}
+            News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Over(_) => {}
         }
     }
 
@@ -603,6 +608,10 @@ impl TerminalWindow {
                 self.move_to(place);
                 return None;
             }
+            Touch::Search => {
+                self.type_in_search(true);
+                return None;
+            }
         }
         if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
             self.area = self.own_area().or(self.area);
@@ -640,9 +649,16 @@ impl TerminalWindow {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let pressed = event.state == ElementState::Pressed;
-                if let Some(shortcut) = keys::shortcut(&event, self.modifiers) {
+                let shortcut = keys::shortcut(&event, self.modifiers);
+                // Those that type are for a shell.
+                let shortcut = shortcut.filter(|one| !(self.is_searching() && matches!(one, Shortcut::Type(_))));
+                if let Some(shortcut) = shortcut {
                     if pressed {
                         return self.obey(shortcut);
+                    }
+                } else if self.is_searching() {
+                    if pressed {
+                        self.press_in_search(&event);
                     }
                 } else if let Some(key) = keys::translate(&event, self.modifiers, self.option) {
                     if pressed {
@@ -655,10 +671,15 @@ impl TerminalWindow {
             WindowEvent::Ime(Ime::Commit(text)) => {
                 self.composing.clear();
                 self.last_key = Instant::now();
-                self.send(&Request::Text(text));
+                if self.is_searching() {
+                    self.insert_in_search(&text);
+                } else {
+                    self.send(&Request::Text(text));
+                }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.composing = text;
+                self.show_search();
                 self.window.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
@@ -690,9 +711,17 @@ impl TerminalWindow {
             Shortcut::Copy => self.send(&Request::Copy),
             Shortcut::Paste => {
                 if let Some(text) = sofya_insert::copied() {
-                    self.paste(text);
+                    if self.is_searching() { self.insert_in_search(&text) } else { self.paste(text) }
                 }
             }
+            Shortcut::Search => {
+                self.tabs[self.current].search.get_or_insert_default();
+                self.type_in_search(true);
+            }
+            Shortcut::SearchSelected => self.send(&Request::Selected),
+            Shortcut::Seek(to) => self.send(&Request::Seek(to)),
+            Shortcut::EndSearch => self.end_search(),
+            Shortcut::SelectAll if self.is_searching() => self.type_in_search(true),
             Shortcut::SelectAll => self.send(&Request::SelectAll),
             Shortcut::Clear => self.send(&Request::Clear),
             Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
@@ -720,11 +749,72 @@ impl TerminalWindow {
         self.fit();
     }
 
+    /// The bar has the keyboard.
+    fn is_searching(&self) -> bool {
+        self.tab().search.as_ref().is_some_and(|search| search.typing)
+    }
+
+    /// Gives the keyboard to the bar, if there's one, or back to the terminal.
+    fn type_in_search(&mut self, typing: bool) {
+        if let Some(search) = &mut self.tabs[self.current].search {
+            if typing {
+                search.focus();
+            } else {
+                search.typing = false;
+            }
+            self.show_search();
+            self.window.request_redraw(); // the cursor of the terminal tells which has it
+        }
+    }
+
+    fn insert_in_search(&mut self, text: &str) {
+        if let Some(search) = &mut self.tabs[self.current].search {
+            search.insert(text);
+            self.search();
+        }
+    }
+
+    fn press_in_search(&mut self, event: &KeyEvent) {
+        let Some(search) = &mut self.tabs[self.current].search else { return };
+        match search.press(&event.logical_key, event.text.as_deref(), self.modifiers) {
+            Wanted::Nothing => self.show_search(),
+            Wanted::Search => self.search(),
+            Wanted::Seek(to) => self.send(&Request::Seek(to)),
+            Wanted::Close => self.end_search(),
+        }
+    }
+
+    /// Has the server look for what's in the bar.
+    fn search(&mut self) {
+        if let Some(search) = &self.tab().search {
+            self.send(&Request::Search(search.text().into()));
+            self.show_search();
+        }
+    }
+
+    fn end_search(&mut self) {
+        if self.tabs[self.current].search.take().is_some() {
+            self.send(&Request::Search(String::new()));
+            self.show_search();
+            self.window.request_redraw();
+        }
+    }
+
+    fn show_search(&mut self) {
+        let Tab { search, link, .. } = self.tab();
+        let shown = search.as_ref().map(|search| {
+            let composing = if search.typing { self.composing.as_str() } else { "" };
+            Shown::new(search, composing, link.frame().matches.as_ref(), !link.searches())
+        });
+        self.chrome.show_search(shown);
+        self.place_caret();
+    }
+
     /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
         let progress = self.tab().link.frame().extras.progress;
         self.chrome.show_progress(progress);
-        self.place_caret();
+        self.show_search();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
     }
@@ -742,6 +832,9 @@ impl TerminalWindow {
             _ => return,
         };
         let pressed = state == ElementState::Pressed;
+        if pressed {
+            self.type_in_search(false);
+        }
         if button == Button::Left {
             if let Some(link) = self.address.as_ref().filter(|_| pressed) {
                 open(&link.address);
@@ -803,8 +896,12 @@ impl TerminalWindow {
     /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
     /// input method suggests. When that's out of sight, it's where it was last seen.
     fn place_caret(&mut self) {
-        let Some(at) = self.tab().link.frame().extras.caret else { return };
-        let caret = caret(at, self.grid.cell, self.origin());
+        let caret = if self.is_searching() {
+            self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
+        } else {
+            let Some(at) = self.tab().link.frame().extras.caret else { return };
+            caret(at, self.grid.cell, self.origin())
+        };
         if caret != self.caret {
             self.caret = caret;
             let [left, top, width, height] = caret;
@@ -836,7 +933,7 @@ impl TerminalWindow {
         let scene = Scene {
             frame: &frame,
             cursor: look,
-            composing: &self.composing,
+            composing: if self.is_searching() { "" } else { &self.composing },
             link: self.address.as_ref(),
             origin: self.origin(),
         };
@@ -852,12 +949,15 @@ impl TerminalWindow {
     }
 
     fn blinking(&self) -> bool {
-        self.is_focused() && !self.hidden && self.tab().link.frame().cursor.is_some_and(|cursor| cursor.blinking)
+        self.is_focused()
+            && !self.is_searching()
+            && !self.hidden
+            && self.tab().link.frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
 
     fn cursor_look(&self) -> CursorLook {
         let still = self.last_key.elapsed();
-        if !self.is_focused() {
+        if !self.is_focused() || self.is_searching() {
             CursorLook::Idle
         } else if self.blinking() && still < RESTLESS && still.as_millis() / BLINK.as_millis() % 2 == 1 {
             CursorLook::Hidden

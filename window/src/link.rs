@@ -33,6 +33,8 @@ pub enum News {
     Bell,
     /// What a program has to say.
     Notice(Notice),
+    /// What's selected, to look for it.
+    Selected(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
     /// The shell ended, another window took over, or the server said why not.
@@ -96,6 +98,11 @@ impl Link {
         let _ = pack(request, &mut bytes).and_then(|()| (&self.stream).write_all(&bytes));
     }
 
+    /// Whether the server can look for something: one from before can't.
+    pub const fn searches(&self) -> bool {
+        Request::Selected.since() <= self.version
+    }
+
     /// Whether someone looks at what it brings.
     pub fn show(&self, shows: bool) {
         self.pace.set(!shows);
@@ -141,13 +148,14 @@ fn follow(
             Some(Reply::Pixels { picture, size, pixels }) => {
                 frame.lock().unwrap_or_else(PoisonError::into_inner).collect(picture, size, &pixels);
             }
-            Some(reply @ (Reply::Update(_) | Reply::Screen(..))) => {
+            Some(reply @ (Reply::Update(_) | Reply::Screen(..) | Reply::Searched(..))) => {
                 held = held || claim.hold(); // ours as soon as the window that had it leaves
                 show(reply, &mut frame.lock().unwrap_or_else(PoisonError::into_inner));
                 tell(News::NewFrame);
                 fed = true;
             }
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
+            Some(Reply::Selected(text)) => tell(News::Selected(text)),
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
@@ -170,6 +178,7 @@ fn show(reply: Reply, frame: &mut Frame) {
     match reply {
         Reply::Update(update) => frame.apply(update),
         Reply::Screen(update, extras) => frame.show(update, extras),
+        Reply::Searched(update, extras, matches) => frame.show_matches(update, extras, matches),
         _ => {}
     }
 }

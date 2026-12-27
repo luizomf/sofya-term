@@ -16,7 +16,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Extras, Frame, Layer, Line, Look, Picture, Placement, Progress, Shape, State, Underline, Update,
+    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Shape, Span, State,
+    Underline, Update,
 };
 pub use place::{Place, listen};
 pub use post::{Inbox, pack};
@@ -29,7 +30,7 @@ pub use post::{Inbox, pack};
 ///
 /// That takes no code for each version as long as what was said once keeps its bytes. New messages
 /// go after the others, in a new version, and none that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 2..=3;
+pub const VERSIONS: RangeInclusive<u32> = 2..=4;
 
 /// The newest one that they speak too.
 #[must_use]
@@ -67,6 +68,13 @@ pub enum Request {
     Clear,
     SelectAll,
     Scroll(Scroll),
+    /// Looks for this from now on, or for nothing if it's empty. The answer is in each screen. Since
+    /// version 4, like the rest.
+    Search(String),
+    /// Goes to another match.
+    Seek(Seek),
+    /// The answer is a `Selected`, or nothing when no text is.
+    Selected,
 }
 
 impl Request {
@@ -84,6 +92,7 @@ impl Request {
             | Self::Focus(_)
             | Self::Resize(_) => 2,
             Self::PasteAnyway(_) | Self::Clear | Self::SelectAll | Self::Scroll(_) => 3,
+            Self::Search(_) | Self::Seek(_) | Self::Selected => 4,
         }
     }
 }
@@ -114,6 +123,10 @@ pub enum Reply {
         #[serde(with = "bytes")]
         pixels: Vec<u8>,
     },
+    /// The screen while there's something to look for, since version 4.
+    Searched(Update, Extras, Matches),
+    /// What's selected, for who wants to look for it.
+    Selected(String),
 }
 
 /// Bytes all at once. One by one, a picture would take a hundred times longer.
@@ -136,6 +149,7 @@ impl Reply {
         match self {
             Self::Update(_) | Self::Clipboard(_) | Self::Link(_) | Self::Refused(_) => 2,
             Self::Screen(..) | Self::Risky(_) | Self::Bell | Self::Notice(_) | Self::Pixels { .. } => 3,
+            Self::Searched(..) | Self::Selected(_) => 4,
         }
     }
 }
@@ -155,6 +169,13 @@ pub enum Scroll {
     Bottom,
     PageUp,
     PageDown,
+}
+
+/// From one match to the next. The first is the newest, and after the last one comes the first again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Seek {
+    Older,
+    Newer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,9 +262,9 @@ mod tests {
     fn two_builds_speak_the_newest_version_that_both_know() {
         assert_eq!(shared(&VERSIONS), Some(*VERSIONS.end()));
         assert_eq!(shared(&(2..=2)), Some(2), "an older server");
-        assert_eq!(shared(&(3..=9)), Some(3), "a newer one that remembers us");
+        assert_eq!(shared(&(3..=900)), Some(*VERSIONS.end()), "a newer one that remembers us");
         assert_eq!(shared(&(1..=1)), None);
-        assert_eq!(shared(&(8..=9)), None, "and one that doesn't");
+        assert_eq!(shared(&(800..=900)), None, "and one that doesn't");
     }
 
     /// Whoever changes one of these leaves the shells that run without a window. The bytes are from
@@ -354,5 +375,29 @@ mod tests {
             pack(reply, &mut bytes).unwrap();
         }
         assert_eq!(bytes, include_bytes!("version3.bin"));
+    }
+
+    /// And with version 4.
+    #[test]
+    fn what_version_4_said_keeps_its_bytes() {
+        let requests =
+            [Request::Search("é".into()), Request::Seek(Seek::Older), Request::Seek(Seek::Newer), Request::Selected];
+        let span = |current| Span { row: 300, cols: [2, 200], current };
+        let matches = Matches { total: 70_000, current: Some(300), spans: vec![span(true), span(false)] };
+        let replies = [
+            Reply::Searched(Update::default(), Extras::default(), matches),
+            Reply::Searched(Update::default(), Extras::default(), Matches::default()),
+            Reply::Selected("é".into()),
+        ];
+        assert!(requests.iter().all(|request| request.since() == 4));
+        assert!(replies.iter().all(|reply| reply.since() == 4));
+        let mut bytes = vec![];
+        for request in &requests {
+            pack(request, &mut bytes).unwrap();
+        }
+        for reply in &replies {
+            pack(reply, &mut bytes).unwrap();
+        }
+        assert_eq!(bytes, include_bytes!("version4.bin"));
     }
 }

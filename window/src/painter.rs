@@ -13,7 +13,7 @@ use crate::{
     font::{self, Image, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
     pictures::Pictures,
-    theme::SELECTED,
+    theme::{CURRENT, FOUND, Pair, SELECTED},
 };
 
 #[repr(C)]
@@ -454,6 +454,7 @@ fn compose(
             quads.push(Quad::solid(below(at, underline[0]), [width, underline[1]], frame.cells[index].fg));
         }
     }
+    let mut inks: Vec<Rgb> = vec![]; // of a row
     let mut write = |cell: &Cell, spare: bool, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
         if let Some((kind, line_color)) = cell.underline {
             // Under the letters, which stay readable over a line of another color.
@@ -475,11 +476,14 @@ fn compose(
         Ok(())
     };
     for (y, row) in frame.rows().enumerate() {
-        let selected = selected(frame, y);
-        for (x, cell) in row.iter().enumerate() {
-            let selected = selected.is_some_and(|[start, end]| (start.into()..=end.into()).contains(&x));
-            let color = if selected { SELECTED.foreground } else { cell.fg };
-            write(cell, roomy(row, x), place(x, y), color, quads)?;
+        inks.clear();
+        inks.extend(row.iter().map(|cell| cell.fg));
+        for ([start, end], Pair { foreground, .. }) in covers(frame, y) {
+            let covered = inks.iter_mut().take(usize::from(end) + 1).skip(start.into());
+            covered.for_each(|ink| *ink = *foreground);
+        }
+        for (x, (cell, ink)) in row.iter().zip(&inks).enumerate() {
+            write(cell, roomy(row, x), place(x, y), *ink, quads)?;
         }
     }
 
@@ -529,7 +533,7 @@ fn compose(
     Ok(layers)
 }
 
-/// Those of the cells that have one, and of what's selected.
+/// Those of the cells that have one, and of what's found or selected.
 fn backgrounds(
     frame: &Frame,
     [width, height]: [u16; 2],
@@ -545,9 +549,9 @@ fn backgrounds(
             }
             x += run.len();
         }
-        if let Some([start, end]) = selected(frame, y) {
+        for ([start, end], Pair { background, .. }) in covers(frame, y) {
             let cells = end.saturating_sub(start).saturating_add(1);
-            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], SELECTED.background));
+            quads.push(Quad::solid(place(start.into(), y), [width.saturating_mul(cells), height], *background));
         }
     }
 }
@@ -591,9 +595,13 @@ const fn style(cell: &Cell, spare: bool) -> Style {
     Style { bold, italic, room }
 }
 
-/// The first and the last column of what's selected in this row.
-fn selected(frame: &Frame, row: usize) -> Option<[u16; 2]> {
-    frame.selected.get(row).copied().flatten()
+/// What has other colors than its own in this row, from its first column to its last: what a search
+/// found, and over it what's selected.
+fn covers(frame: &Frame, row: usize) -> impl Iterator<Item = ([u16; 2], &'static Pair)> {
+    let spans = frame.matches.iter().flat_map(|matches| &matches.spans);
+    let found = spans.filter(move |span| usize::from(span.row) == row);
+    let found = found.map(|span| (span.cols, if span.current { &CURRENT } else { &FOUND }));
+    found.chain(frame.selected.get(row).copied().flatten().map(|cols| (cols, &SELECTED)))
 }
 
 /// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and it
@@ -617,7 +625,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Cursor, Extras, Picture, Placement};
+    use sofya_wire::{Cursor, Extras, Matches, Picture, Placement, Span};
 
     use super::*;
     use crate::shot;
@@ -668,6 +676,19 @@ mod tests {
         assert_eq!(drawn[2], Quad::solid(at, [width, height], SELECTED.background), "over the red");
         let colors: Vec<_> = drawn[3..].iter().map(|quad| quad.color[0]).collect();
         assert_eq!(colors, [9, SELECTED.foreground[0], 9]);
+    }
+
+    #[test]
+    fn what_was_found_shows_and_what_is_selected_goes_over_it() {
+        let cells = ["a", "b", "c"].map(|text| cell(text, None)).into();
+        let span = |col, current| Span { row: 0, cols: [col, col + 1], current };
+        let matches = Matches { total: 2, current: Some(1), spans: vec![span(0, false), span(1, true)] };
+        let frame = Frame { cols: 3, cells, selected: vec![Some([2, 2])], matches: Some(matches), ..Frame::default() };
+        let drawn = quads(&frame, CursorLook::Hidden);
+        let behind: Vec<_> = drawn[1..4].iter().map(|quad| quad.color).collect();
+        assert_eq!(behind, [FOUND, CURRENT, SELECTED].map(|pair| opaque(pair.background)));
+        let letters: Vec<_> = drawn[4..].iter().map(|quad| quad.color).collect();
+        assert_eq!(letters, [FOUND, CURRENT, SELECTED].map(|pair| opaque(pair.foreground)));
     }
 
     #[test]

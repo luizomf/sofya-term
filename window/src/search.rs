@@ -1,0 +1,271 @@
+//! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
+//! typed there, and what to paint. The server does the looking.
+
+use sofya_wire::{Matches, Seek};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use crate::{
+    painter::{Mark, Part},
+    row::{Look, rounded, tint, whole},
+    theme::{SELECTED, THEME},
+};
+
+/// In logical pixels: the bar, how far it is from the edges, and what's around its text.
+const WIDTH: f32 = 280.0;
+const HEIGHT: f32 = 28.0;
+const MARGIN: f32 = 8.0;
+const PADDING: f32 = 10.0;
+/// In characters.
+const LONGEST: usize = 256;
+
+/// How much of the text's color there is in the bar, and in what's there besides the text.
+const BAR: f32 = 0.21;
+const FAINT: f32 = 0.6;
+
+/// What's in the bar of a tab.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Search {
+    text: String,
+    /// It has the keyboard, and not the terminal.
+    pub typing: bool,
+    /// All of the text is selected: the next letter takes its place.
+    all: bool,
+}
+
+/// What a key in the bar asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Nothing,
+    /// To look for the text as it is now.
+    Search,
+    Seek(Seek),
+    Close,
+}
+
+impl Search {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Takes the keyboard, with what was there ready to be typed over.
+    pub const fn focus(&mut self) {
+        (self.typing, self.all) = (true, true);
+    }
+
+    /// Puts this in the place of what is there.
+    pub fn set(&mut self, text: &str) {
+        self.text.clear();
+        self.insert(text);
+        self.focus();
+    }
+
+    /// Types this, or pastes it: as much of it as is in one line.
+    pub fn insert(&mut self, text: &str) {
+        if std::mem::take(&mut self.all) {
+            self.text.clear();
+        }
+        let line = text.trim_start_matches(['\r', '\n']).lines().next().unwrap_or_default();
+        let room = LONGEST.saturating_sub(self.text.chars().count());
+        self.text.extend(line.chars().filter(|character| !character.is_control()).take(room));
+    }
+
+    /// `typed` is what the key types.
+    pub fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wanted {
+        match key {
+            Key::Named(NamedKey::Escape) => return Wanted::Close,
+            Key::Named(NamedKey::Enter) if modifiers.shift_key() => return Wanted::Seek(Seek::Newer),
+            Key::Named(NamedKey::Enter) => return Wanted::Seek(Seek::Older),
+            Key::Named(NamedKey::Backspace) => {
+                if self.all || modifiers.super_key() {
+                    self.text.clear();
+                } else if modifiers.alt_key() {
+                    let word = self.text.trim_end().rfind(char::is_whitespace);
+                    self.text.truncate(word.map_or(0, |space| space + 1));
+                } else {
+                    self.text.pop();
+                }
+                self.all = false;
+            }
+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                self.all = false;
+                return Wanted::Nothing;
+            }
+            _ => match typed {
+                Some(typed) if !typed.chars().any(char::is_control) && !modifiers.control_key() => self.insert(typed),
+                _ => return Wanted::Nothing,
+            },
+        }
+        Wanted::Search
+    }
+}
+
+/// What the bar says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    text: String,
+    /// When there's no text.
+    hint: &'static str,
+    count: String,
+    caret: bool,
+    all: bool,
+}
+
+impl Shown {
+    /// `composing` is what an input method has yet to finish. A server that is `old` can't look.
+    pub fn new(search: &Search, composing: &str, matches: Option<&Matches>, old: bool) -> Self {
+        let count = matches.map(|Matches { total, current, .. }| {
+            current.map_or_else(|| format!("-/{total}"), |current| format!("{}/{total}", current + 1))
+        });
+        Self {
+            text: if old { String::new() } else { format!("{}{composing}", search.text) },
+            hint: if old { "Only in shells opened from now on" } else { "Search" },
+            count: count.unwrap_or_default(),
+            caret: search.typing && !old,
+            all: search.all && composing.is_empty(),
+        }
+    }
+
+    /// `area` is the bar's.
+    pub fn marks(&self, area: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
+        let [left, top, width, height] = area;
+        let mut marks = rounded([left, top], [width, height], &look.disc, tint(BAR));
+        let baseline = f64::from(top) + f64::from(height) / 2.0 + f64::from(look.labels.cap_height()) / 2.0;
+        let (padding, right) = (f64::from(PADDING * scale), f64::from(left + width));
+        #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+        let pixel = |at: f64| at.round() as i16;
+        let baseline = pixel(baseline);
+        let count = [right - padding - look.labels.width(&self.count), right - padding];
+        let gap = if self.count.is_empty() { 0.0 } else { padding };
+        let room = [f64::from(left) + padding, count[0] - gap];
+        let (text, color) = if self.text.is_empty() { (self.hint, FAINT) } else { (self.text.as_str(), 1.0) };
+        let (letters, end) = look.labels.tail(text, room, baseline);
+        let end = if self.text.is_empty() { room[0] } else { end };
+        let tall = whole(HEIGHT * scale * 0.6);
+        let line = |from: f64, to: f64, color| Mark {
+            at: [pixel(from), pixel(f64::from(top) + f64::from(height - i32::from(tall)) / 2.0)],
+            size: [pixel(to - from).unsigned_abs(), tall.unsigned_abs()],
+            color,
+            image: None,
+        };
+        if self.all && !self.text.is_empty() {
+            marks.push(line(room[0], end, SELECTED.background));
+        }
+        let count = look.labels.tail(&self.count, count, baseline).0;
+        for (letters, color) in [(letters, color), (count, FAINT)] {
+            marks.extend(letters.into_iter().map(|(at, image)| Mark {
+                at,
+                size: image.size,
+                color: tint(color),
+                image: Some(Part { image, from: [0, 0] }),
+            }));
+        }
+        if self.caret {
+            marks.push(line(end, end + f64::from(scale.max(1.0)), THEME.cursor));
+        }
+        marks
+    }
+}
+
+/// Where the bar goes in a window of this width, whose terminal starts so far from the top: its
+/// corner and its size, in pixels.
+pub fn area(window: u32, top: i16, scale: f32) -> [i32; 4] {
+    let [width, height, margin] = [WIDTH, HEIGHT, MARGIN].map(|length| i32::from(whole(length * scale)));
+    let window = i32::try_from(window).unwrap_or(i32::MAX);
+    let width = width.min(window - 2 * margin).max(0);
+    [window - margin - width, i32::from(top) + margin, width, height]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: ModifiersState = ModifiersState::empty();
+
+    fn press(search: &mut Search, key: NamedKey, modifiers: ModifiersState) -> Wanted {
+        search.press(&Key::Named(key), None, modifiers)
+    }
+
+    fn typed(text: &str) -> Search {
+        let mut search = Search::default();
+        search.focus();
+        for letter in text.chars().map(String::from) {
+            let key = Key::Character(letter.as_str().into());
+            assert_eq!(search.press(&key, Some(&letter), NONE), Wanted::Search, "{letter:?}");
+        }
+        search
+    }
+
+    #[test]
+    fn what_is_typed_is_looked_for_and_can_be_corrected() {
+        let mut search = typed("two wordsé");
+        assert_eq!(press(&mut search, NamedKey::Backspace, NONE), Wanted::Search);
+        assert_eq!(search.text(), "two words");
+        press(&mut search, NamedKey::Backspace, ModifiersState::ALT);
+        assert_eq!(search.text(), "two ");
+        press(&mut search, NamedKey::Backspace, ModifiersState::SUPER);
+        assert_eq!(search.text(), "");
+        let control = search.press(&Key::Character("c".into()), Some("\u{3}"), ModifiersState::CONTROL);
+        assert_eq!((control, search.text()), (Wanted::Nothing, ""));
+    }
+
+    #[test]
+    fn enter_goes_up_and_with_shift_down() {
+        let mut search = typed("a");
+        assert_eq!(press(&mut search, NamedKey::Enter, NONE), Wanted::Seek(Seek::Older));
+        assert_eq!(press(&mut search, NamedKey::Enter, ModifiersState::SHIFT), Wanted::Seek(Seek::Newer));
+        assert_eq!(press(&mut search, NamedKey::Escape, NONE), Wanted::Close);
+    }
+
+    #[test]
+    fn coming_back_to_the_bar_types_over_what_was_there() {
+        let mut search = typed("old");
+        search.focus();
+        search.insert("new");
+        search.insert("er");
+        assert_eq!(search.text(), "newer");
+        search.focus();
+        press(&mut search, NamedKey::ArrowRight, NONE);
+        search.insert("!");
+        assert_eq!(search.text(), "newer!", "it wasn't all selected any more");
+        search.focus();
+        press(&mut search, NamedKey::Backspace, NONE);
+        assert_eq!(search.text(), "");
+    }
+
+    #[test]
+    fn a_paste_brings_one_line_and_not_all_of_a_book() {
+        let mut search = Search::default();
+        search.set("\nfirst\tline\r\nsecond");
+        assert_eq!(search.text(), "firstline");
+        search.set(&"é".repeat(100_000));
+        assert_eq!(search.text().chars().count(), LONGEST);
+    }
+
+    #[test]
+    fn the_count_says_which_one_of_how_many() {
+        let count =
+            |total, current| Shown::new(&typed("a"), "", Some(&Matches { total, current, spans: vec![] }), false).count;
+        assert_eq!((count(7, None), count(7, Some(0))), ("-/7".into(), "1/7".into()));
+        assert_eq!(Shown::new(&typed("a"), "", None, false).count, "");
+    }
+
+    #[test]
+    fn everything_stays_in_the_bar_however_narrow_the_window() {
+        let mut look = Look::new(2.0);
+        let matches = Matches { total: 123_456, current: Some(7), spans: vec![] };
+        for text in ["a", &"a long text to look for ".repeat(9)] {
+            for window in [1920, 300, 40] {
+                let area = area(window, 52, 2.0);
+                let [left, top, width, height] = area;
+                let mut search = typed(text);
+                search.focus();
+                for mark in Shown::new(&search, "´", Some(&matches), false).marks(area, 2.0, &mut look) {
+                    let [x, y] = mark.at.map(i32::from);
+                    let [wide, high] = mark.size.map(i32::from);
+                    assert!(y >= top && y + high <= top + height, "{mark:?}");
+                    assert!(window < 300 || x >= left - 2 && x + wide <= left + width + 2, "{mark:?}");
+                }
+            }
+        }
+    }
+}

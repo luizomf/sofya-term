@@ -16,6 +16,7 @@ mod keys;
 mod linger;
 mod png;
 mod screen;
+mod search;
 mod session;
 mod words;
 
