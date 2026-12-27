@@ -47,7 +47,7 @@ use crate::{
     gate::Gate,
     guest::{Guest, write_some},
     hand::{self, Hand},
-    keys::encode,
+    keys::{encode, types},
     linger::{LINGER, Linger},
     screen::{Camera, Shot},
     search::Search,
@@ -636,9 +636,9 @@ impl Session {
                 self.resize(size)?;
             }
             Request::Key(key) => {
-                let before = self.outgoing.len();
+                let (before, types) = (self.outgoing.len(), types(&key));
                 encode(&mut self.encoder, &self.terminal, key, &mut self.outgoing)?;
-                if self.outgoing.len() > before {
+                if types && self.outgoing.len() > before {
                     self.typed()?;
                 }
             }

@@ -59,6 +59,12 @@ fn named(code: &str) -> key::Key {
     )
 }
 
+/// Whether it's more than a hand on its way to a chord, or off a key. Some programs ask for those too.
+pub fn types(key: &Key) -> bool {
+    let modifier = ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|name| key.code.starts_with(name));
+    key.action != Action::Release && !modifier
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

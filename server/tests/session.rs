@@ -651,7 +651,7 @@ fn a_held_frame_waits_for_the_program_to_let_go() {
 
 #[test]
 fn what_is_selected_can_be_copied_and_typing_lets_go_of_it() {
-    let server = Server::start("copy", &sh("echo one two; cat"));
+    let server = Server::start("copy", &sh("stty raw -echo; printf 'one two\\033[>31u\r\n'; cat"));
     let mut window = server.window();
     window.see("one two");
     window.point(3, 0, Act::Press(Button::Left));
@@ -660,6 +660,9 @@ fn what_is_selected_can_be_copied_and_typing_lets_go_of_it() {
     window.ask(&Request::Copy);
     assert_eq!(window.copied(), "two");
     window.until(|frame| frame.selected[0] == Some([4, 6]), "the selection");
+    window.press("ShiftLeft", None);
+    window.ask(&Request::Copy);
+    assert_eq!(window.copied(), "two", "though the program hears of Shift");
     window.type_in("typed");
     window.see("typed");
     window.until(|frame| frame.selected[0].is_none(), "nothing selected");
