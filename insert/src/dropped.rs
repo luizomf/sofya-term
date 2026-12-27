@@ -15,7 +15,7 @@ use objc2_app_kit::{
     NSDragOperation, NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString,
     NSView,
 };
-use objc2_foundation::{NSArray, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 type Tell = Rc<dyn Fn(String)>;
 
@@ -46,6 +46,18 @@ pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(String) + 'static) -> b
 #[must_use]
 pub fn copied() -> Option<String> {
     contents(&NSPasteboard::generalPasteboard())
+}
+
+/// Puts this text in the clipboard, in place of what was there. False when macOS doesn't take it.
+#[must_use]
+pub fn copy(text: &str) -> bool {
+    write(&NSPasteboard::generalPasteboard(), text)
+}
+
+fn write(board: &NSPasteboard, text: &str) -> bool {
+    let [_, kind] = types();
+    board.clearContents();
+    board.setString_forType(&NSString::from_str(text), kind)
 }
 
 fn types() -> [&'static NSPasteboardType; 2] {
@@ -141,7 +153,6 @@ mod tests {
     use std::process::Command;
 
     use objc2::runtime::ProtocolObject;
-    use objc2_foundation::NSString;
 
     use super::*;
 
@@ -171,6 +182,15 @@ mod tests {
         assert_eq!(pasted(&copied).as_deref(), Some("/x/a\\ b.png /x/c"));
         assert_eq!(pasted(&[&[(text, "two\nlines, a b")]]).as_deref(), Some("two\nlines, a b"));
         assert_eq!(pasted(&[&[(&NSString::from_str("public.png"), "a picture")]]), None);
+    }
+
+    #[test]
+    fn what_is_copied_is_all_that_there_is_to_paste() {
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        for text in ["one", "", "two\nlines, é and 👋"] {
+            assert!(write(&board, text));
+            assert_eq!(contents(&board).as_deref(), Some(text));
+        }
     }
 
     #[test]

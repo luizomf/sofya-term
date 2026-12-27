@@ -16,7 +16,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use arboard::Clipboard;
 use sofya_canvas::{Canvas, FORMAT, Fate};
 use sofya_wire::{Act, Button, Notice, Pointer, Request, Size};
 use winit::{
@@ -587,7 +586,11 @@ impl TerminalWindow {
                 self.search();
             }
             News::Found(link) if shows => self.point_out(link),
-            News::Copied(text) => copy(text),
+            News::Copied(text) => {
+                if !sofya_insert::copy(&text) {
+                    eprintln!("the clipboard didn't take what was copied");
+                }
+            }
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Over(_) => {}
         }
     }
@@ -1081,12 +1084,6 @@ fn teller(proxy: &EventLoopProxy<Told>) -> impl Fn(Told) + Send + 'static {
     let proxy = proxy.clone();
     move |told| {
         let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
-    }
-}
-
-fn copy(text: String) {
-    if let Err(error) = Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
-        eprintln!("the clipboard didn't take it: {error}");
     }
 }
 

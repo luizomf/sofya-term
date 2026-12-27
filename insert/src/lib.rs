@@ -1,5 +1,5 @@
 //! What reaches a window with no key: `take_drops` is for what is dragged into it, `copied` for what
-//! is pasted, and `take_text` for what the system types.
+//! is pasted, and `take_text` for what the system types. And `copy`, for the way back.
 //!
 //! An emoji picked from the system's list, or words said aloud, reach an app as text that no key
 //! typed. winit 0.30 drops it: it takes only what an input method was composing. So this has the
@@ -19,7 +19,7 @@ use objc2::{
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSNotFound, NSRange, ns_string};
 
-pub use dropped::{copied, take_drops};
+pub use dropped::{copied, copy, take_drops};
 
 type Insert = unsafe extern "C-unwind" fn(&NSView, Sel, &AnyObject, NSRange);
 
