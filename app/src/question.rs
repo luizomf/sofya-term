@@ -7,7 +7,7 @@ use objc2_foundation::{NSString, ns_string};
 static OPEN: AtomicBool = AtomicBool::new(false);
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
-/// Asks the user, and waits for one of these answers. Enter is the first, and Escape none of them.
+/// Shows an alert with a question, and waits for one of these answers. Enter is the first, and Escape none of them.
 #[must_use]
 pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     let main = MainThreadMarker::new()?;
@@ -34,7 +34,7 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     usize::try_from(answer).ok().filter(|answer| *answer < answers.len())
 }
 
-/// Whether a question waits for its answer.
+/// Whether an alert waits for its answer.
 pub fn is_open() -> bool {
     OPEN.load(Relaxed)
 }

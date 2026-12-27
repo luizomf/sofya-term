@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Rgb;
 
+/// A cell of the grid: its text and how it looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     /// Usually one character, more for an accent or an emoji built from parts. It's
@@ -20,6 +21,7 @@ pub struct Cell {
     pub underline: Option<(Underline, Rgb)>,
 }
 
+/// The style of an underline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Underline {
     Single,
@@ -29,6 +31,7 @@ pub enum Underline {
     Dashed,
 }
 
+/// The attributes of a cell's text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "each one is an independent attribute")]
 pub struct Look {
@@ -38,6 +41,7 @@ pub struct Look {
     pub strikethrough: bool,
 }
 
+/// The cursor, where it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
     pub col: u16,
@@ -47,6 +51,7 @@ pub struct Cursor {
     pub color: Rgb,
 }
 
+/// The shape of the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shape {
     Block,
@@ -55,7 +60,7 @@ pub enum Shape {
     Underline,
 }
 
-/// What changed since the last one: everything but the lines is always there.
+/// A change to the screen since the last one: everything but the lines is always there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Update {
     pub cols: u16,
@@ -93,6 +98,7 @@ pub struct Placement {
     pub from: [[u32; 2]; 2],
 }
 
+/// Where a picture goes, beside the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Layer {
     /// Even below the background of the cells.
@@ -101,7 +107,7 @@ pub enum Layer {
     AboveText,
 }
 
-/// What a search has found so far, since version 4.
+/// The matches that a search has found so far, since version 4.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Matches {
     pub total: u32,
@@ -143,14 +149,14 @@ pub struct Overline {
 /// More than the server keeps, in bytes.
 const LARGEST: usize = 1 << 28;
 
-/// Four bytes for each pixel: red, green, blue and how opaque it is.
+/// An image, with four bytes for each pixel: red, green, blue and how opaque it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picture {
     pub size: [u32; 2],
     pub pixels: Vec<u8>,
 }
 
-/// How far a program says that it is in what it's doing.
+/// A progress report (OSC 9;4): how far a program says that it is in what it's doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub state: State,
@@ -158,6 +164,7 @@ pub struct Progress {
     pub percent: Option<u8>,
 }
 
+/// The state of what the progress is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
     Going,
@@ -165,7 +172,7 @@ pub enum State {
     Paused,
 }
 
-/// The whole of one line.
+/// A row of the screen, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub row: u16,
@@ -174,7 +181,7 @@ pub struct Line {
     pub cells: Vec<Cell>,
 }
 
-/// The screen as the updates so far leave it.
+/// The window's copy of the screen, as the updates so far leave it.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub cols: u16,

@@ -32,6 +32,7 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// Films and floods take up to four. If the compositor ever keeps more, memory stays where it is.
 const MOST_SHEETS: usize = 6;
 
+/// A layer that shows what wgpu paints, with the memory for its frames.
 pub struct Canvas {
     device: wgpu::Device,
     layer: Retained<CALayer>,
@@ -60,7 +61,7 @@ struct Sheet {
 }
 
 impl Canvas {
-    /// One that fills `view`, from now on. None if it has no layer to put this one on.
+    /// A canvas that fills `view` from now on. None if it has no layer to put this one on.
     #[must_use]
     pub fn new(view: &NSView, device: &wgpu::Device) -> Option<Self> {
         view.setWantsLayer(true);
@@ -78,6 +79,7 @@ impl Canvas {
         Some(Self { device: device.clone(), layer, size: [0; 2], sheets: vec![], late: false })
     }
 
+    /// Sets the size of the next frames, in pixels.
     pub fn resize(&mut self, size: [u32; 2]) {
         if self.size != size {
             self.size = size;
@@ -85,8 +87,8 @@ impl Canvas {
         }
     }
 
-    /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done, unless that takes
-    /// too long.
+    /// Paints and shows a frame: `paint` puts it on a sheet, which shows once the GPU is done, unless that
+    /// takes too long.
     pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> Fate {
         // To wait again for the same frame would be to hang along with it.
         if !self.catch_up() {
@@ -129,7 +131,7 @@ impl Canvas {
         unsafe { self.layer.setContents(Some(contents)) };
     }
 
-    /// Lets go of all but what's on the screen, once nothing has changed for a while.
+    /// Frees the memory of all frames but what's on the screen, once nothing has changed for a while.
     pub fn rest(&mut self) {
         self.sheets.drain(..self.sheets.len().saturating_sub(1));
         let _ = self.device.poll(wgpu::PollType::Poll); // it frees them now, or with the next frame

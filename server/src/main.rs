@@ -2,11 +2,11 @@
 // A panic here takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
-mod gate;
-mod guest;
-mod hand;
+mod client;
+mod image_files;
 mod keys;
 mod linger;
+mod mouse;
 mod png;
 mod screen;
 mod search;

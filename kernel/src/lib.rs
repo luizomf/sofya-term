@@ -9,9 +9,9 @@ use std::{
     ptr,
 };
 
-/// A name for this start of the Mac, which the next one won't have.
+/// The boot session ID: a name for this start of the Mac, which the next one won't have.
 #[must_use]
-pub fn boot() -> Option<String> {
+pub fn boot_id() -> Option<String> {
     let mut name = [0_u8; 64];
     let mut size = name.len();
     // SAFETY: the question ends in null, `size` is how much there's room for, and nothing is set.
@@ -28,39 +28,38 @@ pub fn boot() -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// One that this process started, and still runs.
+/// The PID of a child of a process that still runs, or None if it has none.
 #[must_use]
-pub fn child(process: u32) -> Option<u32> {
+pub fn child(pid: u32) -> Option<u32> {
     let mut found: [c_int; 16] = [0; 16];
     let room = c_int::try_from(size_of_val(&found)).ok()?;
     // SAFETY: it writes no more than the room there is.
-    unsafe { libc::proc_listchildpids(process.try_into().ok()?, found.as_mut_ptr().cast(), room) };
+    unsafe { libc::proc_listchildpids(pid.try_into().ok()?, found.as_mut_ptr().cast(), room) };
     // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
     found.into_iter().find(|child| *child > 0)?.try_into().ok()
 }
 
-/// The one in front in the terminal of a process: what its user sees, and types to.
+/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
 #[must_use]
-pub fn front(process: u32) -> Option<u32> {
+pub fn foreground(pid: u32) -> Option<u32> {
     let mut about = MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = c_int::try_from(size_of_val(&about)).ok()?;
     // SAFETY: it writes no more than the size of what it's asked for.
-    let written = unsafe {
-        libc::proc_pidinfo(process.try_into().ok()?, libc::PROC_PIDTBSDINFO, 0, about.as_mut_ptr().cast(), size)
-    };
+    let written =
+        unsafe { libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDTBSDINFO, 0, about.as_mut_ptr().cast(), size) };
     if written != size {
         return None;
     }
     // SAFETY: all of it was written, and it's numbers, for which any bits will do.
-    let front = unsafe { about.assume_init() }.e_tpgid;
-    (front != 0).then_some(front) // the first of a group gives it its number
+    let group = unsafe { about.assume_init() }.e_tpgid;
+    (group != 0).then_some(group) // the first of a group gives it its number
 }
 
-/// What a process of this user was started with, its own name first, each part as it was given: what `ps`
+/// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it was given: what `ps`
 /// prints doesn't say where one ends.
 #[must_use]
-pub fn arguments(process: u32) -> Option<Vec<OsString>> {
-    let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, process.try_into().ok()?];
+pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
+    let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.try_into().ok()?];
     // SAFETY: it only answers with a number: how long all the arguments of a program may be.
     let most = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
     let mut answer = vec![0_u8; usize::try_from(most).ok()?];
@@ -85,25 +84,25 @@ fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
     (arguments.len() == count).then_some(arguments)
 }
 
-/// The file that a process runs.
+/// The path of the executable that a process runs.
 #[must_use]
-pub fn program(process: u32) -> Option<PathBuf> {
+pub fn program(pid: u32) -> Option<PathBuf> {
     let mut path = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
     let room = u32::try_from(path.len()).ok()?;
     // SAFETY: it writes no more than the room there is.
-    let length = unsafe { libc::proc_pidpath(process.try_into().ok()?, path.as_mut_ptr().cast(), room) };
+    let length = unsafe { libc::proc_pidpath(pid.try_into().ok()?, path.as_mut_ptr().cast(), room) };
     path.truncate(usize::try_from(length).ok()?);
     (!path.is_empty()).then(|| OsString::from_vec(path).into())
 }
 
-/// Where a process of this user is.
+/// The current working directory of a process of this user.
 #[must_use]
-pub fn folder(process: u32) -> Option<PathBuf> {
+pub fn cwd(pid: u32) -> Option<PathBuf> {
     let mut places = MaybeUninit::<libc::proc_vnodepathinfo>::uninit();
     let size = c_int::try_from(size_of_val(&places)).ok()?;
     // SAFETY: it writes no more than the size of what it's asked for.
     let written = unsafe {
-        libc::proc_pidinfo(process.try_into().ok()?, libc::PROC_PIDVNODEPATHINFO, 0, places.as_mut_ptr().cast(), size)
+        libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDVNODEPATHINFO, 0, places.as_mut_ptr().cast(), size)
     };
     if written != size {
         return None;
@@ -115,7 +114,7 @@ pub fn folder(process: u32) -> Option<PathBuf> {
     (!path.is_empty()).then(|| OsString::from_vec(path).into())
 }
 
-/// Undoes what this process was told to ignore by whoever started it, which what it starts would ignore
+/// Resets the signals that whoever started this process told it to ignore, which its children would ignore
 /// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
 pub fn hear_signals() {
     for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGCHLD] {
@@ -136,12 +135,12 @@ mod tests {
         fs::create_dir(&place).unwrap();
         let mut sleep = Command::new("/bin/sleep").arg("100").current_dir(&place).spawn().unwrap();
         assert_eq!(child(std::process::id()), Some(sleep.id()));
-        assert_eq!(folder(sleep.id()), Some(place.canonicalize().unwrap()));
+        assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
         assert_eq!(program(sleep.id()), Some("/bin/sleep".into()));
         sleep.kill().unwrap();
         sleep.wait().unwrap();
-        assert_eq!((folder(sleep.id()), program(sleep.id()), front(sleep.id())), (None, None, None), "it's gone");
+        assert_eq!((cwd(sleep.id()), program(sleep.id()), foreground(sleep.id())), (None, None, None), "it's gone");
         fs::remove_dir(&place).unwrap();
     }
 
@@ -158,8 +157,8 @@ mod tests {
 
     #[test]
     fn a_start_has_one_name() {
-        let name = boot().expect("every Mac has one");
+        let name = boot_id().expect("every Mac has one");
         assert_eq!(name.len(), 36, "{name}");
-        assert_eq!(boot(), Some(name));
+        assert_eq!(boot_id(), Some(name));
     }
 }

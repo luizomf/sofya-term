@@ -19,7 +19,7 @@ use sofya_wire::{Inbox, listen, pack};
 
 use crate::{
     Outcome,
-    sessions::{Errand, directory},
+    sessions::{SpawnRequest, directory},
 };
 
 /// How long either side waits for what the other has ready.
@@ -32,7 +32,7 @@ const LONGEST: Duration = Duration::from_secs(30);
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ask {
     /// Runs this in a tab.
-    Open(Errand),
+    Open(SpawnRequest),
     /// This app has started, and wants the door. No answer when the other leaves it.
     Door,
 }
@@ -183,15 +183,15 @@ mod tests {
     fn a_command_arrives_as_it_was_typed() {
         let (_folder, door) = place();
         let odd = OsString::from_vec(vec![b'a', 0xff, b'\n']);
-        let errand = Errand {
+        let request = SpawnRequest {
             command: vec!["ssh".into(), "".into(), odd.clone()],
             folder: Some("/a folder".into()),
             environment: vec![("PATH".into(), odd)],
         };
-        assert_eq!(ask(&door, &Ask::Open(errand.clone())), None, "nobody is there");
+        assert_eq!(ask(&door, &Ask::Open(request.clone())), None, "nobody is there");
         let told = app(&door, Some(Ok(())));
-        assert_eq!(ask(&door, &Ask::Open(errand.clone())), Some(Ok(())));
-        assert_eq!(told.recv().unwrap(), Ask::Open(errand));
+        assert_eq!(ask(&door, &Ask::Open(request.clone())), Some(Ok(())));
+        assert_eq!(told.recv().unwrap(), Ask::Open(request));
     }
 
     #[test]
@@ -219,8 +219,8 @@ mod tests {
         let first = app(&door, Some(Ok(())));
         let second = app(&door, Some(Ok(())));
         assert_eq!(first.recv().unwrap(), Ask::Door, "asked for by the second");
-        ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
-        assert_eq!(first.recv().unwrap(), Ask::Open(Errand::default()));
+        ask(&door, &Ask::Open(SpawnRequest::default())).unwrap().unwrap();
+        assert_eq!(first.recv().unwrap(), Ask::Open(SpawnRequest::default()));
         assert!(second.try_recv().is_err());
     }
 
@@ -238,15 +238,15 @@ mod tests {
         });
         let new = app(&door, Some(Ok(())));
         assert_eq!(old.join().unwrap(), Some(Ask::Door));
-        ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
-        assert_eq!(new.recv().unwrap(), Ask::Open(Errand::default()));
+        ask(&door, &Ask::Open(SpawnRequest::default())).unwrap().unwrap();
+        assert_eq!(new.recv().unwrap(), Ask::Open(SpawnRequest::default()));
     }
 
     #[test]
     fn a_command_is_for_the_caller_when_the_app_leaves_instead() {
         let (_folder, door) = place();
         app(&door, None);
-        assert_eq!(ask(&door, &Ask::Open(Errand::default())), None);
+        assert_eq!(ask(&door, &Ask::Open(SpawnRequest::default())), None);
     }
 
     #[test]
@@ -255,7 +255,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         open(&door, move |ask, caller| tell.send((ask, caller)).unwrap_or_default()).unwrap();
         let moment = Duration::from_millis(50);
-        let asked = ask_within(&door, &Ask::Open(Errand::default()), [moment, moment]);
+        let asked = ask_within(&door, &Ask::Open(SpawnRequest::default()), [moment, moment]);
         assert_eq!(asked, Some(Err("the app that runs doesn't answer".into())));
         let (_, mut caller) = told.recv().unwrap();
         let end = Instant::now() + LONGEST;
@@ -265,7 +265,7 @@ mod tests {
             thread::yield_now();
         }
         let answered = thread::scope(|scope| {
-            let asks = scope.spawn(|| ask_within(&door, &Ask::Open(Errand::default()), [moment, LONGEST]));
+            let asks = scope.spawn(|| ask_within(&door, &Ask::Open(SpawnRequest::default()), [moment, LONGEST]));
             let (_, mut caller) = told.recv().unwrap();
             thread::sleep(3 * moment);
             assert!(caller.waits());

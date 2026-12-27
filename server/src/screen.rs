@@ -1,4 +1,4 @@
-//! Pictures of the terminal's screen, as the plain data that a window gets.
+//! The terminal's screen, read into the plain data that a window gets.
 
 use std::process;
 
@@ -14,9 +14,9 @@ use libghostty_vt::{
 };
 use sofya_wire::{Cell, Cursor, Extras, Layer, Line, Look, Overline, Placement, Rgb, Shape, Underline, Update};
 
-/// Keeps what reading a screen needs between frames, so that only the rows that
+/// Reads the terminal's screen, and keeps what that needs between frames, so that only the rows that
 /// changed are read again.
-pub struct Camera {
+pub struct ScreenReader {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
@@ -28,8 +28,8 @@ pub struct Camera {
 /// Of images on one screen. Far more than anybody can tell apart, and few enough to send.
 const MOST_PLACEMENTS: usize = 4096;
 
-/// What a camera brings.
-pub struct Shot {
+/// What changed on the screen since it was last read, ready to send.
+pub struct ScreenContents {
     pub update: Update,
     pub extras: Extras,
     pub overlines: Vec<Overline>,
@@ -41,7 +41,7 @@ pub struct Shot {
 /// without knowing what it is.
 const PLACEHOLDER: char = '\u{10eeee}';
 
-impl Camera {
+impl ScreenReader {
     pub fn new() -> Result<Self> {
         Ok(Self {
             state: RenderState::new()?,
@@ -53,7 +53,7 @@ impl Camera {
     }
 
     /// What changed since the last time, or `everything`. A cell has so many pixels.
-    pub fn shoot(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<Shot> {
+    pub fn read(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<ScreenContents> {
         let snapshot = self.state.update(terminal)?;
         let colors = snapshot.colors()?;
         let cursor = snapshot.cursor()?;
@@ -95,7 +95,7 @@ impl Camera {
         }
         let (images, placements) = placements(&mut self.images, &snapshot, cell)?;
         snapshot.clean()?;
-        Ok(Shot { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
+        Ok(ScreenContents { update, extras: Extras { caret, placements, ..Extras::default() }, overlines, images })
     }
 }
 
@@ -218,13 +218,13 @@ mod tests {
 
     const CELL: [u16; 2] = [10, 20];
 
-    fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, Camera, Frame) {
+    fn film(cols: u16, rows: u16, output: &[u8]) -> (Terminal<'static>, ScreenReader, Frame) {
         let mut terminal = Terminal::new(cols, rows).unwrap();
         terminal.vt_write(output);
-        let mut camera = Camera::new().unwrap();
+        let mut reader = ScreenReader::new().unwrap();
         let mut frame = Frame::default();
-        frame.apply(camera.shoot(&terminal, CELL, true).unwrap().update);
-        (terminal, camera, frame)
+        frame.apply(reader.read(&terminal, CELL, true).unwrap().update);
+        (terminal, reader, frame)
     }
 
     #[test]
@@ -252,14 +252,14 @@ mod tests {
 
     #[test]
     fn a_second_shot_brings_only_what_changed() {
-        let (mut terminal, mut camera, mut frame) = film(3, 2, b"one\r\ntwo");
+        let (mut terminal, mut reader, mut frame) = film(3, 2, b"one\r\ntwo");
         terminal.vt_write(b"\rTWO");
-        let update = camera.shoot(&terminal, CELL, false).unwrap().update;
+        let update = reader.read(&terminal, CELL, false).unwrap().update;
         assert_eq!(update.lines.iter().map(|line| line.row).collect::<Vec<_>>(), [1]);
         frame.apply(update);
         assert_eq!(frame.text(), "one\nTWO");
         assert_eq!(
-            camera.shoot(&terminal, CELL, true).unwrap().update.lines.len(),
+            reader.read(&terminal, CELL, true).unwrap().update.lines.len(),
             2,
             "a window that just came needs it all"
         );
@@ -268,31 +268,31 @@ mod tests {
     /// As editors do, and what is being typed has to go somewhere all the same.
     #[test]
     fn a_hidden_cursor_is_still_somewhere() {
-        let (mut terminal, mut camera, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
-        let Shot { update, extras, .. } = camera.shoot(&terminal, CELL, false).unwrap();
+        let (mut terminal, mut reader, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
+        let ScreenContents { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
         assert_eq!((update.cursor, extras.caret), (None, Some([3, 1])));
         terminal.vt_write("\x1b[?25h\r日\x1b[D".as_bytes());
-        let Shot { update, extras, .. } = camera.shoot(&terminal, CELL, false).unwrap();
+        let ScreenContents { update, extras, .. } = reader.read(&terminal, CELL, false).unwrap();
         assert_eq!(extras.caret, Some([0, 1]), "in the first of its two cells");
         assert_eq!(update.cursor.map(|cursor| [cursor.col, cursor.row]), extras.caret);
     }
 
     #[test]
     fn a_selection_alone_is_a_change_too() {
-        let (terminal, mut camera, mut frame) = film(5, 2, b"one\r\ntwo");
+        let (terminal, mut reader, mut frame) = film(5, 2, b"one\r\ntwo");
         terminal.set_selection(terminal.select_all().unwrap()).unwrap();
-        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
         assert_eq!(frame.selected, [Some([0, 4]), Some([0, 2])]);
         terminal.set_selection(None).unwrap();
-        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
         assert_eq!(frame.selected, [None, None]);
     }
 
     #[test]
     fn a_narrower_screen_reflows_what_was_written() {
-        let (mut terminal, mut camera, mut frame) = film(6, 2, b"abcdef");
+        let (mut terminal, mut reader, mut frame) = film(6, 2, b"abcdef");
         terminal.resize(3, 2, 10, 20).unwrap();
-        frame.apply(camera.shoot(&terminal, CELL, false).unwrap().update);
+        frame.apply(reader.read(&terminal, CELL, false).unwrap().update);
         assert_eq!((frame.cols, frame.cells.len()), (3, 6));
         assert_eq!(frame.text(), "abc\ndef");
     }
@@ -327,9 +327,9 @@ mod tests {
         terminal.resize(20, 5, CELL[0].into(), CELL[1].into()).unwrap();
         terminal.set_kitty_image_storage_limit(Some(1_000_000)).unwrap();
         terminal.vt_write(output.as_bytes());
-        let shot = Camera::new().unwrap().shoot(&terminal, CELL, true).unwrap();
-        assert_eq!(shot.images.len(), shot.extras.placements.len());
-        (terminal, shot.extras.placements)
+        let contents = ScreenReader::new().unwrap().read(&terminal, CELL, true).unwrap();
+        assert_eq!(contents.images.len(), contents.extras.placements.len());
+        (terminal, contents.extras.placements)
     }
 
     /// Four red pixels, two in each of two rows.
@@ -342,11 +342,11 @@ mod tests {
         assert_eq!((placement.at, placement.size), ([20, 0], [30, 40]));
         assert_eq!((placement.from, placement.layer), ([[0, 0], [2, 2]], Layer::AboveText));
         terminal.vt_write(b"\x1b[5;1H\n");
-        let mut camera = Camera::new().unwrap();
-        let shot = camera.shoot(&terminal, CELL, true).unwrap();
-        assert_eq!(shot.extras.placements[0].at, [20, -20], "half of it still shows");
+        let mut reader = ScreenReader::new().unwrap();
+        let contents = reader.read(&terminal, CELL, true).unwrap();
+        assert_eq!(contents.extras.placements[0].at, [20, -20], "half of it still shows");
         terminal.vt_write(b"\n");
-        assert_eq!(camera.shoot(&terminal, CELL, false).unwrap().images, Vec::<u32>::new());
+        assert_eq!(reader.read(&terminal, CELL, false).unwrap().images, Vec::<u32>::new());
     }
 
     #[test]
@@ -367,7 +367,7 @@ mod tests {
         let bottom = placements.iter().map(|one| one.at[1] + i32::try_from(one.size[1]).unwrap()).max();
         assert_eq!((placements[0].at, bottom), ([0, 10], Some(30)), "a square in the middle of a tall box");
         let mut frame = Frame::default();
-        frame.apply(Camera::new().unwrap().shoot(&terminal, CELL, true).unwrap().update);
+        frame.apply(ScreenReader::new().unwrap().read(&terminal, CELL, true).unwrap().update);
         assert_eq!(frame.text(), "");
     }
 }

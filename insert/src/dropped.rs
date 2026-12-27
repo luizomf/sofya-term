@@ -41,7 +41,7 @@ pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(String) + 'static) -> b
     true
 }
 
-/// What Command V pastes: as with what is dropped, a file is its path. With one copied in the Finder
+/// The clipboard's text, as Command V pastes it: as with what is dropped, a file is its path. With one copied in the Finder
 /// comes its name, as text, which leads nowhere.
 #[must_use]
 pub fn copied() -> Option<String> {

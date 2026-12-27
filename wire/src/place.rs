@@ -29,7 +29,7 @@ fn directory(program: &Path) -> &'static str {
     if installed || !cfg!(target_os = "macos") { INSTALLED } else { "sofya-dev" }
 }
 
-/// The files of one session.
+/// The paths of a session's files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub socket: PathBuf,
@@ -50,6 +50,7 @@ impl Place {
         Self::inside(&base.join(*DIRECTORY), name)
     }
 
+    /// The files of the session with this name, in this directory, which `new` picks by itself.
     pub fn inside(directory: &Path, name: &str) -> io::Result<Self> {
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || "-_".contains(c)) {
             return Err(io::Error::new(ErrorKind::InvalidInput, "a session's name has letters, digits, - and _"));
@@ -65,7 +66,7 @@ impl Place {
     }
 }
 
-/// Takes the place of a socket that nobody listens to any more. Only the user can connect: nobody
+/// Listens on a new socket, in place of one that nobody listens to any more. Only the user can connect: nobody
 /// else enters the directory, nor may use the socket.
 pub fn listen(socket: &Path) -> io::Result<UnixListener> {
     match fs::remove_file(socket) {

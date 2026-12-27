@@ -40,9 +40,9 @@ use crate::{
     question::confirm_paste,
     row,
     search::{Shown, Wanted},
-    sessions::{Errand, Session, write_note},
+    sessions::{Session, SpawnRequest, write_note},
     settings,
-    tab::{NAME, Tab, Told, one_line},
+    tab::{AppEvent, NAME, Tab, one_line},
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
@@ -102,15 +102,15 @@ impl Area {
     }
 }
 
-/// How a window was, for the next one that shows its session.
+/// The state of a window that is kept for the next one that shows its session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stay {
+pub struct SavedWindow {
     /// Its own, which in full screen is the one it goes back to. None for wherever the system likes.
     pub area: Option<Area>,
     pub full_screen: bool,
 }
 
-impl fmt::Display for Stay {
+impl fmt::Display for SavedWindow {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(area) = self.area {
             write!(to, "{area}")?;
@@ -119,7 +119,7 @@ impl fmt::Display for Stay {
     }
 }
 
-impl Stay {
+impl SavedWindow {
     /// What can't be read is as if it hadn't been written.
     pub fn read(note: &str) -> Self {
         let full = note.trim_end().strip_suffix(FULL_SCREEN);
@@ -217,7 +217,7 @@ pub struct TerminalWindow {
     size: [u32; 2],
     /// What all the tabs draw with.
     painter: Painter,
-    proxy: EventLoopProxy<Told>,
+    proxy: EventLoopProxy<AppEvent>,
     /// Never empty, but when the last one closes: then the window goes too.
     tabs: Vec<Tab>,
     /// The one that shows, and has the keyboard and the mouse.
@@ -251,25 +251,25 @@ pub struct TerminalWindow {
 }
 
 impl TerminalWindow {
-    /// As the last one was.
+    /// Opens a window with these tabs, placed and sized as `saved` says.
     pub fn open(
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
-        proxy: &EventLoopProxy<Told>,
+        proxy: &EventLoopProxy<AppEvent>,
         mut tabs: Tabs,
         font_size: f32,
-        stay: Stay,
+        saved: SavedWindow,
         pace: Option<&Path>,
     ) -> Outcome<Self> {
         let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
         // A click on a window that's behind only brings it forward.
         attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         attributes = Chrome::attributes(attributes);
-        if let Some(Area { position, size }) = stay.area {
+        if let Some(Area { position, size }) = saved.area {
             attributes = attributes.with_inner_size(size).with_position(position);
         }
         let window = Arc::new(events.create_window(attributes)?);
-        if let Some(Area { position, .. }) = stay.area {
+        if let Some(Area { position, .. }) = saved.area {
             // Again: macOS opens it on the main display, wherever it was asked for.
             window.set_outer_position(position);
         }
@@ -306,7 +306,7 @@ impl TerminalWindow {
         let (tell, id) = (teller(proxy), window.id());
         let mut opened = Self {
             born,
-            chrome: Chrome::new(Arc::clone(&window), move |text| tell(Told::Dropped(id, text))),
+            chrome: Chrome::new(Arc::clone(&window), move |text| tell(AppEvent::Dropped(id, text))),
             window,
             canvas,
             calm: None,
@@ -326,7 +326,7 @@ impl TerminalWindow {
             focus: if focused { Focus::Here } else { Focus::New },
             hidden: false,
             area: None,
-            entering: stay.full_screen.then_some((now, 0)),
+            entering: saved.full_screen.then_some((now, 0)),
             last_key: now,
             composing: String::new(),
             pace: pace.map(create).transpose()?.map(LineWriter::new),
@@ -383,8 +383,8 @@ impl TerminalWindow {
     }
 
     /// What a new tab or window begins with: a shell in the folder of the one that shows.
-    pub fn errand(&self) -> Errand {
-        Errand { folder: self.tab().folder_in_sight(), ..Errand::default() }
+    pub fn spawn_request(&self) -> SpawnRequest {
+        SpawnRequest { folder: self.tab().folder_in_sight(), ..SpawnRequest::default() }
     }
 
     /// Where a new tab goes: beside the one that shows.
@@ -532,9 +532,10 @@ impl TerminalWindow {
 
     /// Writes down how the window is, for the next one that shows these sessions.
     pub fn note(&mut self) {
-        let stay = Stay { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
+        let saved =
+            SavedWindow { area: self.area, full_screen: self.entering.is_some() || self.window.fullscreen().is_some() };
         for (index, tab) in self.tabs.iter_mut().enumerate() {
-            write_note(&tab.place, &stay.to_string());
+            write_note(&tab.place, &saved.to_string());
             tab.renew_note(index == self.current);
         }
     }
@@ -571,7 +572,7 @@ impl TerminalWindow {
             News::Bell if !(shows && self.is_focused()) => {
                 self.tabs[index].rang = true;
                 self.name();
-                if self.focus != Focus::New && self.tabs[index].calls.may_ring(Instant::now()) {
+                if self.focus != Focus::New && self.tabs[index].limiter.may_ring(Instant::now()) {
                     // The Dock's icon jumps once, unless another window of ours has the keyboard.
                     self.window.request_user_attention(Some(UserAttentionType::Informational));
                 }
@@ -600,7 +601,7 @@ impl TerminalWindow {
     fn pass_on(&mut self, index: usize, notice: &Notice) {
         let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
         let what = format!("{title}\n{body}");
-        if self.focus == Focus::New || !self.tabs[index].calls.may_say(&what, Instant::now()) {
+        if self.focus == Focus::New || !self.tabs[index].limiter.may_say(&what, Instant::now()) {
             return;
         }
         let Tab { session, .. } = &self.tabs[index];
@@ -1081,7 +1082,7 @@ fn whole_notches(notches: f32) -> f32 {
     if notches == 0.0 { 0.0 } else { notches.abs().max(1.0).copysign(notches) }
 }
 
-fn teller(proxy: &EventLoopProxy<Told>) -> impl Fn(Told) + Send + 'static {
+fn teller(proxy: &EventLoopProxy<AppEvent>) -> impl Fn(AppEvent) + Send + 'static {
     let proxy = proxy.clone();
     move |told| {
         let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
@@ -1131,7 +1132,7 @@ mod tests {
     use sofya_wire::Place;
 
     use super::*;
-    use crate::{folder::Folder, note::Note, sessions::Claim};
+    use crate::{folder::Folder, note::Note, sessions::WindowLock};
 
     #[test]
     fn a_wheel_that_turns_slowly_turns_all_the_same() {
@@ -1164,16 +1165,16 @@ mod tests {
     #[test]
     fn full_screen_is_remembered_with_the_size_to_go_back_to() {
         let area = "-100 40 960 640".parse().ok();
-        for stay in [
-            Stay { area, full_screen: true },
-            Stay { area, full_screen: false },
-            Stay { area: None, full_screen: true },
-            Stay::default(),
+        for saved in [
+            SavedWindow { area, full_screen: true },
+            SavedWindow { area, full_screen: false },
+            SavedWindow { area: None, full_screen: true },
+            SavedWindow::default(),
         ] {
-            assert_eq!(Stay::read(&stay.to_string()), stay);
+            assert_eq!(SavedWindow::read(&saved.to_string()), saved);
         }
-        assert_eq!(Stay::read("-100 40 960 640").area, area, "what the first versions wrote");
-        assert_eq!(Stay::read("nonsense"), Stay::default());
+        assert_eq!(SavedWindow::read("-100 40 960 640").area, area, "what the first versions wrote");
+        assert_eq!(SavedWindow::read("nonsense"), SavedWindow::default());
     }
 
     #[test]
@@ -1191,9 +1192,9 @@ mod tests {
         let directory = Folder::new();
         let session = |(name, window, order, shown): (&str, u128, u32, bool)| {
             let place = Place::inside(&directory, name).unwrap();
-            let claim = Claim::new(&place).unwrap();
+            let lock = WindowLock::new(&place).unwrap();
             let note = Note { window, order, shown, ..Note::default() };
-            Session { name: name.into(), stream: UnixStream::pair().unwrap().0, claim, place, note }
+            Session { name: name.into(), stream: UnixStream::pair().unwrap().0, lock, place, note }
         };
         let gather = |found: &[(&str, u128, u32, bool)]| {
             let windows = Tabs::gather(found.iter().copied().map(session).collect());

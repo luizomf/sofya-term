@@ -8,7 +8,7 @@ use serde::{Serialize, de::DeserializeOwned};
 const LONGEST: usize = 64 << 20;
 const HEADER: usize = size_of::<u32>();
 
-/// Appends `message` to `out`.
+/// Serializes `message` at the end of `out`, after its length.
 pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
     let message = postcard::to_stdvec(message).map_err(invalid)?;
     let length = u32::try_from(message.len()).map_err(invalid)?;
@@ -17,7 +17,7 @@ pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
     Ok(())
 }
 
-/// Bytes on their way to being messages.
+/// A buffer for bytes that have yet to be whole messages.
 #[derive(Debug, Default)]
 pub struct Inbox(Vec<u8>);
 
@@ -37,7 +37,7 @@ impl Inbox {
         }
     }
 
-    /// None until all of it has come.
+    /// The next message, or None until all of it has come.
     pub fn take<T: DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         let Some((header, rest)) = self.0.split_first_chunk() else { return Ok(None) };
         let length = u32::from_le_bytes(*header) as usize;

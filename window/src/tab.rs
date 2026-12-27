@@ -10,9 +10,9 @@ use winit::window::WindowId;
 
 use crate::{
     Outcome,
-    calls::Calls,
     door::{Ask, Caller},
     keys::Shortcut,
+    limiter::Limiter,
     link::{Link, News},
     note::{Note, forget},
     search::Search,
@@ -24,9 +24,9 @@ pub const NAME: &str = "Sofya";
 /// In characters: no screen shows more of a title.
 const LONGEST: usize = 256;
 
-/// What reaches the app from outside its windows.
+/// An event for the app from outside its windows, sent through winit's event loop.
 #[derive(Debug)]
-pub enum Told {
+pub enum AppEvent {
     /// By the server of this tab.
     Tab(u64, News),
     /// The app was opened again, as by a click in the Dock.
@@ -56,7 +56,7 @@ pub struct Tab {
     title: String,
     /// It rang while nobody looked, and nobody has since.
     pub rang: bool,
-    pub calls: Calls,
+    pub limiter: Limiter,
     /// While its bar is open.
     pub search: Option<Search>,
     grid: Size,
@@ -64,15 +64,15 @@ pub struct Tab {
 
 impl Tab {
     /// `tell` runs on another thread.
-    pub fn open(session: Session, grid: Size, tell: impl Fn(Told) + Send + 'static) -> Outcome<Self> {
+    pub fn open(session: Session, grid: Size, tell: impl Fn(AppEvent) + Send + 'static) -> Outcome<Self> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
         let (name, place, note) = (session.name.clone(), session.place.clone(), session.note.clone());
         // Before the server hears of it: a window that loses the session reads whose it is now.
         note.write(&place);
-        let link = Link::open(session, grid, move |news| tell(Told::Tab(id, news)))?;
-        let (said, title, calls) = (String::new(), String::new(), Calls::default());
-        Ok(Self { id, link, session: name, place, note, said, title, rang: false, calls, search: None, grid })
+        let link = Link::open(session, grid, move |news| tell(AppEvent::Tab(id, news)))?;
+        let (said, title, limiter) = (String::new(), String::new(), Limiter::default());
+        Ok(Self { id, link, session: name, place, note, said, title, rang: false, limiter, search: None, grid })
     }
 
     /// Tells the program how many cells it has, if it doesn't know.
@@ -155,18 +155,18 @@ mod tests {
     use sofya_wire::{Inbox, Reply, Update, pack};
 
     use super::*;
-    use crate::{folder::Folder, sessions::Claim};
+    use crate::{folder::Folder, sessions::WindowLock};
 
     /// Its folder, a tab, the server's end of its link, and what the app is told.
-    fn open() -> (Folder, Tab, UnixStream, mpsc::Receiver<Told>) {
+    fn open() -> (Folder, Tab, UnixStream, mpsc::Receiver<AppEvent>) {
         let folder = Folder::new();
         let place = Place::inside(&folder, "main").unwrap();
-        let claim = Claim::new(&place).unwrap();
-        assert!(claim.hold());
+        let lock = WindowLock::new(&place).unwrap();
+        assert!(lock.hold());
         let (stream, server) = UnixStream::pair().unwrap();
         let (tell, told) = mpsc::channel();
         let note = Note { window: 1, ..Note::default() };
-        let session = Session { name: "main".into(), stream, claim, place, note };
+        let session = Session { name: "main".into(), stream, lock, place, note };
         let tab = Tab::open(session, GRID, move |news| tell.send(news).unwrap_or_default()).unwrap();
         (folder, tab, server, told)
     }
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn a_closed_tab_leaves_its_session_to_the_next_one() {
         let (_folder, tab, _server, _told) = open();
-        let next = Claim::new(&tab.place).unwrap();
+        let next = WindowLock::new(&tab.place).unwrap();
         assert!(!next.hold());
         drop(tab);
         assert!(next.hold(), "at once, or it couldn't be brought back");
@@ -218,7 +218,7 @@ mod tests {
             let mut bytes = vec![];
             pack(&Reply::Update(Update { title: title.into(), ..Update::default() }), &mut bytes).unwrap();
             std::io::Write::write_all(&mut server, &bytes).unwrap();
-            assert!(matches!(told.recv().unwrap(), Told::Tab(id, News::NewFrame) if id == tab.id));
+            assert!(matches!(told.recv().unwrap(), AppEvent::Tab(id, News::NewFrame) if id == tab.id));
             assert!(tab.takes_title());
             assert_eq!(tab.title(), shown);
             assert!(!tab.takes_title(), "the same one");

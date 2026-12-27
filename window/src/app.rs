@@ -21,10 +21,10 @@ use crate::{
     painter::Gpu,
     quit::{before_quitting, end_one},
     report,
-    sessions::{self, Errand, Session, note},
+    sessions::{self, Session, SpawnRequest, note},
     settings,
-    tab::Told,
-    window::{Area, Stay, Tabs, TerminalWindow, Wish},
+    tab::AppEvent,
+    window::{Area, SavedWindow, Tabs, TerminalWindow, Wish},
 };
 
 #[derive(Clone)]
@@ -64,10 +64,10 @@ impl Options {
 
     /// One for a picture, which is no reason to bring back what ended with the Mac.
     pub fn one(&self) -> Outcome<Session> {
-        self.sessions()?
-            .into_iter()
-            .next()
-            .map_or_else(|| sessions::start_new(Errand { command: self.command.clone(), ..Errand::default() }), Ok)
+        self.sessions()?.into_iter().next().map_or_else(
+            || sessions::start_new(SpawnRequest { command: self.command.clone(), ..SpawnRequest::default() }),
+            Ok,
+        )
     }
 }
 
@@ -76,7 +76,7 @@ fn all() -> Outcome<Vec<Tabs>> {
     let mut found = sessions::unseen()?;
     found.extend(sessions::lost()?);
     if found.is_empty() {
-        found.push(sessions::start_new(Errand::default())?);
+        found.push(sessions::start_new(SpawnRequest::default())?);
     }
     Ok(Tabs::gather(found))
 }
@@ -87,7 +87,7 @@ fn stays() -> bool {
     getppid().is_some_and(Pid::is_init)
 }
 
-/// Until it's told to quit, or the last window is closed.
+/// Runs the app until it's told to quit, or the last window is closed.
 pub fn run(options: Options) -> Outcome<()> {
     let events = EventLoop::with_user_event().build()?;
     let mut app = App {
@@ -119,7 +119,7 @@ struct App {
     options: Options,
     stays: bool,
     build: Build,
-    proxy: EventLoopProxy<Told>,
+    proxy: EventLoopProxy<AppEvent>,
     /// All the windows draw with the same one. The first of them finds it, and the last one takes
     /// it along: it's half of the memory.
     gpu: Option<Gpu>,
@@ -135,10 +135,10 @@ struct App {
 }
 
 impl App {
-    fn open(&mut self, events: &ActiveEventLoop, tabs: Tabs, stay: Stay, font_size: f32) -> Outcome<()> {
+    fn open(&mut self, events: &ActiveEventLoop, tabs: Tabs, saved: SavedWindow, font_size: f32) -> Outcome<()> {
         // It has room for the frames of one window.
         let pace = self.options.pace.as_deref().filter(|_| self.windows.is_empty());
-        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, tabs, font_size, stay, pace)?;
+        let window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, tabs, font_size, saved, pace)?;
         self.windows.push(window);
         Ok(())
     }
@@ -151,24 +151,24 @@ impl App {
     /// As the one that showed was.
     fn reopen(&mut self, events: &ActiveEventLoop, tabs: Tabs) -> Outcome<()> {
         let shown = tabs.sessions.get(tabs.shown);
-        let mut stay = shown.map_or_default(|session| Stay::read(&note(&session.place)));
-        stay.area = stay.area.filter(|area| is_visible(events, area));
+        let mut saved = shown.map_or_default(|session| SavedWindow::read(&note(&session.place)));
+        saved.area = saved.area.filter(|area| is_visible(events, area));
         let font_size = self.windows.last().map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
-        self.open(events, tabs, stay, font_size)
+        self.open(events, tabs, saved, font_size)
     }
 
     /// A new shell, in a window beside this one if there's one, and in the same folder.
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
-        let stay = Stay { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
+        let saved = SavedWindow { area: beside.and_then(TerminalWindow::area_beside), full_screen: false };
         let font_size = beside.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
-        let session = sessions::start_new(beside.map_or_default(TerminalWindow::errand))?;
-        self.open(events, Tabs::one(session), stay, font_size)
+        let session = sessions::start_new(beside.map_or_default(TerminalWindow::spawn_request))?;
+        self.open(events, Tabs::one(session), saved, font_size)
     }
 
     /// In a tab of the window used last, which is where it was typed if it was in one of ours.
-    fn run(&mut self, events: &ActiveEventLoop, errand: Errand) -> Outcome<()> {
-        let session = sessions::start_new(errand)?;
+    fn run(&mut self, events: &ActiveEventLoop, request: SpawnRequest) -> Outcome<()> {
+        let session = sessions::start_new(request)?;
         let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
         let index = used.or_else(|| self.windows.len().checked_sub(1));
         if let Some(window) = index.map(|index| &mut self.windows[index]) {
@@ -185,7 +185,7 @@ impl App {
     fn open_door(&self) {
         let proxy = self.proxy.clone();
         // It fails when the app is leaving, and then nobody gets an answer.
-        let tell = move |ask, caller| drop(proxy.send_event(Told::Asked(ask, caller)));
+        let tell = move |ask, caller| drop(proxy.send_event(AppEvent::Asked(ask, caller)));
         if let Err(error) = door().and_then(|door| Ok(door::open(&door, tell)?)) {
             eprintln!("sofya -e will open a window: {error}");
         }
@@ -200,7 +200,7 @@ impl App {
             return;
         }
         let done = match ask {
-            Ask::Open(errand) => self.run(events, errand),
+            Ask::Open(request) => self.run(events, request),
             Ask::Door => Ok(()),
         };
         caller.answer(&done); // it's for them to say what went wrong
@@ -277,7 +277,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<Told> for App {
+impl ApplicationHandler<AppEvent> for App {
     /// winit gives a window only once the app is running.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.windows.is_empty() {
@@ -288,47 +288,47 @@ impl ApplicationHandler<Told> for App {
             }
             let proxy = self.proxy.clone();
             // It fails once the app is leaving, and then there's nobody to open anything.
-            if !sofya_app::when_opened_again(move || drop(proxy.send_event(Told::Opened))) {
+            if !sofya_app::when_opened_again(move || drop(proxy.send_event(AppEvent::Opened))) {
                 self.stays = false; // or nothing would bring a window
             }
             let proxy = self.proxy.clone();
             sofya_app::watch_keys(move |letter, shift| {
-                without_window(letter, shift).is_some_and(|key| proxy.send_event(Told::Pressed(key)).is_ok())
+                without_window(letter, shift).is_some_and(|key| proxy.send_event(AppEvent::Pressed(key)).is_ok())
             });
             let proxy = self.proxy.clone();
-            sofya_notify::when_clicked(move |session| drop(proxy.send_event(Told::Called(session))));
+            sofya_notify::when_clicked(move |session| drop(proxy.send_event(AppEvent::Called(session))));
             self.open_door();
             let opened = self.options.windows().and_then(|windows| self.open_all(events, windows));
             self.settle(events, opened);
         }
     }
 
-    fn user_event(&mut self, events: &ActiveEventLoop, told: Told) {
-        match told {
-            Told::Tab(tab, News::Over(result)) => {
+    fn user_event(&mut self, events: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::Tab(tab, News::Over(result)) => {
                 // One that was closed is over too, and nobody has to know.
                 if let Some(window) = self.windows.iter_mut().find(|window| window.has(tab)) {
                     window.lose(tab);
                     self.settle(events, result.map_err(Into::into));
                 }
             }
-            Told::Tab(tab, news) => {
+            AppEvent::Tab(tab, news) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.has(tab)) {
                     window.hear(tab, news);
                 }
             }
             // With a window, macOS brings it to the front.
-            Told::Opened if self.windows.is_empty() => self.wake(events),
-            Told::Opened => {}
-            Told::Pressed(shortcut) => self.obey(events, &shortcut),
-            Told::Asked(ask, caller) => self.hear(events, ask, caller),
+            AppEvent::Opened if self.windows.is_empty() => self.wake(events),
+            AppEvent::Opened => {}
+            AppEvent::Pressed(shortcut) => self.obey(events, &shortcut),
+            AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front by itself, but not the right window.
-            Told::Called(session) => {
+            AppEvent::Called(session) => {
                 if let Some(window) = self.windows.iter_mut().find_map(|one| one.answer(&session).then_some(one)) {
                     self.rising = (!window.raise()).then(|| window.id());
                 }
             }
-            Told::Dropped(id, text) => {
+            AppEvent::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
                     window.paste(text);
                 }
@@ -383,7 +383,7 @@ impl ApplicationHandler<Told> for App {
             }
             Some(Wish::OpenTab) => {
                 let place = window.next();
-                let opened = sessions::start_new(window.errand()).and_then(|session| window.add(session, place));
+                let opened = sessions::start_new(window.spawn_request()).and_then(|session| window.add(session, place));
                 self.settle(events, opened);
             }
             Some(Wish::Open) => {

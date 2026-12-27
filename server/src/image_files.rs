@@ -13,14 +13,15 @@ use libghostty_vt::{Terminal, terminal::Boundary};
 /// As much of a command as it takes to name any file, in base64, with what goes before it.
 const LONGEST: usize = 4096;
 
-/// Follows the commands of the Kitty protocol, which are strings of the kind called APC.
+/// The filter of image files: it follows the commands of the Kitty graphics protocol, which are strings of
+/// the kind called APC.
 #[derive(Debug, Default)]
-pub struct Gate {
+pub struct ImageFiles {
     /// What came so far of the one that's coming, up to a byte past `LONGEST`.
     command: Option<Vec<u8>>,
 }
 
-impl Gate {
+impl ImageFiles {
     pub fn write(&mut self, terminal: &mut Terminal<'_>, mut bytes: &[u8]) -> libghostty_vt::error::Result<()> {
         while !bytes.is_empty() {
             let mut opens = false;

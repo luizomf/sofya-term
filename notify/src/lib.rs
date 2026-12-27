@@ -23,7 +23,7 @@ type Tell = Box<dyn Fn(String) + Send + Sync>;
 
 static TELL: OnceLock<Tell> = OnceLock::new();
 
-/// From now on `tell` hears who sent each notification that the user clicks on.
+/// Sets the handler of clicks: `tell` hears who sent each notification that the user clicks on.
 pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     static LISTENER: OnceLock<Retained<Listener>> = OnceLock::new();
     let Some(center) = center() else { return };
@@ -34,7 +34,7 @@ pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     }
 }
 
-/// Shows this, in place of what the same one sent before. The first time, macOS asks first.
+/// Shows a notification, in place of what the same one sent before. The first time, macOS asks first.
 pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str) {
     let Some(center) = center() else { return };
     let content = UNMutableNotificationContent::new();

@@ -1,4 +1,4 @@
-//! Many characters drawn at once, by several threads.
+//! A pool of threads that draws many characters at once.
 
 use std::{
     sync::mpsc::{Receiver, Sender, channel},
@@ -12,12 +12,12 @@ use crate::font::{Font, Image, Style};
 type Text = (CompactString, Style);
 
 /// Threads that draw characters, each with fonts of its own. They end when this is dropped.
-pub struct Crowd {
+pub struct DrawingThreads {
     ask: Vec<Sender<Vec<Text>>>,
     drawn: Receiver<Vec<(Text, Image)>>,
 }
 
-impl Crowd {
+impl DrawingThreads {
     /// `size` is the font's, in pixels.
     pub fn new(size: f64) -> Self {
         // One is left for the server, which has the program's next frame to read.

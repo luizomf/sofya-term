@@ -31,7 +31,7 @@ thread_local! {
     static TYPING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// From now on every window takes such text. `view` is what winit put in one of them. False when
+/// Lets every window take text that comes with no key. `view` is what winit put in one of them. False when
 /// that can't be arranged.
 #[must_use]
 pub fn take_text(view: &NSView) -> bool {

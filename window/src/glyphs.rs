@@ -10,7 +10,7 @@ use compact_str::CompactString;
 use sofya_wire::Underline;
 
 use crate::{
-    crowd::Crowd,
+    drawing_threads::DrawingThreads,
     fit::Metrics,
     font::{Font, Image, Style},
 };
@@ -84,7 +84,7 @@ pub struct Glyphs {
     drawn: HashMap<(CompactString, Style), Image>,
     /// How many this frame had to draw by itself.
     alone: usize,
-    crowd: Option<Crowd>,
+    threads: Option<DrawingThreads>,
     /// The next free place, filled left to right and top to bottom.
     free: [u16; 2],
     /// The tallest character in the current row.
@@ -101,7 +101,7 @@ impl Glyphs {
             known: HashMap::new(),
             drawn: HashMap::new(),
             alone: 0,
-            crowd: None,
+            threads: None,
             free: [0, 0],
             row: 0,
             height: HEIGHT,
@@ -132,8 +132,8 @@ impl Glyphs {
         let plain = texts.map(|(text, style)| (CompactString::from(text), self.font.simplest(text, style)));
         let new: HashSet<_> =
             plain.filter(|(text, style)| !self.known.contains_key(&Key::Text(text.clone(), *style))).collect();
-        let crowd = self.crowd.get_or_insert_with(|| Crowd::new(self.size.into()));
-        self.drawn = crowd.draw(&new.into_iter().collect::<Vec<_>>()).into_iter().collect();
+        let threads = self.threads.get_or_insert_with(|| DrawingThreads::new(self.size.into()));
+        self.drawn = threads.draw(&new.into_iter().collect::<Vec<_>>()).into_iter().collect();
         self.alone = 0;
     }
 

@@ -32,7 +32,7 @@ pub use question::ask;
 /// In the event that ends the user's session: why it does. One from the Dock doesn't say.
 const REASON: u32 = u32::from_be_bytes(*b"why?");
 
-/// What to ask before the app quits. The answer is whether it may.
+/// A question to ask before the app quits. The answer is whether it may.
 pub type Question = Box<dyn FnOnce() -> bool>;
 
 static ASK: OnceLock<fn() -> Option<Question>> = OnceLock::new();
@@ -42,7 +42,7 @@ static ASKING: AtomicBool = AtomicBool::new(false);
 static DECIDED: AtomicBool = AtomicBool::new(false);
 static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// From now on `ask` hears when somebody quits the app, by Command Q, the menu or the Dock. It gives the
+/// Sets the handler that decides whether to quit: `ask` hears when somebody quits the app, by Command Q, the menu or the Dock. It gives the
 /// question that there is to ask first, if there's one.
 ///
 /// A logout or a shutdown doesn't wait for anyone, and never asks.
@@ -58,7 +58,7 @@ pub fn ask_first(ask: fn() -> Option<Question>) -> bool {
     ASK.set(ask).is_ok() && add(sel!(applicationShouldTerminate:), answer, c"Q@:@")
 }
 
-/// From now on `tell` hears of each click on the app in the Dock, and of whoever opens it while it
+/// Sets the handler for when the app is opened again: `tell` hears of each click on the app in the Dock, and of whoever opens it while it
 /// runs. False when that can't be arranged, as above.
 #[must_use]
 pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
@@ -70,7 +70,7 @@ pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     TELL.set(Box::new(tell)).is_ok() && add(sel!(applicationShouldHandleReopen:hasVisibleWindows:), opened, types)
 }
 
-/// From now on `take` gets the letters that come with Command while no window has the keyboard.
+/// Sets the handler of shortcuts for when there's no window: `take` gets the letters that come with Command while no window has the keyboard.
 ///
 /// It hears whether Shift is down too, and says whether the letter was for it.
 pub fn watch_keys(take: impl Fn(&str, bool) -> bool + 'static) {

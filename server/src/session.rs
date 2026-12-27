@@ -47,12 +47,12 @@ use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rest, R
 
 use crate::{
     Outcome,
-    gate::Gate,
-    guest::{Guest, write_some},
-    hand::{self, Hand},
+    client::{Client, write_some},
+    image_files::ImageFiles,
     keys::{encode, takes_command, types},
     linger::{LINGER, Linger},
-    screen::{Camera, Shot},
+    mouse::{self, Mouse},
+    screen::{ScreenContents, ScreenReader},
     search::Search,
     stretch::stretch,
     words,
@@ -109,10 +109,10 @@ const OTHERS: [&str; 24] = [
 /// Until the shell ends, or the command does well. Then its tab has nothing to come back for, and its
 /// note goes, whether or not a window is there to see it.
 pub fn run(listener: &UnixListener, command: &[OsString], tab: &Path) -> Outcome<()> {
-    let mut guests = vec![];
-    let (size, colors) = first_window(listener, &mut guests)?;
+    let mut clients = vec![];
+    let (size, colors) = first_window(listener, &mut clients)?;
     let (pty, mut pts) = open_pty(size)?;
-    let mut session = Session::new(pty, size, &colors, guests)?;
+    let mut session = Session::new(pty, size, &colors, clients)?;
     while let Some(trouble) = session.play(listener, command, pts)? {
         match session.ask(listener, &trouble)? {
             Some(next) => pts = next,
@@ -126,23 +126,23 @@ pub fn run(listener: &UnixListener, command: &[OsString], tab: &Path) -> Outcome
 }
 
 /// Nothing starts before there's a window, whose size is the program's from its first moment.
-fn first_window(listener: &UnixListener, guests: &mut Vec<Guest>) -> Outcome<(Size, Colors)> {
+fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<(Size, Colors)> {
     loop {
         let mut waiting = vec![PollFd::new(listener, PollFlags::IN)];
-        waiting.extend(guests.iter().map(|guest| PollFd::new(&guest.stream, guest.waiting_for())));
+        waiting.extend(clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
         sleep(&mut waiting, None)?;
         drop(waiting);
-        welcome(listener, guests);
+        welcome(listener, clients);
         let mut found = None;
-        for mut guest in mem::take(guests) {
+        for mut client in mem::take(clients) {
             // Only the first request: the session hears the others.
-            match guest.listen().and_then(|()| guest.request()) {
+            match client.listen().and_then(|()| client.request()) {
                 Ok(Some(Request::Attach { size, colors, .. })) if found.is_none() => {
-                    guest.attached = Some(Instant::now());
-                    guests.insert(0, guest);
+                    client.attached = Some(Instant::now());
+                    clients.insert(0, client);
                     found = Some((size, *colors));
                 }
-                Ok(_) => guests.push(guest),
+                Ok(_) => clients.push(client),
                 Err(_) => {} // it left
             }
         }
@@ -152,9 +152,9 @@ fn first_window(listener: &UnixListener, guests: &mut Vec<Guest>) -> Outcome<(Si
     }
 }
 
-fn welcome(listener: &UnixListener, guests: &mut Vec<Guest>) {
+fn welcome(listener: &UnixListener, clients: &mut Vec<Client>) {
     while let Ok((stream, _)) = listener.accept() {
-        guests.extend(Guest::new(stream));
+        clients.extend(Client::new(stream));
     }
 }
 
@@ -251,8 +251,8 @@ fn pty_size(size: Size) -> pty_process::Size {
     )
 }
 
-/// Who has something to say.
-struct Stirred {
+/// What `poll` found ready.
+struct Ready {
     /// It has output, or its terminal is gone.
     shell: bool,
     /// The shell ended.
@@ -260,11 +260,11 @@ struct Stirred {
     /// Someone is there.
     door: bool,
     /// Which can be read or written.
-    guests: Vec<bool>,
+    clients: Vec<bool>,
 }
 
-/// What the terminal wants done, until it is, and what it asks about its window.
-struct Wishes {
+/// The terminal's side effects: what it wants done, until it is, and what it asks about its window.
+struct Effects {
     size: Size,
     scheme: ColorScheme,
     /// For the program: answers to its questions (where is the cursor? who are you?), and pastes.
@@ -275,24 +275,24 @@ struct Wishes {
     rang: bool,
     /// The last thing it had to tell its user since then.
     notice: Option<Notice>,
-    /// And when it said so.
+    /// The progress that the program last reported, and when.
     progress: Option<(Progress, Instant)>,
 }
 
-impl OnBell for Wishes {
+impl OnBell for Effects {
     fn on_bell(&mut self, _: &Terminal<'_>) {
         self.rang = true;
     }
 }
 
-impl OnDesktopNotification for Wishes {
+impl OnDesktopNotification for Effects {
     fn on_desktop_notification<'t>(&mut self, _: &'t Terminal<'_>, notice: DesktopNotification<'t>) {
         let [title, body] = [notice.title(), notice.body()].map(|text| String::from_utf8_lossy(text).into_owned());
         self.notice = Some(Notice { title, body });
     }
 }
 
-impl OnProgressReport for Wishes {
+impl OnProgressReport for Effects {
     fn on_progress_report<'t>(&mut self, _: &'t Terminal<'_>, report: ProgressReport<'t>) {
         let state = match report.state() {
             Ok(ProgressState::Set | ProgressState::Indeterminate) => State::Going,
@@ -304,13 +304,13 @@ impl OnProgressReport for Wishes {
     }
 }
 
-impl OnPtyWrite for Wishes {
+impl OnPtyWrite for Effects {
     fn on_pty_write(&mut self, _: &Terminal<'_>, data: &[u8]) {
         self.say.extend_from_slice(data);
     }
 }
 
-impl OnXtversion for Wishes {
+impl OnXtversion for Effects {
     /// What answers inside is Ghostty's, and programs know what that one can do: tmux lets links, progress
     /// and whole frames through, and the ones that show images dare to. Ours alone, they take for a
     /// terminal that can do nothing. `TERM_PROGRAM` tells the two apart.
@@ -319,20 +319,20 @@ impl OnXtversion for Wishes {
     }
 }
 
-impl OnSize for Wishes {
+impl OnSize for Effects {
     fn on_size(&mut self, _: &Terminal<'_>) -> Option<SizeReportSize> {
         let Size { cols, rows, cell: [width, height] } = self.size;
         Some(SizeReportSize { rows, columns: cols, cell_width: width.into(), cell_height: height.into() })
     }
 }
 
-impl OnColorScheme for Wishes {
+impl OnColorScheme for Effects {
     fn on_color_scheme(&mut self, _: &Terminal<'_>) -> Option<ColorScheme> {
         Some(self.scheme)
     }
 }
 
-impl OnDeviceAttributes for Wishes {
+impl OnDeviceAttributes for Effects {
     /// As Ghostty. What the library says by itself leaves out that programs may copy, and some, as
     /// tmux, only do it where they're told so.
     fn on_device_attributes(&mut self, _: &Terminal<'_>) -> Option<DeviceAttributes> {
@@ -352,7 +352,7 @@ impl OnDeviceAttributes for Wishes {
     }
 }
 
-impl OnClipboardWrite for Wishes {
+impl OnClipboardWrite for Effects {
     fn on_clipboard_write<'t>(&mut self, _: &'t Terminal<'_>, write: ClipboardWrite<'t>) -> Replied {
         let text = write.contents().find(|content| content.mime.starts_with(b"text/plain"));
         // An empty one asks to clear the clipboard, which has more in it than the program knows.
@@ -366,14 +366,14 @@ impl OnClipboardWrite for Wishes {
 struct Session {
     pty: Pty,
     terminal: Terminal<'static>,
-    camera: Camera,
+    reader: ScreenReader,
     encoder: Encoder<'static>,
-    hand: Hand,
+    mouse: Mouse,
     size: Size,
-    guests: Vec<Guest>,
+    clients: Vec<Client>,
     /// Bytes on their way to the program.
     outgoing: Vec<u8>,
-    gate: Gate,
+    image_files: ImageFiles,
     linger: Linger,
     /// Spent on output since the last frame.
     parsing: Duration,
@@ -394,7 +394,7 @@ struct Session {
 }
 
 impl Session {
-    fn new(pty: Pty, size: Size, colors: &Colors, guests: Vec<Guest>) -> Outcome<Self> {
+    fn new(pty: Pty, size: Size, colors: &Colors, clients: Vec<Client>) -> Outcome<Self> {
         let mut terminal = Terminal::new(size.cols, size.rows)?;
         // Only this tells it how large a cell is, and so where an image goes.
         terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
@@ -403,13 +403,13 @@ impl Session {
         terminal.set_scrollback_max_lines(SCROLLBACK_LINES)?;
         terminal.set_terminfo_name(TERM.as_bytes())?;
         // From wherever Ghostty takes them too. A program that shows a file only names it, and waits for
-        // an answer; `gate` says which files.
+        // an answer; `image_files` says which files.
         terminal.set_kitty_image_storage_limit(Some(IMAGES))?.allow_kitty_image_from_shared_mem(true)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
         terminal
-            .register_effects(Wishes {
+            .register_effects(Effects {
                 size,
                 scheme: ColorScheme::Dark,
                 say: vec![],
@@ -430,13 +430,13 @@ impl Session {
         let mut session = Self {
             pty,
             terminal,
-            camera: Camera::new()?,
+            reader: ScreenReader::new()?,
             encoder: Encoder::new()?,
-            hand: Hand::new()?,
+            mouse: Mouse::new()?,
             size,
-            guests,
+            clients,
             outgoing: vec![],
-            gate: Gate::default(),
+            image_files: ImageFiles::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,
             stale: true,
@@ -462,8 +462,8 @@ impl Session {
             Err(error) if command.is_empty() => {
                 // Or the window would only see that it's over, as when a shell ends well.
                 let reason = format!("{name} didn't start: {error}");
-                for guest in &mut self.guests {
-                    let _ = guest.tell(&Reply::Refused(reason.clone())); // it may have left
+                for client in &mut self.clients {
+                    let _ = client.tell(&Reply::Refused(reason.clone())); // it may have left
                 }
                 return Err(reason.into());
             }
@@ -520,13 +520,13 @@ impl Session {
     /// Until the shell ends, or closes its terminal.
     fn run(&mut self, listener: &UnixListener, over: &UnixStream) -> Outcome<()> {
         let mut buffer = vec![0; 64 * 1024];
-        self.serve(&vec![true; self.guests.len()]);
+        self.serve(&vec![true; self.clients.len()]);
         loop {
-            let Stirred { shell, over, door, guests } = self.sleep(listener, over)?;
+            let Ready { shell, over, door, clients } = self.sleep(listener, over)?;
             if door {
-                welcome(listener, &mut self.guests);
+                welcome(listener, &mut self.clients);
             }
-            self.serve(&guests);
+            self.serve(&clients);
             if shell && !self.listen(&mut buffer)? {
                 return Ok(());
             }
@@ -543,18 +543,19 @@ impl Session {
         }
     }
 
-    fn sleep(&self, listener: &UnixListener, over: &UnixStream) -> Outcome<Stirred> {
+    fn sleep(&self, listener: &UnixListener, over: &UnixStream) -> Outcome<Ready> {
         let mut shell = PollFlags::IN;
         shell.set(PollFlags::OUT, !self.outgoing.is_empty());
         let mut waiting =
             vec![PollFd::new(&self.pty, shell), PollFd::new(over, PollFlags::IN), PollFd::new(listener, PollFlags::IN)];
-        waiting.extend(self.guests.iter().map(|guest| PollFd::new(&guest.stream, guest.waiting_for())));
-        let due = self.stale && self.guests.iter().any(Guest::ready);
+        waiting.extend(self.clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
+        let due = self.stale && self.clients.iter().any(Client::ready);
         let frame = due.then(|| self.wait_for_frame());
-        let tick = self.hand.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
-        let progress = self.terminal.effect_handler::<Wishes>()?.progress;
+        let tick =
+            self.mouse.scrolls(&self.terminal)?.then(|| self.next_tick.saturating_duration_since(Instant::now()));
+        let progress = self.terminal.effect_handler::<Effects>()?.progress;
         let progress = progress.map(|(_, since)| LONGEST_PROGRESS.saturating_sub(since.elapsed()));
-        let picture = self.next_picture.filter(|_| self.guests.iter().any(Guest::ready));
+        let picture = self.next_picture.filter(|_| self.clients.iter().any(Client::ready));
         let picture = picture.map(|due| due.saturating_sub(self.born.elapsed()).max(self.wait_for_frame()));
         let search = self.search.as_ref().filter(|search| !search.done).map(|_| Duration::ZERO);
         sleep(&mut waiting, frame.into_iter().chain(tick).chain(progress).chain(picture).chain(search).min())?;
@@ -563,7 +564,7 @@ impl Session {
         let shell = events.next().is_some_and(|events| events.intersects(PollFlags::IN | gone));
         let mut stirred = events.map(|events| !events.is_empty());
         let (over, door) = (stirred.next() == Some(true), stirred.next() == Some(true));
-        Ok(Stirred { shell, over, door, guests: stirred.collect() })
+        Ok(Ready { shell, over, door, clients: stirred.collect() })
     }
 
     /// How long until a window may be shown what changed.
@@ -586,7 +587,7 @@ impl Session {
                         self.linger.ends(true);
                     }
                     let arrived = Instant::now();
-                    self.gate.write(&mut self.terminal, buffer.get(..read).unwrap_or_default())?;
+                    self.image_files.write(&mut self.terminal, buffer.get(..read).unwrap_or_default())?;
                     last = Instant::now();
                     self.parsing += last - arrived;
                 }
@@ -631,39 +632,39 @@ impl Session {
         Ok(())
     }
 
-    /// Hears the guests that stirred, and forgets the ones that left.
+    /// Hears the clients that stirred, and forgets the ones that left.
     fn serve(&mut self, stirred: &[bool]) {
         // Someone who just came in isn't among those `poll` told about.
         let stirred = stirred.iter().copied().chain(iter::repeat(false));
-        for (mut guest, stirred) in mem::take(&mut self.guests).into_iter().zip(stirred) {
+        for (mut client, stirred) in mem::take(&mut self.clients).into_iter().zip(stirred) {
             if stirred {
                 // It fails when the window has left, and what it said before that still counts.
-                let _ = guest.flush();
-                let mut heard = guest.listen().and_then(|()| guest.request());
+                let _ = client.flush();
+                let mut heard = client.listen().and_then(|()| client.request());
                 while let Ok(Some(request)) = heard {
                     // What a window got wrong is no reason to lose the shell.
-                    if let Err(error) = self.answer(&mut guest, request) {
+                    if let Err(error) = self.answer(&mut client, request) {
                         eprintln!("a request failed: {error}");
                     }
-                    heard = guest.request();
+                    heard = client.request();
                 }
                 if heard.is_err() {
                     continue;
                 }
             }
-            self.guests.push(guest);
+            self.clients.push(client);
         }
-        let shown = self.guests.iter().filter_map(|guest| guest.attached).max();
-        self.guests.retain(|guest| guest.attached.is_none() || guest.attached == shown);
+        let shown = self.clients.iter().filter_map(|client| client.attached).max();
+        self.clients.retain(|client| client.attached.is_none() || client.attached == shown);
     }
 
-    fn answer(&mut self, guest: &mut Guest, request: Request) -> Outcome<()> {
+    fn answer(&mut self, client: &mut Client, request: Request) -> Outcome<()> {
         self.watch_reports()?;
         match request {
             Request::Attach { size, colors, .. } => {
-                guest.attached = Some(Instant::now());
-                guest.fresh = true;
-                self.hand = Hand::new()?; // the window before may have left with a button down
+                client.attached = Some(Instant::now());
+                client.fresh = true;
+                self.mouse = Mouse::new()?; // the window before may have left with a button down
                 (self.search, self.too_many) = (None, false); // that was its business
                 self.paint(&colors)?;
                 self.resize(size)?;
@@ -687,23 +688,23 @@ impl Session {
             Request::Paste(text) => {
                 // A program that tells pastes apart waits for its user, and the terminal takes out
                 // the codes that would say that the paste is over.
-                let sure = self.terminal.mode(Mode::BRACKETED_PASTE)? || !guest.can_ask();
+                let sure = self.terminal.mode(Mode::BRACKETED_PASTE)? || !client.can_ask();
                 if !self.paste(&text, sure)? {
-                    guest.tell(&Reply::Risky(text))?;
+                    client.tell(&Reply::Risky(text))?;
                 }
             }
             Request::PasteAnyway(text) => {
                 self.paste(&text, true)?;
             }
             Request::Pointer(pointer) => {
-                self.stale |= self.hand.follow(&mut self.terminal, self.size, pointer, &mut self.outgoing)?;
+                self.stale |= self.mouse.follow(&mut self.terminal, self.size, pointer, &mut self.outgoing)?;
             }
             Request::Copy => {
                 if let Some(text) = words::selected(&self.terminal)? {
-                    guest.tell(&Reply::Clipboard(text))?;
+                    client.tell(&Reply::Clipboard(text))?;
                 }
             }
-            Request::Find(at) => guest.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
+            Request::Find(at) => client.tell(&Reply::Link(words::link(&self.terminal, at)?))?,
             Request::Focus(focused) => {
                 if self.terminal.mode(Mode::FOCUS_EVENT)? {
                     let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
@@ -750,7 +751,7 @@ impl Session {
             }
             Request::Selected => {
                 if let Some(text) = words::selected(&self.terminal)? {
-                    guest.tell(&Reply::Selected(text))?;
+                    client.tell(&Reply::Selected(text))?;
                 }
             }
         }
@@ -812,9 +813,9 @@ impl Session {
 
     /// Scrolls while a selection is held past the edge.
     fn drag_on(&mut self) -> Outcome<()> {
-        if self.hand.scrolls(&self.terminal)? && Instant::now() >= self.next_tick {
-            self.hand.tick(&self.terminal, self.size)?;
-            self.next_tick = Instant::now() + hand::TICK;
+        if self.mouse.scrolls(&self.terminal)? && Instant::now() >= self.next_tick {
+            self.mouse.tick(&self.terminal, self.size)?;
+            self.next_tick = Instant::now() + mouse::TICK;
             self.stale = true;
         }
         Ok(())
@@ -824,7 +825,7 @@ impl Session {
     fn animate(&mut self) -> Outcome<()> {
         let now = self.born.elapsed();
         let due = self.next_picture.is_some_and(|next| next <= now);
-        if (due || self.stale) && self.guests.iter().any(Guest::ready) && self.wait_for_frame().is_zero() {
+        if (due || self.stale) && self.clients.iter().any(Client::ready) && self.wait_for_frame().is_zero() {
             let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
             self.next_picture = self.terminal.kitty_graphics()?.tick_animation(now)?.map(Duration::from_millis);
             self.stale |= due;
@@ -872,7 +873,7 @@ impl Session {
     }
 
     fn forget_progress(&mut self) -> Outcome<()> {
-        let progress = &mut self.terminal.effect_handler_mut::<Wishes>()?.progress;
+        let progress = &mut self.terminal.effect_handler_mut::<Effects>()?.progress;
         if progress.is_some_and(|(_, since)| since.elapsed() >= LONGEST_PROGRESS) {
             *progress = None;
             self.stale = true;
@@ -883,15 +884,15 @@ impl Session {
     /// Does what the terminal wants done. With no window there's nobody to copy, ring or tell for,
     /// and the next one doesn't hear of what's long past.
     fn grant(&mut self) -> Outcome<()> {
-        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
-        self.outgoing.append(&mut wishes.say);
-        let copy = wishes.copy.take();
-        if let Some(window) = self.guests.iter_mut().find(|guest| guest.attached.is_some()) {
+        let effects = self.terminal.effect_handler_mut::<Effects>()?;
+        self.outgoing.append(&mut effects.say);
+        let copy = effects.copy.take();
+        if let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some()) {
             if let Some(text) = copy {
                 let _ = window.tell(&Reply::Clipboard(text)); // if it's gone, the next `poll` says so
             }
         } else {
-            (wishes.rang, wishes.notice) = (false, None);
+            (effects.rang, effects.notice) = (false, None);
             self.search = None;
         }
         Ok(())
@@ -899,7 +900,7 @@ impl Session {
 
     fn resize(&mut self, size: Size) -> Outcome<()> {
         self.size = size;
-        self.terminal.effect_handler_mut::<Wishes>()?.size = size;
+        self.terminal.effect_handler_mut::<Effects>()?.size = size;
         self.pty.resize(pty_size(size))?;
         self.terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
         self.held_since = None;
@@ -919,24 +920,24 @@ impl Session {
             .set_default_color_palette(Some(palette))?;
         let scheme = if colors.is_light() { ColorScheme::Light } else { ColorScheme::Dark };
         let asked = self.terminal.mode(Mode::COLOR_SCHEME_REPORT)?;
-        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
-        if mem::replace(&mut wishes.scheme, scheme) != scheme && asked {
+        let effects = self.terminal.effect_handler_mut::<Effects>()?;
+        if mem::replace(&mut effects.scheme, scheme) != scheme && asked {
             let mut report = [0; 16];
             let length = scheme.encode(&mut report)?;
-            wishes.say.extend(report.iter().take(length));
+            effects.say.extend(report.iter().take(length));
         }
         Ok(())
     }
 
     /// Sends the window what changed, if it's time and it took the last one.
     fn show(&mut self) -> Outcome<()> {
-        if !self.stale || !self.wait_for_frame().is_zero() || !self.guests.iter().any(Guest::ready) {
+        if !self.stale || !self.wait_for_frame().is_zero() || !self.clients.iter().any(Client::ready) {
             return Ok(());
         }
         let matches = self.matches();
-        let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
-        let Shot { mut update, mut extras, overlines, images } =
-            self.camera.shoot(&self.terminal, self.size.cell, window.fresh)?;
+        let Some(window) = self.clients.iter_mut().find(|client| client.ready()) else { return Ok(()) };
+        let ScreenContents { mut update, mut extras, overlines, images } =
+            self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
         update.parsing = mem::take(&mut self.parsing);
         window.fresh = false;
         self.stale = false;
@@ -946,15 +947,15 @@ impl Session {
             let image = images.next().unwrap_or_default();
             window.has(placement.picture) || give(window, &self.terminal, image, placement.picture)
         });
-        let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
-        extras.progress = wishes.progress.map(|(progress, _)| progress);
+        let effects = self.terminal.effect_handler_mut::<Effects>()?;
+        extras.progress = effects.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
         let _ = window.show(update, extras, matches, Rest { too_many: self.too_many, overlines });
         // With the frame, and so never faster than the window takes them.
-        if mem::take(&mut wishes.rang) {
+        if mem::take(&mut effects.rang) {
             let _ = window.tell(&Reply::Bell);
         }
-        if let Some(notice) = wishes.notice.take() {
+        if let Some(notice) = effects.notice.take() {
             let _ = window.tell(&Reply::Notice(notice));
         }
         Ok(())
@@ -963,7 +964,7 @@ impl Session {
 
 /// Sends an image to a window that doesn't have it. False if there's nothing to show yet: the program
 /// may still be sending it.
-fn give(window: &mut Guest, terminal: &Terminal<'_>, image: u32, picture: u64) -> bool {
+fn give(window: &mut Client, terminal: &Terminal<'_>, image: u32, picture: u64) -> bool {
     let Ok(graphics) = terminal.kitty_graphics() else { return false };
     let Some(image) = graphics.image(image) else { return false };
     let Some((size, pixels)) = pixels(&image) else { return false };

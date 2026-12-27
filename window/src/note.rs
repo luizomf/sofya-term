@@ -18,7 +18,7 @@ use sofya_wire::Place;
 
 /// Names of sessions are used again after the Mac starts, and what was said of the old ones is not
 /// about the new.
-static BOOT: LazyLock<String> = LazyLock::new(|| sofya_kernel::boot().unwrap_or_default());
+static BOOT: LazyLock<String> = LazyLock::new(|| sofya_kernel::boot_id().unwrap_or_default());
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {

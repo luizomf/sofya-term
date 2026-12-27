@@ -35,27 +35,27 @@ const FIRST: &str = "main";
 pub struct Session {
     pub name: String,
     pub stream: UnixStream,
-    pub claim: Claim,
+    pub lock: WindowLock,
     pub place: Place,
     /// Where its last tab was.
     pub note: Note,
 }
 
-/// What to start in a new session. By default the user's shell, where and as this program is.
+/// A request to start a session: the command, where, and its environment. By default the user's shell, where and as this program is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Errand {
+pub struct SpawnRequest {
     pub command: Vec<OsString>,
     pub folder: Option<PathBuf>,
     /// All its variables, or none for those of this program.
     pub environment: Vec<(OsString, OsString)>,
 }
 
-/// A file that a window locks while it shows a session, so that others know. It's let go of even
+/// A lock on a session, held by the window that shows it, so that others know. It's let go of even
 /// if the window crashes. What's written in it is where that window was.
 #[derive(Debug)]
-pub struct Claim(File);
+pub struct WindowLock(File);
 
-impl Claim {
+impl WindowLock {
     pub fn new(place: &Place) -> io::Result<Self> {
         File::options().create(true).truncate(false).write(true).open(notes(place)).map(Self)
     }
@@ -84,7 +84,7 @@ fn notes(place: &Place) -> PathBuf {
 /// This one, which another window loses. If it isn't there it starts, with a command.
 pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
     let place = Place::new(name)?;
-    let claim = Claim::new(&place)?;
+    let lock = WindowLock::new(&place)?;
     let (stream, note) = match knock(&place)? {
         Some(_) if !command.is_empty() => {
             return Err(format!("the session {name} already runs something: choose another --session").into());
@@ -96,22 +96,22 @@ pub fn join(name: &str, command: &[OsString]) -> Outcome<Session> {
             (start(&place, name, &note, &[])?, note)
         }
     };
-    claim.hold(); // or the window that has it does, until it hears that it lost it
+    lock.hold(); // or the window that has it does, until it hears that it lost it
     // None of that one's tabs come along.
-    Ok(Session { name: name.into(), stream, claim, place, note: Note { window: 0, ..note } })
+    Ok(Session { name: name.into(), stream, lock, place, note: Note { window: 0, ..note } })
 }
 
 /// A new one, in the first name that nobody uses, nor will when what the Mac ended comes back.
-pub fn start_new(errand: Errand) -> Outcome<Session> {
-    let Errand { command, folder, environment } = errand;
+pub fn start_new(request: SpawnRequest) -> Outcome<Session> {
+    let SpawnRequest { command, folder, environment } = request;
     let note = Note { folder, command, ..Note::default() };
     for number in 1_u32.. {
         let name = if number == 1 { FIRST.into() } else { number.to_string() };
         let place = Place::new(&name)?;
-        let claim = Claim::new(&place)?;
-        if claim.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
+        let lock = WindowLock::new(&place)?;
+        if lock.hold() && Note::left(&place).is_none() && knock(&place)?.is_none() {
             let stream = start(&place, &name, &note, &environment)?;
-            return Ok(Session { name, stream, claim, place, note });
+            return Ok(Session { name, stream, lock, place, note });
         }
     }
     Err("there are too many sessions".into())
@@ -137,26 +137,26 @@ pub fn lost() -> Outcome<Vec<Session>> {
 fn start_again(name: &str) -> Outcome<Option<Session>> {
     let place = Place::new(name)?;
     let Some(note) = Note::left(&place) else { return Ok(None) };
-    let claim = Claim::new(&place)?;
-    if !claim.hold() || knock(&place)?.is_some() {
+    let lock = WindowLock::new(&place)?;
+    if !lock.hold() || knock(&place)?.is_some() {
         return Ok(None); // the name has another session by now
     }
     let stream = start(&place, name, &note, &[])?;
-    Ok(Some(Session { name: name.into(), stream, claim, place, note }))
+    Ok(Some(Session { name: name.into(), stream, lock, place, note }))
 }
 
 /// This one, if it runs and has no window.
 pub fn take(name: &str) -> Outcome<Option<Session>> {
     static TOLD: Once = Once::new();
     let place = Place::new(name)?;
-    let claim = Claim::new(&place)?;
-    if !claim.hold() {
+    let lock = WindowLock::new(&place)?;
+    if !lock.hold() {
         return Ok(None);
     }
     let Some(stream) = knock(&place)? else { return Ok(None) };
     if version(&place).is_some() {
         let note = Note::read(&place).unwrap_or_default();
-        return Ok(Some(Session { name: name.into(), stream, claim, place, note }));
+        return Ok(Some(Session { name: name.into(), stream, lock, place, note }));
     }
     // It must not keep anyone from having a shell.
     TOLD.call_once(|| {
@@ -171,7 +171,7 @@ pub fn take(name: &str) -> Outcome<Option<Session>> {
 pub fn sweep() -> Outcome<()> {
     for name in names()? {
         let place = Place::new(&name)?;
-        if Note::read(&place).is_some() && Claim::new(&place)?.hold() && alive(&place).is_none() {
+        if Note::read(&place).is_some() && WindowLock::new(&place)?.hold() && alive(&place).is_none() {
             forget(&place);
         }
     }
@@ -192,7 +192,7 @@ pub fn servers() -> Outcome<Vec<Server>> {
     for name in names()? {
         let place = Place::new(&name)?;
         if let Some(process) = alive(&place) {
-            let seen = !Claim::new(&place)?.hold();
+            let seen = !WindowLock::new(&place)?.hold();
             servers.push(Server { place, process, seen });
         }
     }
@@ -207,13 +207,13 @@ pub fn alive(place: &Place) -> Option<u32> {
 
 /// Where the shell of a session is, or whatever it runs instead of one.
 pub fn folder(place: &Place) -> Option<PathBuf> {
-    sofya_kernel::folder(sofya_kernel::child(server(place).0?)?)
+    sofya_kernel::cwd(sofya_kernel::child(server(place).0?)?)
 }
 
 /// Where its user is, to begin something else there: with a tmux in front, in the pane that it shows.
 pub fn folder_in_sight(place: &Place) -> Option<PathBuf> {
     let shell = sofya_kernel::child(server(place).0?)?;
-    sofya_kernel::front(shell).and_then(tmux::folder).or_else(|| sofya_kernel::folder(shell))
+    sofya_kernel::foreground(shell).and_then(tmux::folder).or_else(|| sofya_kernel::cwd(shell))
 }
 
 /// Of all that run, and of those that did when the Mac was turned off.
@@ -365,10 +365,10 @@ pub mod tests {
     fn a_session_has_one_window_at_a_time() {
         let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
-        let first = Claim::new(&place).unwrap();
+        let first = WindowLock::new(&place).unwrap();
         assert!(first.hold());
         assert!(first.hold(), "still ours");
-        let second = Claim::new(&place).unwrap();
+        let second = WindowLock::new(&place).unwrap();
         assert!(!second.hold());
         drop(first);
         let end = Instant::now() + Duration::from_secs(5);

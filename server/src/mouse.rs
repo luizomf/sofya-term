@@ -32,7 +32,8 @@ enum Owner {
     Selection,
 }
 
-pub struct Hand {
+/// The state of the mouse: what it presses, selects, or is telling the program.
+pub struct Mouse {
     encoder: Encoder<'static>,
     event: Event<'static>,
     gesture: Gesture<'static>,
@@ -56,7 +57,7 @@ pub struct Hand {
     started: Instant,
 }
 
-impl Hand {
+impl Mouse {
     pub fn new() -> Result<Self> {
         let mut encoder = Encoder::new()?;
         encoder.set_track_last_cell(true);
@@ -336,9 +337,9 @@ mod tests {
 
     /// What the program hears of it.
     fn sent(terminal: &mut Terminal<'_>, pointers: &[Pointer]) -> String {
-        let (mut hand, mut out) = (Hand::new().unwrap(), vec![]);
+        let (mut mouse, mut out) = (Mouse::new().unwrap(), vec![]);
         for &pointer in pointers {
-            hand.follow(terminal, SIZE, pointer, &mut out).unwrap();
+            mouse.follow(terminal, SIZE, pointer, &mut out).unwrap();
         }
         String::from_utf8(out).unwrap()
     }
@@ -408,12 +409,12 @@ mod tests {
         [Act::Press(Button::Left), Act::Release(Button::Left)].map(|act| Pointer { at, shift: true, ..over(0, 0, act) })
     }
 
-    /// What is selected after each of these, all by the same hand.
+    /// What is selected after each of these, all by the same mouse.
     fn selections(terminal: &mut Terminal<'_>, steps: &[&[Pointer]]) -> Vec<String> {
-        let (mut hand, mut out) = (Hand::new().unwrap(), vec![]);
+        let (mut mouse, mut out) = (Mouse::new().unwrap(), vec![]);
         let mut step = |pointers: &&[Pointer]| {
             for &pointer in *pointers {
-                hand.follow(terminal, SIZE, pointer, &mut out).unwrap();
+                mouse.follow(terminal, SIZE, pointer, &mut out).unwrap();
             }
             selected(terminal).unwrap().unwrap_or_default()
         };
@@ -481,16 +482,16 @@ mod tests {
     #[test]
     fn past_the_edge_the_selection_goes_on_into_what_scrolled_away() {
         let mut terminal = terminal("1\r\n2\r\n3\r\n4\r\n5");
-        let (mut hand, mut out) = (Hand::new().unwrap(), vec![]);
-        hand.follow(&mut terminal, SIZE, over(1, 2, Act::Press(Button::Left)), &mut out).unwrap();
-        hand.follow(&mut terminal, SIZE, over(0, -2, Act::Move), &mut out).unwrap();
-        assert!(hand.scrolls(&terminal).unwrap());
+        let (mut mouse, mut out) = (Mouse::new().unwrap(), vec![]);
+        mouse.follow(&mut terminal, SIZE, over(1, 2, Act::Press(Button::Left)), &mut out).unwrap();
+        mouse.follow(&mut terminal, SIZE, over(0, -2, Act::Move), &mut out).unwrap();
+        assert!(mouse.scrolls(&terminal).unwrap());
         for _ in 0..2 {
-            hand.tick(&terminal, SIZE).unwrap();
+            mouse.tick(&terminal, SIZE).unwrap();
         }
         assert_eq!(selected(&terminal).unwrap().unwrap(), "1\n2\n3\n4\n5");
-        hand.follow(&mut terminal, SIZE, over(0, -2, Act::Release(Button::Left)), &mut out).unwrap();
-        assert!(!hand.scrolls(&terminal).unwrap());
+        mouse.follow(&mut terminal, SIZE, over(0, -2, Act::Release(Button::Left)), &mut out).unwrap();
+        assert!(!mouse.scrolls(&terminal).unwrap());
     }
 
     #[test]

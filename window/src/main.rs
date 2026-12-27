@@ -6,10 +6,9 @@ compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 mod address;
 mod app;
 mod build;
-mod calls;
 mod chrome;
-mod crowd;
 mod door;
+mod drawing_threads;
 mod fit;
 #[cfg(test)]
 mod folder;
@@ -18,6 +17,7 @@ mod glyphs;
 mod icons;
 mod keys;
 mod label;
+mod limiter;
 mod link;
 mod memory;
 mod note;
@@ -50,7 +50,7 @@ use std::{
 
 use app::Options;
 use door::{Ask, door};
-use sessions::Errand;
+use sessions::SpawnRequest;
 use window::FONT_SIZES;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -92,8 +92,8 @@ fn run() -> Outcome<()> {
     }
     if is_for_a_tab(env::args_os().skip(1)) {
         let folder = env::current_dir().ok();
-        let errand = Errand { command: options.command.clone(), folder, environment: env::vars_os().collect() };
-        if let Some(answer) = door::ask(&door()?, &Ask::Open(errand)) {
+        let request = SpawnRequest { command: options.command.clone(), folder, environment: env::vars_os().collect() };
+        if let Some(answer) = door::ask(&door()?, &Ask::Open(request)) {
             return answer.map_err(Into::into);
         }
     }

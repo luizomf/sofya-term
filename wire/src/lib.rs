@@ -32,37 +32,42 @@ pub use post::{Inbox, pack};
 /// go after the others, in a new version, and none that's here changes.
 pub const VERSIONS: RangeInclusive<u32> = 2..=5;
 
-/// The newest one that they speak too.
+/// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
     let newest = *VERSIONS.end().min(theirs.end());
     (VERSIONS.contains(&newest) && theirs.contains(&newest)).then_some(newest)
 }
 
+/// A color: red, green and blue.
 pub type Rgb = [u8; 3];
 
 /// What a window asks of the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// The first one. The window becomes the one that's shown; another that was, is let go.
+    /// Attaches the window: the first request of any. The window becomes the one that's shown; another that was, is let go.
     Attach {
         version: u32,
         size: Size,
         colors: Box<Colors>,
     },
+    /// A key press, repeat or release, for the program.
     Key(Key),
     /// What an input method made, such as "é".
     Text(String),
+    /// A paste, which the server may hold back with a `Risky`.
     Paste(String),
+    /// The mouse did something.
     Pointer(Pointer),
-    /// The answer is a `Clipboard`, or nothing when no text is selected.
+    /// Copies the selected text. The answer is a `Clipboard`, or nothing when no text is selected.
     Copy,
-    /// What's at this column and row? The answer is a `Link`.
+    /// Asks for the link at this column and row. The answer is a `Link`.
     Find([u16; 2]),
     /// Whether the window has the keyboard.
     Focus(bool),
+    /// The window's grid has another size.
     Resize(Size),
-    /// What a `Risky` brought, once its user wants it all the same. Since version 3, like the rest.
+    /// Pastes what a `Risky` brought, once its user wants it all the same. Since version 3, like the rest.
     PasteAnyway(String),
     /// Empties the screen and what scrolled away.
     Clear,
@@ -73,14 +78,14 @@ pub enum Request {
     Search(String),
     /// Goes to another match.
     Seek(Seek),
-    /// The answer is a `Selected`, or nothing when no text is.
+    /// Asks for the selected text, to search for it. The answer is a `Selected`, or nothing when no text is.
     Selected,
     /// A key with Command, for the programs that want those. Since version 5.
     Command(Key),
 }
 
 impl Request {
-    /// The first version that has it. A server of one before would hang up.
+    /// The first version of the protocol that has this request. A server of one before would hang up.
     #[must_use]
     pub const fn since(&self) -> u32 {
         match self {
@@ -109,8 +114,9 @@ pub enum Reply {
     Update(Update),
     /// Text for the clipboard: what was selected, or what a program copied.
     Clipboard(String),
+    /// The link that a `Find` asked for, if there's one.
     Link(Option<Link>),
-    /// And why.
+    /// The server refuses the window, for this reason.
     Refused(String),
     /// The screen, since version 3.
     Screen(Update, Extras),
@@ -130,7 +136,7 @@ pub enum Reply {
     },
     /// The screen while there's something to look for, since version 4.
     Searched(Update, Extras, Matches),
-    /// What's selected, for who wants to look for it.
+    /// The selected text that a `Selected` request asked for.
     Selected(String),
     /// The screen, since version 5, whether or not there's something to look for.
     Whole(Update, Extras, Option<Matches>, Rest),
@@ -150,7 +156,7 @@ mod bytes {
 }
 
 impl Reply {
-    /// The first version that has it. A window of one before would hang up.
+    /// The first version of the protocol that has this reply. A window of one before would hang up.
     #[must_use]
     pub const fn since(&self) -> u32 {
         match self {
@@ -162,7 +168,7 @@ impl Reply {
     }
 }
 
-/// As the program wrote it, which may be anything.
+/// A desktop notification (OSC 9 or 777), as the program wrote it, which may be anything.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     /// Empty when it gave none.
@@ -170,7 +176,7 @@ pub struct Notice {
     pub body: String,
 }
 
-/// Through what scrolled away.
+/// Where to scroll, through what left the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scroll {
     Top,
@@ -182,13 +188,14 @@ pub enum Scroll {
     PromptDown,
 }
 
-/// From one match to the next. The first is the newest, and after the last one comes the first again.
+/// Which match to go to from this one. The first is the newest, and after the last one comes the first again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Seek {
     Older,
     Newer,
 }
 
+/// The size of the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub cols: u16,
@@ -217,6 +224,7 @@ impl Colors {
     }
 }
 
+/// A key event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
     /// The key itself, wherever the layout puts its letter, by its W3C `code`: "`KeyA`", "Enter".
@@ -231,7 +239,7 @@ pub struct Key {
     pub text: Option<String>,
 }
 
-/// The mouse. The server knows whether the program asked for it.
+/// A mouse event. The server knows whether the program asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pointer {
     pub act: Act,

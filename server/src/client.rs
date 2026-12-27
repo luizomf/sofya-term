@@ -1,4 +1,4 @@
-//! Whoever is connected: a window, or something that hasn't said what it is yet.
+//! A client of the server: a window, or something that hasn't said what it is yet.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -16,7 +16,8 @@ const PIECE: usize = 1 << 16;
 /// side and the window wake once more.
 const ROOM: usize = 1 << 18;
 
-pub struct Guest {
+/// A connection to the server's socket, with what came and what has yet to leave.
+pub struct Client {
     pub stream: UnixStream,
     inbox: Inbox,
     /// Messages on their way, each forgotten as it leaves.
@@ -31,7 +32,7 @@ pub struct Guest {
     pictures: HashSet<u64>,
 }
 
-impl Guest {
+impl Client {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         let _ = set_socket_send_buffer_size(&stream, ROOM); // or it's only slower
@@ -161,9 +162,9 @@ mod tests {
     #[test]
     fn a_whole_screen_leaves_at_once() {
         let (stream, _window) = UnixStream::pair().unwrap();
-        let mut guest = Guest::new(stream).unwrap();
-        guest.attached = Some(Instant::now());
-        guest.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
-        assert!(guest.ready(), "for the next one, with the window yet to read it");
+        let mut client = Client::new(stream).unwrap();
+        client.attached = Some(Instant::now());
+        client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
+        assert!(client.ready(), "for the next one, with the window yet to read it");
     }
 }
