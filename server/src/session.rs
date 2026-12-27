@@ -396,7 +396,7 @@ struct Session {
     held_since: Option<Instant>,
     /// The process group of the shell, or of the command that runs instead.
     leader: Option<Pid>,
-    /// The one in front when something was last printed, and the one before it.
+    /// The one in front when something was last printed, and the one before it, past those that had ended.
     fronts: [Option<Pid>; 2],
     /// Who asked for each of `REPORTS` that's on, but for the leader and those it's too late to know.
     askers: [Option<Asker>; REPORTS.len()],
@@ -674,7 +674,8 @@ impl Session {
     fn note_askers(&mut self) -> Outcome<()> {
         let front = self.front();
         if front != self.fronts[0] {
-            self.fronts = [front, self.fronts[0]];
+            let [last, before] = self.fronts;
+            self.fronts = [front, last.filter(|last| !is_gone(*last)).or(before)];
         }
         let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {

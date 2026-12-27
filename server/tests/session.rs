@@ -489,6 +489,7 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
 #[test]
 fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
     let inner = r#"set -m; printf inner; dd bs=1 count=1 2>/dev/null >&2
+        sh -c 'printf " another "; sleep .3' # which is in front right before the one that asks
         sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
         printf " prompt "; head -c 5 | tr "\033" E; sleep 60"#;
     let server = Server::start_as("reports-inner", &sh(r#"stty raw -echo; set -m; sh -c "$INNER"; :"#), |server| {
