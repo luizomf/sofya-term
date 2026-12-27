@@ -48,6 +48,17 @@ fn main() {
     }
     assert_eq!(pixel(&reading), [0, 0, 255, 255]);
     reading.decrement_use_count();
+
+    // And if it kept them all, there would be no more of them.
+    let mut kept = vec![];
+    while canvas.show(fill(GREEN)) {
+        kept.push(shown(&view));
+        kept.last().expect("that one").increment_use_count();
+        assert!(kept.len() < 9, "{} sheets", canvas.sheets());
+    }
+    for sheet in kept {
+        sheet.decrement_use_count();
+    }
     assert!(canvas.show(fill(RED)) && canvas.sheets() > 1);
     canvas.rest();
     assert_eq!((canvas.sheets(), pixel(&shown(&view))), (1, [0, 0, 255, 255]), "what shows stays");

@@ -6,6 +6,8 @@
 //! Ghostty does this too.
 #![cfg(target_os = "macos")]
 
+use std::time::Duration;
+
 use objc2::{
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
@@ -25,6 +27,11 @@ use wgpu::hal::{self, api::Metal};
 /// Not sRGB: text blends in gamma space, as macOS and browsers do.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
+/// How long to wait for a frame. Far more than one takes, but whoever waits hears no key meanwhile.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// The compositor has one or two in its hands. If it ever keeps more, memory stays where it is.
+const MOST_SHEETS: usize = 4;
+
 pub struct Canvas {
     device: wgpu::Device,
     layer: Retained<CALayer>,
@@ -32,6 +39,8 @@ pub struct Canvas {
     size: [u32; 2],
     /// As many as it took so far, and the last one shown goes last.
     sheets: Vec<Sheet>,
+    /// The GPU has yet to finish a frame that took too long.
+    late: bool,
 }
 
 /// What a frame is painted on.
@@ -56,7 +65,7 @@ impl Canvas {
         let keys = [ns_string!("contents"), ns_string!("bounds"), ns_string!("position")];
         layer.setActions(Some(&NSDictionary::from_slices(&keys, &[still; 3])));
         below.addSublayer(&layer);
-        Some(Self { device: device.clone(), layer, size: [0; 2], sheets: vec![] })
+        Some(Self { device: device.clone(), layer, size: [0; 2], sheets: vec![], late: false })
     }
 
     pub fn resize(&mut self, size: [u32; 2]) {
@@ -66,27 +75,31 @@ impl Canvas {
         }
     }
 
-    /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done. False when there's
-    /// no memory for one.
+    /// Has `paint` put the next frame on a sheet, and shows it once the GPU is done. False when that
+    /// can't be now: there's no sheet for it, or the GPU is busy with something else for too long.
     pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> bool {
+        if self.late && !self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
+            return false; // to wait again for the same frame would be to hang along with it
+        }
         // The compositor may still be reading one that is no longer the last.
         let before = self.sheets.split_last().map_or(&[][..], |(_, before)| before);
         let sheet = match before.iter().position(|sheet| !sheet.surface.is_in_use()) {
             Some(free) => self.sheets.remove(free),
+            None if self.sheets.len() >= MOST_SHEETS => return false,
             None => match Sheet::new(&self.device, self.size) {
                 Some(new) => new,
                 None => return false,
             },
         };
         paint(&sheet.view);
-        let painted = self.device.poll(wgpu::PollType::wait_indefinitely()).is_ok();
-        if painted {
+        self.late = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(PATIENCE) }).is_err();
+        if !self.late {
             let contents: &AnyObject = (*sheet.surface).as_ref();
             // SAFETY: an `IOSurface` is one of the things that a layer shows.
             unsafe { self.layer.setContents(Some(contents)) };
         }
         self.sheets.push(sheet);
-        painted
+        !self.late
     }
 }
 

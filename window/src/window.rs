@@ -58,6 +58,8 @@ const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
 /// After the last frame, until the memory for the next ones goes. Longer than a blink.
 const CALM: Duration = Duration::from_secs(2);
+/// Between a frame that couldn't be shown and the next try.
+const RETRY: Duration = Duration::from_millis(50);
 /// Longer than macOS takes to fill the screen with a window.
 const ENTRY: Duration = Duration::from_secs(1);
 /// Enough for a few windows, one after the other.
@@ -202,6 +204,8 @@ pub struct TerminalWindow {
     canvas: Canvas,
     /// When the canvas may rest, if nothing is painted before.
     calm: Option<Instant>,
+    /// When to try again to show the last change.
+    retry: Option<Instant>,
     /// The cursor's, in the last frame.
     look: CursorLook,
     /// Of the canvas, in pixels.
@@ -305,6 +309,7 @@ impl TerminalWindow {
             window,
             canvas,
             calm: None,
+            retry: None,
             look: CursorLook::Hidden,
             size,
             painter,
@@ -960,11 +965,11 @@ impl TerminalWindow {
             link: self.address.as_ref(),
             origin: self.origin(),
         };
-        // What doesn't show now does with the next change.
-        self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
+        let shown = self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
         let parsing = frame.parsing;
         drop(frame);
         self.calm = Some(Instant::now() + CALM);
+        self.retry = (!shown).then(|| Instant::now() + RETRY);
         self.look = look;
         if let Some(pace) = &mut self.pace {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -1004,6 +1009,12 @@ impl TerminalWindow {
         }
     }
 
+    pub fn retry(&mut self) {
+        if self.retry.take_if(|retry| *retry <= Instant::now()).is_some() {
+            self.window.request_redraw();
+        }
+    }
+
     /// Gives memory back if it has been still for long enough.
     pub fn rest(&mut self) {
         if self.calm.take_if(|calm| *calm <= Instant::now()).is_some() {
@@ -1013,7 +1024,12 @@ impl TerminalWindow {
 
     /// When there's something to do, if nothing happens before.
     pub fn next_wake(&self) -> Option<Instant> {
-        self.next_blink().into_iter().chain(self.entering.map(|(when, _)| when)).chain(self.calm).min()
+        self.next_blink()
+            .into_iter()
+            .chain(self.entering.map(|(when, _)| when))
+            .chain(self.calm)
+            .chain(self.retry)
+            .min()
     }
 
     /// When the cursor has to be drawn again, if it does.
