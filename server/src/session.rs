@@ -610,7 +610,9 @@ impl Session {
         let stirred = stirred.iter().copied().chain(iter::repeat(false));
         for (mut guest, stirred) in mem::take(&mut self.guests).into_iter().zip(stirred) {
             if stirred {
-                let mut heard = guest.flush().and_then(|()| guest.listen()).and_then(|()| guest.request());
+                // It fails when the window has left, and what it said before that still counts.
+                let _ = guest.flush();
+                let mut heard = guest.listen().and_then(|()| guest.request());
                 while let Ok(Some(request)) = heard {
                     // What a window got wrong is no reason to lose the shell.
                     if let Err(error) = self.answer(&mut guest, request) {
