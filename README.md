@@ -137,6 +137,9 @@ looking at, nor while no window shows it.
 One that says how far it is (OSC 9;4) gets a line along the top: blue, red when it failed, yellow
 when it waits, and darker when it doesn't know how long it will take.
 
+A tab opened from tmux starts in the folder of the pane that shows, if tmux is on this Mac and at its
+usual socket.
+
 In tmux, a program has to send notifications past it (`allow-passthrough on`), and tmux tells of the
 progress of the pane in front.
 

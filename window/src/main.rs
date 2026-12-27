@@ -38,6 +38,7 @@ mod shapes;
 mod shot;
 mod tab;
 mod theme;
+mod tmux;
 mod window;
 
 use std::{

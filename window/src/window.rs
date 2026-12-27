@@ -376,7 +376,7 @@ impl TerminalWindow {
 
     /// What a new tab or window begins with: a shell in the folder of the one that shows.
     pub fn errand(&self) -> Errand {
-        Errand { folder: self.tab().folder(), ..Errand::default() }
+        Errand { folder: self.tab().folder_in_sight(), ..Errand::default() }
     }
 
     /// Where a new tab goes: beside the one that shows.

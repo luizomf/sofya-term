@@ -39,6 +39,34 @@ pub fn child(process: u32) -> Option<u32> {
     found.into_iter().find(|child| *child > 0)?.try_into().ok()
 }
 
+/// The one in front in the terminal of a process: what its user sees, and types to.
+#[must_use]
+pub fn front(process: u32) -> Option<u32> {
+    let mut about = MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = c_int::try_from(size_of_val(&about)).ok()?;
+    // SAFETY: it writes no more than the size of what it's asked for.
+    let written = unsafe {
+        libc::proc_pidinfo(process.try_into().ok()?, libc::PROC_PIDTBSDINFO, 0, about.as_mut_ptr().cast(), size)
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: all of it was written, and it's numbers, for which any bits will do.
+    let front = unsafe { about.assume_init() }.e_tpgid;
+    (front != 0).then_some(front) // the first of a group gives it its number
+}
+
+/// The file that a process runs.
+#[must_use]
+pub fn program(process: u32) -> Option<PathBuf> {
+    let mut path = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
+    let room = u32::try_from(path.len()).ok()?;
+    // SAFETY: it writes no more than the room there is.
+    let length = unsafe { libc::proc_pidpath(process.try_into().ok()?, path.as_mut_ptr().cast(), room) };
+    path.truncate(usize::try_from(length).ok()?);
+    (!path.is_empty()).then(|| OsString::from_vec(path).into())
+}
+
 /// Where a process of this user is.
 #[must_use]
 pub fn folder(process: u32) -> Option<PathBuf> {
@@ -72,9 +100,10 @@ mod tests {
         assert_eq!(child(std::process::id()), Some(sleep.id()));
         assert_eq!(folder(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
+        assert_eq!(program(sleep.id()), Some("/bin/sleep".into()));
         sleep.kill().unwrap();
         sleep.wait().unwrap();
-        assert_eq!(folder(sleep.id()), None, "it's gone");
+        assert_eq!((folder(sleep.id()), program(sleep.id()), front(sleep.id())), (None, None, None), "it's gone");
         fs::remove_dir(&place).unwrap();
     }
 

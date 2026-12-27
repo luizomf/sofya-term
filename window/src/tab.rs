@@ -16,7 +16,7 @@ use crate::{
     link::{Link, News},
     note::{Note, forget},
     search::Search,
-    sessions::{Session, folder},
+    sessions::{Session, folder, folder_in_sight},
 };
 
 /// Until the program gives a title.
@@ -94,6 +94,11 @@ impl Tab {
     /// Where its shell is, or was when somebody last looked.
     pub fn folder(&self) -> Option<PathBuf> {
         folder(&self.place).or_else(|| self.note.folder.clone())
+    }
+
+    /// Where its user is, for a shell that begins beside it.
+    pub fn folder_in_sight(&self) -> Option<PathBuf> {
+        folder_in_sight(&self.place).or_else(|| self.note.folder.clone())
     }
 
     /// Writes down how it is now.

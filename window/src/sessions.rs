@@ -21,7 +21,7 @@ use sofya_wire::Place;
 use crate::{
     Outcome,
     note::{Note, forget},
-    report,
+    report, tmux,
 };
 
 /// How long a server may take to start.
@@ -208,6 +208,12 @@ pub fn alive(place: &Place) -> Option<u32> {
 /// Where the shell of a session is, or whatever it runs instead of one.
 pub fn folder(place: &Place) -> Option<PathBuf> {
     sofya_kernel::folder(sofya_kernel::child(server(place).0?)?)
+}
+
+/// Where its user is, to begin something else there: with a tmux in front, in the pane that it shows.
+pub fn folder_in_sight(place: &Place) -> Option<PathBuf> {
+    let shell = sofya_kernel::child(server(place).0?)?;
+    sofya_kernel::front(shell).and_then(tmux::folder).or_else(|| sofya_kernel::folder(shell))
 }
 
 /// Of all that run, and of those that did when the Mac was turned off.
