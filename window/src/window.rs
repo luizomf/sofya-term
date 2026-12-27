@@ -83,7 +83,8 @@ pub enum Wish {
     Reload,
 }
 
-/// Where the contents of a window are, in physical pixels.
+/// Where a window is, with its title bar if that shows: the next one has none, and the same size. In
+/// physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
     position: PhysicalPosition<i32>,
@@ -517,8 +518,8 @@ impl TerminalWindow {
 
     /// None in full screen, where it's the screen's and not its own.
     fn own_area(&self) -> Option<Area> {
-        let position = self.window.inner_position().ok().filter(|_| self.window.fullscreen().is_none())?;
-        Some(Area { position, size: self.window.inner_size() })
+        let position = self.window.outer_position().ok().filter(|_| self.window.fullscreen().is_none())?;
+        Some(Area { position, size: self.window.outer_size() })
     }
 
     /// The same size and a little to the right and below, not to hide this one.
