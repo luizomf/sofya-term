@@ -22,10 +22,11 @@ use winit::{
 };
 
 /// What each copy of this program tries, and what it says until it's over.
-const PARTS: [(&str, &str); 5] = [
+const PARTS: [(&str, &str); 6] = [
     ("nothing to ask", ""),
     ("no and then yes", "asked 1\nasked 2\n"),
     ("logout", ""),
+    ("logout right after", ""),
     ("logout with that question open", "open\n"),
     ("logout with another open", "open\n"),
 ];
@@ -47,6 +48,10 @@ impl ApplicationHandler for App {
             "nothing to ask" => quit(false),
             "no and then yes" => [0.2, 0.4].into_iter().for_each(|after| quit_after(after, false)),
             "logout" => quit(true),
+            "logout right after" => {
+                quit(false);
+                quit(true);
+            }
             part => {
                 // The second of three only brings the question back to the front.
                 quit_after(0.3, false);

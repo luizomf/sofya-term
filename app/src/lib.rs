@@ -38,6 +38,7 @@ pub type Question = Box<dyn FnOnce() -> bool>;
 static ASK: OnceLock<fn() -> Option<Question>> = OnceLock::new();
 /// A question of these is open, or about to be.
 static ASKING: AtomicBool = AtomicBool::new(false);
+/// The app is about to end, and there's nothing left to ask.
 static DECIDED: AtomicBool = AtomicBool::new(false);
 static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
@@ -112,6 +113,7 @@ extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: &AnyObject) -> Answer {
             // while it's still busy with what brought the question.
             process::exit(0);
         }
+        DECIDED.store(true, Relaxed);
         return Answer::TerminateNow;
     }
     if question::is_open() {
@@ -135,6 +137,9 @@ extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: &AnyObject) -> Answer {
 fn ask_later(question: Question) {
     let question = Cell::new(Some(question));
     let ask = RcBlock::new(move || {
+        if DECIDED.load(Relaxed) {
+            return; // a logout came first, and the loop runs once more before the app ends
+        }
         let may_quit = question.take().is_some_and(|question| question());
         ASKING.store(false, Relaxed);
         if may_quit && let Some(main) = MainThreadMarker::new() {
