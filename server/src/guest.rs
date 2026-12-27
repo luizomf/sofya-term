@@ -99,13 +99,13 @@ impl Guest {
         Ok(())
     }
 
-    /// Only one that knows how to look for something has any `matches`.
+    /// With what was found, if it knows what that is.
     pub fn show(&mut self, update: Update, extras: Extras, matches: Option<Matches>) -> io::Result<()> {
         self.pictures = extras.placements.iter().map(|placement| placement.picture).collect();
         self.tell(&match matches {
             _ if self.version < 3 => Reply::Update(update),
-            None => Reply::Screen(update, extras),
-            Some(matches) => Reply::Searched(update, extras, matches),
+            Some(matches) if self.version >= 4 => Reply::Searched(update, extras, matches),
+            _ => Reply::Screen(update, extras),
         })
     }
 

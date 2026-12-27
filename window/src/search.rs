@@ -90,8 +90,8 @@ impl Search {
                 self.all = false;
                 return Wanted::Nothing;
             }
-            _ => match typed {
-                Some(typed) if !typed.chars().any(char::is_control) && !modifiers.control_key() => self.insert(typed),
+            _ => match typed.filter(|_| !modifiers.control_key() && !modifiers.super_key()) {
+                Some(typed) if !typed.chars().any(char::is_control) => self.insert(typed),
                 _ => return Wanted::Nothing,
             },
         }
@@ -205,8 +205,14 @@ mod tests {
         assert_eq!(search.text(), "two ");
         press(&mut search, NamedKey::Backspace, ModifiersState::SUPER);
         assert_eq!(search.text(), "");
-        let control = search.press(&Key::Character("c".into()), Some("\u{3}"), ModifiersState::CONTROL);
-        assert_eq!((control, search.text()), (Wanted::Nothing, ""));
+        for (letter, text, modifiers) in [
+            ("c", "\u{3}", ModifiersState::CONTROL),
+            ("d", "d", ModifiersState::CONTROL),
+            ("d", "d", ModifiersState::SUPER),
+        ] {
+            let pressed = search.press(&Key::Character(letter.into()), Some(text), modifiers);
+            assert_eq!((pressed, search.text()), (Wanted::Nothing, ""), "that types nothing");
+        }
     }
 
     #[test]

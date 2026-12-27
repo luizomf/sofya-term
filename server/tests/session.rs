@@ -784,6 +784,37 @@ fn matches_go_from_the_newest_to_the_oldest_and_around() {
     window.until(|frame| found(frame) == (4, Some(3)) && rows(frame) == [0], "a new one, and the same one chosen");
 }
 
+/// As tmux, which keeps what scrolled away for itself.
+#[test]
+fn in_a_program_that_has_the_whole_screen_only_that_is_searched() {
+    let script = format!(
+        "{}; printf '\\033[?1049h\\033[Hfirst line\\r\\n\\nlast line'; read x; \
+                          printf '\\033[?1049l'; cat",
+        LINES.trim_end_matches("; cat")
+    );
+    let server = Server::start("search-whole", &sh(&script));
+    let mut window = server.window();
+    window.see("last line");
+    window.ask(&Request::Search("line".into()));
+    window.until(|frame| found(frame) == (2, None), "what's on the screen, and no more");
+    for (current, span) in [
+        (0, Span { row: 2, cols: [5, 8], current: true }),
+        (1, Span { row: 0, cols: [6, 9], current: true }),
+        (0, Span { row: 2, cols: [5, 8], current: true }),
+    ] {
+        window.ask(&Request::Seek(Seek::Older));
+        window.until(|frame| found(frame) == (2, Some(current)), "the next one");
+        assert!(window.frame.matches.as_ref().unwrap().spans.contains(&span), "{:?}", window.frame.matches);
+        assert!(window.frame.text().starts_with("first line"), "nothing moved");
+    }
+    window.type_in("\r");
+    window.until(|frame| found(frame).0 == 500, "the program is gone, and what was there before is back");
+    window.ask(&Request::Seek(Seek::Older));
+    window.until(|frame| found(frame).1.is_some(), "one of those");
+    window.type_in("typed");
+    window.see("typed");
+}
+
 #[test]
 fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
     let server = Server::start("search-new", &sh("echo word; cat"));

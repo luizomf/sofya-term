@@ -38,7 +38,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
 };
-use sofya_wire::{Colors, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State};
+use sofya_wire::{Colors, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State};
 
 use crate::{
     Outcome,
@@ -480,7 +480,7 @@ impl Session {
             self.grant()?;
             write_some(&mut self.pty, &mut self.outgoing)?;
             self.animate()?;
-            self.search()?;
+            self.search();
             self.show()?;
             if over {
                 return Ok(());
@@ -742,11 +742,30 @@ impl Session {
     }
 
     /// Looks on. What the shell printed since then is seen with the next frame.
-    fn search(&mut self) -> Outcome<()> {
+    fn search(&mut self) {
         if let Some(search) = self.search.as_mut().filter(|search| !search.done) {
-            self.stale |= search.go_on(&mut self.terminal)?;
+            match search.go_on(&mut self.terminal) {
+                Ok(news) => self.stale |= news,
+                Err(error) => self.give_up_search(&error),
+            }
         }
-        Ok(())
+    }
+
+    /// Nothing that goes wrong with it is worth a shell.
+    fn give_up_search(&mut self, error: &libghostty_vt::Error) {
+        eprintln!("a search failed: {error}");
+        self.search = None;
+        self.stale = true;
+    }
+
+    fn matches(&mut self) -> Option<Matches> {
+        match self.search.as_mut()?.matches(&self.terminal) {
+            Ok(matches) => Some(matches),
+            Err(error) => {
+                self.give_up_search(&error);
+                None
+            }
+        }
     }
 
     fn forget_progress(&mut self) -> Outcome<()> {
@@ -800,9 +819,10 @@ impl Session {
 
     /// Sends the window what changed, if it's time and it took the last one.
     fn show(&mut self) -> Outcome<()> {
-        if !self.stale || !self.wait_for_frame().is_zero() {
+        if !self.stale || !self.wait_for_frame().is_zero() || !self.guests.iter().any(Guest::ready) {
             return Ok(());
         }
+        let matches = self.matches();
         let Some(window) = self.guests.iter_mut().find(|guest| guest.ready()) else { return Ok(()) };
         let Shot { mut update, mut extras, images } =
             self.camera.shoot(&self.terminal, self.size.cell, window.fresh)?;
@@ -815,7 +835,6 @@ impl Session {
             let image = images.next().unwrap_or_default();
             window.has(placement.picture) || give(window, &self.terminal, image, placement.picture)
         });
-        let matches = self.search.as_mut().map(|search| search.matches(&self.terminal)).transpose()?;
         let wishes = self.terminal.effect_handler_mut::<Wishes>()?;
         extras.progress = wishes.progress.map(|(progress, _)| progress);
         // If it's gone, the next `poll` says so.
