@@ -1,5 +1,6 @@
 # Using Sofya
 
+- [Starting it](#starting-it) from a terminal, with a command or a session of its own
 - [Sessions](#sessions): what closing, quitting and restarting do to your shells
 - [Keys and mouse](#keys-and-mouse)
 - [Tabs and the title bar](#tabs-and-the-title-bar)
@@ -10,6 +11,26 @@
 - [Images](#images)
 - [tmux](#tmux)
 - [What programs see](#what-programs-see)
+
+## Starting it
+
+The app opens from Applications or the Dock. From a shell in Sofya, or with the path of the program:
+
+```sh
+sofya                                  # the shells you left, or a new one
+sofya -e ssh somewhere                 # something else than your shell
+sofya --session notes -e vim           # in a session with a name
+sofya --font-size 24
+sofya --shot window.ppm                # no window: a picture of it after two seconds
+sofya --help                           # the other options
+```
+
+`sofya -e` typed while the app runs opens a tab in the window that you used last: the one where you
+typed it, if it was in Sofya, tmux included. The tab starts in the same folder and with the same
+variables, and the terminal doesn't wait for it. An app that's busy, with a question for you perhaps, has
+half a minute to take the command. With another option before `-e` it's a window of its own, as when no app
+runs. Shells in Sofya find `sofya` by themselves, at the end of the `PATH`. Those of a tmux that was already
+running don't.
 
 ## Sessions
 
@@ -23,7 +44,7 @@ when its window is closed or crashes.
 | end one (Shift Command W) | that one ends; Sofya asks first if something runs in it |
 | quit (Command Q, or Quit in the Dock) | all end; Sofya asks first if something runs, or if some have no window |
 | quit, and answer with Enter | go on, and are there when you open Sofya again |
-| log out, or turn the Mac off | all end, and nothing asks |
+| turn the Mac off | all end; nothing asks, and nothing does when you log out either |
 
 After the Mac was turned off, the tabs are there the next time that you open Sofya, each with a new shell in
 the folder where the old one was. What ran in it is gone, unless the tab was opened with a command (`-e`): that
@@ -32,12 +53,6 @@ one runs again. What runs inside tmux goes on when you quit Sofya, since tmux ke
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build
 if the app was replaced meanwhile. Command T, Command N and Shift Command T work there too. Started by hand from a
 terminal, it leaves with its last window.
-
-`sofya -e` typed while the app runs opens a tab in the window that you used last, or in the one where you
-typed it, tmux included. The tab starts in the same folder and with the same variables, and the terminal
-doesn't wait for it. An app that's busy, with a question for you perhaps, has half a minute to take the command.
-With another option before `-e` it's a window of its own, as when no app runs. Shells in Sofya find `sofya` by
-themselves, at the end of the `PATH`. Those of a tmux that was already running don't.
 
 A command that fails keeps its tab open, with what it said: Enter runs it again, and Control D closes
 the tab. An ssh from before the network was up is one Enter away.
@@ -82,6 +97,9 @@ the tab. An ssh from before the network was up is one Enter away.
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 | Shift ← → ↑ ↓, Page Up, Page Down, Home, End | move the end of what is selected |
+
+The mouse selects, or goes to the program that asks for it, and the wheel goes through what scrolled away.
+The Option key on the left is Alt for programs.
 
 A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
 as Neovim does. Not through tmux, which would make an Alt of it, and spoil the line at a prompt.

@@ -15,7 +15,7 @@ cargo build --release    # both programs, which stay side by side in target/rele
 just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
 ```
 
-The server is meant to run on Linux too. It compiles for it, and nobody has run it there yet.
+The server is meant to run on Linux too, and nobody tried yet.
 
 A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
 the app that you use.
