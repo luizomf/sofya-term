@@ -1,7 +1,7 @@
 //! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
 //! typed there, and what to paint. The server does the looking.
 
-use sofya_wire::{MOST_MATCHES, Matches, Seek};
+use sofya_wire::{Matches, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
@@ -117,7 +117,6 @@ impl Shown {
             if looking && total == 0 {
                 return "…".into();
             }
-            let total = format!("{total}{}", if total < MOST_MATCHES { "" } else { "+" });
             current.map_or_else(|| format!("-/{total}"), |current| format!("{}/{total}", current + 1))
         });
         Self {
@@ -259,7 +258,6 @@ mod tests {
         };
         assert_eq!((count(7, None, true), count(7, Some(0), false)), ("-/7".into(), "1/7".into()));
         assert_eq!((count(0, None, true), count(0, None, false)), ("…".into(), "-/0".into()));
-        assert_eq!(count(MOST_MATCHES, Some(8), false), "9/100000+");
         assert_eq!(Shown::new(&typed("a"), "", None, false).count, "");
     }
 

@@ -16,8 +16,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Extras, Frame, Layer, Line, Look, MOST_MATCHES, Matches, Picture, Placement, Progress, Shape, Span,
-    State, Underline, Update,
+    Cell, Cursor, Extras, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Shape, Span, State,
+    Underline, Update,
 };
 pub use place::{Place, listen};
 pub use post::{Inbox, pack};

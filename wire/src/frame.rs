@@ -101,9 +101,6 @@ pub enum Layer {
     AboveText,
 }
 
-/// A search stops at so many.
-pub const MOST_MATCHES: u32 = 100_000;
-
 /// What a search has found so far, since version 4.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Matches {

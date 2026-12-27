@@ -785,16 +785,18 @@ impl Session {
     /// Looks on. What the shell printed since then is seen with the next frame.
     fn search(&mut self) {
         if let Some(search) = self.search.as_mut().filter(|search| !search.done) {
-            match search.go_on(&mut self.terminal) {
-                Ok(news) => self.stale |= news,
-                Err(error) => self.give_up_search(&error),
+            let news = search.go_on(&mut self.terminal);
+            match news.and_then(|news| Ok((news, search.is_too_much()?))) {
+                Ok((_, true)) => self.give_up_search("there are too many matches"),
+                Ok((news, false)) => self.stale |= news,
+                Err(error) => self.give_up_search(&error.to_string()),
             }
         }
     }
 
     /// Nothing that goes wrong with it is worth a shell.
-    fn give_up_search(&mut self, error: &libghostty_vt::Error) {
-        eprintln!("a search failed: {error}");
+    fn give_up_search(&mut self, why: &str) {
+        eprintln!("a search ended: {why}");
         self.search = None;
         self.stale = true;
     }
@@ -803,7 +805,7 @@ impl Session {
         match self.search.as_mut()?.matches(&self.terminal) {
             Ok(matches) => Some(matches),
             Err(error) => {
-                self.give_up_search(&error);
+                self.give_up_search(&error.to_string());
                 None
             }
         }

@@ -15,10 +15,12 @@ use libghostty_vt::{
     search::{MatchBuffer, Scroll, Search as Engine, Status},
     terminal::ScrollViewport,
 };
-use sofya_wire::{MOST_MATCHES, Matches, Seek, Span};
+use sofya_wire::{Matches, Seek, Span};
 
 /// How long to look before the shell and the window have their turn.
 const TURN: Duration = Duration::from_millis(4);
+/// Matches.
+const MOST: usize = 500_000;
 /// Rows at the top of a view that the window may write over.
 const COVERED: usize = 2;
 
@@ -43,6 +45,11 @@ impl Search {
         Ok(Self { engine, buffer: MatchBuffer::new(), current: None, seek: None, looked: false, done: false })
     }
 
+    /// Whether it found so many that they'd take the shell's time and gigabytes: a letter that's everywhere.
+    pub fn is_too_much(&self) -> Result<bool> {
+        Ok(self.engine.total_matches()? > MOST)
+    }
+
     /// The same text again changes nothing, and neither do capitals.
     pub fn look_for(&mut self, terminal: &mut Terminal<'_>, text: &str) -> Result<()> {
         self.engine.set_needle(terminal, text)?;
@@ -54,11 +61,6 @@ impl Search {
         (self.seek, self.done) = (Some(to), false);
     }
 
-    /// So many matches that the rest would only take memory.
-    fn is_full(&self) -> Result<bool> {
-        Ok(self.engine.total_matches()? >= MOST_MATCHES as usize)
-    }
-
     /// Takes its turn. True if it found something, or lost it, as lines come and the oldest ones go, or
     /// if now it's sure that there's nothing.
     pub fn go_on(&mut self, terminal: &mut Terminal<'static>) -> Result<bool> {
@@ -66,10 +68,6 @@ impl Search {
         self.engine.feed(terminal)?;
         loop {
             match self.engine.status()? {
-                _ if self.is_full()? => {
-                    self.done = true;
-                    break;
-                }
                 Status::Running => {
                     self.engine.tick()?;
                 }
@@ -116,7 +114,7 @@ impl Search {
         // The engine keeps where its matches are in the terminal's memory, and that's only good until
         // the next line. It may see that there's more to look through, too.
         self.engine.feed(terminal)?;
-        self.done = self.seek.is_none() && (self.engine.status()? == Status::Complete || self.is_full()?);
+        self.done = self.seek.is_none() && self.engine.status()? == Status::Complete;
         let current = self.engine.selected_index()?;
         let own = self.current.as_ref().filter(|_| current.is_some());
         let own = own.map(|own| own.point(Space::Viewport)).transpose()?.flatten();

@@ -13,8 +13,8 @@ use std::{
 };
 
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, MOST_MATCHES, Matches, Notice, Picture, Place, Pointer, Progress,
-    Reply, Request, Scroll, Seek, Size, Span, State, VERSIONS, pack,
+    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Place, Pointer, Progress, Reply, Request,
+    Scroll, Seek, Size, Span, State, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -799,16 +799,17 @@ fn what_scrolled_away_is_found_and_shown_with_what_is_around_it() {
 }
 
 #[test]
-fn a_search_that_finds_too_many_stops_there() {
+#[ignore = "it takes ten seconds to print so much: just test-slow"]
+fn a_search_that_finds_far_too_much_ends_and_the_next_one_begins() {
     let server =
-        Server::start("search-most", &sh("yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n 9000; echo end; cat"));
+        Server::start("search-most", &sh("yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n 14000; echo end; cat"));
     let mut window = server.window();
     window.see("end");
     window.ask(&Request::Search("x".into()));
-    window.until(|frame| found(frame).0 >= MOST_MATCHES, "as many as it counts");
-    window.ask(&Request::Seek(Seek::Older));
-    window.until(|frame| found(frame).1 == Some(0), "the newest");
-    assert!(found(&window.frame).0 < 2 * MOST_MATCHES, "of 342000");
+    window.until(|frame| found(frame).0 > 0, "some of them");
+    window.until(|frame| frame.matches.is_none(), "it gave up");
+    window.ask(&Request::Search("end".into()));
+    window.until(|frame| found(frame) == (1, None), "what's there once");
 }
 
 #[test]
