@@ -20,8 +20,9 @@ use sofya_wire::{Matches, Seek, Span};
 /// How long to look before the shell and the window have their turn.
 const TURN: Duration = Duration::from_millis(4);
 /// Matches. When lines go, the engine takes each of their matches out by moving all of the older ones, and
-/// nothing can stop it halfway: 50,000 at once take it half a second, and ten times as many a minute.
-const MOST: usize = 50_000;
+/// nothing can stop it halfway: 50,000 at once take it half a second, and ten times as many a minute. This
+/// many has room for one in every line that's kept.
+const MOST: usize = 32_000;
 /// Rows at the top of a view that the window may write over.
 const COVERED: usize = 2;
 
