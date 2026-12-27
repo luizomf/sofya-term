@@ -273,10 +273,11 @@ fn an_older_window_goes_on_with_a_newer_server() {
     server.window().until(|frame| frame.cursor.is_none() && frame.extras.caret == Some([5, 0]), "a hidden cursor");
 }
 
-/// As a script does to what it starts with `&`.
+/// As a script does to what it starts with `&`. The shell starts no program, since a Control C that comes
+/// just then may reach neither.
 #[test]
 fn control_c_works_though_who_started_the_server_ignores_it() {
-    let server = Server::start_as("deaf", &sh("trap 'echo over' INT; printf ready; sleep 60; sleep 60"), |server| {
+    let server = Server::start_as("deaf", &sh("trap 'echo over' INT; printf ready; read -r _; read -r _"), |server| {
         let mut deaf = Command::new("/bin/sh");
         deaf.args(["-c", "trap '' INT; exec \"$0\" \"$@\""]).arg(server.get_program()).args(server.get_args());
         deaf.envs(server.get_envs().filter_map(|(name, value)| Some((name, value?)))).stdin(Stdio::null());
@@ -390,9 +391,11 @@ fn the_program_starts_with_the_size_of_the_window() {
     server.window().see("10 40");
 }
 
+/// The loop ends with the server: a hangup that comes while it starts a program may be lost.
 #[test]
 fn a_resize_reaches_the_program_and_the_screen() {
-    let server = Server::start("resize", &sh("trap 'stty size' WINCH; echo ready; while :; do sleep 0.05; done"));
+    let server =
+        Server::start("resize", &sh("trap 'stty size' WINCH; echo ready; while kill -0 $PPID; do sleep 0.05; done"));
     let mut window = server.window();
     window.see("ready");
     window.ask(&Request::Resize(Size { cols: 30, rows: 6, ..SIZE }));
