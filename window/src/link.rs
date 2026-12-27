@@ -198,26 +198,25 @@ fn show(reply: Reply, frame: &mut Frame) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, io::Write, process, sync::mpsc, time::Instant};
+    use std::{fs, io::Write, sync::mpsc, time::Instant};
 
     use sofya_wire::{Cursor, Extras, Shape, Update};
 
     use super::*;
-    use crate::note::Note;
+    use crate::{folder::Folder, note::Note};
 
     const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 
     /// How a link attached to a server that wrote this down, and what it sent when it was asked to
     /// clear the screen.
     fn attached_to(said: &str) -> (u32, Option<Request>) {
-        let directory = env::temp_dir().join(format!("sofya-speaks-{}-{}", process::id(), said.len()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, said).unwrap();
         let claim = Claim::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
         let session = Session { name: "main".into(), stream, claim, place, note: Note::default() };
         Link::open(session, SIZE, |_| ()).unwrap().send(&Request::Clear);
-        fs::remove_dir_all(&directory).unwrap();
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
         let Some(Request::Attach { version, .. }) = inbox.take().unwrap() else { panic!("it attaches first") };
@@ -232,15 +231,15 @@ mod tests {
     }
 
     /// A link in a folder of its own, the server's end, and a lot to say.
-    fn stuck(name: &str) -> (Link, UnixStream, Place, Vec<Request>) {
-        let directory = env::temp_dir().join(format!("sofya-{name}-{}", process::id()));
-        let place = Place::inside(&directory, "main").unwrap();
+    fn stuck() -> (Folder, Link, UnixStream, Place, Vec<Request>) {
+        let folder = Folder::new();
+        let place = Place::inside(&folder, "main").unwrap();
         let claim = Claim::new(&place).unwrap();
         let (stream, server) = UnixStream::pair().unwrap();
         let session = Session { name: "main".into(), stream, claim, place: place.clone(), note: Note::default() };
         let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
         said.insert(2500, Request::Paste("a large one ".repeat(100_000)));
-        (Link::open(session, SIZE, |_| ()).unwrap(), server, place, said)
+        (folder, Link::open(session, SIZE, |_| ()).unwrap(), server, place, said)
     }
 
     /// What came to the server after the first message, until it's so many or the link ends.
@@ -255,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_busy_server_misses_nothing_though_the_tab_closed() {
-        let (link, mut server, place, said) = stuck("busy");
+        let (_folder, link, mut server, _, said) = stuck();
         for request in &said {
             link.send(request);
         }
@@ -263,12 +262,11 @@ mod tests {
         thread::sleep(Duration::from_millis(400));
         let heard = heard(&mut server, said.len());
         assert!(heard == said, "{} of {}", heard.len(), said.len());
-        fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn a_server_that_stops_reading_holds_nobody_and_never_does_the_rest() {
-        let (link, mut server, place, said) = stuck("stuck");
+        let (_folder, link, mut server, place, said) = stuck();
         let started = Instant::now();
         for request in &said {
             link.send(request);
@@ -279,7 +277,6 @@ mod tests {
         thread::sleep(Duration::from_secs(3));
         let heard = heard(&mut server, said.len());
         assert!(heard.len() < 2500 && said.starts_with(&heard), "{} of {}", heard.len(), said.len());
-        fs::remove_dir_all(place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -297,7 +294,7 @@ mod tests {
     #[test]
     fn a_link_that_nobody_looks_at_takes_its_time() {
         const SOON: Duration = Duration::from_millis(300);
-        let directory = env::temp_dir().join(format!("sofya-pace-{}", process::id()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         let claim = Claim::new(&place).unwrap();
         let (stream, mut server) = UnixStream::pair().unwrap();
@@ -323,18 +320,16 @@ mod tests {
         let start = Instant::now();
         drop(link);
         assert!(start.elapsed() < SOON, "it doesn't finish its nap first");
-        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
     fn only_a_server_out_of_reach_has_to_be_ended_by_hand() {
-        let directory = env::temp_dir().join(format!("sofya-explain-{}", process::id()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         let error = io::Error::other("vim didn't start");
         fs::write(&place.lock, "123 2").unwrap();
         assert_eq!(explain(&error, &place), "vim didn't start");
         fs::write(&place.lock, format!("123 {}", VERSIONS.end() + 1)).unwrap();
         assert!(explain(&error, &place).ends_with("kill 123"));
-        fs::remove_dir_all(&directory).unwrap();
     }
 }

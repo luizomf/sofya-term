@@ -111,17 +111,18 @@ pub fn push_apart<'a>(notes: impl Iterator<Item = &'a mut Note>) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process};
-
     use super::*;
+    use crate::folder::Folder;
 
-    fn place(name: &str) -> Place {
-        Place::inside(&env::temp_dir().join(format!("sofya-{name}-{}", process::id())), "main").unwrap()
+    fn place() -> (Folder, Place) {
+        let folder = Folder::new();
+        let place = Place::inside(&folder, "main").unwrap();
+        (folder, place)
     }
 
     #[test]
     fn a_note_reads_as_it_was_written() {
-        let place = place("note");
+        let (_folder, place) = place();
         assert_eq!(Note::read(&place), None);
         let plain = Note { window: u128::MAX, order: 7, shown: true, folder: None, command: vec![] };
         let folder = OsStr::from_bytes(b"/a folder/\n\xff").into();
@@ -136,19 +137,17 @@ mod tests {
         for broken in ["", "x", "x 1 2", "x 1 y 1", "x 1 2 1 and more"] {
             assert_eq!(Note::parse(broken.as_bytes()), None, "{broken}");
         }
-        fs::remove_dir_all(place.lock.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn what_was_forgotten_stays_so() {
-        let place = place("forget");
+        let (_folder, place) = place();
         let note = Note::default();
         note.write(&place);
         forget(&place);
         note.renew(&place);
         assert_eq!(Note::read(&place), None);
         forget(&place);
-        fs::remove_dir_all(place.lock.parent().unwrap()).unwrap();
     }
 
     #[test]

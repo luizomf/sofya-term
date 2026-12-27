@@ -318,6 +318,7 @@ pub mod tests {
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
 
     use super::*;
+    use crate::folder::Folder;
 
     /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
     /// this one: a program that another test starts may get hold of a listener, and answer for it.
@@ -334,7 +335,7 @@ pub mod tests {
 
     #[test]
     fn a_server_says_who_it_is_and_what_it_speaks() {
-        let directory = env::temp_dir().join(format!("sofya-server-{}", std::process::id()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         for (said, understood) in [
             ("", (None, 1..=1)),
@@ -345,12 +346,11 @@ pub mod tests {
             fs::write(&place.lock, said).unwrap();
             assert_eq!(server(&place), understood, "{said:?}");
         }
-        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
     fn a_number_counts_only_while_its_server_answers() {
-        let directory = env::temp_dir().join(format!("sofya-alive-{}", std::process::id()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         fs::write(&place.lock, "123 2").unwrap();
         assert_eq!(alive(&place), None);
@@ -359,12 +359,11 @@ pub mod tests {
         fs::remove_file(&place.socket).unwrap();
         let _listener = UnixListener::bind(&place.socket).unwrap();
         assert_eq!(alive(&place), Some(123));
-        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
     fn a_session_has_one_window_at_a_time() {
-        let directory = env::temp_dir().join(format!("sofya-claim-{}", std::process::id()));
+        let directory = Folder::new();
         let place = Place::inside(&directory, "main").unwrap();
         let first = Claim::new(&place).unwrap();
         assert!(first.hold());
@@ -378,6 +377,5 @@ pub mod tests {
             assert!(Instant::now() < end, "the first window closed, or crashed");
             thread::yield_now();
         }
-        fs::remove_dir_all(&directory).unwrap();
     }
 }

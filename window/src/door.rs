@@ -155,19 +155,15 @@ fn hear<T: DeserializeOwned>(stream: &mut UnixStream) -> io::Result<Option<T>> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, ffi::OsString, fs, os::unix::ffi::OsStringExt, process, sync::mpsc};
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt, sync::mpsc};
 
     use super::*;
-    use crate::sessions::tests::abandon;
+    use crate::{folder::Folder, sessions::tests::abandon};
 
-    fn place(name: &str) -> PathBuf {
-        let directory = env::temp_dir().join(format!("sofya-door-{name}-{}", process::id()));
-        fs::create_dir_all(&directory).unwrap();
-        directory.join("door")
-    }
-
-    fn leave(door: &Path) {
-        fs::remove_dir_all(door.parent().unwrap()).unwrap();
+    fn place() -> (Folder, PathBuf) {
+        let folder = Folder::new();
+        let door = folder.join("door");
+        (folder, door)
     }
 
     /// Opens a door whose app does as it's told.
@@ -185,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_command_arrives_as_it_was_typed() {
-        let door = place("errand");
+        let (_folder, door) = place();
         let odd = OsString::from_vec(vec![b'a', 0xff, b'\n']);
         let errand = Errand {
             command: vec!["ssh".into(), "".into(), odd.clone()],
@@ -196,20 +192,18 @@ mod tests {
         let told = app(&door, Some(Ok(())));
         assert_eq!(ask(&door, &Ask::Open(errand.clone())), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Open(errand));
-        leave(&door);
     }
 
     #[test]
     fn whoever_asks_hears_what_went_wrong() {
-        let door = place("wrong");
+        let (_folder, door) = place();
         app(&door, Some(Err("there are too many")));
         assert_eq!(ask(&door, &Ask::Door), Some(Err("there are too many".into())));
-        leave(&door);
     }
 
     #[test]
     fn a_stranger_costs_nothing_but_its_own_call() {
-        let door = place("stranger");
+        let (_folder, door) = place();
         let told = app(&door, Some(Ok(())));
         let mut stranger = UnixStream::connect(&door).unwrap();
         stranger.write_all(&[3, 0, 0, 0, 99, 99, 99]).unwrap();
@@ -217,25 +211,23 @@ mod tests {
         assert_eq!(answer, None, "from a build that asks for more than this one knows");
         assert_eq!(ask(&door, &Ask::Door), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Door);
-        leave(&door);
     }
 
     #[test]
     fn an_app_that_stays_keeps_the_door() {
-        let door = place("keep");
+        let (_folder, door) = place();
         let first = app(&door, Some(Ok(())));
         let second = app(&door, Some(Ok(())));
         assert_eq!(first.recv().unwrap(), Ask::Door, "asked for by the second");
         ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
         assert_eq!(first.recv().unwrap(), Ask::Open(Errand::default()));
         assert!(second.try_recv().is_err());
-        leave(&door);
     }
 
     /// An old build with no window hangs up instead of answering, and is gone a moment later.
     #[test]
     fn an_app_that_leaves_gives_its_door_to_the_one_that_asked() {
-        let door = place("leave");
+        let (_folder, door) = place();
         let old = listen(&door).unwrap();
         let old = thread::spawn(move || {
             let (mut stream, _) = old.accept().unwrap();
@@ -248,20 +240,18 @@ mod tests {
         assert_eq!(old.join().unwrap(), Some(Ask::Door));
         ask(&door, &Ask::Open(Errand::default())).unwrap().unwrap();
         assert_eq!(new.recv().unwrap(), Ask::Open(Errand::default()));
-        leave(&door);
     }
 
     #[test]
     fn a_command_is_for_the_caller_when_the_app_leaves_instead() {
-        let door = place("left");
+        let (_folder, door) = place();
         app(&door, None);
         assert_eq!(ask(&door, &Ask::Open(Errand::default())), None);
-        leave(&door);
     }
 
     #[test]
     fn a_command_that_nobody_takes_is_given_up_and_not_run_later() {
-        let door = place("busy");
+        let (_folder, door) = place();
         let (tell, told) = mpsc::channel();
         open(&door, move |ask, caller| tell.send((ask, caller)).unwrap_or_default()).unwrap();
         let moment = Duration::from_millis(50);
@@ -283,12 +273,11 @@ mod tests {
             asks.join().unwrap()
         });
         assert_eq!(answered, Some(Ok(())));
-        leave(&door);
     }
 
     #[test]
     fn of_those_that_start_at_once_one_has_the_door_and_all_can_reach_it() {
-        let door = place("many");
+        let (_folder, door) = place();
         abandon(&door);
         let (tell, told) = mpsc::channel();
         thread::scope(|scope| {
@@ -306,17 +295,15 @@ mod tests {
         let asked: Vec<_> = told.try_iter().collect();
         assert_eq!(asked.len(), 7, "each of the others asked: {asked:?}");
         assert!(asked.iter().all(|(app, _)| *app == asked[0].0), "the same one: {asked:?}");
-        leave(&door);
     }
 
     /// One that crashed left its door behind.
     #[test]
     fn a_door_that_nobody_minds_is_taken() {
-        let door = place("dead");
+        let (_folder, door) = place();
         abandon(&door);
         let told = app(&door, Some(Ok(())));
         ask(&door, &Ask::Door).unwrap().unwrap();
         assert_eq!(told.recv().unwrap(), Ask::Door);
-        leave(&door);
     }
 }

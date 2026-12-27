@@ -206,16 +206,15 @@ fn has_script(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::{
-        env, fs,
+        fs,
         os::unix::{net::UnixListener, process::ExitStatusExt},
-        process,
     };
 
     use super::*;
-    use crate::note::Note;
+    use crate::{folder::Folder, note::Note};
 
     fn server(process: u32, seen: bool) -> Server {
-        let place = Place::inside(&env::temp_dir().join(format!("sofya-busy-{}", process::id())), "main").unwrap();
+        let place = Place::inside(&Folder::new(), "main").unwrap();
         Server { place, process, seen }
     }
 
@@ -326,7 +325,7 @@ mod tests {
     /// A program that runs nothing stands for a server whose shell waits.
     #[test]
     fn ending_one_shell_leaves_the_others() {
-        let directory = env::temp_dir().join(format!("sofya-end-{}", process::id()));
+        let directory = Folder::new();
         let [mut one, mut other] = [(); 2].map(|()| Command::new("/bin/sleep").arg("100").spawn().unwrap());
         let [mine, theirs, left] = ["main", "2", "3"].map(|name| Place::inside(&directory, name).unwrap());
         fs::write(&mine.lock, format!("{} 5", one.id())).unwrap();
@@ -343,6 +342,5 @@ mod tests {
         assert_eq!((Note::read(&mine), Note::read(&theirs)), (None, Some(Note::default())), "and may come back");
         other.kill().unwrap();
         other.wait().unwrap();
-        fs::remove_dir_all(&directory).unwrap();
     }
 }

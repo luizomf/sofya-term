@@ -59,13 +59,12 @@ impl Build {
 
 #[cfg(test)]
 mod tests {
-    use std::process;
-
     use super::*;
+    use crate::folder::Folder;
 
     #[test]
     fn a_build_knows_when_another_took_its_place() {
-        let directory = env::temp_dir().join(format!("sofya-build-{}", process::id()));
+        let directory = Folder::new();
         let app = |name: &str| directory.join(name).join("Contents/MacOS/sofya");
         for name in ["Sofya.app", "new/Sofya.app"] {
             fs::create_dir_all(app(name).parent().unwrap()).unwrap();
@@ -79,6 +78,5 @@ mod tests {
         assert!(build.is_old());
         let new = Build::of(app("Sofya.app")).unwrap();
         assert!(!new.is_old(), "it doesn't give way in turn");
-        fs::remove_dir_all(&directory).unwrap();
     }
 }

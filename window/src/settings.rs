@@ -176,14 +176,14 @@ impl Wrong<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::process;
+    use std::process::Command;
 
     use super::*;
+    use crate::folder::Folder;
 
     /// What a file with this in it says, beside a theme.
-    fn said(name: &str, text: &str) -> (Settings, Vec<String>) {
-        let folder = env::temp_dir().join(format!("sofya-settings-{name}-{}", process::id()));
-        fs::create_dir_all(&folder).unwrap();
+    fn said(text: &str) -> (Settings, Vec<String>) {
+        let folder = Folder::new();
         let mut colors = Map::new();
         OWN.with(|name| {
             colors.insert(name.into(), "#0a0B0c".into());
@@ -199,7 +199,6 @@ mod tests {
         fs::write(&file, text).unwrap();
         let (settings, wrong) = read(&file);
         assert_eq!(fs::read_to_string(&file).unwrap(), text, "it's theirs");
-        fs::remove_dir_all(&folder).unwrap();
         let folder = format!("{}/", folder.display());
         (settings, wrong.into_iter().map(|line| line.replace(&folder, "")).collect())
     }
@@ -207,13 +206,12 @@ mod tests {
     #[test]
     fn with_no_file_it_looks_as_it_likes() {
         assert_eq!(read(Path::new("/no/such/file")), (Settings::default(), vec![]));
-        assert_eq!(said("empty", "{}"), (Settings::default(), vec![]));
+        assert_eq!(said("{}"), (Settings::default(), vec![]));
     }
 
     #[test]
     fn the_theme_and_the_font_are_the_ones_in_the_file() {
-        let (settings, wrong) =
-            said("all", r#"{ "theme": "whole.json", "font": { "family": "Courier New", "size": 14.5 } }"#);
+        let (settings, wrong) = said(r#"{ "theme": "whole.json", "font": { "family": "Courier New", "size": 14.5 } }"#);
         assert_eq!(wrong, Vec::<String>::new());
         assert_eq!((settings.family.as_deref(), settings.size), (Some("Courier New"), 14.5));
         let Theme { colors, selected } = settings.theme;
@@ -223,10 +221,9 @@ mod tests {
 
     #[test]
     fn what_is_no_file_or_too_large_is_said_and_holds_nothing() {
-        let folder = env::temp_dir().join(format!("sofya-settings-odd-{}", process::id()));
-        fs::create_dir_all(&folder).unwrap();
+        let folder = Folder::new();
         let (pipe, large) = (folder.join("pipe"), folder.join("large"));
-        assert!(process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+        assert!(Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
         fs::write(&large, vec![b' '; usize::try_from(LARGEST).unwrap() + 1]).unwrap();
         for (path, wrong) in [
             (Path::new("/dev/zero"), "isn't a file"),
@@ -237,13 +234,11 @@ mod tests {
             let (settings, found) = read(path);
             assert!(settings == Settings::default() && found[0].contains(wrong), "{found:?}");
         }
-        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
     fn what_is_wrong_is_named_and_the_rest_counts() {
         let (settings, wrong) = said(
-            "wrong",
             r#"{ "theme": "half.json", "opacity": 1, "font": { "family": "No Such Font", "size": 14, "weight": 1 } }"#,
         );
         let started = |start: &str| wrong.iter().any(|line| line.starts_with(start));
@@ -264,15 +259,15 @@ mod tests {
 
     #[test]
     fn a_file_that_makes_no_sense_changes_nothing() {
-        for (name, text, start) in [
-            ("broken", "{ \"theme\": ", "settings.json: EOF"),
-            ("list", "[]", "settings.json: invalid type"),
-            ("size", r#"{ "font": { "size": 1000 } }"#, "settings.json: font.size "),
-            ("words", r#"{ "font": "Menlo" }"#, "settings.json: font "),
-            ("number", r#"{ "theme": 1 }"#, "settings.json: theme "),
-            ("away", r#"{ "theme": "no.json" }"#, "no.json: it isn't there"),
+        for (text, start) in [
+            ("{ \"theme\": ", "settings.json: EOF"),
+            ("[]", "settings.json: invalid type"),
+            (r#"{ "font": { "size": 1000 } }"#, "settings.json: font.size "),
+            (r#"{ "font": "Menlo" }"#, "settings.json: font "),
+            (r#"{ "theme": 1 }"#, "settings.json: theme "),
+            (r#"{ "theme": "no.json" }"#, "no.json: it isn't there"),
         ] {
-            let (settings, wrong) = said(name, text);
+            let (settings, wrong) = said(text);
             assert_eq!(settings, Settings::default(), "{text}");
             assert!(wrong.len() == 1 && wrong[0].starts_with(start), "{wrong:?}");
         }

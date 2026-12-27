@@ -150,17 +150,17 @@ pub fn one_line(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, os::unix::net::UnixStream, process, sync::mpsc};
+    use std::{os::unix::net::UnixStream, sync::mpsc};
 
     use sofya_wire::{Inbox, Reply, Update, pack};
 
     use super::*;
-    use crate::sessions::Claim;
+    use crate::{folder::Folder, sessions::Claim};
 
-    /// A tab, the server's end of its link, and what the app is told.
-    fn open(directory: &str) -> (Tab, UnixStream, mpsc::Receiver<Told>) {
-        let directory = env::temp_dir().join(format!("sofya-{directory}-{}", process::id()));
-        let place = Place::inside(&directory, "main").unwrap();
+    /// Its folder, a tab, the server's end of its link, and what the app is told.
+    fn open() -> (Folder, Tab, UnixStream, mpsc::Receiver<Told>) {
+        let folder = Folder::new();
+        let place = Place::inside(&folder, "main").unwrap();
         let claim = Claim::new(&place).unwrap();
         assert!(claim.hold());
         let (stream, server) = UnixStream::pair().unwrap();
@@ -168,19 +168,18 @@ mod tests {
         let note = Note { window: 1, ..Note::default() };
         let session = Session { name: "main".into(), stream, claim, place, note };
         let tab = Tab::open(session, GRID, move |news| tell.send(news).unwrap_or_default()).unwrap();
-        (tab, server, told)
+        (folder, tab, server, told)
     }
 
     const GRID: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 
     #[test]
     fn a_program_hears_once_of_each_new_size() {
-        let (mut tab, mut server, _told) = open("tab-size");
+        let (_folder, mut tab, mut server, _told) = open();
         let shorter = Size { rows: 23, ..GRID };
         for grid in [GRID, shorter, shorter, GRID, GRID] {
             tab.fit(grid);
         }
-        fs::remove_dir_all(tab.place.socket.parent().unwrap()).unwrap();
         drop(tab);
         let mut inbox = Inbox::default();
         while inbox.fill(&mut server).unwrap() {}
@@ -191,18 +190,16 @@ mod tests {
 
     #[test]
     fn a_closed_tab_leaves_its_session_to_the_next_one() {
-        let (tab, _server, _told) = open("tab-claim");
+        let (_folder, tab, _server, _told) = open();
         let next = Claim::new(&tab.place).unwrap();
         assert!(!next.hold());
-        let directory = tab.place.socket.with_file_name("");
         drop(tab);
         assert!(next.hold(), "at once, or it couldn't be brought back");
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn a_tab_that_is_over_does_not_come_back_unless_another_window_took_it() {
-        let (tab, _server, _told) = open("tab-over");
+        let (_folder, tab, _server, _told) = open();
         assert_eq!(Note::read(&tab.place), Some(tab.note.clone()));
         let theirs = Note { window: 2, ..Note::default() };
         theirs.write(&tab.place);
@@ -211,12 +208,11 @@ mod tests {
         tab.note.write(&tab.place);
         tab.forget_note();
         assert_eq!(Note::read(&tab.place), None);
-        fs::remove_dir_all(tab.place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn a_tab_is_named_by_its_program() {
-        let (mut tab, mut server, told) = open("tab-title");
+        let (_folder, mut tab, mut server, told) = open();
         assert_eq!(tab.title(), NAME);
         for (title, shown) in [("vim\n", "vim"), ("", NAME)] {
             let mut bytes = vec![];
@@ -227,7 +223,6 @@ mod tests {
             assert_eq!(tab.title(), shown);
             assert!(!tab.takes_title(), "the same one");
         }
-        fs::remove_dir_all(tab.place.socket.parent().unwrap()).unwrap();
     }
 
     #[test]

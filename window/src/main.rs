@@ -11,6 +11,8 @@ mod chrome;
 mod crowd;
 mod door;
 mod fit;
+#[cfg(test)]
+mod folder;
 mod font;
 mod glyphs;
 mod icons;

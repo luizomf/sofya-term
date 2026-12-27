@@ -1126,12 +1126,12 @@ pub fn grid_size([width, height]: [u32; 2], origin: [i16; 2], cell: [u16; 2]) ->
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, os::unix::net::UnixStream, process};
+    use std::os::unix::net::UnixStream;
 
     use sofya_wire::Place;
 
     use super::*;
-    use crate::{note::Note, sessions::Claim};
+    use crate::{folder::Folder, note::Note, sessions::Claim};
 
     #[test]
     fn a_wheel_that_turns_slowly_turns_all_the_same() {
@@ -1188,7 +1188,7 @@ mod tests {
 
     #[test]
     fn tabs_come_back_together_and_in_their_order() {
-        let directory = env::temp_dir().join(format!("sofya-gather-{}", process::id()));
+        let directory = Folder::new();
         let session = |(name, window, order, shown): (&str, u128, u32, bool)| {
             let place = Place::inside(&directory, name).unwrap();
             let claim = Claim::new(&place).unwrap();
@@ -1208,6 +1208,5 @@ mod tests {
         assert_eq!(gather(&found), ["5 2 1", "3 4 main 1"]);
         let unknown = [("main", 0, 0, false), ("2", 0, 0, false)];
         assert_eq!(gather(&unknown), ["main 0", "2 0"], "one window for each, as an older Sofya left them");
-        fs::remove_dir_all(&directory).unwrap();
     }
 }
