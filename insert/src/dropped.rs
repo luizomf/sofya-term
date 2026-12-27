@@ -150,14 +150,21 @@ fn escaped(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
+    use std::{
+        process::Command,
+        sync::{Mutex, PoisonError},
+    };
 
     use objc2::runtime::ProtocolObject;
 
     use super::*;
 
+    /// The app only uses clipboards on its main thread, and two threads at once make macOS fail now and then.
+    static CLIPBOARDS: Mutex<()> = Mutex::new(());
+
     /// A clipboard of its own, with what each item is, and the text for it.
     fn pasted(items: &[&[(&NSPasteboardType, &str)]]) -> Option<String> {
+        let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
         let board = NSPasteboard::pasteboardWithUniqueName();
         let items: Vec<_> = items
             .iter()
@@ -186,6 +193,7 @@ mod tests {
 
     #[test]
     fn what_is_copied_is_all_that_there_is_to_paste() {
+        let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
         let board = NSPasteboard::pasteboardWithUniqueName();
         for text in ["one", "", "two\nlines, é and 👋"] {
             assert!(write(&board, text));
