@@ -92,6 +92,12 @@ impl SavedTab {
         Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some() }.find(panes)
     }
 
+    /// Whether its user can go back from it to this window, a terminal that nobody named.
+    pub fn has_behind(&self, pane: &Pane) -> bool {
+        self.shell == Some(pane.number)
+            || self.before.as_ref().is_some_and(|spot| spot.plain && spot.pane == pane.number)
+    }
+
     /// Whether it's about this session.
     pub fn is_of(&self, pane: &Pane) -> bool {
         if self.folder.is_some() { self.pane == pane.number } else { self.session == pane.session }

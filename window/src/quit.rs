@@ -1,6 +1,7 @@
 //! What ends shells, and asks first when something runs in them: Command Q puts them all to sleep, and
 //! Control B one, or ends it for good as Shift Command W does. Command Q asks too when some have no tab:
-//! they're easily forgotten. Those that nobody named and that only wait aren't missed, and leave the list.
+//! they're easily forgotten. Of these, those that nobody named and that only wait aren't missed, and leave the list,
+//! unless their user leaves what runs.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,7 +16,12 @@ use std::{
 use sofya_app::{Question, ask};
 use sofya_panes::{List, SHELLS};
 
-use crate::{Outcome, question::confirm, report, saved::Saved};
+use crate::{
+    Outcome,
+    question::confirm,
+    report,
+    saved::{Saved, SavedTab},
+};
 
 /// The server of a pane, and whether somebody sees what it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +45,9 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
     let mut found = vec![];
     for pane in &panes {
         if let Some(process) = list.process(pane.number) {
-            let has_tab = tabs.iter().any(|tab| tab.is_of(pane) || tab.session == pane.session);
+            // The terminal that a tab was before its session is a part of it.
+            let is_in = |tab: &SavedTab| tab.is_of(pane) || tab.session == pane.session || tab.has_behind(pane);
+            let has_tab = tabs.iter().any(is_in);
             let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
             // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits.
             let is_leftover = !has_tab && list.is_idle_plain(pane.number);
@@ -60,13 +68,7 @@ pub fn before_quitting() -> Option<Question> {
             leave(leftovers);
             return end_all(&found).map(|()| None);
         };
-        let ask: Question = Box::new(move || {
-            let may = may_quit(&question, &details, &found);
-            if may {
-                leave(leftovers);
-            }
-            may
-        });
+        let ask: Question = Box::new(move || may_quit(&question, &details, &found, leftovers));
         Ok(Some(ask))
     });
     asked.unwrap_or_else(|error| {
@@ -75,6 +77,7 @@ pub fn before_quitting() -> Option<Question> {
     })
 }
 
+/// Has them end as the app leaves.
 fn leave(leftovers: Vec<Server>) {
     *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner) = leftovers;
 }
@@ -99,18 +102,20 @@ pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
     });
 }
 
-/// Whether it's what the user wants, now that the shells are gone, or stay.
-fn may_quit(question: &str, details: &str, found: &[Server]) -> bool {
+/// Whether it's what the user wants, now that the shells are gone, or stay. Who leaves them leaves the `leftovers` too,
+/// of which the question says nothing.
+fn may_quit(question: &str, details: &str, found: &[Server], leftovers: Vec<Server>) -> bool {
     let answers = match found {
         [_] => ["Quit and Leave It", "Quit and End It"],
         _ => ["Quit and Leave Them", "Quit and End Them"],
     };
     // Enter is for what can be undone: Command Q is beside Command W.
     let answer = ask(question, details, &answers);
-    if answer == Some(1)
-        && let Err(error) = end_all(found)
-    {
-        report(&*error); // those that are left come back with the next window
+    if answer == Some(1) {
+        leave(leftovers);
+        if let Err(error) = end_all(found) {
+            report(&*error); // those that are left come back with the next window
+        }
     }
     answer.is_some()
 }

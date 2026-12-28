@@ -32,6 +32,7 @@ impl App {
         let folder = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
+        fs::create_dir(folder.join("home")).unwrap();
         let hide = folder.join("hide.dylib");
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hide.m");
         let mut clang = Command::new("clang");
@@ -45,6 +46,7 @@ impl App {
     fn start(folder: &Path) -> Child {
         let mut sofya = Command::new(SOFYA);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
+        sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST");
         sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
     }
@@ -123,10 +125,22 @@ impl App {
         self.press("17 t", "shift+command");
     }
 
+    fn until_in_list(&self, what: &str, pane: u32) {
+        let end = Instant::now() + PATIENCE;
+        while !self.list().contains(&pane) {
+            assert!(Instant::now() < end, "{what}: {:?}", self.list());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Has something run in the tab that shows, until it ends.
     fn keep_busy(&mut self) {
+        self.keep_busy_for("1000");
+    }
+
+    fn keep_busy_for(&mut self, seconds: &str) {
         let busy = self.folder.join("busy");
-        self.say(&format!("text : > {}; sleep 1000", busy.display()));
+        self.say(&format!("text : > {}; sleep {seconds}", busy.display()));
         let end = Instant::now() + PATIENCE;
         while !busy.exists() {
             assert!(Instant::now() < end, "no shell");
@@ -899,17 +913,31 @@ fn a_closed_tab_comes_back_in_its_place_with_a_new_shell_in_its_folder() {
     app.until_the_shell_answers();
     app.close_tab();
     app.reopen_tab();
-    app.until_panes("whichever it is", &[1, 5, 8, 4]);
     app.until_the_shell_answers();
     app.keep_busy();
     app.close_tab();
     app.until_panes("something runs in it", &[1, 5, 4]);
+    let back = app.list().into_iter().find(|pane| *pane > 5).unwrap(); // the same as before, or a new one
     app.reopen_tab();
-    app.until_panes("the same one", &[1, 5, 8, 4]);
+    app.until_panes("the same one", &[1, 5, u64::from(back), 4]);
+}
+
+/// A tab like any other, whose user closes it while something runs there that ends a little later.
+fn close_one_that_ends_later(app: &mut App, pane: u32) {
+    app.open_tab();
+    app.until_in_list("another", pane);
+    app.until_the_shell_answers();
+    app.keep_busy_for("5");
+    app.close_tab();
+    let end = Instant::now() + PATIENCE;
+    while !app.list.is_idle_plain(pane) {
+        assert!(app.list.has(pane) && Instant::now() < end, "something ran there");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
-fn quitting_keeps_the_tabs_and_what_runs_and_nothing_else_that_nobody_named() {
+fn quitting_keeps_the_tabs_with_what_is_behind_them_and_what_runs_and_nothing_else_that_nobody_named() {
     let mut app = App::open("quit");
     let first = sofya_panes::name_after(Some(&app.folder));
     let first = first.as_str();
@@ -920,24 +948,113 @@ fn quitting_keeps_the_tabs_and_what_runs_and_nothing_else_that_nobody_named() {
     app.type_in("new -s garden");
     app.until("with a plain one behind it", &[first, "garden"], 3);
     app.until_the_shell_answers();
-    assert_eq!(app.list(), [1, 2, 3], "it's there to go back to");
+    close_one_that_ends_later(&mut app, 4);
     app.quit();
     assert!(!app.folder.join("asked").exists(), "nobody would miss it");
-    assert_eq!((app.list(), app.servers()), (vec![1, 3], vec![None, None]));
+    assert_eq!((app.list(), app.servers()), (vec![1, 2, 3], vec![None; 3]));
 
     app.open_again();
     app.until("they're back", &[first, "garden"], 3);
     app.until_the_shell_answers();
+    app.say("prefix 2 d");
+    app.until_panes("the terminal where it was typed", &[1, 2]);
+    app.until_the_shell_answers();
+    app.say("prefix 37 L");
+    app.until_panes("the session again", &[1, 3]);
+    app.until_the_shell_answers();
     app.open_tab();
-    app.until_list("another", &[1, 3, 4]);
+    app.until_list("another", &[1, 2, 3, 5]);
     app.keep_busy();
     app.close_tab();
     app.until("closed", &[first, "garden"], 3);
     app.run(&["new", "-d", "-s", "barn"]);
     app.quit();
     let asked = fs::read_to_string(app.folder.join("asked")).unwrap();
-    assert!(asked.contains("Quit Sofya with 2 shells open?"), "one of them with no tab: {asked}");
-    assert_eq!((app.list(), app.servers()), (vec![1, 3, 4, 5], vec![None; 4]), "something ran there");
+    assert!(asked.contains("Quit Sofya with 3 shells open?"), "the first tab sleeps, and one has no tab: {asked}");
+    assert_eq!((app.list(), app.servers()), (vec![1, 2, 3, 5, 6], vec![None; 5]), "something ran there");
+}
+
+#[test]
+fn whoever_quits_and_leaves_what_runs_leaves_everything() {
+    let mut app = App::open("leaves");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    close_one_that_ends_later(&mut app, 2);
+    app.open_tab();
+    app.until_list("another", &[1, 2, 3]);
+    app.until_the_shell_answers();
+    app.type_in("new -s garden");
+    app.until("with a plain one behind it", &[&first, "garden"], 4);
+    app.until_the_shell_answers();
+    app.keep_busy();
+    let before = (app.list(), app.servers());
+    fs::write(app.folder.join("leave"), "").unwrap();
+    app.quit();
+    assert!(app.folder.join("asked").exists());
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((app.list(), app.servers()), before);
+    assert_eq!(app.list(), [1, 2, 3, 4]);
+    assert!(before.1.iter().all(Option::is_some));
+}
+
+/// It goes from its terminal to another, and from there to a session.
+#[test]
+fn what_a_tab_was_ends_with_the_tab_and_not_before() {
+    let mut app = App::open("hops");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.run(&["new", "-d", "-s", "garden"]);
+    app.open_tab();
+    app.until_list("another", &[1, 2, 3]);
+    app.until_the_shell_answers();
+    app.keep_busy_for("5");
+    app.close_tab();
+    app.until("something runs there", &[&first], 1);
+    app.until_the_shell_answers();
+    app.type_in("attach -t %3");
+    app.until_panes("the other terminal", &[3]);
+    app.until_the_shell_answers();
+    app.type_in("attach -t garden");
+    app.until_panes("the session", &[2]);
+    app.until_the_shell_answers();
+    thread::sleep(Duration::from_millis(1500)); // longer than it takes to go
+    assert_eq!(app.list(), [1, 2, 3]);
+    assert!(app.servers().iter().all(Option::is_some));
+
+    app.open_tab();
+    app.until_list("one to stay", &[1, 2, 3, 4]);
+    app.until_the_shell_answers();
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until_list("both of them, and not the session", &[2, 4]);
+}
+
+/// Its shell runs whatever its user has it run first, and nobody typed any of it.
+#[test]
+fn a_tab_that_is_closed_as_it_opens_goes_too() {
+    let mut app = App::open("starts");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    fs::write(app.folder.join("home/.profile"), "for each in 1 2 3 4 5; do sleep 0.2; done\n").unwrap();
+    app.open_tab();
+    app.until("another", &[&first, &format!("{first}-2")], 2);
+    app.close_tab();
+    app.until_list("it's gone", &[1]);
+
+    app.open_tab();
+    app.until_list("another", &[1, 3]);
+    app.close_tab();
+    let start = Instant::now();
+    app.reopen_tab();
+    app.until_panes("whoever wants it back doesn't wait for that", &[1, 3]);
+    assert!(start.elapsed() < Duration::from_millis(700), "{:?}", start.elapsed());
+    app.until_the_shell_answers();
+    app.press("18 1", "command");
+    thread::sleep(Duration::from_millis(3000));
+    assert_eq!(app.list(), [1, 3], "it has a tab");
 }
 
 #[test]

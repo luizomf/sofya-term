@@ -73,7 +73,8 @@ Where the key begins with Control B, let go of it and then press the other.
 Closing a tab ends nothing that runs: its windows go on, out of sight, and the panel has them. Only a tab that is still
 just a terminal, with its shell at the prompt, ends with it, and leaves no window behind; Shift Command T brings it back
 with a new shell in the same folder. The same happens to the terminal that a tab was before it showed a session, once the
-tab is closed. If Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
+tab is closed, and not before. Something in the background keeps it too, whoever runs it (`sudo`), and so does a shell that is
+busy with a loop or a `read` of its own. If Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
 its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
@@ -83,6 +84,8 @@ terminal, a tmux, a script.
 
 Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
 tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on.
+
+`sofya attach -t %17` shows a tab that is only a terminal in another, and gives it no name: it goes on being one.
 
 A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same
 tab. If there's none, it takes you to one of this session where you never were, such as those of `new-window -d`, and
@@ -99,8 +102,9 @@ something there has the whole screen, as a tmux does, and an editor too; at a pr
 other program, and for a tmux at the other side that was told not to take the whole screen, press it twice to send one.
 
 Quitting puts every window to sleep, and asks first if something runs or a session has no tab; Enter there leaves them
-all running. The tabs that are only terminals come back too. One that no tab has, and that only waits, ends without a
-question. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
+all running. The tabs that are only terminals come back too, and so does the one that Control B `d` goes back to. One whose tab
+was closed while something ran in it, and that only waits by now, ends without a question, unless you leave the others running.
+Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
 where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
 
 The commands work with the app closed too, and `sofya --help` has their options. The beginning of one is enough when no

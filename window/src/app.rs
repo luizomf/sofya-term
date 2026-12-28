@@ -416,7 +416,7 @@ impl App {
     /// Brings back the last tabs that were closed, each where it was. Those that sleep by now come back too, and one
     /// that ended because nobody had named it begins again in its folder.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        self.leftovers.wait(); // or one could be on its way out
+        self.leftovers.hurry(); // or one could be on its way out
         let mut panes = self.list.read()?;
         while let Some(Closed { mut window, left }) = self.saved.closed.pop() {
             let taken = self.sessions();
@@ -624,8 +624,7 @@ impl ApplicationHandler<AppEvent> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
         self.leftovers.wait();
-        let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
-        end_leftovers(&self.list, &tabs.flat_map(|tab| &tab.views).map(|view| view.pane.number).collect());
+        end_leftovers(&self.list, &self.leftovers.panes());
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

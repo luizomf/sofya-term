@@ -76,6 +76,11 @@ impl Tab {
         *self = Self { id: self.id, before: own, shell: shell.filter(|_| !other.is_plain()), ..other };
     }
 
+    /// The windows that it can go back to.
+    pub fn behind(&self) -> impl Iterator<Item = u32> {
+        self.before.iter().map(|spot| spot.pane).chain(self.shell)
+    }
+
     pub fn view(&self) -> &View {
         &self.views[self.front]
     }
