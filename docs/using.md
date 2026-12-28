@@ -69,7 +69,7 @@ terminal, a tmux, a script.
 
 A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same tab.
 If only another tab has one, it takes you there, and with nothing awake you stay. When the last window of a session ends, its
-tab goes back the same way. One that you opened with Command T and that never had another session closes instead.
+tab goes back the same way. One that never had another session closes instead, unless it's the only tab.
 
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
@@ -122,7 +122,7 @@ the window. An ssh from before the network was up is one Enter away.
 | Command | on a link, show where it goes, at the bottom |
 | Command click | open the address under the mouse; a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
-| click on a tab, or drag it | show it, move it along the row |
+| click on a tab or on a window in its row, or drag it | show it, move it along the row |
 | Shift click | bring the nearer end of what is selected here; the other stays |
 | Option, dragging | select a block |
 | Shift ← → ↑ ↓, Page Up, Page Down, Home, End | move the end of what is selected |
