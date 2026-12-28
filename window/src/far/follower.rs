@@ -12,7 +12,7 @@ use std::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use sofya_cli::{Hop, News, Order, ssh};
+use sofya_cli::{BEAT, Hop, News, Order, ssh};
 
 use super::{
     Far, Machine, Reach, Told, next,
@@ -299,8 +299,13 @@ impl Follower {
     /// Takes what it says until the way is gone, and returns what ssh said then. None if nobody uses it any more.
     fn listen(&self, slot: u32, session: &mut Session) -> Option<String> {
         let mut late = None;
+        let mut beat = Instant::now() + BEAT;
         loop {
-            match session.next(&self.nudged, late) {
+            if beat <= Instant::now() {
+                self.change(slot, Machine::beat)?;
+                beat = Instant::now() + BEAT;
+            }
+            match session.next(&self.nudged, Some(late.unwrap_or(beat).min(beat))) {
                 Next::News(news) => {
                     let was_unsure = late.take().is_some();
                     if self.change(slot, |machine| machine.take(&news, false))? {
@@ -322,6 +327,7 @@ impl Follower {
                     }
                     late = late.or_else(|| Some(Instant::now() + PATIENCE));
                 }
+                Next::Late if late.is_none_or(|late| late > Instant::now()) => {}
                 Next::Late => return Some(String::new()),
                 Next::Over => return Some(self.why(session)),
                 Next::Left => return None,

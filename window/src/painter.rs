@@ -641,7 +641,7 @@ const fn below([x, y]: [i16; 2], pixels: u16) -> [i16; 2] {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Cursor, Matches, Picture, Placement, Span};
+    use sofya_wire::{Cursor, Line, Matches, Picture, Placement, Progress, Screen, Span, State};
 
     use super::*;
     use crate::{shot, theme::OWN};
@@ -813,6 +813,58 @@ mod tests {
         assert!(painter.glyphs.height() > height, "these need more room");
         painter.glyphs.begin();
         assert!(rows(&mut painter, &first) == before, "they were copied to the larger one");
+    }
+
+    /// A screen may come from another machine, whose word nobody checked.
+    #[test]
+    fn a_screen_that_makes_no_sense_is_drawn_anyhow() {
+        const FAR: u16 = u16::MAX;
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let cells = ["", "a", "\u{7}", "e\u{301}\u{302}", &"long ".repeat(1000), "\u{1f468}\u{200d}\u{1f469}"];
+        let line = |row| Line {
+            row,
+            selected: Some([FAR, 1]),
+            overlines: vec![[FAR, 0], [3, FAR]],
+            cells: cells.iter().map(|text| cell(text, None)).collect(),
+        };
+        let place = |at, size, from| Placement { picture: 1, layer: Layer::Back, at, size, from };
+        let span = |row, cols| Span { row, cols, current: true };
+        for [col, row] in [[FAR, FAR], [0, FAR], [FAR, 0], [6, 1]] {
+            let mut frame = Frame::default();
+            frame.collect(1, [2, 2], &[1; 7]);
+            frame.collect(2, [u32::MAX, u32::MAX], &[1; 16]);
+            frame.apply(Screen { cols: FAR, rows: FAR, lines: vec![line(0)], ..Screen::default() });
+            assert!(frame.cells.is_empty(), "no window is so large");
+            frame.apply(Screen {
+                cols: 6,
+                rows: 2,
+                cursor: Some(Cursor { col, row, shape: Shape::Block, blinking: true, color: [1; 3] }),
+                caret: Some([col, row]),
+                progress: Some(Progress { state: State::Going, percent: Some(255) }),
+                lines: vec![line(0), line(1), line(FAR)],
+                placements: vec![
+                    place([i32::MIN, i32::MAX], [u32::MAX; 2], [[u32::MAX; 2]; 2]),
+                    Placement { picture: 2, ..place([0, 0], [0, 0], [[0, 0]; 2]) },
+                    Placement { picture: 3, ..place([0, 0], [1, 1], [[0, 0]; 2]) },
+                ],
+                matches: Some(Matches {
+                    total: 0,
+                    current: Some(u32::MAX),
+                    spans: vec![span(FAR, [FAR, 0]), span(0, [5, FAR])],
+                    looking: true,
+                }),
+                ..Screen::default()
+            });
+            let pointed = Link { address: "a".into(), start: [col, row], cells: FAR };
+            let scene = Scene {
+                frame: &frame,
+                cursor: CursorLook::Active,
+                composing: "x",
+                link: Some(&pointed),
+                origin: [0, 0],
+            };
+            painter.shot([100, 50], scene, [&[]; 2]).expect("a picture");
+        }
     }
 
     #[test]

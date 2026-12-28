@@ -5,7 +5,7 @@
 
 use std::{
     env,
-    io::{self, BufRead as _},
+    io::{self, BufRead},
     path::PathBuf,
     thread::{self, JoinHandle},
     time::Duration,
@@ -71,11 +71,18 @@ pub struct Answer {
     pub wrong: Option<String>,
 }
 
-/// Does what comes in, until nothing more does, and tells how each went.
-pub fn obey(list: &List, tell: &(impl Fn(Answer) + Clone + Send + 'static)) {
+/// Does what comes in, until nothing more does, and tells how each went. Empty lines are to say that somebody is there.
+pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + Send + 'static)) -> io::Result<()> {
     let mut endings: Vec<JoinHandle<()>> = vec![];
-    for line in io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+    let mut ended = Ok(());
+    for line in from.lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) => {
+                ended = Err(error);
+                break;
+            }
+        };
         // One that a later build says is no reason to lose the others.
         let Ok(Ordered { id, order }) = serde_json::from_str::<Ordered<Value>>(&line) else { continue };
         let answer = move |done: io::Result<Option<u32>>| match done {
@@ -96,6 +103,7 @@ pub fn obey(list: &List, tell: &(impl Fn(Answer) + Clone + Send + 'static)) {
     for ending in endings {
         let _ = ending.join(); // one that panicked said so
     }
+    ended
 }
 
 fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {

@@ -1,12 +1,13 @@
 #!/bin/bash
 # Tests what works without a window on Linux, in Docker: the servers, the list and the commands.
-# What it builds stays in two volumes, sofya-target and sofya-cargo. With `build` it only does that, for far.sh.
+# What it builds stays in two volumes, sofya-target and sofya-cargo. With `build` it only does that, for far.sh. Two copies of
+# the repository that test at once need a SOFYA_TARGET each, the name of the first volume, or one runs what the other built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The files go in through a pipe: of a folder that it shares, Docker on a Mac keeps every file open.
 git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! -e $file ]] || printf '%s\0' "$file"; done |
   tar -c --null -T - |
-  docker run --rm --init -i -v sofya-target:/target -v sofya-cargo:/usr/local/cargo/registry -e ONLY="${1:-test}" rust:1.100.1-alpine sh -euc '
+  docker run --rm --init -i -v "${SOFYA_TARGET:-sofya-target}:/target" -v sofya-cargo:/usr/local/cargo/registry -e ONLY="${1:-test}" rust:1.100.1-alpine sh -euc '
     zig=0.17.0
     apk add -q --no-cache bash curl fish git imagemagick linux-headers musl-dev procps tmux vim xz zsh
     [ -x /target/zig-$zig/zig ] || {

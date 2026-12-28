@@ -5,6 +5,9 @@
 //! all of them, a line of `News` each time that something changes, and with `--orders` it also does what its input says: see
 //! `orders.rs`.
 //!
+//! Whoever is at the other side says something every now and then, whatever it is, as an empty line or a `Seen`: after half a minute of
+//! silence it's taken for gone.
+//!
 //! The lines are JSON, since the two machines may have builds of different ages: a field never changes its meaning, and
 //! whoever reads one leaves out what it doesn't know. A shell there may print something of its own before the first, so
 //! what makes no sense is skipped.
@@ -13,7 +16,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
     fs::File,
-    io::{self, ErrorKind, Read, Write},
+    io::{self, BufReader, ErrorKind, Read, Write},
     iter, mem,
     net::Shutdown,
     ops::RangeInclusive,
@@ -24,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
@@ -44,6 +48,10 @@ const TOGETHER: Duration = Duration::from_millis(30);
 const MOMENT: Duration = Duration::from_millis(200);
 /// The least between two lines, for a program that never stops changing its title.
 const PACE: Duration = Duration::from_millis(100);
+/// How long the other side may say nothing before it's taken for gone. A window says something every `BEAT`.
+const SILENCE: Duration = Duration::from_secs(30);
+/// Three times as often, as a network may lose some.
+pub const BEAT: Duration = Duration::from_secs(10);
 /// What a shell may print before it runs a command, in bytes, for whoever waits for the first line.
 const LONGEST_NOISE: usize = 1 << 20;
 
@@ -133,7 +141,13 @@ fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
 pub fn relay(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("relay", arguments, "", "", &["orders"])?;
     match given.rest.as_slice() {
-        [] => tell(list, given.has_word("orders")),
+        [] => {
+            let (end, ended) = mpsc::channel();
+            let (list, silent) = (list.clone(), given.has_word("orders").then(|| end.clone()));
+            // On a thread of its own, which may be stuck saying something that goes nowhere.
+            thread::spawn(move || end.send(tell(&list, silent)));
+            ended.recv().unwrap_or(Err(Failure::Unheard))
+        }
         [window] => {
             let window = window.to_str().ok_or_else(|| Failure::Other("a window is text".into()))?;
             pass(list, find(&list.read_all()?, window)?)
@@ -154,16 +168,41 @@ fn pass(list: &List, pane: &Pane) -> Done {
     };
     let versions = list.versions(pane.number).ok_or_else(|| format!("%{} doesn't say what it speaks", pane.number))?;
     say(&Greeting { machine: list.machine()?, versions }, true)?;
-    // Not by `io::stdin` and `io::stdout`, which keep some of it for later.
-    let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    // Not by `io::stdout`, which keeps some of it for later.
     let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-    let mut to = server.try_clone()?;
+    let (mut input, mut to) = (Input::new()?, server.try_clone()?);
+    let (end, ended) = mpsc::channel();
+    let over = end.clone();
+    thread::spawn(move || over.send(carry(&mut server, &mut output).map_err(Failure::from)));
     thread::spawn(move || {
-        let _ = carry(&mut input, &mut to); // it fails when the server is gone, which the other way tells
+        // It also fails when the server is gone, which the other way tells.
+        if carry(&mut input, &mut to).is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
+            let _ = end.send(Err(Failure::Silent)); // it's over already
+        }
         let _ = to.shutdown(Shutdown::Write);
     });
-    carry(&mut server, &mut output)?;
-    Ok(None)
+    ended.recv().unwrap_or(Err(Failure::Unheard)).map(|()| None)
+}
+
+/// What comes in, for as long as somebody is there. When a link goes silent the sshd here may keep it for hours, and the
+/// shell would be taken for one that its user sees: whoever has something to tell them would tell nobody.
+struct Input(File);
+
+impl Input {
+    /// Not by `io::stdin`, which keeps some of it for later.
+    fn new() -> io::Result<Self> {
+        Ok(Self(File::from(io::stdin().as_fd().try_clone_to_owned()?)))
+    }
+}
+
+impl Read for Input {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let until = Timespec::try_from(SILENCE).map_err(io::Error::other)?;
+        match poll(&mut [PollFd::new(&self.0, PollFlags::IN)], Some(&until))? {
+            0 => Err(ErrorKind::TimedOut.into()),
+            _ => self.0.read(bytes),
+        }
+    }
 }
 
 /// Until the end of what comes. On Linux `io::copy` would do it by `splice`, which holds the lock of a pipe for as long as
@@ -191,13 +230,14 @@ enum Event {
     Left,
 }
 
-/// Until whoever reads it leaves, or says that there are no more `orders`.
-fn tell(list: &List, orders: bool) -> Done {
+/// Until whoever reads it leaves, or says that there are no more orders. With `silent` it takes them, and that hears if
+/// nobody is there.
+fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
     let machine = list.machine()?;
     let (tell, told) = mpsc::channel();
     watch(list, &tell)?;
-    if orders {
-        take_orders(list, &tell);
+    if let Some(silent) = silent {
+        take_orders(list, &tell, silent)?;
     }
     let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
@@ -275,13 +315,18 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
 }
 
 /// Does them on a thread of its own, which ends with the program.
-fn take_orders(list: &List, tell: &Sender<Event>) {
-    let (list, tell) = (list.clone(), tell.clone());
+fn take_orders(list: &List, tell: &Sender<Event>, silent: Sender<Done>) -> io::Result<()> {
+    let (list, tell, input) = (list.clone(), tell.clone(), BufReader::new(Input::new()?));
     thread::spawn(move || {
         let answers = tell.clone();
-        obey(&list, &move |answer| drop(answers.send(Event::Answered(answer)))); // it fails when the program ends
+        // It fails when the program ends.
+        let ended = obey(&list, input, &move |answer| drop(answers.send(Event::Answered(answer))));
+        if ended.is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
+            let _ = silent.send(Err(Failure::Silent)); // the same
+        }
         tell.send(Event::Left)
     });
+    Ok(())
 }
 
 /// Tells of each change in the list, and when nobody reads this any more.

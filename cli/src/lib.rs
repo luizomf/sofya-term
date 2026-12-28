@@ -26,7 +26,7 @@ use format::Format;
 use options::Given;
 pub use orders::{Answer, Beginning, Order, Ordered};
 use relay::relay;
-pub use relay::{Greeting, News, Window, WindowStatus, hear};
+pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
 use sofya_panes::text::quote;
 use sofya_panes::{
     List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
@@ -75,12 +75,16 @@ enum Failure {
     Other(String),
     /// Whoever read what it prints has left, as `head` does.
     Unheard,
+    /// Whoever is at the other end of an ssh says nothing any more.
+    Silent,
     /// Somebody has a line begun there.
     Held,
     /// The time for it is up.
     Late,
 }
 
+/// As ssh leaves when a link is cut.
+const CUT: u8 = 255;
 /// The codes for those two, which whoever asked may try again. The second is the one of `timeout`.
 const HELD: u8 = 3;
 const LATE: u8 = 124;
@@ -221,6 +225,7 @@ pub fn run(words: &[OsString]) -> Outcome {
             Outcome::Over(ExitCode::FAILURE)
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
+        Err(Failure::Silent) => Outcome::Over(ExitCode::from(CUT)),
         Err(Failure::Held) => {
             eprintln!(
                 "sofya: nothing was typed, since somebody has begun a line there. --timeout waits longer for it; if it was \

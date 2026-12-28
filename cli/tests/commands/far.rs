@@ -449,6 +449,16 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     let (given_up, code) = (began.elapsed(), window.ssh.wait().unwrap().code());
     println!("given up after {given_up:.1?}");
     assert!(code == Some(255) && given_up < Duration::from_secs(25), "{code:?} after {given_up:?}");
+    // The other side has heard nothing of it. A window that says nothing is taken for one that's gone, and so is this one.
+    let (began, relays) = (Instant::now(), "ps -o args | grep -c '[r]elay silent' || :");
+    let mut left = far.shell("bash", relays);
+    while left != "0" {
+        assert!(began.elapsed() < Duration::from_secs(40), "{left} are still there");
+        thread::sleep(Duration::from_millis(500));
+        left = far.shell("bash", relays);
+    }
+    while again.step() {}
+    assert_eq!(again.ssh.wait().unwrap().code(), Some(255), "it's a link that was cut, and no shell that ended");
     far.run("bash", &["kill-session", "-t", "silent"]).unwrap();
 }
 

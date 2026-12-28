@@ -131,6 +131,9 @@ pub struct Span {
 /// More than the server keeps, in bytes.
 const LARGEST: usize = 1 << 28;
 
+/// Of a screen.
+const MOST_CELLS: usize = 1 << 22;
+
 /// An image, with four bytes for each pixel: red, green, blue and how opaque it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picture {
@@ -196,6 +199,9 @@ impl Frame {
     /// Takes in the next one. The server sends every line of a screen whose size changed. A picture that
     /// it doesn't show is forgotten: the server knows that, and sends it again if it comes back.
     pub fn apply(&mut self, screen: Screen) {
+        if usize::from(screen.cols) * usize::from(screen.rows) > MOST_CELLS {
+            return; // no window has so many, and it may come from another machine
+        }
         let width = usize::from(screen.cols);
         self.cols = screen.cols;
         self.cells.resize_with(width * usize::from(screen.rows), Cell::default);

@@ -17,13 +17,41 @@ use std::{
 };
 
 use rustix::net::sockopt::set_socket_send_buffer_size;
-use sofya_cli::{Greeting, hear};
-use sofya_wire::{Inbox, Reply, Request, pack, shared};
+use sofya_cli::{BEAT, Greeting, hear};
+use sofya_wire::{Inbox, Request, pack, shared};
 
 /// For a whole screen at once, in bytes, as the server has.
 const ROOM: usize = 1 << 18;
 /// Of a message. More than this is no message.
 const LONGEST: usize = 64 << 20;
+/// Of pictures that no screen shows yet, in bytes: more than a server keeps.
+const MOST_PIXELS: usize = 1 << 29;
+
+enum Kind {
+    Screen,
+    Pixels,
+    Clipboard,
+    Selected,
+    Risky,
+    Other,
+}
+
+/// What the first byte of a message says that it is, in the order of `Reply`, which never changes.
+const KINDS: [Kind; 12] = [
+    Kind::Other, // Refused
+    Kind::Screen,
+    Kind::Pixels,
+    Kind::Other, // Taken
+    Kind::Other, // Status
+    Kind::Clipboard,
+    Kind::Selected,
+    Kind::Other, // Link
+    Kind::Risky,
+    Kind::Other, // Bell
+    Kind::Other, // Notice
+    Kind::Other, // Alternate
+];
+const SCREEN: u8 = 1;
 /// What a shell says for a program that isn't there.
 const NOT_FOUND: i32 = 127;
 
@@ -72,13 +100,14 @@ fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result
         let why = if machine == id { "the Sofya there is of another version" } else { "that's another machine now" };
         return Ok(Verdict::Refused(format!("{host}: {why}")));
     };
-    let to = Mutex::new(near.try_clone()?);
+    let (to, guard) = (Mutex::new(near.try_clone()?), Mutex::default());
+    app.set_read_timeout(Some(BEAT))?;
     thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = send(app, &to, version); // it fails when the other side is gone, which the other way tells
+            let _ = send(app, &to, &guard, version); // it fails when the other side is gone, which the other way tells
             let _ = near.shutdown(Shutdown::Write);
         });
-        let _ = receive(&near, app, &to); // the same, or the app has closed it
+        let _ = receive(&near, app, &to, &guard); // the same, or the app has closed it
         let _ = app.shutdown(Shutdown::Both);
     });
     drop((near, to));
@@ -91,25 +120,89 @@ fn write(to: &Mutex<UnixStream>, requests: &[Request]) -> io::Result<()> {
     to.lock().unwrap_or_else(PoisonError::into_inner).write_all(&bytes)
 }
 
+/// What the app asked for. A server here is trusted, and one far away may be anybody's: it gets no more here than a program that
+/// runs in an ssh, whose words pass by a server of this machine.
+#[derive(Debug, Default)]
+struct Guard {
+    /// The window shows it.
+    is_shown: bool,
+    /// Answers to these are on their way.
+    copies: u32,
+    pastes: u32,
+    selected: u32,
+    /// Of pictures, in bytes, since the last screen.
+    pixels: usize,
+}
+
+impl Guard {
+    const fn note(&mut self, request: &Request) {
+        match request {
+            Request::Attach { .. } => self.is_shown = true,
+            Request::Detach => self.is_shown = false,
+            Request::Copy => self.copies += 1,
+            Request::Paste(_) => self.pastes += 1,
+            Request::Selected => self.selected += 1,
+            _ => {}
+        }
+    }
+
+    /// Whether this may pass.
+    fn takes(&mut self, message: &[u8]) -> io::Result<bool> {
+        let asked = |count: &mut u32| {
+            let is_asked = *count > 0;
+            *count = count.saturating_sub(1);
+            is_asked
+        };
+        Ok(match message.first().copied().map(usize::from).and_then(|kind| KINDS.get(kind)) {
+            Some(Kind::Screen) => {
+                self.pixels = 0;
+                true
+            }
+            Some(Kind::Pixels) => {
+                self.pixels += message.len();
+                if self.pixels > MOST_PIXELS {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                true
+            }
+            Some(Kind::Clipboard) => asked(&mut self.copies) || self.is_shown,
+            Some(Kind::Risky) => asked(&mut self.pastes),
+            Some(Kind::Selected) => asked(&mut self.selected),
+            Some(Kind::Other) => true,
+            None => false, // the app has no use for the rest
+        })
+    }
+}
+
 /// Until the app has no more to say.
-fn send(mut app: &UnixStream, to: &Mutex<UnixStream>, version: u32) -> io::Result<()> {
+fn send(mut app: &UnixStream, to: &Mutex<UnixStream>, guard: &Mutex<Guard>, version: u32) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
             // `Seen` has to come before the first screen is asked for.
             Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen])?,
-            Some(request) => write(to, &[request])?,
-            None if inbox.fill(&mut app)? => {}
-            None => return Ok(()),
+            Some(request) => {
+                guard.lock().unwrap_or_else(PoisonError::into_inner).note(&request);
+                write(to, &[request])?;
+            }
+            None => match inbox.fill(&mut app) {
+                Ok(true) => {}
+                Ok(false) => return Ok(()),
+                // Whoever is there has to know that there's somebody here, and one of these too many changes nothing.
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => write(to, &[Request::Seen])?,
+                Err(error) => return Err(error),
+            },
         }
     }
 }
 
 /// Until the server hangs up, or the way to it is gone. The messages pass as they are.
-fn receive(mut near: &UnixStream, mut app: &UnixStream, to: &Mutex<UnixStream>) -> io::Result<()> {
-    let mut example = vec![];
-    pack(&Reply::Screen(Box::default()), &mut example)?;
-    let screen = example.get(4).copied();
+fn receive(
+    mut near: &UnixStream,
+    mut app: &UnixStream,
+    to: &Mutex<UnixStream>,
+    guard: &Mutex<Guard>,
+) -> io::Result<()> {
     let mut message = vec![];
     loop {
         let mut header = [0; 4];
@@ -122,8 +215,11 @@ fn receive(mut near: &UnixStream, mut app: &UnixStream, to: &Mutex<UnixStream>) 
         message.extend(header);
         message.resize(header.len() + length, 0);
         near.read_exact(&mut message[header.len()..])?;
-        app.write_all(&message)?;
-        if message.get(4).copied() == screen {
+        let body = &message[header.len()..];
+        if guard.lock().unwrap_or_else(PoisonError::into_inner).takes(body)? {
+            app.write_all(&message)?;
+        }
+        if body.first() == Some(&SCREEN) {
             write(to, &[Request::Seen])?;
         }
     }
@@ -156,4 +252,59 @@ pub fn last_words(child: &mut Child) -> String {
     }
     let said = String::from_utf8_lossy(&said);
     said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default().trim_start_matches("ssh: ").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use sofya_wire::{Colors, Notice, Reply, Screen, Size};
+
+    use super::*;
+
+    fn takes(guard: &mut Guard, reply: &Reply) -> bool {
+        let mut message = vec![];
+        pack(reply, &mut message).unwrap();
+        guard.takes(&message[4..]).unwrap()
+    }
+
+    #[test]
+    fn another_machine_gets_no_more_here_than_a_program_in_an_ssh() {
+        let guard = &mut Guard::default();
+        let [clipboard, risky, selected] =
+            [Reply::Clipboard, Reply::Risky, Reply::Selected].map(|reply| reply("a".into()));
+        assert!(!takes(guard, &clipboard), "nobody sees it");
+        assert!(!takes(guard, &risky) && !takes(guard, &selected), "nobody asked");
+        for request in [Request::Paste("a".into()), Request::Selected] {
+            guard.note(&request);
+        }
+        assert!(takes(guard, &risky) && takes(guard, &selected));
+        assert!(!takes(guard, &risky) && !takes(guard, &selected), "once is enough");
+        let colors = Colors { foreground: [0; 3], background: [0; 3], cursor: [0; 3], palette: [[0; 3]; 16] };
+        let size = Size { cols: 1, rows: 1, cell: [1, 1] };
+        guard.note(&Request::Attach { size, colors: Box::new(colors) });
+        assert!(takes(guard, &clipboard));
+        guard.note(&Request::Detach);
+        assert!(!takes(guard, &clipboard));
+        guard.note(&Request::Copy);
+        assert!(takes(guard, &clipboard), "its user went somewhere else meanwhile");
+        assert!(!takes(guard, &Reply::Held), "that's for a command");
+        let notice = Reply::Notice(Notice { title: "a".into(), body: "b".into() });
+        for reply in
+            [Reply::Refused("a".into()), Reply::Taken, Reply::Link(None), Reply::Bell, notice, Reply::Alternate(true)]
+        {
+            assert!(takes(guard, &reply), "{reply:?}");
+        }
+
+        let piece = |bytes: usize| Reply::Pixels { picture: 1, size: [1, 1], pixels: vec![0; bytes] };
+        let mut message = vec![];
+        pack(&piece(MOST_PIXELS / 16), &mut message).unwrap();
+        let mut passed = 0;
+        while guard.takes(&message[4..]).is_ok() {
+            passed += 1;
+        }
+        assert_eq!(passed, 15);
+        assert!(
+            takes(guard, &Reply::Screen(Box::<Screen>::default())) && takes(guard, &piece(1)),
+            "that one shows them"
+        );
+    }
 }

@@ -8,7 +8,7 @@ folder=$(mktemp -d)
 box=sofya-far-$$
 trap 'docker rm -f "$box" >/dev/null 2>&1; rm -rf "$folder"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
-docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v sofya-target:/target:ro -e KEY="$(<"$folder/key.pub")" \
+docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "${SOFYA_TARGET:-sofya-target}:/target:ro" -e KEY="$(<"$folder/key.pub")" \
   alpine:3 sh -euc '
     apk add -q --no-cache bash fish openssh-server zsh
     ssh-keygen -q -A

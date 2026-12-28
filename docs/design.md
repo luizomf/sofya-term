@@ -96,6 +96,12 @@ machine was like is kept in `machines.json`. Every ssh has `BatchMode`, or a que
 
 All of these begin with an empty line, and whoever reads them skips what makes no sense, since the shell there may print something of its own first.
 A wait and a relay also look at their output, to leave when nobody reads it: an ssh that ends says nothing else.
+A link that is cut says nothing at all, and the `sshd` there goes on for a long time. So a window says something every ten seconds, even
+if there's nothing to say, and a relay that hears nothing for thirty leaves: until then its pane counts as one that somebody sees, and a bell
+in it is written down nowhere. By hand, `sofya relay` leaves after thirty seconds too, unless something comes in.
+
+What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
+program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.
 
 On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, and the keychain is closed there. So a command that came by one has
 `launchd` start the server, by a job of the login on the screen, which goes as soon as the server answers. What to run gets to it by a pipe

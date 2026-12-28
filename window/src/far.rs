@@ -27,7 +27,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
-use sofya_panes::{List, Pane, make_private, replace};
+use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::Status;
 
 use crate::Outcome;
@@ -343,6 +343,13 @@ impl Machine {
         })
     }
 
+    /// Tells it that somebody is here.
+    fn beat(&mut self) {
+        if let Some(to) = &mut self.reach.orders {
+            let _ = to.write_all(b"\n"); // the one who follows it is about to find out
+        }
+    }
+
     fn look_again(&self) {
         if let Some(mut nudge) = self.reach.nudge.as_ref() {
             let _ = nudge.write_all(b"."); // it has enough of them already, or it's leaving
@@ -356,7 +363,13 @@ impl Machine {
         if is_first {
             self.windows.clear();
         }
-        self.windows.extend(news.windows.iter().map(|window| (window.number, window.clone())));
+        // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
+        // this machine.
+        let fine = news.windows.iter().filter(|window| check_session(&window.pane.session).is_ok());
+        self.windows.extend(fine.cloned().map(|mut window| {
+            window.pane.name = readable(&window.pane.name);
+            (window.number, window)
+        }));
         self.windows.retain(|number, _| !news.gone.contains(number));
         changed
     }
