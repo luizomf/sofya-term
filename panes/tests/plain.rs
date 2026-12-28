@@ -146,6 +146,17 @@ fn one_that_sleeps_goes_when_its_tab_is_closed_and_only_if_it_is_plain() {
     assert_eq!(fs::read_dir(list.folder()).unwrap().count(), 6, "nor anything else of it");
 }
 
+/// Its server was made to end before it could take it off the list: the design says that it's there again, asleep.
+#[test]
+fn one_that_was_there_as_its_mac_was_turned_off_stays() {
+    let (_home, list) = Home::new("off");
+    let pane = begin(&list, "docs");
+    list.edit(pane, |pane| pane.ended = Some(999_999)).unwrap();
+    assert!(!list.close_plain(pane).unwrap() && list.has(pane));
+    list.wake(pane).unwrap();
+    assert!(list.close_plain(pane).unwrap(), "it was awake since");
+}
+
 /// It listens, and says nothing.
 #[test]
 fn one_whose_server_does_not_answer_stays() {

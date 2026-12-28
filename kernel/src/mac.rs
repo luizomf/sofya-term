@@ -1,13 +1,13 @@
 //! The questions as macOS takes them.
 
 use std::{
-    ffi::{OsString, c_int},
+    ffi::{CStr, OsString, c_char, c_int},
     fs::File,
     io,
     mem::MaybeUninit,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStringExt,
+        unix::{ffi::OsStringExt, fs::OpenOptionsExt},
     },
     path::{Path, PathBuf},
     ptr,
@@ -16,23 +16,23 @@ use std::{
 /// The PID of a child of a process that still runs, or None if it has none.
 #[must_use]
 pub fn child(pid: u32) -> Option<u32> {
-    children(pid).into_iter().next()
-}
-
-/// The PIDs of all of them, or of 256 if there are more.
-#[must_use]
-pub fn children(pid: u32) -> Vec<u32> {
-    let mut found: [c_int; 256] = [0; 256];
-    let (Ok(pid), Ok(room)) = (c_int::try_from(pid), c_int::try_from(size_of_val(&found))) else { return vec![] };
+    let mut found: [c_int; 16] = [0; 16];
+    let room = c_int::try_from(size_of_val(&found)).ok()?;
     // SAFETY: it writes no more than the room there is.
-    unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), room) };
+    unsafe { libc::proc_listchildpids(pid.try_into().ok()?, found.as_mut_ptr().cast(), room) };
     // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
-    found.into_iter().filter_map(|child| child.try_into().ok()).filter(|child| *child > 0).collect()
+    found.into_iter().find(|child| *child > 0)?.try_into().ok()
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
 #[must_use]
 pub fn foreground(pid: u32) -> Option<u32> {
+    let group = about(pid)?.e_tpgid;
+    (group != 0).then_some(group) // the first of a group gives it its number
+}
+
+/// Of a process of this user.
+fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
     let mut about = MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = c_int::try_from(size_of_val(&about)).ok()?;
     // SAFETY: it writes no more than the size of what it's asked for.
@@ -42,8 +42,48 @@ pub fn foreground(pid: u32) -> Option<u32> {
         return None;
     }
     // SAFETY: all of it was written, and it's numbers, for which any bits will do.
-    let group = unsafe { about.assume_init() }.e_tpgid;
-    (group != 0).then_some(group) // the first of a group gives it its number
+    Some(unsafe { about.assume_init() })
+}
+
+/// The processes that have the same terminal as this one, which is one of them.
+///
+/// They're of any user, and whoever started them. Not all if there are more than 64, and none if it has no terminal or isn't of this user.
+#[must_use]
+pub fn beside(pid: u32) -> Vec<u32> {
+    /// By their terminal (`PROC_TTY_ONLY`).
+    const OF_TERMINAL: u32 = 3;
+    let mut found: [c_int; 64] = [0; 64];
+    let (Some(about), Ok(room)) = (about(pid), c_int::try_from(size_of_val(&found))) else { return vec![] };
+    // SAFETY: it writes no more than the room there is.
+    unsafe { libc::proc_listpids(OF_TERMINAL, about.e_tdev, found.as_mut_ptr().cast(), room) };
+    // As in `child`, those it didn't fill are 0.
+    found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
+}
+
+/// The terminal of a process of this user.
+fn terminal(pid: u32) -> Option<File> {
+    unsafe extern "C" {
+        fn devname_r(device: libc::dev_t, kind: libc::mode_t, name: *mut c_char, room: c_int) -> *mut c_char;
+    }
+    let device = libc::dev_t::from_ne_bytes(about(pid)?.e_tdev.to_ne_bytes());
+    let mut name = [0_u8; 64];
+    let room = c_int::try_from(name.len()).ok()?;
+    // SAFETY: it writes no more than the room there is.
+    let found = unsafe { devname_r(device, libc::S_IFCHR, name.as_mut_ptr().cast(), room) };
+    if found.is_null() {
+        return None;
+    }
+    let name = CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?;
+    // Or it could become the terminal of this program, or wait for a line that isn't there.
+    File::options().read(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(Path::new("/dev").join(name)).ok()
+}
+
+/// Whether whoever reads the terminal of a process of this user takes each key as it comes, and shows it by itself.
+///
+/// That's how a shell has it while a line is typed at its prompt, and not while it runs one.
+#[must_use]
+pub fn takes_keys(pid: u32) -> bool {
+    terminal(pid).is_some_and(|terminal| crate::takes_keys_from(&terminal))
 }
 
 /// The processes of a process group.

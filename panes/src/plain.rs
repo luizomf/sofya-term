@@ -7,12 +7,12 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fs::File,
+    fs::{self, File},
     io, thread,
     time::{Duration, Instant},
 };
 
-use crate::{List, Pane, free_session, session};
+use crate::{List, Pane, free_session, list::Turn, session};
 
 /// The programs that wait for their user when they run nothing.
 pub const SHELLS: [&str; 12] =
@@ -24,6 +24,9 @@ const MOMENT: Duration = Duration::from_millis(5);
 
 /// Between two looks at a shell: one that goes through many programs has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
+
+/// How long a shell may take to its first prompt.
+const TO_START: Duration = Duration::from_secs(3);
 
 impl Pane {
     /// Whether nobody gave a name to its session, nor to itself. In a file from before there was such a thing the
@@ -90,8 +93,15 @@ impl List {
             return Ok(false);
         }
         thread::sleep(PAUSE);
-        // Asleep first, so that whatever happens next it's still in the list.
-        Ok(self.waits(number) && self.sleep(number)? && self.drop_plain(number)?)
+        let Some(process) = self.process(number) else { return Ok(false) };
+        self.keep_folder(number, process)?; // if this program ends half way it's asleep, and still in the list
+        // Whoever gives it a name now waits, and then finds that it went, or that it's as it was.
+        let turn = self.lock()?;
+        if !self.may_go(number)? || self.process(number) != Some(process) || !self.waits(number) {
+            return Ok(false);
+        }
+        self.end(number, process)?;
+        self.drop_in_turn(number, &turn)
     }
 
     /// The same for one whose tab its user has just closed, where one that sleeps has nothing to lose either: so do
@@ -100,7 +110,19 @@ impl List {
     /// # Errors
     /// As above.
     pub fn close_plain(&self, number: u32) -> io::Result<bool> {
-        if self.knock(number)?.is_none() { self.drop_plain(number) } else { self.end_plain(number) }
+        if self.knock(number)?.is_some() {
+            return self.end_plain(number);
+        }
+        let turn = self.lock()?;
+        self.drop_in_turn(number, &turn)
+    }
+
+    /// Whether its server has just begun. Until its shell is at its first prompt it runs what its user has it run
+    /// then, which nobody can tell from what they typed.
+    #[must_use]
+    pub fn is_new(&self, number: u32) -> bool {
+        let began = fs::metadata(self.place(number).socket).and_then(|socket| socket.modified());
+        began.is_ok_and(|began| began.elapsed().is_ok_and(|age| age < TO_START))
     }
 
     /// Whether `end_plain` would end this one now, as far as anyone can tell without waiting.
@@ -110,18 +132,18 @@ impl List {
     }
 
     /// Whether this is all that a plain session has, and a shell. One that can't be read may be another window
-    /// of it.
+    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
     fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())
-            && pane.is_some_and(|pane| pane.command.is_empty() && is_plain(&panes, &pane.session)))
+            && pane
+                .is_some_and(|pane| pane.command.is_empty() && pane.ended.is_none() && is_plain(&panes, &pane.session)))
     }
 
     /// Takes one that sleeps off the list, if it still may go. Somebody may have given it a name meanwhile, or
     /// another window, or be waking it.
-    fn drop_plain(&self, number: u32) -> io::Result<bool> {
-        let turn = self.lock()?;
+    fn drop_in_turn(&self, number: u32, turn: &Turn) -> io::Result<bool> {
         if !self.may_go(number)? {
             return Ok(false);
         }
@@ -134,7 +156,7 @@ impl List {
             }
             thread::sleep(MOMENT); // the last one is on its way out
         }
-        self.remove_in_turn(number, &turn)?;
+        self.remove_in_turn(number, turn)?;
         Ok(true)
     }
 
@@ -150,14 +172,16 @@ impl List {
         }
     }
 
-    /// Whether the shell of a pane is at its prompt, as far as the system can tell: it's in front, and nothing that
-    /// it started is on its terminal. A helper of its prompt isn't.
+    /// Whether the shell of a pane is at its prompt, as far as the system can tell. It has its terminal for itself: a
+    /// helper of its prompt has none, and what it runs does, whoever its user is and even if its own parent is gone. And
+    /// it takes each key as it comes, which it doesn't while it's busy with itself, in a loop or a `read`.
     fn waits(&self, number: u32) -> bool {
         let shell = self.process(number).and_then(sofya_kernel::child);
         shell.is_some_and(|shell| {
             is_shell(shell)
                 && sofya_kernel::foreground(shell) == Some(shell)
-                && sofya_kernel::children(shell).into_iter().all(|child| sofya_kernel::foreground(child).is_none())
+                && sofya_kernel::beside(shell) == [shell]
+                && sofya_kernel::takes_keys(shell)
         })
     }
 }

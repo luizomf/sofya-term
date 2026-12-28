@@ -6,9 +6,11 @@ mod linux;
 mod mac;
 
 #[cfg(target_os = "linux")]
-pub use linux::{arguments, child, children, cwd, foreground, members, program, write_before};
+pub use linux::{arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
 #[cfg(target_os = "macos")]
-pub use mac::{Changes, arguments, child, children, cwd, foreground, members, program, write_before};
+pub use mac::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
+
+use std::{fs::File, mem::MaybeUninit, os::fd::AsRawFd};
 
 /// Resets the signals that whoever started this process told it to ignore, which its children would ignore
 /// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
@@ -17,6 +19,18 @@ pub fn hear_signals() {
         // SAFETY: it's the default, and no code of ours runs then. It fails only for a signal that isn't one.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
     }
+}
+
+/// Whether a terminal gives each key as it comes, and leaves it to the program to show it.
+fn takes_keys_from(terminal: &File) -> bool {
+    let mut modes = MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: the file is open, and there's room for what it writes.
+    if unsafe { libc::tcgetattr(terminal.as_raw_fd(), modes.as_mut_ptr()) } == -1 {
+        return false;
+    }
+    // SAFETY: it didn't fail, so all of it was written.
+    let modes = unsafe { modes.assume_init() };
+    modes.c_lflag & (libc::ICANON | libc::ECHO) == 0
 }
 
 #[cfg(test)]
@@ -31,7 +45,6 @@ mod tests {
         fs::create_dir(&place).unwrap();
         let mut sleep = Command::new("/bin/sleep").arg("100").current_dir(&place).spawn().unwrap();
         assert_eq!(child(std::process::id()), Some(sleep.id()));
-        assert_eq!(children(std::process::id()), [sleep.id()]);
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
         let file = fs::canonicalize("/bin/sleep").unwrap(); // which may be a link

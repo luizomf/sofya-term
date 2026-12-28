@@ -38,12 +38,23 @@ Control B `x` all end in the same place. Only three things delete a file from th
 asked for it, and the app, when no tab has a pane any more that is **plain**. That's one whose file says in `automatic` that Sofya
 chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. It has
 to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
-an `automatic`. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
+an `automatic`. Whoever gives it a name at that moment waits for the list, and finds it gone or as it was. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
 So a server whose shell ended marks the pane, which is gone for everybody at once, and deletes the file 3 seconds later. If it's
 made to end before that, the pane is there again, asleep. An `exit` typed just before the Mac shuts down comes
 back the same way, and a shell that somebody ends with `kill` alone counts as one that ended by itself if it leaves with a code.
+
+The app doesn't end a plain one that is back that way, though it sleeps: its user never said so.
+
+A shell **waits** when it's alone on its terminal and takes each key as it comes, without the terminal's echo, as zsh, bash, fish and tcsh
+do while they edit a line. The kernel lists what else has the terminal, whoever its user is. In a loop, a `read` or a hook of its own a shell
+gives the terminal its usual ways back, so it's busy. Some can't be told apart: what edits a line just as the prompt does
+(`vared`, `read -e`, `read -sk`, any `read` of fish) and a command that the shell has yet to read, for the few milliseconds after Enter. One that has no editor (dash, and
+ksh unless it's told to) never seems to wait, and stays. A mark that the shell itself gives at its prompt would settle all of these.
+
+Two copies of the app with the same list don't know each other's tabs, but for what `windows.json` has of one of them. A plain one in the
+background of the other may end when the first quits.
 
 A file that can't be read stays as it is. The app says so once, `list-windows` shows it, and `kill-window -t %17`
 deletes it. Nobody can tell which session it was in, so until then `notes:2` names nothing, and `list-windows` says

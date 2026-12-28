@@ -161,6 +161,13 @@ impl List {
     /// Puts a pane to sleep: its shell ends, and it stays in the list. False if it slept already.
     pub fn sleep(&self, number: u32) -> io::Result<bool> {
         let Some(process) = self.process(number) else { return Ok(false) };
+        self.keep_folder(number, process)?;
+        self.end(number, process)?;
+        Ok(true)
+    }
+
+    /// For the next shell of a pane, before the one that it has ends.
+    pub(crate) fn keep_folder(&self, number: u32, process: u32) -> io::Result<()> {
         if let Some(folder) = sofya_kernel::child(process).and_then(sofya_kernel::cwd) {
             self.edit(number, |pane| {
                 // One that isn't there now may be on a disk that comes back, and its shell began elsewhere.
@@ -169,8 +176,7 @@ impl List {
                 }
             })?;
         }
-        self.end(number, process)?;
-        Ok(true)
+        Ok(())
     }
 
     /// Ends the shell of a pane, if it's awake, and takes it off the list.
@@ -183,7 +189,7 @@ impl List {
     }
 
     /// The shell hears that its terminal is gone. Returns when the server is, too, so that another can start.
-    fn end(&self, number: u32, process: u32) -> io::Result<()> {
+    pub(crate) fn end(&self, number: u32, process: u32) -> io::Result<()> {
         let process = process.try_into().ok().and_then(Pid::from_raw);
         let process = process.ok_or_else(|| io::Error::other("a server has a strange number"))?;
         let _ = kill_process(process, Signal::TERM); // it fails when that one has just left

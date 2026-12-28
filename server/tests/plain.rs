@@ -39,6 +39,10 @@ impl Home {
     }
 
     fn begin_with(&self, session: &str, command: &[&str]) -> u32 {
+        self.begin_in(session, command, "/bin/bash") // in some places sh is a program that Sofya doesn't know
+    }
+
+    fn begin_in(&self, session: &str, command: &[&str], shell: &str) -> u32 {
         let command: Vec<OsString> = command.iter().map(OsString::from).collect();
         let pane = Pane {
             session: session.into(),
@@ -48,17 +52,17 @@ impl Home {
             ..Pane::default()
         };
         let pane = self.list.add(|_| Ok::<_, Error>(pane)).unwrap();
-        self.start(&pane, &command);
+        self.start(&pane, &command, shell);
         if command.is_empty() {
             self.run(pane.number, "echo ready > ready", "ready");
         }
         pane.number
     }
 
-    fn start(&self, pane: &Pane, command: &[OsString]) {
+    fn start(&self, pane: &Pane, command: &[OsString], shell: &str) {
         let variables = [("SOFYA_STATE_DIR", self.path.as_path()), ("HOME", &self.path)]
             .map(|(name, value)| (name.into(), value.as_os_str().to_owned()));
-        let others = [("SHELL", "/bin/sh"), ("PATH", "/bin:/usr/bin")].map(|(name, value)| (name.into(), value.into()));
+        let others = [("SHELL", shell), ("PATH", "/bin:/usr/bin")].map(|(name, value)| (name.into(), value.into()));
         let environment = [variables, others].concat();
         let how = Start { command, environment: Some(&environment), size: Some([80, 24]) };
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
@@ -148,6 +152,10 @@ fn whatever_runs_there_goes_on_and_stays_in_the_list() {
         "touch it; exec /bin/cat",
         "sleep 100 & touch it; exec /bin/sh",
         "touch it; while :; do sleep 0.01; done",
+        "(sleep 100 &); touch it",
+        "touch it; read answer",
+        "touch it; while :; do :; done",
+        "touch it; read -n1 answer",
     ]
     .into_iter()
     .enumerate()
@@ -169,12 +177,49 @@ fn a_command_that_it_was_opened_with_stays() {
     assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "even if it's a shell");
 }
 
+/// Of which nobody but root may ask much. This is one that everybody may run.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_runs_there_as_another_user_keeps_it_too() {
+    let home = Home::new("root");
+    let pane = home.begin("docs");
+    home.run(pane, "/usr/bin/top -l 0 > /dev/null & touch it", "it");
+    assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane));
+}
+
+/// Its own work between Enter and the command that was typed, with no program for the system to show.
+#[test]
+fn a_command_that_a_shell_is_about_to_run_keeps_it() {
+    if !Path::new("/bin/zsh").exists() {
+        return;
+    }
+    let home = Home::new("hook");
+    fs::write(home.path.join(".zshrc"), "zmodload zsh/zselect\npreexec() { zselect -t 25 }\n").unwrap();
+    let pane = home.begin_in("docs", &[], "/bin/zsh");
+    for delay in [40, 80, 120] {
+        let window = home.show(pane);
+        say(&window, &Request::Text("touch it\r".into()));
+        thread::sleep(Duration::from_millis(delay));
+        leave(window);
+        assert!(!home.list.end_plain(pane).unwrap(), "{delay} ms later");
+        until(|| home.path.join("it").exists());
+        fs::remove_file(home.path.join("it")).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(home.list.end_plain(pane).unwrap(), "it's at its prompt");
+}
+
 /// Something that was left on purpose, out of the terminal, as the helpers of some prompts are.
 #[test]
 fn what_has_no_terminal_keeps_nothing() {
     let home = Home::new("helper");
     let pane = home.begin("docs");
-    let helper = "set +m; perl -e 'use POSIX; setsid(); open(F, \">it\"); close(F); sleep 5' &";
+    // A Mac has no program for this, and not every Linux has Perl.
+    let helper = if cfg!(target_os = "linux") {
+        "set +m; setsid /bin/sh -c 'touch it; sleep 5' &"
+    } else {
+        "set +m; perl -e 'use POSIX; setsid(); open(F, \">it\"); close(F); sleep 5' &"
+    };
     home.run(pane, helper, "it");
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
 }
@@ -213,11 +258,11 @@ fn one_that_an_app_shows_stays() {
 fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
     let home = Home::new("races");
     let mut stayed = 0;
-    for turn in 0..24_u32 {
+    for turn in 0..48_u32 {
         let pane = home.begin("docs");
         let went = thread::scope(|scope| {
             let end = scope.spawn(|| home.list.end_plain(pane).unwrap());
-            thread::sleep(Duration::from_millis(u64::from(turn / 3) * 9));
+            thread::sleep(Duration::from_millis(u64::from(turn / 3) * 5));
             let found = match turn % 3 {
                 0 => home.list.edit(pane, |pane| pane.name = "mine".into()).unwrap(),
                 1 => home.list.rename_session("docs", "work").unwrap().is_ok() && home.list.has(pane),
@@ -232,6 +277,7 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
             };
             let went = end.join().unwrap();
             assert!(!(found && went), "turn {turn}: it had a name");
+            assert!(!found || home.is_awake(pane), "turn {turn}: it had a name, and lost its shell");
             went
         });
         assert_eq!(home.list.has(pane), !went, "turn {turn}");
@@ -239,5 +285,5 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
         stayed += u32::from(!went);
         home.list.kill(pane).unwrap();
     }
-    assert!((1..24).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
+    assert!((1..48).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
 }
