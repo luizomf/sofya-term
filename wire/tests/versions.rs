@@ -82,6 +82,7 @@ fn replies_to_commands() -> Vec<Reply> {
         tty: "/dev/ttys001".into(),
         alternate: true,
         begun: false,
+        at_prompt: Some(true),
         activity: Activity::Stopped(Stop::Ended(1)),
         since: 1 << 41,
         turn: 300,
@@ -90,7 +91,7 @@ fn replies_to_commands() -> Vec<Reply> {
         reports: records.map(report).into(),
         printed: 1 << 42,
     };
-    let given = |giver, activity| Details { giver, activity, reports: vec![], ..details.clone() };
+    let given = |giver, activity| Details { giver, activity, at_prompt: None, reports: vec![], ..details.clone() };
     let others = [
         given(Giver::Nobody, Activity::Untold),
         given(Giver::Window, Activity::Working),

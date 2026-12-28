@@ -23,8 +23,8 @@ use drive::{capture_pane, send_keys, type_in, wait_window};
 use format::Format;
 use options::Given;
 use sofya_panes::{
-    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, is_plain,
-    last, name_after, only_session, readable, session, sessions,
+    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
+    is_plain, last, name_after, only_session, readable, session, sessions,
 };
 
 use sofya_wire::Request;
@@ -378,13 +378,16 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     if command.is_empty() && !shows && given.has('e') {
         return Err(Failure::Usage("-e is for what starts now, and this window will sleep: give it a command".into()));
     }
+    // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
+    // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
+    let comes = shows && (io::stdin().is_terminal() || env::var_os("SOFYA_PANE").is_none());
     let name = given.text('n').map_err(Failure::Usage)?.unwrap_or_default().to_owned();
     let mut size = SIZE;
     let pane = list.add(|panes| {
         let session = choose(panes, &folder)?;
         size = current(panes, &session).and_then(|pane| pane.size).unwrap_or(SIZE);
-        let (folder, command) = (Some(folder.clone()), command.clone());
-        Ok::<_, Failure>(Pane { session, name, folder, command, size: Some(size), ..Pane::default() })
+        let (folder, command, size) = (Some(folder.clone()), command.clone(), Some(size));
+        Ok::<_, Failure>(Pane { session, kept: !comes, name, folder, command, size, ..Pane::default() })
     })?;
     if shows || !command.is_empty() {
         let how = Start { command: &command, environment: Some(&environment), size: Some(size) };
@@ -397,10 +400,7 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
         let short = || if address.ends_with('-') { format!("%{}", pane.number) } else { address };
         say([format.map_or_else(short, |format| format.say(list, &panes, &pane))])?;
     }
-    // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
-    // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
-    let inside = env::var_os("SOFYA_PANE").is_some();
-    Ok((shows && (io::stdin().is_terminal() || !inside)).then_some(pane.number))
+    Ok(comes.then_some(pane.number))
 }
 
 fn folder(given: Option<&OsStr>) -> Result<PathBuf, Failure> {
@@ -533,7 +533,15 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
 
 fn has_session(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("has-session", arguments, "", "t")?;
-    window(list, &list.read_all()?, &given, 't')?;
+    let panes = list.read_all()?;
+    let found = window(list, &panes, &given, 't')?;
+    // Who asks this makes one if there's none, and `new-session` would. Otherwise they'd type in somebody's tab.
+    let name = given.text('t').ok().flatten().and_then(|target| only_session(target, false));
+    if name == Some(&found.session) && gives_way(&panes, &found.session) {
+        return Err(
+            format!("there's no session {0}: %{1} is a tab that nobody named", found.session, found.number).into()
+        );
+    }
     Ok(None)
 }
 

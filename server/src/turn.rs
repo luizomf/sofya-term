@@ -319,6 +319,17 @@ impl Turn {
         matches!(self.stage, Stage::Prompt)
     }
 
+    /// Whether the shell waits for a line, for who would end it if it does. It has no mark for an Enter that chose from a
+    /// list of its own, nor may another shell for one with no command, and then nobody can tell.
+    pub fn waits_by_marks(&self, now: Instant) -> Option<bool> {
+        match self.stage {
+            Stage::Unmarked => None,
+            Stage::Prompt => Some(true),
+            Stage::Running => Some(false),
+            Stage::Given | Stage::Over => (now < self.since.max(self.entered) + DOUBT).then_some(false),
+        }
+    }
+
     /// Between a command and the next prompt.
     pub const fn is_between(&self) -> bool {
         matches!(self.stage, Stage::Given | Stage::Over)
@@ -642,6 +653,23 @@ mod tests {
         command.enter(ME, now);
         command.restart(now);
         assert_eq!((verdict(&command, now, now), command.number), (Verdict::Later(None), 1));
+    }
+
+    #[test]
+    fn a_shell_waits_only_when_its_marks_say_so_and_no_mark_is_no_answer() {
+        let (mut turn, now) = turn(Runs::Shell);
+        assert_eq!(turn.waits_by_marks(now), None);
+        turn.mark(Mark::Prompt, now);
+        assert_eq!(turn.waits_by_marks(now), Some(true));
+        turn.enter(ME, now);
+        assert_eq!(turn.waits_by_marks(now), Some(false), "it has yet to read it");
+        assert_eq!(turn.waits_by_marks(now + DOUBT), None, "it was for a list of the shell's own");
+        turn.mark(Mark::Output, now);
+        assert_eq!(turn.waits_by_marks(now + after(60_000)), Some(false));
+        turn.mark(Mark::End(Some(0)), now);
+        assert_eq!(turn.waits_by_marks(now), Some(false));
+        turn.mark(Mark::Prompt, now);
+        assert_eq!(turn.waits_by_marks(now), Some(true));
     }
 
     #[test]

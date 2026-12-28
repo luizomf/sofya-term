@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use sofya_wire::COMMANDS;
+
 use crate::{List, Pane, free_session, list::Turn, session};
 
 /// The programs that wait for their user when they run nothing.
@@ -44,6 +46,13 @@ pub fn is_plain(panes: &[Pane], name: &str) -> bool {
     windows.next().is_some_and(Pane::is_unnamed) && windows.next().is_none()
 }
 
+/// Whether this session gives its name to whoever wants one called so. One that a command uses doesn't: what it types
+/// next would go to the other.
+#[must_use]
+pub fn gives_way(panes: &[Pane], name: &str) -> bool {
+    is_plain(panes, name) && session(panes, name).all(|pane| !pane.kept)
+}
+
 /// What Sofya called a session, if none of its windows says that somebody gave it a name.
 pub fn automatic(panes: &[Pane], name: &str) -> Option<String> {
     let mut windows = session(panes, name).map(|pane| &pane.automatic);
@@ -68,13 +77,13 @@ impl List {
     }
 
     /// Has a plain session give up this name for one that somebody wants to call so. It keeps one for commands, and
-    /// nobody sees the difference: it says neither.
+    /// nobody sees the difference: it says neither. See `gives_way`.
     ///
     /// # Errors
     /// When the list can't be read or changed.
     pub fn free_name(&self, name: &str) -> io::Result<()> {
         let panes = self.read()?;
-        if is_plain(&panes, name) {
+        if gives_way(&panes, name) {
             // If somebody was faster it's no more than a name that's taken.
             let _ = self.unname_session(name, &free_session(name, &panes))?;
         }
@@ -131,14 +140,15 @@ impl List {
         self.may_go(number).unwrap_or_default() && self.waits(number)
     }
 
-    /// Whether this is all that a plain session has, and a shell. One that can't be read may be another window
+    /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
     /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
     fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())
-            && pane
-                .is_some_and(|pane| pane.command.is_empty() && pane.ended.is_none() && is_plain(&panes, &pane.session)))
+            && pane.is_some_and(|pane| {
+                pane.command.is_empty() && pane.ended.is_none() && !pane.kept && is_plain(&panes, &pane.session)
+            }))
     }
 
     /// Takes one that sleeps off the list, if it still may go. Somebody may have given it a name meanwhile, or
@@ -172,9 +182,10 @@ impl List {
         }
     }
 
-    /// Whether the shell of a pane is at its prompt, as far as the system can tell. It has its terminal for itself: a
+    /// Whether the shell of a pane is at its prompt, as far as the system and the shell itself can tell. It has its terminal for itself: a
     /// helper of its prompt has none, and what it runs does, whoever its user is and even if its own parent is gone. And
     /// it takes each key as it comes, which it doesn't while it's busy with itself, in a loop or a `read`.
+    /// What else reads keys that way, only its marks tell.
     fn waits(&self, number: u32) -> bool {
         let shell = self.process(number).and_then(sofya_kernel::child);
         shell.is_some_and(|shell| {
@@ -182,7 +193,15 @@ impl List {
                 && sofya_kernel::foreground(shell) == Some(shell)
                 && sofya_kernel::beside(shell) == [shell]
                 && sofya_kernel::takes_keys(shell)
-        })
+        }) && !self.is_busy_by_its_marks(number)
+    }
+
+    /// Whether a shell that marks its commands is in the middle of one. The marks say nothing of what it left in the
+    /// background, nor of what it does before each prompt, so they're never enough to say that it waits. It's asked last:
+    /// its server knows of an Enter before the shell does.
+    fn is_busy_by_its_marks(&self, number: u32) -> bool {
+        let knows = self.version(number).is_some_and(|version| version >= COMMANDS);
+        knows && self.details_within(number, PATIENCE).is_none_or(|details| details.at_prompt == Some(false))
     }
 }
 

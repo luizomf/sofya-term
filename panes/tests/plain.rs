@@ -67,6 +67,36 @@ fn a_session_is_plain_until_somebody_gives_a_name_or_a_second_window() {
     assert!(list.has(one) && list.has(two));
 }
 
+/// Its tab looks as it did: it's only the list that knows.
+#[test]
+fn one_that_a_command_uses_stays_with_its_name() {
+    let (_home, list) = Home::new("kept");
+    let [used, other] = ["docs", "code"].map(|name| begin(&list, name));
+    let pane = list.read().unwrap().into_iter().find(|pane| pane.number == used).unwrap();
+    assert!(list.keep(&pane).unwrap());
+    assert_eq!(plain(&list), ["code", "docs"]);
+    for name in ["docs", "code"] {
+        list.free_name(name).unwrap();
+    }
+    assert_eq!(plain(&list), ["code-2", "docs"], "what's typed in `docs` next would go to somebody else");
+    assert!(!list.close_plain(used).unwrap() && list.has(used));
+    assert!(list.close_plain(other).unwrap() && !list.has(other));
+    list.remove(used).unwrap();
+    assert!(!list.keep(&pane).unwrap(), "and nobody brings it back");
+}
+
+/// The tab where it was opened may be the first to go, and then nobody ever named what is left.
+#[test]
+fn a_window_that_a_command_opened_out_of_sight_stays_when_it_is_the_last() {
+    let (_home, list) = Home::new("last");
+    let tab = begin(&list, "docs");
+    let window = Pane { session: "docs".into(), kept: true, ..Pane::default() };
+    let window = list.add(|_| Ok::<_, Error>(window)).unwrap().number;
+    assert!(!list.close_plain(tab).unwrap(), "there are two");
+    list.remove(tab).unwrap();
+    assert!(!list.close_plain(window).unwrap() && list.has(window));
+}
+
 #[test]
 fn a_name_that_nobody_gave_is_there_for_whoever_wants_it() {
     let (_home, list) = Home::new("free");

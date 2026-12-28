@@ -103,6 +103,8 @@ pub struct Details {
     pub alternate: bool,
     /// Somebody has a line begun.
     pub begun: bool,
+    /// Whether the shell waits for a line, by the marks that it gives. None when they don't tell.
+    pub at_prompt: Option<bool>,
     pub activity: Activity,
     /// When it came to be so, in milliseconds since 1970. With the turn, it tells one stop from another.
     pub since: u64,

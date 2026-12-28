@@ -344,6 +344,7 @@ impl Session<'_> {
             tty: self.tty.clone(),
             alternate: self.terminal.active_screen()? == Screen::Alternate,
             begun: self.line != Line::None,
+            at_prompt: self.turn.waits_by_marks(now),
             activity: self.turn.activity(),
             since: since.1,
             turn: self.turn.number,

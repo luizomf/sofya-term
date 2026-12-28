@@ -39,8 +39,9 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 A pane whose server isn't there is **asleep**, and nothing has to say so: a crash, a restart of the Mac and
 Control B `x` all end in the same place. Only three things delete a file from the list: a shell that ended by itself, someone who
 asked for it, and the app, when no tab has a pane any more that is **plain**. That's one whose file says in `automatic` that Sofya
-chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. It has
-to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
+chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. No
+command may have used it either (`kept`): who typed there from another window, waited for it or opened it out of sight counts on its number, and may
+have yet to read what came of it. It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
 an `automatic`. Whoever gives it a name at that moment waits for the list, and finds it gone or as it was. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
@@ -54,7 +55,9 @@ A shell **waits** when it's alone on its terminal and takes each key as it comes
 do while they edit a line. The kernel lists what else has the terminal, whoever its user is. In a loop, a `read` or a hook of its own a shell
 gives the terminal its usual ways back, so it's busy. Some can't be told apart: what edits a line just as the prompt does
 (`vared`, `read -e`, `read -sk`, any `read` of fish) and a command that the shell has yet to read, for the few milliseconds after Enter. One that has no editor (dash, and
-ksh unless it's told to) never seems to wait, and stays. A mark that the shell itself gives at its prompt would settle all of these.
+ksh unless it's told to) never seems to wait, and stays. A shell that marks its commands settles these: while its marks say that one
+runs, it stays. They only ever keep it, since they say nothing of what is in the background, nor of what runs before each prompt. After an `exec zsh`,
+which marks nothing, the last of them says for good that a command runs, so that one stays too.
 
 Two copies of the app with the same list don't know each other's tabs, but for what `windows.json` has of one of them. A plain one in the
 background of the other may end when the first quits.

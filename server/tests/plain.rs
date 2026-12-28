@@ -209,6 +209,42 @@ fn a_command_that_a_shell_is_about_to_run_keeps_it() {
     assert!(home.list.end_plain(pane).unwrap(), "it's at its prompt");
 }
 
+/// All of these take each key as it comes, just as the prompt does, and only what the shell says of itself tells them
+/// from it.
+#[test]
+fn a_shell_that_marks_its_commands_says_when_it_waits() {
+    if !Path::new("/bin/zsh").exists() {
+        return;
+    }
+    let home = Home::new("marks");
+    fs::write(home.path.join(".zshrc"), "unset HISTFILE\n").unwrap();
+    let pane = home.begin_in("docs", &[], "/bin/zsh");
+    let details = || home.list.details(pane).unwrap();
+    for (line, keys) in [("vared -c answer", "\r"), ("read -sk1 answer", "x")] {
+        let window = home.show(pane);
+        say(&window, &Request::Text(format!("touch it; {line}; touch over\r")));
+        until(|| home.path.join("it").exists());
+        fs::remove_file(home.path.join("it")).unwrap();
+        // For it to be there, as the system sees it.
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(details().at_prompt, Some(false), "{line}");
+        leave(window);
+        assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "{line}");
+        home.run(pane, keys, "over");
+        until(|| details().at_prompt == Some(true));
+    }
+    home.run(pane, "sleep 100 & touch it", "it");
+    until(|| details().at_prompt == Some(true));
+    assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "its marks say nothing of what is behind");
+    home.run(pane, "kill %1; touch it", "it");
+    let window = home.show(pane);
+    let turn = details().turn;
+    say(&window, &Request::Text("\r".into()));
+    until(|| details().turn > turn && details().at_prompt == Some(true));
+    leave(window);
+    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
+}
+
 /// Something that was left on purpose, out of the terminal, as the helpers of some prompts are.
 #[test]
 fn what_has_no_terminal_keeps_nothing() {

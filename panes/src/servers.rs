@@ -14,7 +14,7 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process};
-use sofya_wire::{Inbox, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
 
 use crate::{List, Pane};
 
@@ -79,18 +79,50 @@ impl List {
     /// The same, for who has something better to do than to wait for a server that hangs.
     #[must_use]
     pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
+        self.ask(pane, &Request::Watch, patience, |reply| match reply {
+            Reply::Status(status) => Some(*status),
+            _ => None,
+        })
+    }
+
+    /// How its shell is, for who wants to know more. None when it's asleep, or its server doesn't know how to say.
+    #[must_use]
+    pub fn details(&self, pane: u32) -> Option<Details> {
+        self.details_within(pane, PATIENCE)
+    }
+
+    pub(crate) fn details_within(&self, pane: u32, patience: Duration) -> Option<Details> {
+        self.version(pane).filter(|version| *version >= COMMANDS)?;
+        self.ask(pane, &Request::Follow, patience, |reply| match reply {
+            Reply::Details(details) => Some(*details),
+            _ => None,
+        })
+    }
+
+    /// The first answer that is one to this.
+    fn ask<T>(
+        &self,
+        pane: u32,
+        request: &Request,
+        patience: Duration,
+        answer: impl Fn(Reply) -> Option<T>,
+    ) -> Option<T> {
         let mut stream = self.knock(pane).ok()??;
         stream.set_read_timeout(Some(patience)).ok()?;
         let mut question = vec![];
         pack(&Request::Hello(self.version(pane)?), &mut question).ok()?;
-        pack(&Request::Watch, &mut question).ok()?;
+        pack(request, &mut question).ok()?;
         stream.write_all(&question).ok()?;
         let mut inbox = Inbox::default();
         loop {
             match inbox.take().ok()? {
-                Some(Reply::Status(status)) => return Some(*status),
+                Some(reply) => {
+                    if let Some(answer) = answer(reply) {
+                        return Some(answer);
+                    }
+                }
                 None if !inbox.fill(&mut stream).ok()? => return None,
-                Some(_) | None => {}
+                None => {}
             }
         }
     }

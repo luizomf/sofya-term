@@ -254,11 +254,14 @@ fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
         home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number
     };
     let sessions = || home.panes().into_iter().map(|pane| (pane.number, pane.session)).collect::<Vec<_>>();
+    let is_there = |target: &str| home.run(&["has-session", "-t", target]).is_ok();
     let [docs, code] = [begin("docs"), begin("code")];
     let goes = |pane| {
         // There's no app here to show it, and it says which one that would be.
         home.by_hand(Some(docs), &["a"]).1.contains(&format!("%{pane} "))
     };
+    let there = ["docs", "=docs", "docs:", "docs:1", &format!("%{docs}")].map(is_there);
+    assert_eq!(there, [false, false, false, true, true], "a script would type in somebody's tab");
     home.list.visit(code).unwrap();
     assert!(goes(code), "there's nothing else");
     home.run_in(Some(docs), &["new", "-d", "-s", "docs"]).unwrap();
@@ -505,6 +508,35 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     home.until("its end", || home.panes().is_empty());
     assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 0");
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
+}
+
+/// Which a closed tab takes away when its shell only waits. What came of it may not have been read yet.
+#[test]
+fn a_tab_that_only_waits_stays_once_a_command_used_it() {
+    let home = Home::new("used");
+    let begin = |name: &str| {
+        let pane = Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
+        home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number
+    };
+    let [typed, pressed, waited, alone] = ["typed", "pressed", "waited", "alone"].map(begin);
+    let at = |pane: u32| format!("%{pane}");
+    // It sleeps, and this wakes it.
+    home.run(&["type", "-t", &at(typed), "echo"]).unwrap();
+    home.run(&["send-keys", "-t", &at(pressed), "Enter"]).unwrap();
+    home.run(&["wait-window", "-t", &at(waited)]).unwrap_err();
+    home.run(&["send-keys", "-t", &at(waited), "Enter"]).unwrap();
+    home.list.edit(waited, |pane| pane.kept = false).unwrap();
+    home.run(&["wait-window", "-t", &at(waited), "--quiet", "0.1"]).unwrap();
+    // The one where it was opened may go first.
+    let beside = home.run(&["new-window", "-dP", "-t", "alone", "-F", "#{pane_id}"]).unwrap();
+    home.run(&["kill-window", "-t", &at(alone)]).unwrap();
+    let beside = beside.trim_start_matches('%').parse().unwrap();
+    for pane in [typed, pressed, waited, beside] {
+        assert!(!home.list.close_plain(pane).unwrap() && home.list.has(pane), "%{pane}");
+    }
+    assert_eq!(home.run(&["list-windows", "-t", "alone", "-F", "#W"]).unwrap(), "sh", "as its row says");
+    home.run(&["has-session", "-t", "typed"]).unwrap();
+    home.run(&["new", "-d", "-s", "typed"]).unwrap_err();
 }
 
 /// 1 MB with all that a shell or a terminal could take for something else.

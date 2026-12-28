@@ -112,8 +112,14 @@ fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>
     Ok((window(list, &panes, given, 't')?.clone(), own))
 }
 
+/// Has it stay in the list, for who will want to know how it went, even if whoever shows it closes the tab.
+fn keep(list: &List, pane: &Pane) -> Result<(), Failure> {
+    if list.keep(pane)? { Ok(()) } else { Err(format!("%{} has just ended", pane.number).into()) }
+}
+
 /// Its server, which starts if it's asleep, with a shell of few variables.
 fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
+    keep(list, pane)?;
     if let Some(talk) = Talk::to(list, pane.number)? {
         return Ok(talk);
     }
@@ -201,6 +207,9 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
         let asleep = || Err(format!("%{} is asleep, and nothing runs there", pane.number).into());
         return over(pane.number).map_or_else(asleep, |how| crate::say([how]));
     };
+    if let Err(gone) = keep(list, &pane) {
+        return over(pane.number).map_or(Err(gone), |how| crate::say([how]));
+    }
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
     finish(list, pane.number, &mut talk, until.as_ref(), late, None)
 }

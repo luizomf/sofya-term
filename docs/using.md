@@ -45,7 +45,7 @@ name to it or to its window. From then on a row at the bottom lists the windows,
 session at the right: with `docs` there, the second one is `docs:2` for every command. A window without a name says what
 runs in it. Without the second window, or with an empty name in the place of the one you gave, it's only a terminal again.
 Until then `sofya ls` calls it by its folder, `docs-2` if there's a `docs`, since a command has to call it something,
-and it takes another when you want that one for a session. A
+and it takes another when you want that one for a session: for `sofya has-session` there's no session called so yet. A
 session that `sofya new` begins has the row from the start.
 
 All of this, the keys and the names of the commands come from [tmux](https://github.com/tmux/tmux), whose authors deserve
@@ -75,7 +75,8 @@ Closing a tab ends nothing that runs: its windows go on, out of sight, and the p
 just a terminal, with its shell at the prompt, ends with it, and leaves no window behind; Shift Command T brings it back
 with a new shell in the same folder. The same happens to the terminal that a tab was before it showed a session, once the
 tab is closed, and not before. Something in the background keeps it too, whoever runs it (`sudo`), and so does a shell that is
-busy with a loop or a `read` of its own. If Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
+busy with a loop or a `read` of its own, one that an `exec zsh` began, and one where [a command](#scripts-and-agents) typed something or waited. If
+Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
 its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
@@ -141,7 +142,9 @@ An agent that knows tmux needs only this in its instructions, `CLAUDE.md` or `AG
 
 > In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya --help`.
 
-`%17` is safe to keep: no other window ever gets that number, while `notes:2` is another one when the row changes.
+`%17` is safe to keep: no other window ever gets that number, while `notes:2` is another one when the row changes. A window that
+was opened with `-d`, or where one of these commands typed or waited, stays in the list until its shell ends or somebody ends
+it, even if it was in a tab that is closed.
 
 **Waiting** ends when the other window stops, and prints how:
 
@@ -189,7 +192,7 @@ command keeps it out, if yours has `HIST_IGNORE_SPACE`.
 one of the above. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
 `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
 `pane_current_path`, `pane_title`, `pane_tty`, `pane_width`, `pane_height`, `alternate_on`, and two of ours,
-`pane_status` and `window_asleep`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
+`pane_status` and `window_asleep`. A window that nobody named has the name of what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
 
 `sofya wait-for built` waits until somebody says `sofya wait-for -S built`, for two scripts that agree on a name.
 

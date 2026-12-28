@@ -12,6 +12,7 @@
 use std::{
     cmp::Reverse,
     collections::HashSet,
+    env,
     ffi::OsString,
     fs::{self, File, TryLockError},
     io::{self, ErrorKind, Write},
@@ -24,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    names::{check_session, name_after},
+    names::{check_session, name_after, readable},
     place::{Place, make_private, state},
     plain::automatic,
     text,
@@ -59,6 +60,10 @@ pub struct Pane {
     /// The name that Sofya found for that session, when nobody gave one. See `Pane::is_unnamed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic: Option<String>,
+    /// A command opened it out of sight, typed there or waited for it, so somebody who doesn't see it counts on its number,
+    /// and maybe on the name of its session. It never leaves the list by itself, and that name stays its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
     /// Empty for the name of its folder.
     pub name: String,
     /// It grows from one window of a session to the next.
@@ -98,6 +103,14 @@ impl Pane {
     #[must_use]
     pub fn runs(&self) -> &[OsString] {
         if self.rerun { &self.command } else { &[] }
+    }
+
+    /// The name of that program.
+    #[must_use]
+    pub fn wakes_with(&self) -> String {
+        let shell = env::var_os("SHELL").unwrap_or_else(|| "sh".into());
+        let program = Path::new(self.runs().first().unwrap_or(&shell));
+        readable(&program.file_name().unwrap_or(program.as_os_str()).to_string_lossy())
     }
 }
 
@@ -350,6 +363,11 @@ impl List {
     /// Changes this one. False if it isn't there any more: nobody brings it back.
     pub fn edit(&self, number: u32, change: impl FnOnce(&mut Pane)) -> io::Result<bool> {
         self.change(|panes| panes.iter_mut().find(|pane| pane.number == number).map(change).is_some())
+    }
+
+    /// Has it be there for a command that is about to use it: see `Pane::kept`. False if it isn't any more.
+    pub fn keep(&self, pane: &Pane) -> io::Result<bool> {
+        if pane.kept { Ok(true) } else { self.edit(pane.number, |pane| pane.kept = true) }
     }
 
     /// Gives a session another name, which no other has. It has it from one moment to the next.

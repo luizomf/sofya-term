@@ -7,7 +7,7 @@ use std::{
 };
 
 use sofya_panes::List;
-use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, pack};
+use sofya_wire::{COMMANDS, Inbox, Reply, Request, pack};
 
 use crate::Failure;
 
@@ -81,13 +81,5 @@ impl Talk {
             other => other,
         })?;
         reply.ok_or_else(|| "it has just ended".to_owned().into())
-    }
-}
-
-/// How a window is. None if it's asleep, or its server doesn't know how to say.
-pub fn details(list: &List, pane: u32) -> Option<Details> {
-    match Talk::to(list, pane).ok()??.answer(Request::Follow).ok()? {
-        Reply::Details(details) => Some(*details),
-        _ => None,
     }
 }

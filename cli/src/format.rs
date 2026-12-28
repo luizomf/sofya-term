@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use sofya_panes::{List, Pane, index, readable, session};
 use sofya_wire::{Activity, Details, Status};
 
-use crate::{drive::describe, talk::details};
+use crate::drive::describe;
 
 /// A window, and what its server says of it, if it's awake.
 struct Window<'a> {
@@ -28,7 +28,14 @@ const VALUES: [(&str, Value); 21] = [
     }),
     ("window_id", |window| format!("%{}", window.pane.number)),
     ("window_index", |window| index(window.panes, window.pane).to_string()),
-    ("window_name", |window| window.pane.label()),
+    ("window_name", |window| {
+        let runs = || window.status.as_ref().and_then(|status| status.programs.first().cloned());
+        if window.pane.name.is_empty() {
+            runs().unwrap_or_else(|| window.pane.wakes_with())
+        } else {
+            window.pane.name.clone()
+        }
+    }),
     ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
     ("window_activity", |window| window.of_details(|details| (details.printed / 1000).to_string())),
     ("window_asleep", |window| flag(window.status.is_none())),
@@ -119,7 +126,7 @@ impl<'a> Format<'a> {
     /// On one line, whatever a folder or a title has in it.
     pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> String {
         let status = list.status(pane.number);
-        let details = status.as_ref().and_then(|_| details(list, pane.number));
+        let details = status.as_ref().and_then(|_| list.details(pane.number));
         let window = Window { list, panes, pane, status, details };
         let pieces = self.0.iter().map(|piece| match piece {
             Piece::Plain(text) => (*text).to_owned(),

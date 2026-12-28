@@ -32,7 +32,7 @@ use crate::{
     quit::host,
     search::{Search, Wanted},
     tab::Tab,
-    view::{View, wakes_with},
+    view::View,
 };
 
 /// What the terminal has to keep beside a pinned one, in logical pixels: some forty columns. With less than that
@@ -282,7 +282,7 @@ impl Panel {
         let session = |key: &str| {
             let is_plain = is_plain(&open.panes, key);
             let panes = || sofya_panes::session(&open.panes, key);
-            let what_runs = |pane| find(pane).map_or_else(|| wakes_with(pane), |(view, _)| view.what_runs());
+            let what_runs = |pane| find(pane).map_or_else(|| pane.wakes_with(), |(view, _)| view.what_runs());
             Session {
                 key: key.into(),
                 name: panes().next().filter(|_| is_plain).map_or_else(|| key.into(), what_runs),

@@ -266,7 +266,7 @@ impl View {
 
     /// The program in front, or the one that starts when it wakes.
     pub fn what_runs(&self) -> String {
-        self.program().map_or_else(|| wakes_with(&self.pane), readable)
+        self.program().map_or_else(|| self.pane.wakes_with(), readable)
     }
 
     /// What there is to tell it by when nobody gave a name to it or to its session.
@@ -279,13 +279,6 @@ impl View {
     pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
         self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
     }
-}
-
-/// What a window that sleeps runs when it wakes.
-pub fn wakes_with(pane: &Pane) -> String {
-    let shell = env::var_os("SHELL").unwrap_or_else(|| "sh".into());
-    let program = Path::new(pane.runs().first().unwrap_or(&shell));
-    readable(&program.file_name().unwrap_or(program.as_os_str()).to_string_lossy())
 }
 
 /// Of a folder, as a prompt that has no room for the rest.
@@ -358,7 +351,7 @@ mod tests {
         view.end(None);
         view.pane.name.clear();
         (view.pane.rerun, view.pane.folder) = (false, None);
-        assert_eq!((view.place(), view.what_runs()), (view.what_runs(), wakes_with(&Pane::default())), "a shell");
+        assert_eq!((view.place(), view.what_runs()), (view.what_runs(), Pane::default().wakes_with()), "a shell");
     }
 
     #[test]
