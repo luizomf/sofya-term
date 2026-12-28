@@ -18,6 +18,8 @@ pub enum Command {
     Last,
     /// To the session that this tab showed before.
     LastSession,
+    /// Out of the session, to the terminal that this tab was.
+    Leave,
     /// The window changes places with the one at its left, or at its right.
     MoveLeft,
     MoveRight,
@@ -131,6 +133,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "p" => Command::Previous,
         "l" => Command::Last,
         "L" => Command::LastSession,
+        "d" => Command::Leave,
         "<" => Command::MoveLeft,
         ">" => Command::MoveRight,
         "," => Command::NameWindow,
@@ -178,6 +181,7 @@ mod tests {
             (KeyCode::KeyL, "l", "l", NONE, Command::Last),
             (KeyCode::KeyL, "l", "L", NONE, Command::Last), // with Caps Lock
             (KeyCode::KeyL, "l", "L", ModifiersState::SHIFT, Command::LastSession),
+            (KeyCode::KeyD, "d", "d", NONE, Command::Leave),
             (KeyCode::Comma, ",", "<", ModifiersState::SHIFT, Command::MoveLeft),
             (KeyCode::Period, ".", ">", ModifiersState::SHIFT, Command::MoveRight),
             (KeyCode::IntlBackslash, "<", "<", NONE, Command::MoveLeft), // it has a key of its own in Europe

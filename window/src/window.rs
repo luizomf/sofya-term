@@ -97,6 +97,8 @@ pub enum Wish {
     Sleep,
     /// The session that the tab showed before.
     GoBack,
+    /// The terminal that it was before any session.
+    Leave,
     /// This pane, in the tab that shows it or in this one, or in a new one.
     Go {
         pane: u32,
@@ -1007,6 +1009,7 @@ impl TerminalWindow {
             Command::Previous => self.show_view(front.checked_sub(1).unwrap_or(count - 1)),
             Command::Last => self.show_view(self.tab().last()),
             Command::LastSession => return Some(Wish::GoBack),
+            Command::Leave => return Some(Wish::Leave),
             Command::MoveLeft => self.swap(front.checked_sub(1)),
             Command::MoveRight => self.swap(Some(front + 1)),
             Command::NameWindow => self.begin_naming(false),
@@ -1213,13 +1216,16 @@ impl TerminalWindow {
     /// Returns what's wrong with it.
     fn name_session(&self, name: &str) -> io::Result<Option<&'static str>> {
         let old = &self.tab().session;
+        if name != old {
+            self.list.free_name(name)?;
+        }
         let panes = self.list.read()?;
         if name.is_empty() {
             let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
             let automatic = free_session(&name_after(self.view().pane.folder.as_deref()), &others);
             return Ok(self.list.unname_session(old, &automatic)?.err().map(|_| "taken"));
         }
-        let taken = name != *old && panes.iter().any(|pane| pane.session == name);
+        let taken = name != old && panes.iter().any(|pane| pane.session == name);
         Ok(self.list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
     }
 

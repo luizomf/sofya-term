@@ -951,3 +951,71 @@ fn tabs_that_nobody_went_to_since_the_app_opened_go_when_they_are_closed() {
     app.close_tab();
     app.until_list("the app leaves with the last one, and not before that is gone", &[]);
 }
+
+/// As out of a tmux.
+#[test]
+fn whoever_leaves_a_session_is_back_at_the_prompt_of_their_tab() {
+    let mut app = App::open("leave");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
+    app.run(&["new", "-d", "-s", "garden"]);
+    let own = app.servers()[0];
+    app.say("text here=1");
+    app.type_in("a");
+    app.until("the last session, or the only one", &["garden"], 2);
+    app.until_the_shell_answers();
+    app.type_in("new -s barn");
+    app.until("and another", &["barn"], 3);
+    app.until_the_shell_answers();
+    app.say("prefix 2 d");
+    app.until("out of both", &[first], 1);
+    let answer = app.folder.join("same");
+    app.say(&format!("text echo $here > {}", answer.display()));
+    let end = Instant::now() + PATIENCE;
+    while fs::read_to_string(&answer).unwrap_or_default() != "1\n" {
+        assert!(Instant::now() < end, "it's another shell");
+        thread::sleep(Duration::from_millis(20));
+    }
+    app.say("prefix 2 d");
+    app.say("prefix 37 L");
+    app.until("a terminal is left by no key, and it's where it was", &["barn"], 3);
+    assert_eq!((app.list(), app.servers()[0]), (vec![1, 2, 3], own));
+
+    // A tab that never was a terminal becomes one.
+    app.run(&["new", "-s", "shed", "-c", "/usr"]);
+    app.until("in a tab of its own", &["barn", "shed"], 4);
+    app.until_the_shell_answers();
+    app.say("prefix 2 d");
+    app.until_panes("a new one", &[3, 5]);
+    app.until_folder(5, Path::new("/usr"));
+    assert_eq!(app.list(), [1, 2, 3, 4, 5], "and nothing ended");
+    app.until_the_shell_answers();
+    app.say("prefix 37 L");
+    app.until("back", &["barn", "shed"], 4);
+    app.say("prefix 2 d");
+    app.until_panes("the same one now", &[3, 5]);
+}
+
+#[test]
+fn a_session_may_have_the_name_of_the_folder_where_a_tab_begins() {
+    let mut app = App::open("names");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
+    app.type_in(&format!("new -s {first}"));
+    app.until("typed in a tab that has it for commands", &[first], 2);
+    app.until_the_shell_answers();
+    app.open_tab();
+    app.until_list("another", &[1, 2, 3]);
+    app.until_the_shell_answers();
+    app.press("11 b", "control");
+    app.press("21 $", "shift");
+    app.say(&format!("text {first}-2"));
+    app.until("the hidden name of the first", &[first, &format!("{first}-2")], 3);
+    app.close_tab();
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(app.list(), [1, 2, 3]);
+}

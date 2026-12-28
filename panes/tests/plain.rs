@@ -67,6 +67,22 @@ fn a_session_is_plain_until_somebody_gives_a_name_or_a_second_window() {
     assert!(list.has(one) && list.has(two));
 }
 
+#[test]
+fn a_name_that_nobody_gave_is_there_for_whoever_wants_it() {
+    let (_home, list) = Home::new("free");
+    let [one, two] = ["docs", "code"].map(|name| begin(&list, name));
+    add(&list, "docs-2");
+    add(&list, "code");
+    for name in ["docs", "code", "docs-2", "nobody"] {
+        list.free_name(name).unwrap();
+    }
+    let session = |number| list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap().session;
+    assert_eq!((session(one).as_str(), session(two).as_str()), ("docs-3", "code"), "with two windows its row shows it");
+    assert_eq!(plain(&list), ["docs-3"], "still nobody's");
+    add(&list, "docs");
+    assert_eq!(plain(&list), ["docs-3"]);
+}
+
 /// Its files have no `automatic`, and what it writes keeps that of others.
 #[test]
 fn what_an_older_build_made_or_named_has_a_name() {

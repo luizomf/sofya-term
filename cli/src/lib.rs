@@ -15,8 +15,8 @@ use std::{
 
 use options::Given;
 use sofya_panes::{
-    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, last,
-    name_after, only_session, readable, session, sessions,
+    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, is_plain,
+    last, name_after, only_session, readable, session, sessions,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -262,6 +262,7 @@ fn new_session(list: &List, arguments: &[OsString]) -> Done {
     let name = given.text('s').map_err(Failure::Usage)?;
     if let Some(name) = name {
         check_session(name)?;
+        list.free_name(name)?;
     }
     make(list, &given, |panes, folder| match name {
         Some(name) if session(panes, name).next().is_some() => Err(format!("there's a session {name} already").into()),
@@ -348,6 +349,9 @@ fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {
 fn rename_session(list: &List, arguments: &[OsString]) -> Done {
     let (given, name) = parse_name("rename-session", arguments)?;
     let old = target(list, &list.read()?, &given)?.session.clone();
+    if old != name {
+        list.free_name(&name)?;
+    }
     list.rename_session(&old, &name)??;
     Ok(None)
 }
@@ -415,7 +419,10 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     } else {
         let others = || panes.iter().filter(|pane| pane.damage.is_none() && Some(pane.session.as_str()) != own);
         let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
-        Some(last(others()).or_else(|| others().next()).ok_or_else(none)?.session.as_str())
+        // Not a tab that nobody made a session of, unless there's nothing else.
+        let named = || others().filter(|pane| !is_plain(&panes, &pane.session));
+        let found = last(named()).or_else(|| named().next()).or_else(|| last(others())).or_else(|| others().next());
+        Some(found.ok_or_else(none)?.session.as_str())
     };
     let entry = session.and_then(|name| entry(&panes, name, |pane| list.process(pane).is_some()));
     let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;

@@ -318,7 +318,22 @@ impl App {
         next.map_or(Ok(()), |next| self.show(events, next, Some(from)))
     }
 
-    /// The same, as it is now.
+    /// Goes from a session to the terminal that this tab was before it, or to a new one in the same folder if it never
+    /// was one, or if that ended or has a tab of its own by now. One that is a terminal already stays.
+    fn leave_session(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
+        let panes = self.list.read()?;
+        let found = self.windows.iter().find_map(|window| Some((window, window.tabs().find(|tab| tab.has(from))?)));
+        let Some((window, tab)) = found.filter(|(_, tab)| !tab.is_plain()) else { return Ok(()) };
+        let taken = self.taken(&panes);
+        let shell = panes.iter().find(|pane| Some(pane.number) == tab.shell && !taken.contains(&pane.session));
+        let shell = match shell {
+            Some(pane) => pane.number,
+            None => begin(&self.list, window.spawn_request(), Named::Automatically)?.number,
+        };
+        self.show(events, shell, Some(from))
+    }
+
+    /// Takes the list as it is now.
     fn refresh(&mut self, asked: bool) -> Outcome<()> {
         let panes = self.read_list()?;
         self.follow_list(&panes, asked);
@@ -643,6 +658,11 @@ impl ApplicationHandler<AppEvent> for App {
                 let pane = window.view().pane.number;
                 let went = self.go_back(events, pane);
                 self.settle(events, went);
+            }
+            Some(Wish::Leave) => {
+                let pane = window.view().pane.number;
+                let left = self.leave_session(events, pane);
+                self.settle(events, left);
             }
             Some(Wish::Go { pane, new_tab }) => {
                 let from = (!new_tab).then_some(window.view().pane.number);

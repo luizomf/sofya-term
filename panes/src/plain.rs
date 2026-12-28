@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{List, Pane, session};
+use crate::{List, Pane, free_session, session};
 
 /// The programs that wait for their user when they run nothing.
 pub const SHELLS: [&str; 12] =
@@ -62,6 +62,20 @@ impl List {
             })?;
         }
         Ok(named)
+    }
+
+    /// Has a plain session give up this name for one that somebody wants to call so. It keeps one for commands, and
+    /// nobody sees the difference: it says neither.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn free_name(&self, name: &str) -> io::Result<()> {
+        let panes = self.read()?;
+        if is_plain(&panes, name) {
+            // If somebody was faster it's no more than a name that's taken.
+            let _ = self.unname_session(name, &free_session(name, &panes))?;
+        }
+        Ok(())
     }
 
     /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user and no

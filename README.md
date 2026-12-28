@@ -38,17 +38,18 @@ always (`exit`), or press Shift Command W. A tab can hold many windows, as in tm
 
 | | |
 | --- | --- |
-| Command T, Command N | a new session in a tab, in a window of the app |
+| Command T, Command N | a new terminal in a tab, in a window of the app |
 | Command P | the panel: some letters and Enter go to any window of any session |
 | Control B, then `c` | another window in this session |
 | Control B, then `L` | back to the session that this tab had before |
+| Control B, then `d` | leave the session, for the prompt where this tab began |
 | Control B, then `<` or `>` | move this window along the row; dragging it does too |
 | Control B, then `x` | put this window to sleep and go back to the last one; going to it wakes it |
 | Command 1 to 9, Control Tab | go to another tab |
 | Command W | close the tab; what runs in it goes on |
 | Shift Command W | end the window that shows, for good |
 | Shift Command T | bring back the last tab or window that was closed |
-| Command Q | put every window to sleep, and quit; if something runs, or a session has no tab, it asks first, and Enter leaves them running |
+| Command Q | put every window to sleep, and quit; if something runs, or a session that you made has no tab, it asks first, and Enter leaves them running |
 | Command F | search |
 | Command click | open the link under the mouse |
 | Shift Command D | show the title bar, or hide it again |

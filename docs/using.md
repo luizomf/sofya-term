@@ -43,7 +43,8 @@ A new tab is a terminal with nothing around it. It becomes a session with the se
 name to it or to its window. From then on a row at the bottom lists the windows, `code:1 zsh:2`, and has the name of the
 session at the right: with `docs` there, the second one is `docs:2` for every command. A window without a name says what
 runs in it. Without the second window, or with an empty name in the place of the one you gave, it's only a terminal again.
-Until then `sofya ls` calls it by its folder, `docs-2` if there's a `docs`, since a command has to call it something. A
+Until then `sofya ls` calls it by its folder, `docs-2` if there's a `docs`, since a command has to call it something,
+and it takes another when you want that one for a session. A
 session that `sofya new` begins has the row from the start.
 
 All of this, the keys and the names of the commands come from [tmux](https://github.com/tmux/tmux), whose authors deserve
@@ -59,7 +60,8 @@ Where the key begins with Control B, let go of it and then press the other.
 | go to a window | Control B and `1` to `9`, or a click | `sofya attach -t notes:2` |
 | go to the next, the one before, the last one you were in | Control B `n`, `p`, `l` | |
 | go to another session in this tab | | `sofya attach -t notes` |
-| go back to the session that this tab had before | Control B `L` | `sofya attach`, to the last you were in |
+| go back to the session that this tab had before | Control B `L` | `sofya attach`, to the last you were in, and to a tab that is only a terminal if there is no other |
+| leave a session, for the terminal that this tab was | Control B `d` | |
 | move a window along the row | Control B `<` and `>`, or drag it | `sofya swap-window -s 4 -t 2` |
 | name a window, the session | Control B `,` and `$` | `sofya rename-window`, `rename-session` |
 | put a window to sleep, and wake it by going there | Control B `x` | `sofya sleep-window` |
@@ -78,6 +80,9 @@ it back. The last two ask first if something runs, but not when they're typed as
 `sofya new` and `sofya attach` change the tab where you type them, and the session that was there goes on without one. A
 session that has a tab is shown there. Only Command T adds one, and so does a command from elsewhere: another
 terminal, a tmux, a script.
+
+Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
+tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on.
 
 A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same
 tab. If there's none, it takes you to one of this session where you never were, such as those of `new-window -d`, and

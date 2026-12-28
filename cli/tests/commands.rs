@@ -235,6 +235,31 @@ fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
 
 /// Whoever put a window to sleep and left doesn't wake it by coming back, and what others opened out of sight waits
 /// for whoever asks for it.
+/// Which nobody sees, so that it's taken would make no sense.
+#[test]
+fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
+    let home = Home::new("plain");
+    let begin = |name: &str| {
+        let pane = Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
+        home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number
+    };
+    let sessions = || home.panes().into_iter().map(|pane| (pane.number, pane.session)).collect::<Vec<_>>();
+    let [docs, code] = [begin("docs"), begin("code")];
+    let goes = |pane| {
+        // There's no app here to show it, and it says which one that would be.
+        home.run_in(Some(docs), &["a"]).unwrap_err().1.contains(&format!("%{pane} "))
+    };
+    home.list.visit(code).unwrap();
+    assert!(goes(code), "there's nothing else");
+    home.run_in(Some(docs), &["new", "-d", "-s", "docs"]).unwrap();
+    assert!(goes(3), "a session, though nobody was ever there");
+    home.run(&["rename-session", "-t", "docs", "code"]).unwrap();
+    assert_eq!(sessions(), [(3, "code".into()), (code, "code-2".into()), (docs, "docs-2".into())]);
+    home.run(&["rename-session", "-t", "docs-2", "docs-2"]).unwrap();
+    let (code, why) = home.run(&["new", "-d", "-s", "docs-2"]).unwrap_err();
+    assert_eq!((code, why.contains("already")), (1, true), "somebody wanted that one: {why}");
+}
+
 #[test]
 fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
     let home = Home::new("awake");
