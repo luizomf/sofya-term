@@ -101,7 +101,17 @@ pub fn session<'a>(panes: &'a [Pane], name: &str) -> impl Iterator<Item = &'a Pa
 /// The one of a session that its user is in, or was last.
 #[must_use]
 pub fn current<'a>(panes: &'a [Pane], name: &str) -> Option<&'a Pane> {
-    session(panes, name).max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
+    latest(session(panes, name))
+}
+
+fn latest<'a>(panes: impl Iterator<Item = &'a Pane>) -> Option<&'a Pane> {
+    panes.max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
+}
+
+/// Where to go in a session: to the last one that its user was in out of those that are awake. One that was put
+/// to sleep wakes by this only when they all sleep.
+pub fn entry<'a>(panes: &'a [Pane], name: &str, awake: impl Fn(u32) -> bool) -> Option<&'a Pane> {
+    latest(session(panes, name).filter(|pane| awake(pane.number))).or_else(|| current(panes, name))
 }
 
 /// The one of these that somebody was in last. None if nobody ever was in any.
@@ -127,6 +137,17 @@ impl Renaming {
     /// Whether it's one of those that didn't get it yet.
     fn is_late(&self, pane: &Pane) -> bool {
         pane.damage.is_none() && pane.session == self.old && self.panes.contains(&pane.number)
+    }
+}
+
+/// The turn of whoever changes the list, until it goes.
+struct Turn(File);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // To close it isn't enough: a program that another thread is starting has a copy for a moment, and would
+        // keep the list with it.
+        let _ = self.0.unlock();
     }
 }
 
@@ -187,21 +208,17 @@ impl List {
 
     /// The same, with those that can't be read after the others, in no session.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
-        self.steadily(|| self.read_once())
-    }
-
-    /// Reads again if a session got another name meanwhile, from beginning to end: only some of them would have it.
-    fn steadily(&self, mut read: impl FnMut() -> io::Result<Vec<Pane>>) -> io::Result<Vec<Pane>> {
         let mut renamed = self.renamed();
         for _ in 1..TRIES {
-            let panes = read()?;
+            let panes = self.read_once()?;
             let now = self.renamed();
             if now == renamed {
                 return Ok(panes);
             }
+            // A session got another name meanwhile, from beginning to end, and only some of these have it.
             renamed = now;
         }
-        read()
+        self.read_once()
     }
 
     fn read_once(&self) -> io::Result<Vec<Pane>> {
@@ -444,12 +461,12 @@ impl List {
     }
 
     /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
-    fn lock(&self) -> io::Result<File> {
+    fn lock(&self) -> io::Result<Turn> {
         let lock = File::options().create(true).truncate(false).write(true).open(self.state.join(LOCK))?;
         let end = Instant::now() + self.patience;
         loop {
             match lock.try_lock() {
-                Ok(()) => return Ok(lock),
+                Ok(()) => return Ok(Turn(lock)),
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) if Instant::now() < end => thread::sleep(Duration::from_millis(1)),
                 Err(TryLockError::WouldBlock) => {
@@ -520,26 +537,15 @@ mod tests {
 
     use super::*;
 
+    /// A program that another thread is starting has a copy of the file for a moment.
     #[test]
-    fn whoever_reads_through_a_whole_change_of_name_reads_again() {
-        let list = List::at(&env::temp_dir().join(format!("sofya-steady-{}", process::id()))).unwrap();
-        for _ in 0..2 {
-            list.add(|_| Ok::<_, io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap();
-        }
-        let mut reads = 0;
-        let read = || {
-            reads += 1;
-            let mut panes = list.read_once()?;
-            if reads == 1 {
-                list.rename_session("a", "b")?.unwrap();
-                panes.truncate(1);
-                panes.extend(list.read_once()?.pop());
-                assert_eq!(sessions(&panes), ["a", "b"]);
-            }
-            Ok(panes)
-        };
-        let panes = list.steadily(read).unwrap();
+    fn whoever_is_done_lets_go_of_the_list_whoever_has_a_copy_of_its_file() {
+        let list = List::at(&env::temp_dir().join(format!("sofya-copy-{}", process::id()))).unwrap();
+        let turn = list.lock().unwrap();
+        let _copy = turn.0.try_clone().unwrap();
+        assert!(list.without_waiting().lock().is_err());
+        drop(turn);
+        assert!(list.without_waiting().lock().is_ok());
         fs::remove_dir_all(list.state()).unwrap();
-        assert_eq!((sessions(&panes), panes.len(), reads), (vec!["b"], 2, 2));
     }
 }

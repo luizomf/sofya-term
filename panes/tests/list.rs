@@ -7,7 +7,7 @@ use std::{
     collections::HashSet,
     env,
     fs::{self, DirBuilder, File},
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -236,6 +236,29 @@ fn a_reader_sees_one_session_while_it_gets_one_name_after_the_other() {
     });
 }
 
+/// Half of the list is read, and the other half waits in a pipe while a name begins and is done.
+#[test]
+fn a_reader_that_was_there_for_all_of_a_change_of_name_reads_again() {
+    let home = Home::new("pipe");
+    let list = home.list();
+    let [_, second] = [(); 2].map(|()| add(&list, "a").number);
+    let file = list.place(second).file;
+    let before = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(Command::new("mkfifo").arg(&file).status().unwrap().success());
+    thread::scope(|scope| {
+        let reader = scope.spawn(|| list.read_all().unwrap());
+        let mut pipe = File::options().write(true).open(&file).unwrap(); // once the reader is there
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, &before).unwrap();
+        list.rename_session("a", "b").unwrap().unwrap();
+        pipe.write_all(&before).unwrap();
+        drop(pipe);
+        let panes = reader.join().unwrap();
+        assert_eq!((sessions(&panes), panes.len()), (vec!["b"], 2));
+    });
+}
+
 #[test]
 fn a_name_that_was_given_does_not_reach_a_window_that_came_later() {
     let home = Home::new("later");
@@ -359,7 +382,7 @@ fn who_cannot_wait_is_told_so_and_everybody_can_read() {
     let hurried = list.without_waiting();
     assert_eq!(hurried.visit(pane).unwrap_err().kind(), ErrorKind::WouldBlock);
     assert_eq!(list.read().unwrap().len(), 1);
-    drop(turn);
+    turn.unlock().unwrap(); // to close it isn't enough while another test starts a program
     assert!(hurried.visit(pane).unwrap());
 }
 

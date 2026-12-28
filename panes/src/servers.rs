@@ -73,8 +73,14 @@ impl List {
     /// How a pane is now. None when it's asleep, or when its server is of another version.
     #[must_use]
     pub fn status(&self, pane: u32) -> Option<Status> {
+        self.status_within(pane, PATIENCE)
+    }
+
+    /// The same, for who has something better to do than to wait for a server that hangs.
+    #[must_use]
+    pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
         let mut stream = self.knock(pane).ok()??;
-        stream.set_read_timeout(Some(PATIENCE)).ok()?;
+        stream.set_read_timeout(Some(patience)).ok()?;
         let mut question = vec![];
         pack(&Request::Hello(self.version(pane)?), &mut question).ok()?;
         pack(&Request::Watch, &mut question).ok()?;

@@ -13,9 +13,9 @@ Commands for sessions and windows, with the names that tmux gives them:
     killw, kill-window  [-t WINDOW]           also killp, kill-pane
     kill-session        [-t SESSION]
 
-The beginning of a command is enough when no other has it: sofya a -t notes.
+The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.
 WINDOW is %17, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the session where this is
-typed. Without -s or -t it's the one where this is typed.
+typed: the session 2 is 2: there. swap-window also takes +1 and -1. Without -s or -t it's the one where this is typed.
 What you type in a tab shows there, or in the tab that has it already. From elsewhere, or by a script, it gets a new tab.
 With -d nothing is shown, and without a COMMAND the window sleeps until somebody goes to it. -P prints where
 the new one is. A COMMAND of one word goes to your shell as it is, and more words as they were given.

@@ -33,6 +33,9 @@ bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```
 
+What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs.rs`), with a window that never
+reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types.
+
 ## Measure
 
 ```sh
