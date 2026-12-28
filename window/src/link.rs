@@ -24,6 +24,8 @@ pub enum News {
     NewFrame,
     /// How the shell is by now.
     Status(Box<Status>),
+    /// Whether a program has the alternate screen. A server from before version 2 never tells.
+    Alternate(bool),
     /// Another window shows it.
     Taken,
     /// Text for the clipboard.
@@ -104,6 +106,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             }
             Some(Reply::Taken) => tell(News::Taken),
             Some(Reply::Status(status)) => tell(News::Status(status)),
+            Some(Reply::Alternate(alternate)) => tell(News::Alternate(alternate)),
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Selected(text)) => tell(News::Selected(text)),
             Some(Reply::Risky(text)) => tell(News::Risky(text)),

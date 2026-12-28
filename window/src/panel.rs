@@ -316,6 +316,7 @@ impl Panel {
                 view.rang = false; // it says so again, until somebody has been there
                 view.note(*status);
             }
+            News::Alternate(alternate) => view.alternate = Some(alternate),
             News::Bell => view.rang = true,
             News::Over(_) => view.end(None),
             // It has the mouse of nobody, and its notices are for those who have a tab.

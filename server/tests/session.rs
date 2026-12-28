@@ -21,8 +21,8 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 use sofya_panes::{List, Pane, Place};
 use sofya_wire::{
-    Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress, Reply, Request,
-    Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
+    ALTERNATE, Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress, Reply,
+    Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
@@ -319,6 +319,42 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     assert!(!now.shown, "it showed the Control C to nobody");
     window.ask(&attach());
     let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
+}
+
+/// A window decides by it whom a key is for. One from a build that knew nothing of it would take it for noise, and hang up.
+#[test]
+fn whoever_watches_hears_of_the_alternate_screen_if_its_version_has_a_word_for_it() {
+    let script =
+        r"printf ready; read -r _; printf '\033[?1049h'; read -r _; printf '\033[?1049l\033]2;over\007'; sleep 60";
+    let server = Server::start("alternate", &sh(script));
+    let mut older = server.stranger();
+    older.ask(&Request::Hello(ALTERNATE - 1));
+    older.ask(&Request::Watch);
+    let mut newer = watcher(&server);
+    let mut window = server.window();
+    window.see("ready");
+    let mut heard = vec![];
+    let mut over = false;
+    while !over {
+        match newer.hear().expect("the server is there") {
+            Reply::Alternate(alternate) => {
+                heard.push(alternate);
+                window.type_in("\r");
+            }
+            Reply::Status(status) => over = status.title == "over",
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(heard, [false, true, false]);
+    let mut late = watcher(&server);
+    assert!(std::iter::from_fn(|| late.hear()).take(2).any(|reply| reply == Reply::Alternate(false)), "at first too");
+    let mut over = false;
+    while !over {
+        match older.hear().expect("the server is there") {
+            Reply::Status(status) => over = status.title == "over",
+            other => panic!("{other:?}, which version 1 didn't have"),
+        }
+    }
 }
 
 /// The one that leads the group comes first, and it may be a script that runs the program one cares about.

@@ -221,7 +221,7 @@ mod tests {
     fn a_server_says_who_it_is_and_what_it_speaks() {
         let list = list("said");
         for (said, understood) in
-            [("", (None, None)), ("123", (Some(123), None)), ("123 2 7", (Some(123), Some(2..=7)))]
+            [("", (None, None)), ("123", (Some(123), None)), ("123 800 900", (Some(123), Some(800..=900)))]
         {
             fs::write(list.place(1).lock, said).unwrap();
             assert_eq!(list.said(1), understood, "{said:?}");

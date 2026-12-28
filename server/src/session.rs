@@ -1108,7 +1108,12 @@ impl<'a> Session<'a> {
                 }
             }
         }
-        self.clients.iter_mut().filter(|client| client.watches).for_each(|client| client.inform(&self.watched.status));
+        // At once, as the frame that shows it, and not at the pace of the rest: what a key is for depends on it.
+        let alternate = self.terminal.active_screen()? == Screen::Alternate;
+        for client in self.clients.iter_mut().filter(|client| client.watches) {
+            client.inform_of_alternate(alternate);
+            client.inform(&self.watched.status);
+        }
         self.kept.write();
         Ok(())
     }

@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
-use sofya_wire::{Inbox, Reply, Request, Screen, Status, UNSEEN, VERSIONS, pack};
+use sofya_wire::{ALTERNATE, Inbox, Reply, Request, Screen, Status, UNSEEN, VERSIONS, pack};
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
 const PIECE: usize = 1 << 16;
@@ -30,8 +30,10 @@ pub struct Client {
     pub watches: bool,
     /// The last that it heard of that.
     status: Option<Status>,
-    /// It said which version it speaks.
-    known: bool,
+    /// The last that it heard of the alternate screen.
+    alternate: Option<bool>,
+    /// The version that it speaks, once it said so.
+    version: Option<u32>,
     /// The screens on their way to it, if it says when it took one.
     unseen: Option<u32>,
     /// The pictures that it has: those of its last frame.
@@ -50,7 +52,8 @@ impl Client {
             fresh: true,
             watches: false,
             status: None,
-            known: false,
+            alternate: None,
+            version: None,
             unseen: None,
             pictures: HashSet::new(),
         })
@@ -79,14 +82,14 @@ impl Client {
     pub fn request(&mut self) -> io::Result<Option<Request>> {
         loop {
             match self.inbox.take()? {
-                Some(Request::Hello(version)) if VERSIONS.contains(&version) => self.known = true,
+                Some(Request::Hello(version)) if VERSIONS.contains(&version) => self.version = Some(version),
                 Some(Request::Hello(version)) => {
                     let (oldest, newest) = VERSIONS.into_inner();
                     let reason = format!("this server speaks versions {oldest} to {newest}, and the window {version}");
                     self.tell(&Reply::Refused(reason.clone()))?;
                     return Err(io::Error::new(ErrorKind::InvalidData, reason));
                 }
-                Some(_) if !self.known => {
+                Some(_) if self.version.is_none() => {
                     return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
                 }
                 Some(Request::Seen) => self.unseen = Some(self.unseen.unwrap_or(0).saturating_sub(1)),
@@ -120,6 +123,15 @@ impl Client {
         if self.outbox.is_empty() && self.status.as_ref() != Some(status) {
             self.status = Some(status.clone());
             let _ = self.tell(&Reply::Status(Box::new(status.clone()))); // if it's gone, the next `poll` says so
+        }
+    }
+
+    /// Whether a program has the alternate screen, unless it knows, or comes from a build that knew nothing of this.
+    pub fn inform_of_alternate(&mut self, alternate: bool) {
+        let speaks = self.version.is_some_and(|version| version >= ALTERNATE);
+        if speaks && self.outbox.is_empty() && self.alternate != Some(alternate) {
+            self.alternate = Some(alternate);
+            let _ = self.tell(&Reply::Alternate(alternate)); // if it's gone, the next `poll` says so
         }
     }
 

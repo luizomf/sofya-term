@@ -133,11 +133,11 @@ impl Tab {
         self.views.iter().any(|view| view.rang)
     }
 
-    /// The session and this Mac, or what a program that has windows of its own calls itself: it knows better
+    /// The session and this Mac, or what a program that may have windows of its own calls itself: it knows better
     /// where its user is.
     pub fn label(&self, host: &str) -> String {
         let view = self.view();
-        let title = view.own_title().filter(|_| view.has_its_own_windows());
+        let title = view.own_title().filter(|_| view.may_have_its_own_windows());
         title.map_or_else(|| format!("{} · {host}", self.session), Into::into)
     }
 }
@@ -264,6 +264,7 @@ mod tests {
     fn a_tab_has_the_name_of_its_session_unless_a_tmux_or_an_ssh_knows_better() {
         let mut tab = tab(&[pane(1, "a", 0)], 1);
         let _server = wake(tab.view_mut());
+        tab.view_mut().alternate = Some(false); // a prompt at the other side has a title too
         let status = |program: &str, title: &str| Status {
             programs: vec![program.into()],
             title: title.into(),

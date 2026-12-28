@@ -28,7 +28,10 @@ pub use post::{Inbox, pack};
 ///
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 1..=1;
+pub const VERSIONS: RangeInclusive<u32> = 1..=2;
+
+/// The first version with `Reply::Alternate`.
+pub const ALTERNATE: u32 = 2;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -124,6 +127,9 @@ pub enum Reply {
     Bell,
     /// A program has something to say to its user, who may be elsewhere. It comes to the same ones.
     Notice(Notice),
+    /// Whether a program has the alternate screen, as those that take all of it do. It comes to those who watch and
+    /// speak `ALTERNATE`, at first and whenever it changes.
+    Alternate(bool),
 }
 
 /// How a shell is, for whoever doesn't look at it.

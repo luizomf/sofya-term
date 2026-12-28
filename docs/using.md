@@ -81,8 +81,9 @@ sleep wakes when you go to that window, or when the whole session sleeps.
 
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
-With tmux, ssh, mosh, screen or zellij in front, Control B goes to that program. For any other, press it twice
-to send one.
+With tmux, mosh, screen or zellij in front, Control B goes to that program. With ssh it goes to the other side while
+something there has the whole screen, as a tmux does, and an editor too; at a prompt it's for the windows here. For any
+other program, and for a tmux at the other side that was told not to take the whole screen, press it twice to send one.
 
 Quitting puts every window to sleep, and asks first if something runs or a session has no tab; Enter there leaves them
 all running. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are

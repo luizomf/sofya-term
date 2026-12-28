@@ -39,6 +39,9 @@ pub struct View {
     /// The one that it's attached with, while it shows.
     grid: Option<Size>,
     status: Option<Status>,
+    /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
+    /// can't tell.
+    pub alternate: Option<bool>,
     /// Another app shows it, or another host.
     taken: bool,
     /// Why there's no link, when it isn't that it sleeps.
@@ -67,6 +70,7 @@ impl View {
             frame: Shared::default(),
             grid: None,
             status: None,
+            alternate: None,
             taken: false,
             trouble: None,
             said: String::new(),
@@ -106,7 +110,7 @@ impl View {
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
         self.frame = Shared::default(); // the one before was of another shell, or of another link's pictures
         self.link = Some(Link::open(stream, version, &self.frame, move |news| tell(id, news))?);
-        (self.id, self.trouble, self.taken) = (id, None, false);
+        (self.id, self.trouble, self.taken, self.alternate) = (id, None, false, None);
         Ok(())
     }
 
@@ -227,11 +231,22 @@ impl View {
         sofya_kernel::foreground(self.status.as_ref()?.shell?)
     }
 
-    /// Whether what runs there has windows of its own, and so Control B is for it. Nobody knows before the
-    /// server says so.
-    pub fn has_its_own_windows(&self) -> bool {
-        let own = |status: &Status| status.programs.iter().any(|program| WITH_THEIR_OWN.contains(&program.as_str()));
-        self.link.is_some() && self.status.as_ref().is_none_or(own)
+    /// Whether what runs there may have windows of its own, here or on another machine.
+    pub fn may_have_its_own_windows(&self) -> bool {
+        self.fronts(|_| true)
+    }
+
+    /// Whether Control B is for what runs there. An ssh alone may only show a shell: what has windows at the other side
+    /// takes the alternate screen, and so does an editor, which nothing here tells from a tmux. The client of mosh
+    /// takes it by itself, whatever is there.
+    pub fn takes_control_b(&self) -> bool {
+        self.fronts(|program| program != "ssh" || self.alternate != Some(false))
+    }
+
+    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be.
+    fn fronts(&self, is_so: impl Fn(&str) -> bool) -> bool {
+        let own = |program: &String| WITH_THEIR_OWN.contains(&program.as_str()) && is_so(program);
+        self.link.is_some() && self.status.as_ref().is_none_or(|status| status.programs.iter().any(own))
     }
 
     /// Where its shell is, as far as anyone knows.
@@ -333,26 +348,32 @@ mod tests {
     }
 
     #[test]
-    fn control_b_is_for_the_program_that_has_windows_of_its_own_and_nobody_knows_at_first() {
+    fn control_b_is_for_what_may_have_windows_of_its_own_and_nobody_knows_at_first() {
         let (mut view, _server, _told) = open();
-        assert!(view.has_its_own_windows(), "it may be a tmux");
+        assert!(view.takes_control_b(), "it may be a tmux");
+        let (always, never, whole) = ([true; 3], [false; 3], [true, false, true]);
         for (programs, own) in [
-            (&["zsh"][..], false),
-            (&["vim"], false),
-            (&["tmux"], true),
-            (&["ssh"], true),
-            (&["mosh-client"], true),
-            (&["sh", "ssh"], true), // a script that goes somewhere
-            (&["sshd"], false),
-            (&["sofya", "sofya-server"], false), // what was typed to come here, as it was then
-            (&[], false),
+            (&["zsh"][..], never),
+            (&["vim"], never),
+            (&["tmux"], always),
+            (&["screen"], always),
+            (&["mosh-client"], always),
+            (&["ssh"], whole),
+            (&["sh", "ssh"], whole), // a script that goes somewhere
+            (&["sshd"], never),
+            (&["sofya", "sofya-server"], never), // what was typed to come here, as it was then
+            (&[], never),
         ] {
             let programs = programs.iter().copied().map(String::from).collect();
             view.note(Status { programs, ..Status::default() });
-            assert_eq!(view.has_its_own_windows(), own, "{:?}", view.status);
+            // The first is all that a server from an older build says.
+            for (alternate, own) in [None, Some(false), Some(true)].into_iter().zip(own) {
+                view.alternate = alternate;
+                assert_eq!(view.takes_control_b(), own, "{:?}, {alternate:?}", view.status);
+            }
         }
         view.end(None);
-        assert!(!view.has_its_own_windows(), "it sleeps, and there's no other way out of it");
+        assert!(!view.takes_control_b(), "it sleeps, and there's no other way out of it");
     }
 
     #[test]

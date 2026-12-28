@@ -724,6 +724,7 @@ impl TerminalWindow {
                 view.note(*status);
                 self.name(false);
             }
+            News::Alternate(alternate) => view.alternate = Some(alternate),
             News::Taken => {
                 view.lose();
                 self.follow();
@@ -933,7 +934,7 @@ impl TerminalWindow {
                 repeat: event.repeat,
             };
             let in_panel = self.panel.is_typing();
-            let step = self.prefix.press(press, !in_panel && self.view().has_its_own_windows());
+            let step = self.prefix.press(press, !in_panel && self.view().takes_control_b());
             self.chrome.show_waiting(self.prefix.is_waiting());
             match step {
                 Step::Through => {}

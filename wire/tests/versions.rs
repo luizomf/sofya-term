@@ -22,6 +22,15 @@ fn what_version_1_said_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version1.bin"));
 }
 
+#[test]
+fn what_version_2_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for reply in [Reply::Alternate(false), Reply::Alternate(true)] {
+        pack(&reply, &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version2.bin"));
+}
+
 fn requests() -> Vec<Request> {
     let size = Size { cols: 80, rows: 24, cell: [10, 20] };
     let colors = Colors { foreground: [1, 2, 3], background: [4, 5, 6], cursor: [7, 8, 9], palette: [[10; 3]; 16] };

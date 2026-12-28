@@ -274,6 +274,41 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("there and back", &["c", "b"], 4);
 }
 
+/// A tmux at the other side has to hear it, and there's nobody else for it while an ssh only shows a prompt.
+#[test]
+fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
+    let mut app = App::open("ssh");
+    let ssh = app.folder.join("ssh");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ssh.c");
+    assert!(Command::new("clang").arg("-o").arg(&ssh).arg(source).status().unwrap().success());
+    let session = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&session], 1);
+    let far = app.folder.join("far");
+    app.say(&format!("text {} > {}", ssh.display(), far.display()));
+    let end = Instant::now() + PATIENCE;
+    while app.list.status(1).is_none_or(|status| status.programs != ["ssh"]) {
+        assert!(Instant::now() < end, "no ssh");
+        thread::sleep(Duration::from_millis(20));
+    }
+    app.say("prefix 8 c");
+    app.until("at a prompt it opens a window here", &[&session], 2);
+    app.say("prefix 18 1");
+    app.until("back at the ssh", &[&session], 1);
+
+    app.say("text <");
+    let control_b = ["down 11 b control", "up 11 b control"];
+    let heard = app.until_heard(&far, &control_b, "\u{2}");
+    assert!(heard.starts_with("<\n"), "nothing before that: {heard:?}");
+    app.say("text >");
+    // The window may hear of the end a moment later, and what goes there until then does nothing.
+    let last = || app.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
+    while last() != Some(2) {
+        assert!(Instant::now() < end + PATIENCE, "it still goes to the other side");
+        writeln!(app.process.stdin.as_ref().unwrap(), "prefix 19 2").unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Whoever types fast, or holds a key a little long, gets to the window that they meant, and no shell hears of it.
 #[test]
 fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
