@@ -35,6 +35,15 @@ impl Entry {
     const fn use_order(&self) -> (bool, bool, bool, Reverse<u64>) {
         (!self.here, self.visited == 0, !self.awake, Reverse(self.visited))
     }
+
+    /// What it takes to go there: nothing much, nothing at all, or to wake it.
+    const fn effort(&self) -> u8 {
+        match (self.here, self.awake) {
+            (false, true) => 0,
+            (true, _) => 1,
+            (false, false) => 2,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -153,8 +162,7 @@ impl Rows {
             (*is_line, used.filter(|_| !is_line), session.name.to_lowercase(), session.name.clone())
         });
         self.arrange();
-        let used = self.by_use();
-        self.cursor = used.get(1).or_else(|| used.first()).cloned();
+        self.cursor = self.before_this();
     }
 
     /// Takes the sessions as they are now, each where it was. A new one goes after those that are awake.
@@ -185,14 +193,14 @@ impl Rows {
         }
     }
 
-    /// Shows what this finds, all of it if it's empty, with the cursor on the best.
+    /// Shows what this finds, with the cursor on the best. If it's empty that's all of it, as when it opened.
     pub fn look_for(&mut self, query: &str) {
         if query.trim() == self.query {
             return; // it stays where its user went
         }
         query.trim().clone_into(&mut self.query);
         self.arrange();
-        self.cursor = self.best();
+        self.cursor = if self.is_searching() { self.best() } else { self.before_this() };
     }
 
     pub const fn is_searching(&self) -> bool {
@@ -269,7 +277,8 @@ impl Rows {
     }
 
     /// The best of what was found: of the first session, the window that matches best. When they all do as well,
-    /// because it's the session's name that did, the last used one where the user isn't yet.
+    /// because it's the session's name that did, the last used one that is awake and where the user isn't yet, or else
+    /// where they are. One that sleeps wakes only if it's that or nothing.
     fn best(&self) -> Option<Item> {
         let first = self.groups.first()?;
         let rank = |row: &Row| {
@@ -277,7 +286,7 @@ impl Rows {
             let text = format!("{}:{number} {name} {title}", first.name);
             find(&self.query, &text, first.name.chars().count()).map(|found| found.order)
         };
-        let best = first.rows.iter().min_by_key(|row| (rank(row), row.entry.here, row.entry.use_order()));
+        let best = first.rows.iter().min_by_key(|row| (rank(row), row.entry.effort(), row.entry.use_order()));
         best.map(|row| row.item.clone())
     }
 
@@ -303,6 +312,12 @@ impl Rows {
     fn last_used(&self, line: &[&Item]) -> Option<Item> {
         let rows = self.entries().filter(|row| line.contains(&&row.item));
         rows.min_by_key(|row| row.entry.use_order()).map(|row| row.item.clone())
+    }
+
+    /// The window where the user was before the one that shows.
+    fn before_this(&self) -> Option<Item> {
+        let used = self.by_use();
+        used.get(1).or_else(|| used.first()).cloned()
     }
 
     /// All that is shown, the last used first and the folders at the end.
@@ -459,7 +474,29 @@ mod tests {
             assert!(rows.groups().iter().all(|group| !group.is_line));
         }
         rows.look_for("");
-        assert_eq!((order(&rows).len(), rows.count()), (4, 9));
+        assert_eq!((order(&rows).len(), rows.count(), at(&rows).as_str()), (4, 9, "garden-shed:1"));
+    }
+
+    #[test]
+    fn the_name_of_a_session_wakes_a_window_only_if_nothing_else_is_there() {
+        let best = |windows: &[(&str, bool, u64)], here: Option<usize>, query| {
+            let mut yard = session(1, "yard", windows);
+            if let Some(here) = here {
+                yard.entries[here].here = true;
+            }
+            let mut rows = Rows::default();
+            rows.follow(vec![yard]);
+            rows.sort();
+            rows.look_for(query);
+            at(&rows)
+        };
+        let windows = [("zsh", true, 9), ("vim", false, 8), ("ssh", true, 3), ("top", true, 5)];
+        assert_eq!(best(&windows, Some(0), "yard"), "yard:4", "the last one that is awake");
+        assert_eq!(best(&windows, Some(3), "ya"), "yard:1");
+        assert_eq!(best(&windows[..2], Some(0), "yard"), "yard:1", "here, and Enter only closes the panel");
+        assert_eq!(best(&windows[..2], Some(0), "yard vim"), "yard:2", "it was asked for");
+        assert_eq!(best(&windows[1..3], None, "yard"), "yard:2");
+        assert_eq!(best(&[("zsh", false, 2), ("vim", false, 7)], None, "yard"), "yard:2", "all of it sleeps");
     }
 
     #[test]

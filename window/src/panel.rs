@@ -9,7 +9,11 @@ mod folders;
 mod look;
 mod rows;
 
-use std::{env, path::Path};
+use std::{
+    env,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub use folders::Found;
 use look::{Field, Frame, Look, Plan, Shown};
@@ -36,6 +40,8 @@ use crate::{
 const LEAST_BESIDE: f32 = 360.0;
 /// In rows.
 const PAGE: isize = 10;
+/// From one time that it takes what programs changed to the next.
+const BETWEEN: Duration = Duration::from_millis(250);
 
 /// Where the window lets the panel be.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -99,6 +105,9 @@ struct Open {
     /// What's under the mouse changed by itself since it moved, so a click takes none.
     unsure: bool,
     scroll: i32,
+    /// When it last took how the windows are, and when it's to do it again.
+    followed: Option<Instant>,
+    due: Option<Instant>,
     /// The cursor moved, so the list goes where it is. Otherwise it stays where the wheel left it.
     follows: bool,
     plan: Plan,
@@ -143,6 +152,8 @@ impl Panel {
             hover: None,
             unsure: false,
             scroll: 0,
+            followed: None,
+            due: None,
             follows: true,
             plan: Plan::default(),
             frame: Frame::default(),
@@ -233,9 +244,22 @@ impl Panel {
         open.panes = panes;
     }
 
+    /// Whether to take what a program changed, such as a title: some change it many times a second, and each time
+    /// the window is painted again. Before its time, `due` says when that is.
+    pub fn is_time(&mut self, now: Instant) -> bool {
+        let Some(open) = &mut self.open else { return false };
+        open.due = open.followed.map(|last| last + BETWEEN).filter(|due| *due > now);
+        open.due.is_none()
+    }
+
+    pub fn due(&self) -> Option<Instant> {
+        self.open.as_ref()?.due
+    }
+
     /// Takes how the windows are by now. Returns whether anything of it shows.
     pub fn follow(&mut self, tabs: &[Tab], here: u32) -> bool {
-        let Some(open) = &self.open else { return false };
+        let Some(open) = &mut self.open else { return false };
+        (open.followed, open.due) = (Some(Instant::now()), None);
         let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
         let views: Vec<_> = of_tabs.chain(open.others.iter().map(|other| (&other.view, true))).collect();
         let entry = |pane: &Pane| {
@@ -447,6 +471,7 @@ impl Panel {
             Key::Character("w") if modifiers == ModifiersState::CONTROL => {
                 return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::ALT);
             }
+            Key::Character("c" | "g" | "[") if modifiers == ModifiersState::CONTROL => return Wish::Leave,
             Key::Named(NamedKey::Backspace) => return self.edit(key, None, modifiers),
             _ => {
                 return match shortcut {
@@ -655,6 +680,19 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
     )
 }
 
+/// It shows another tab, so its user is done with the panel.
+pub const fn goes_elsewhere(shortcut: Shortcut) -> bool {
+    matches!(
+        shortcut,
+        Shortcut::Open
+            | Shortcut::OpenTab
+            | Shortcut::Reopen
+            | Shortcut::Tab(_)
+            | Shortcut::NextTab
+            | Shortcut::PreviousTab
+    )
+}
+
 fn folders_of(panes: &[Pane]) -> Vec<&Path> {
     panes.iter().filter_map(|pane| pane.folder.as_deref()).collect()
 }
@@ -715,7 +753,7 @@ fn whole(at: [f64; 2]) -> [i32; 2] {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, fs, os::unix::fs::DirBuilderExt as _, sync::Arc, time::Instant};
+    use std::{collections::HashSet, fs, os::unix::fs::DirBuilderExt as _, sync::Arc};
 
     use winit::keyboard::KeyCode;
 
@@ -793,6 +831,40 @@ mod tests {
         assert_eq!(stage.press(&Key::Character("u".into()), Some("\u{15}"), ModifiersState::CONTROL), Wish::Nothing);
         assert_eq!(stage.enter(), Wish::Go { pane: 2, new_tab: false });
         assert_eq!(stage.press(&Key::Named(NamedKey::Escape), Some("\u{1b}"), NONE), Wish::Leave);
+        for letter in ["c", "g", "["] {
+            let key = Key::Character(letter.into());
+            assert_eq!(stage.press(&key, None, ModifiersState::CONTROL), Wish::Leave, "Control {letter}, as in fzf");
+        }
+    }
+
+    #[test]
+    fn enter_goes_to_the_row_that_is_lit_however_many_there_are() {
+        let mut stage = Stage::new("lit", 12);
+        stage.open([false, true]);
+        stage.write("garden code");
+        let down = Key::Named(NamedKey::ArrowDown);
+        for (row, session) in (0..12).enumerate() {
+            let (_, chosen) = stage.panel.open.as_ref().unwrap().rows.chosen().unwrap();
+            assert!(chosen.item == Item::Window(session * 3 + 1), "row {row}: {chosen:?}");
+            assert_eq!(stage.enter(), Wish::Go { pane: session * 3 + 1, new_tab: false });
+            assert_eq!(stage.press(&down, None, NONE), Wish::Nothing);
+        }
+    }
+
+    #[test]
+    fn titles_that_never_stop_changing_are_taken_a_few_times_a_second() {
+        let mut stage = Stage::new("titles", 2);
+        let mut now = Instant::now();
+        assert!(!stage.panel.is_time(now) && stage.panel.due().is_none(), "it's closed");
+        stage.open([true, false]);
+        now += BETWEEN / 2;
+        assert!(!stage.panel.is_time(now));
+        let due = stage.panel.due().unwrap();
+        assert!(!stage.panel.is_time(now + Duration::from_millis(50)));
+        assert_eq!(stage.panel.due(), Some(due), "and another one doesn't put it off");
+        assert!(stage.panel.is_time(due));
+        stage.panel.follow(&stage.tabs, 3);
+        assert_eq!(stage.panel.due(), None, "nothing waits");
     }
 
     #[test]

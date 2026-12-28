@@ -103,11 +103,13 @@ the window. An ssh from before the network was up is one Enter away.
 
 Command P opens it at the right, over the terminal. Type some letters of a session, a window or a title, and Enter goes
 there: for a session called `garden`, `gar`, or `gar2` for its second window, or `gar notes` for the one with that name.
-The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes back to the window where you were before.
+The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes back to the window where you were before. The name of a session alone goes to the
+window of it that you used last and that is awake, other than the one where you are.
 
 | | |
 | --- | --- |
-| Command P, or Control B and then `s`, `w` or Control L | open it; again, or Escape, or a click outside, closes it |
+| Command P, or Control B and then `s`, `w` or Control L | open it |
+| the same again, Escape, Control C, G or `[`, or a click outside | close it |
 | Enter, or a click | go there, in this tab, or in the one that already has that session |
 | Command Enter, Command click | go there in a new tab |
 | Tab, Shift Tab | to the window that you used before this one, and back |

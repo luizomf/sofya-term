@@ -93,9 +93,73 @@ impl App {
 impl App {
     /// A command of Sofya, from outside.
     fn run(&self, arguments: &[&str]) {
+        self.run_in(None, arguments);
+    }
+
+    /// The same, by a script in the window with this number. It's hidden too: one that finds no app becomes one.
+    fn run_in(&self, pane: Option<u32>, arguments: &[&str]) {
         let mut sofya = Command::new(SOFYA);
-        sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env_remove("TMUX").env_remove("SOFYA_PANE");
-        assert!(sofya.stdin(Stdio::null()).status().unwrap().success(), "{arguments:?}");
+        sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env("SOFYA_LIST", &self.folder);
+        sofya.env("SHELL", "/bin/sh").env_remove("TMUX").env_remove("SOFYA_PANE");
+        if let Some(pane) = pane {
+            sofya.env("SOFYA_PANE", format!("%{pane}"));
+        }
+        let hide = self.folder.join("hide.dylib");
+        let mut sofya = sofya.env("DYLD_INSERT_LIBRARIES", hide).stdin(Stdio::null()).spawn().unwrap();
+        let end = Instant::now() + PATIENCE;
+        while sofya.try_wait().unwrap().is_none() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = sofya.kill(); // for one that never ends
+        assert!(sofya.wait().unwrap().success(), "{arguments:?}");
+    }
+
+    /// Presses a key once, with these others down.
+    fn press(&mut self, key: &str, held: &str) {
+        self.say(&format!("down {key} {held}"));
+        self.say(&format!("up {key} {held}"));
+    }
+
+    /// Opens the panel, or closes it.
+    fn call_panel(&mut self) {
+        self.press("35 p", "command");
+    }
+
+    /// Goes from the panel to what its cursor is on.
+    fn enter(&mut self) {
+        self.press("36 enter", "");
+    }
+
+    /// Presses Enter in the panel until it goes somewhere, and that's to be here: it shows by itself what others do,
+    /// and nothing says when.
+    fn enter_until(&mut self, tabs: &[&str]) {
+        let end = Instant::now() + PATIENCE;
+        while self.tabs() != tabs {
+            assert!(Instant::now() < end, "the panel knows nothing of it: {:?}", self.tabs());
+            self.enter();
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether the panel is pinned, as it was written down for the next time.
+    fn until_pinned(&self, pinned: bool) {
+        let end = Instant::now() + PATIENCE;
+        let is_so = || {
+            let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+            let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+            saved["windows"][0]["pinned"].as_bool().unwrap_or_default() == pinned
+        };
+        loop {
+            // It may be so for a moment only.
+            if is_so() {
+                thread::sleep(Duration::from_millis(300));
+                if is_so() {
+                    return;
+                }
+            }
+            assert!(Instant::now() < end, "it never was {pinned}");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The server of each window from the first on. None for one that sleeps.
@@ -117,15 +181,16 @@ impl App {
         file
     }
 
-    /// Waits until a line is there, and returns all of it.
-    fn written(&self, file: &PathBuf) -> String {
+    /// Types a last line, and waits until all that this window was told is there: this, and nothing else.
+    fn until_written(&mut self, file: &PathBuf, wanted: &str) {
+        self.say("text end");
         let end = Instant::now() + PATIENCE;
         loop {
             let text = fs::read_to_string(file).unwrap();
-            if text.ends_with("end\n") {
-                return text;
+            if text == wanted {
+                return;
             }
-            assert!(Instant::now() < end, "{text:?}, and {:?}", self.tabs());
+            assert!(Instant::now() < end, "{text:?} and not {wanted:?}, in {:?}", self.tabs());
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -152,10 +217,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.type_in("new -s a");
     app.until("typed in a tab, it changes that one", &["a"], 2);
 
-    let mut script = Command::new(SOFYA);
-    script.args(["new", "-s", "b"]).env("SOFYA_STATE_DIR", &app.folder).env_remove("TMUX");
-    script.env("SOFYA_PANE", "%2").env("SOFYA_LIST", &app.folder).env("SHELL", "/bin/sh").stdin(Stdio::null());
-    assert!(script.status().unwrap().success());
+    app.run_in(Some(2), &["new", "-s", "b"]);
     app.until("a script changes none", &["a", "b"], 3);
     app.until_the_shell_answers();
     app.type_in(&format!("a -t {first}"));
@@ -220,28 +282,165 @@ fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     }
     app.say("up 36 enter");
     let garden = app.write_down("garden");
-    app.say("text end");
-    assert_eq!(app.written(&garden), "end\n");
+    app.until_written(&garden, "end\n");
 
-    app.say("down 35 p command");
-    app.say("up 35 p command");
-    app.say("down 36 enter");
-    app.say("up 36 enter");
+    app.call_panel();
+    app.enter();
     app.until("with nothing typed, back to the last one", &[first.as_str()], 1);
-    app.say("text end");
-    assert_eq!(app.written(&there), "end\n", "it heard nothing of the panel");
+    app.until_written(&there, "end\n");
 
     // Command W and what comes after Control B are for the panel, or for nobody.
-    app.say("down 35 p command");
-    app.say("up 35 p command");
+    app.call_panel();
     app.say("prefix 8 c");
-    app.say("down 13 w command");
-    app.say("up 13 w command");
-    app.say("text end");
+    app.press("13 w", "command");
+    app.until_written(&there, "end\nend\n");
+    assert_eq!(app.servers(), servers, "nothing else woke, or ended");
+}
+
+/// The rest of a name isn't for the shell that comes to the front while somebody types it.
+#[test]
+fn the_panel_keeps_the_keyboard_whatever_comes_to_the_front() {
+    let mut app = App::open("stays");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    for session in ["garden", "barn"] {
+        app.run(&["new", "-d", "-s", session]);
+    }
+    app.call_panel();
+    app.say("keys barn");
+    app.enter_until(&["barn"]);
+    let barn = app.write_down("barn");
+    app.call_panel();
+    app.enter();
+    app.until("back", &[first], 1);
+    let there = app.write_down("first");
+
+    app.call_panel();
+    app.say("keys ga");
+    app.run(&["attach", "-t", "barn"]);
+    app.until("another one asks for it", &[first, "barn"], 3);
+    app.say("keys r");
+    app.enter();
+    app.until("and the panel went on", &[first, "garden"], 2);
+
+    app.call_panel();
+    app.say("keys ba");
+    let thief = app.folder.join("thief");
+    app.run(&["new", "-s", "thief", &format!("cat > {}", thief.display())]);
+    app.until("a new one", &[first, "garden", "thief"], 4);
+    app.say("keys rn");
+    app.enter();
+    app.until("the same", &[first, "garden", "barn"], 3);
+    app.until_written(&barn, "end\n");
+    app.call_panel();
+    app.say("keys thief");
+    app.enter();
+    app.until("where it was", &[first, "garden", "thief"], 4);
+    app.until_written(&thief, "end\n");
+
+    // What does close it is a key of its user that goes to a tab.
+    app.call_panel();
+    app.say("keys ga");
+    app.press("18 1", "command");
+    app.until("Command 1", &[first, "garden", "thief"], 1);
+    app.until_written(&there, "end\n");
+}
+
+#[test]
+fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
+    let mut app = App::open("mouse");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    for session in ["garden", "barn"] {
+        app.run(&["new", "-d", "-s", session]);
+    }
+    app.call_panel();
+    app.say("text garden"); // as an input method gives it, and then Enter
+    app.until("from an input method", &["garden"], 2);
+    let garden = app.write_down("garden");
+    app.say("copy barn");
+    app.call_panel();
+    app.press("9 v", "command");
+    app.enter();
+    app.until("pasted", &["barn"], 3);
+    let barn = app.write_down("barn");
+    app.until_written(&barn, "end\n");
+
+    app.call_panel();
+    app.say(&format!("text {first}"));
+    app.until("back", &[first], 1);
+    app.say(r"text printf '\033[?1000h\033[?1006h'");
+    let there = app.write_down("first");
     let end = Instant::now() + PATIENCE;
-    while fs::read_to_string(&there).unwrap() != "end\nend\n" {
-        assert!(Instant::now() < end, "{:?}", app.tabs());
+    while !fs::read_to_string(&there).unwrap().contains("[<0;") {
+        assert!(Instant::now() < end, "a click says nothing here, so it can't tell of one that goes astray");
+        app.say("click 100 300");
+        app.say("text ");
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(app.servers(), servers, "nothing else woke, or ended");
+    app.say("text start");
+    let mut heard = String::new();
+    while !heard.ends_with("start\n") {
+        assert!(Instant::now() < end, "{heard:?}");
+        thread::sleep(Duration::from_millis(20));
+        heard = fs::read_to_string(&there).unwrap();
+    }
+    // A click beside the panel closes it, with the key that waited for another.
+    app.call_panel();
+    app.press("11 b", "control");
+    app.say("click 100 300");
+    app.say("keys c");
+    heard += "cend\n";
+    app.until_written(&there, &heard);
+
+    // One on the only row, in the middle of it, goes there in this tab.
+    app.call_panel();
+    app.say("keys gar");
+    app.press("11 b", "control");
+    app.say("click 700 71");
+    app.until("a click", &["garden"], 2);
+    app.say("keys c");
+    app.until_written(&garden, "cend\n");
+    assert_eq!(app.servers().len(), 3, "no other window");
+}
+
+#[test]
+fn a_pinned_panel_is_remembered_and_one_key_lets_it_go() {
+    let mut app = App::open("pinned");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    app.until_pinned(false);
+    app.say("down 35 p shift+command");
+    app.say("again 35 p shift+command"); // held a little long
+    app.say("up 35 p shift+command");
+    app.until_pinned(true);
+    app.call_panel();
+    app.press("35 p", "shift+command");
+    app.until_pinned(false);
+    app.press("35 p", "shift+command");
+    app.until_pinned(true);
+}
+
+/// Of a window with no tab in this one, only its own server tells the title.
+#[test]
+fn an_open_panel_finds_what_others_have_just_done() {
+    let mut app = App::open("news");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let go = app.folder.join("go");
+    let titles = r"for title in 1 2 3 4 5 tulip; do printf '\033]2;%s\007' $title; sleep 0.01; done; cat";
+    let line = format!("while [ ! -e {} ]; do sleep 0.02; done; {titles}", go.display());
+    app.run(&["new", "-d", "-s", "garden", &line]);
+    app.call_panel();
+    app.say("keys tulip");
+    fs::write(go, "").unwrap();
+    app.enter_until(&["garden"]);
+    app.until("by its last title", &["garden"], 2);
+
+    app.call_panel();
+    app.say("keys orchard");
+    app.run(&["new", "-d", "-s", "orchard"]);
+    app.enter_until(&["orchard"]);
 }

@@ -255,6 +255,8 @@ impl App {
             }
         }
         let window = index.map_or_else(|| self.windows.last(), |index| self.windows.get(index));
+        // Whoever types in a panel would go on in the shell of another window.
+        let window = window.filter(|_| !self.windows.iter().any(TerminalWindow::is_choosing));
         self.rising = window.filter(|window| !window.raise()).map(TerminalWindow::id);
         Ok(())
     }
@@ -532,6 +534,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front by itself, but not the right window.
             AppEvent::Called(pane) => {
+                self.windows.iter_mut().for_each(TerminalWindow::leave_panel);
                 // It may have ended meanwhile, and then there's nothing to show or to say.
                 let _ = pane.parse().map(|pane| self.show(events, pane, None));
                 self.settle(events, Ok(()));
@@ -557,6 +560,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::retry);
             self.windows.iter_mut().for_each(TerminalWindow::note_visit);
             self.windows.iter_mut().for_each(TerminalWindow::settle);
+            self.windows.iter_mut().for_each(TerminalWindow::catch_up_panel);
         }
     }
 

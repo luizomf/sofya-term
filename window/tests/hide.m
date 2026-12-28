@@ -1,7 +1,8 @@
 // Loaded into the app by tabs.rs: its windows never reach the screen or the Dock, and it's typed in by lines of the
 // standard input. `text ls` is that and Enter, and `prefix 7 x` is Control B and the key 7, which types an x.
-// `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. A
-// Command after any of these three holds that one too, and `down 36 enter` is Enter.
+// `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
+// of these three, `shift+command` or `control` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
+// from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -37,6 +38,29 @@ static int place(unichar letter) {
     return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : 0;
 }
 
+static void click(NSView *view, double x, double y) {
+    NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
+    NSEvent * (^event)(NSEventType) = ^(NSEventType type) {
+        return [NSEvent mouseEventWithType:type
+                                  location:at
+                             modifierFlags:0
+                                 timestamp:0
+                              windowNumber:0
+                                   context:nil
+                               eventNumber:0
+                                clickCount:1
+                                  pressure:1];
+    };
+    [view mouseMoved:event(NSEventTypeMouseMoved)];
+    [view mouseDown:event(NSEventTypeLeftMouseDown)];
+    [view mouseUp:event(NSEventTypeLeftMouseUp)];
+}
+
+static NSPasteboard *clipboard(void) {
+    static NSPasteboard *own;
+    return own = own ?: [NSPasteboard pasteboardWithUniqueName];
+}
+
 static void type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     for (NSWindow *window in NSApp.windows) {
@@ -50,10 +74,19 @@ static void type(NSString *line) {
                 NSString *letter = [line substringWithRange:NSMakeRange(at, 1)];
                 press(view, letter, letter, place([line characterAtIndex:at]), 0);
             }
+        } else if ([words[0] isEqual:@"click"]) {
+            click(view, words[1].doubleValue, words[2].doubleValue);
+        } else if ([words[0] isEqual:@"copy"]) {
+            [clipboard() clearContents];
+            [clipboard() setString:words[1] forType:NSPasteboardTypeString];
         } else if (![words[0] isEqual:@"prefix"]) {
-            NSString *letter = [words[2] isEqual:@"enter"] ? @"\r" : words[2];
-            NSEventModifierFlags modifiers = words.count > 3 ? NSEventModifierFlagCommand : 0;
-            key(view, letter, letter, words[1].intValue, modifiers, [words[0] characterAtIndex:0]);
+            NSString *letter = [words[2] isEqual:@"enter"] ? @"\r" : words[2], *held = words.count > 3 ? words[3] : @"";
+            BOOL control = [held containsString:@"control"], shift = [held containsString:@"shift"];
+            NSEventModifierFlags modifiers = control ? NSEventModifierFlagControl : 0;
+            if (shift) modifiers |= NSEventModifierFlagShift;
+            if ([held containsString:@"command"]) modifiers |= NSEventModifierFlagCommand;
+            NSString *text = control ? [NSString stringWithFormat:@"%c", [letter characterAtIndex:0] & 0x1f] : letter;
+            key(view, shift ? text.uppercaseString : text, letter, words[1].intValue, modifiers, [words[0] characterAtIndex:0]);
         } else {
             BOOL shift = ![words[2] isEqual:words[2].lowercaseString];
             press(view, @"\x02", @"b", 11, NSEventModifierFlagControl);
@@ -73,6 +106,8 @@ __attribute__((constructor)) static void start(void) {
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});
     replace(NSWindow.class, @selector(isKeyWindow), ^BOOL(id window) { return YES; });
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL others) {});
+    Class boards = object_getClass(NSPasteboard.class);
+    replace(boards, @selector(generalPasteboard), ^NSPasteboard *(id board) { return clipboard(); });
     replace(NSAlert.class, @selector(runModal), ^NSModalResponse(id alert) { return NSAlertSecondButtonReturn; });
     SEL policy = @selector(setActivationPolicy:);
     BOOL (*set)(id, SEL, NSInteger) = (void *)class_getMethodImplementation(NSApplication.class, policy);

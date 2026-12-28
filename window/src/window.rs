@@ -374,6 +374,11 @@ impl TerminalWindow {
         self.window.is_minimized() != Some(true)
     }
 
+    /// Somebody types in its panel.
+    pub fn is_choosing(&self) -> bool {
+        self.is_focused() && self.panel.is_typing()
+    }
+
     /// Where a tab goes that had these panes at its left: after the last of them that is here, whatever came
     /// or went meanwhile.
     pub fn after(&self, left: &[u32]) -> usize {
@@ -448,7 +453,6 @@ impl TerminalWindow {
         }
         self.view_mut().detach();
         self.naming = None;
-        self.leave_panel();
     }
 
     /// What there is to do in a window of a session that begins to show. One that sleeps wakes when its user
@@ -513,8 +517,20 @@ impl TerminalWindow {
         if self.chrome.name(rows, asked) {
             self.fit();
         }
-        if self.panel.follow(&self.tabs, self.tabs[self.current].view().pane.number) {
+        self.tell_panel(asked);
+    }
+
+    /// Shows in the panel how the windows are: at once if it's `now`, or else when it's time.
+    fn tell_panel(&mut self, now: bool) {
+        if (now || self.panel.is_time(Instant::now())) && self.panel.follow(&self.tabs, self.view().pane.number) {
             self.show_panel();
+        }
+    }
+
+    /// Shows in the panel what waited for its time.
+    pub fn catch_up_panel(&mut self) {
+        if self.panel.due().is_some() {
+            self.tell_panel(false);
         }
     }
 
@@ -552,6 +568,7 @@ impl TerminalWindow {
             let tell = teller(&self.proxy);
             let hear = move |id, news| tell(AppEvent::Link(id, news));
             self.panel.take(panes.to_vec(), &self.tabs, &self.list, hear);
+            self.tell_panel(true); // or a click could go to one that has ended
         }
         if stays && front == Some(self.tab().id) {
             self.name(asked);
@@ -687,7 +704,7 @@ impl TerminalWindow {
         let Some(at @ [tab, index]) = found else {
             let left = self.panel.hear(link, news);
             if left.is_none() {
-                self.name(false);
+                self.tell_panel(false);
             }
             return left;
         };
@@ -777,8 +794,11 @@ impl TerminalWindow {
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
         let touch = self.chrome.touch(&event);
+        if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
+            self.begin_click(touch == Touch::Panel);
+        }
         match touch {
-            Touch::Through => {}
+            Touch::Through | Touch::Away => {}
             Touch::Taken => self.point_out(None),
             // One that has ended since it was painted is no other one.
             Touch::Tab(id) => {
@@ -804,7 +824,6 @@ impl TerminalWindow {
                 self.point_out(None);
                 return self.touch_panel(&event);
             }
-            Touch::Away => self.leave_panel(),
         }
         if touch != Touch::Through {
             return None;
@@ -876,6 +895,14 @@ impl TerminalWindow {
             _ => {}
         }
         None
+    }
+
+    /// A button went down, wherever it is.
+    fn begin_click(&mut self, in_panel: bool) {
+        self.wait_for_key(false);
+        if !in_panel {
+            self.leave_panel();
+        }
     }
 
     /// From an input method, or from the list of emoji.
@@ -1036,8 +1063,9 @@ impl TerminalWindow {
         self.show_panel();
     }
 
-    /// Gives the keyboard back to the terminal. A pinned one stays there.
-    fn leave_panel(&mut self) {
+    /// Gives the keyboard back to the terminal. A pinned one stays there. Only its user has it leave: when something
+    /// else brings a tab to the front, the rest of what they type would go to a shell.
+    pub fn leave_panel(&mut self) {
         if self.panel.is_typing() {
             self.panel.leave();
             self.show_panel();
@@ -1112,7 +1140,12 @@ impl TerminalWindow {
                 self.leave_panel();
                 None
             }
-            panel::Wish::Obey(shortcut) => self.obey(shortcut),
+            panel::Wish::Obey(shortcut) => {
+                if panel::goes_elsewhere(shortcut) {
+                    self.leave_panel();
+                }
+                self.obey(shortcut)
+            }
             // Before anything else, or a window that takes long to begin would leave it there.
             panel::Wish::Go { pane, new_tab } => {
                 self.leave_panel();
@@ -1373,9 +1406,7 @@ impl TerminalWindow {
         };
         let pressed = state == ElementState::Pressed;
         if pressed {
-            self.leave_panel();
             self.type_in_search(false);
-            self.wait_for_key(false);
         }
         if button == Button::Left {
             if let Some(link) = self.address.as_ref().filter(|_| pressed) {
@@ -1575,6 +1606,7 @@ impl TerminalWindow {
             .chain(self.chrome.due())
             .chain(self.retry)
             .chain(self.visit)
+            .chain(self.panel.due())
             .min()
     }
 
