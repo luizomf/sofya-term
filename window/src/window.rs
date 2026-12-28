@@ -51,7 +51,7 @@ use crate::{
     saved::{Area, Closed, SavedTab, SavedWindow},
     sessions::{SpawnRequest, add_window, folder_in_sight, host},
     settings,
-    still::{Rows, Target},
+    still::Rows,
     tab::{AppEvent, Tab, one_line},
     theme::mix,
     view::{NAME, View},
@@ -451,20 +451,12 @@ impl TerminalWindow {
     fn name(&mut self, asked: bool) {
         let title = self.tab().label(&self.host);
         self.window.set_title(&if self.view().rang { format!("{title} 🔔") } else { title });
-        let tab = |tab: &Tab| Target { id: tab.id, text: tab.label(&self.host), rang: tab.rang(), ..Target::default() };
-        let window = |view: &View| Target {
-            id: view.pane.number.into(),
-            text: view.label(),
-            printed: view.printed,
-            rang: view.rang,
-            asleep: !view.is_awake(),
-        };
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
         let rows = Rows {
-            tabs: self.tabs.iter().map(tab).collect(),
+            tabs: self.tabs.iter().map(|tab| tab.target(&self.host)).collect(),
             tab: self.tab().id,
             session: named.map_or_default(|tab| tab.session.clone()),
-            windows: named.map_or_default(|tab| tab.views.iter().map(window).collect()),
+            windows: named.map_or_default(|tab| tab.views.iter().map(View::target).collect()),
             window: self.view().pane.number.into(),
         };
         if self.chrome.name(rows, asked) {

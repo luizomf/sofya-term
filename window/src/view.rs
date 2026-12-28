@@ -19,6 +19,7 @@ use crate::{
     limiter::Limiter,
     link::{Link, News, Shared, look},
     search::Search,
+    still::Target,
     tab::one_line,
 };
 
@@ -254,6 +255,17 @@ impl View {
     pub fn folder(&self) -> Option<PathBuf> {
         let now = self.status.as_ref().and_then(|status| status.folder.clone()).map(PathBuf::from);
         now.or_else(|| self.pane.folder.clone())
+    }
+
+    /// What it is in the row of its session.
+    pub fn target(&self) -> Target {
+        Target {
+            id: self.pane.number.into(),
+            text: self.label(),
+            printed: self.printed,
+            rang: self.rang,
+            asleep: !self.is_awake(),
+        }
     }
 
     /// Its own name, or what runs there.

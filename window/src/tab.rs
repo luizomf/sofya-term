@@ -11,6 +11,7 @@ use crate::{
     link::News,
     panel::Found,
     saved::{SavedTab, Spot},
+    still::Target,
     view::View,
 };
 
@@ -169,6 +170,11 @@ impl Tab {
         let view = self.view();
         let title = view.own_title().filter(|_| view.may_have_its_own_windows()).map(Into::into);
         title.unwrap_or_else(|| if self.is_plain() { view.place() } else { format!("{} · {host}", self.session) })
+    }
+
+    /// What it is in the row of tabs.
+    pub fn target(&self, host: &str) -> Target {
+        Target { id: self.id, text: self.label(host), rang: self.rang(), ..Target::default() }
     }
 }
 
