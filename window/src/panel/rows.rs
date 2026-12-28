@@ -95,6 +95,8 @@ pub struct Row {
 pub struct Group {
     pub name: String,
     pub lit: Vec<usize>,
+    /// None of its windows is awake, shown here or not.
+    pub asleep: bool,
     /// Its windows are side by side.
     pub is_line: bool,
     pub rows: Vec<Row>,
@@ -275,7 +277,8 @@ impl Rows {
             rows.push(Row { item: Item::Window(entry.pane), entry: entry.clone(), lit });
         }
         let is_line = *is_line && !self.is_searching();
-        Some((best?, Group { name: session.name.clone(), lit, is_line, rows }))
+        let asleep = !session.is_awake();
+        Some((best?, Group { name: session.name.clone(), lit, asleep, is_line, rows }))
     }
 
     /// A window that is there wins over a session that isn't, unless its letters are all over the place.
@@ -284,7 +287,7 @@ impl Rows {
         let Match { order: (rank, all), hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        Some(((rank.max(Rank::Together), all), Group { name, lit, is_line: false, rows: vec![row] }))
+        Some(((rank.max(Rank::Together), all), Group { name, lit, asleep: false, is_line: false, rows: vec![row] }))
     }
 
     /// The best of what was found: of the first session, the window that matches best. When they all do as well,
@@ -330,6 +333,12 @@ impl Rows {
         let mut used: Vec<_> = self.entries().collect();
         used.sort_by_key(|row| row.entry.use_order());
         used.get(1).or_else(|| used.first()).map(|row| row.item.clone())
+    }
+
+    /// The window of this group that somebody was in last: where a click goes on what's said of all of them.
+    pub fn last_used_in(&self, group: usize) -> Option<Item> {
+        let items: Vec<_> = self.groups.get(group)?.rows.iter().map(|row| &row.item).collect();
+        self.last_used(&items)
     }
 
     pub fn go(&mut self, step: Step) {

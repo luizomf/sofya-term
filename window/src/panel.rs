@@ -962,8 +962,8 @@ mod tests {
         stage.open([false, true]);
         let [left, _, width, _] = stage.panel.area().unwrap();
         let top = stage.panel.open.as_ref().unwrap().frame.list[0];
-        // The first line sleeps, under a heading, with its windows side by side.
-        let at = [f64::from(left + width / 2 - 40), f64::from(top + 2 * (6 + 26 + 11))];
+        // The first line sleeps, with its windows side by side.
+        let at = [f64::from(left + width / 2 - 40), f64::from(top + 2 * (6 + 11))];
         assert!(stage.panel.point(at));
         let Wish::Go { pane, .. } = stage.panel.click(at, false) else { panic!("there's nothing there") };
         assert!(pane <= 3);

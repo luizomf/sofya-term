@@ -229,8 +229,11 @@ window of it that you used last and that is awake, other than the one where you 
 
 The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. A tab that
 is only a terminal is there by what runs in it, with its folder. Blue is
-the window where you are, 🔔 one that rang, ✚ one that printed something since you were there, and `Z` one that sleeps.
-Looking wakes nothing, and only the window where you go wakes.
+the window where you are. The marks are in a column at the left: 🔔 a window that rang, ✚ one that printed something
+since you were there, and `Z` what sleeps, before the name of a session that sleeps whole, or before the number of a
+window that sleeps in a session that is awake. A click on the `Z` of a session goes to the window of it that you used
+last. Looking wakes nothing, and only the window where you
+go wakes.
 
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
 begins one.
