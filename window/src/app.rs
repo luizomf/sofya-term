@@ -96,7 +96,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
 fn tell_damaged(list: &List, pane: &Pane) -> String {
     let (number, file, damage) = (pane.number, list.place(pane.number).file, pane.damage.as_deref());
     let (file, damage) = (file.display(), damage.unwrap_or_default());
-    format!("A window can't be read, and has no tab: {file}: {damage}. To end it: sofya kill-window -t %{number}")
+    format!("A window can't be read, and may have no tab: {file}: {damage}. To end it: sofya kill-window -t %{number}")
 }
 
 struct App {
