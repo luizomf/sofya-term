@@ -397,6 +397,7 @@ impl TerminalWindow {
 
     /// Leaves what shows as if the window had lost the keyboard and the mouse.
     fn let_go(&mut self) {
+        self.leave_search();
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
         }
@@ -980,6 +981,9 @@ impl TerminalWindow {
             Shortcut::SearchSelected => self.send(&Request::Selected),
             Shortcut::Seek(to) => self.send(&Request::Seek(to)),
             Shortcut::EndSearch => {
+                if self.naming.is_none() {
+                    self.leave_search();
+                }
                 self.view_mut().end_search();
                 self.show_search();
             }
@@ -1047,6 +1051,9 @@ impl TerminalWindow {
         if let Some(naming) = self.naming.as_mut().filter(|_| typing) {
             naming.select();
         } else {
+            if !typing {
+                self.leave_search();
+            }
             self.naming = None;
             self.view_mut().type_in_search(typing);
         }
@@ -1077,7 +1084,24 @@ impl TerminalWindow {
         } else {
             self.view_mut().press_in_search(key, typed, modifiers);
         }
+        if self.is_in_terminal() {
+            self.stop_composing();
+        }
         self.show_search();
+    }
+
+    /// The bar is about to give the keyboard back, if it has it.
+    fn leave_search(&self) {
+        if self.is_searching() {
+            self.stop_composing();
+        }
+    }
+
+    /// An accent that waits for its letter in the bar or in the panel is not for the letter that the terminal gets next.
+    fn stop_composing(&self) {
+        if !self.composing.is_empty() {
+            self.chrome.stop_composing();
+        }
     }
 
     /// Shows the bar as it is by now, or that there's none. A name has it before a search.

@@ -3,7 +3,7 @@
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
-// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `wheel 700 200 -3` turns the wheel there, three notches down.
+// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -91,6 +91,10 @@ static BOOL type(NSString *line) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {
             [(id)view setMarkedText:words[1] selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        } else if ([words[0] isEqual:@"composing"]) {
+            NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
+            NSString *answer = [(id)view hasMarkedText] ? @"yes" : @"no";
+            [answer writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"size"]) {
             [window setContentSize:NSMakeSize(words[1].doubleValue, words[2].doubleValue)];
         } else if ([words[0] isEqual:@"copy"]) {

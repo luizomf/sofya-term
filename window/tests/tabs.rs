@@ -349,6 +349,16 @@ impl App {
     }
 
     /// Types a last line, and waits until all that this window was told is there: this, and nothing else.
+    /// Whether an accent waits for its letter.
+    fn until_composing(&mut self, wanted: &str, after: &str) {
+        let end = Instant::now() + PATIENCE;
+        while fs::read_to_string(self.folder.join("composing")).unwrap_or_default() != wanted {
+            assert!(Instant::now() < end, "after {after:?} it's not {wanted:?}");
+            self.say("composing");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn until_written(&mut self, file: &PathBuf, wanted: &str) {
         self.say("text end");
         let end = Instant::now() + PATIENCE;
@@ -1368,5 +1378,40 @@ fn all_of_a_name_is_selected_and_not_the_search_under_it() {
         wanted += "end\n";
         app.until_written(&there, &wanted);
         assert_eq!(app.list.read().unwrap()[0].name, letter);
+    }
+}
+
+/// Or it shows in the terminal, and the input method may take the next key for its letter.
+#[test]
+fn an_accent_begun_in_the_bar_ends_when_its_user_leaves_it() {
+    let mut app = App::open("accent");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    app.open_tab();
+    app.until_list("another", &[1, 2]);
+    app.until_the_shell_answers();
+    let there = app.write_down("second");
+    let mut wanted = String::new();
+    let search = "down 3 f command";
+    let name = "prefix 43 ,";
+    let leaves = [
+        (search, "down 53 \u{1b}"),
+        (name, "down 53 \u{1b}"),
+        (search, "click 100 300"),
+        (name, "click 100 300"),
+        (search, "down 3 f shift+command"),
+        (name, "down 18 1 command"), // the other tab
+    ];
+    for (begin, leave) in leaves {
+        app.say(begin);
+        app.say("keys a");
+        app.say("compose \u{b4}");
+        app.until_composing("yes", begin);
+        app.say(leave);
+        app.until_composing("no", leave);
+        app.press("19 2", "command");
+        app.say("keys e");
+        wanted += "eend\n";
+        app.until_written(&there, &wanted);
     }
 }
