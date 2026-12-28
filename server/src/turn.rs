@@ -30,10 +30,15 @@ const START: Duration = Duration::from_secs(3);
 /// As many as a program may have. The one that it said nothing of for longest goes first.
 const REPORTS: usize = 256;
 
+/// A shell that wants the rest of a line may have more of it to read.
+const REST: Duration = Duration::from_millis(200);
+
 /// What a shell says as it goes (OSC 133).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Prompt,
+    /// The prompt of a line that goes on, as after a quote that nothing closes.
+    Rest,
     /// A command begins, and what comes is what it prints.
     Output,
     /// It ended, with this code if the shell says it.
@@ -59,6 +64,8 @@ enum Stage {
     Prompt,
     /// It got an Enter there, and said nothing yet.
     Given,
+    /// It wants the rest of a line.
+    Open,
     Running,
     /// The command ended, and the prompt has yet to come.
     Over,
@@ -71,6 +78,8 @@ pub enum Verdict {
     /// Not before this, whatever happens. None if only something new can tell.
     Later(Option<Duration>),
     Untold,
+    /// The shell waits for the rest of a line.
+    Open,
 }
 
 #[derive(Debug)]
@@ -90,6 +99,10 @@ pub struct Turn {
     pub entered: Instant,
     /// The Enter came while something went on.
     hasty: bool,
+    /// When somebody last saw that there was something typed that nobody had read.
+    unread: Instant,
+    /// Whether a command typed something for the last Enter to give.
+    has_text: bool,
     /// How the program was when it came, and whether it worked since.
     before: Option<Stop>,
     worked: bool,
@@ -122,6 +135,8 @@ impl Turn {
             since: now,
             entered: now,
             hasty: false,
+            unread: now,
+            has_text: false,
             before: None,
             worked: false,
             said: Said::Nothing,
@@ -131,15 +146,19 @@ impl Turn {
     }
 
     /// Something was given to whoever is in front, which now has to say how that goes.
-    pub fn enter(&mut self, giver: Giver, now: Instant) {
+    ///
+    /// `has_text` is whether a command typed something before it.
+    pub fn enter(&mut self, giver: Giver, has_text: bool, now: Instant) {
         (self.number, self.giver) = (self.number + 1, giver);
+        let goes_on = self.stage == Stage::Open;
         // One in doubt may still be for the Enter before.
-        self.hasty = self.stop.is_none() || self.is_in_doubt(now);
+        self.hasty = !goes_on && (self.stop.is_none() || self.is_in_doubt(now));
+        self.has_text = has_text || goes_on && self.has_text;
         (self.worked, self.said) = (false, Said::Nothing);
         self.before = self.stop.take();
         (self.since, self.entered) = (now, now);
         self.answered = None;
-        if [Stage::Prompt, Stage::Over].contains(&self.stage) {
+        if [Stage::Prompt, Stage::Over, Stage::Open].contains(&self.stage) {
             self.stage = Stage::Given;
             self.app.clear();
         } else if let Some(question @ Stop::Blocked { .. }) = &self.before {
@@ -149,7 +168,27 @@ impl Turn {
 
     /// Whether what just stopped may be what went on when the last Enter came, with that one still to be read.
     fn is_in_doubt(&self, now: Instant) -> bool {
-        self.hasty && (self.stop.is_none() || now < self.since + DOUBT)
+        self.hasty && (self.stop.is_none() || self.stage == Stage::Over || now < self.settles())
+    }
+
+    /// When what stopped after such an Enter is what that one did. A shell reads nothing until its prompt is there, and
+    /// that may take long.
+    fn settles(&self) -> Instant {
+        self.since.max(self.unread) + DOUBT
+    }
+
+    /// Whether to look if there's something that nobody read, and tell `see_unread`.
+    pub fn wants_to_know(&self, now: Instant) -> bool {
+        self.stage == Stage::Open || self.hasty && self.stop.is_some() && self.is_in_doubt(now)
+    }
+
+    pub const fn see_unread(&mut self, now: Instant) {
+        self.unread = now;
+    }
+
+    /// Whether the shell took the last line, which had something in it, and ran nothing.
+    pub fn ran_nothing(&self) -> bool {
+        self.has_text && self.is_the_shells() && self.stop == Some(Stop::Idle)
     }
 
     /// A letter was typed, or Escape: without an Enter, that only means something to a program with a question. True if
@@ -157,13 +196,15 @@ impl Turn {
     pub fn choose(&mut self, giver: Giver, now: Instant) -> bool {
         let asks = self.is_blocked();
         if asks {
-            self.enter(giver, now);
+            self.enter(giver, false, now);
         }
         asks
     }
 
     pub fn mark(&mut self, mark: Mark, now: Instant) {
         match mark {
+            // The next line of the same text.
+            Mark::Output if self.stage == Stage::Running => {}
             Mark::Output => {
                 if self.stage != Stage::Given && !self.is_in_doubt(now) {
                     // By something else than an Enter, as a key that repeats the last command.
@@ -175,13 +216,21 @@ impl Turn {
                 self.go(now);
             }
             Mark::End(code) => {
+                // An empty line has no beginning, nor has one that somebody let go of, and no command had typed that.
+                self.has_text &= self.stage != Stage::Prompt || self.hasty;
                 self.stage = Stage::Over;
                 self.reports.clear(); // who said it isn't in front any more
                 self.halt(code.map_or(Stop::Idle, Stop::Ended), now);
             }
             // A shell also draws its prompt again, when the size changes or whenever it likes. So an Enter there is
             // answered only by an `End`.
-            Mark::Prompt if [Stage::Given, Stage::Prompt].contains(&self.stage) => {}
+            Mark::Prompt if [Stage::Given, Stage::Prompt, Stage::Open].contains(&self.stage) => {}
+            Mark::Rest if [Stage::Unmarked, Stage::Open].contains(&self.stage) => {}
+            Mark::Rest => {
+                self.stage = Stage::Open;
+                self.stop = None;
+                self.since = now;
+            }
             Mark::Prompt => {
                 // The first one, or that of a shell inside, as with an ssh.
                 if self.stage != Stage::Over {
@@ -300,23 +349,39 @@ impl Turn {
     /// When to, if ever.
     pub fn next_look(&self, now: Instant) -> Option<Duration> {
         let answered = self.answered.as_ref().map(|(_, then)| *then + UNANSWERED);
-        [answered, self.unheard(), self.starts]
+        let doubt = (self.stop.is_some() && self.is_in_doubt(now)).then(|| now + PAINT);
+        [answered, self.unheard(), self.starts, doubt]
             .into_iter()
             .flatten()
             .min()
             .map(|then| then.saturating_duration_since(now))
     }
 
-    pub const fn is_hasty(&self) -> bool {
-        self.hasty
-    }
-
     const fn is_the_shells(&self) -> bool {
-        matches!(self.stage, Stage::Prompt | Stage::Given | Stage::Over)
+        matches!(self.stage, Stage::Prompt | Stage::Given | Stage::Over | Stage::Open)
     }
 
     pub const fn is_at_prompt(&self) -> bool {
         matches!(self.stage, Stage::Prompt)
+    }
+
+    /// Whether what's typed is for a line of the shell, or for the rest of one.
+    pub const fn edits(&self) -> bool {
+        matches!(self.stage, Stage::Prompt | Stage::Open)
+    }
+
+    pub const fn is_open(&self) -> bool {
+        matches!(self.stage, Stage::Open)
+    }
+
+    /// Whether another program than a shell has the terminal, as far as anyone says.
+    pub fn has_program(&self) -> bool {
+        self.stage == Stage::Running || self.runs == Runs::Command || !self.reports.is_empty()
+    }
+
+    /// Whether a command of the shell runs, and says nothing of itself.
+    pub fn is_running(&self) -> bool {
+        self.stage == Stage::Running && self.reports.is_empty()
     }
 
     /// Whether the shell waits for a line, for who would end it if it does. It has no mark for an Enter that chose from a
@@ -324,8 +389,8 @@ impl Turn {
     pub fn waits_by_marks(&self, now: Instant) -> Option<bool> {
         match self.stage {
             Stage::Unmarked => None,
-            Stage::Prompt => Some(true),
-            Stage::Running => Some(false),
+            Stage::Prompt => Some(!self.is_in_doubt(now)),
+            Stage::Running | Stage::Open => Some(false),
             Stage::Given | Stage::Over => (now < self.since.max(self.entered) + DOUBT).then_some(false),
         }
     }
@@ -366,8 +431,17 @@ impl Turn {
         (self.stage == Stage::Running && !self.will_tell() && !left.is_zero()).then_some(left)
     }
 
-    pub fn activity(&self) -> Activity {
+    /// The code that the command of the window ended with.
+    pub fn code(&self) -> Option<i32> {
+        match self.stop {
+            Some(Stop::Ended(code)) if self.is_over() => Some(code),
+            _ => None,
+        }
+    }
+
+    pub fn activity(&self, now: Instant) -> Activity {
         match &self.stop {
+            Some(_) if self.is_in_doubt(now) => Activity::Working,
             Some(stop) => Activity::Stopped(stop.clone()),
             None if self.will_end() => Activity::Working,
             None => Activity::Untold,
@@ -378,10 +452,14 @@ impl Turn {
         !self.is_silent() || self.runs == Runs::Command || self.is_starting()
     }
 
-    /// Whether it stopped, for who waits for that. `printed` is when something last was, and `unread` whether there's
-    /// something that nobody read yet.
-    pub fn verdict(&self, printed: Instant, unread: bool, now: Instant) -> Verdict {
+    /// Whether it stopped, for who waits for that. `printed` is when something last was.
+    pub fn verdict(&self, printed: Instant, now: Instant) -> Verdict {
         let lasted = now.saturating_duration_since(self.since);
+        if self.stage == Stage::Open {
+            let settles = self.since.max(self.unread) + if self.hasty { DOUBT } else { REST };
+            let left = settles.saturating_duration_since(now);
+            return if left.is_zero() { Verdict::Open } else { Verdict::Later(Some(left.min(REST))) };
+        }
         let Some(stop) = &self.stop else {
             if !self.will_end() {
                 return Verdict::Untold;
@@ -391,14 +469,10 @@ impl Turn {
         if self.said == Said::NothingEver {
             return Verdict::Untold;
         }
-        if self.hasty {
-            // At a prompt that has yet to come, the shell didn't look at what was typed.
-            if unread || self.stage == Stage::Over {
-                return Verdict::Later(Some(PAINT));
-            }
-            if lasted < DOUBT {
-                return Verdict::Later(Some(DOUBT.saturating_sub(lasted)));
-            }
+        // At a prompt that has yet to come, the shell didn't look at what was typed.
+        if self.is_in_doubt(now) {
+            let left = self.settles().saturating_duration_since(now);
+            return Verdict::Later(Some(if left.is_zero() { PAINT } else { left.min(PAINT) }));
         }
         if !self.reports.is_empty() && lasted < LONGEST_PAINT {
             let still = now.saturating_duration_since(printed.max(self.since));
@@ -459,7 +533,7 @@ mod tests {
 
     /// With nothing printed for long, and all of it read.
     fn verdict(turn: &Turn, start: Instant, now: Instant) -> Verdict {
-        turn.verdict(start, false, now)
+        turn.verdict(start, now)
     }
 
     fn stopped(stop: Stop) -> Verdict {
@@ -470,7 +544,7 @@ mod tests {
     fn a_shell_is_done_when_the_command_ends_and_not_when_it_draws_its_prompt() {
         let (mut turn, now) = at_prompt();
         assert_eq!(verdict(&turn, now, now), stopped(Stop::Idle));
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         assert_eq!(verdict(&turn, now, now), Verdict::Later(None), "it said nothing yet");
         turn.mark(Mark::Prompt, now); // drawn again
         assert_eq!(verdict(&turn, now, now + after(60_000)), Verdict::Later(None));
@@ -485,10 +559,10 @@ mod tests {
     #[test]
     fn an_enter_between_the_end_and_the_prompt_waits_for_its_own_end() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Output, now);
         turn.mark(Mark::End(Some(0)), now);
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Prompt, now);
         assert_eq!(verdict(&turn, now, now + after(60_000)), Verdict::Later(None));
         turn.mark(Mark::Output, now);
@@ -499,15 +573,17 @@ mod tests {
     #[test]
     fn a_command_typed_while_another_ran_is_not_done_with_that_one() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Output, now);
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::End(Some(0)), now);
         let later = now + after(5000);
         assert!(matches!(verdict(&turn, now, later), Verdict::Later(Some(_))), "the prompt has yet to come");
         turn.mark(Mark::Prompt, now);
-        assert!(matches!(turn.verdict(now, true, later), Verdict::Later(Some(_))), "the shell has yet to read it");
-        assert!(matches!(verdict(&turn, now, now + after(500)), Verdict::Later(Some(_))), "it may have just read it");
+        // Its prompt takes five seconds to come, and nothing typed is read until then.
+        turn.see_unread(later);
+        assert!(matches!(verdict(&turn, now, later + after(500)), Verdict::Later(Some(_))), "it may have just read it");
+        assert_eq!(turn.activity(later), Activity::Working);
         turn.mark(Mark::Output, now);
         assert_eq!((verdict(&turn, now, later), turn.number), (Verdict::Later(None), 2), "it's not yet another");
         turn.mark(Mark::End(Some(2)), later);
@@ -518,12 +594,12 @@ mod tests {
     #[test]
     fn another_enter_in_doubt_changes_nothing() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
-        turn.enter(ME, now); // before the shell says that it began the first
+        turn.enter(ME, true, now);
+        turn.enter(ME, true, now); // before the shell says that it began the first
         turn.mark(Mark::Output, now);
         turn.mark(Mark::End(Some(0)), now);
         turn.mark(Mark::Prompt, now);
-        turn.enter(ME, now); // the shell has yet to begin the second
+        turn.enter(ME, true, now); // the shell has yet to begin the second
         turn.mark(Mark::Output, now);
         turn.mark(Mark::End(Some(1)), now);
         turn.mark(Mark::Prompt, now);
@@ -534,10 +610,10 @@ mod tests {
     #[test]
     fn what_was_typed_to_a_program_that_ends_is_done_a_little_after_it() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Output, now);
         assert!(!turn.will_tell(), "the program that runs there says nothing");
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::End(Some(3)), now);
         turn.mark(Mark::Prompt, now);
         assert_eq!(verdict(&turn, now, now + DOUBT), stopped(Stop::Ended(3)));
@@ -546,27 +622,27 @@ mod tests {
     #[test]
     fn a_program_is_done_when_it_says_so_and_what_it_printed_is_there() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Output, now);
         turn.report("agent", report("", Record::Idle), now);
         assert_eq!(verdict(&turn, now, now + PAINT), stopped(Stop::Idle), "it's ready");
         assert!(turn.will_tell());
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         assert_eq!(verdict(&turn, now, now), Verdict::Later(Some(UNHEARD)), "it said nothing yet");
         turn.report("agent", report("", Record::Idle), now);
         assert_eq!(verdict(&turn, now, now), Verdict::Later(Some(UNHEARD)), "it was so before");
         turn.look_again(now + UNHEARD);
         assert_eq!(verdict(&turn, now, now + UNHEARD), Verdict::Untold, "it may have been a command of its own");
-        assert_eq!(turn.activity(), Activity::Stopped(Stop::Idle), "and it doesn't seem to work for ever");
-        turn.enter(ME, now);
+        assert_eq!(turn.activity(now), Activity::Stopped(Stop::Idle), "and it doesn't seem to work for ever");
+        turn.enter(ME, true, now);
         assert_eq!(verdict(&turn, now, now), Verdict::Later(Some(UNHEARD)), "the next one is as the first");
         turn.report("agent", report("", Record::Working), now);
         turn.report("agent", report("", Record::Done), now);
         let paints = now + after(300);
-        assert_eq!(turn.verdict(paints, false, paints), Verdict::Later(Some(PAINT)));
-        assert_eq!(turn.verdict(paints, false, paints + PAINT), stopped(Stop::Done(String::new())));
+        assert_eq!(turn.verdict(paints, paints), Verdict::Later(Some(PAINT)));
+        assert_eq!(turn.verdict(paints, paints + PAINT), stopped(Stop::Done(String::new())));
         let end = now + LONGEST_PAINT;
-        assert_eq!(turn.verdict(end, false, end), stopped(Stop::Done(String::new())), "it may never stop drawing");
+        assert_eq!(turn.verdict(end, end), stopped(Stop::Done(String::new())), "it may never stop drawing");
         turn.report("agent", report("", Record::Idle), now);
         assert_eq!(verdict(&turn, now, end), stopped(Stop::Done(String::new())), "nor is this another stop");
     }
@@ -594,7 +670,7 @@ mod tests {
     fn a_prompt_typed_while_a_program_works_is_not_done_with_the_one_before() {
         let (mut turn, now) = turn(Runs::Command);
         turn.report("agent", report("", Record::Working), now);
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.report("agent", report("", Record::Done), now);
         assert!(matches!(verdict(&turn, now, now + after(900)), Verdict::Later(Some(_))));
         turn.report("agent", report("", Record::Working), now + after(950));
@@ -616,7 +692,7 @@ mod tests {
         assert!(!turn.is_blocked());
         turn.look_again(now + UNANSWERED);
         assert!(turn.is_blocked(), "it didn't take that for an answer");
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.report("agent", report("", Record::Idle), now);
         turn.look_again(now + UNANSWERED);
         assert_eq!(verdict(&turn, now, now + PAINT), stopped(Stop::Idle), "it gave up what it did");
@@ -625,7 +701,7 @@ mod tests {
     #[test]
     fn a_program_that_dies_leaves_no_report_behind() {
         let (mut turn, now) = at_prompt();
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         turn.mark(Mark::Output, now);
         turn.report("agent", report("", Record::Working), now);
         turn.mark(Mark::End(Some(137)), now);
@@ -642,7 +718,7 @@ mod tests {
             assert_eq!(verdict(&shell, now, now), Verdict::Later(None), "it may still speak");
             assert_eq!((shell.is_starting(), shell.next_look(now)), (true, Some(start)));
             shell.look_again(now + start);
-            assert_eq!((verdict(&shell, now, now), shell.activity()), (Verdict::Untold, Activity::Untold));
+            assert_eq!((verdict(&shell, now, now), shell.activity(now)), (Verdict::Untold, Activity::Untold));
         }
         let (mut command, now) = turn(Runs::Command);
         assert_eq!(verdict(&command, now, now), Verdict::Later(None), "it will end");
@@ -650,7 +726,7 @@ mod tests {
         command.end(1, now);
         assert_eq!(verdict(&command, now, now), stopped(Stop::Ended(1)));
         assert!(command.is_over());
-        command.enter(ME, now);
+        command.enter(ME, true, now);
         command.restart(now);
         assert_eq!((verdict(&command, now, now), command.number), (Verdict::Later(None), 1));
     }
@@ -661,7 +737,7 @@ mod tests {
         assert_eq!(turn.waits_by_marks(now), None);
         turn.mark(Mark::Prompt, now);
         assert_eq!(turn.waits_by_marks(now), Some(true));
-        turn.enter(ME, now);
+        turn.enter(ME, true, now);
         assert_eq!(turn.waits_by_marks(now), Some(false), "it has yet to read it");
         assert_eq!(turn.waits_by_marks(now + DOUBT), None, "it was for a list of the shell's own");
         turn.mark(Mark::Output, now);
@@ -670,6 +746,29 @@ mod tests {
         assert_eq!(turn.waits_by_marks(now), Some(false));
         turn.mark(Mark::Prompt, now);
         assert_eq!(turn.waits_by_marks(now), Some(true));
+    }
+
+    #[test]
+    fn a_line_with_no_end_and_one_of_which_nothing_ran_are_no_answer() {
+        let (mut turn, now) = at_prompt();
+        turn.enter(ME, true, now);
+        turn.mark(Mark::Rest, now);
+        assert!(matches!(verdict(&turn, now, now), Verdict::Later(Some(_))), "it may have more to read");
+        assert_eq!(verdict(&turn, now, now + REST), Verdict::Open);
+        turn.enter(ME, true, now);
+        assert_eq!(verdict(&turn, now, now + REST), Verdict::Later(None), "it got the rest");
+        turn.mark(Mark::Output, now);
+        turn.mark(Mark::End(Some(4)), now);
+        turn.mark(Mark::Prompt, now);
+        assert_eq!((verdict(&turn, now, now), turn.ran_nothing()), (stopped(Stop::Ended(4)), false));
+        turn.enter(ME, true, now);
+        turn.mark(Mark::End(None), now);
+        turn.mark(Mark::Prompt, now);
+        assert_eq!((verdict(&turn, now, now), turn.ran_nothing()), (stopped(Stop::Idle), true));
+        turn.enter(ME, false, now);
+        turn.mark(Mark::End(None), now);
+        turn.mark(Mark::Prompt, now);
+        assert!(!turn.ran_nothing(), "there was nothing in it");
     }
 
     #[test]

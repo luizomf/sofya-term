@@ -48,6 +48,8 @@ pub struct Client {
     /// The last that it heard of that.
     status: Option<Status>,
     pub errand: Option<Errand>,
+    /// The turn that it waits for.
+    pub asked: Option<u64>,
     /// It may have asked for something else during its errand.
     pub is_back: bool,
     /// Heard before there was a shell to do it.
@@ -80,6 +82,7 @@ impl Client {
             watches: false,
             status: None,
             errand: None,
+            asked: None,
             is_back: false,
             early: None,
             follows: false,

@@ -125,7 +125,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
                 | Reply::Held
                 | Reply::Failed(_)
                 | Reply::Waited { .. }
-                | Reply::Captured(_)
+                | Reply::Captured { .. }
                 | Reply::Details(_),
             ) => {}
         }

@@ -23,6 +23,9 @@ pub fn wait_for(list: &List, arguments: &[OsString]) -> Done {
     let [name] = given.rest.as_slice() else {
         return Err(Failure::Usage("wait-for takes one name".into()));
     };
+    if name.is_empty() {
+        return Err(Failure::Usage("wait-for needs a name".into()));
+    }
     let late = given.seconds("timeout").map_err(Failure::Usage)?.map(|timeout| Instant::now() + timeout);
     let channel = Channel::open(&list.state().join("channels"), &name.to_string_lossy())?;
     if given.has('S') {

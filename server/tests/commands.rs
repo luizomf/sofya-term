@@ -145,7 +145,7 @@ impl Talk {
     fn capture(&mut self, part: Part) -> String {
         self.ask(&Request::Capture(Capture { part, joined: true, colored: false }));
         match self.hear() {
-            Reply::Captured(text) => text,
+            Reply::Captured { text, .. } => text,
             other => panic!("{other:?}"),
         }
     }
@@ -220,7 +220,9 @@ fn a_command_is_over_when_it_ends_and_never_before() {
 #[test]
 #[ignore = "two minutes, for just test-slow"]
 fn five_hundred_waits_of_each_kind_and_none_is_early() {
-    const SLOW: &str = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nprecmd() { zselect -t 3 }\n";
+    // Before our own mark, and after it.
+    const SLOW: &str = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nprecmd() { zselect -t 3 }\n\
+                        late() { zselect -t 8 }\nprecmd_functions+=(late)\n";
     let waits = |home: &Home, pane, times, pause: &str, ahead: bool| {
         for number in 0..times {
             let code = number % 200;
@@ -374,10 +376,10 @@ fn a_program_that_says_nothing_is_waited_for_in_other_ways() {
     assert!(matches!(talk.write(line_of("one")), Reply::Failed(_)), "nobody would say when it's done");
     assert!(matches!(talk.write(Typing { awaited: false, ..line_of("two") }), Reply::Typed(1)));
     talk.ask(&Request::Wait(Until::Text("got two".into())));
-    assert_eq!(talk.hear(), Reply::Waited { turn: 1, how: How::Appeared });
+    assert!(matches!(talk.hear(), Reply::Waited { turn: 1, how: How::Appeared, .. }));
     talk.ask(&Request::Wait(Until::Quiet(300)));
     let start = Instant::now();
-    assert_eq!(talk.hear(), Reply::Waited { turn: 1, how: How::Quiet });
+    assert!(matches!(talk.hear(), Reply::Waited { turn: 1, how: How::Quiet, .. }));
     assert!(start.elapsed() > Duration::from_millis(200));
     assert!(!talk.capture(Part::Rows([None, None])).contains("one"));
     talk.ask(&Request::Capture(Capture { part: Part::Output, joined: false, colored: false }));
@@ -401,6 +403,37 @@ fn a_text_is_looked_for_only_since_the_last_enter() {
     assert_eq!((output.lines().next(), output.lines().count()), (Some("1"), 100), "though most scrolled away");
     let last = talk.capture(Part::Rows([Some(-2), Some(0)]));
     assert_eq!(last.lines().count(), 3, "{last}");
+}
+
+/// By hand, with the keys that leave nothing behind.
+/// People press it all day in an agent, to stop it.
+#[test]
+fn a_lone_escape_in_a_program_holds_nobody() {
+    let home = Home::new("escape");
+    let pane = agent(&home);
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.stop(), Stop::Idle);
+    window.ask(&Request::Key(Key { code: "Escape".into(), ..enter() }));
+    thread::sleep(Duration::from_millis(100));
+    let quick = Typing { patience: Some(300), awaited: false, ..line_of("one") };
+    assert!(matches!(talk.write(quick), Reply::Typed(_)));
+}
+
+/// It reads the text and never the Enter, which was to go after it.
+#[test]
+fn who_types_in_a_program_that_ends_meanwhile_is_told() {
+    let home = Home::new("leaves");
+    let pane = home.open(&["/bin/sh", "-c", "stty raw -echo; echo ready; head -c 1 > /dev/null; exit 3"]);
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Wait(Until::Text("ready".into())));
+    talk.hear();
+    let steps = vec![Step::Text("abc".into()), Step::Key(enter())];
+    talk.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let typed = talk.write(Typing { steps, awaited: false, anyway: true, ..line_of("") });
+    assert!(matches!(typed, Reply::Failed(_)), "{typed:?}");
+    assert_eq!(talk.stop(), Stop::Ended(3));
 }
 
 /// What a person typed so far is theirs, and nothing goes in the middle of it.

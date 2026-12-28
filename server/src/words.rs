@@ -37,6 +37,11 @@ pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'stati
     terminal.track_grid_ref(Point::Active(at)).map(Some)
 }
 
+fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
+    let above = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX).saturating_sub(terminal.rows()?.into());
+    Ok(Coordinate { x: terminal.cursor_x()?, y: above + u32::from(terminal.cursor_y()?) })
+}
+
 /// What the last command printed, from where it began to where it ended, if it did.
 #[derive(Debug, Default)]
 pub struct Printed {
@@ -45,7 +50,9 @@ pub struct Printed {
 }
 
 /// None if there's no such part.
-pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> Result<Option<String>> {
+///
+/// And whether its beginning is lost: that scrolled away and wasn't kept, or was erased.
+pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> Result<Option<(String, bool)>> {
     let (rows, total) = (u32::from(terminal.rows()?), u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX));
     let part = match wanted.part {
         Part::Rows([first, last]) => {
@@ -66,7 +73,9 @@ pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> R
             since(terminal, from, output.to.as_ref())?
         }
     };
-    part.map_or_else(|| Ok(String::new()), |part| read(terminal, part, wanted)).map(Some)
+    let is_cut = wanted.part == Part::Output && output.from.as_ref().is_some_and(|from| !from.has_value());
+    let text = part.map_or_else(|| Ok(String::new()), |part| read(terminal, part, wanted))?;
+    Ok(Some((text, is_cut)))
 }
 
 /// All that's from one cell to another.
@@ -89,7 +98,7 @@ pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'st
     let printed = if let Some(from) = from.filter(|from| !is_whole && from.has_value()) {
         since(terminal, from, None)?.map(|part| read(terminal, part, &screen)).transpose()?
     } else {
-        capture(terminal, &screen, &Printed::default())?
+        capture(terminal, &screen, &Printed::default())?.map(|(text, _)| text)
     };
     Ok(printed.is_some_and(|printed| printed.contains(text)))
 }
@@ -102,12 +111,7 @@ fn since(
 ) -> Result<Option<[Coordinate; 2]>> {
     // What went too far up to be kept, or was erased, leaves its place at the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
-    let end = if let Some(to) = to {
-        to.point(Space::Screen)?.unwrap_or(start)
-    } else {
-        let above = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX).saturating_sub(terminal.rows()?.into());
-        Coordinate { x: terminal.cursor_x()?, y: above + u32::from(terminal.cursor_y()?) }
-    };
+    let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
     if (end.y, end.x) <= (start.y, start.x) {
         return Ok(None);
     }

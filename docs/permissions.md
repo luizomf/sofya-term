@@ -47,7 +47,7 @@ command that failed look as one that did well: don't let `ended 0` decide someth
 
 Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, before yours: it sets `ZDOTDIR` for that, puts it back
 at once, and then zsh reads your files as always. It has zsh mark where each command begins and ends, with its code
-(OSC 133), and where its prompt is. None of your files change, and what the shell starts sees nothing of it.
+(OSC 133), where its prompt is, when it wants the rest of a line, and whether a `!` brings back older commands. None of your files change, and what the shell starts sees nothing of it.
 
 ## What stays on the disk
 

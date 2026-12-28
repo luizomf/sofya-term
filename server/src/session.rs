@@ -354,6 +354,8 @@ enum Told {
     },
     /// Of a report, by its id, and of its parts.
     Clear(String),
+    /// The shell makes something else of a `!` in what is typed at this prompt.
+    Expands,
 }
 
 impl OnBell for Effects {
@@ -413,6 +415,8 @@ impl OnProgramStatus for Effects {
                 };
                 Record::Blocked(kind.into())
             }
+            Ok(ProgramStatusState::Clear) if id == EXPANDS => return self.told.push(Told::Expands),
+            Ok(ProgramStatusState::Clear) if id == REST => return self.told.push(Told::Mark(Mark::Rest)),
             Ok(ProgramStatusState::Clear) => return self.told.push(Told::Clear(id)),
             _ => return,
         };
@@ -514,6 +518,11 @@ struct Asker {
     before: Option<Pid>,
 }
 
+/// What our own `zshenv` says at a prompt, as the end of a report that nobody made: that a `!` means something there, and
+/// that it's the prompt for the rest of a line, which the terminal takes for any other.
+const EXPANDS: &str = "sofya/expands";
+const REST: &str = "sofya/rest";
+
 /// What somebody types by hand, up to its Enter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Line {
@@ -525,6 +534,7 @@ enum Line {
     Taken,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 struct Session<'a> {
     pty: Pty,
     terminal: Terminal<'static>,
@@ -544,6 +554,10 @@ struct Session<'a> {
     output: Printed,
     /// The line that somebody has begun in the window that shows this.
     line: Line,
+    /// A command typed something that no Enter gave yet.
+    has_text: bool,
+    /// zsh would make something else of a `!` that is typed now.
+    expands: bool,
     /// Since when there's a prompt, and whether the shell there tells pastes apart, once it reads.
     prompt: Instant,
     pastes: bool,
@@ -644,6 +658,8 @@ impl<'a> Session<'a> {
             given: None,
             output: Printed::default(),
             line: Line::None,
+            has_text: false,
+            expands: false,
             prompt: now,
             pastes: false,
             tty: String::new(),
@@ -722,8 +738,7 @@ impl<'a> Session<'a> {
         self.tty = tty_name(&pts);
         self.leader = None;
         self.watched.stir();
-        self.outgoing.clear();
-        self.line = Line::None;
+        self.drop_typing();
         let question = "Enter runs it again, and Control D ends this window.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
             self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
@@ -735,7 +750,9 @@ impl<'a> Session<'a> {
         // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
         let mut typed = File::from(pts.as_fd().try_clone_to_owned()?);
         let next = self.watch(listener, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))?;
-        self.turn.restart(Instant::now());
+        if next.is_some() {
+            self.turn.restart(Instant::now());
+        }
         Ok(next)
     }
 
@@ -1117,13 +1134,13 @@ impl<'a> Session<'a> {
         self.outgoing.push(&bytes);
         let (gives, types) = (gives(key, &bytes), types(key));
         if gives {
-            self.outgoing.then(Given::Enter(who));
+            self.outgoing.then(Given::Enter { who, has_text: mem::take(&mut self.has_text) });
         } else if chooses(key) {
             self.outgoing.then(Given::Choice(who));
         }
         if gives || lets_go(key) {
-            self.line = Line::None;
-        } else if types && who == Giver::Window {
+            (self.line, self.has_text) = (Line::None, false);
+        } else if types && who == Giver::Window && !self.begins_nothing(key) {
             self.begin_line();
         }
         if types { self.typed() } else { Ok(()) }
@@ -1157,7 +1174,9 @@ impl<'a> Session<'a> {
     /// Text gives something to do too, when it has a line break and goes as if it was typed.
     fn follow_text(&mut self, text: &str, whole: bool, who: Giver) {
         let gives = !whole && text.contains(['\r', '\n']);
-        self.outgoing.then(if gives { Given::Enter(who) } else { Given::Choice(who) });
+        let enter = Given::Enter { who, has_text: self.has_text };
+        self.outgoing.then(if gives { enter } else { Given::Choice(who) });
+        self.has_text &= !gives;
         if gives && text.ends_with(['\r', '\n']) {
             self.line = Line::None;
         } else if who == Giver::Window && !text.is_empty() {

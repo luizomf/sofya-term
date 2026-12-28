@@ -157,8 +157,14 @@ pub enum Reply {
     Waited {
         turn: u64,
         how: How,
+        /// Somebody gave it something else to do since then, so this may be how that went.
+        mixed: bool,
     },
-    Captured(String),
+    Captured {
+        text: String,
+        /// The beginning of it is lost.
+        is_cut: bool,
+    },
     Details(Box<Details>),
     /// What a `Say` had to tell, for the window that shows the shell.
     Said(String),

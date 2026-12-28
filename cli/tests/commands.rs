@@ -7,7 +7,8 @@ use std::{
     fs::{self, DirBuilder},
     os::{fd::AsFd as _, unix::fs::DirBuilderExt},
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +16,16 @@ use std::{
 use sofya_panes::{List, Pane};
 
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Runs it to its end. They start one at a time: on macOS one that starts while the pipe of another is made gets it too,
+/// and a server that it leaves would hold that open for good.
+fn finish(command: &mut Command) -> Output {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let started = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    drop(turn);
+    started.unwrap().wait_with_output().unwrap()
+}
 
 /// A list of its own. What it leaves running ends with it.
 struct Home {
@@ -34,14 +45,14 @@ impl Home {
 
     /// Run by a program in the window with this number, or in none.
     fn type_in(&self, pane: Option<u32>, line: &[&str]) -> Output {
-        self.command(pane, line).output().unwrap()
+        finish(&mut self.command(pane, line))
     }
 
     /// What it said to a person, who has a terminal to type in, and with which code.
     fn by_hand(&self, pane: Option<u32>, line: &[&str]) -> (i32, String) {
         let (_pty, pts) = pty_process::blocking::open().unwrap();
         let typed = pts.as_fd().try_clone_to_owned().unwrap();
-        let Output { status, stderr, .. } = self.command(pane, line).stdin(typed).output().unwrap();
+        let Output { status, stderr, .. } = finish(self.command(pane, line).stdin(typed));
         (status.code().unwrap(), String::from_utf8(stderr).unwrap().trim_end().to_owned())
     }
 
@@ -67,6 +78,14 @@ impl Home {
 
     fn run(&self, line: &[&str]) -> Result<String, (i32, String)> {
         self.run_in(None, line)
+    }
+
+    /// The same with a zsh, for what only a shell that marks its commands can say. With all that it said.
+    fn with_zsh(&self, line: &[&str]) -> (i32, String) {
+        let mut command = self.command(None, line);
+        let Output { status, stdout, stderr } = finish(command.env("SHELL", "/bin/zsh").env("HOME", &self.folder));
+        let said = String::from_utf8([stdout, stderr].concat()).unwrap();
+        (status.code().unwrap(), said.trim_end().to_owned())
     }
 
     fn panes(&self) -> Vec<Pane> {
@@ -442,7 +461,7 @@ fn a_window_of_another_list_is_not_the_one_where_it_was_typed() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sofya-cli"));
         command.arg("kill-window").env("SOFYA_STATE_DIR", &home.folder).env("SOFYA_PANE", "%1");
         command.env_remove("TMUX").env_remove("SOFYA_LIST").envs(other.map(|other| ("SOFYA_LIST", other)));
-        let output = command.output().unwrap();
+        let output = finish(&mut command);
         assert_eq!((output.status.code(), home.panes().len()), (Some(2), 1), "{other:?}");
     }
     home.run_in(Some(1), &["kill-window"]).unwrap();
@@ -456,7 +475,7 @@ fn inside_tmux_nobody_knows_where_it_was_typed() {
     home.run(&["new", "-d", "-s", "a"]).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_sofya-cli"));
     command.arg("kill-window").env("SOFYA_STATE_DIR", &home.folder);
-    let output = command.env("SOFYA_PANE", "%1").env("TMUX", "/tmp/tmux,1,0").output().unwrap();
+    let output = finish(command.env("SOFYA_PANE", "%1").env("TMUX", "/tmp/tmux,1,0"));
     assert_eq!((output.status.code(), home.panes().len()), (Some(2), 1));
 }
 
@@ -467,8 +486,7 @@ fn an_agent_uses_another_window() {
     fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
     let mine = |line: &[&str]| {
         let mut command = home.command(Some(1), line);
-        let Output { status, stdout, stderr } =
-            command.env("SHELL", "/bin/zsh").env("HOME", &home.folder).output().unwrap();
+        let Output { status, stdout, stderr } = finish(command.env("SHELL", "/bin/zsh").env("HOME", &home.folder));
         let said = String::from_utf8([stdout, stderr].concat()).unwrap();
         (status.code().unwrap(), said.trim_end().to_owned())
     };
@@ -508,6 +526,158 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     home.until("its end", || home.panes().is_empty());
     assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 0");
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
+}
+
+/// What each of these said once was that it went well.
+#[test]
+fn a_wait_never_says_that_it_went_well_when_it_does_not_know() {
+    for (name, slow) in
+        [("hook", "precmd_functions+=(slow); slow() { sleep 1.5 }"), ("prompt", "PS1='$(sleep 1.5)%% '")]
+    {
+        let home = Home::new(name);
+        let rc = format!("PS1='%% '\nunset HISTFILE\nsetopt PROMPT_SUBST\n{slow}\n");
+        fs::write(home.folder.join(".zshrc"), rc).unwrap();
+        let mine = |line: &[&str]| home.with_zsh(line);
+        mine(&["new", "-dP", "-s", "a"]);
+        assert_eq!(mine(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 0.5; (exit 7)"]).0, 0);
+        assert_eq!(mine(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 2; (exit 9)"]).0, 0);
+        assert_eq!(mine(&["wait-window", "-t", "%1"]), (0, "ended 9".into()), "{name}");
+    }
+}
+
+#[test]
+fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
+    let home = Home::new("bang");
+    for verify in ["", "setopt HIST_VERIFY\n"] {
+        let rc = format!("PS1='%% '\nunset HISTFILE\nsetopt INTERACTIVE_COMMENTS\n{verify}");
+        fs::write(home.folder.join(".zshrc"), rc).unwrap();
+        let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
+        let mine = |line: &str| home.with_zsh(&["type", "-t", &pane, "--timeout", "10", "--enter", line]);
+        let output = || home.with_zsh(&["capture-pane", "-t", &pane, "--output"]).1;
+        for (line, printed) in [
+            ("echo wow!!", "wow!!"),
+            ("echo \"Build done!\"", "Build done!"),
+            ("echo 'a!b' \"c!!\"; echo !e", "a!b c!!\n!e"),
+            ("for i in 1 2; do\necho \"$i!!\"\ndone", "1!!\n2!!"),
+            ("cat <<X\n#!/bin/sh\nX", "#!/bin/sh"),
+        ] {
+            assert_eq!(mine(line), (0, "ended 0".into()), "{line}");
+            assert_eq!(output(), printed, "{line}");
+        }
+        // By keys, as by hand, it's what the shell makes of it.
+        home.with_zsh(&["send-keys", "-t", &pane, "echo wow!!", "Enter"]);
+        let (code, said) = home.with_zsh(&["wait-window", "-t", &pane, "--timeout", "10"]);
+        assert_eq!(code, i32::from(!verify.is_empty()), "{said}");
+        home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
+
+        for line in ["echo \"never closed", "echo first\necho 'second"] {
+            let (code, said) = mine(line);
+            assert!(code == 1 && said.contains("rest of a line"), "{line}: {code} {said}");
+            assert!(mine("echo next").1.contains("rest of a line"), "it would be a part of that");
+            home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
+            assert_eq!(mine("echo next"), (0, "ended 0".into()));
+            assert_eq!(output(), "next");
+        }
+        // Whoever goes on with it line by line may.
+        home.with_zsh(&["send-keys", "-t", &pane, "for i in 1 2; do", "Enter"]);
+        home.until("a prompt for the rest", || home.with_zsh(&["capture-pane", "-t", &pane]).1.ends_with("for>"));
+        assert_eq!(mine("true").0, 1, "it would be a part of that");
+        home.with_zsh(&["send-keys", "-t", &pane, "echo $i", "Enter", "done", "Enter"]);
+        assert_eq!(home.with_zsh(&["wait-window", "-t", &pane]), (0, "ended 0".into()));
+        assert_eq!(output(), "1\n2");
+        assert_eq!(mine("# nothing to run").0, 1);
+        assert_eq!(mine("").1, "idle");
+    }
+    // A program that the shell began gets the text and nothing else.
+    let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
+    for line in ["cat > ~/got", "wow!", "^a"] {
+        home.with_zsh(&["type", "-t", &pane, "--enter", "--no-wait", line]);
+        let runs = || home.with_zsh(&["display", "-p", "-t", &pane, "#{pane_current_command}"]).1;
+        home.until("cat", || runs() != "zsh");
+    }
+    home.with_zsh(&["send-keys", "-t", &pane, "C-d"]);
+    assert_eq!(home.with_zsh(&["wait-window", "-t", &pane, "--timeout", "10"]), (0, "ended 0".into()));
+    assert_eq!(fs::read_to_string(home.folder.join("got")).unwrap(), "wow!\n^a\n");
+
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\nunsetopt BANG_HIST\n").unwrap();
+    let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
+    assert_eq!(home.with_zsh(&["type", "-t", &pane, "--enter", "echo wow!!"]).1, "ended 0");
+    assert_eq!(home.with_zsh(&["capture-pane", "-t", &pane, "--output"]).1, "wow!!");
+
+    let rc = "PS1='%% '\nHISTFILE=~/history\nSAVEHIST=9\nsetopt HIST_IGNORE_SPACE INC_APPEND_HISTORY\n";
+    fs::write(home.folder.join(".zshrc"), rc).unwrap();
+    let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
+    for line in [" echo secret!", "echo told!"] {
+        assert_eq!(home.with_zsh(&["type", "-t", &pane, "--enter", line]).1, "ended 0");
+    }
+    let history = fs::read_to_string(home.folder.join("history")).unwrap();
+    assert!(history.contains("told") && !history.contains("secret"), "{history}");
+}
+
+#[test]
+fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
+    let home = Home::new("stray");
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+    home.with_zsh(&["new", "-dP"]);
+    assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "true"]).1, "ended 0"); // its shell is there
+    let while_it_runs = |line: &str, keys: &[&str]| {
+        thread::scope(|scope| {
+            let wait = scope.spawn(|| home.with_zsh(&["type", "-t", "%1", "--enter", line]));
+            let runs = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_current_command}"]).1;
+            home.until("a command that runs", || runs() != "zsh");
+            home.with_zsh(&[&["send-keys", "-t", "%1"], keys].concat());
+            wait.join().unwrap()
+        })
+    };
+    let (code, said) = while_it_runs("sleep 1", &["Enter"]);
+    assert!(code == 1 && said.contains("somebody else"), "{code} {said}");
+    // The command may be who reads it, and nothing tells.
+    let (code, said) = while_it_runs("head -n 1; (exit 5)", &["yes", "Enter"]);
+    assert!(code == 1 && said.contains("ended 5") && said.contains("somebody else"), "{code} {said}");
+    // Nor is one that an agent would type into the command that runs.
+    home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 5"]);
+    let (code, said) = home.with_zsh(&["type", "-t", "%1", "--enter", "true"]);
+    assert!(code == 1 && said.contains("still runs") && said.contains("wait-window"), "{code} {said}");
+}
+
+#[test]
+fn a_window_that_somebody_dismissed_ended_as_its_command_did() {
+    let home = Home::new("dismissed");
+    let pane = home.run(&["new", "-dP", "-F", "#{pane_id}", "exit 3"]).unwrap();
+    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 3");
+    home.run(&["send-keys", "-t", &pane, "C-d"]).unwrap();
+    home.until("the end of it", || home.panes().is_empty());
+    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 3");
+}
+
+#[test]
+fn a_text_goes_as_it_is_or_not_at_all() {
+    let home = Home::new("bytes");
+    let pane = home.run(&["new", "-dP", "-F", "#{pane_id}", "stty -echo; echo ready; cat > got"]).unwrap();
+    home.run(&["wait-window", "-t", &pane, "--text", "ready"]).unwrap();
+    for key in ["\u{1b}[A", "\u{3}", "\u{4}", "\u{7f}", "a\rb", "\u{9b}"] {
+        let (code, why) = home.run(&["type", "-t", &pane, &format!("before{key}")]).unwrap_err();
+        assert!(code == 1 && why.contains("send-keys -l"), "{key:?}: {why}");
+    }
+    home.run(&["type", "-t", &pane, "one\r\n\ttwo\r\n"]).unwrap();
+    home.run(&["send-keys", "-t", &pane, "C-d"]).unwrap();
+    home.until("what was typed", || home.file("got").contains("two\n"));
+    assert_eq!(home.file("got"), "one\n\ttwo\n");
+}
+
+#[test]
+fn an_output_has_its_lines_whole_and_says_when_its_beginning_is_lost() {
+    let home = Home::new("output");
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+    home.with_zsh(&["new", "-dP"]);
+    home.with_zsh(&["type", "-t", "%1", "--enter", "printf 'x%.0s' {1..200}; echo"]);
+    assert_eq!(home.with_zsh(&["capture-pane", "-t", "%1", "--output"]).1, "x".repeat(200));
+    home.with_zsh(&["type", "-t", "%1", "--enter", "seq 1 40000"]);
+    let (code, said) = home.with_zsh(&["capture-pane", "-t", "%1", "--output"]);
+    assert!(code == 0 && said.contains("40000") && said.contains("the beginning is lost"), "{code}");
+    // Which `--text` doesn't take for something that was printed.
+    let typed = ["type", "-t", "%1", "--enter", "--text", "ready", "sleep 0.5; false && echo ready"];
+    assert_eq!(home.with_zsh(&typed).0, 1);
 }
 
 /// Which a closed tab takes away when its shell only waits. What came of it may not have been read yet.
@@ -550,7 +720,7 @@ fn a_long_text_arrives_as_it_was() {
     let pane = home.run(&["new", "-dP", "-s", "a", "-F", "#{pane_id}", wants]).unwrap();
     assert_eq!(home.run(&["wait-window", "-t", &pane, "--text", "ready"]).unwrap(), "found");
     let from = fs::File::open(home.folder.join("text")).unwrap();
-    let done = home.command(None, &["type", "-t", &pane]).stdin(from).output().unwrap();
+    let done = finish(home.command(None, &["type", "-t", &pane]).stdin(from));
     assert!(done.status.success(), "{done:?}");
     home.run(&["send-keys", "-t", &pane, "C-d"]).unwrap();
     assert_eq!(home.run(&["wait-window", "-t", &pane, "--text", "over"]).unwrap(), "found");
@@ -562,6 +732,7 @@ fn a_long_text_arrives_as_it_was() {
 fn whoever_waits_for_a_name_goes_on_when_somebody_says_it() {
     let home = Home::new("name");
     assert_eq!(home.run(&["wait-for", "--timeout", "0.1", "built"]).unwrap_err().0, 124);
+    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", ""]).unwrap_err().0, 2, "as with a variable that is empty");
     thread::scope(|scope| {
         let waits = [(); 2].map(|()| scope.spawn(|| home.run(&["wait-for", "--timeout", "10", "built"])));
         thread::sleep(Duration::from_millis(300));

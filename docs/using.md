@@ -151,14 +151,16 @@ it, even if it was in a tab that is closed.
 | | |
 | --- | --- |
 | `ended 1` | the command ended with this code |
-| `idle` | nothing runs, and there was nothing to do |
+| `idle` | nothing runs, and nothing was asked of it |
 | `done` | an agent there finished its turn, and what it left in the background |
 | `blocked permission approve …` | a program there asks something: a permission, a question, or for you to sign in |
 | `error …` | a program there says that it failed |
 | `found`, `quiet` | what `--text` or `--quiet` waited for |
 
-`sofya` itself leaves with 0 for any of these: `ended 1` is a wait that went well. It leaves with 1 when it couldn't do it, or
-the window stopped without the `--text`, with 2 for a wrong usage, 3 when somebody was typing there, and 124 when the
+`sofya` itself leaves with 0 for any of these: `ended 1` is a wait that went well. It leaves with 1 when it couldn't do it, when
+the window stopped without the `--text`, and when it can't be sure that this is the answer: somebody else gave the window
+something to do meanwhile, even an answer to the command that runs, or the shell ran nothing of what was typed, as when a quote
+is never closed (`send-keys C-c` lets go of that line, and nothing else is typed there before). It leaves with 2 for a wrong usage, 3 when somebody was typing there, and 124 when the
 `--timeout` is over. Without a `--timeout` it waits for as long as it takes.
 
 None of this is a guess. zsh says when each command begins and ends, with its code, since
@@ -168,19 +170,28 @@ agent says how it is with OSC 7501, as Claude Code does. For a program that says
 ssh, `type --enter` types nothing and says so, and there's `--text`, for something that it will print, `--quiet 2`, for two
 seconds in which it prints nothing, and `--no-wait`.
 
-- `--text` looks only at what came after the last Enter, the line that was typed included: with
-  `--text ready 'make && echo ready'` it finds that at once. Wait for something else, or write `rea''dy`.
+- `--text` looks only at what came after the last Enter. Where what's typed takes a while to show up, as in an ssh, that may be
+  the line itself: with `--text ready 'make && echo ready'` it would find that one. Wait for something else, or write `rea''dy`.
+- `type --enter` doesn't type while a command runs, which would get it: `wait-window` first.
 - An agent that leaves a server running in the background never says that it's done. A `--timeout` is the way out.
 - An `exec zsh` starts one that marks nothing, and the window is silent from then on. Opening another is the way back.
-- What `--output` gives ends with a `%` when the command printed no line break at its end: that's zsh's.
+- What `--output` gives has each line whole, however narrow the window. When its beginning is lost, since a window keeps the last
+  10,000 lines, it says so in its errors. It ends with a `%` when the command printed no line break at its end: that's zsh's.
 
 **Nobody's line is mixed with yours.** While you have a line begun in a window, what a command would type there waits until you
-send it or erase it, for 10 seconds or for the `--timeout`, and then it gives up with 3. Texts from many at once arrive whole, one
+send it or let go of it with Control C or Control U, for 10 seconds or for the `--timeout`, and then it gives up with 3. Texts from many at once arrive whole, one
 after the other. In a program that reads each key by itself, such as `less`, Sofya can't tell a line begun from a key pressed,
 and there it lasts until the program leaves. `--anyway` waits for nobody.
 
+Sofya doesn't look at what the keys did: at a prompt any of them begins a line, an Escape too, and one that you erased is still
+there. An Escape in a program, as to stop an agent, begins nothing.
+
 `type` pastes, so a text of many lines is one thing for a program that can tell (bracketed paste), and runs line by line in
 one that can't. Without words it takes its input: `sofya type -t %17 < notes.txt`. `send-keys` presses keys, by tmux's names.
+A text goes as it is or not at all: `type` takes no control characters, which are keys for `send-keys`, and the line breaks of
+Windows become plain ones. In zsh a `!` is only that, though typed by hand it brings back an older command: Sofya begins such
+a line with `!"`, which is how zsh is told so, and which it takes away. That needs a prompt that waits:
+what's typed ahead, while something runs, goes as it is, as it may be for that. `send-keys` presses what you say, `!` included.
 `type` won't give an Enter to a program that asks something, since that would be an answer: look first, and answer with
 `send-keys`. A window that sleeps wakes when something is typed there.
 

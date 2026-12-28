@@ -51,8 +51,8 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     talk.ask(&requests)?;
     let late = timeout.map(|timeout| Instant::now() + timeout);
     // A little more, for a server that is about to say that somebody else was typing.
-    let typed = typed(&mut talk, late.map(|late| late + Duration::from_millis(500)))?;
-    if waits { finish(list, pane.number, &mut talk, until.as_ref(), late, Some(typed)) } else { Ok(None) }
+    typed(&mut talk, late.map(|late| late + Duration::from_millis(500)))?;
+    if waits { finish(list, pane.number, &mut talk, until.as_ref(), late) } else { Ok(None) }
 }
 
 /// An option after the text would be typed, by whoever thought that it was one.
@@ -77,8 +77,18 @@ fn text(words: &[OsString], enter: bool) -> Result<String, Failure> {
         let words = words.join(OsStr::new(" "));
         words.into_string().map_err(|_| Failure::Other("only text can be typed".into()))?
     };
+    text = text.replace("\r\n", "\n");
     if enter && text.ends_with('\n') {
         text.pop();
+    }
+    // A program would take these for keys, and the paste leaves them out.
+    let is_key = |character: &char| character.is_control() && !['\n', '\t'].contains(character);
+    if let Some(key) = text.chars().find(is_key) {
+        let code = u32::from(key);
+        let why = format!(
+            "type takes text, and this has a control character in it (U+{code:04X}): send-keys -l types that too"
+        );
+        return Err(Failure::Other(why));
     }
     Ok(text)
 }
@@ -132,9 +142,9 @@ fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
     Talk::over(list, pane.number, stream)
 }
 
-fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<u64, Failure> {
+fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<(), Failure> {
     match talk.hear(late)? {
-        Some(Reply::Typed(turn)) => Ok(turn),
+        Some(Reply::Typed(_)) => Ok(()),
         Some(Reply::Held) => Err(Failure::Held),
         Some(Reply::Failed(why)) => Err(why.into()),
         Some(_) => Err("its server answered something else".to_owned().into()),
@@ -143,19 +153,11 @@ fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<u64, Failure> {
 }
 
 /// Hears how it went, and says it.
-fn finish(
-    list: &List,
-    pane: u32,
-    talk: &mut Talk,
-    until: Option<&Until>,
-    late: Option<Instant>,
-    typed: Option<u64>,
-) -> Done {
+fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: Option<Instant>) -> Done {
+    let mut is_mixed = false;
     let how = match talk.hear(late)? {
-        Some(Reply::Waited { turn, how }) => {
-            if typed.is_some_and(|typed| typed != turn) {
-                eprintln!("sofya: somebody else gave it something to do meanwhile, and this is how that went");
-            }
+        Some(Reply::Waited { how, mixed, .. }) => {
+            is_mixed = mixed;
             how
         }
         Some(Reply::Failed(why)) => return Err(why.into()),
@@ -169,6 +171,9 @@ fn finish(
         return Err(format!("%{pane} is gone: its shell ended").into());
     }
     crate::say([describe(&stop)])?;
+    if is_mixed {
+        return Err("somebody else gave it something to do meanwhile, and this may be how that went".to_owned().into());
+    }
     if let Some(Until::Text(text)) = until {
         return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
     }
@@ -211,7 +216,7 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
         return over(pane.number).map_or(Err(gone), |how| crate::say([how]));
     }
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
-    finish(list, pane.number, &mut talk, until.as_ref(), late, None)
+    finish(list, pane.number, &mut talk, until.as_ref(), late)
 }
 
 pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
@@ -252,8 +257,12 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
     let panes = list.read_all()?;
     let pane = window(list, &panes, &given, 't')?.number;
     let mut talk = Talk::to(list, pane)?.ok_or_else(|| format!("%{pane} is asleep, with nothing on its screen"))?;
-    match talk.answer(Request::Capture(Capture { part, joined: given.has('J'), colored: given.has('e') }))? {
-        Reply::Captured(text) => {
+    let joined = given.has('J') || part == Part::Output;
+    match talk.answer(Request::Capture(Capture { part, joined, colored: given.has('e') }))? {
+        Reply::Captured { text, is_cut } => {
+            if is_cut {
+                eprintln!("sofya: the beginning is lost: it's more than a window keeps, or something erased it");
+            }
             let mut out = io::stdout().lock();
             let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
             out.write_all(text.as_bytes())?;

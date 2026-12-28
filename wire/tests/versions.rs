@@ -102,10 +102,10 @@ fn replies_to_commands() -> Vec<Reply> {
         Reply::Typed(300),
         Reply::Held,
         Reply::Failed("no".into()),
-        Reply::Captured("é".into()),
+        Reply::Captured { text: "é".into(), is_cut: true },
         Reply::Said("é".into()),
     ];
-    let hows = hows.map(|how| Reply::Waited { turn: 300, how });
+    let hows = hows.map(|how| Reply::Waited { turn: 300, how, mixed: false });
     first.into_iter().chain(hows).chain(others.map(|details| Reply::Details(Box::new(details)))).collect()
 }
 

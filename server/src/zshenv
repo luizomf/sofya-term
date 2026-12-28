@@ -15,11 +15,13 @@ if [[ -o interactive ]]; then
   # comes between the two. When the width changes, zsh draws its prompt again, and `redraw` has the terminal take the
   # old one away. The prompt of a line that goes on begins one of its own (`k=i`), or the line above it would go too.
   _sofya_precmd() {
-    builtin local code=$? end=
+    builtin local code=$? end= expands=
     (( _sofya_ran )) && end=";$code"
+    # So that a `!` in what a command types there is only that. By hand it does what it always did.
+    [[ -o bang_hist && "$histchars" == '!'* ]] && expands=$'\e]7501;state=clear:id=sofya/expands\a'
     builtin typeset -gi _sofya_ran=0
-    builtin print -rn -- $'\e]133;D'"$end"$'\a\e]133;A;redraw=1\a' > "$TTY"
-    [[ "$PS2" == *'133;P'* ]] || PS2=$'%{\e]133;P;k=i\a%}'"$PS2"
+    builtin print -rn -- $'\e]133;D'"$end"$'\a\e]133;A;redraw=1\a'"$expands" > "$TTY"
+    [[ "$PS2" == *sofya/rest* ]] || PS2=$'%{\e]133;P;k=i\a\e]7501;state=clear:id=sofya/rest\a%}'"$PS2"
   }
   _sofya_preexec() {
     builtin typeset -gi _sofya_ran=1

@@ -77,8 +77,13 @@ one copy don't take the number for one of theirs.
 it's told of each Enter, each mark of the shell and each report of a program, and says whether that Enter was answered. What makes it
 hard is an Enter that comes while something else still runs, since the first end to come is not its own. Only an end
 that comes after the Enter counts, never a prompt by itself. If something ran when it was typed, a stop has to last a second, with nothing left to
-read in the PTY, before it's believed. And a program says that it's done before it paints its last answer, so
+read in the PTY, before it's believed: a prompt may take long to come, and nothing is read until then. And a program says that it's done before it paints its last answer, so
 that one waits until it stops painting. Being late by that much is the price of never being early.
+
+It doesn't look further into what the shell makes of its lines. When there was another Enter since somebody began to wait,
+whoever that one was for, the answer says that it may not be theirs. The shell also tells two things that no standard mark does,
+as the end of a report (OSC 7501) that nobody made: that it wants the rest of a line, and that a `!` means something at this
+prompt.
 
 Whatever goes to the program leaves by one queue, `outgoing.rs`, each text whole. That's why two that type at once never mix,
 and why the server knows which Enter was whose.

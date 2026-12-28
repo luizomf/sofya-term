@@ -13,7 +13,7 @@ use rustix::{
     io::ioctl_fionread,
     termios::{LocalModes, tcgetattr},
 };
-use sofya_wire::{Capture, Details, Giver, How, Notice, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{Capture, Details, Giver, How, Key, Notice, Part, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Line, Session, Told};
 use crate::{
@@ -49,6 +49,18 @@ const OVER: &str = "its command ended, and an Enter there runs it again: send-ke
 const ASKS: &str = "the program there asks something, and an Enter would answer: look with capture-pane, and answer \
                     with send-keys, or with type --anyway";
 
+const BUSY: &str = "a command still runs there, and would get this: wait-window first. If it's one that reads what you \
+                    type, as Python does, --text waits for what it prints";
+const OPEN: &str = "the shell there waits for the rest of a line, as after a quote that nothing closes: send-keys C-c \
+                    lets go of it, and type --anyway goes on with it";
+const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: capture-pane shows what became of it, \
+                           and if the line is still there send-keys C-c lets go of it";
+const TOO_LATE: &str = "the program there ended before all of it was typed";
+
+/// At the beginning of a line it has zsh take each `!` of it as it is, and goes away by itself (`zshexpn`, History
+/// Expansion).
+const UNCHANGED: &str = "!\"";
+
 /// How far what a client asked for is.
 enum Progress {
     Done(Reply),
@@ -67,6 +79,7 @@ impl Session<'_> {
                 }
                 Told::Report { app, report } => self.turn.report(&app, report, now),
                 Told::Clear(id) => self.turn.clear(&id, now),
+                Told::Expands => self.expands = true,
             }
         }
         Ok(())
@@ -79,6 +92,7 @@ impl Session<'_> {
                 self.output = Printed { from: words::mark(&self.terminal)?, to: None };
             }
             Mark::End(_) => {
+                self.expands = false; // until it says so again
                 if self.output.from.is_some() && self.output.to.is_none() {
                     self.output.to = words::mark(&self.terminal)?;
                 }
@@ -87,6 +101,7 @@ impl Session<'_> {
                 }
             }
             Mark::Prompt => self.prompt = now,
+            Mark::Rest => {}
         }
         Ok(())
     }
@@ -117,15 +132,16 @@ impl Session<'_> {
     fn follow_given(&mut self, given: Given) -> Outcome<()> {
         let now = Instant::now();
         match given {
-            Given::Enter(who) => {
+            Given::Enter { who, has_text } => {
                 self.given = words::mark(&self.terminal)?;
-                self.turn.enter(who, now);
+                self.turn.enter(who, has_text, now);
             }
             Given::Choice(who) => {
                 self.turn.choose(who, now);
             }
             Given::All(id) => {
                 if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
+                    client.asked = Some(self.turn.number);
                     client.answer(&Reply::Typed(self.turn.number));
                 }
             }
@@ -146,16 +162,26 @@ impl Session<'_> {
     pub(super) fn begin_line(&mut self) {
         // To ask at each letter is only worth it while the shell isn't the one that reads.
         let cooked = || tcgetattr(&self.pty).is_ok_and(|tty| tty.local_modes.contains(LocalModes::ICANON));
-        self.line = if self.turn.is_at_prompt() || cooked() { Line::Begun } else { Line::Taken };
+        self.line = if self.turn.edits() || cooked() { Line::Begun } else { Line::Taken };
+    }
+
+    /// Whether this key leaves no line begun, if there was none: an Escape has a program stop.
+    pub(super) fn begins_nothing(&self, key: &Key) -> bool {
+        let is_plain = !(key.shift || key.ctrl || key.alt);
+        self.line == Line::None && self.turn.has_program() && is_plain && key.code == "Escape"
     }
 
     /// Does what the clients asked for, as far as it goes now.
     pub(super) fn attend(&mut self) -> Outcome<()> {
         self.next_look = None;
-        if !self.clients.iter().any(|client| client.errand.is_some() || client.follows) {
+        let now = Instant::now();
+        let is_unknown = self.turn.wants_to_know(now);
+        if !is_unknown && !self.clients.iter().any(|client| client.errand.is_some() || client.follows) {
             return Ok(());
         }
-        let now = Instant::now();
+        if is_unknown && self.is_unread() {
+            self.turn.see_unread(now);
+        }
         self.turn.look_again(now);
         let mut next = self.turn.next_look(now);
         for index in 0..self.clients.len() {
@@ -165,7 +191,15 @@ impl Session<'_> {
             let progress = match errand {
                 Errand::Type(typing, since) => self.try_to_type(typing, since, id, now)?,
                 Errand::Typing => Progress::Going(errand, None),
-                Errand::Wait(until, next) => self.look_for(until, next, now)?,
+                Errand::Wait(until, next) => {
+                    let asked = *client.asked.get_or_insert(self.turn.number);
+                    let progress = self.look_for(until, next, asked, now)?;
+                    if let Some(client) = self.clients.get_mut(index).filter(|_| matches!(progress, Progress::Done(_)))
+                    {
+                        client.asked = None;
+                    }
+                    progress
+                }
             };
             let Some(client) = self.clients.get_mut(index) else { break };
             match progress {
@@ -198,8 +232,10 @@ impl Session<'_> {
             return Ok(Progress::Going(Errand::Type(typing, since), Some(wait)));
         }
         let trouble = match () {
+            () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
+            () if typing.awaited && self.turn.is_running() => Some(BUSY.into()),
             () if typing.awaited && !self.turn.will_tell() => Some(SILENT.to_owned()),
             () => None,
         };
@@ -215,11 +251,22 @@ impl Session<'_> {
             });
         }
         let who = Giver::Command(typing.from);
+        // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
+        // may want what zsh makes of it, and has the line before them.
+        let is_first = self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true);
+        let mut expands = self.expands && is_first;
         let mut wrote = false;
         for step in typing.steps {
+            if let Step::Paste(text) | Step::Text(text) = &step {
+                self.has_text |= !text.trim().is_empty();
+            }
             match step {
                 Step::Paste(text) => {
-                    self.paste(&text, true, who)?;
+                    if mem::take(&mut expands) && (text.contains('!') || text.starts_with('^')) {
+                        self.paste(&format!("{UNCHANGED}{text}"), true, who)?;
+                    } else {
+                        self.paste(&text, true, who)?;
+                    }
                     wrote = true;
                 }
                 Step::Text(text) => {
@@ -262,9 +309,13 @@ impl Session<'_> {
     }
 
     /// `next` is when to look for a text again: a long output isn't read all over for each line of it.
-    fn look_for(&self, until: Until, next: Instant, now: Instant) -> Outcome<Progress> {
-        let done = |how| Ok(Progress::Done(Reply::Waited { turn: self.turn.number, how }));
-        let verdict = self.turn.verdict(self.printed, self.turn.is_hasty() && self.is_unread(), now);
+    fn look_for(&self, until: Until, next: Instant, asked: u64, now: Instant) -> Outcome<Progress> {
+        let (turn, mixed) = (self.turn.number, self.turn.number != asked);
+        let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
+        let verdict = self.turn.verdict(self.printed, now);
+        if verdict == Verdict::Open && !matches!(until, Until::Quiet(_)) {
+            return Ok(Progress::Done(Reply::Failed(OPEN.into())));
+        }
         match until {
             Until::Quiet(milliseconds) => {
                 let quiet = now.saturating_duration_since(self.printed.max(self.turn.entered));
@@ -285,13 +336,17 @@ impl Session<'_> {
                 let left = match verdict {
                     Verdict::Stopped(stop) => return done(How::Stopped(stop)),
                     Verdict::Later(left) => left,
-                    Verdict::Untold => None,
+                    Verdict::Untold | Verdict::Open => None,
                 };
                 Ok(Progress::Going(Errand::Wait(until, next), look.into_iter().chain(left).min()))
             }
             Until::Stop => match verdict {
+                Verdict::Stopped(_) if !mixed && self.turn.ran_nothing() => {
+                    Ok(Progress::Done(Reply::Failed(NOTHING_RAN.into())))
+                }
                 Verdict::Stopped(stop) => done(How::Stopped(stop)),
                 Verdict::Later(left) => Ok(Progress::Going(Errand::Wait(until, next), left)),
+                Verdict::Open => Ok(Progress::Going(Errand::Wait(until, next), None)),
                 Verdict::Untold => {
                     let why = if self.turn.reports().is_empty() { SILENT } else { UNHEARD };
                     Ok(Progress::Done(Reply::Failed(why.into())))
@@ -302,7 +357,7 @@ impl Session<'_> {
 
     pub(super) fn capture(&self, wanted: &Capture) -> Outcome<Reply> {
         Ok(match words::capture(&self.terminal, wanted, &self.output)? {
-            Some(text) => Reply::Captured(text),
+            Some((text, is_cut)) => Reply::Captured { text, is_cut },
             None if self.terminal.active_screen()? == Screen::Alternate && wanted.part == Part::Output => {
                 Reply::Failed("a program has the whole screen, and not a command's output".into())
             }
@@ -345,7 +400,7 @@ impl Session<'_> {
             alternate: self.terminal.active_screen()? == Screen::Alternate,
             begun: self.line != Line::None,
             at_prompt: self.turn.waits_by_marks(now),
-            activity: self.turn.activity(),
+            activity: self.turn.activity(now),
             since: since.1,
             turn: self.turn.number,
             giver: self.turn.giver,
@@ -357,15 +412,28 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// The shell ended by itself, or the command did well, and the window goes with it.
+    /// What was on its way goes nowhere: the program that it was for ended.
+    pub(super) fn drop_typing(&mut self) {
+        self.outgoing.clear();
+        (self.line, self.has_text) = (Line::None, false);
+        for client in &mut self.clients {
+            if matches!(client.errand, Some(Errand::Typing | Errand::Type(..))) {
+                client.answer(&Reply::Failed(TOO_LATE.into()));
+            }
+        }
+    }
+
+    /// The shell ended by itself, or the command did well or its user is done with it, and the window goes with it.
     pub(super) fn say_goodbye(&mut self, is_shell: bool) {
-        let stop = if is_shell { Stop::Gone } else { Stop::Ended(0) };
-        if !is_shell && let Err(error) = self.kept.list.note_end(self.kept.pane, 0) {
+        let code = self.turn.code().unwrap_or(0);
+        let stop = if is_shell { Stop::Gone } else { Stop::Ended(code) };
+        if !is_shell && let Err(error) = self.kept.list.note_end(self.kept.pane, code) {
             eprintln!("nobody will know how the command ended: {error}");
         }
         let turn = self.turn.number;
+        self.drop_typing();
         for client in self.clients.iter_mut().filter(|client| client.errand.is_some()) {
-            client.answer(&Reply::Waited { turn, how: How::Stopped(stop.clone()) });
+            client.answer(&Reply::Waited { turn, how: How::Stopped(stop.clone()), mixed: false });
         }
     }
 }
