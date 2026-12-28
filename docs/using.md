@@ -2,6 +2,7 @@
 
 - [Starting it](#starting-it) from a terminal, with a command or a session of its own
 - [Sessions and windows](#sessions-and-windows): open, sleep and end them, and what quitting does
+- [The panel](#the-panel): find any window by some letters of its name, and go there
 - [Keys and mouse](#keys-and-mouse)
 - [Tabs and the title bar](#tabs-and-the-title-bar)
 - [Search](#search)
@@ -46,6 +47,7 @@ Where the key begins with Control B, let go of it and then press the other.
 | --- | --- | --- |
 | open a window in this session | Control B `c` | `sofya new-window` |
 | open a session in a tab, in a window of the app | Command T, Command N | `sofya new-session` |
+| see every session, and go to any window | Command P, or Control B `s` | `sofya ls`, `sofya list-windows -a` |
 | go to a window | Control B and `1` to `9`, or a click | `sofya attach -t notes:2` |
 | go to the next, the one before, the last one you were in | Control B `n`, `p`, `l` | |
 | go to another session in this tab | | `sofya attach -t notes` |
@@ -56,7 +58,6 @@ Where the key begins with Control B, let go of it and then press the other.
 | end a window for good | `exit`, Control B `&` or Shift Command W | `sofya kill-window` |
 | close a tab, or a window of the app and its tabs | Command W, Option Command W | |
 | bring back the last that was closed | Shift Command T | `sofya attach -t notes` |
-| see them all | | `sofya ls`, `sofya list-windows -a` |
 | quit | Command Q | |
 
 Closing a tab ends nothing: its windows go on, out of sight. Sleeping ends the shell and keeps the window in its place, with
@@ -93,6 +94,34 @@ terminal, it leaves with its last window.
 A command that fails keeps its window open, with what it said: Enter runs it again, and Control D ends
 the window. An ssh from before the network was up is one Enter away.
 
+## The panel
+
+Command P opens it at the right, over the terminal. Type some letters of a session, a window or a title, and Enter goes
+there: for a session called `garden`, `gar`, or `gar2` for its second window, or `gar notes` for the one with that name.
+The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes back to the window where you were before.
+
+| | |
+| --- | --- |
+| Command P, or Control B and then `s`, `w` or Control L | open it; again, or Escape, or a click outside, closes it |
+| Enter, or a click | go there, in this tab, or in the one that already has that session |
+| Command Enter, Command click | go there in a new tab |
+| Tab, Shift Tab | to the window that you used before this one, and back |
+| ↑ ↓, Control P and N, or K and J | to the row above, below |
+| ← → | along the windows of a session that sleeps, with nothing typed |
+| Control U, Control W | delete what was typed, or a word of it |
+| Shift Command P | pin it, so that it stays beside the terminal; again lets it go |
+
+The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. Blue is
+the window where you are, 🔔 one that rang, ✚ one that printed something since you were there, and `Z` one that sleeps.
+Looking wakes nothing, and only the window where you go wakes.
+
+A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
+begins one.
+
+A pinned panel is still there the next time that you open Sofya. Its rows stay where they are while you work, and get in order
+again when you search. Enter and Escape give the keyboard back to the terminal. In a window that's too narrow for both, it only
+shows while you search.
+
 ## Keys and mouse
 
 | | |
@@ -102,6 +131,7 @@ the window. An ssh from before the network was up is one Enter away.
 | Command K | empty the screen, and forget what scrolled away |
 | Command F | look for something, on the screen and in what scrolled away |
 | Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
+| Command P, Shift Command P | [the panel](#the-panel): open or close it, pin it |
 | Command E | look for what's selected |
 | Escape, Shift Command F | close the search; a click on the terminal leaves it open and types there again, and then only the second closes it |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |

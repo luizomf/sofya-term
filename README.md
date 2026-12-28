@@ -38,6 +38,7 @@ always (`exit`), or press Shift Command W. A tab can hold many windows, as in tm
 | | |
 | --- | --- |
 | Command T, Command N | a new session in a tab, in a window of the app |
+| Command P | the panel: some letters and Enter go to any window of any session |
 | Control B, then `c` | another window in this session |
 | Control B, then `L` | back to the session that this tab had before |
 | Control B, then `<` or `>` | move this window along the row; dragging it does too |

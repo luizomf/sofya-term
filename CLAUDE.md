@@ -57,6 +57,10 @@ knows of none of these. What programs show with the Kitty protocol is a `Picture
 `pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one
 session, `view.rs` to one shell, and `saved.rs` what's written down of the tabs for the next time.
 
+The panel with every session is in `panel.rs`: its keys and its mouse. In `panel/`, `rows.rs` has what it lists and
+where the cursor goes, `find.rs` the search, `folders.rs` where a session could begin, and `look.rs` where each thing
+is and its marks. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
+
 The app outlives its windows: `app.rs` has them all, `door.rs` hears from a `sofya` that somebody types, and
 `build.rs` knows when a new build took the place of the one that runs.
 

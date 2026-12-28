@@ -1072,9 +1072,11 @@ impl TerminalWindow {
                 panel::Wish::Nothing
             }
             WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
+                let was_typing = self.panel.is_typing();
                 let wish = self.panel.click(self.mouse, self.modifiers.super_key());
-                if self.panel.is_typing() {
+                if self.panel.is_typing() && !was_typing {
                     self.type_in_search(false);
+                    self.read_folders();
                 }
                 wish
             }

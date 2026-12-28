@@ -16,6 +16,10 @@ helps to know what a yes means:
   Chromium and LLDB use, and goes on without it if it's ever gone.
 - In tmux, the one that answers is whoever started its server. From a shell in Sofya that's Sofya,
   until that shell ends; from login, tmux itself.
+- [The panel](using.md#the-panel) looks for Git repositories beside the folders of your sessions. With a session in the
+  Desktop, Documents or Downloads, macOS may ask for that folder when the panel opens. It only reads the names there, and
+  with a no it goes on without them. It never looks in your home folder's own Desktop, Pictures and the like because of a
+  session in your home.
 - Keep the app in Applications. In the Desktop, Documents or Downloads, macOS asks whether Sofya may
   read its own folder, and no shell starts until you answer.
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
