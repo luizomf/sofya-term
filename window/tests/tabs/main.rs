@@ -3,6 +3,8 @@
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
+mod far;
+
 use std::{
     env,
     fs::{self, DirBuilder},
@@ -30,6 +32,11 @@ struct App {
 
 impl App {
     fn open(name: &str) -> Self {
+        Self::open_with(name, |_| ())
+    }
+
+    /// With something in its folder before it begins.
+    fn open_with(name: &str, prepare: impl FnOnce(&Path)) -> Self {
         assert!(PathBuf::from(SOFYA).with_file_name("sofya-server").exists(), "cargo build -p sofya-server first");
         // Short: a socket's path has at most 104 bytes.
         let number = OPENED.fetch_add(1, Ordering::Relaxed);
@@ -42,6 +49,7 @@ impl App {
         let mut clang = Command::new("clang");
         clang.args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-o"]).arg(&hide).arg(source);
         assert!(clang.status().unwrap().success());
+        prepare(&folder);
         let process = Self::start(&folder);
         let list = List::at(&folder).unwrap();
         Self { folder, list, process }
@@ -51,6 +59,10 @@ impl App {
         let mut sofya = Command::new(SOFYA);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
         sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
+        let far = folder.join("far");
+        let path =
+            env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
+        sofya.env("FAR", far).env("PATH", path.unwrap());
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
         sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
     }

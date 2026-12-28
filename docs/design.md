@@ -30,6 +30,8 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
+| `machines.json` | the other machines that a tab shows: how to get there, and the windows that each had the last time |
+| `ssh/` | the sockets of the connections to them, while the app runs |
 | `machine` | who this machine is, a number drawn once: whoever comes by another name or address finds the same one |
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
 | `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
@@ -74,18 +76,25 @@ says another place, for tests. A shell gets its own in `SOFYA_LIST`, beside its 
 one copy don't take the number for one of theirs.
 
 **Another machine** is an ssh away, and nothing else: no port, and no program that waits there. `sofya --host` becomes the system's
-`ssh`, with one line for the shell there. What's needed for a window to show a shell of another machine is two more commands, which only
+`ssh`, with one line for the shell there. What's needed for a window to show a shell of another machine is one more command, which only
 programs use:
 
 - `sofya relay %17` is the way to the server of a pane, which it wakes if it sleeps. It prints a line that says which machine that is
   and which versions of the messages its server speaks, and from then on carries bytes both ways: the window talks to a server
   far away as it does to one here. It ends with the server, or with the ssh, and the shell goes on.
 - `sofya relay` prints the list as a line of JSON, with how each window is, and one more line with what changed each time that something does.
+- `sofya relay --orders` also does what comes in, a line of JSON each: begin a window, name one, close it. A command of its own by ssh would take
+  a few times longer.
 
 A server that starts for a window has no shell until the window says its size. If none is there after 5 seconds, as when a link is cut right at
 the beginning, the server leaves and the pane is asleep again.
 
-Both begin with an empty line, and whoever reads them skips what makes no sense, since the shell there may print something of its own first.
+In the app a machine is an ssh that runs that last one (`window/src/far.rs`) and an ssh for each shell that somebody goes to
+(`far/pipe.rs`), all by the connection of the first. The windows of a machine go into the same list as those of here, with the number of the
+machine above their own, and `shells.rs` knows who is to do what's asked of each. So the rest of the app has no other case for them. What each
+machine was like is kept in `machines.json`. Every ssh has `BatchMode`, or a question that nobody sees would hold a tab forever.
+
+All of these begin with an empty line, and whoever reads them skips what makes no sense, since the shell there may print something of its own first.
 A wait and a relay also look at their output, to leave when nobody reads it: an ssh that ends says nothing else.
 
 On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, and the keychain is closed there. So a command that came by one has

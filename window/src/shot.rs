@@ -36,7 +36,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let pane = begin(&list, request, Named::Automatically)?;
     let mut view = View::new(pane);
     let (tell, news) = mpsc::channel();
-    view.find(&list, move |_, news| {
+    view.find(&list.clone().into(), move |_, news| {
         let _ = tell.send(news); // it fails once the picture is taken
     })?;
     view.attach(size);

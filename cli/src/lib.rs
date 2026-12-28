@@ -8,6 +8,7 @@ mod far;
 mod format;
 mod keys;
 mod options;
+mod orders;
 mod relay;
 mod talk;
 
@@ -20,9 +21,10 @@ use std::{
 };
 
 use drive::{capture_pane, send_keys, type_in, wait_window};
-pub use far::ssh;
+pub use far::{Hop, ssh};
 use format::Format;
 use options::Given;
+pub use orders::{Answer, Beginning, Order, Ordered};
 use relay::relay;
 pub use relay::{Greeting, News, Window, WindowStatus, hear};
 use sofya_panes::text::quote;
@@ -62,6 +64,8 @@ pub enum Outcome {
         pane: u32,
         from: Option<u32>,
     },
+    /// It's for the app to show this machine, in a tab.
+    Visit(Hop),
 }
 
 enum Failure {
@@ -197,7 +201,14 @@ pub fn run(words: &[OsString]) -> Outcome {
         let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
         Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
     };
-    let done = if is_far(name) { Err(far::run(words)) } else { named(name).and_then(here) };
+    let done = if is_far(name) {
+        match far::run(words) {
+            Ok(hop) => return Outcome::Visit(hop),
+            Err(failure) => Err(failure),
+        }
+    } else {
+        named(name).and_then(here)
+    };
     match done {
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
         Ok(Some((pane, from))) => Outcome::Show { pane, from },

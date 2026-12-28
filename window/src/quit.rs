@@ -166,18 +166,22 @@ pub enum Fate {
     End,
 }
 
+/// Whether its user doesn't mind, if anything runs there.
+pub fn may_end(fate: Fate, busy: &[String]) -> bool {
+    let (question, yes) = match fate {
+        Fate::Sleep => ("Put this window to sleep, and end what is running in it?", "Sleep"),
+        Fate::End => ("End this window and what is running in it?", "End"),
+    };
+    busy.is_empty() || confirm(question, &still_running(busy), yes)
+}
+
 /// Does it, if its user doesn't mind.
 pub fn end_one(list: &List, pane: u32, fate: Fate) -> Outcome<()> {
     let process = list.process(pane);
-    if let Some(process) = process {
-        let busy = what_runs(&[Server { pane, process, seen: true, is_leftover: false }]);
-        let (question, yes) = match fate {
-            Fate::Sleep => ("Put this window to sleep, and end what is running in it?", "Sleep"),
-            Fate::End => ("End this window and what is running in it?", "End"),
-        };
-        if !busy.is_empty() && !confirm(question, &still_running(&busy), yes) {
-            return Ok(());
-        }
+    if let Some(process) = process
+        && !may_end(fate, &what_runs(&[Server { pane, process, seen: true, is_leftover: false }]))
+    {
+        return Ok(());
     }
     // The answer may have taken long, and what runs there now may be something else.
     if list.process(pane) == process {

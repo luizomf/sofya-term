@@ -11,12 +11,12 @@ publish.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSRunLoop", "NSString", "objc2-core-services"] }
+objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSOperation", "NSRunLoop", "NSString", "objc2-core-services"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"] }
-objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSDate", "NSError", "NSRunLoop", "NSString", "NSTimer", "objc2-core-services"] }
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSDate", "NSError", "NSNotification", "NSRunLoop", "NSString", "NSTimer", "objc2-core-services"] }
 winit.workspace = true
 
 # It has to be on the main thread, where cargo's own tests aren't.

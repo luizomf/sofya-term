@@ -2,7 +2,8 @@
 //!
 //! `sofya relay WINDOW` is the way to the server of one: it begins with a line that says who speaks, a `Greeting`, and from
 //! then on what comes in goes to the server and what that says comes out, byte by byte. `sofya relay` tells of
-//! all of them, a line of `News` each time that something changes.
+//! all of them, a line of `News` each time that something changes, and with `--orders` it also does what its input says: see
+//! `orders.rs`.
 //!
 //! The lines are JSON, since the two machines may have builds of different ages: a field never changes its meaning, and
 //! whoever reads one leaves out what it doesn't know. A shell there may print something of its own before the first, so
@@ -28,7 +29,14 @@ use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
 use sofya_wire::{Inbox, Reply, Request, Status, pack};
 
-use crate::{Done, Failure, drive::start, parse, talk::wait, unreadable};
+use crate::{
+    Done, Failure,
+    drive::start,
+    orders::{Answer, obey},
+    parse_with,
+    talk::wait,
+    unreadable,
+};
 
 /// More changes may come right after one, as when a server starts.
 const TOGETHER: Duration = Duration::from_millis(30);
@@ -55,6 +63,9 @@ pub struct News {
     pub windows: Vec<Window>,
     /// Those that are on the list no more.
     pub gone: Vec<u32>,
+    /// To what was ordered, whose changes are in this line or in one before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Answer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +98,13 @@ impl From<Status> for WindowStatus {
     }
 }
 
+impl From<WindowStatus> for Status {
+    fn from(status: WindowStatus) -> Self {
+        let WindowStatus { shell, folder, programs, title, shown, printed, rang } = status;
+        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang }
+    }
+}
+
 /// The first line that is one of these. It takes nothing of what comes after it.
 pub fn hear<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
     let (mut line, mut byte) = (vec![], [0]);
@@ -113,9 +131,9 @@ fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
 }
 
 pub fn relay(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse("relay", arguments, "", "")?;
+    let given = parse_with("relay", arguments, "", "", &["orders"])?;
     match given.rest.as_slice() {
-        [] => tell(list),
+        [] => tell(list, given.has_word("orders")),
         [window] => {
             let window = window.to_str().ok_or_else(|| Failure::Other("a window is text".into()))?;
             pass(list, find(&list.read_all()?, window)?)
@@ -168,15 +186,20 @@ enum Event {
     Status(u32, Box<Status>),
     /// Its server is gone.
     Over(u32),
+    Answered(Answer),
     /// Whoever was told all this is.
     Left,
 }
 
-/// Until whoever reads it leaves.
-fn tell(list: &List) -> Done {
+/// Until whoever reads it leaves, or says that there are no more `orders`.
+fn tell(list: &List, orders: bool) -> Done {
     let machine = list.machine()?;
     let (tell, told) = mpsc::channel();
     watch(list, &tell)?;
+    if orders {
+        take_orders(list, &tell);
+    }
+    let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
     let mut panes = vec![];
@@ -200,11 +223,11 @@ fn tell(list: &List) -> Done {
         }
         let until = if awake.values().any(Option::is_none) { soon.max(late) } else { soon };
         let left = until.saturating_duration_since(Instant::now());
-        let waits = !left.is_zero();
+        let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
         if !waits {
             let now = panes.iter().map(|pane| (pane.number, window(pane, awake.get(&pane.number)))).collect();
-            let news = compare(&machine, said.as_ref(), &now);
-            if said.is_none() || !news.windows.is_empty() || !news.gone.is_empty() {
+            let news = News { answers: mem::take(&mut answers), ..compare(&machine, said.as_ref(), &now) };
+            if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
                 say(&news, said.is_none())?;
                 soon = Instant::now() + PACE;
             }
@@ -222,6 +245,11 @@ fn tell(list: &List) -> Done {
                 Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
                 Event::Over(number) => {
                     awake.remove(&number);
+                    stale = true;
+                }
+                // The system may tell of what it did only later, and the answer would come first.
+                Event::Answered(answer) => {
+                    answers.push(answer);
                     stale = true;
                 }
                 Event::Left => return Err(Failure::Unheard),
@@ -242,7 +270,18 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
         machine: machine.into(),
         windows: changed.map(|(_, window)| window.clone()).collect(),
         gone: gone.copied().collect(),
+        answers: vec![],
     }
+}
+
+/// Does them on a thread of its own, which ends with the program.
+fn take_orders(list: &List, tell: &Sender<Event>) {
+    let (list, tell) = (list.clone(), tell.clone());
+    thread::spawn(move || {
+        let answers = tell.clone();
+        obey(&list, &move |answer| drop(answers.send(Event::Answered(answer)))); // it fails when the program ends
+        tell.send(Event::Left)
+    });
 }
 
 /// Tells of each change in the list, and when nobody reads this any more.
@@ -310,7 +349,7 @@ mod tests {
         };
         let pane = Pane { session: "notes".into(), folder: Some("/a".into()), ..Pane::default() };
         let window = Window { number: 17, pane: Pane { number: 0, ..pane }, awake: true, status: Some(status) };
-        let news = News { machine: "a1".into(), windows: vec![window], gone: vec![3] };
+        let news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], answers: vec![] };
         let line = concat!(
             r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
             r#""command":[],"rerun":false,"visited":0,"size":null},"awake":true,"status":{"shell":7,"#,

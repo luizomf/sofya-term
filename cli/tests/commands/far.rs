@@ -2,6 +2,7 @@
 //! puts a real ssh in its place, to a container, and that's where a link can be cut.
 
 use std::{
+    collections::BTreeMap,
     io::{BufRead as _, BufReader, Read, Seek as _, Write as _},
     net::{TcpListener, TcpStream},
     path::Path,
@@ -17,7 +18,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, Signal, kill_process},
 };
-use sofya_cli::{Greeting, News, hear};
+use sofya_cli::{Beginning, Greeting, News, Order, Ordered, hear};
 use sofya_wire::{Action, Colors, Frame, Inbox, Key, Reply, Request, Size, pack, shared};
 
 use super::*;
@@ -194,10 +195,12 @@ fn a_command_ends_there_as_it_would_here() {
     let pane = far.run("bash", &["new", "-dP", "-s", "codes-late", "-F", "#{pane_id}", "sleep 60"]).unwrap();
     assert_eq!(code(&["wait-window", "-t", &pane, "--timeout", "0.2"]).0, 124);
     // These never get to leave.
-    for line in [&[][..], &["split-window"], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
+    for line in [&["split-window"][..], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
         let (code, why) = far.run("nowhere", line).unwrap_err();
         assert!(code == 2 && !why.is_empty(), "{line:?}: {code} {why}");
     }
+    let (code_alone, why) = far.run("nowhere", &[]).unwrap_err();
+    assert!(code_alone == 1 && why.contains("nowhere"), "a tab is for an app, and there's none: {why}");
     assert_eq!(far.run("nowhere", &["ls"]).unwrap_err().0, 255, "as ssh says that there's no way there");
     // It takes the machine's own screen, which whoever is here doesn't see.
     let (code, why) = code(&["attach", "-t", "codes"]);
@@ -306,6 +309,56 @@ fn whoever_follows_a_machine_hears_what_changes_in_it() {
     relay.kill().unwrap();
     relay.wait().unwrap();
     far.run("bash", &["kill-session", "-t", "news-c"]).unwrap();
+}
+
+/// What a tab here does to the windows there. Each answer comes no sooner than what it changed.
+#[test]
+fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
+    let far = Far::new("orders");
+    let relay = &mut far.command("bash", &["relay", "--orders"]);
+    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, from) = (relay.stdin.take().unwrap(), &mut BufReader::new(relay.stdout.take().unwrap()));
+    let first: News = hear(from).unwrap();
+    let mut windows: BTreeMap<_, _> = first.windows.into_iter().map(|window| (window.number, window)).collect();
+    let mut order = |id: u64, order: Order| {
+        let line = serde_json::to_string(&Ordered { id, order }).unwrap();
+        writeln!(to, "{line}").unwrap();
+        loop {
+            let news: News = hear(from).unwrap();
+            windows.extend(news.windows.into_iter().map(|window| (window.number, window)));
+            windows.retain(|number, _| !news.gone.contains(number));
+            if let Some(answer) = news.answers.into_iter().next() {
+                assert_eq!(answer.id, id);
+                return (answer, windows.clone());
+            }
+        }
+    };
+    let (began, windows) = order(1, Order::Begin(Beginning { folder: Some("/usr".into()), ..Beginning::default() }));
+    let one = began.pane.unwrap();
+    assert_eq!((began.wrong, windows[&one].pane.folder.as_deref()), (None, Some(Path::new("/usr"))));
+    let (began, windows) = order(2, Order::Begin(Beginning { like: Some(one), beside: true, folder: None }));
+    let two = began.pane.unwrap();
+    assert_eq!(windows[&one].pane.session, windows[&two].pane.session);
+    assert_eq!(windows[&two].pane.folder.as_deref(), Some(Path::new("/usr")));
+    let (_, windows) = order(3, Order::NameSession(two, "orders".into()));
+    assert!([one, two].iter().all(|number| windows[number].pane.session == "orders"));
+    let (answer, _) = order(4, Order::NameSession(two, "a:b".into()));
+    assert!(answer.wrong.is_some());
+    let (_, windows) = order(5, Order::NameWindow(one, "tea".into()));
+    assert_eq!(windows[&one].pane.name, "tea");
+    let (_, windows) = order(6, Order::Swap(one, two));
+    assert!(windows[&one].pane.order > windows[&two].pane.order);
+    let (_, windows) = order(7, Order::Close(one));
+    assert!(windows.contains_key(&one), "it has a name");
+    let (_, windows) = order(8, Order::End(one));
+    assert!(!windows.contains_key(&one));
+    let (_, windows) = order(9, Order::End(two));
+    assert!(!windows.contains_key(&two));
+    writeln!(to, r#"{{"id":10,"order":{{"Later":1}}}}"#).unwrap();
+    let news: News = hear(from).unwrap();
+    assert!(news.answers[0].wrong.as_ref().is_some_and(|wrong| wrong.contains("older")), "{news:?}");
+    drop(to);
+    relay.wait().unwrap(); // nobody orders any more
 }
 
 #[test]

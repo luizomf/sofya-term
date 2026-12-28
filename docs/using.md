@@ -224,8 +224,17 @@ you type arrives as you typed it, quotes and line breaks included, and it prints
 says that there's no `sofya` on that machine. 255 is ssh's own code, for when it doesn't get there or the network is gone for 15
 seconds: nobody knows then whether the command ran, and trying again may do it twice. Look first, with `ls` or `capture-pane`.
 
+Alone, `sofya --host studio` opens a tab that shows that machine: the window where you were last there, or a new one. From
+then on that tab is of that machine, as if you sat at it. Its new windows and the tabs that you open from it begin there, in the
+same folder, names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
+that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
+
+- It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
+- One connection serves all the tabs of a machine, and ends when the last of them is closed.
+- `sofya --host` with a name of the machine where you are does nothing, whichever name that is.
+
 There it has to be in the `PATH` that an ssh has, in `~/.local/bin` or, on a Mac, in an app in one of the Applications folders. Nobody
-sees that screen from here, so a window opened there doesn't come to the front, and `attach` says so instead.
+sees that screen from here, so a window that a command opens there doesn't come to the front, and `attach` says so instead.
 
 - If your `~/.ssh/config` shares connections (`ControlMaster`), put `ServerAliveInterval 5` there too: a connection that was already
   open goes by its own settings, and without that one a command waits for as long as the network is gone.

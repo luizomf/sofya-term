@@ -2,7 +2,7 @@
 //! awake.
 
 use std::{
-    env,
+    env, mem,
     path::{Path, PathBuf},
     sync::{
         MutexGuard,
@@ -11,14 +11,16 @@ use std::{
     time::Duration,
 };
 
-use sofya_panes::{List, Pane, Start, readable};
+use sofya_panes::{Pane, readable};
 use sofya_wire::{Frame, Request, Size, Status};
 
 use crate::{
     Outcome,
+    far::machine_of,
     limiter::Limiter,
     link::{Link, News, Shared, look},
     search::Search,
+    shells::Shells,
     still::Target,
     tab::one_line,
 };
@@ -29,6 +31,14 @@ pub const NAME: &str = "Sofya";
 /// of it is over by the time that a server says so, and Control B is for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
 
+/// What a window has that is on another machine.
+struct There {
+    /// What that one is called.
+    host: String,
+    /// With a link to it here or without one.
+    awake: bool,
+}
+
 pub struct View {
     /// As the list says.
     pub pane: Pane,
@@ -38,6 +48,8 @@ pub struct View {
     link: Option<Link>,
     /// What came last.
     frame: Shared,
+    /// Where the next frame comes, when the last one is from before the link was cut and still shows.
+    next: Option<Shared>,
     /// The one that it's attached with, while it shows.
     grid: Option<Size>,
     status: Option<Status>,
@@ -46,6 +58,12 @@ pub struct View {
     pub alternate: Option<bool>,
     /// Another app shows it, or another host.
     taken: bool,
+    /// The way to its machine is gone, and it may go on there. What ssh said, if anything.
+    cut: Option<String>,
+    /// How many times that happened with nothing new to show in between.
+    cuts: u32,
+    /// None if it's here.
+    there: Option<There>,
     /// Why there's no link, when it isn't that it sleeps.
     trouble: Option<String>,
     /// The title as the program gave it, and as it can be shown.
@@ -62,6 +80,8 @@ pub struct View {
 /// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
 /// milliseconds.
 const MOMENT: Duration = Duration::from_millis(100);
+/// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
+const CUTS: u32 = 3;
 
 impl View {
     pub fn new(pane: Pane) -> Self {
@@ -70,10 +90,14 @@ impl View {
             id: 0,
             link: None,
             frame: Shared::default(),
+            next: None,
             grid: None,
             status: None,
             alternate: None,
             taken: false,
+            cut: None,
+            cuts: 0,
+            there: None,
             trouble: None,
             said: String::new(),
             title: String::new(),
@@ -84,8 +108,18 @@ impl View {
         }
     }
 
-    pub const fn is_awake(&self) -> bool {
-        self.link.is_some()
+    pub fn is_awake(&self) -> bool {
+        self.link.is_some() || self.there.as_ref().is_some_and(|there| there.awake)
+    }
+
+    /// Whether what this link brings is for it.
+    pub const fn hears(&self, link: u64) -> bool {
+        self.link.is_some() && self.id == link
+    }
+
+    /// What its machine is called. None if it's this one.
+    pub fn host(&self) -> Option<&str> {
+        self.there.as_ref().map(|there| there.host.as_str())
     }
 
     pub fn frame(&self) -> MutexGuard<'_, Frame> {
@@ -98,37 +132,89 @@ impl View {
         }
     }
 
-    /// Takes up a link to its server, if it's awake and has none. Shows nothing yet.
-    pub fn find(&mut self, list: &List, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
+    /// Takes up a link to its server, if it's awake and has none. Shows nothing yet. On another machine only what somebody
+    /// goes to has one, and the machine says how the others are.
+    pub fn find(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
+        if machine_of(self.pane.number).is_none() { self.open(list, false, tell) } else { self.follow(list, tell) }
+    }
+
+    fn open(&mut self, list: &Shells, goes: bool, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
         static COUNT: AtomicU64 = AtomicU64::new(1);
         if self.link.is_some() {
             return Ok(());
         }
-        let Some(stream) = list.knock(self.pane.number)? else { return Ok(()) };
-        let Some(version) = list.version(self.pane.number) else {
-            let end = list.how_to_end(self.pane.number);
-            return Err(format!("it's from another version of Sofya. To end it, and what runs in it: {end}").into());
-        };
-        let id = COUNT.fetch_add(1, Ordering::Relaxed);
-        self.frame = Shared::default(); // the one before was of another shell, or of another link's pictures
-        self.link = Some(Link::open(stream, version, &self.frame, move |news| tell(id, news))?);
-        (self.id, self.trouble, self.taken, self.alternate) = (id, None, false, None);
+        let (id, frame) = (COUNT.fetch_add(1, Ordering::Relaxed), Shared::default());
+        let link = list.link(self.pane.number, goes, &frame, move |news| tell(id, news))?;
+        let Some(link) = link else { return Ok(()) };
+        // The frame from before was of another shell, or of another link's pictures.
+        if self.cut.take().is_some() {
+            self.next = Some(frame);
+        } else {
+            (self.frame, self.next) = (frame, None);
+        }
+        (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
         Ok(())
     }
 
-    /// The same, and starts a server if there's none. What goes wrong is for its user to read.
-    pub fn wake(&mut self, list: &List, tell: impl Fn(u64, News) + Send + 'static) {
-        let start = || list.start(&self.pane, Start { command: self.pane.runs(), ..Start::default() });
-        let started = if self.link.is_some() { Ok(()) } else { start().map(drop).map_err(Into::into) };
-        self.trouble = None;
-        if let Err(error) = started.and_then(|()| self.find(list, tell)) {
+    /// Takes what its machine says of it, and is back where it was as soon as there's a way again.
+    fn follow(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
+        let known = list.known(self.pane.number).unwrap_or_default();
+        self.there = Some(There { host: known.host, awake: known.awake });
+        if let Some(status) = known.status.filter(|_| self.link.is_none()) {
+            self.note(status);
+        }
+        match (known.trouble, &mut self.cut) {
+            (_, None) => {}
+            (Some(said), Some(cut)) => (*cut, self.cuts) = (said, 0),
+            (None, Some(_)) if !known.awake => self.end(None), // it went to sleep meanwhile
+            (None, Some(cut)) if self.cuts > CUTS => {
+                let why = mem::take(cut);
+                self.end(Some(format!("the way there ends as soon as it begins: {why}")));
+            }
+            (None, Some(_)) => {
+                // Whoever isn't there any more has no use for a link.
+                let Some(grid) = self.grid else {
+                    self.cut = None;
+                    return Ok(());
+                };
+                self.open(list, true, tell)?;
+                self.attach(grid);
+            }
+        }
+        Ok(())
+    }
+
+    /// The same as `find` for who goes there, and starts a server if there's none. What goes wrong is for its user to read.
+    pub fn wake(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) {
+        let started = if self.link.is_some() { Ok(()) } else { list.start(&self.pane) };
+        (self.trouble, self.cuts) = (None, 0);
+        let Err(error) = started.and_then(|()| self.open(list, true, tell)) else { return };
+        if machine_of(self.pane.number).is_some() {
+            let known = list.known(self.pane.number);
+            self.cut = Some(known.and_then(|known| known.trouble).unwrap_or_default());
+            list.hurry(self.pane.number);
+        } else {
             self.trouble = Some(one_line(&error.to_string()));
+        }
+    }
+
+    /// The way to its machine is gone. What it showed stays, and what's typed meanwhile goes nowhere.
+    pub fn lose_way(&mut self, said: String) {
+        (self.link, self.next, self.cut) = (None, None, Some(said));
+        self.cuts += 1;
+    }
+
+    /// The first frame of a link takes the place of what showed until then.
+    pub fn renew(&mut self) {
+        self.cuts = 0;
+        if let Some(next) = self.next.take() {
+            self.frame = next;
         }
     }
 
     /// Asks its server how the shell is, if that's not known yet, for who shows it: what was typed meanwhile comes
     /// next, and Control B may be for a tmux there.
-    pub fn learn(&mut self, list: &List) {
+    pub fn learn(&mut self, list: &Shells) {
         if self.link.is_some()
             && self.status.is_none()
             && let Some(status) = list.status_within(self.pane.number, MOMENT)
@@ -139,7 +225,11 @@ impl View {
 
     /// Shows it with so many cells, from now on, or again with other colors.
     pub fn attach(&mut self, grid: Size) {
-        let Some(link) = &self.link else { return };
+        let Some(link) = &self.link else {
+            // As soon as there's a way it does.
+            self.grid = self.cut.as_ref().map(|_| grid);
+            return;
+        };
         link.attach(grid);
         (self.grid, self.taken, self.printed) = (Some(grid), false, false);
         if let Some(search) = &self.search {
@@ -168,7 +258,11 @@ impl View {
 
     /// Its server is gone. That it slept, or why else, can be read there.
     pub fn end(&mut self, trouble: Option<String>) {
-        (self.link, self.grid, self.status) = (None, None, None);
+        (self.link, self.next, self.cut) = (None, None, None);
+        if let Some(there) = &mut self.there {
+            there.awake = false;
+        }
+        (self.grid, self.status) = (None, None);
         (self.taken, self.trouble) = (false, trouble);
         (self.printed, self.search) = (false, None);
         self.frame = Shared::default();
@@ -176,22 +270,21 @@ impl View {
 
     /// What to say over it, when it isn't a shell to type in.
     pub fn notice(&self) -> Option<String> {
-        if self.grid.is_some() {
-            None
-        } else if let Some(trouble) = &self.trouble {
-            Some(trouble.clone())
-        } else if self.taken {
-            Some("open in another window, Enter brings it back".into())
-        } else if self.link.is_none() {
-            Some("asleep, Enter wakes it".into())
-        } else {
-            None
+        if let Some(said) = &self.cut {
+            let why = if said.is_empty() { "" } else { " · " };
+            return Some(format!("reconnecting to {}{why}{}", self.host().unwrap_or("its machine"), one_line(said)));
         }
+        if self.grid.is_some() {
+            return None;
+        }
+        let asleep = || self.link.is_none().then(|| "asleep, Enter wakes it".into());
+        let taken = || self.taken.then(|| "open in another window, Enter brings it back".into());
+        self.trouble.clone().or_else(taken).or_else(asleep)
     }
 
-    /// What it shows is from before another window took it.
-    pub const fn is_taken(&self) -> bool {
-        self.taken
+    /// What it shows is from before another window took it, or from before the way to it was gone.
+    pub const fn is_past(&self) -> bool {
+        self.taken || self.cut.is_some()
     }
 
     /// Hears how the shell is.
@@ -230,7 +323,9 @@ impl View {
 
     /// The process of that.
     pub fn front(&self) -> Option<u32> {
-        sofya_kernel::foreground(self.status.as_ref()?.shell?)
+        // The number that it has on another machine is of something else here.
+        let shell = self.status.as_ref().filter(|_| machine_of(self.pane.number).is_none())?.shell?;
+        sofya_kernel::foreground(shell)
     }
 
     /// Whether what runs there may have windows of its own, here or on another machine.
@@ -281,7 +376,8 @@ impl View {
     /// What there is to tell it by when nobody gave a name to it or to its session.
     pub fn place(&self) -> String {
         let folder = self.folder().map(|folder| format!(" · {}", last_name(&folder)));
-        format!("{}{}", self.label(), folder.unwrap_or_default())
+        let host = self.host().map(|host| format!(" · {host}"));
+        format!("{}{}{}", self.label(), folder.unwrap_or_default(), host.unwrap_or_default())
     }
 
     #[cfg(test)]

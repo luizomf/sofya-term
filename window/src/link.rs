@@ -39,6 +39,8 @@ pub enum News {
     Selected(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
+    /// There's no way any more to the machine of the server, which goes on. What ssh said, if anything.
+    Cut(String),
     /// The server is gone, or it said why it wants nothing of this one.
     Over(Result<(), String>),
 }

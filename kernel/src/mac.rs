@@ -3,7 +3,7 @@
 use std::{
     ffi::{CStr, OsString, c_char, c_int},
     fs::File,
-    io,
+    io::{self, Read},
     mem::MaybeUninit,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
@@ -220,6 +220,43 @@ impl Changes {
                 return Err(error);
             }
         }
+    }
+}
+
+unsafe extern "C" {
+    /// See notify(3).
+    fn notify_register_file_descriptor(name: *const c_char, fd: *mut c_int, flags: c_int, token: *mut c_int) -> u32;
+}
+
+/// What programs of the system tell to whoever wants to know, by a name.
+#[derive(Debug)]
+pub struct Notices(File);
+
+impl Notices {
+    /// The network is another, or came back.
+    pub const NETWORK: &CStr = c"com.apple.system.config.network_change";
+
+    /// From now on.
+    ///
+    /// # Errors
+    /// When the system has no room for one more.
+    pub fn of(name: &CStr) -> io::Result<Self> {
+        let (mut file, mut token) = (-1, 0);
+        // SAFETY: the name ends in a zero, and there's room for the two numbers.
+        let status = unsafe { notify_register_file_descriptor(name.as_ptr(), &raw mut file, 0, &raw mut token) };
+        if status != 0 || file == -1 {
+            return Err(io::Error::other(format!("notify: status {status}")));
+        }
+        // SAFETY: it was opened above, and nobody else has it.
+        Ok(Self(unsafe { File::from_raw_fd(file) }))
+    }
+
+    /// Waits for the next one.
+    ///
+    /// # Errors
+    /// When there won't be any more.
+    pub fn wait(&mut self) -> io::Result<()> {
+        self.0.read_exact(&mut [0; size_of::<c_int>()])
     }
 }
 

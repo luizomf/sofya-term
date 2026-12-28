@@ -2,15 +2,17 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sofya_panes::{List, Pane, session};
+use sofya_panes::{Pane, session};
 use winit::window::WindowId;
 
 use crate::{
     door::{Ask, Caller},
+    far::{self, Told},
     keys::Shortcut,
     link::News,
     panel::Found,
     saved::{SavedTab, Spot},
+    shells::Shells,
     still::Target,
     view::View,
 };
@@ -35,6 +37,8 @@ pub enum AppEvent {
     Asked(Ask, Caller),
     /// Where sessions could begin, for the panel of this window.
     Folders(WindowId, Found),
+    /// By another machine, or on the way to it.
+    Far(Told),
     /// The user dragged this into the window.
     Dropped(WindowId, String),
 }
@@ -98,7 +102,7 @@ impl Tab {
     }
 
     /// The same for one that is closed, with the folder where its shell is at this moment.
-    pub fn closed(&self, list: &List) -> SavedTab {
+    pub fn closed(&self, list: &Shells) -> SavedTab {
         let saved = self.saved();
         let now =
             saved.folder.as_ref().and_then(|_| list.folder_of(&self.view().pane)?.to_str().map(ToOwned::to_owned));
@@ -142,7 +146,7 @@ impl Tab {
     }
 
     /// Takes up links to the windows that are awake, to hear how they are.
-    pub fn listen(&mut self, list: &List, tell: impl Fn(AppEvent) + Clone + Send + 'static) {
+    pub fn listen(&mut self, list: &Shells, tell: impl Fn(AppEvent) + Clone + Send + 'static) {
         for view in &mut self.views {
             let tell = tell.clone();
             if let Err(error) = view.find(list, move |id, news| tell(AppEvent::Link(id, news))) {
@@ -164,12 +168,14 @@ impl Tab {
         matches!(&self.views[..], [view] if view.pane.is_unnamed())
     }
 
-    /// The session and this Mac, or what a program that may have windows of its own calls itself: it knows better
+    /// The session and its machine, or what a program that may have windows of its own calls itself: it knows better
     /// where its user is. One that is plain says what runs in it, and where.
     pub fn label(&self, host: &str) -> String {
         let view = self.view();
         let title = view.own_title().filter(|_| view.may_have_its_own_windows()).map(Into::into);
-        title.unwrap_or_else(|| if self.is_plain() { view.place() } else { format!("{} · {host}", self.session) })
+        let host = view.host().unwrap_or(host);
+        let name = || format!("{} · {host}", far::name(&self.session));
+        title.unwrap_or_else(|| if self.is_plain() { view.place() } else { name() })
     }
 
     /// What it is in the row of tabs.
@@ -194,6 +200,7 @@ pub fn one_line(title: &str) -> String {
 mod tests {
     use std::os::unix::net::UnixStream;
 
+    use sofya_panes::List;
     use sofya_wire::Status;
 
     use super::*;
@@ -256,7 +263,7 @@ mod tests {
         let panes = list.read().unwrap();
         for session in sofya_panes::sessions(&panes) {
             let mut tab = Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &panes).unwrap();
-            tab.listen(&list, |_| ());
+            tab.listen(&list.clone().into(), |_| ());
             assert!(tab.follow(&panes, |_| false) && !tab.views.iter().any(View::is_awake));
         }
         assert_eq!(std::fs::read_dir(list.folder()).unwrap().count(), 77, "no server left a lock");

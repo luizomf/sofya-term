@@ -8,7 +8,9 @@ mod mac;
 #[cfg(target_os = "linux")]
 pub use linux::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
 #[cfg(target_os = "macos")]
-pub use mac::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
+pub use mac::{
+    Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,
+};
 
 use std::{fs::File, mem::MaybeUninit, os::fd::AsRawFd};
 

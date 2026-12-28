@@ -1,13 +1,13 @@
 //! A name that somebody types for a session or for a window of it: what a key does to it, what the bar says
 //! meanwhile, and whether it can be. The bar is the one of `search.rs`.
 
-use std::io;
-
-use sofya_panes::{List, free_session, name_after};
+use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState};
 
 use crate::{
+    far,
     search::{Search, Shown, Wanted},
+    shells::Shells,
     tab::{Tab, one_line},
     view::View,
 };
@@ -34,7 +34,7 @@ pub enum Fared {
 impl Naming {
     pub fn begin(session: bool, tab: &Tab) -> Self {
         let mut field = Search::default();
-        let session_name = if tab.is_plain() { "" } else { &tab.session };
+        let session_name = if tab.is_plain() { "" } else { far::name(&tab.session) };
         field.set(if session { session_name } else { &tab.view().pane.name });
         Self { session, field, wrong: None }
     }
@@ -55,7 +55,7 @@ impl Naming {
         typed: Option<&str>,
         modifiers: ModifiersState,
         tab: &Tab,
-        list: &List,
+        list: &Shells,
     ) -> Fared {
         match self.field.press(key, typed, modifiers) {
             Wanted::Nothing => {}
@@ -72,15 +72,15 @@ impl Naming {
     }
 
     /// Gives the name that was typed. With an empty one it has none.
-    fn finish(&mut self, tab: &Tab, list: &List) {
+    fn finish(&mut self, tab: &Tab, list: &Shells) {
         let name = one_line(self.field.text());
+        let pane: &Pane = &tab.view().pane;
         let renamed = if self.session {
-            name_session(&name, tab, list)
+            list.name_session(pane, &name)
         } else {
-            list.edit(tab.view().pane.number, |pane| pane.name = name).map(|there| {
-                // One that ended has no name to keep.
-                (!there && list.is_damaged(tab.view().pane.number)).then_some("can't be read")
-            })
+            // One that ended has no name to keep.
+            let is_lost = |there: bool| !there && list.is_damaged(pane.number);
+            list.name_window(pane.number, &name).map(|there| is_lost(there).then_some("can't be read"))
         };
         self.wrong = renamed.unwrap_or_else(|error| {
             eprintln!("the name was not written down: {error}");
@@ -95,25 +95,11 @@ impl Naming {
     }
 }
 
-/// Returns what's wrong with it.
-fn name_session(name: &str, tab: &Tab, list: &List) -> io::Result<Option<&'static str>> {
-    let old = &tab.session;
-    if name != old {
-        list.free_name(name)?;
-    }
-    let panes = list.read()?;
-    if name.is_empty() {
-        let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
-        let automatic = free_session(&name_after(tab.view().pane.folder.as_deref()), &others);
-        return Ok(list.unname_session(old, &automatic)?.err().map(|_| "taken"));
-    }
-    let taken = name != old && panes.iter().any(|pane| pane.session == name);
-    Ok(list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
-}
-
 #[cfg(test)]
 mod tests {
-    use sofya_panes::Pane;
+    use std::io;
+
+    use sofya_panes::List;
     use winit::keyboard::NamedKey;
 
     use super::*;
@@ -122,21 +108,21 @@ mod tests {
     const NONE: ModifiersState = ModifiersState::empty();
 
     /// Two sessions in a list, the first of which nobody named.
-    fn list(folder: &Folder) -> List {
+    fn list(folder: &Folder) -> Shells {
         let list = List::at(folder).unwrap();
         for (session, automatic) in [("home", Some("home".into())), ("garden", None)] {
             let pane = Pane { session: session.into(), automatic, folder: Some("/me/home".into()), ..Pane::default() };
             list.add(|_| Ok::<_, io::Error>(pane)).unwrap();
         }
-        list
+        list.into()
     }
 
-    fn tab(list: &List, session: &str) -> Tab {
+    fn tab(list: &Shells, session: &str) -> Tab {
         Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &list.read().unwrap()).unwrap()
     }
 
     /// Types this in the place of what's there, and Enter.
-    fn give(naming: &mut Naming, name: &str, tab: &Tab, list: &List) -> Fared {
+    fn give(naming: &mut Naming, name: &str, tab: &Tab, list: &Shells) -> Fared {
         naming.press(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER, tab, list);
         naming.insert(name);
         naming.press(&Key::Named(NamedKey::Enter), Some("\r"), NONE, tab, list)

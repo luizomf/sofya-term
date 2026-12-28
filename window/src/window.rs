@@ -18,7 +18,7 @@ use std::{
 };
 
 use sofya_canvas::{Canvas, FORMAT, Fate};
-use sofya_panes::{List, Pane};
+use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
@@ -36,7 +36,7 @@ use crate::{
     Outcome,
     app::Wish,
     chrome::{Chrome, Touch, canvas, pick_emoji},
-    create,
+    create, far,
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -49,8 +49,9 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
-    sessions::{SpawnRequest, add_window, folder_in_sight, host},
+    sessions::{SpawnRequest, add_window, host},
     settings,
+    shells::Shells,
     still::Rows,
     tab::{AppEvent, Tab, one_line},
     theme::mix,
@@ -122,7 +123,7 @@ pub struct TerminalWindow {
     /// What all the tabs draw with.
     painter: Painter,
     proxy: EventLoopProxy<AppEvent>,
-    list: List,
+    list: Shells,
     /// The name of this Mac.
     host: String,
     /// Never empty, but when the last one closes: then the window goes too.
@@ -169,7 +170,7 @@ impl TerminalWindow {
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
         proxy: &EventLoopProxy<AppEvent>,
-        list: &List,
+        list: &Shells,
         tabs: Vec<Tab>,
         saved: &SavedWindow,
         font_size: f32,
@@ -315,7 +316,7 @@ impl TerminalWindow {
 
     /// What a new tab or window begins with: a shell in the folder of the one that shows.
     pub fn spawn_request(&self) -> SpawnRequest {
-        SpawnRequest { folder: folder_in_sight(&self.list, &self.view().pane), ..SpawnRequest::default() }
+        SpawnRequest { folder: self.list.folder_in_sight(&self.view().pane), ..SpawnRequest::default() }
     }
 
     /// Where a new tab goes: beside the one that shows.
@@ -444,7 +445,7 @@ impl TerminalWindow {
         match self.list.without_waiting().visit(self.view().pane.number) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => self.visit = Some(Instant::now() + LATER),
             Err(error) => eprintln!("that somebody was here is not written down: {error}"),
-            Ok(_) => {}
+            Ok(()) => {}
         }
     }
 
@@ -456,7 +457,7 @@ impl TerminalWindow {
         let rows = Rows {
             tabs: self.tabs.iter().map(|tab| tab.target(&self.host)).collect(),
             tab: self.tab().id,
-            session: named.map_or_default(|tab| tab.session.clone()),
+            session: named.map_or_default(|tab| far::name(&tab.session).into()),
             windows: named.map_or_default(|tab| tab.views.iter().map(View::target).collect()),
             window: self.view().pane.number.into(),
         };
@@ -499,6 +500,7 @@ impl TerminalWindow {
         self.list_in_panel(panes);
         if stays && front == Some(self.tab().id) {
             self.name(asked);
+            self.follow(); // what it says over a window may be something else
         } else {
             self.naming = None;
             self.enter(false);
@@ -507,8 +509,8 @@ impl TerminalWindow {
 
     /// Opens another window in the session that shows, in the same folder.
     pub fn open_window(&mut self) -> Outcome<()> {
-        let folder = folder_in_sight(&self.list, &self.view().pane);
-        let pane = add_window(&self.list, &self.tab().session, folder)?;
+        let folder = self.list.folder_in_sight(&self.view().pane);
+        let pane = add_window(self.list.here(), &self.tab().session, folder)?;
         // Before the row takes a line. A shell that hears of it draws its prompt again, and out of sight that
         // is something new.
         self.let_go();
@@ -523,8 +525,8 @@ impl TerminalWindow {
     /// ended leaves with the next `sync`. True if it sleeps.
     pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<bool> {
         let pane = self.view().pane.number;
-        end_one(&self.list, pane, fate)?;
-        let sleeps = fate == quit::Fate::Sleep && self.list.process(pane).is_none();
+        end_one(self.list.here(), pane, fate)?;
+        let sleeps = fate == quit::Fate::Sleep && !self.list.is_awake(pane);
         if sleeps {
             self.view_mut().end(None);
             self.enter(false);
@@ -551,9 +553,9 @@ impl TerminalWindow {
         self.show_order(moved);
     }
 
-    fn show_order(&mut self, moved: io::Result<bool>) {
+    fn show_order(&mut self, moved: io::Result<()>) {
         match moved {
-            Ok(_) => self.catch_up(),
+            Ok(()) => self.catch_up(),
             // A mouse that goes on asks again.
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) => eprintln!("the window stays in its place: {error}"),
@@ -627,7 +629,7 @@ impl TerminalWindow {
 
     /// What came through this link. Gives it back if it isn't of anything here.
     pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
-        let find = |tab: &Tab| tab.views.iter().position(|view| view.id == link && view.is_awake());
+        let find = |tab: &Tab| tab.views.iter().position(|view| view.hears(link));
         let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some([index, find(tab)?]));
         let Some(at @ [tab, index]) = found else {
             let left = self.panel.hear(link, news);
@@ -641,6 +643,7 @@ impl TerminalWindow {
         let view = &mut self.tabs[tab].views[index];
         match news {
             News::NewFrame => {
+                view.renew();
                 if view.takes_title() {
                     self.name(false);
                 }
@@ -655,6 +658,13 @@ impl TerminalWindow {
             News::Alternate(alternate) => view.alternate = Some(alternate),
             News::Taken => {
                 view.lose();
+                self.follow();
+            }
+            News::Cut(said) => {
+                view.lose_way(said);
+                // Something else may be the matter than the way, and it's back at once.
+                self.list.hurry(view.pane.number);
+                self.name(false);
                 self.follow();
             }
             News::Over(result) => {
@@ -701,7 +711,7 @@ impl TerminalWindow {
         if self.focus == Focus::New || !view.limiter.may_say(&what, Instant::now()) {
             return;
         }
-        let place = if is_plain { view.place() } else { format!("{session} · {}", view.label()) };
+        let place = if is_plain { view.place() } else { format!("{} · {}", far::name(session), view.label()) };
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
@@ -1251,7 +1261,7 @@ impl TerminalWindow {
         let look = self.cursor_look();
         let view = self.tabs[self.current].view();
         let frame = view.frame();
-        let faded = view.is_taken().then(|| fade(&frame));
+        let faded = view.is_past().then(|| fade(&frame));
         let scene = Scene {
             frame: faded.as_ref().unwrap_or(&frame),
             cursor: look,

@@ -1,0 +1,331 @@
+//! The thread that follows a machine. It hears what changes there for as long as there's a way, and looks for one again
+//! when there isn't.
+
+use std::{
+    fs,
+    io::{ErrorKind, Read as _},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    process::{Child, ChildStdout, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use sofya_cli::{Hop, News, Order, ssh};
+
+use super::{
+    Far, Machine, Reach, Told, next,
+    pipe::{last_words, refusal},
+    say, share, sweep,
+};
+
+/// How long to wait before each try, and from then on the last.
+const WAITS: [Duration; 4] =
+    [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+/// How long a machine has to answer when the way to it may be gone.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How long it has for what it was told before nobody used it any more.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+const MOMENT: Duration = Duration::from_millis(50);
+/// Of whoever has no answer: nobody waits for it.
+const NOBODY: u64 = 0;
+
+/// Follows this one for as long as somebody uses it.
+pub fn keep(far: Far, machine: &mut Machine) {
+    let Ok((nudge, nudged)) = pair() else { return };
+    let (slot, way) = (machine.slot, machine.way.clone());
+    let follower = Follower { far, way, nudged, id: Some(machine.id.clone()), turn: next() };
+    machine.reach = Reach { turn: follower.turn, nudge: Some(nudge), ..Reach::default() };
+    let _ = thread::Builder::new().name("machine".into()).spawn(move || follower.follow(slot, None));
+}
+
+/// Goes to one that nobody may know, and follows it if nobody does.
+pub fn visit(far: Far, way: Vec<Hop>, visit: u64) {
+    let tell = far.tell.clone();
+    let went = pair().and_then(|(nudge, nudged)| {
+        let follower = Follower { far, way, nudged, id: None, turn: next() };
+        thread::Builder::new().name("machine".into()).spawn(move || follower.arrive(nudge, visit))
+    });
+    if let Err(error) = went {
+        tell(Told::Arrived(visit, Err(error.to_string())));
+    }
+}
+
+/// The first one never holds who writes to it.
+fn pair() -> std::io::Result<(UnixStream, UnixStream)> {
+    let (nudge, nudged) = UnixStream::pair()?;
+    nudge.set_nonblocking(true)?;
+    Ok((nudge, nudged))
+}
+
+struct Follower {
+    far: Far,
+    way: Vec<Hop>,
+    nudged: UnixStream,
+    /// Of the machine that it's supposed to be.
+    id: Option<String>,
+    /// No other has it.
+    turn: u64,
+}
+
+/// An ssh that runs there.
+struct Session {
+    child: Child,
+    from: ChildStdout,
+    /// What came, up to the next end of a line.
+    line: Vec<u8>,
+    socket: Option<PathBuf>,
+}
+
+/// What may come next.
+enum Next {
+    News(Box<News>),
+    /// Somebody wants it to look again.
+    Nudged,
+    Late,
+    /// The ssh is over.
+    Over,
+    /// Nobody uses the machine any more.
+    Left,
+}
+
+impl Session {
+    fn next(&mut self, nudged: &UnixStream, until: Option<Instant>) -> Next {
+        loop {
+            if let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<_> = self.line.drain(..=end).collect();
+                match serde_json::from_slice(&line) {
+                    Ok(news) => return Next::News(news),
+                    Err(_) => continue, // a shell may say something of its own before
+                }
+            }
+            match stirs(Some(&self.from), nudged, until) {
+                Stirred::Late => return Next::Late,
+                Stirred::Nudged => return Next::Nudged,
+                Stirred::Left => return Next::Left,
+                Stirred::From => {}
+            }
+            let mut bytes = [0; 1 << 14];
+            match self.from.read(&mut bytes) {
+                Ok(0) => return Next::Over,
+                Ok(size) => self.line.extend(&bytes[..size]),
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return Next::Over,
+            }
+        }
+    }
+}
+
+impl Session {
+    /// It ends by itself once it has done all that it was told to.
+    fn leave(mut self) {
+        let late = Instant::now() + LAST_WORDS;
+        while Instant::now() < late && matches!(self.child.try_wait(), Ok(None)) {
+            thread::sleep(MOMENT);
+        }
+    }
+}
+
+impl Drop for Session {
+    /// The others that go by its connection end with it.
+    fn drop(&mut self) {
+        let _ = self.child.kill(); // it may be over
+        let _ = self.child.wait();
+        if let Some(socket) = &self.socket {
+            let _ = fs::remove_file(socket); // ssh does it too, when nobody kills it
+        }
+    }
+}
+
+enum Stirred {
+    From,
+    Nudged,
+    Left,
+    Late,
+}
+
+fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>) -> Stirred {
+    loop {
+        let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+        let left = left.map(|left| Timespec::try_from(left).unwrap_or_default());
+        let mut waiting = vec![PollFd::new(nudged, PollFlags::IN)];
+        waiting.extend(from.map(|from| PollFd::new(from, PollFlags::IN)));
+        match poll(&mut waiting, left.as_ref()) {
+            Ok(0) => return Stirred::Late,
+            Ok(_) => {}
+            Err(_) => continue,
+        }
+        if waiting.first().is_some_and(|nudged| nudged.revents().is_empty()) {
+            return Stirred::From;
+        }
+        return match (&*nudged).read(&mut [0; 64]) {
+            Ok(0) | Err(_) => Stirred::Left,
+            Ok(_) => Stirred::Nudged,
+        };
+    }
+}
+
+impl Follower {
+    /// Gets there. What comes first is all that it has. None if nobody uses it any more.
+    fn connect(&self) -> Result<Option<(Session, Box<News>)>, String> {
+        loop {
+            let began = Instant::now();
+            let mut session = self.start()?;
+            loop {
+                match session.next(&self.nudged, None) {
+                    Next::News(news) if self.id.as_ref().is_none_or(|id| *id == news.machine) => {
+                        return Ok(Some((session, news)));
+                    }
+                    Next::News(_) => return Err("that's another machine now".into()),
+                    // It may be calling by a network that is no more.
+                    Next::Nudged if began.elapsed() > PATIENCE => break,
+                    Next::Nudged | Next::Late => {}
+                    Next::Over => return Err(self.why(&mut session)),
+                    Next::Left => return Ok(None),
+                }
+            }
+        }
+    }
+
+    fn start(&self) -> Result<Session, String> {
+        let socket = self.far.socket();
+        let first = socket.as_deref().map_or_default(|socket| {
+            socket.parent().into_iter().for_each(sweep);
+            share(socket, true)
+        });
+        let mut command = ssh(&self.way, &super::more(), &first, &["relay".into(), "--orders".into()]);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|error| format!("ssh: {error}"))?;
+        let from = child.stdout.take().ok_or("ssh has no output")?;
+        Ok(Session { child, from, line: vec![], socket })
+    }
+
+    fn why(&self, session: &mut Session) -> String {
+        let said = last_words(&mut session.child);
+        match session.child.wait().map(|status| status.code()) {
+            Ok(Some(code)) if code != 255 => refusal(code, &said, &self.way.last().map_or_default(Hop::host)),
+            _ => said,
+        }
+    }
+
+    /// Finds out which machine it is, and follows it if it's new here or if nobody does.
+    fn arrive(mut self, nudge: UnixStream, visit: u64) {
+        let tell = |how| (self.far.tell)(Told::Arrived(visit, how));
+        let (session, news) = match self.connect() {
+            Ok(Some(there)) => there,
+            Ok(None) => return,
+            Err(said) if said.is_empty() => return tell(Err("there's no way there".into())),
+            Err(said) => return tell(Err(said)),
+        };
+        if news.machine == self.far.here {
+            return tell(Ok(None));
+        }
+        let mut machines = self.far.machines();
+        let known = machines.iter().position(|machine| machine.id == news.machine);
+        let index = known.unwrap_or_else(|| {
+            let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
+            machines.push(Machine { slot, id: news.machine.clone(), ..Machine::default() });
+            machines.len() - 1
+        });
+        let machine = &mut machines[index];
+        (machine.is_used, machine.is_expected) = (true, true);
+        let slot = machine.slot;
+        let is_there = machine.reach.nudge.is_some() && machine.reach.orders.is_some();
+        if !is_there {
+            // This is the way that works, whatever there was before.
+            machine.way.clone_from(&self.way);
+            machine.reach = Reach { turn: self.turn, nudge: Some(nudge), ..Reach::default() };
+        }
+        drop(machines);
+        if is_there {
+            return tell(Ok(Some(slot)));
+        }
+        self.id = Some(news.machine.clone());
+        self.follow(slot, Some((session, news, visit)));
+    }
+
+    /// Until nobody uses it.
+    fn follow(self, slot: u32, mut arrived: Option<(Session, Box<News>, u64)>) {
+        let mut tries = 0;
+        loop {
+            let went = match arrived.take() {
+                Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
+                None => self.connect().map(|there| there.map(|(session, news)| (session, news, None))),
+            };
+            let said = match went {
+                Ok(None) => return,
+                Err(said) => said,
+                Ok(Some((mut session, news, visit))) => {
+                    tries = 0;
+                    self.begin(slot, &mut session, &news);
+                    if let Some(visit) = visit {
+                        (self.far.tell)(Told::Arrived(visit, Ok(Some(slot))));
+                    }
+                    let Some(said) = self.listen(slot, &mut session) else { return session.leave() };
+                    said
+                }
+            };
+            self.change(slot, |machine| {
+                (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
+            });
+            (self.far.tell)(Told::Listed);
+            let wait = WAITS.get(tries).or(WAITS.last()).copied().unwrap_or_default();
+            // Those that wait for the same network come to it each at its time.
+            match stirs(None, &self.nudged, Some(Instant::now() + wait)) {
+                Stirred::Left => return,
+                Stirred::Nudged => tries = 0,
+                Stirred::From | Stirred::Late => tries += 1,
+            }
+        }
+    }
+
+    /// None if it has left meanwhile.
+    fn change<T>(&self, slot: u32, change: impl FnOnce(&mut Machine) -> T) -> Option<T> {
+        self.far.with(slot, |machine| (machine.reach.turn == self.turn).then(|| change(machine))).flatten()
+    }
+
+    fn begin(&self, slot: u32, session: &mut Session, news: &News) {
+        self.change(slot, |machine| {
+            machine.take(news, true);
+            machine.reach.orders = session.child.stdin.take();
+            machine.reach.socket.clone_from(&session.socket);
+            machine.reach.said.clear();
+        });
+        self.far.save();
+        (self.far.tell)(Told::Listed);
+    }
+
+    /// Takes what it says until the way is gone, and returns what ssh said then. None if nobody uses it any more.
+    fn listen(&self, slot: u32, session: &mut Session) -> Option<String> {
+        let mut late = None;
+        loop {
+            match session.next(&self.nudged, late) {
+                Next::News(news) => {
+                    let was_unsure = late.take().is_some();
+                    if self.change(slot, |machine| machine.take(&news, false))? {
+                        self.far.save();
+                    }
+                    if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
+                        (self.far.tell)(Told::Listed);
+                    }
+                    for answer in news.answers.into_iter().filter(|answer| answer.id != NOBODY) {
+                        (self.far.tell)(Told::Answered(answer));
+                    }
+                }
+                Next::Nudged => {
+                    let ask = |machine: &mut Machine| {
+                        machine.reach.orders.as_mut().is_some_and(|to| say(to, NOBODY, Order::Answer).is_ok())
+                    };
+                    if !self.change(slot, ask)? {
+                        return Some(String::new());
+                    }
+                    late = late.or_else(|| Some(Instant::now() + PATIENCE));
+                }
+                Next::Late => return Some(String::new()),
+                Next::Over => return Some(self.why(session)),
+                Next::Left => return None,
+            }
+        }
+    }
+}

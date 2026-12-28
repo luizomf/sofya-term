@@ -24,8 +24,9 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSApplicationTerminateReply as Answer, NSEvent, NSEventMask, NSEventModifierFlags as Flags,
+    NSWorkspace, NSWorkspaceDidWakeNotification,
 };
-use objc2_foundation::{NSAppleEventManager, NSRunLoop};
+use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
 
 pub use question::ask;
 
@@ -68,6 +69,17 @@ pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     // As above, and it takes and returns a BOOL (B).
     let types = c"B@:@B";
     TELL.set(Box::new(tell)).is_ok() && add(sel!(applicationShouldHandleReopen:hasVisibleWindows:), opened, types)
+}
+
+/// Sets a handler for when this Mac wakes: `tell` hears of it each time.
+pub fn when_it_wakes(tell: impl Fn() + 'static) {
+    let tell = RcBlock::new(move |_: NonNull<NSNotification>| tell());
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: a name that macOS gives.
+    let woke = unsafe { NSWorkspaceDidWakeNotification };
+    // SAFETY: with no queue the block runs where the notice is posted, which for this one is the main thread.
+    let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(woke), None, None, &tell) };
+    mem::forget(observer); // for as long as the app runs
 }
 
 /// Sets the handler of shortcuts for when no window has the keyboard: `take` gets the letters that come with

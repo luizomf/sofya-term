@@ -12,9 +12,7 @@ use std::{
     time::Duration,
 };
 
-use sofya_panes::List;
-
-use crate::tab::Tab;
+use crate::{far::machine_of, shells::Shells, tab::Tab};
 
 /// Between two looks at a shell that has yet to come to its first prompt.
 const AGAIN: Duration = Duration::from_millis(50);
@@ -47,7 +45,7 @@ pub struct Leftovers {
 
 impl Leftovers {
     /// Takes the tabs as they are now. What only those had that are gone ends, if it may.
-    pub fn follow<'a>(&mut self, list: &List, tabs: impl Iterator<Item = &'a Tab>) {
+    pub fn follow<'a>(&mut self, list: &Shells, tabs: impl Iterator<Item = &'a Tab>) {
         let mut before = mem::take(&mut self.tabs);
         for tab in tabs {
             let shown: HashSet<_> = tab.views.iter().map(|view| view.pane.number).collect();
@@ -63,11 +61,11 @@ impl Leftovers {
         let others = before.values().flat_map(|tab| &tab.ever).copied();
         let others: HashSet<_> = others.filter(|pane| !closed.contains(pane) && !self.panes().contains(pane)).collect();
         for pane in closed {
-            self.end(list, pane, List::close_plain);
+            self.end(list, pane, Shells::close_plain);
         }
         // Its user may have put one of these to sleep, to have it later.
         for pane in others {
-            self.end(list, pane, List::end_plain);
+            self.end(list, pane, Shells::end_plain);
         }
     }
 
@@ -76,8 +74,15 @@ impl Leftovers {
         self.tabs.values().flat_map(|tab| &tab.ever).copied().collect()
     }
 
-    fn end(&mut self, list: &List, pane: u32, end: fn(&List, u32) -> io::Result<bool>) {
+    fn end(&mut self, list: &Shells, pane: u32, end: fn(&Shells, u32) -> io::Result<bool>) {
         self.endings.retain(|ending| !ending.thread.is_finished());
+        // Another machine does it by itself, and has to be told while there's still a way to it.
+        if machine_of(pane).is_some() {
+            if let Err(error) = end(list, pane) {
+                eprintln!("a shell stays there, though its tab is closed: {error}");
+            }
+            return;
+        }
         let list = list.clone();
         let stops = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stops);
@@ -85,7 +90,7 @@ impl Leftovers {
             let mut ended = end(&list, pane);
             // A tab may be closed before its shell is there, which is busy until then. One that went to sleep since
             // the first look had something to lose, so from here on only a shell that waits may end.
-            while matches!(ended, Ok(false)) && list.is_new(pane) && !stopped.load(Relaxed) {
+            while matches!(ended, Ok(false)) && list.here().is_new(pane) && !stopped.load(Relaxed) {
                 thread::sleep(AGAIN);
                 ended = list.end_plain(pane);
             }

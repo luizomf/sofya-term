@@ -39,8 +39,8 @@ In `just check` a script stands in for ssh, and a folder for the other machine. 
 its pipes, nor a link that goes silent: after a change to `relay.rs`, `far.rs` or `talk.rs`, run `just test-far` too. It prints how long the first
 screen and a key take.
 
-What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs.rs`), with a window that never
-reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types.
+What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs`), with a window that never
+reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types. Its other machines are folders, and `machines.c` stands for ssh.
 
 ## Measure
 

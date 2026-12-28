@@ -1,0 +1,373 @@
+//! The other machines whose windows have a tab here. Each has an ssh that follows its list, by `sofya relay --orders`,
+//! and does there what's asked for here. The way to a shell of it is another one, in `far/pipe.rs`, and both go by one
+//! connection.
+//!
+//! The app goes on knowing its windows by a number and its sessions by a name, so those of a machine get some that nothing
+//! here has: the number has that of the machine above `SHIFT`, and the name ends in it, after a mark that no name can
+//! have. A machine is the one that says so itself, by `List::machine`, whatever it was called to get there.
+//!
+//! What each was like is written down, for when there's no way to it.
+
+mod follower;
+mod pipe;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    ffi::OsString,
+    fs,
+    io::{self, Write as _},
+    os::unix::{ffi::OsStrExt as _, net::UnixStream},
+    path::{Path, PathBuf},
+    process::{self, ChildStdin},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
+
+use serde::{Deserialize, Serialize};
+use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
+use sofya_panes::{List, Pane, make_private, replace};
+use sofya_wire::Status;
+
+use crate::Outcome;
+pub use pipe::{Pipe, Verdict};
+
+/// Where the number of the machine begins. No list gets to a million windows.
+const SHIFT: u32 = 20;
+/// Before the number of the machine, in the name of a session.
+const MARK: char = '\u{1f}';
+/// What the path of a socket may have, less what ssh puts after it while it makes one.
+const LONGEST_PATH: usize = 104 - 20;
+
+/// The machine that this window is of. None for this one.
+pub const fn machine_of(pane: u32) -> Option<u32> {
+    match pane >> SHIFT {
+        0 => None,
+        slot => Some(slot),
+    }
+}
+
+/// As the machine itself numbers it.
+pub const fn number(pane: u32) -> u32 {
+    pane & ((1 << SHIFT) - 1)
+}
+
+/// What a session is called where it is.
+pub fn name(session: &str) -> &str {
+    session.split_once(MARK).map_or(session, |(name, _)| name)
+}
+
+/// The machine that this session is of. None for this one.
+pub fn machine_of_session(session: &str) -> Option<u32> {
+    session.split_once(MARK)?.1.parse().ok()
+}
+
+/// The name that a session of the machine of this window has here.
+pub fn session_like(pane: u32, name: &str) -> String {
+    machine_of(pane).map_or_else(|| name.into(), |slot| format!("{name}{MARK}{slot}"))
+}
+
+/// What the app hears from the machines, on other threads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// Something changed in one of them, or in the way to it.
+    Listed,
+    /// How this visit went: the number of the machine, or None if it's this one.
+    Arrived(u64, Result<Option<u32>, String>),
+    Answered(Answer),
+}
+
+type Tell = Arc<dyn Fn(Told) + Send + Sync>;
+
+/// How a window is, as its machine said last.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    pub host: String,
+    pub awake: bool,
+    pub status: Option<Status>,
+    /// None while there's a way to it. Otherwise what ssh said, if anything.
+    pub trouble: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Machine {
+    /// Its number here, which no other gets.
+    slot: u32,
+    id: String,
+    way: Vec<Hop>,
+    windows: BTreeMap<u32, Window>,
+    /// Some tab has a window of it.
+    #[serde(skip)]
+    is_used: bool,
+    /// A tab of it is about to come.
+    #[serde(skip)]
+    is_expected: bool,
+    #[serde(skip)]
+    reach: Reach,
+}
+
+/// How things are with the ssh that follows it.
+#[derive(Default)]
+struct Reach {
+    /// Which thread follows it: one that is on its way out says nothing more of it.
+    turn: u64,
+    /// Where its orders go. None while there's no way to it.
+    orders: Option<ChildStdin>,
+    /// What went wrong the last time.
+    said: String,
+    /// Wakes the thread that follows it, which ends when this goes. None if there's no such thread.
+    nudge: Option<UnixStream>,
+    /// The socket of the connection, for the others to go by.
+    socket: Option<PathBuf>,
+}
+
+/// The machines, for all the windows of the app.
+#[derive(Clone)]
+pub struct Far {
+    state: PathBuf,
+    here: String,
+    machines: Arc<Mutex<Vec<Machine>>>,
+    tell: Tell,
+}
+
+impl Far {
+    /// With those that were written down. Nobody goes to any of them yet.
+    pub fn new(list: &List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
+        let state = list.state().to_owned();
+        let read = fs::read(state.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let mut machines: Vec<Machine> = read.unwrap_or_default();
+        for machine in &mut machines {
+            machine.is_used = true; // until the tabs say otherwise
+        }
+        Ok(Self { state, here: list.machine()?, machines: Arc::new(Mutex::new(machines)), tell: Arc::new(tell) })
+    }
+
+    fn machines(&self) -> MutexGuard<'_, Vec<Machine>> {
+        self.machines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn with<T>(&self, slot: u32, look: impl FnOnce(&mut Machine) -> T) -> Option<T> {
+        self.machines().iter_mut().find(|machine| machine.slot == slot).map(look)
+    }
+
+    /// The windows of those that have a tab, with the numbers and the names that they have here.
+    pub fn panes(&self) -> Vec<Pane> {
+        let mut panes: Vec<_> =
+            self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::panes).collect();
+        panes.sort_by(|one, other| {
+            (&one.session, one.order, one.number).cmp(&(&other.session, other.order, other.number))
+        });
+        panes
+    }
+
+    /// None if it's of this machine, or of none that is known.
+    pub fn known(&self, pane: u32) -> Option<Known> {
+        self.with(machine_of(pane)?, |machine| {
+            let window = machine.windows.get(&number(pane));
+            let status = window.and_then(|window| window.status.clone());
+            Known {
+                host: machine.host(),
+                awake: window.is_some_and(|window| window.awake),
+                status: status.map(Into::into),
+                trouble: machine.reach.orders.is_none().then(|| machine.reach.said.clone()),
+            }
+        })
+    }
+
+    /// Has these be followed, and no others. What's known of the others stays, for a tab that comes back.
+    pub fn keep(&self, slots: &HashSet<u32>) {
+        for machine in self.machines().iter_mut() {
+            let is_shown = slots.contains(&machine.slot);
+            machine.is_expected &= !is_shown;
+            machine.is_used = is_shown || machine.is_expected;
+            if !machine.is_used {
+                machine.reach = Reach::default();
+            } else if machine.reach.nudge.is_none() {
+                follower::keep(self.clone(), machine);
+            }
+        }
+    }
+
+    /// Lists the windows of this one, as a tab of it is about to come back, or no more, as it won't.
+    pub fn expect(&self, slot: u32, is_expected: bool) {
+        self.with(slot, |machine| {
+            machine.is_expected = is_expected;
+            machine.is_used |= is_expected;
+        });
+    }
+
+    /// How to get to the one of this window.
+    pub fn way(&self, pane: u32) -> Option<Vec<Hop>> {
+        self.with(machine_of(pane)?, |machine| machine.way.clone())
+    }
+
+    /// Goes to a machine that may be new, this one, or one that has tabs. The answer is an `Arrived` with this number.
+    pub fn visit(&self, way: Vec<Hop>) -> u64 {
+        let visit = next();
+        follower::visit(self.clone(), way, visit);
+        visit
+    }
+
+    /// Has all of them look if they're still there: the network may be another one, or have come back.
+    pub fn look_again(&self) {
+        for machine in self.machines().iter() {
+            machine.look_again();
+        }
+    }
+
+    /// The same, for the one of this window.
+    pub fn hurry(&self, pane: u32) {
+        if let Some(slot) = machine_of(pane) {
+            self.with(slot, |machine| machine.look_again());
+        }
+    }
+
+    /// Has the machine of this window do something. Its answer has the number that this returns.
+    pub fn order(&self, pane: u32, order: Order) -> Outcome<u64> {
+        let slot = machine_of(pane).ok_or("that window is here")?;
+        let id = next();
+        let sent = self.with(slot, |machine| {
+            let host = machine.host();
+            let away = || format!("there's no way to {host} right now");
+            let to = machine.reach.orders.as_mut().ok_or_else(away)?;
+            say(to, id, order).map_err(|_| away()) // the one who follows it is about to find out
+        });
+        sent.ok_or("nobody knows that machine")??;
+        Ok(id)
+    }
+
+    /// Changes what's known of a window before its machine says so, for what somebody is looking at.
+    pub fn note(&self, pane: u32, change: impl FnOnce(&mut Pane)) {
+        if let Some(slot) = machine_of(pane) {
+            self.with(slot, |machine| machine.windows.get_mut(&number(pane)).map(|window| change(&mut window.pane)));
+        }
+    }
+
+    /// The last window where somebody was, on this machine. None if it has none.
+    pub fn last(&self, slot: u32) -> Option<u32> {
+        let panes = self.with(slot, |machine| machine.panes().collect::<Vec<_>>())?;
+        sofya_panes::last(&panes).or_else(|| panes.first()).map(|pane| pane.number)
+    }
+
+    /// A number for a window that this machine may not have yet, only to say which machine it is.
+    pub const fn any_of(slot: u32) -> u32 {
+        slot << SHIFT
+    }
+
+    /// The number here of one that this machine calls so.
+    pub const fn pane(slot: u32, number: u32) -> u32 {
+        (slot << SHIFT) | number
+    }
+
+    /// Opens the way to the shell of this window, which wakes. Nobody waits for it here.
+    pub fn open(&self, pane: u32) -> Outcome<Pipe> {
+        let slot = machine_of(pane).ok_or("that window is here")?;
+        let found = self.with(slot, |machine| {
+            let shared = machine.reach.socket.as_deref().map_or_default(|socket| share(socket, false));
+            let words: [OsString; 2] = ["relay".into(), format!("%{}", number(pane)).into()];
+            (
+                machine.reach.orders.is_some(),
+                ssh(&machine.way, &more(), &shared, &words),
+                machine.id.clone(),
+                machine.host(),
+            )
+        });
+        let (is_there, ssh, id, host) = found.ok_or("nobody knows that machine")?;
+        if !is_there {
+            return Err(format!("there's no way to {host} right now").into());
+        }
+        Ok(pipe::open(ssh, id, host)?)
+    }
+
+    /// Writes down what's known of them, for the next time. It's only what shows while there's no way there.
+    fn save(&self) {
+        let saved = serde_json::to_vec(&*self.machines()).map_err(io::Error::from);
+        if let Err(error) = saved.and_then(|bytes| replace(&self.state.join(FILE), &bytes)) {
+            eprintln!("what the other machines have is not written down: {error}");
+        }
+    }
+
+    /// Where a new connection has its socket. None if there's no place for one: each ssh has its own then.
+    fn socket(&self) -> Option<PathBuf> {
+        let folder = self.state.join("ssh");
+        make_private(&folder).ok()?;
+        let socket = folder.join(format!("{}-{}", process::id(), next()));
+        (socket.as_os_str().as_bytes().len() <= LONGEST_PATH).then_some(socket)
+    }
+}
+
+const FILE: &str = "machines.json";
+
+fn next() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(1);
+    LAST.fetch_add(1, Relaxed)
+}
+
+fn say(to: &mut (impl io::Write + ?Sized), id: u64, order: Order) -> io::Result<()> {
+    let mut line = serde_json::to_vec(&Ordered { id, order })?;
+    line.push(b'\n');
+    to.write_all(&line)
+}
+
+/// What each ssh needs that nobody looks at: a question for a password would never be answered, nor even seen.
+fn more() -> Vec<OsString> {
+    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"].map(Into::into).into()
+}
+
+/// Has an ssh go by the connection that has this socket, or be it.
+fn share(socket: &Path, is_first: bool) -> Vec<OsString> {
+    let mut path = OsString::from("ControlPath=");
+    // ssh would put something else in the place of a %.
+    path.push(socket);
+    let who = if is_first { "ControlMaster=yes" } else { "ControlMaster=no" };
+    vec!["-o".into(), who.into(), "-o".into(), path, "-o".into(), "ControlPersist=no".into()]
+}
+
+impl Machine {
+    fn host(&self) -> String {
+        self.way.last().map_or_default(Hop::host)
+    }
+
+    fn panes(&self) -> impl Iterator<Item = Pane> {
+        self.windows.values().filter(|window| window.number < 1 << SHIFT).map(|window| {
+            let name = |name: &str| format!("{name}{MARK}{}", self.slot);
+            let pane = &window.pane;
+            Pane {
+                number: Far::pane(self.slot, window.number),
+                session: name(&pane.session),
+                automatic: pane.automatic.as_deref().map(name),
+                ..pane.clone()
+            }
+        })
+    }
+
+    fn look_again(&self) {
+        if let Some(mut nudge) = self.reach.nudge.as_ref() {
+            let _ = nudge.write_all(b"."); // it has enough of them already, or it's leaving
+        }
+    }
+
+    /// Takes what it says. True if it's worth writing down.
+    fn take(&mut self, news: &News, is_first: bool) -> bool {
+        let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
+        let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
+        if is_first {
+            self.windows.clear();
+        }
+        self.windows.extend(news.windows.iter().map(|window| (window.number, window.clone())));
+        self.windows.retain(|number, _| !news.gone.contains(number));
+        changed
+    }
+}
+
+/// Of a file that nobody has any more: an app that crashed left it.
+fn sweep(folder: &Path) {
+    let Ok(files) = fs::read_dir(folder) else { return };
+    for file in files.flatten().map(|file| file.path()) {
+        if UnixStream::connect(&file).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) {
+            let _ = fs::remove_file(file); // it's only untidy
+        }
+    }
+}

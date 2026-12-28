@@ -18,7 +18,7 @@ use std::{
 pub use folders::Found;
 use look::{Field, Frame, Look, Plan, Shown};
 use rows::{Entry, Item, Rows, Session, Step};
-use sofya_panes::{List, Pane, index, is_plain, sessions};
+use sofya_panes::{Pane, index, is_plain, sessions};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -26,11 +26,13 @@ use winit::{
 };
 
 use crate::{
+    far,
     keys::Shortcut,
     link::News,
     painter::Mark,
     quit::host,
     search::{Search, Wanted},
+    shells::Shells,
     tab::Tab,
     view::View,
 };
@@ -142,7 +144,7 @@ impl Panel {
         panes: Vec<Pane>,
         tabs: &[Tab],
         here: u32,
-        list: &List,
+        list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) {
         self.open = Some(Open {
@@ -228,7 +230,7 @@ impl Panel {
         &mut self,
         panes: Vec<Pane>,
         tabs: &[Tab],
-        list: &List,
+        list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) {
         let Some(open) = &mut self.open else { return };
@@ -294,7 +296,7 @@ impl Panel {
             let what_runs = |pane| find(pane).map_or_else(|| pane.wakes_with(), |(view, _)| view.what_runs());
             Session {
                 key: key.into(),
-                name: panes().next().filter(|_| is_plain).map_or_else(|| key.into(), what_runs),
+                name: panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs),
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
@@ -794,6 +796,8 @@ mod tests {
 
     use winit::keyboard::KeyCode;
 
+    use sofya_panes::List;
+
     use super::*;
     use crate::saved::SavedTab;
 
@@ -804,7 +808,7 @@ mod tests {
         panel: Panel,
         panes: Vec<Pane>,
         tabs: Vec<Tab>,
-        list: List,
+        list: Shells,
     }
 
     impl Stage {
@@ -823,7 +827,7 @@ mod tests {
             let panes: Vec<_> = (1..=sessions * 3).map(pane).collect();
             let tab = SavedTab { session: "garden-00".into(), pane: 3, ..SavedTab::default() };
             let tabs = vec![Tab::new(&tab, &panes).unwrap()];
-            Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap() }
+            Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap().into() }
         }
 
         fn open(&mut self, how: [bool; 2]) {
@@ -848,7 +852,7 @@ mod tests {
 
     impl Drop for Stage {
         fn drop(&mut self) {
-            drop(fs::remove_dir_all(self.list.state()));
+            drop(fs::remove_dir_all(self.list.here().state()));
         }
     }
 

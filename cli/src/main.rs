@@ -16,5 +16,9 @@ fn main() -> ExitCode {
             eprintln!("sofya: %{pane} is there, and there's no app here to show it");
             ExitCode::FAILURE
         }
+        Outcome::Visit(hop) => {
+            eprintln!("sofya: there's no app here to show {}: this is for a Mac", hop.host());
+            ExitCode::FAILURE
+        }
     }
 }

@@ -5,6 +5,7 @@
 //! theirs, which only the same user can open.
 
 use std::{
+    ffi::OsString,
     fs::File,
     io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
@@ -15,6 +16,7 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sofya_cli::Hop;
 use sofya_panes::{List, listen};
 use sofya_wire::{Inbox, pack};
 
@@ -37,6 +39,8 @@ pub enum Ask {
     Show(u32),
     /// The same, but in the tab that has the pane `from`, where somebody typed it.
     Go { pane: u32, from: u32 },
+    /// Shows a machine, by what an ssh needs to get there: see `Hop`.
+    Visit(Vec<OsString>),
 }
 
 /// None if all went well, or why it didn't.
@@ -75,6 +79,11 @@ pub fn ask_to_show(door: &Path, pane: u32, from: Option<u32>) -> Option<Result<(
 /// Asks the app that runs. None if there isn't one, or it left instead of answering.
 pub fn ask(door: &Path, ask: &Ask) -> Option<Result<(), String>> {
     ask_within(door, ask, [PATIENCE, LONGEST])
+}
+
+/// The same, for a machine that may take long to answer, or never do.
+pub fn ask_to_visit(door: &Path, way: Hop) -> Option<Result<(), String>> {
+    ask_within(door, &Ask::Visit(way.into_words()), [LONGEST, PATIENCE])
 }
 
 /// The first wait is in silence.
@@ -228,6 +237,7 @@ mod tests {
         assert_eq!(bytes(&Ask::Door)[4..], [1]);
         assert_eq!(bytes(&Ask::Show(300))[4..], [2, 0xac, 2]);
         assert_eq!(bytes(&Ask::Go { pane: 300, from: 5 })[4..], [3, 0xac, 2, 5]);
+        assert_eq!(bytes(&Ask::Visit(vec!["box".into()]))[4..], *b"\x04\x01\0\x03box");
     }
 
     #[test]

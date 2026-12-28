@@ -1,0 +1,226 @@
+//! What the app does with other machines: it goes to one, begins windows there, and does what was asked for once that
+//! machine answers. Nothing here waits.
+
+use std::io;
+
+use sofya_cli::{Answer, Beginning, Hop, Order};
+use sofya_panes::SHELLS;
+use winit::event_loop::ActiveEventLoop;
+
+use super::{App, Area, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, TerminalWindow, begin};
+use crate::{
+    door::Caller,
+    far::{Far, Told, machine_of},
+    quit::may_end,
+    tab::Tab,
+    view::View,
+};
+
+/// What to do with the window that a machine has just begun, or where somebody was last.
+pub(super) enum Then {
+    /// To show it in the tab that has the pane `from`, or in a new one.
+    Show { from: Option<u32> },
+    /// In a window of the app, here.
+    Open(Option<Area>),
+    /// It went to sleep, and its user goes on to another.
+    Leave(u32),
+    /// To bring this back, now that it's known what's there.
+    Reopen(Closed),
+    /// The same, with the window in the place of one that ended.
+    Replace { closed: Closed, ended: u32 },
+}
+
+/// Something that another machine is about to answer.
+pub(super) struct Wait {
+    /// None while nobody knows which one it is.
+    machine: Option<u32>,
+    then: Then,
+    /// Whoever asked for it at the door.
+    caller: Option<Caller>,
+}
+
+impl App {
+    /// Goes to a machine: to the last window where somebody was there, or to a new one.
+    pub(super) fn visit(&mut self, way: Vec<Hop>, caller: Option<Caller>) -> Outcome<()> {
+        let visit = self.list.visit_machine(way)?;
+        self.waiting.insert(visit, Wait { machine: None, then: Then::Show { from: None }, caller });
+        Ok(())
+    }
+
+    /// Begins a shell in the machine of this pane, `beside` it in its session or in another that nobody named.
+    pub(super) fn begin_there(&mut self, like: u32, beside: bool, then: Then) -> Outcome<()> {
+        let begin = |like| Order::Begin(Beginning { like: Some(like), beside, ..Beginning::default() });
+        let id = self.list.ask(like, begin)?;
+        self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None });
+        Ok(())
+    }
+
+    /// Whether what was closed has a tab of a machine that nobody follows now, so that nobody knows what became of it.
+    /// Then it comes back once there's an answer, or with what was known if there's none.
+    pub(super) fn has_to_wait(&mut self, closed: &Closed) -> bool {
+        let is_away = |tab: &&SavedTab| self.list.known(tab.pane).is_some_and(|known| known.trouble.is_some());
+        let Some(tab) = closed.window.tabs.iter().find(is_away) else { return false };
+        let Some(visit) = self.list.way(tab.pane).and_then(|way| self.list.visit_machine(way).ok()) else {
+            return false;
+        };
+        let then = Then::Reopen(closed.clone());
+        self.waiting.insert(visit, Wait { machine: machine_of(tab.pane), then, caller: None });
+        true
+    }
+
+    /// Begins another shell for one that ended when its tab was closed, in its folder. The tab comes back with that one.
+    pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str) -> Outcome<()> {
+        let folder = (!folder.is_empty()).then(|| folder.into());
+        let id = self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() }))?;
+        let then = Then::Replace { closed, ended };
+        self.waiting.insert(id, Wait { machine: machine_of(ended), then, caller: None });
+        Ok(())
+    }
+
+    /// Puts a window of another machine to sleep, or ends it, if its user doesn't mind.
+    pub(super) fn end_there(&mut self, pane: u32, fate: Fate) -> Outcome<()> {
+        let known = self.list.known(pane).unwrap_or_default();
+        let front = known.status.and_then(|status| status.programs.into_iter().next());
+        let busy = front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')));
+        if !may_end(fate, busy.as_slice()) {
+            return Ok(());
+        }
+        match fate {
+            Fate::End => self.list.ask(pane, Order::End).map(drop),
+            Fate::Sleep => {
+                let id = self.list.ask(pane, Order::Sleep)?;
+                let wait = Wait { machine: machine_of(pane), then: Then::Leave(pane), caller: None };
+                self.waiting.insert(id, wait);
+                Ok(())
+            }
+        }
+    }
+
+    /// Where to show a window whose session has no tab, when its user picks it in the tab with the pane `from`: each
+    /// machine has tabs of its own, and that's the last one where they were.
+    pub(super) fn tab_for(&self, pane: u32, from: u32) -> u32 {
+        let machine = machine_of(pane);
+        if machine_of(from) == machine {
+            return from;
+        }
+        self.last_shown(machine).unwrap_or(from)
+    }
+
+    pub(super) fn hear_far(&mut self, events: &ActiveEventLoop, told: Told) {
+        match told {
+            Told::Listed => {
+                let followed = self.refresh(false);
+                self.settle(events, followed);
+            }
+            Told::Arrived(visit, how) => {
+                let Some(wait) = self.waiting.remove(&visit) else { return };
+                let machine = how.as_ref().map_or(wait.machine, |machine| *machine);
+                let done = match how {
+                    Ok(machine) => self.arrive(events, machine, wait),
+                    Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
+                    Err(why) => answer(wait.caller, Err(why.into())),
+                };
+                self.settle(events, done);
+                self.let_go(machine);
+            }
+            Told::Answered(Answer { id, pane, wrong }) => {
+                let Some(wait) = self.waiting.remove(&id) else { return };
+                let machine = wait.machine;
+                let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
+                let done = match wrong {
+                    None => self.go_on(events, pane, wait),
+                    Some(wrong) => answer(wait.caller, Err(wrong.into())),
+                };
+                self.settle(events, done);
+                self.let_go(machine);
+            }
+        }
+    }
+
+    /// Nothing waits for this machine any more: it has a tab by now, or it never will.
+    fn let_go(&mut self, machine: Option<u32>) {
+        if let Some(machine) = machine.filter(|_| self.waiting.values().all(|wait| wait.machine != machine)) {
+            self.list.expect(machine, false);
+            self.stale = true;
+        }
+    }
+
+    /// Shows a machine, which may be this one: nobody sees it by going around another.
+    fn arrive(&mut self, events: &ActiveEventLoop, machine: Option<u32>, wait: Wait) -> Outcome<()> {
+        if matches!(wait.then, Then::Reopen(_)) {
+            return self.go_on(events, None, wait);
+        }
+        let wait = Wait { machine, ..wait };
+        let last = self.last_shown(machine).map_or_else(
+            || match machine {
+                Some(machine) => Ok(self.list.last_of(machine)),
+                None => Ok::<_, io::Error>(sofya_panes::last(&self.list.here().read()?).map(|pane| pane.number)),
+            },
+            |shown| Ok(Some(shown)),
+        )?;
+        if last.is_some() {
+            return self.go_on(events, last, wait);
+        }
+        let Some(machine) = machine else {
+            let begun = begin(self.list.here(), SpawnRequest::default(), Named::Automatically)?;
+            return self.go_on(events, Some(begun.number), wait);
+        };
+        match self.list.ask(Far::any_of(machine), |_| Order::Begin(Beginning::default())) {
+            Ok(id) => {
+                self.waiting.insert(id, wait);
+                Ok(())
+            }
+            Err(error) => answer(wait.caller, Err(error)),
+        }
+    }
+
+    /// The window of this machine that its user sees, or else the last that they saw in a tab.
+    fn last_shown(&self, machine: Option<u32>) -> Option<u32> {
+        let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
+        let front = used.or_else(|| self.windows.last()).map(TerminalWindow::view);
+        let is_there = |view: &&View| machine_of(view.pane.number) == machine;
+        let shown = || self.tabs().map(Tab::view).filter(is_there).max_by_key(|view| view.pane.visited);
+        front.filter(is_there).or_else(shown).map(|view| view.pane.number)
+    }
+
+    /// Does what waited for this window.
+    fn go_on(&mut self, events: &ActiveEventLoop, pane: Option<u32>, wait: Wait) -> Outcome<()> {
+        let Wait { then, mut caller, .. } = wait;
+        if caller.as_mut().is_some_and(|caller| !caller.waits()) {
+            return Ok(());
+        }
+        let done = match (then, pane) {
+            (Then::Leave(slept), _) => self.leave(events, slept),
+            (Then::Reopen(closed), _) => self.reopen(events, closed).map(drop),
+            (Then::Show { from }, Some(pane)) => self.show(events, pane, from),
+            (Then::Open(area), Some(pane)) => self.open_there(events, pane, area),
+            (Then::Replace { mut closed, ended }, Some(pane)) => {
+                self.replace_closed(ended, pane);
+                closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);
+                self.reopen(events, closed).map(drop)
+            }
+            (_, None) => Err("nothing began there".into()),
+        };
+        answer(caller, done)
+    }
+
+    fn open_there(&mut self, events: &ActiveEventLoop, pane: u32, area: Option<Area>) -> Outcome<()> {
+        let panes = self.list.read()?;
+        let found = panes.iter().find(|one| one.number == pane).ok_or("it ended already")?;
+        let window = SavedWindow { area, tabs: vec![SavedTab::from(found)], ..SavedWindow::default() };
+        self.open(events, window, &panes)
+    }
+
+    /// The machine of what shows in this window of the app, if it's another.
+    pub(super) fn elsewhere(window: &TerminalWindow) -> Option<u32> {
+        let pane = window.view().pane.number;
+        machine_of(pane).map(|_| pane)
+    }
+}
+
+/// Whoever asked at the door reads what went wrong there, and nobody else has to.
+fn answer(caller: Option<Caller>, done: Outcome<()>) -> Outcome<()> {
+    let Some(caller) = caller else { return done };
+    caller.answer(&done);
+    Ok(())
+}

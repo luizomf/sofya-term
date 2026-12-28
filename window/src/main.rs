@@ -10,6 +10,7 @@ mod build;
 mod chrome;
 mod door;
 mod drawing_threads;
+mod far;
 mod fit;
 #[cfg(test)]
 mod folder;
@@ -36,6 +37,7 @@ mod search;
 mod sessions;
 mod settings;
 mod shapes;
+mod shells;
 mod shot;
 mod still;
 mod strip;
@@ -59,6 +61,7 @@ use std::{
 use app::Options;
 use door::{Ask, door};
 use sessions::SpawnRequest;
+use sofya_cli::Hop;
 use sofya_panes::List;
 use window::FONT_SIZES;
 
@@ -69,7 +72,8 @@ fn main() -> ExitCode {
     let show = match arguments.first().filter(|first| sofya_cli::is_command(first)).map(|_| sofya_cli::run(&arguments))
     {
         Some(sofya_cli::Outcome::Over(code)) => return code,
-        Some(sofya_cli::Outcome::Show { pane, from }) => Some((pane, from)),
+        Some(sofya_cli::Outcome::Show { pane, from }) => Some(Wanted::Pane(pane, from)),
+        Some(sofya_cli::Outcome::Visit(hop)) => Some(Wanted::Machine(hop)),
         None => None,
     };
     let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
@@ -97,11 +101,19 @@ fn report(error: &dyn std::error::Error) {
     }
 }
 
-/// Shows this pane, asked for in that one, or what the arguments say.
-fn run(arguments: Vec<OsString>, show: Option<(u32, Option<u32>)>) -> Outcome<()> {
+/// What a command wants to see.
+enum Wanted {
+    /// This pane, asked for in that one.
+    Pane(u32, Option<u32>),
+    Machine(Hop),
+}
+
+/// Shows this, or what the arguments say.
+fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
     let is_for_a_tab = is_for_a_tab(&arguments);
-    let options = match show {
-        Some((pane, _)) => Options { show: Some(pane), ..Options::default() },
+    let options = match &show {
+        Some(Wanted::Pane(pane, _)) => Options { show: Some(*pane), ..Options::default() },
+        Some(Wanted::Machine(hop)) => Options { visit: Some(hop.clone()), ..Options::default() },
         None => parse(arguments.into_iter())?,
     };
     if let Some(text) = &options.print {
@@ -118,7 +130,8 @@ fn run(arguments: Vec<OsString>, show: Option<(u32, Option<u32>)>) -> Outcome<()
     };
     let door = door(&list);
     let answer = match show {
-        Some((pane, from)) => door::ask_to_show(&door, pane, from),
+        Some(Wanted::Pane(pane, from)) => door::ask_to_show(&door, pane, from),
+        Some(Wanted::Machine(hop)) => door::ask_to_visit(&door, hop),
         None => is_for_a_tab.then(request).and_then(|request| door::ask(&door, &Ask::Open(request))),
     };
     if let Some(answer) = answer {
