@@ -216,9 +216,10 @@ The letters have to be in that order, with anything between them, and words in a
 back to the window where you were before. The name of a session alone goes to the window of it that you used last and
 that is awake, other than the one where you are.
 
-A window that isn't found by those is found by its folder, by the last part of it: `docs` finds a window that is in
-`~/work/docs`, and shows the folder where its title goes. There the letters have nothing between them, and those found
-this way come last. Titles are only to read: a search doesn't look at them.
+An `ssh` window is found by the host where it goes too. A window that isn't found by those is found by its folder, by
+the last part of it: `docs` finds a window that is in `~/work/docs`, and shows the folder where its title goes. There
+the letters have nothing between them, and those found this way come last among the windows. Other titles are only to
+read: a search doesn't look at them. A path that doesn't fit loses its start, not its end.
 
 | | |
 | --- | --- |
@@ -242,8 +243,8 @@ are in a column at the left: 🔔 a window that rang, ✚ one that printed somet
 sleeps. Below the line it's said once, before the name of the session; a click on it goes to the window there that you
 used last. Looking wakes nothing, and only the window where you go wakes.
 
-A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
-begins one.
+A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet.
+Enter there begins one. They come after every window that was found.
 
 Pinned or not, the panel that you open has the keyboard, and an edge around it while it does: no key that you press there
 reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P

@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::find::{Match, Order, Rank, find, find_with_folder};
+use super::find::{Match, Order, find, find_with_folder};
 
 /// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub struct Entry {
     pub name: String,
     /// Empty if it would say nothing new.
     pub title: String,
+    /// The title is where an ssh goes: it says which machine, so a search looks at it, as at no other title.
+    pub host: bool,
     /// The last part of where its shell is. Empty if nobody knows.
     pub folder: String,
     pub awake: bool,
@@ -81,6 +83,8 @@ pub enum Item {
 pub struct Lit {
     pub number: Vec<usize>,
     pub name: Vec<usize>,
+    /// Of a title that is a host.
+    pub title: Vec<usize>,
     /// Of the folder of a window, if something was found nowhere else.
     pub folder: Vec<usize>,
 }
@@ -285,9 +289,11 @@ impl Rows {
         found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
         // It leaves alone those that match as well as each other. How far apart the letters are says less than
         // the order of the list, where the last used come first.
+        // A folder with no session comes after every window, however it was found: Enter never begins a session by
+        // surprise.
         found.sort_by_key(|((rank, [all, _]), group)| {
             let is_folder = matches!(group.rows[0].item, Item::Folder(_));
-            (*rank, is_folder, *all)
+            (is_folder, *rank, *all)
         });
         found.into_iter().map(|(_, group)| group).collect()
     }
@@ -295,9 +301,10 @@ impl Rows {
     /// What there is to show of a window that is found.
     fn find_window(&self, session: &Session, entry: &Entry) -> Option<(Order, Group)> {
         let long = session.name.chars().count();
-        let Entry { name, folder, .. } = entry;
+        let Entry { name, title, host, folder, .. } = entry;
         let number = entry.digits();
-        let text = format!("{}:{number} {name}", session.name);
+        let host = if *host { title.as_str() } else { "" };
+        let text = format!("{}:{number} {name} {host}", session.name);
         let (Match { order, hits }, in_folder) = find(&self.query, &text, long)
             .map(|found| (found, vec![]))
             .or_else(|| find_with_folder(&self.query, &text, long, folder))?;
@@ -305,20 +312,25 @@ impl Rows {
             hits.iter().filter(|hit| (from..to).contains(*hit)).map(|hit| hit - from).collect::<Vec<_>>()
         };
         let at_name = long + 2 + number.len();
-        let lit = Lit { number: part(long + 1, at_name - 1), name: part(at_name, usize::MAX), folder: in_folder };
+        let at_title = at_name + name.chars().count() + 1;
+        let lit = Lit {
+            number: part(long + 1, at_name - 1),
+            name: part(at_name, at_title - 1),
+            title: part(at_title, usize::MAX),
+            folder: in_folder,
+        };
         let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
         let (name, lit, asleep) = (session.name.clone(), part(0, long), !entry.awake);
         Some((order, Group { name, lit, asleep, is_line: false, rows: vec![row] }))
     }
 
-    /// A window that its names find wins over a session that isn't, unless its letters are all over the place. One
-    /// that only its folder finds comes after both.
+    /// Where a session could begin.
     fn find_folder(&self, folder: &Path) -> Option<(Order, Group)> {
         let name = folder.file_name()?.to_string_lossy().into_owned();
-        let Match { order: (rank, all), hits: lit } = find(&self.query, &name, name.chars().count())?;
+        let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        Some(((rank.max(Rank::Together), all), Group { name, lit, asleep: false, is_line: false, rows: vec![row] }))
+        Some((order, Group { name, lit, asleep: false, is_line: false, rows: vec![row] }))
     }
 
     /// The best of what was found: of the session of the first one, the window that matches best. When they all do as
@@ -544,6 +556,20 @@ mod tests {
     }
 
     #[test]
+    fn an_ssh_window_is_found_by_its_host_and_no_other_by_its_title() {
+        let mut all = sessions();
+        for (entry, host) in all[0].entries.iter_mut().zip([true, false]) {
+            (entry.title, entry.host) = ("anvil".into(), host);
+        }
+        let mut rows = Rows::default();
+        rows.follow(all);
+        rows.sort();
+        rows.look_for("anv");
+        assert_eq!((at(&rows).as_str(), rows.count()), ("attic:1", 1));
+        assert_eq!(rows.chosen().unwrap().1.lit.title, [0, 1, 2]);
+    }
+
+    #[test]
     fn a_window_is_found_by_its_folder_after_those_found_by_their_names() {
         let mut all = sessions();
         all[0].entries[0].folder = "docs".into(); // attic:1, asleep
@@ -639,7 +665,8 @@ mod tests {
         rows.set_folders(vec!["/x/term".into(), "/x/gate".into(), "/x/shed-2".into()]);
         assert_eq!(rows.count(), 9);
         rows.look_for("gate");
-        assert_eq!((at(&rows).as_str(), rows.count()), ("/x/gate", 3), "before those with its letters here and there");
+        let last = order(&rows).pop().unwrap();
+        assert_eq!((at(&rows).as_str(), rows.count(), last.as_str()), ("garden:2", 3, "gate"), "however they match");
         rows.look_for("term");
         assert_eq!((at(&rows).as_str(), order(&rows).last().unwrap().as_str()), ("attic:2", "term"));
         rows.look_for("shed");

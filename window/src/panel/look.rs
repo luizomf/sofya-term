@@ -526,11 +526,11 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
         marks.extend(write_mark(mark, left, [y, high], look));
     }
     marks.extend(write_place(group, row, place, baseline, [color, ink], look));
-    marks.extend(look.text.start_lit(name, named, baseline, [color, ink], &row.lit.name));
+    marks.extend(write_text(name, &row.lit.name, named, baseline, [color, ink], look));
     if !row.lit.folder.is_empty() {
-        marks.extend(write_folder(folder, &row.lit.folder, rest, baseline, [dim, ink], look));
+        marks.extend(write_end(folder, &row.lit.folder, rest, baseline, [dim, ink], look));
     } else if !title.is_empty() {
-        marks.extend(look.text.start(title, rest, baseline, dim));
+        marks.extend(write_text(title, &row.lit.title, rest, baseline, [dim, ink], look));
     }
     marks
 }
@@ -572,24 +572,46 @@ fn write_place(
     marks
 }
 
-/// The end of a folder, which says which one it is, with as much before it as it takes to show what was found.
-fn write_folder(
-    folder: &str,
+/// The same as `start_lit`, but a path that doesn't fit loses its start: its last part says which one it is.
+fn write_text(
+    text: &str,
+    lit: &[usize],
+    room: [f64; 2],
+    baseline: i16,
+    colors: [Rgb; 2],
+    look: &mut Look,
+) -> Vec<Mark> {
+    if text.starts_with(['~', '/']) {
+        write_end(text, lit, room, baseline, colors, look)
+    } else {
+        look.text.start_lit(text, room, baseline, colors, lit)
+    }
+}
+
+/// The end of it, with as much before it as it takes to show what was found.
+fn write_end(
+    text: &str,
     lit: &[usize],
     [from, to]: [f64; 2],
     baseline: i16,
     colors: [Rgb; 2],
     look: &mut Look,
 ) -> Vec<Mark> {
-    let without = |skip: usize| match skip {
-        0 => folder.to_owned(),
-        _ => format!("…{}", folder.chars().skip(skip).collect::<String>()),
-    };
-    let first = lit.first().copied().unwrap_or(0);
-    let fits = |skip: &usize| look.text.width(&without(*skip)) <= to - from;
-    let skip = (0..first).find(fits).unwrap_or(first);
+    let (shown, skip) = without_start(text, lit.first().copied(), |shown| look.text.width(shown) <= to - from);
     let places: Vec<_> = lit.iter().map(|place| if skip == 0 { *place } else { place - skip + 1 }).collect();
-    look.text.start_lit(&without(skip), [from, to], baseline, colors, &places)
+    look.text.start_lit(&shown, [from, to], baseline, colors, &places)
+}
+
+/// What's left of `text` for it to fit, and how many characters of its start an ellipsis took the place of: as few as
+/// will do, and never the one at `keep`.
+fn without_start(text: &str, keep: Option<usize>, fits: impl Fn(&str) -> bool) -> (String, usize) {
+    let without = |skip: usize| match skip {
+        0 => text.to_owned(),
+        _ => format!("…{}", text.chars().skip(skip).collect::<String>()),
+    };
+    let most = keep.unwrap_or_else(|| text.chars().count().saturating_sub(1));
+    let skip = (0..most).find(|skip| fits(&without(*skip))).unwrap_or(most);
+    (without(skip), skip)
 }
 
 /// Its last digit ends at `right`.
@@ -630,7 +652,7 @@ fn window_in_line(
     let right = f64::from(x + wide) - look.far(APART);
     // With what the sum of its parts may be rounded by.
     let room = [numbers + look.far(gap), right + 1.0];
-    marks.extend(look.text.start(name, room, baseline, of_name));
+    marks.extend(write_text(name, &[], room, baseline, [of_name; 2], look));
     marks
 }
 
@@ -818,6 +840,14 @@ mod tests {
             mark.image.is_some() && (top..top + 26).contains(&y) && (from..to).contains(&x)
         };
         painted.iter().filter(is_there).map(|mark| i32::from(mark.at[0])).min()
+    }
+
+    #[test]
+    fn a_path_that_does_not_fit_loses_its_start() {
+        let fits = |shown: &str| shown.chars().count() <= 9;
+        assert_eq!(without_start("~/work/compost", None, fits), ("…/compost".into(), 6));
+        assert_eq!(without_start("~/compost", None, fits), ("~/compost".into(), 0));
+        assert_eq!(without_start("~/work/compost", Some(2), fits), ("…work/compost".into(), 2), "what was found shows");
     }
 
     #[test]

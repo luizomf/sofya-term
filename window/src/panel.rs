@@ -265,13 +265,14 @@ impl Panel {
         let find = |pane: &Pane| views.iter().find(|(view, _)| view.pane.number == pane.number);
         let entry = |pane: &Pane, is_plain: bool| {
             let found = find(pane);
-            let (name, title) = describe(pane, found.map(|(view, _)| *view));
+            let (name, title, host) = describe(pane, found.map(|(view, _)| *view));
             let folder = || pane.folder.as_deref().map_or_default(readable);
             Entry {
                 pane: pane.number,
                 number: if is_plain { 0 } else { index(&open.panes, pane) },
                 name: if is_plain { folder() } else { name },
                 title,
+                host,
                 folder: found
                     .and_then(|(view, _)| view.folder())
                     .or_else(|| pane.folder.clone())
@@ -723,20 +724,27 @@ fn last_part(folder: &str) -> String {
 
 /// The name of a window, and what else there is to say of it. The name is its own, or else what runs there, and
 /// the rest is the title that the program gives, or the host where an ssh goes.
-fn describe(pane: &Pane, view: Option<&View>) -> (String, String) {
+fn describe(pane: &Pane, view: Option<&View>) -> (String, String, bool) {
     let program = view.and_then(View::program);
     let name = if pane.name.is_empty() {
         program.map_or_else(|| name_asleep(pane), sofya_panes::readable)
     } else {
         pane.name.clone()
     };
-    let place = view.filter(|_| program == Some("ssh")).and_then(View::front).and_then(|process| {
-        let arguments = sofya_kernel::arguments(process)?;
-        host(&arguments).map(ToOwned::to_owned)
-    });
+    let place = if view.is_some_and(View::is_awake) {
+        view.filter(|_| program == Some("ssh")).and_then(View::front).and_then(|process| {
+            let arguments = sofya_kernel::arguments(process)?;
+            host(&arguments).map(ToOwned::to_owned)
+        })
+    } else {
+        // Where it goes when it wakes.
+        host(pane.runs()).map(ToOwned::to_owned)
+    };
+    let is_host = place.is_some();
     let title = place.or_else(|| view.and_then(View::own_title).map(|title| plain(title).to_owned()));
     let title = title.filter(|title| !is_same(title, &pane.session) && !is_same(title, &name));
-    (name, title.unwrap_or_default())
+    let is_host = is_host && title.is_some();
+    (name, title.unwrap_or_default(), is_host)
 }
 
 /// What it runs when it wakes, or where its shell was, unless the session says so already.
@@ -1016,6 +1024,8 @@ mod tests {
         let name = |pane: &Pane| describe(pane, None).0;
         assert_eq!(name(&pane("code", &["/bin/vim"])), "code");
         assert_eq!(name(&pane("", &["/bin/vim", "notes"])), "vim");
+        let asleep = describe(&pane("code", &["/usr/bin/ssh", "me@anvil"]), None);
+        assert_eq!(asleep, ("code".into(), "anvil".into(), true), "where it goes when it wakes");
         assert_eq!(name(&pane("", &[])), "shell", "the folder is what the session says");
         assert_eq!(name(&Pane { folder: Some("/x/attic".into()), ..pane("", &[]) }), "attic");
         assert_eq!(plain("✳ Fix the door"), "Fix the door");
