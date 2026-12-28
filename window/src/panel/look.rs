@@ -462,8 +462,8 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
             What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
             What::Name(group) => {
                 let group = &shown.rows.groups()[group];
-                let shines =
-                    cursor.is_some_and(|cursor| group.has(cursor)) || group.rows.iter().any(|row| row.entry.awake);
+                let shines = cursor.is_some_and(|cursor| group.has(cursor))
+                    || group.rows.iter().any(|row| row.entry.awake && !row.entry.away);
                 let color = tint(if shines { 1.0 } else { DIM });
                 let room = [f64::from(x) + look.far(BEFORE_SESSION), f64::from(x + wide)];
                 let baseline = look.medium.baseline(y, *high);
@@ -508,9 +508,9 @@ fn found() -> Rgb {
 
 /// A row of its own. Its columns are where they are in every other one, and each is cut in its own.
 fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
-    let Entry { name, title, folder, awake, here, .. } = &row.entry;
+    let Entry { name, title, folder, here, .. } = &row.entry;
     let blue = settings::now().theme.colors.palette[4];
-    let (color, dim) = match (is_chosen, here, awake) {
+    let (color, dim) = match (is_chosen, here, row.entry.awake && !row.entry.away) {
         (true, ..) => (tint(1.0), tint(TITLE_OF_CHOSEN)),
         (_, true, _) => (blue, blue),
         (_, _, true) => (tint(1.0), tint(DIM)),
@@ -628,10 +628,10 @@ fn window_in_line(
     is_chosen: bool,
     look: &mut Look,
 ) -> Vec<Mark> {
-    let Entry { name, awake, here, .. } = &row.entry;
+    let Entry { name, here, .. } = &row.entry;
     let number = row.entry.digits();
     // One may wake while the panel is open, and stays where it is.
-    let [of_number, of_name] = match (is_chosen, here, awake) {
+    let [of_number, of_name] = match (is_chosen, here, row.entry.awake && !row.entry.away) {
         (true, ..) => [tint(1.0); 2],
         (_, true, _) => [settings::now().theme.colors.palette[4]; 2],
         (_, _, true) => [tint(1.0); 2],

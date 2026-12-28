@@ -10,6 +10,7 @@ mod look;
 mod rows;
 
 use std::{
+    collections::HashMap,
     env,
     path::Path,
     time::{Duration, Instant},
@@ -107,6 +108,8 @@ struct Open {
     /// The list, as it was last read.
     panes: Vec<Pane>,
     others: Vec<Other>,
+    /// By the number of each other machine that has a window here: what it's called, and whether there's no way to it now.
+    machines: HashMap<u32, (String, bool)>,
     hover: Option<Item>,
     /// What's under the mouse changed by itself since it moved, so a click takes none.
     unsure: bool,
@@ -155,6 +158,7 @@ impl Panel {
             rows: Rows::default(),
             panes: vec![],
             others: vec![],
+            machines: HashMap::new(),
             hover: None,
             unsure: false,
             scroll: 0,
@@ -248,6 +252,13 @@ impl Panel {
                 open.others.push(Other { view, is_mute });
             }
         }
+        open.machines.clear();
+        for pane in &panes {
+            if let Some(machine) = far::machine_of(pane.number) {
+                let found = || list.known(pane.number).map_or_default(|known| (known.host, known.trouble.is_some()));
+                open.machines.entry(machine).or_insert_with(found);
+            }
+        }
         open.panes = panes;
     }
 
@@ -270,6 +281,7 @@ impl Panel {
         let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
         let views: Vec<_> = of_tabs.chain(open.others.iter().map(|other| (&other.view, true))).collect();
         let find = |pane: &Pane| views.iter().find(|(view, _)| view.pane.number == pane.number);
+        let machine = |pane: &Pane| far::machine_of(pane.number).and_then(|machine| open.machines.get(&machine));
         let entry = |pane: &Pane, is_plain: bool| {
             let found = find(pane);
             let (name, title, host) = describe(pane, found.map(|(view, _)| *view));
@@ -285,6 +297,7 @@ impl Panel {
                     .or_else(|| pane.folder.clone())
                     .map_or_default(|folder| last_part(&readable(&folder))),
                 awake: found.is_some_and(|(_, awake)| *awake),
+                away: machine(pane).is_some_and(|(_, is_away)| *is_away),
                 rang: found.is_some_and(|(view, _)| view.rang),
                 printed: found.is_some_and(|(view, _)| view.printed),
                 here: pane.number == here,
@@ -295,9 +308,12 @@ impl Panel {
             let is_plain = is_plain(&open.panes, key);
             let panes = || sofya_panes::session(&open.panes, key);
             let what_runs = |pane| find(pane).map_or_else(|| pane.wakes_with(), |(view, _)| view.what_runs());
+            let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
+            // Its machine is a part of what it's called: another may have one of the same name.
+            let host = panes().next().and_then(machine);
             Session {
                 key: key.into(),
-                name: panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs),
+                name: host.map_or_else(|| name.clone(), |(host, _)| format!("{name} · {host}")),
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
@@ -721,8 +737,13 @@ pub const fn goes_elsewhere(shortcut: Shortcut) -> bool {
     )
 }
 
+/// Those of this machine, where a session could begin.
 fn folders_of(panes: &[Pane]) -> Vec<&Path> {
-    panes.iter().filter_map(|pane| pane.folder.as_deref()).collect()
+    panes
+        .iter()
+        .filter(|pane| far::machine_of(pane.number).is_none())
+        .filter_map(|pane| pane.folder.as_deref())
+        .collect()
 }
 
 /// A folder as a prompt has it.
@@ -756,7 +777,7 @@ fn describe(pane: &Pane, view: Option<&View>) -> (String, String, bool) {
     };
     let is_host = place.is_some();
     let title = place.or_else(|| view.and_then(View::own_title).map(|title| plain(title).to_owned()));
-    let title = title.filter(|title| !is_same(title, &pane.session) && !is_same(title, &name));
+    let title = title.filter(|title| !is_same(title, far::name(&pane.session)) && !is_same(title, &name));
     let is_host = is_host && title.is_some();
     (name, title.unwrap_or_default(), is_host)
 }
@@ -764,7 +785,7 @@ fn describe(pane: &Pane, view: Option<&View>) -> (String, String, bool) {
 /// What it runs when it wakes, or where its shell was, unless the session says so already.
 fn name_asleep(pane: &Pane) -> String {
     let program = pane.runs().first().and_then(|program| Path::new(program).file_name());
-    let folder = Some(pane.label()).filter(|label| !is_same(label, &pane.session));
+    let folder = Some(pane.label()).filter(|label| !is_same(label, far::name(&pane.session)));
     let program = program.map(|program| sofya_panes::readable(&program.to_string_lossy()));
     program.or(folder).unwrap_or_else(|| "shell".into())
 }

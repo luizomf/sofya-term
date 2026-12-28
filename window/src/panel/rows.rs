@@ -30,6 +30,8 @@ pub struct Entry {
     /// The last part of where its shell is. Empty if nobody knows.
     pub folder: String,
     pub awake: bool,
+    /// There's no way to its machine right now, and this is how it was.
+    pub away: bool,
     pub rang: bool,
     pub printed: bool,
     /// The user is in it.

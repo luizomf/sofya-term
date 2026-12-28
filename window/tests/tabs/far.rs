@@ -243,7 +243,7 @@ fn a_closed_tab_of_another_machine_comes_back_in_its_folder() {
 
 #[test]
 fn whoever_goes_to_the_machine_where_they_are_goes_nowhere_and_no_way_is_an_error() {
-    let (mut app, _) = App::with_machines("self", &["box"]);
+    let (mut app, _machines) = App::with_machines("self", &["box"]);
     let here = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&here], 1);
     app.until_the_shell_answers();
@@ -311,4 +311,38 @@ fn a_tab_whose_link_is_cut_comes_back_by_itself_with_what_ran_there() {
     assert_eq!(app.tabs(), tabs);
     there.mend();
     app.until_tabs("it's gone", &[&here]);
+}
+
+#[test]
+fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_too() {
+    let (mut app, machines) = App::with_machines("find", &["box", "cave"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    let [near, home, cave] = [here, App::there(1, "home"), App::there(2, "home")];
+    // Each goes beside the tab in front.
+    for (index, tabs) in [vec![&*near, &home], vec![&*near, &cave, &home]].iter().enumerate() {
+        app.press("18 1", "command");
+        app.until_the_shell_answers();
+        app.type_in(&format!("--host {}", ["box", "cave"][index]));
+        app.until_tabs("a tab there", tabs);
+        assert_eq!(app.place(), machines[index].home());
+        // Another, with the same name in both.
+        app.type_in("new -d -s garden");
+        until("it's there", || machines[index].numbers() == [1, 2], || format!("{:?}", machines[index].numbers()));
+    }
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    let [one, two] = [1, 2].map(|slot| App::there(slot, "garden"));
+    app.call_panel();
+    app.say("text garden box");
+    app.until_tabs("it goes to the tab of its machine", &[&near, &cave, &one]);
+    assert_eq!(app.place(), machines[0].home());
+
+    machines[1].cut();
+    app.call_panel();
+    app.say("text garden cave");
+    app.until_tabs("it knows what was there", &[&near, &two, &one]);
+    machines[1].mend();
+    assert_eq!(app.place(), machines[1].home(), "and it's there once there's a way");
 }
