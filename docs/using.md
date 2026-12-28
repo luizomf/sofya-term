@@ -120,7 +120,7 @@ window of it that you used last and that is awake, other than the one where you 
 | ↑ ↓, Control P and N, or K and J | to the row above, below |
 | ← → | along the windows of a session that sleeps, with nothing typed |
 | Control U, Control W | delete what was typed, or a word of it |
-| Shift Command P | pin it, so that it stays beside the terminal; again lets it go |
+| Shift Command S (as in sidebar), or Shift Command P | open it pinned, so that it stays beside the terminal, or pin it if it's open; again closes it |
 
 The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. Blue is
 the window where you are, 🔔 one that rang, ✚ one that printed something since you were there, and `Z` one that sleeps.
@@ -129,9 +129,11 @@ Looking wakes nothing, and only the window where you go wakes.
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
 begins one.
 
-A pinned panel is still there the next time that you open Sofya. Its rows stay where they are while you work, and get in order
-again when you search. Enter and Escape give the keyboard back to the terminal. In a window that's too narrow for both, it only
-shows while you search.
+Pinned or not, the panel that you open has the keyboard: no key that you press there
+reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P
+searches in it again, and Shift Command S closes it. Its rows stay where they are while you work, and get in order again when
+you search. In a window that's too narrow for both, it only shows while you search, and either key brings it back. It's still
+there the next time that you open Sofya, with the keyboard in the terminal.
 
 ## Keys and mouse
 
@@ -142,7 +144,7 @@ shows while you search.
 | Command K | empty the screen, and forget what scrolled away |
 | Command F | look for something, on the screen and in what scrolled away |
 | Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
-| Command P, Shift Command P | [the panel](#the-panel): open or close it, pin it |
+| Command P, Shift Command S | [the panel](#the-panel): open or close it, the same with it pinned |
 | Command E | look for what's selected |
 | Escape, Shift Command F | close the search; a click on the terminal leaves it open and types there again, and then only the second closes it |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |

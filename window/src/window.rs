@@ -297,6 +297,7 @@ impl TerminalWindow {
         let tell = teller(proxy);
         opened.tabs.iter_mut().for_each(|tab| tab.listen(list, tell.clone()));
         if saved.pinned {
+            // Without the keyboard: nobody has just asked for it.
             opened.open_panel([true, false]);
         }
         opened.enter(true);
@@ -1029,14 +1030,16 @@ impl TerminalWindow {
         self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
     }
 
+    /// Opens the panel pinned, or pins the one that's open, or closes a pinned one. One that is out of sight, with no
+    /// room beside the terminal, opens too: whoever presses the key sees no panel.
     fn toggle_pin(&mut self) {
-        match (self.panel.is_pinned(), self.panel.is_typing()) {
-            (true, false) => self.panel.close(),
-            (true, true) => self.panel.pin(false),
-            (false, true) => self.panel.pin(true),
-            (false, false) => {
-                self.open_panel([true, false]);
+        if self.panel.is_pinned() && self.panel.area().is_some() {
+            self.panel.close();
+        } else {
+            if !self.panel.is_typing() {
+                self.toggle_panel();
             }
+            self.panel.pin(true);
         }
         self.stale = true;
         self.fit();

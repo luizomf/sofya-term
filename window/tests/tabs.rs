@@ -8,7 +8,7 @@ use std::{
     fs::{self, DirBuilder},
     io::Write,
     os::unix::fs::DirBuilderExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -37,12 +37,23 @@ impl App {
         let mut clang = Command::new("clang");
         clang.args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-o"]).arg(&hide).arg(source);
         assert!(clang.status().unwrap().success());
-        let mut sofya = Command::new(SOFYA);
-        sofya.current_dir(&folder).env("SOFYA_STATE_DIR", &folder).env("SHELL", "/bin/sh");
-        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST");
-        let process = sofya.env("DYLD_INSERT_LIBRARIES", hide).stdin(Stdio::piped()).spawn().unwrap();
+        let process = Self::start(&folder);
         let list = List::at(&folder).unwrap();
         Self { folder, list, process }
+    }
+
+    fn start(folder: &Path) -> Child {
+        let mut sofya = Command::new(SOFYA);
+        sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
+        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST");
+        sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
+    }
+
+    /// Ends the app, and opens it again with what it had written down.
+    fn open_again(&mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+        self.process = Self::start(&self.folder);
     }
 
     /// See hide.m.
@@ -123,6 +134,27 @@ impl App {
     /// Opens the panel, or closes it.
     fn call_panel(&mut self) {
         self.press("35 p", "command");
+    }
+
+    /// Opens the panel pinned, or closes it.
+    fn pin_panel(&mut self) {
+        self.press("1 s", "shift+command");
+    }
+
+    /// How wide the terminal is, by its shell, which has to have the keyboard.
+    fn columns(&mut self) -> u32 {
+        let size = self.folder.join("size");
+        self.say(&format!("text stty size > {}", size.display()));
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let text = fs::read_to_string(&size).unwrap_or_default();
+            if text.ends_with('\n') {
+                fs::remove_file(size).unwrap();
+                return text.split_whitespace().nth(1).unwrap().parse().unwrap();
+            }
+            assert!(Instant::now() < end, "no shell has the keyboard, in {:?}", self.tabs());
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Goes from the panel to what its cursor is on.
@@ -452,7 +484,92 @@ fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
 }
 
 #[test]
-fn a_pinned_panel_is_remembered_and_one_key_lets_it_go() {
+fn a_panel_opened_pinned_has_the_keyboard_and_the_same_key_closes_it() {
+    let mut app = App::open("pin");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
+    let wide = app.columns();
+    app.run(&["new", "-d", "-s", "garden"]);
+    app.pin_panel();
+    app.say("keys garden");
+    app.enter_until(&["garden"]);
+    app.until("what was typed was for the panel", &["garden"], 2);
+    app.until_the_shell_answers();
+    app.until_pinned(true);
+    let narrow = app.columns();
+    assert!(narrow < wide, "it stays beside the terminal: {narrow} of {wide}");
+    app.pin_panel();
+    assert_eq!(app.columns(), wide, "closed from the terminal");
+    app.until_pinned(false);
+    app.pin_panel();
+    app.pin_panel();
+    assert_eq!(app.columns(), wide, "closed from the panel");
+    app.until_pinned(false);
+
+    app.call_panel();
+    app.say(&format!("keys {}", &first[..5]));
+    app.pin_panel();
+    app.enter();
+    app.until("one that is open is pinned with what was typed", &[first], 1);
+    app.until_pinned(true);
+
+    app.open_again();
+    app.until("it's back", &[first], 1);
+    app.until_the_shell_answers();
+    assert_eq!(app.columns(), narrow, "and the panel, but nobody asked for it now");
+
+    // With no room for both it's out of sight, so the key brings it.
+    app.say("size 700 640");
+    app.pin_panel();
+    app.say("keys garden");
+    app.enter();
+    app.until("the panel had the keyboard", &["garden"], 2);
+    app.until_pinned(true);
+    app.pin_panel();
+    app.pin_panel();
+    app.until_pinned(false);
+    app.until_the_shell_answers();
+}
+
+/// Whoever sees nothing move presses Tab again and again, and would find them all at the prompt.
+#[test]
+fn tab_in_a_panel_just_opened_pinned_moves_in_it_and_never_reaches_the_shell() {
+    let mut app = App::open("tab");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    for (session, pane) in [("garden", 2), ("barn", 3), (first, 1)] {
+        if session != first {
+            app.run(&["new", "-d", "-s", session]);
+        }
+        app.call_panel();
+        app.say(&format!("keys {}", &session[..4]));
+        app.enter_until(&[session]);
+        app.until("to have a window before this one, and another before that", &[session], pane);
+    }
+    let there = app.write_down("first");
+    app.pin_panel();
+    app.press("48 \t", "");
+    app.enter();
+    app.until("one before the last", &["garden"], 2);
+    app.call_panel();
+    app.enter();
+    app.until("back", &[first], 1);
+    app.pin_panel(); // closes it
+    app.pin_panel();
+    for _ in 0..3 {
+        app.press("48 \t", "");
+    }
+    app.say("down 53 \u{1b}");
+    app.say("up 53 \u{1b}");
+    app.until_written(&there, "end\n");
+    app.until_pinned(true);
+}
+
+#[test]
+fn the_key_that_pins_the_panel_is_told_to_no_program() {
     let mut app = App::open("pinned");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
@@ -465,10 +582,11 @@ fn a_pinned_panel_is_remembered_and_one_key_lets_it_go() {
     app.say("again 35 p shift+command"); // held a little long
     app.say("up 35 p shift+command");
     app.until_pinned(true);
-    app.call_panel();
-    app.press("35 p", "shift+command");
+    app.say("down 35 p shift+command");
+    app.say("again 35 p shift+command");
+    app.say("up 35 p shift+command");
     app.until_pinned(false);
-    app.press("35 p", "shift+command");
+    app.pin_panel();
     app.until_pinned(true);
     app.say("down 53 \u{1b}");
     app.say("up 53 \u{1b}");

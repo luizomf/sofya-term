@@ -35,7 +35,7 @@ pub enum Shortcut {
     Row,
     /// Opens the panel with every session, or closes it.
     Panel,
-    /// Has it stay there, or go.
+    /// Opens it to stay there, or has the open one stay, or closes one that stays.
     Pin,
     /// Opens the list of emoji and symbols.
     Emoji,
@@ -87,7 +87,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("b") if command && modifiers.shift_key() => Shortcut::Row,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
-        Logical::Character("p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
+        // S as in sidebar.
+        Logical::Character("s" | "p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),

@@ -555,8 +555,8 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let [left, _, width, _] = frame.area;
     let [top, bottom] = frame.foot;
     let baseline = look.small.baseline(top, bottom - top);
-    let pin = if shown.is_pinned { "unpin" } else { "pin" };
-    let keys = [if shown.field.typing { ("⌘↵", "new tab") } else { ("⌘P", "search") }, ("⇧⌘P", pin)];
+    let pin = if shown.is_pinned { "close" } else { "pin" };
+    let keys = [if shown.field.typing { ("⌘↵", "new tab") } else { ("⌘P", "search") }, ("⇧⌘S", pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
     for (key, what) in keys.into_iter().rev() {
         for (text, gap) in [(what, KEY), (key, KEYS)] {
