@@ -25,15 +25,19 @@ fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) 
     None
 }
 
-/// After this one went to sleep: to where somebody was last, and first in this tab. Then to those where nobody was
-/// yet, such as what a command opened out of sight: the ones of this session, and of the others.
+/// After this one went to sleep: to where somebody was last that this tab can show, or to one of this session where
+/// nobody was yet, such as what a command opened out of sight. Only then to another tab, and to the rest.
 pub fn after_sleep(panes: &[Pane], slept: &Pane, taken: &HashSet<String>, awake: impl Fn(u32) -> bool) -> Option<u32> {
     let here = |pane: &Pane| pane.session == slept.session || !taken.contains(&pane.session);
-    let next = last_awake(panes, |pane| pane.number != slept.number && here(pane), &awake);
-    let next = next.or_else(|| last_awake(panes, |pane| !here(pane), &awake));
-    let mut new: Vec<_> = panes.iter().filter(|pane| pane.visited == 0 && pane.number != slept.number).collect();
-    new.sort_by_key(|pane| (pane.session != slept.session, !here(pane)));
-    next.or_else(|| new.into_iter().find(|pane| awake(pane.number))).map(|pane| pane.number)
+    let new = |free: &dyn Fn(&Pane) -> bool| {
+        panes.iter().find(|pane| pane.visited == 0 && pane.number != slept.number && free(pane) && awake(pane.number))
+    };
+    last_awake(panes, |pane| pane.number != slept.number && here(pane), &awake)
+        .or_else(|| new(&|pane| pane.session == slept.session))
+        .or_else(|| last_awake(panes, |pane| !here(pane), &awake))
+        .or_else(|| new(&here))
+        .or_else(|| new(&|_| true))
+        .map(|pane| pane.number)
 }
 
 /// After the last window of a session ended. With none awake, back to the session before this one, asleep.
@@ -107,14 +111,15 @@ mod tests {
     }
 
     #[test]
-    fn those_where_nobody_was_come_after_the_others_and_the_ones_of_the_session_first() {
+    fn one_of_the_session_where_nobody_was_comes_before_another_tab_and_the_rest_after() {
         let mut panes = panes();
         let new = |number, session: &str| Pane { number, session: session.into(), order: number, ..Pane::default() };
         panes.extend([new(7, "a"), new(8, "a"), new(9, "e")]);
         let next =
             |awake: &[u32]| after_sleep(&panes, &panes[1], &taken(&["a", "b", "d"]), |pane| awake.contains(&pane));
-        assert_eq!(next(&[3, 6, 7, 8, 9]), Some(3), "somebody was there, though another tab shows it");
-        assert_eq!(next(&[2, 6, 7, 8, 9]), Some(7));
+        assert_eq!(next(&[1, 3, 5, 6, 7, 8, 9]), Some(5), "somebody was there, and no tab shows it");
+        assert_eq!(next(&[3, 6, 7, 8, 9]), Some(7), "in this tab, though somebody was in the other");
+        assert_eq!(next(&[3, 6, 9]), Some(3));
         assert_eq!(next(&[2, 6, 9]), Some(9), "no tab shows it");
         assert_eq!(next(&[2, 6]), Some(6));
     }
