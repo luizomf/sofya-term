@@ -136,6 +136,7 @@ sofya capture-pane -t $pane --output             # what that printed
 sofya type -t $pane --enter --no-wait 'npm start'
 sofya wait-window -t $pane --text 'Listening' --timeout 60
 sofya send-keys -t $pane C-c
+sofya kill-window -t $pane                       # or it stays, with its shell
 ```
 
 An agent that knows tmux needs only this in its instructions, `CLAUDE.md` or `AGENTS.md`:
@@ -144,7 +145,7 @@ An agent that knows tmux needs only this in its instructions, `CLAUDE.md` or `AG
 
 `%17` is safe to keep: no other window ever gets that number, while `notes:2` is another one when the row changes. A window that
 was opened with `-d`, or where one of these commands typed or waited, stays in the list until its shell ends or somebody ends
-it, even if it was in a tab that is closed.
+it, even if it was in a tab that is closed: `sofya kill-window -t $pane` when there is nothing more to do with it.
 
 **Waiting** ends when the other window stops, and prints how:
 

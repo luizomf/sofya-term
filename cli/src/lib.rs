@@ -175,7 +175,10 @@ pub fn run(words: &[OsString]) -> Outcome {
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
         Err(Failure::Held) => {
-            eprintln!("sofya: somebody is typing there, and nothing was typed: --timeout waits longer");
+            eprintln!(
+                "sofya: nothing was typed, since somebody has begun a line there. --timeout waits longer for it; if it was \
+                 only left there, send-keys C-c lets go of it, and --anyway types all the same"
+            );
             Outcome::Over(ExitCode::from(HELD))
         }
         Err(Failure::Late) => {
