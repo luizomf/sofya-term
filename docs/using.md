@@ -20,6 +20,7 @@ The app opens from Applications or the Dock. From a shell in Sofya, or with the 
 sofya                                  # the shells you left, or a new one
 sofya -e ssh somewhere                 # something else than your shell
 sofya attach -t notes                  # the session with this name
+sofya a                                # the last session you were in
 sofya --font-size 24
 sofya --shot window.ppm                # no window: a picture of it after two seconds
 sofya --help                           # the other options
@@ -35,8 +36,9 @@ running don't.
 ## Sessions and windows
 
 A window is one shell with its screen. A session is a name for windows that belong together, and each tab shows
-one session: with a second window, a row at the bottom lists them. macOS calls a window what holds the tabs, and here
-that's a window of the app.
+one session at a time. The row at the bottom lists its windows, `code:1 tests:2`, and has the name of the session at the
+right: with `docs` there, the second one is `docs:2` for every command. macOS calls a window what holds the tabs, and
+here that's a window of the app.
 
 Where the key begins with Control B, let go of it and then press the other.
 
@@ -46,6 +48,9 @@ Where the key begins with Control B, let go of it and then press the other.
 | open a session in a tab, in a window of the app | Command T, Command N | `sofya new-session` |
 | go to a window | Control B and `1` to `9`, or a click | `sofya attach -t notes:2` |
 | go to the next, the one before, the last one you were in | Control B `n`, `p`, `l` | |
+| go to another session in this tab | | `sofya attach -t notes` |
+| go back to the session that this tab had before | Control B `L` | `sofya attach`, to the last you were in |
+| move a window along the row | Control B `<` and `>`, or drag it | `sofya swap-window -s 4 -t 2` |
 | name a window, the session | Control B `,` and `$` | `sofya rename-window`, `rename-session` |
 | put a window to sleep, and wake it by going there | Control B `x` | `sofya sleep-window` |
 | end a window for good | `exit`, Control B `&` or Shift Command W | `sofya kill-window` |
@@ -58,6 +63,14 @@ Closing a tab ends nothing: its windows go on, out of sight. Sleeping ends the s
 its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
+`sofya new` and `sofya attach` change the tab where you type them, and the session that was there goes on without one. A
+session that has a tab is shown there. Only Command T adds one, and so does a command from elsewhere: another
+terminal, a tmux, a script.
+
+A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same tab.
+If only another tab has one, it takes you there, and with nothing awake you stay. When the last window of a session ends, its
+tab goes back the same way. One that you opened with Command T and that never had another session closes instead.
+
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
 With tmux, ssh, mosh, screen or zellij in front, Control B goes to that program. For any other, press it twice
@@ -67,8 +80,10 @@ Quitting puts every window to sleep, and asks first if something runs or a sessi
 all running. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
 where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
 
-The commands work with the app closed too, and `sofya --help` has their options. `-t` takes a session, `session:2`, `session:name`
-or the number that `list-windows` shows (`%17`), always exact; without it, it's the window where you type. `new-window -d` opens
+The commands work with the app closed too, and `sofya --help` has their options. The beginning of one is enough when no
+other has it: `sofya a -t notes`. `-t` takes a session, `session:2`, `session:name`
+or the number that `list-windows` shows (`%17`), always exact, and only `2` for a window of the session where you type; without
+it, it's the window where you type. `swap-window` leaves you in the window where you are, `-d` or not. `new-window -d` opens
 one without showing it: with no command it sleeps, and a command there gets few variables, none of them from your shell.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build

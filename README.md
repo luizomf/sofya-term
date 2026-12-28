@@ -39,7 +39,9 @@ always (`exit`), or press Shift Command W. A tab can hold many windows, as in tm
 | --- | --- |
 | Command T, Command N | a new session in a tab, in a window of the app |
 | Control B, then `c` | another window in this session |
-| Control B, then `x` | put this window to sleep; going to it wakes it |
+| Control B, then `L` | back to the session that this tab had before |
+| Control B, then `<` or `>` | move this window along the row; dragging it does too |
+| Control B, then `x` | put this window to sleep and go back to the last one; going to it wakes it |
 | Command 1 to 9, Control Tab | go to another tab |
 | Command W | close the tab; the shell goes on |
 | Shift Command W | end the window that shows, for good |

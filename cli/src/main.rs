@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     }
     match run(&arguments) {
         Outcome::Over(code) => code,
-        Outcome::Show(pane) => {
+        Outcome::Show { pane, .. } => {
             eprintln!("sofya: %{pane} is there, and there's no app here to show it");
             ExitCode::FAILURE
         }

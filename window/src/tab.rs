@@ -9,7 +9,7 @@ use crate::{
     door::{Ask, Caller},
     keys::Shortcut,
     link::News,
-    saved::SavedTab,
+    saved::{SavedTab, Spot},
     view::View,
 };
 
@@ -44,16 +44,24 @@ pub struct Tab {
     pub views: Vec<View>,
     /// The one that shows when the tab does.
     pub front: usize,
+    /// What it showed before this session.
+    pub before: Option<Spot>,
 }
 
 impl Tab {
     /// None if there's no such session.
-    pub fn new(SavedTab { session: name, pane }: &SavedTab, panes: &[Pane]) -> Option<Self> {
+    pub fn new(SavedTab { session: name, pane, before }: &SavedTab, panes: &[Pane]) -> Option<Self> {
         static COUNT: AtomicU64 = AtomicU64::new(1);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
         let views: Vec<_> = session(panes, name).cloned().map(View::new).collect();
         let front = views.iter().position(|view| view.pane.number == *pane).unwrap_or(0);
-        (!views.is_empty()).then(|| Self { id, session: name.clone(), views, front })
+        (!views.is_empty()).then(|| Self { id, session: name.clone(), views, front, before: before.clone() })
+    }
+
+    /// Shows the session of another in its place of the row, and remembers its own, unless that ended.
+    pub fn turn_to(&mut self, other: Self) {
+        let own = self.views.get(self.front).map(|view| Spot { session: self.session.clone(), pane: view.pane.number });
+        *self = Self { id: self.id, before: own, ..other };
     }
 
     pub fn view(&self) -> &View {
@@ -65,7 +73,7 @@ impl Tab {
     }
 
     pub fn saved(&self) -> SavedTab {
-        SavedTab { session: self.session.clone(), pane: self.view().pane.number }
+        SavedTab { before: self.before.clone(), ..(&self.view().pane).into() }
     }
 
     /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since one that can't be read is no
@@ -88,14 +96,14 @@ impl Tab {
         self.views.extend(before.into_iter().filter(|view| is_there(view.pane.number)));
         self.views.sort_by_key(|view| (view.pane.order, view.pane.number));
         let place = self.views.iter().position(|view| Some(view.pane.number) == front);
-        self.front = place.unwrap_or_else(|| self.next_after(None));
+        self.front = place.unwrap_or_else(|| self.next());
         place.is_some()
     }
 
-    /// Which one to go to when this one ends or sleeps: the last that somebody was in, awake ones first.
-    pub fn next_after(&self, gone: Option<usize>) -> usize {
-        let others = self.views.iter().enumerate().filter(|(index, _)| Some(*index) != gone);
-        others.max_by_key(|(_, view)| (view.is_awake(), view.pane.visited)).map_or(0, |(index, _)| index)
+    /// Which one to go to when the one in front ended: the last that somebody was in, awake ones first.
+    fn next(&self) -> usize {
+        let views = self.views.iter().enumerate();
+        views.max_by_key(|(_, view)| (view.is_awake(), view.pane.visited)).map_or(0, |(index, _)| index)
     }
 
     /// The one that somebody was in before the one in front.
@@ -156,7 +164,7 @@ mod tests {
     }
 
     fn tab(panes: &[Pane], front: u32) -> Tab {
-        Tab::new(&SavedTab { session: "a".into(), pane: front }, panes).unwrap()
+        Tab::new(&SavedTab { session: "a".into(), pane: front, before: None }, panes).unwrap()
     }
 
     fn numbers(tab: &Tab) -> Vec<u32> {
@@ -208,7 +216,7 @@ mod tests {
         }
         let panes = list.read().unwrap();
         for session in sofya_panes::sessions(&panes) {
-            let mut tab = Tab::new(&SavedTab { session: session.into(), pane: 0 }, &panes).unwrap();
+            let mut tab = Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &panes).unwrap();
             tab.listen(&list, |_| ());
             assert!(tab.follow(&panes, |_| false) && !tab.views.iter().any(View::is_awake));
         }
@@ -219,14 +227,34 @@ mod tests {
     #[test]
     fn after_one_that_ends_comes_one_that_is_awake() {
         let panes = [pane(1, "a", 9), pane(2, "a", 1), pane(3, "a", 2), pane(4, "a", 10)];
+        let mut asleep = tab(&panes, 4);
+        assert_eq!(asleep.last(), 0);
+        assert!(!asleep.follow(&panes[..3], |_| false));
+        assert_eq!(asleep.front, 0, "they all sleep");
         let mut tab = tab(&panes, 4);
-        assert_eq!((tab.next_after(Some(3)), tab.last()), (0, 0), "they all sleep");
         let _servers = [1, 2].map(|index| wake(&mut tab.views[index]));
-        assert_eq!(tab.next_after(Some(3)), 2);
         assert_eq!(tab.last(), 0, "that's where its user was, awake or not");
-        let mut alone = Tab::new(&SavedTab { session: "a".into(), pane: 1 }, &panes[..1]).unwrap();
-        assert_eq!((alone.next_after(Some(0)), alone.last()), (0, 0));
-        assert!(!alone.view_mut().rang);
+        assert!(!tab.follow(&panes[..3], |_| false));
+        assert_eq!(tab.front, 2);
+    }
+
+    #[test]
+    fn a_tab_that_shows_another_session_is_the_same_tab_and_knows_where_it_was() {
+        let mut panes = [pane(1, "a", 3), pane(2, "a", 9), pane(3, "b", 1)];
+        let mut tab = tab(&panes, 2);
+        let id = tab.id;
+        let other = |session: &str| Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &panes);
+        tab.turn_to(other("b").unwrap());
+        assert_eq!((tab.id, tab.session.as_str(), numbers(&tab)), (id, "b", vec![3]));
+        assert_eq!(tab.before, Some(Spot { session: "a".into(), pane: 2 }));
+        assert_eq!(Tab::new(&tab.saved(), &panes).unwrap().before, tab.before, "the next time too");
+        assert!(!tab.follow(&panes[..2], |_| false));
+        tab.turn_to(other("a").unwrap());
+        assert_eq!((tab.id, tab.session.as_str(), tab.before.is_none()), (id, "a", true), "b is gone");
+        panes.swap(0, 1);
+        (panes[0].order, panes[1].order) = (1, 2);
+        assert!(tab.follow(&panes[..2], |_| false));
+        assert_eq!((numbers(&tab), tab.view().pane.number), (vec![2, 1], 1), "in another order, the same one in front");
     }
 
     #[test]

@@ -163,6 +163,83 @@ fn names_change_and_two_sessions_never_have_the_same() {
 }
 
 #[test]
+fn windows_change_places_as_whoever_uses_tmux_types_it() {
+    let home = Home::new("swap");
+    home.run(&["new", "-d", "-s", "a", "-n", "one"]).unwrap();
+    for name in ["two", "three", "four"] {
+        home.run(&["neww", "-d", "-t", "a", "-n", name]).unwrap();
+    }
+    home.run(&["new", "-d", "-s", "b"]).unwrap();
+    let row = || {
+        let names = names(&home.panes());
+        names.iter().filter_map(|name| name.strip_prefix("a:")).collect::<Vec<_>>().join(" ")
+    };
+    for (line, wanted) in [
+        (&["swapw", "-t3"][..], "three two one four"), // typed in the first
+        (&["swapw", "-t3", "-s4", "-d"], "three two four one"),
+        (&["swap-window", "-s", "1", "-t", "4", "-d"], "one two four three"),
+        (&["swap", "-d", "-t", "a:two"], "two one four three"),
+        (&["swapw", "-s:four", "-t%1"], "two four one three"),
+        (&["swapw", "-t2"], "two one four three"),
+        (&["swapw"], "two one four three"),
+    ] {
+        assert_eq!(home.run_in(Some(1), line), Ok(String::new()), "{line:?}");
+        assert_eq!(row(), wanted, "{line:?}");
+    }
+    home.run(&["swapw", "-s", "a:1", "-t", "a:4"]).unwrap();
+    assert_eq!(row(), "three one four two", "from anywhere");
+    for (line, code, why) in [
+        (&["swapw", "-t9"][..], 1, "sofya: there's no window 9 in the session a"),
+        (&["swapw", "-t", "b"], 1, "sofya: a:2 and b:1 are in two sessions, and a window stays in its own"),
+        (&["swapw", "-r", "-t1"], 2, "sofya: swap-window doesn't know -r; "),
+    ] {
+        let (found, said) = home.run_in(Some(1), line).unwrap_err();
+        assert!(found == code && said.starts_with(why), "{line:?}: {found}, {said}");
+    }
+    assert_eq!(home.run(&["swapw", "-t", "a:3"]).unwrap_err().0, 2, "typed nowhere, which is the other?");
+    assert_eq!(row(), "three one four two");
+}
+
+/// What it shows is said where there's no app.
+#[test]
+fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
+    let home = Home::new("last");
+    let shown = |pane, line: &[&str]| home.run_in(pane, line).unwrap_err();
+    assert_eq!(shown(None, &["a"]), (1, "sofya: there are no sessions".into()));
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    assert_eq!(shown(Some(1), &["a"]), (1, "sofya: a is the only session".into()));
+    home.run(&["neww", "-d", "-t", "a"]).unwrap();
+    for session in ["b", "c"] {
+        home.run(&["new", "-d", "-s", session]).unwrap();
+    }
+    for pane in [4, 3, 2, 1] {
+        home.list.visit(pane).unwrap();
+    }
+    for (pane, line, wanted) in [
+        (None, &["a"][..], 1),
+        (Some(1), &["a"], 3),
+        (Some(3), &["attach"], 1),
+        (Some(1), &["a", "-t", "c"], 4),
+        (Some(1), &["a", "-t2"], 2),
+        (Some(1), &["switchc", "-t", "a"], 1),
+    ] {
+        let (code, said) = shown(pane, line);
+        assert!(code == 1 && said.starts_with(&format!("sofya: %{wanted} is there")), "{pane:?} {line:?}: {said}");
+    }
+}
+
+#[test]
+fn the_beginning_of_a_command_is_enough_and_an_unclear_one_says_what_it_may_be() {
+    let home = Home::new("begins");
+    home.run(&["new-s", "-d", "-s", "a"]).unwrap();
+    assert_eq!(home.run(&["list-s"]).unwrap(), "a: 1 window, 0 awake");
+    let (code, why) = home.run(&["kill", "-t", "a"]).unwrap_err();
+    assert!(code == 2 && why.contains("kill may be any of these: kill-session, kill-window, kill-pane"), "{why}");
+    assert_eq!(home.panes().len(), 1);
+    assert!(home.run(&["lss"]).unwrap_err().1.starts_with("Commands for sessions"));
+}
+
+#[test]
 fn what_makes_no_sense_changes_nothing_and_says_why() {
     let home = Home::new("wrong");
     home.run(&["new", "-d", "-s", "abc"]).unwrap();
@@ -209,6 +286,7 @@ fn one_that_cannot_be_read_shows_and_nobody_ends_another_in_its_place() {
     for line in [&["list-windows", "-a"][..], &["list-windows", "-t", "b"]] {
         let listed = home.run(line).unwrap();
         assert!(listed.lines().last().unwrap().starts_with("- %2 damaged - "), "{listed}");
+        assert!(listed.contains("b:- %4 asleep"), "b:1 is refused too: {listed}");
     }
     let (code, why) = home.run(&["kill-window", "-t", "a:2"]).unwrap_err();
     assert!(code == 1 && why.contains("%2 can't be read, and may have been a:2"), "{why}");

@@ -21,7 +21,7 @@ use winit::{
 };
 
 use crate::{
-    Outcome,
+    Outcome, back,
     build::Build,
     door::{self, Ask, Caller, door},
     keys::{Shortcut, without_window},
@@ -149,7 +149,17 @@ impl App {
 
     /// Those that have a tab.
     fn sessions(&self) -> HashSet<String> {
-        self.windows.iter().flat_map(TerminalWindow::sessions).map(ToOwned::to_owned).collect()
+        self.tabs().map(|tab| tab.session.clone()).collect()
+    }
+
+    fn tabs(&self) -> impl Iterator<Item = &Tab> {
+        self.windows.iter().flat_map(TerminalWindow::tabs)
+    }
+
+    /// The same, by the names that they have in this list.
+    fn taken(&self, panes: &[Pane]) -> HashSet<String> {
+        let shown = self.tabs().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
+        back::sessions_of(panes, &shown)
     }
 
     /// The list, and a word about what can't be read in it, once: no tab shows that.
@@ -198,7 +208,7 @@ impl App {
     fn begin(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         self.remember()?;
         if let Some(pane) = self.options.show.take() {
-            return self.show(events, pane);
+            return self.show(events, pane, None);
         }
         if self.options.command.is_empty() {
             return self.open_all(events);
@@ -210,7 +220,7 @@ impl App {
     /// A new session in a window of its own.
     fn open_new(&mut self, events: &ActiveEventLoop, area: Option<Area>, request: SpawnRequest) -> Outcome<()> {
         let pane = begin(&self.list, request)?;
-        let tabs = vec![SavedTab { session: pane.session, pane: pane.number }];
+        let tabs = vec![SavedTab::from(&pane)];
         self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?)
     }
 
@@ -222,19 +232,23 @@ impl App {
         self.open_new(events, area, request)
     }
 
-    /// Shows a pane where its session has a tab, or in a new one of the window used last. That's where a command
-    /// was typed, if it was in one of ours.
-    fn show(&mut self, events: &ActiveEventLoop, pane: u32) -> Outcome<()> {
+    /// Shows a pane where its session has a tab. If it has none, the tab with the pane `from` shows it, or a new one
+    /// of the window used last.
+    fn show(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<()> {
         let panes = self.list.read()?;
-        let session = panes.iter().find(|one| one.number == pane).map(|pane| pane.session.clone());
-        let tab = SavedTab { session: session.ok_or_else(|| format!("there's no window %{pane}"))?, pane };
+        let found = panes.iter().find(|one| one.number == pane);
+        let tab = SavedTab::from(found.ok_or_else(|| format!("there's no window %{pane}"))?);
         self.follow_list(&panes, true); // it may be newer than what the windows know
         self.drop_empty();
-        let shown = self.windows.iter_mut().position(|window| window.go_to(pane));
+        let mut shown = self.windows.iter_mut().position(|window| window.go_to(pane));
+        if let Some(from) = from.filter(|_| shown.is_none()) {
+            let turn = |window: &mut TerminalWindow| Tab::new(&tab, &panes).is_some_and(|tab| window.turn(from, tab));
+            shown = self.windows.iter_mut().position(turn);
+        }
         let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
         let index = shown.or(used).or_else(|| self.windows.len().checked_sub(1));
+        self.forget_closed(&tab.session);
         if shown.is_none() {
-            self.forget_closed(&tab.session);
             match (index.map(|index| &mut self.windows[index]), Tab::new(&tab, &panes)) {
                 (Some(window), Some(tab)) => window.add(tab, window.next()),
                 _ => self.open(events, SavedWindow { tabs: vec![tab], ..SavedWindow::default() }, &panes)?,
@@ -257,9 +271,41 @@ impl App {
         self.saved.windows.retain(|window| !window.tabs.is_empty());
     }
 
-    /// Has the windows follow the list.
+    /// Has the windows follow the list. When a session ends, its tab goes back to another. One that never showed
+    /// another closes, as whoever opened it for a moment expects, unless it's the only one.
     fn follow_list(&mut self, panes: &[Pane], asked: bool) {
-        self.windows.iter_mut().for_each(|window| window.sync(panes, asked));
+        let mut taken = self.taken(panes);
+        let is_only = self.tabs().count() == 1;
+        // Another app may show what has no tab here.
+        let is_alone = self.keeper.is_some();
+        let list = &self.list;
+        let mut back = |tab: &Tab| {
+            let goes = is_alone && (is_only || tab.before.is_some());
+            let awake = |pane| list.process(pane).is_some();
+            let next = goes.then(|| back::after_end(panes, tab.before.as_ref(), &taken, awake)).flatten()?;
+            taken.insert(next.session.clone());
+            Some(next.into())
+        };
+        self.windows.iter_mut().for_each(|window| window.sync(panes, asked, &mut back));
+    }
+
+    /// Goes to where somebody was before this window, which went to sleep. With nothing awake it stays there.
+    fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
+        let mut panes = self.list.read()?;
+        let Some(slept) = panes.iter().find(|pane| pane.number == slept).cloned() else { return Ok(()) };
+        if self.keeper.is_none() {
+            panes.retain(|pane| pane.session == slept.session); // another app may show the others
+        }
+        let next = back::after_sleep(&panes, &slept, &self.taken(&panes), |pane| self.list.process(pane).is_some());
+        next.map_or(Ok(()), |next| self.show(events, next, Some(slept.number)))
+    }
+
+    /// Goes to the session that the tab with this pane showed before, if there's one.
+    fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
+        let panes = self.list.read()?;
+        let tab = self.tabs().find(|tab| tab.has(from));
+        let next = tab.and_then(|tab| back::before(&panes, &tab.session, tab.before.as_ref(), &self.taken(&panes)));
+        next.map_or(Ok(()), |next| self.show(events, next, Some(from)))
     }
 
     /// The same, as it is now.
@@ -326,8 +372,9 @@ impl App {
             return;
         }
         let done = match ask {
-            Ask::Open(request) => begin(&self.list, request).and_then(|pane| self.show(events, pane.number)),
-            Ask::Show(pane) => self.show(events, pane),
+            Ask::Open(request) => begin(&self.list, request).and_then(|pane| self.show(events, pane.number, None)),
+            Ask::Show(pane) => self.show(events, pane, None),
+            Ask::Go { pane, from } => self.show(events, pane, Some(from)),
             Ask::Door => Ok(()),
         };
         caller.answer(&done); // it's for them to say what went wrong
@@ -342,7 +389,7 @@ impl App {
             // It may have another name by now, or another window in front.
             for tab in &mut window.tabs {
                 let pane = panes.iter().find(|pane| pane.number == tab.pane).or_else(|| current(&panes, &tab.session));
-                *tab = pane.map_or_default(|pane| SavedTab { session: pane.session.clone(), pane: pane.number });
+                *tab = pane.map_or_default(|pane| SavedTab { before: tab.before.take(), ..pane.into() });
             }
             let tabs = window.tabs.iter().filter(|tab| !taken.contains(&tab.session));
             let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &panes)).collect();
@@ -484,7 +531,7 @@ impl ApplicationHandler<AppEvent> for App {
             // macOS brings the app to the front by itself, but not the right window.
             AppEvent::Called(pane) => {
                 // It may have ended meanwhile, and then there's nothing to show or to say.
-                let _ = pane.parse().map(|pane| self.show(events, pane));
+                let _ = pane.parse().map(|pane| self.show(events, pane, None));
                 self.settle(events, Ok(()));
             }
             AppEvent::Dropped(id, text) => {
@@ -541,16 +588,22 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, opened);
             }
             Some(Wish::Sleep) => {
-                let slept = window.end_window(Fate::Sleep);
-                self.settle(events, slept);
+                let (pane, slept) = (window.view().pane.number, window.end_window(Fate::Sleep));
+                let left = slept.and_then(|sleeps| if sleeps { self.leave(events, pane) } else { Ok(()) });
+                self.settle(events, left);
+            }
+            Some(Wish::GoBack) => {
+                let pane = window.view().pane.number;
+                let went = self.go_back(events, pane);
+                self.settle(events, went);
             }
             Some(Wish::End) => {
-                let ended = window.end_window(Fate::End).and_then(|()| self.refresh(true));
+                let ended = window.end_window(Fate::End).and_then(|_| self.refresh(true));
                 self.settle(events, ended);
             }
             Some(Wish::OpenTab) => {
                 let begun = begin(&self.list, window.spawn_request());
-                let opened = begun.and_then(|pane| self.show(events, pane.number));
+                let opened = begun.and_then(|pane| self.show(events, pane.number, None));
                 self.settle(events, opened);
             }
             Some(Wish::Open) => {

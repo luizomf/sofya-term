@@ -8,14 +8,15 @@ mod options;
 use std::{
     env,
     ffi::{OsStr, OsString},
-    io::{self, Write as _},
+    io::{self, IsTerminal as _, Write as _},
     path::{self, Path, PathBuf},
     process::ExitCode,
 };
 
 use options::Given;
 use sofya_panes::{
-    List, Pane, Start, check_session, current, find, free_session, index, name_after, readable, session, sessions,
+    List, Pane, Start, address, check_session, current, find, find_from, free_session, name_after, readable, session,
+    sessions,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -32,8 +33,11 @@ const PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 #[derive(Debug)]
 pub enum Outcome {
     Over(ExitCode),
-    /// It's for the app to show this pane now.
-    Show(u32),
+    /// It's for the app to show this pane now, in the tab of the pane where somebody typed it, if it was in one.
+    Show {
+        pane: u32,
+        from: Option<u32>,
+    },
 }
 
 enum Failure {
@@ -60,21 +64,61 @@ impl From<io::Error> for Failure {
 /// None when there's nothing to show.
 type Done = Result<Option<u32>, Failure>;
 
-/// Whether `sofya` was given one of the commands.
+type Command = fn(&List, &[OsString]) -> Done;
+
+/// Each with its name, and its short one if it has one.
+const COMMANDS: [(&str, &str, Command); 14] = [
+    ("list-sessions", "ls", list_sessions),
+    ("list-windows", "lsw", list_windows),
+    ("list-panes", "lsp", list_panes),
+    ("new-session", "new", new_session),
+    ("new-window", "neww", new_window),
+    ("rename-session", "rename", rename_session),
+    ("rename-window", "renamew", rename_window),
+    ("swap-window", "swapw", swap_window),
+    ("kill-session", "", kill_session),
+    ("kill-window", "killw", kill_window),
+    ("kill-pane", "killp", kill_window),
+    ("sleep-window", "", sleep_window),
+    ("attach-session", "attach", attach),
+    ("switch-client", "switchc", attach),
+];
+
+/// The command with this name, or with this short one, or else those whose name begins so.
+fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
+    if name.is_empty() {
+        return vec![];
+    }
+    let whole = COMMANDS.iter().find(|(long, short, _)| [*long, *short].contains(&name));
+    let begun = || COMMANDS.iter().filter(|(long, ..)| long.starts_with(name)).collect();
+    whole.map_or_else(begun, |one| vec![one])
+}
+
+/// Whether `sofya` was given one of the commands, or the beginning of some.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| command(name).is_some())
+    name.to_str().is_some_and(|name| !commands(name).is_empty())
 }
 
 /// Runs the first word as a command, with the others. What goes wrong it says by itself.
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let command = name.to_str().and_then(command);
-    let command = command.ok_or_else(|| Failure::Usage(format!("unknown command {}", name.display())));
-    match command.and_then(|command| command(&List::open()?, arguments)) {
+    let done = match name.to_str().map_or_default(commands).as_slice() {
+        [] => Err(Failure::Usage(format!("unknown command {}", name.display()))),
+        [(.., command)] => List::open().map_err(Into::into).and_then(|list| {
+            // Only a person changes what a tab shows: a script has no terminal to type in.
+            let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
+            Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
+        }),
+        several => {
+            let names: Vec<_> = several.iter().map(|(name, ..)| *name).collect();
+            Err(Failure::Usage(format!("{} may be any of these: {}", name.display(), names.join(", "))))
+        }
+    };
+    match done {
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
-        Ok(Some(pane)) => Outcome::Show(pane),
+        Ok(Some((pane, from))) => Outcome::Show { pane, from },
         Err(Failure::Usage(why)) => {
             eprintln!("sofya: {why}; sofya --help says how");
             Outcome::Over(ExitCode::from(2))
@@ -85,23 +129,6 @@ pub fn run(words: &[OsString]) -> Outcome {
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
     }
-}
-
-fn command(name: &str) -> Option<fn(&List, &[OsString]) -> Done> {
-    Some(match name {
-        "ls" | "list-sessions" => list_sessions,
-        "lsw" | "list-windows" => list_windows,
-        "lsp" | "list-panes" => list_panes,
-        "new" | "new-session" => new_session,
-        "neww" | "new-window" => new_window,
-        "rename-session" => rename_session,
-        "renamew" | "rename-window" => rename_window,
-        "kill-session" => kill_session,
-        "killw" | "kill-window" | "killp" | "kill-pane" => kill_window,
-        "sleep-window" => sleep_window,
-        "attach" | "attach-session" | "switchc" | "switch-client" => attach,
-        _ => return None,
-    })
 }
 
 fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {
@@ -125,11 +152,21 @@ fn parse_name(command: &str, arguments: &[OsString]) -> Result<(Given, String), 
     Ok((given, name))
 }
 
-/// The one that `-t` names, or where this was typed.
+/// The one that `-t` names, by its session, or where this was typed.
 fn target<'a>(list: &List, panes: &'a [Pane], given: &Given) -> Result<&'a Pane, Failure> {
-    if let Some(target) = given.text('t').map_err(Failure::Usage)? {
-        return Ok(find(panes, target)?);
-    }
+    let target = given.text('t').map_err(Failure::Usage)?;
+    target.map_or_else(|| own(list, panes), |target| Ok(find(panes, target)?))
+}
+
+/// The window that this option names, which may leave out the session where this was typed.
+fn window<'a>(list: &List, panes: &'a [Pane], given: &Given, option: char) -> Result<&'a Pane, Failure> {
+    let own = own(list, panes);
+    let Some(target) = given.text(option).map_err(Failure::Usage)? else { return own };
+    Ok(find_from(panes, target, own.ok().map(|pane| pane.session.as_str()))?)
+}
+
+/// Where this was typed.
+fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
     // Inside tmux it's the one where the server of that tmux began, which may be another by now.
     let own = env::var("SOFYA_PANE").ok().filter(|_| env::var_os("TMUX").is_none());
     let own =
@@ -177,7 +214,7 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-panes", arguments, "as", "t")?;
     let panes = list.read_all()?;
-    let target = if given.has('a') { None } else { Some(target(list, &panes, &given)?) };
+    let target = if given.has('a') { None } else { Some(window(list, &panes, &given, 't')?) };
     let wanted = |pane: &&Pane| {
         target.is_none_or(|one| if given.has('s') { pane.session == one.session } else { pane.number == one.number })
     };
@@ -196,7 +233,7 @@ fn line(list: &List, panes: &[Pane], pane: &Pane) -> String {
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
     let awake = if status.is_some() { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    format!("{}:{} %{} {awake} {program} {folder}{name}", pane.session, index(panes, pane), pane.number)
+    format!("{} %{} {awake} {program} {folder}{name}", address(panes, pane), pane.number)
 }
 
 fn short(folder: &Path) -> String {
@@ -248,8 +285,9 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
         list.start(&pane, how)?;
     }
     if given.has('P') {
-        let panes = list.read()?;
-        say([format!("{}:{}", pane.session, index(&panes, &pane))])?;
+        // For somebody's -t, which needs its number while the other name says nothing.
+        let address = address(&list.read_all()?, &pane);
+        say([if address.ends_with('-') { format!("%{}", pane.number) } else { address }])?;
     }
     Ok(shows.then_some(pane.number))
 }
@@ -304,7 +342,7 @@ fn rename_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn rename_window(list: &List, arguments: &[OsString]) -> Done {
     let (given, name) = parse_name("rename-window", arguments)?;
-    let number = target(list, &list.read_all()?, &given)?.number;
+    let number = window(list, &list.read_all()?, &given, 't')?.number;
     if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(unreadable(number)) }
 }
 
@@ -323,27 +361,43 @@ fn kill_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn kill_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-window", arguments, "", "t")?;
-    list.kill(target(list, &list.read_all()?, &given)?.number)?;
+    list.kill(window(list, &list.read_all()?, &given, 't')?.number)?;
     Ok(None)
+}
+
+/// tmux goes to another window by this, with `-d` or without. Here everybody stays in the one where they are,
+/// whatever its place is by then, and `-d` is taken for the fingers that type it.
+fn swap_window(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse_alone("swap-window", arguments, "d", "st")?;
+    let panes = list.read_all()?;
+    let [one, other] = [window(list, &panes, &given, 's')?, window(list, &panes, &given, 't')?];
+    if let Some(damaged) = [one, other].iter().find(|pane| pane.damage.is_some()) {
+        return Err(unreadable(damaged.number));
+    }
+    if one.session != other.session {
+        let [one, other] = [one, other].map(|pane| address(&panes, pane));
+        return Err(format!("{one} and {other} are in two sessions, and a window stays in its own").into());
+    }
+    if list.swap(one.number, other.number)? { Ok(None) } else { Err("one of them has just ended".to_owned().into()) }
 }
 
 fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("sleep-window", arguments, "", "t")?;
-    list.sleep(target(list, &list.read_all()?, &given)?.number)?;
+    list.sleep(window(list, &list.read_all()?, &given, 't')?.number)?;
     Ok(None)
 }
 
-/// Without `-t`, the window that somebody was in last.
+/// Without `-t`, the session that somebody was in last, and not the one where this was typed.
 fn attach(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("attach-session", arguments, "", "t")?;
     let panes = list.read_all()?;
-    let pane = match given.text('t').map_err(Failure::Usage)? {
-        Some(target) => find(&panes, target)?,
-        None => panes
-            .iter()
-            .filter(|pane| pane.damage.is_none())
-            .max_by_key(|pane| pane.visited)
-            .ok_or_else(|| "there are no sessions".to_owned())?,
+    let pane = if given.has('t') {
+        window(list, &panes, &given, 't')?
+    } else {
+        let own = own(list, &panes).ok().map(|pane| &pane.session);
+        let others = panes.iter().filter(|pane| pane.damage.is_none() && Some(&pane.session) != own);
+        let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
+        others.max_by_key(|pane| pane.visited).ok_or_else(none)?
     };
     if pane.damage.is_some() { Err(unreadable(pane.number)) } else { Ok(Some(pane.number)) }
 }
@@ -361,6 +415,37 @@ mod tests {
         assert_eq!(line(&[]), None);
         assert_eq!(line(&["make && ls"]).unwrap(), "make && ls", "a line for it to read");
         assert_eq!(line(&["echo", "it's", "a  b", "$HOME", ""]).unwrap(), r"'echo' 'it'\''s' 'a  b' '$HOME' ''");
+    }
+
+    #[test]
+    fn the_beginning_of_a_command_is_enough_when_no_other_has_it() {
+        let found = |name: &str| commands(name).iter().map(|(name, ..)| *name).collect::<Vec<_>>();
+        for (name, command) in [
+            ("a", "attach-session"),
+            ("at", "attach-session"),
+            ("attach", "attach-session"),
+            ("ls", "list-sessions"),
+            ("list-s", "list-sessions"),
+            ("new", "new-session"), // though a new-window begins so too
+            ("neww", "new-window"),
+            ("rename", "rename-session"),
+            ("sw", "swap-window or switch-client"),
+            ("swap", "swap-window"),
+            ("swapw", "swap-window"),
+            ("sl", "sleep-window"),
+            ("kill-p", "kill-pane"),
+            ("n", "new-session or new-window"),
+            ("kill", "kill-session or kill-window or kill-pane"),
+        ] {
+            assert_eq!(found(name).join(" or "), command, "{name}");
+            assert!(is_command(name.as_ref()));
+        }
+        for name in ["", "lss", "x", "-", "-e", "--help", "swapww", "new-session-"] {
+            assert!(!is_command(name.as_ref()), "{name:?}");
+        }
+        for (long, short, _) in COMMANDS {
+            assert!(USAGE.contains(long) && USAGE.contains(short), "{long} is in the help");
+        }
     }
 
     #[test]

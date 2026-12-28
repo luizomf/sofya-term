@@ -30,7 +30,7 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
-| `windows.json` | the app's: its windows, their tabs, and those that were closed |
+| `windows.json` | the app's: its windows, their tabs, the session that each had before, and those that were closed |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
 A pane whose server isn't there is **asleep**, and nothing has to say so: a crash, a restart of the Mac and

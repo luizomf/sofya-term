@@ -10,6 +10,7 @@ use std::{
     mem,
     ops::RangeInclusive,
     path::Path,
+    slice,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -42,7 +43,7 @@ use crate::{
     question::confirm_paste,
     quit::{self, end_one},
     row,
-    saved::{Area, Closed, SavedWindow},
+    saved::{Area, Closed, SavedTab, SavedWindow},
     search::{Search, Shown, Wanted},
     sessions::{SpawnRequest, add_window, folder_in_sight, host},
     settings,
@@ -93,6 +94,8 @@ pub enum Wish {
     End,
     /// The same one, until somebody goes there.
     Sleep,
+    /// The session that the tab showed before.
+    GoBack,
     /// To read the settings again.
     Reload,
 }
@@ -296,12 +299,12 @@ impl TerminalWindow {
     }
 
     /// The one that shows.
-    fn tab(&self) -> &Tab {
+    pub fn tab(&self) -> &Tab {
         &self.tabs[self.current]
     }
 
     /// The window of its session that shows.
-    fn view(&self) -> &View {
+    pub fn view(&self) -> &View {
         self.tab().view()
     }
 
@@ -322,9 +325,8 @@ impl TerminalWindow {
         self.focus == Focus::Here
     }
 
-    /// The sessions of its tabs.
-    pub fn sessions(&self) -> impl Iterator<Item = &str> {
-        self.tabs.iter().map(|tab| tab.session.as_str())
+    pub fn tabs(&self) -> slice::Iter<'_, Tab> {
+        self.tabs.iter()
     }
 
     /// Its last tab was closed, and it should go too.
@@ -364,6 +366,17 @@ impl TerminalWindow {
         self.current = place.min(self.tabs.len());
         self.tabs.insert(self.current, tab);
         self.enter(true);
+    }
+
+    /// Has the tab with this pane show the session of another, in its place. False if there's no such tab here.
+    pub fn turn(&mut self, pane: u32, other: Tab) -> bool {
+        let Some(index) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
+        self.let_go();
+        self.current = index;
+        self.tabs[index].turn_to(other);
+        self.tabs[index].listen(&self.list, teller(&self.proxy));
+        self.enter(true);
+        true
     }
 
     /// Brings a tab to the front.
@@ -419,7 +432,7 @@ impl TerminalWindow {
     /// went there, and not when they only came to it because another ended.
     fn enter(&mut self, wakes: bool) {
         self.held.clear();
-        self.name(true); // it may have another row, and so another room
+        self.name(true); // it may have another row of tabs, and so another room
         self.fit();
         let (list, tell, grid, focused) = (self.list.clone(), teller(&self.proxy), self.grid, self.is_focused());
         let view = self.view_mut();
@@ -469,6 +482,7 @@ impl TerminalWindow {
         let rows = Rows {
             tabs: self.tabs.iter().map(tab).collect(),
             tab: self.tab().id,
+            session: self.tab().session.clone(),
             windows: self.tab().views.iter().map(window).collect(),
             window: self.view().pane.number.into(),
         };
@@ -485,13 +499,18 @@ impl TerminalWindow {
     }
 
     /// Takes the list as it is by now: windows that began or ended, and other names. Those whose shell ended
-    /// go, and so do the tabs with no window left.
-    pub fn sync(&mut self, panes: &[Pane], asked: bool) {
+    /// go. A tab with no window left shows what `back` says, or goes too.
+    pub fn sync(&mut self, panes: &[Pane], asked: bool, mut back: impl FnMut(&Tab) -> Option<SavedTab>) {
         let front = self.tabs.get(self.current).map(|tab| tab.id);
         let saved = self.saved();
         let mut stays = true;
         for tab in &mut self.tabs {
             let same = tab.follow(panes, |pane| self.list.is_damaged(pane));
+            if tab.views.is_empty()
+                && let Some(other) = back(tab).and_then(|other| Tab::new(&other, panes))
+            {
+                tab.turn_to(other);
+            }
             tab.listen(&self.list, teller(&self.proxy));
             stays &= same || Some(tab.id) != front;
         }
@@ -517,7 +536,7 @@ impl TerminalWindow {
         // Before the row takes a line. A shell that hears of it draws its prompt again, and out of sight that
         // is something new.
         self.let_go();
-        self.sync(&self.list.read()?, true);
+        self.sync(&self.list.read()?, true, |_| None);
         if !self.go_to(pane.number) && !self.is_empty() {
             self.enter(false); // somebody ended it already
         }
@@ -525,20 +544,44 @@ impl TerminalWindow {
     }
 
     /// Puts the window of the session that shows to sleep, or ends it, if its user doesn't mind. One that
-    /// ended leaves with the next `sync`.
-    pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<()> {
+    /// ended leaves with the next `sync`. True if it sleeps.
+    pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<bool> {
         let pane = self.view().pane.number;
         end_one(&self.list, pane, fate)?;
-        if fate == quit::Fate::Sleep && self.list.process(pane).is_none() {
-            let tab = &mut self.tabs[self.current];
-            tab.view_mut().end(None);
-            let next = tab.next_after(Some(tab.front));
-            if tab.views[next].is_awake() {
-                tab.front = next;
-            }
+        let sleeps = fate == quit::Fate::Sleep && self.list.process(pane).is_none();
+        if sleeps {
+            self.view_mut().end(None);
             self.enter(false);
         }
-        Ok(())
+        Ok(sleeps)
+    }
+
+    /// Shows what its user has just changed in the list.
+    fn catch_up(&mut self) {
+        match self.list.read() {
+            // With nothing left here it's for the app, which lets go of the window too.
+            Ok(panes) if panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
+                self.sync(&panes, true, |_| None);
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("the list can't be read: {error}"),
+        }
+    }
+
+    /// Has the window that shows change places with this one of its session.
+    fn swap(&mut self, other: Option<usize>) {
+        let Some(other) = other.and_then(|index| self.tab().views.get(index)) else { return };
+        let moved = self.list.swap(self.view().pane.number, other.pane.number);
+        self.show_order(moved);
+    }
+
+    fn show_order(&mut self, moved: io::Result<bool>) {
+        match moved {
+            Ok(_) => self.catch_up(),
+            // A mouse that goes on asks again.
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => eprintln!("the window stays in its place: {error}"),
+        }
     }
 
     /// Closes the tab that shows, whose windows go on, and returns how to bring it back.
@@ -700,6 +743,13 @@ impl TerminalWindow {
                     self.go_to(pane);
                 }
             }
+            Touch::MoveWindow { window, ref left } => {
+                let left: Vec<_> = left.iter().filter_map(|pane| u32::try_from(*pane).ok()).collect();
+                if let Ok(pane) = window.try_into() {
+                    let moved = self.list.without_waiting().move_after(pane, &left);
+                    self.show_order(moved);
+                }
+            }
             Touch::Search => self.type_in_search(true),
         }
         if touch != Touch::Through {
@@ -842,6 +892,9 @@ impl TerminalWindow {
             Command::Next => self.show_view((front + 1) % count),
             Command::Previous => self.show_view(front.checked_sub(1).unwrap_or(count - 1)),
             Command::Last => self.show_view(self.tab().last()),
+            Command::LastSession => return Some(Wish::GoBack),
+            Command::MoveLeft => self.swap(front.checked_sub(1)),
+            Command::MoveRight => self.swap(Some(front + 1)),
             Command::NameWindow => self.begin_naming(false),
             Command::NameSession => self.begin_naming(true),
         }
@@ -876,14 +929,7 @@ impl TerminalWindow {
             naming.wrong = wrong;
         } else {
             self.naming = None;
-            match self.list.read() {
-                // With nothing left here it's for the app, which lets go of the window too.
-                Ok(panes) if panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
-                    self.sync(&panes, true);
-                }
-                Ok(_) => {}
-                Err(error) => eprintln!("the list can't be read: {error}"),
-            }
+            self.catch_up();
         }
         self.show_search();
         self.window.request_redraw();
@@ -1139,12 +1185,10 @@ impl TerminalWindow {
         let origin = self.origin();
         let mut grid = grid_size(self.size, origin, cell);
         let height = i32::from(cell[1]);
-        if self.chrome.has_strip() {
-            grid.rows = (grid.rows - 1).max(1);
-        }
-        // Without a row it's the last line that has the light of Control B.
-        let above = i32::from(if self.chrome.has_strip() { grid.rows } else { grid.rows - 1 });
-        self.chrome.set_floor([i32::from(origin[1]) + above * height, height]);
+        // The last line is for the windows of the session, even with one: a second one moves nothing, and which
+        // one it is can always be read.
+        grid.rows = (grid.rows - 1).max(1);
+        self.chrome.set_floor([i32::from(origin[1]) + i32::from(grid.rows) * height, height]);
         self.grid = grid;
         self.view_mut().fit(grid);
         self.place_caret();

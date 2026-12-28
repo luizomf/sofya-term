@@ -17,17 +17,17 @@ for name in "$@"; do
     sofya)
       app=$PWD/target/release/sofya
       command=(python3 bench/tabs.py 1 "$app" "{pace}" "{run}")
-      grid="48 145" ;;
+      grid="47 145" ;;
     sofya-tabs)
       app=$PWD/target/release/sofya
       command=(python3 bench/tabs.py 10 "$app" "{pace}" "{run}")
-      grid="46 145" ;;
+      grid="45 145" ;;
     ghostty)
       app=/Applications/Ghostty.app/Contents/MacOS/ghostty
       command=(open -n -a Ghostty --args --window-save-state=never --quit-after-last-window-closed=true
-        --window-width=140 --window-height=47 --font-size=10.5 --background-opacity=1 --background-blur=false
+        --window-width=140 --window-height=46 --font-size=10.5 --background-opacity=1 --background-blur=false
         --window-position-x=40 --window-position-y=40 -e "{run}")
-      grid="48 145" ;;
+      grid="47 145" ;;
     omxterm)
       # A profile and a config of its own, with the font at 13.
       app=/Applications/OMXTerm.app/Contents/MacOS/OMXTerm

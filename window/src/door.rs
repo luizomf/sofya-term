@@ -33,8 +33,10 @@ pub enum Ask {
     Open(SpawnRequest),
     /// This app has started, and wants the door. No answer when the other leaves it.
     Door,
-    /// Shows this pane.
+    /// Shows this pane, in a new tab if it has none.
     Show(u32),
+    /// The same, but in the tab that has the pane `from`, where somebody typed it.
+    Go { pane: u32, from: u32 },
 }
 
 /// None if all went well, or why it didn't.
@@ -61,6 +63,13 @@ impl Caller {
 
 pub fn door(list: &List) -> PathBuf {
     list.state().join("door")
+}
+
+/// Asks the app that runs to show a pane, which was asked for in the pane `from`. One from before that could be said
+/// hangs up, and gives it a tab.
+pub fn ask_to_show(door: &Path, pane: u32, from: Option<u32>) -> Option<Result<(), String>> {
+    let went = from.and_then(|from| ask(door, &Ask::Go { pane, from }));
+    went.or_else(|| ask(door, &Ask::Show(pane)))
 }
 
 /// Asks the app that runs. None if there isn't one, or it left instead of answering.
@@ -218,6 +227,7 @@ mod tests {
         assert_eq!(bytes(&Ask::Open(request))[4..], *b"\0\x01\0\x02ls\x01\x02/a\x01\0\x01A\0\x01b");
         assert_eq!(bytes(&Ask::Door)[4..], [1]);
         assert_eq!(bytes(&Ask::Show(300))[4..], [2, 0xac, 2]);
+        assert_eq!(bytes(&Ask::Go { pane: 300, from: 5 })[4..], [3, 0xac, 2, 5]);
     }
 
     #[test]
@@ -237,6 +247,29 @@ mod tests {
         assert_eq!(answer, None, "from a build that asks for more than this one knows");
         assert_eq!(ask(&door, &Ask::Door), Some(Ok(())));
         assert_eq!(told.recv().unwrap(), Ask::Door);
+    }
+
+    #[test]
+    fn a_pane_shows_where_it_was_asked_for_unless_the_app_is_too_old_to_know() {
+        let (_folder, door) = place();
+        assert_eq!(ask_to_show(&door, 7, Some(5)), None, "nobody is there");
+        let told = app(&door, Some(Ok(())));
+        for (from, asked) in [(Some(5), Ask::Go { pane: 7, from: 5 }), (None, Ask::Show(7))] {
+            assert_eq!(ask_to_show(&door, 7, from), Some(Ok(())));
+            assert_eq!(told.recv().unwrap(), asked);
+        }
+
+        let (_folder, door) = place();
+        let old = listen(&door).unwrap();
+        let old = thread::spawn(move || {
+            drop(old.accept().unwrap());
+            let (mut stream, _) = old.accept().unwrap();
+            let asked = hear::<Ask>(&mut stream).unwrap();
+            Caller(stream).answer(&Ok(()));
+            asked
+        });
+        assert_eq!(ask_to_show(&door, 7, Some(5)), Some(Ok(())));
+        assert_eq!(old.join().unwrap(), Some(Ask::Show(7)));
     }
 
     #[test]

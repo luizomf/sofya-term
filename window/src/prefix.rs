@@ -16,6 +16,11 @@ pub enum Command {
     Previous,
     /// To the one before this one.
     Last,
+    /// To the session that this tab showed before.
+    LastSession,
+    /// The window changes places with the one at its left, or at its right.
+    MoveLeft,
+    MoveRight,
     NameWindow,
     NameSession,
     Sleep,
@@ -122,6 +127,9 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "n" => Command::Next,
         "p" => Command::Previous,
         "l" => Command::Last,
+        "L" => Command::LastSession,
+        "<" => Command::MoveLeft,
+        ">" => Command::MoveRight,
         "," => Command::NameWindow,
         "$" => Command::NameSession,
         "x" => Command::Sleep,
@@ -164,6 +172,11 @@ mod tests {
             (KeyCode::KeyN, "n", "n", NONE, Command::Next),
             (KeyCode::KeyP, "p", "p", NONE, Command::Previous),
             (KeyCode::KeyL, "l", "l", NONE, Command::Last),
+            (KeyCode::KeyL, "l", "L", NONE, Command::Last), // with Caps Lock
+            (KeyCode::KeyL, "l", "L", ModifiersState::SHIFT, Command::LastSession),
+            (KeyCode::Comma, ",", "<", ModifiersState::SHIFT, Command::MoveLeft),
+            (KeyCode::Period, ".", ">", ModifiersState::SHIFT, Command::MoveRight),
+            (KeyCode::IntlBackslash, "<", "<", NONE, Command::MoveLeft), // it has a key of its own in Europe
             (KeyCode::Comma, ",", ",", NONE, Command::NameWindow),
             (KeyCode::Digit4, "4", "$", ModifiersState::SHIFT, Command::NameSession),
             (KeyCode::KeyX, "x", "x", NONE, Command::Sleep),

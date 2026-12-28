@@ -49,12 +49,29 @@ impl Area {
     }
 }
 
-/// A tab: a session, and the window of it that is in front.
+/// A session, and the window of it that is in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spot {
+    pub session: String,
+    pub pane: u32,
+}
+
+/// A tab: the session that it shows, and the window of it that is in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
     pub session: String,
     pub pane: u32,
+    /// What it showed before that session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Spot>,
+}
+
+impl From<&Pane> for SavedTab {
+    fn from(pane: &Pane) -> Self {
+        Self { session: pane.session.clone(), pane: pane.number, before: None }
+    }
 }
 
 /// The state of a window of the app.
@@ -102,9 +119,8 @@ impl Saved {
     pub fn begin(found: Option<Self>, panes: &[Pane], awake: impl Fn(u32) -> bool) -> Self {
         let runs = |session: &str| panes.iter().any(|pane| pane.session == session && awake(pane.number));
         let Some(found) = found else {
-            let tabs = sessions(panes).into_iter().filter(|session| runs(session)).filter_map(|session| {
-                Some(SavedTab { session: session.into(), pane: current(panes, session)?.number })
-            });
+            let tabs = sessions(panes).into_iter().filter(|session| runs(session));
+            let tabs = tabs.filter_map(|session| current(panes, session)).map(SavedTab::from);
             let windows = tabs.map(|tab| SavedWindow { tabs: vec![tab], ..SavedWindow::default() }).collect();
             return Self { windows, closed: vec![] };
         };
@@ -140,7 +156,7 @@ fn still_there(mut window: SavedWindow, panes: &[Pane], seen: &mut HashSet<Strin
         if index <= window.front {
             front = tabs.len();
         }
-        tabs.push(SavedTab { session: pane.session.clone(), pane: pane.number });
+        tabs.push(SavedTab { before: tab.before.clone(), ..pane.into() });
     }
     (window.tabs, window.front) = (tabs, front);
     (!window.tabs.is_empty()).then_some(window)
@@ -202,8 +218,8 @@ mod tests {
     }
 
     fn window(born: u64, front: usize, tabs: &[(&str, u32)]) -> SavedWindow {
-        let tabs = tabs.iter().map(|(session, pane)| SavedTab { session: (*session).into(), pane: *pane }).collect();
-        SavedWindow { born, front, tabs, ..SavedWindow::default() }
+        let tab = |(session, pane): &(&str, u32)| SavedTab { session: (*session).into(), pane: *pane, before: None };
+        SavedWindow { born, front, tabs: tabs.iter().map(tab).collect(), ..SavedWindow::default() }
     }
 
     fn shown(windows: &[SavedWindow]) -> Vec<String> {
@@ -270,7 +286,8 @@ mod tests {
         let mut keeper = Keeper::take(&list).unwrap().unwrap();
         assert!(Keeper::take(&list).unwrap().is_none());
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
-        let window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
+        let mut window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
+        window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4 });
         let saved = Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }] };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list), Some(saved));
@@ -280,6 +297,16 @@ mod tests {
         assert_eq!(Saved::read(&list), None);
         fs::write(list.state().join("windows.json"), "{\"later\": 1, \"windows\": [{\"tabs\": []}]}").unwrap();
         assert_eq!(Saved::read(&list).unwrap().windows.len(), 1, "from a build that keeps more");
+    }
+
+    #[test]
+    fn a_tab_keeps_what_it_showed_before_and_one_from_an_older_build_had_nothing() {
+        let old = r#"{"windows": [{"born": 1, "tabs": [{"session": "a", "pane": 2}]}], "closed": []}"#;
+        let mut saved: Saved = serde_json::from_str(old).unwrap();
+        assert_eq!(saved.windows, [window(1, 0, &[("a", 2)])]);
+        let before = Some(Spot { session: "b".into(), pane: 3 });
+        saved.windows[0].tabs[0].before.clone_from(&before);
+        assert_eq!(Saved::begin(Some(saved), &panes(), |_| false).windows[0].tabs[0].before, before);
     }
 
     #[test]

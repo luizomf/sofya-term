@@ -5,6 +5,7 @@ compile_error!("only Core Text, which is a Mac's, draws the letters so far");
 
 mod address;
 mod app;
+mod back;
 mod build;
 mod chrome;
 mod door;
@@ -65,7 +66,7 @@ fn main() -> ExitCode {
     let show = match arguments.first().filter(|first| sofya_cli::is_command(first)).map(|_| sofya_cli::run(&arguments))
     {
         Some(sofya_cli::Outcome::Over(code)) => return code,
-        Some(sofya_cli::Outcome::Show(pane)) => Some(pane),
+        Some(sofya_cli::Outcome::Show { pane, from }) => Some((pane, from)),
         None => None,
     };
     let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
@@ -93,11 +94,11 @@ fn report(error: &dyn std::error::Error) {
     }
 }
 
-/// Shows this pane, or what the arguments say.
-fn run(arguments: Vec<OsString>, show: Option<u32>) -> Outcome<()> {
+/// Shows this pane, asked for in that one, or what the arguments say.
+fn run(arguments: Vec<OsString>, show: Option<(u32, Option<u32>)>) -> Outcome<()> {
     let is_for_a_tab = is_for_a_tab(&arguments);
     let options = match show {
-        Some(pane) => Options { show: Some(pane), ..Options::default() },
+        Some((pane, _)) => Options { show: Some(pane), ..Options::default() },
         None => parse(arguments.into_iter())?,
     };
     if let Some(text) = &options.print {
@@ -112,12 +113,24 @@ fn run(arguments: Vec<OsString>, show: Option<u32>) -> Outcome<()> {
         let (command, folder) = (options.command.clone(), env::current_dir().ok());
         SpawnRequest { command, folder, environment: env::vars_os().collect() }
     };
-    let ask = show.map(Ask::Show).or_else(|| is_for_a_tab.then(request).map(Ask::Open));
-    if let Some(answer) = ask.and_then(|ask| door::ask(&door(&list), &ask)) {
+    let door = door(&list);
+    let answer = match show {
+        Some((pane, from)) => door::ask_to_show(&door, pane, from),
+        None => is_for_a_tab.then(request).and_then(|request| door::ask(&door, &Ask::Open(request))),
+    };
+    if let Some(answer) = answer {
         return answer.map_err(Into::into);
     }
     settings::load();
+    if let Some(home) = env::current_dir().ok().and_then(|folder| home_instead(&folder)) {
+        env::set_current_dir(home)?;
+    }
     app::run(options, list)
+}
+
+/// Where shells begin when nobody said where: the Dock and the Finder open an app in `/`.
+fn home_instead(folder: &Path) -> Option<PathBuf> {
+    env::home_dir().filter(|home| folder == Path::new("/") && home.is_dir())
 }
 
 /// Only a command, with no other option before it: those are for a window of its own.
@@ -210,6 +223,12 @@ mod tests {
         assert_eq!(found("hosts"), PathBuf::from("hosts"), "it's in /etc, and no program");
         assert_eq!(found("/etc/../bin/sh"), PathBuf::from("/etc/../bin/sh"));
         assert_eq!(found("./it"), env::current_dir().unwrap().join("it"));
+    }
+
+    #[test]
+    fn an_app_that_begins_nowhere_begins_at_home() {
+        assert_eq!(home_instead(Path::new("/")), env::home_dir());
+        assert_eq!(home_instead(Path::new("/usr")), None);
     }
 
     #[test]

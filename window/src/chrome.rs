@@ -57,6 +57,8 @@ pub enum Touch {
     Move(Vec<u64>),
     /// A click on this window of the session.
     Window(u64),
+    /// One of them was dragged to the right of these.
+    MoveWindow { window: u64, left: Vec<u64> },
     /// A click on the bar that looks for something.
     Search,
 }
@@ -71,6 +73,15 @@ enum Under {
     Search,
     /// Over a tab too, when there are any.
     Handle,
+}
+
+/// What goes where the mouse does while the button is down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dragged {
+    /// The tab in front.
+    Tab,
+    /// A window of the session, held so far from its left.
+    Window(u64, f64),
 }
 
 /// The size of the window, its scale, and whether the handle shows.
@@ -100,6 +111,8 @@ pub struct Chrome {
     look: Option<Look>,
     /// For lines of their height.
     strip_look: Option<strip::Look>,
+    /// How much room each window of the session takes in its row.
+    lengths: Vec<i32>,
     /// What to paint, until something changes.
     drawn: Option<(Pose, Vec<Mark>)>,
     /// The handle shows.
@@ -110,8 +123,7 @@ pub struct Chrome {
     /// Where a button went down on the handle, over a tab. Nobody knows yet whether that's a click
     /// for the tab.
     pressed: Option<LogicalPosition<f64>>,
-    /// The button went down on a tab, which goes where the mouse does.
-    dragging: bool,
+    dragged: Option<Dragged>,
     /// How many of its buttons went down on the terminal, which has the mouse until they're up.
     lent: u8,
 }
@@ -156,12 +168,13 @@ impl Chrome {
             address: None,
             look: None,
             strip_look: None,
+            lengths: vec![],
             drawn: None,
             near: false,
             under: Under::Terminal,
             mouse: LogicalPosition::new(0.0, 0.0),
             pressed: None,
-            dragging: false,
+            dragged: None,
             lent: 0,
         }
     }
@@ -199,30 +212,41 @@ impl Chrome {
         if *self.rows.shown() == before {
             return false;
         }
+        if self.rows.shown().windows != before.windows {
+            self.measure();
+        }
         self.unsure |= self.target() != target;
-        // One of them came or went, so the one that was being dragged may not be in front.
-        self.dragging &= self.rows.shown().tabs.len() == before.tabs.len();
+        let shown = self.rows.shown();
+        self.dragged = self.dragged.filter(|dragged| match dragged {
+            // One of them came or went, so the one that was being dragged may not be in front.
+            Dragged::Tab => shown.tabs.len() == before.tabs.len(),
+            Dragged::Window(id, _) => shown.windows.iter().any(|window| window.id == *id),
+        });
         self.drawn = None;
         self.window.request_redraw();
         self.room() != room
     }
 
-    /// Whether each of the rows shows.
-    const fn room(&self) -> [bool; 2] {
-        [self.in_row() > 1, self.has_strip()]
+    /// Whether the row of tabs shows, which takes some from the terminal.
+    const fn room(&self) -> bool {
+        self.in_row() > 1
     }
 
-    /// Whether the last line is for the windows of the session.
-    pub const fn has_strip(&self) -> bool {
-        self.rows.shown().windows.len() > 1
-    }
-
-    /// Where that line is, and how high.
+    /// Where the line for the windows of the session is, and how high.
     pub fn set_floor(&mut self, floor: [i32; 2]) {
         if floor != self.floor {
             self.floor = floor;
+            self.measure();
             self.drawn = None;
         }
+    }
+
+    /// Finds how much room each window of the session takes.
+    fn measure(&mut self) {
+        let height = self.floor[1];
+        let look = self.strip_look.take().filter(|look| look.is_for(height));
+        let look = self.strip_look.insert(look.unwrap_or_else(|| strip::Look::new(height)));
+        self.lengths = look.lengths(self.rows.shown());
     }
 
     pub fn show_waiting(&mut self, waits: bool) {
@@ -300,7 +324,7 @@ impl Chrome {
     /// Shows the row of tabs, or hides it. The terminal has its room then.
     pub fn toggle_row(&mut self) {
         self.wanted = self.wanted.toggled(self.rows.shown().tabs.len());
-        self.dragging = false; // the tab has nowhere to go now
+        self.dragged = None; // the tab has nowhere to go now
         self.drawn = None;
     }
 
@@ -324,12 +348,8 @@ impl Chrome {
                     self.pressed = None;
                     self.drag();
                 }
-                if self.dragging {
-                    let place = self.row().nearest(self.mouse.x * self.window.scale_factor());
-                    let Rows { tabs, tab: front, .. } = self.rows.shown();
-                    let others = || tabs.iter().map(|tab| tab.id).filter(|id| id != front);
-                    let is_there = tabs.get(place).is_none_or(|tab| tab.id == *front);
-                    return if is_there { Touch::Taken } else { Touch::Move(others().take(place).collect()) };
+                if let Some(dragged) = self.dragged {
+                    return self.pull(dragged);
                 }
                 self.approach(Some(self.mouse));
                 if self.under == Under::Terminal { Touch::Through } else { Touch::Taken }
@@ -340,7 +360,7 @@ impl Chrome {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => self.press(*button),
             WindowEvent::MouseInput { state: ElementState::Released, .. } => {
-                self.dragging = false;
+                self.dragged = None;
                 if self.lent > 0 {
                     self.lent -= 1;
                     return Touch::Through;
@@ -350,6 +370,24 @@ impl Chrome {
             }
             _ => Touch::Through,
         }
+    }
+
+    /// Where something that's dragged goes, now that the mouse is there.
+    fn pull(&self, dragged: Dragged) -> Touch {
+        let x = self.mouse.x * self.window.scale_factor();
+        let Rows { tabs, tab, windows, .. } = self.rows.shown();
+        let (targets, own, place) = match dragged {
+            Dragged::Tab => (tabs, *tab, self.row().nearest(x)),
+            Dragged::Window(id, held) => {
+                let index = windows.iter().position(|window| window.id == id).unwrap_or(0);
+                (windows, id, self.strip().place(index, x - held))
+            }
+        };
+        if targets.get(place).is_none_or(|target| target.id == own) {
+            return Touch::Taken; // it's there
+        }
+        let left = targets.iter().map(|target| target.id).filter(|id| *id != own).take(place).collect();
+        if dragged == Dragged::Tab { Touch::Move(left) } else { Touch::MoveWindow { window: own, left } }
     }
 
     fn press(&mut self, button: MouseButton) -> Touch {
@@ -363,12 +401,17 @@ impl Chrome {
                 return Touch::Through;
             }
             (Under::Tabs, Some(tab)) => {
-                self.dragging = true;
+                self.dragged = Some(Dragged::Tab);
                 return tab;
             }
-            (Under::Windows, Some(window)) => return window,
+            (Under::Windows, Some(Touch::Window(id))) => {
+                let index = self.rows.shown().windows.iter().position(|window| window.id == id).unwrap_or(0);
+                let held = self.strip().hold(index, self.mouse.x * self.window.scale_factor());
+                self.dragged = Some(Dragged::Window(id, held));
+                return Touch::Window(id);
+            }
             (Under::Search, _) => return Touch::Search,
-            (Under::Tabs | Under::Windows, None) => {}
+            (Under::Tabs, None) | (Under::Windows, _) => {}
             // It may be a click for the tab.
             (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),
             (Under::Handle, _) => self.grab(),
@@ -380,10 +423,9 @@ impl Chrome {
         Row { tabs: self.in_row(), width: self.window.inner_size().width, scale: self.scale() }
     }
 
-    fn strip(&self) -> Strip {
+    fn strip(&self) -> Strip<'_> {
         let [top, height] = self.floor;
-        let windows = self.rows.shown().windows.len();
-        Strip { windows, width: self.window.inner_size().width, scale: self.scale(), top, height }
+        Strip { lengths: &self.lengths, width: self.window.inner_size().width, scale: self.scale(), top, height }
     }
 
     /// The tab or the window under the mouse, as what a click there is.
@@ -425,11 +467,9 @@ impl Chrome {
                     marks.extend(address::marks(address, size.into(), top, row.scale, look));
                 }
             }
-            if self.floor[1] > 0 && (self.waits || self.has_strip()) {
-                let look = self.strip_look.take().filter(|look| look.is_for(self.floor[1]));
-                let mut look = look.unwrap_or_else(|| strip::Look::new(self.floor[1]));
-                let Rows { windows, window, .. } = self.rows.shown();
-                marks.extend(self.strip().marks(windows, *window, self.waits, &mut look));
+            // There's one from the first time that the window knew its size.
+            if let Some(mut look) = self.strip_look.take() {
+                marks.extend(self.strip().marks(self.rows.shown(), self.waits, &mut look));
                 self.strip_look = Some(look);
             }
             marks.extend(self.progress.map(|progress| line(progress, &row)));

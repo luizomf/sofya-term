@@ -1,7 +1,10 @@
 //! What there is to click in the rows of tabs and of windows, kept still for whoever is about to click: what
 //! comes or goes by itself waits until the mouse does.
 
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
 
 /// After the mouse moved, how long its user may be on the way to something.
 const MOVING: Duration = Duration::from_millis(300);
@@ -25,26 +28,35 @@ pub struct Target {
 pub struct Rows {
     pub tabs: Vec<Target>,
     pub tab: u64,
+    /// The one of the tab in front, by its name.
+    pub session: String,
     /// Those of the tab in front.
     pub windows: Vec<Target>,
     pub window: u64,
 }
 
 impl Rows {
-    fn has_same_targets(&self, other: &Self) -> bool {
-        let ids = |targets: &[Target]| targets.iter().map(|target| target.id).collect::<Vec<_>>();
-        ids(&self.tabs) == ids(&other.tabs) && ids(&self.windows) == ids(&other.windows)
+    /// Whether each is where it was. A window has as much room as its name takes, and a tab as much as the others.
+    fn has_same_places(&self, other: &Self) -> bool {
+        let tabs = |rows: &Self| rows.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        let windows =
+            |rows: &Self| rows.windows.iter().map(|window| (window.id, window.text.clone())).collect::<Vec<_>>();
+        tabs(self) == tabs(other) && windows(self) == windows(other)
     }
 
     /// Takes what doesn't move anything.
     fn renew(&mut self, new: &Self) {
-        for (old, new) in [(&mut self.tabs, &new.tabs), (&mut self.windows, &new.windows)] {
-            for old in old {
-                if let Some(new) = new.iter().find(|new| new.id == old.id) {
-                    old.clone_from(new);
-                }
+        for old in &mut self.tabs {
+            if let Some(new) = new.tabs.iter().find(|new| new.id == old.id) {
+                old.clone_from(new);
             }
         }
+        for old in &mut self.windows {
+            if let Some(new) = new.windows.iter().find(|new| new.id == old.id) {
+                *old = Target { text: mem::take(&mut old.text), ..new.clone() };
+            }
+        }
+        self.session.clone_from(&new.session);
         if self.tabs.iter().any(|tab| tab.id == new.tab) {
             self.tab = new.tab;
         }
@@ -72,7 +84,7 @@ impl Still {
     /// `asked` tells whether its user did this, and expects to see it.
     pub fn set(&mut self, rows: Rows, asked: bool, now: Instant) {
         self.next = None;
-        if asked || self.shown.has_same_targets(&rows) || self.until.is_none_or(|until| until <= now) {
+        if asked || self.shown.has_same_places(&rows) || self.until.is_none_or(|until| until <= now) {
             self.shown = rows;
         } else {
             self.shown.renew(&rows);
@@ -89,7 +101,7 @@ impl Still {
     pub fn settle(&mut self, now: Instant) -> bool {
         let next = if self.due().is_some_and(|due| due <= now) { self.next.take() } else { None };
         let settles = next.is_some();
-        self.shown = next.unwrap_or_else(|| std::mem::take(&mut self.shown));
+        self.shown = next.unwrap_or_else(|| mem::take(&mut self.shown));
         settles
     }
 
@@ -117,15 +129,19 @@ mod tests {
         let (mut still, start) = (Still::default(), Instant::now());
         still.set(rows(&[(1, "a"), (2, "b"), (3, "c")]), false, start);
         still.moved(true, start);
-        still.set(rows(&[(1, "a"), (3, "new name")]), false, start + MOVING);
+        let mut renamed = rows(&[(1, "a longer name"), (3, "c")]);
+        renamed.windows[0].rang = true;
+        still.set(renamed, false, start + MOVING);
         assert_eq!(ids(&still), [1, 2, 3], "the third is still where it was");
-        assert_eq!(still.shown().windows[2].text, "new name", "which moves nothing");
+        let first = &still.shown().windows[0];
+        assert_eq!((first.text.as_str(), first.rang), ("a", true), "a bell moves nothing, and a name does");
         assert_eq!(still.due(), Some(start + CHOOSING));
         assert!(!still.settle(start + MOVING));
         still.moved(true, start + CHOOSING);
         assert!(!still.settle(start + CHOOSING), "it moved again");
         assert!(still.settle(start + 2 * CHOOSING));
         assert_eq!((ids(&still), still.due()), (vec![1, 3], None));
+        assert_eq!(still.shown().windows[0].text, "a longer name");
         assert!(!still.settle(start + 3 * CHOOSING));
     }
 
