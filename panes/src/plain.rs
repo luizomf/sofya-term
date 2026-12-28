@@ -185,7 +185,10 @@ impl List {
 
     /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
     /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
-    fn may_go(&self, number: u32) -> io::Result<bool> {
+    ///
+    /// # Errors
+    /// When the list can't be read.
+    pub fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())

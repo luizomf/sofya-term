@@ -30,14 +30,15 @@ just setup                      # once: the tools, and the hook that checks befo
 just check                      # format, lints, tests, licenses, spelling and secrets
 just test-slow                  # with the tmux and vim that are installed, 200 MB of output, and 500 waits of each kind
 just test-linux                 # the servers, the list and the commands, in Docker
-just test-far                   # the commands on another machine: a real ssh to a container, and its link cut
+just test-far                   # the commands and the tabs of other machines: a real ssh to a container, and its link cut
 bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```
 
 In `just check` a script stands in for ssh, and a folder for the other machine. It can't show what a real sshd does with
-its pipes, nor a link that goes silent: after a change to `relay.rs`, `far.rs` or `talk.rs`, run `just test-far` too. It prints how long the first
-screen and a key take.
+its pipes, nor a link that goes silent: after a change to `relay.rs`, `come.rs`, `far.rs` or `talk.rs`, or to what the app has under `far/`, run `just test-far` too. It prints how long the first
+screen and a key take. On a Mac it also goes through each way that two or three machines may be around a tab, with an sshd of its own, open
+only to this machine, for the container to come back by.
 
 What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs`), with a window that never
 reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types. Its other machines are folders, and `machines.c` stands for ssh.

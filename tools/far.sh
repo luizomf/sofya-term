@@ -1,16 +1,34 @@
 #!/bin/bash
-# Tests the commands on another machine with a real ssh: a container with an sshd, and a user for each shell that someone
-# may have there. Its port is only open to this machine, and the keys last as long as the test.
+# Tests the commands and the app on another machine with a real ssh: a container with an sshd, and a user for each shell that
+# someone may have there, who are a machine each, as Sofya sees it. Its port is only open to this machine, and the keys
+# last as long as the test.
+# The container also comes back here, by an sshd that listens only to this machine. It begins in the folder of a test, and that's no
+# fence: for as long as this runs, the container can run anything here as you.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools/linux.sh build
 folder=$(mktemp -d)
 box=sofya-far-$$
-trap 'docker rm -f "$box" >/dev/null 2>&1; rm -rf "$folder"' EXIT
+trap 'docker rm -f "$box" >/dev/null 2>&1; [[ ! -e $folder/pid ]] || kill "$(<"$folder/pid")"; rm -rf "$folder"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
+ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/host"
+# `$folder/here` says which test is this machine now.
+cat > "$folder/enter" <<ENTER
+#!/bin/sh
+. "$folder/here"
+cd "\$here/home" || exit 255
+exec env -i HOME="\$here/home" SOFYA_STATE_DIR="\$here" PATH="\$here/home/.local/bin:\$here/far/bin:/usr/bin:/bin" SHELL=/bin/sh \\
+  TERM=xterm-256color LANG=en_US.UTF-8 SSH_CONNECTION="\$SSH_CONNECTION" /bin/sh \${SSH_ORIGINAL_COMMAND:+-c "\$SSH_ORIGINAL_COMMAND"}
+ENTER
+chmod +x "$folder/enter"
+back=$((20000 + RANDOM % 20000))
+/usr/sbin/sshd -f /dev/null -h "$folder/host" -p "$back" -o ListenAddress=127.0.0.1 -o PidFile="$folder/pid" \
+  -o AuthorizedKeysFile="$folder/key.pub" -o StrictModes=no -o UsePAM=no -o PasswordAuthentication=no \
+  -o KbdInteractiveAuthentication=no -o ForceCommand="$folder/enter" -E "$folder/sshd.log"
 docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "${SOFYA_TARGET:-sofya-target}:/target:ro" -e KEY="$(<"$folder/key.pub")" \
+  -e PRIVATE="$(<"$folder/key")" -e BACK="$back" -e ME="$(id -un)" --add-host=host.docker.internal:host-gateway \
   alpine:3 sh -euc '
-    apk add -q --no-cache bash fish openssh-server zsh
+    apk add -q --no-cache bash fish openssh-client openssh-server zsh
     ssh-keygen -q -A
     for shell in bash fish zsh; do
       adduser -D -s "$(command -v $shell)" $shell
@@ -20,6 +38,13 @@ docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "${SOFYA_TARGET:-sof
       echo "$KEY" > $home/.ssh/authorized_keys
       cp /target/release/sofya-server $home/.local/bin/
       cp /target/release/sofya-cli $home/.local/bin/sofya
+      cp /target/release/sofya-server /usr/local/bin/
+      cp /target/release/sofya-cli /usr/local/bin/sofya
+      echo "$PRIVATE" > $home/.ssh/key
+      chmod 600 $home/.ssh/key
+      printf "%s\n" "Host *" "IdentityFile ~/.ssh/key" "StrictHostKeyChecking accept-new" "LogLevel ERROR" \
+        "Host bash bash-too" "HostName localhost" "User bash" "Host zsh" "HostName localhost" "User zsh" \
+        "Host here" "HostName host.docker.internal" "Port $BACK" "User $ME" > $home/.ssh/config
       touch $home/.zshrc
       chown -R $shell $home
     done
@@ -41,6 +66,15 @@ Host bash-too
   HostName localhost
 Host fish
   User fish
+Host here
+  HostName 127.0.0.1
+  Port $back
+  IdentityFile $folder/key
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile $folder/known
+  StrictHostKeyChecking accept-new
+  LogLevel ERROR
 Host zsh
   User zsh
 CONFIG
@@ -51,5 +85,7 @@ for _ in {1..120}; do
   sleep 0.5
 done
 "$folder/ssh" fish true
-cargo build --quiet --locked -p sofya-server
-SOFYA_TEST_SSH=$folder cargo test --quiet --locked -p sofya-cli --test commands far:: -- --include-ignored --nocapture "$@"
+cargo build --quiet --locked --workspace
+export SOFYA_TEST_SSH=$folder
+cargo test --quiet --locked -p sofya-cli --test commands -- --include-ignored --nocapture "${@:-far::}"
+[[ $(uname) != Darwin ]] || cargo test --quiet --locked -p sofya --test tabs -- --include-ignored --nocapture --test-threads 1 "${@:-matrix::}"

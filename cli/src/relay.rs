@@ -22,8 +22,8 @@ use std::{
     ops::RangeInclusive,
     os::{fd::AsFd as _, unix::net::UnixStream},
     path::PathBuf,
-    sync::mpsc::{self, RecvTimeoutError, Sender},
-    thread,
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -236,9 +236,16 @@ fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
     let machine = list.machine()?;
     let (tell, told) = mpsc::channel();
     watch(list, &tell)?;
-    if let Some(silent) = silent {
-        take_orders(list, &tell, silent)?;
+    let orders = silent.map(|silent| take_orders(list, &tell, silent)).transpose()?;
+    let done = report(list, &machine, &tell, &told);
+    // Nobody reads it any more, and what they said to close as they left may still be closing.
+    if let Some(orders) = orders {
+        let _ = orders.join(); // one that panicked said so
     }
+    done
+}
+
+fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Event>) -> Done {
     let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
@@ -266,7 +273,7 @@ fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
         let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
         if !waits {
             let now = panes.iter().map(|pane| (pane.number, window(pane, awake.get(&pane.number)))).collect();
-            let news = News { answers: mem::take(&mut answers), ..compare(&machine, said.as_ref(), &now) };
+            let news = News { answers: mem::take(&mut answers), ..compare(machine, said.as_ref(), &now) };
             if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
                 say(&news, said.is_none())?;
                 soon = Instant::now() + PACE;
@@ -315,18 +322,17 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
 }
 
 /// Does them on a thread of its own, which ends with the program.
-fn take_orders(list: &List, tell: &Sender<Event>, silent: Sender<Done>) -> io::Result<()> {
+fn take_orders(list: &List, tell: &Sender<Event>, silent: Sender<Done>) -> io::Result<JoinHandle<()>> {
     let (list, tell, input) = (list.clone(), tell.clone(), BufReader::new(Input::new()?));
-    thread::spawn(move || {
+    Ok(thread::spawn(move || {
         let answers = tell.clone();
         // It fails when the program ends.
         let ended = obey(&list, input, &move |answer| drop(answers.send(Event::Answered(answer))));
         if ended.is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
             let _ = silent.send(Err(Failure::Silent)); // the same
         }
-        tell.send(Event::Left)
-    });
-    Ok(())
+        let _ = tell.send(Event::Left); // the same
+    }))
 }
 
 /// Tells of each change in the list, and when nobody reads this any more.

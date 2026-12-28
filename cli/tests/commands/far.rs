@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     io::{BufRead as _, BufReader, Read, Seek as _, Write as _},
+    iter,
     net::{TcpListener, TcpStream},
     path::Path,
     process::{Child, ChildStdin, ChildStdout},
@@ -62,7 +63,7 @@ impl Far {
 
     fn prepare(&self, mut command: Command) -> Command {
         let path = env::var_os("PATH").unwrap();
-        let path = env::join_paths(std::iter::once(self.bin.clone()).chain(env::split_paths(&path))).unwrap();
+        let path = env::join_paths(iter::once(self.bin.clone()).chain(env::split_paths(&path))).unwrap();
         command.env("PATH", path);
         if let Some(far) = &self.folder {
             command.env("FAR_HOME", &far.folder);
@@ -359,6 +360,60 @@ fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
     assert!(news.answers[0].wrong.as_ref().is_some_and(|wrong| wrong.contains("older")), "{news:?}");
     drop(to);
     relay.wait().unwrap(); // nobody orders any more
+}
+
+#[test]
+fn a_window_that_closes_goes_though_the_one_who_showed_it_is_slow_to_leave() {
+    let far = Far::new("slow");
+    let relay = &mut far.command("bash", &["relay", "--orders"]);
+    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, from) = (relay.stdin.take().unwrap(), &mut BufReader::new(relay.stdout.take().unwrap()));
+    let mut tell = |id: u64, order: Order| writeln!(to, "{}", serde_json::to_string(&Ordered { id, order }).unwrap());
+    tell(1, Order::Begin(Beginning::default())).unwrap();
+    let mut answered = |wanted: u64| {
+        loop {
+            let news: News = hear(from).unwrap();
+            if let Some(answer) = news.answers.into_iter().find(|answer| answer.id == wanted) {
+                return answer.pane;
+            }
+        }
+    };
+    let pane = answered(1).unwrap();
+    let Window { mut ssh, to: typed, from: shown, .. } = far.window("bash", &format!("%{pane}"));
+    thread::sleep(Duration::from_secs(4)); // it has just begun until then, which is another reason to wait
+    tell(2, Order::Close(pane)).unwrap();
+    thread::sleep(Duration::from_secs(3));
+    drop((typed, shown));
+    ssh.wait().unwrap();
+    answered(2);
+    let left = far.run("bash", &["lsw", "-aF", "#{pane_id}"]).unwrap_or_default();
+    assert!(!left.lines().any(|line| line == format!("%{pane}")), "{left}");
+    drop(to);
+    relay.wait().unwrap();
+}
+
+#[test]
+fn what_was_told_to_close_does_though_whoever_said_it_is_gone() {
+    let far = Far::new("gone");
+    let relay = &mut far.command("bash", &["relay", "--orders"]);
+    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (mut to, mut from) = (relay.stdin.take().unwrap(), BufReader::new(relay.stdout.take().unwrap()));
+    writeln!(to, r#"{{"id":1,"order":{{"Begin":{{"folder":null,"like":null,"beside":false}}}}}}"#).unwrap();
+    let pane = iter::repeat_with(|| hear::<News>(&mut from).unwrap())
+        .find_map(|news| news.answers.into_iter().next())
+        .and_then(|answer| answer.pane)
+        .unwrap();
+    // Its server waits for a window that never comes, and leaves by itself.
+    let window = &mut far.command("bash", &["relay", &format!("%{pane}")]);
+    let mut window = window.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let _: Greeting = hear(window.stdout.as_mut().unwrap()).unwrap();
+    drop((window.stdin.take(), window.stdout.take()));
+    window.wait().unwrap();
+    writeln!(to, r#"{{"id":2,"order":{{"Close":{pane}}}}}"#).unwrap();
+    drop((to, from));
+    let left = || far.run("bash", &["lsw", "-aF", "#{pane_id}"]).unwrap_or_default();
+    far.until("it closed", || !left().lines().any(|line| line == format!("%{pane}")));
+    relay.wait().unwrap();
 }
 
 #[test]

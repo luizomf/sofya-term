@@ -8,7 +8,7 @@ use std::{
     io::{self, BufRead},
     path::PathBuf,
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ use crate::come::receive;
 
 /// Between two looks at a shell that has yet to come to its first prompt.
 const AGAIN: Duration = Duration::from_millis(50);
+/// How long whoever showed a window may take to leave it, and a shell to come to its first prompt.
+const SLOWEST: Duration = Duration::from_secs(10);
 
 /// By the number of a window, whatever its session is called by then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,15 +169,24 @@ pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
 }
 
 /// One that has only begun is busy until its first prompt, and one that no window came to see has no shell at all: its
-/// server leaves by itself, and then there's nothing to lose.
+/// server leaves by itself, and then there's nothing to lose. And whoever showed it leaves by a connection of its own, which may
+/// be slow.
 fn close(list: &List, number: u32) -> io::Result<()> {
-    let is_empty = || list.process(number).is_some_and(|server| sofya_kernel::child(server).is_none());
-    let mut was_empty = false;
-    let mut is_over = list.close_plain(number)?;
-    while !is_over && (is_empty() || list.is_new(number) || was_empty) {
-        was_empty = is_empty();
+    let late = Instant::now() + SLOWEST;
+    let is_shown = || list.status_within(number, AGAIN).is_some_and(|status| status.shown);
+    let (mut had_shell, mut was_new, mut waits) = (false, false, true);
+    while list.may_go(number)? {
+        // One that had a shell and sleeps by now was put to sleep by somebody.
+        let is_over = if had_shell { list.end_plain(number)? } else { list.close_plain(number)? };
+        let waited = waits;
+        had_shell |= list.process(number).and_then(sofya_kernel::child).is_some();
+        was_new |= !had_shell || list.is_new(number); // a busy machine takes its time to the first prompt
+        waits = Instant::now() < late && (was_new || is_shown());
+        // What it waited for may be over since the last try.
+        if is_over || !(waits || waited) {
+            break;
+        }
         thread::sleep(AGAIN);
-        is_over = if was_empty { list.close_plain(number)? } else { list.end_plain(number)? };
     }
     Ok(())
 }

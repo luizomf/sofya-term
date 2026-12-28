@@ -66,7 +66,7 @@ impl App {
 }
 
 /// Sofya, for whoever has this home.
-fn install(home: &Path) {
+pub fn install(home: &Path) {
     let bin = home.join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
     symlink(SOFYA, bin.join("sofya")).unwrap();
@@ -342,7 +342,13 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     machines[1].cut();
     app.call_panel();
     app.say("text garden cave");
-    app.until_tabs("it knows what was there", &[&near, &two, &one]);
+    let known = app.folder.join("state/machines.json");
+    let known = if known.exists() { known } else { app.folder.join("machines.json") };
+    until(
+        "it knows what was there",
+        || app.tabs() == [&*near, &two, &one],
+        || format!("{:?} {}", app.tabs(), fs::read_to_string(&known).unwrap_or_default()),
+    );
     machines[1].mend();
     assert_eq!(app.place(), machines[1].home(), "and it's there once there's a way");
 }

@@ -1004,6 +1004,9 @@ impl<'a> Session<'a> {
                     heard = client.request();
                 }
                 if heard.is_err() {
+                    if client.attached.is_some() {
+                        self.watched.stir(); // nobody sees it any more
+                    }
                     continue;
                 }
             }

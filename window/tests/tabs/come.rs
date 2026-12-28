@@ -156,8 +156,7 @@ fn an_ssh_to_the_same_machine_goes_to_what_is_there_and_never_around() {
 
     // S to C: from here to there, and from there to here again.
     app.say("text exit");
-    app.until_the_shell_answers();
-    assert_eq!(app.place(), app.folder);
+    assert_eq!(app.place(), app.folder); // the ssh may take with it what's typed as it leaves
     app.ssh("box", &there.home());
     app.say("text sofya");
     app.until_panes("there", &[far(1, 1)]);

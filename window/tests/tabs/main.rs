@@ -5,6 +5,7 @@
 
 mod come;
 mod far;
+mod matrix;
 
 use std::{
     env,

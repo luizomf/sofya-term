@@ -217,7 +217,10 @@ impl View {
     pub fn learn(&mut self, list: &Shells) {
         if self.link.is_some()
             && self.status.is_none()
-            && let Some(status) = list.status_within(self.pane.number, MOMENT)
+            && let Some(status) = self.there.as_ref().map_or_else(
+                || list.status_within(self.pane.number, MOMENT),
+                |_| list.known(self.pane.number).and_then(|known| known.status),
+            )
         {
             self.note(status);
         }
@@ -337,13 +340,16 @@ impl View {
     /// takes the alternate screen, and so does an editor, which nothing here tells from a tmux. The client of mosh
     /// takes it by itself, whatever is there.
     pub fn takes_control_b(&self) -> bool {
-        self.fronts(|program| program != "ssh" || self.alternate != Some(false))
+        let is_whole = || self.alternate.unwrap_or_else(|| self.there.is_none());
+        self.fronts(|program| program != "ssh" || is_whole())
     }
 
-    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be.
+    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be. On
+    /// another machine that takes longer, and until then it's taken for a shell.
     fn fronts(&self, is_so: impl Fn(&str) -> bool) -> bool {
         let own = |program: &String| WITH_THEIR_OWN.contains(&program.as_str()) && is_so(program);
-        self.link.is_some() && self.status.as_ref().is_none_or(|status| status.programs.iter().any(own))
+        let is_there = |status: &Status| status.programs.iter().any(own);
+        self.link.is_some() && self.status.as_ref().map_or_else(|| self.there.is_none(), is_there)
     }
 
     /// Where its shell is, as far as anyone knows.
@@ -514,6 +520,14 @@ mod tests {
         }
         view.end(None);
         assert!(!view.takes_control_b(), "it sleeps, and there's no other way out of it");
+
+        let (mut view, _server, _told) = open();
+        view.there = Some(There { host: "studio".into(), awake: true });
+        assert!(!view.takes_control_b(), "it has just begun there, and two in a row are two windows");
+        view.note(Status { programs: vec!["ssh".into()], ..Status::default() });
+        assert!(!view.takes_control_b(), "its machine has yet to say what that ssh shows");
+        view.alternate = Some(true);
+        assert!(view.takes_control_b());
     }
 
     #[test]
