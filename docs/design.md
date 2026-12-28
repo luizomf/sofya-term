@@ -90,7 +90,8 @@ A wait and a relay also look at their output, to leave when nobody reads it: an 
 
 On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, and the keychain is closed there. So a command that came by one has
 `launchd` start the server, by a job of the login on the screen, which goes as soon as the server answers. What to run gets to it by a pipe
-and not by a file, since it may have a secret in it.
+and not by a file, since it may have a secret in it. When the job can't start it, or macOS holds it for 2 seconds with a question, the one that was
+held is ended, under the lock of its pane, and the command starts another by itself.
 
 **When a window is done** is something that only its server decides, in `turn.rs`, which knows no clock and no terminal:
 it's told of each Enter, each mark of the shell and each report of a program, and says whether that Enter was answered. What makes it

@@ -12,7 +12,7 @@ use std::{
     thread,
 };
 
-use rustix::process::geteuid;
+use rustix::process::{Pid, Signal, geteuid, kill_process};
 
 use crate::text::quote;
 
@@ -25,6 +25,8 @@ pub struct Job {
     /// What to run goes by a pipe: it may have a secret in it, and nothing of that stays on the disk.
     pipe: PathBuf,
     file: PathBuf,
+    /// Has the number of the process that it started.
+    started: PathBuf,
 }
 
 impl Job {
@@ -37,6 +39,7 @@ impl Job {
             label: format!("io.github.luizomf.sofya-term.{name}"),
             pipe: folder.join(&name),
             file: folder.join(&name).with_extension("plist"),
+            started: folder.join(&name).with_extension("process"),
         };
         run(Command::new("/usr/bin/mkfifo").args(["-m", "600"]).arg(&job.pipe))?;
         // A folder with a character that XML has for itself makes no job, and then it's as with nobody logged in.
@@ -54,17 +57,31 @@ impl Job {
         );
         fs::write(&job.file, about)?;
         run(Command::new("/bin/launchctl").arg("bootstrap").arg(session()).arg(&job.file))?;
-        let (pipe, script) = (job.pipe.clone(), script(program, log));
+        let (pipe, script) = (job.pipe.clone(), script(program, log, &job.started));
         // It waits for the shell to open the other end.
         thread::spawn(move || fs::write(pipe, script));
         Ok(job)
+    }
+
+    /// Ends what it started too, which the end of the job alone would leave there. macOS may be holding it, for as long as
+    /// nobody answers whether it may use the folder where it is, and it would go on with that answer.
+    pub fn give_up(self) {
+        self.leave(); // first, so that it starts nothing more
+        let process = fs::read_to_string(&self.started).ok().and_then(|said| said.trim().parse().ok());
+        if let Some(process) = process.and_then(Pid::from_raw) {
+            let _ = kill_process(process, Signal::KILL); // it's gone if it could do nothing at all
+        }
+    }
+
+    fn leave(&self) {
+        let _ = run(Command::new("/bin/launchctl").arg("bootout").arg(format!("{}/{}", session(), self.label)));
     }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        let _ = run(Command::new("/bin/launchctl").arg("bootout").arg(format!("{}/{}", session(), self.label)));
-        for file in [&self.file, &self.pipe] {
+        self.leave();
+        for file in [&self.file, &self.pipe, &self.started] {
             let _ = fs::remove_file(file); // it's not there if it was never made
         }
     }
@@ -81,8 +98,8 @@ fn run(command: &mut Command) -> io::Result<()> {
 }
 
 /// The same command as a line for a shell, which leaves it running. It has its own variables and those of the login, and
-/// no other that `launchd` gives to a job.
-fn script(program: &Command, log: &Path) -> Vec<u8> {
+/// no other that `launchd` gives to a job. The number of its process goes to `started`.
+fn script(program: &Command, log: &Path, started: &Path) -> Vec<u8> {
     let mut words: Vec<OsString> = vec![];
     if let Some(folder) = program.get_current_dir() {
         words.extend(["cd".into(), quote(folder.as_os_str()), "||".into(), "cd;".into()]);
@@ -94,7 +111,7 @@ fn script(program: &Command, log: &Path) -> Vec<u8> {
     }
     words.push(quote(program.get_program()));
     words.extend(program.get_args().map(quote));
-    words.extend(["2>".into(), quote(log.as_os_str()), "&\n".into()]);
+    words.extend(["2>".into(), quote(log.as_os_str()), "& echo $! >".into(), quote(started.as_os_str()), "\n".into()]);
     words.join(OsStr::new(" ")).into_vec()
 }
 
@@ -117,7 +134,7 @@ mod tests {
             odd,
         ]);
         program.env("ODD", odd).current_dir(&folder);
-        let line = script(&program, &folder.join("log"));
+        let line = script(&program, &folder.join("log"), &folder.join("started"));
         let mut job = Command::new("/bin/sh");
         job.arg("-c").arg(OsStr::from_bytes(&line)).env("TMPDIR", "/a b").env("JOB", "launchd's own");
         assert!(job.status().unwrap().success());

@@ -56,6 +56,10 @@ impl Home {
 
     /// A window with a zsh that has few habits, or with this command.
     fn open(&self, command: &[&str]) -> u32 {
+        self.open_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), command, false)
+    }
+
+    fn open_with(&self, server: &Path, command: &[&str], from_afar: bool) -> u32 {
         let pane = |_: &[Pane]| {
             Ok::<_, std::io::Error>(Pane { session: "a".into(), folder: Some(self.folder.clone()), ..Pane::default() })
         };
@@ -69,8 +73,8 @@ impl Home {
         let environment = variables.map(|(name, value)| (name.into(), value.into()));
         let command: Vec<OsString> = command.iter().map(OsString::from).collect();
         let size = Some([SIZE.cols, SIZE.rows]);
-        let how = Start { command: &command, environment: Some(&environment), size, ..Start::default() };
-        self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &pane, how).unwrap();
+        let how = Start { command: &command, environment: Some(&environment), size, from_afar };
+        self.list.start_with(server, &pane, how).unwrap();
         pane.number
     }
 
@@ -192,6 +196,41 @@ fn line_of(line: &str) -> Typing {
 fn agent(home: &Home) -> u32 {
     fs::write(home.folder.join("agent"), AGENT).unwrap();
     home.open(&["/bin/sh", "agent"])
+}
+
+/// As macOS does to a program in the Desktop folder, until somebody at the screen says whether it may be there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_that_the_login_holds_is_ended_and_one_starts_without_it() {
+    use std::{os::unix::fs::PermissionsExt as _, process::Command};
+
+    let screen = format!("gui/{}", rustix::process::geteuid().as_raw());
+    if !Command::new("launchctl").args(["print", &screen]).output().unwrap().status.success() {
+        return; // nobody is logged in, and nothing starts by the login
+    }
+    let home = Home::new("held");
+    let folder = home.folder.display();
+    let server = home.folder.join("server");
+    // Only the first is held.
+    let script = format!(
+        "#!/bin/sh\nmkdir '{folder}/held' 2>/dev/null && echo $$ > '{folder}/held/process' && exec sleep 100\nexec '{}' \"$@\"\n",
+        env!("CARGO_BIN_EXE_sofya-server")
+    );
+    fs::write(&server, script).unwrap();
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o700)).unwrap();
+    let pane = home.open_with(&server, &["/bin/sh", "-c", "echo once >> runs; echo ready; sleep 100"], true);
+    home.wait_to_see(pane, "ready");
+    let held = fs::read_to_string(home.folder.join("held/process")).unwrap();
+    let held = rustix::process::Pid::from_raw(held.trim().parse().unwrap()).unwrap();
+    let end = Instant::now() + PATIENCE;
+    while rustix::process::test_kill_process(held).is_ok() {
+        assert!(Instant::now() < end, "it's still there, and would go on");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::read_to_string(home.folder.join("runs")).unwrap(), "once\n");
+    let left = fs::read_dir(&home.folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
+    let left: Vec<_> = left.filter(|name| name.contains("start")).collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

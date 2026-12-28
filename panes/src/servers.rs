@@ -13,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::{
+    fs::{FlockOperation, flock},
+    process::{Pid, Signal, kill_process},
+};
 use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
 
 use crate::{List, Pane};
@@ -21,6 +24,9 @@ use crate::{List, Pane};
 /// How long a server may take to start, or to leave.
 const PATIENCE: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(5);
+/// How long the login of a Mac may take to start one. It takes a third of a second, unless macOS holds it.
+#[cfg(target_os = "macos")]
+const LOGIN: Duration = Duration::from_secs(2);
 
 /// What a server starts with.
 #[derive(Clone, Copy, Debug, Default)]
@@ -42,7 +48,8 @@ enum Started {
     /// By the login on the screen, which says nothing of how it goes.
     #[cfg(target_os = "macos")]
     There {
-        _job: crate::login::Job,
+        job: crate::login::Job,
+        since: Instant,
     },
 }
 
@@ -53,6 +60,23 @@ impl Started {
             Self::Here(server) => server.try_wait(),
             #[cfg(target_os = "macos")]
             Self::There { .. } => Ok(None),
+        }
+    }
+
+    /// Whether the login had its time.
+    fn is_late(&self) -> bool {
+        match self {
+            Self::Here(_) => false,
+            #[cfg(target_os = "macos")]
+            Self::There { since, .. } => since.elapsed() > LOGIN,
+        }
+    }
+
+    /// Ends one that is late, before it is anything.
+    fn give_up(self) {
+        #[cfg(target_os = "macos")]
+        if let Self::There { job, .. } = self {
+            job.give_up();
         }
     }
 }
@@ -171,8 +195,8 @@ impl List {
     }
 
     /// The same, with a server from elsewhere.
-    pub fn start_with(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<UnixStream> {
-        let end = Instant::now() + PATIENCE;
+    pub fn start_with(&self, program: &Path, pane: &Pane, mut how: Start<'_>) -> io::Result<UnixStream> {
+        let mut end = Instant::now() + PATIENCE;
         let mut server = self.spawn(program, pane, how)?;
         loop {
             if let Some(stream) = self.knock(pane.number)? {
@@ -184,11 +208,28 @@ impl List {
                 return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
             }
             thread::sleep(MOMENT);
+            // A late one that has the lock is only slow. While it's ended nobody else gets it, so there are never two.
+            if server.is_late()
+                && let Some(lock) = self.idle(pane.number)?
+            {
+                server.give_up();
+                drop(lock);
+                how.from_afar = false; // a window with no keychain is better than none
+                server = self.spawn(program, pane, how)?;
+                end = Instant::now() + PATIENCE;
+                continue;
+            }
             if left.is_some() && self.knock(pane.number)?.is_none() {
                 // It gave way to another, which has yet to answer or was on its way out.
                 server = self.spawn(program, pane, how)?;
             }
         }
+    }
+
+    /// The lock of a pane, when no server has it.
+    fn idle(&self, pane: u32) -> io::Result<Option<fs::File>> {
+        let lock = fs::File::options().create(true).truncate(false).write(true).open(self.place(pane).lock)?;
+        Ok(flock(&lock, FlockOperation::NonBlockingLockExclusive).is_ok().then_some(lock))
     }
 
     fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<Started> {
@@ -220,7 +261,7 @@ impl List {
             && how.environment.is_some()
             && let Ok(job) = crate::login::Job::start(self.state(), &command(pane.folder.as_deref()), &path)
         {
-            return Ok(Started::There { _job: job });
+            return Ok(Started::There { job, since: Instant::now() });
         }
         let spawn = |folder: Option<&Path>| command(folder).stderr(log.try_clone()?).spawn();
         // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.

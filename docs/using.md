@@ -231,7 +231,9 @@ sees that screen from here, so a window opened there doesn't come to the front, 
   open goes by its own settings, and without that one a command waits for as long as the network is gone.
 - A text that is typed there from a file goes whole or not at all, if the network drops on the way.
 - On a Mac the shell belongs to whoever is logged in on its screen, as in one that the app opens, and so finds the keychain
-  open. If nobody is, it begins all the same, and the keychain stays closed to it until the window sleeps and wakes.
+  open. If nobody is, it begins all the same, and the keychain stays closed to it until the window sleeps and wakes. The same goes for
+  a `sofya` that is in no app, as one that you built, in Desktop, Documents or Downloads: macOS may ask on that screen whether it can be
+  there, and the window begins 2 seconds later without the answer.
 - The first time that a program there wants your Documents, for instance, macOS asks on the screen of that Mac.
 - On a Linux where `KillUserProcesses=yes` (see `logind.conf`), logging out ends every window that began by ssh. Few come that way.
 

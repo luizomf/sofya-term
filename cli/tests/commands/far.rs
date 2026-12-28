@@ -4,7 +4,6 @@
 use std::{
     io::{BufRead as _, BufReader, Read, Seek as _, Write as _},
     net::{TcpListener, TcpStream},
-    os::unix::fs::symlink,
     path::Path,
     process::{Child, ChildStdin, ChildStdout},
     sync::{
@@ -45,8 +44,9 @@ impl Far {
         fs::create_dir_all(&bin).unwrap();
         let folder = folder.canonicalize().unwrap();
         let sofya = PathBuf::from(env!("CARGO_BIN_EXE_sofya-cli"));
-        symlink(sofya.with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
-        symlink(sofya, bin.join("sofya")).unwrap();
+        // And no links: macOS asks before a login's program may be in a folder like Desktop, where the source may be.
+        fs::copy(sofya.with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
+        fs::copy(sofya, bin.join("sofya")).unwrap();
         fs::write(folder.join(".zshrc"), "").unwrap(); // or zsh asks for one
         let list = List::at(&folder.join("state")).unwrap();
         let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/commands");
