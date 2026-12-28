@@ -48,6 +48,22 @@ pub fn automatic(panes: &[Pane], name: &str) -> Option<String> {
 }
 
 impl List {
+    /// Takes back the name that somebody gave to a session: from now on it's called `automatic`, which no other is,
+    /// and that's nobody's name.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn unname_session(&self, name: &str, automatic: &str) -> io::Result<Result<(), String>> {
+        let named = self.rename_session(name, automatic)?;
+        if named.is_ok() {
+            self.change(|panes| {
+                let its = panes.iter_mut().filter(|pane| pane.session == automatic);
+                its.for_each(|pane| pane.automatic = Some(automatic.into()));
+            })?;
+        }
+        Ok(named)
+    }
+
     /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user and no
     /// window of an app shows it. False if it's not so, or if nobody can tell: then it's there, awake or not.
     ///

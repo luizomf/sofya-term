@@ -28,9 +28,9 @@ pub struct Target {
 pub struct Rows {
     pub tabs: Vec<Target>,
     pub tab: u64,
-    /// The one of the tab in front, by its name.
+    /// The one of the tab in front, by its name. Empty if nobody gave one.
     pub session: String,
-    /// Those of the tab in front.
+    /// Those of the tab in front. None if that is plain, and then there's no row for them.
     pub windows: Vec<Target>,
     pub window: u64,
 }

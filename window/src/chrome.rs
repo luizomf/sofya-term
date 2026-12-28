@@ -247,12 +247,17 @@ impl Chrome {
         self.room() != room
     }
 
-    /// Whether the row of tabs shows, which takes some from the terminal.
-    const fn room(&self) -> bool {
-        self.in_row() > 1
+    /// Whether each of the two rows shows, which takes some from the terminal.
+    const fn room(&self) -> [bool; 2] {
+        [self.in_row() > 1, self.has_strip()]
     }
 
-    /// Where the line for the windows of the session is, and how high.
+    /// Whether the windows of the session have a row. The only one of a session that nobody named has none.
+    pub const fn has_strip(&self) -> bool {
+        !self.rows.shown().windows.is_empty()
+    }
+
+    /// Where the line for the windows of the session is, or would be, and how high.
     pub fn set_floor(&mut self, floor: [i32; 2]) {
         if floor != self.floor {
             self.floor = floor;

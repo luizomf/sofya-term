@@ -7,7 +7,7 @@ Commands for sessions and windows, with the names that tmux gives them:
     neww, new-window    [-dP] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
     attach, attach-session [-t WINDOW]        shows it; alone, the last session you were in; also switchc, switch-client
     rename, rename-session [-t SESSION] NAME
-    renamew, rename-window [-t WINDOW] NAME   an empty one goes back to the folder's
+    renamew, rename-window [-t WINDOW] NAME   an empty one goes back to what runs there
     swapw, swap-window  [-s WINDOW] [-t WINDOW]   they change places, and you stay in the one where you are
     sleep-window        [-t WINDOW]           its shell ends, and it stays in the list
     killw, kill-window  [-t WINDOW]           also killp, kill-pane

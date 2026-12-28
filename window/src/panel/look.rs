@@ -318,7 +318,7 @@ fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
     let before = if starts {
         look.far(NUMBERS) + look.far(AFTER_NUMBER)
     } else {
-        look.far(APART) + look.digits.width(&entry.number.to_string()) + look.far(CLOSE)
+        look.far(APART) + look.digits.width(&entry.digits()) + look.far(CLOSE)
     };
     let news = news(entry).map_or(0.0, |news| look.far(CLOSE) + look.small.width(news));
     #[expect(clippy::cast_possible_truncation, reason = "a name has a few hundred letters")]
@@ -469,7 +469,7 @@ fn found() -> Rgb {
 }
 
 fn window_row(row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
-    let Entry { number, name, title, awake, here, .. } = &row.entry;
+    let Entry { name, title, awake, here, .. } = &row.entry;
     let blue = settings::now().theme.colors.palette[4];
     let (color, dim) = match (is_chosen, here, awake) {
         (true, ..) => (tint(1.0), tint(TITLE_OF_CHOSEN)),
@@ -492,7 +492,7 @@ fn window_row(row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &m
     }
     let numbers = left + look.far(NUMBERS);
     if !is_folder {
-        marks.extend(write_number(*number, numbers, baseline, [color, ink], &row.lit.number, look));
+        marks.extend(write_number(&row.entry.digits(), numbers, baseline, [color, ink], &row.lit.number, look));
     }
     let start = numbers + look.far(AFTER_NUMBER);
     marks.extend(look.text.start_lit(name, [start, right], baseline, [color, ink], &row.lit.name));
@@ -505,16 +505,15 @@ fn window_row(row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &m
 
 /// Its last digit ends at `right`.
 fn write_number(
-    number: usize,
+    number: &str,
     right: f64,
     baseline: i16,
     colors: [Rgb; 2],
     lit: &[usize],
     look: &mut Look,
 ) -> Vec<Mark> {
-    let number = number.to_string();
-    let room = [right - look.digits.width(&number), right + 1.0];
-    look.digits.start_lit(&number, room, baseline, colors, lit)
+    let room = [right - look.digits.width(number), right + 1.0];
+    look.digits.start_lit(number, room, baseline, colors, lit)
 }
 
 fn window_in_line(
@@ -524,7 +523,8 @@ fn window_in_line(
     is_chosen: bool,
     look: &mut Look,
 ) -> Vec<Mark> {
-    let Entry { number, name, awake, here, .. } = &row.entry;
+    let Entry { name, awake, here, .. } = &row.entry;
+    let number = row.entry.digits();
     // One may wake while the panel is open, and stays where it is.
     let [of_number, of_name] = match (is_chosen, here, awake) {
         (true, ..) => [tint(1.0); 2],
@@ -537,9 +537,9 @@ fn window_in_line(
     let (numbers, gap) = if starts {
         (left + look.far(NUMBERS), AFTER_NUMBER)
     } else {
-        (left + look.far(APART) + look.digits.width(&number.to_string()), CLOSE)
+        (left + look.far(APART) + look.digits.width(&number), CLOSE)
     };
-    let mut marks = write_number(*number, numbers, baseline, [of_number; 2], &[], look);
+    let mut marks = write_number(&number, numbers, baseline, [of_number; 2], &[], look);
     let mut right = f64::from(x + wide) - look.far(APART);
     if let Some(news) = news(&row.entry) {
         let start = right - look.small.width(news);
@@ -568,7 +568,9 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     }
     let place = shown.place.clone().or_else(|| {
         let (group, row) = shown.rows.chosen()?;
-        Some(format!("{}:{}", group.name, row.entry.number))
+        let Entry { number, name, .. } = &row.entry;
+        // Nobody would know what `zsh:1` is.
+        Some(if *number == 0 { format!("{} · {name}", group.name) } else { format!("{}:{number}", group.name) })
     });
     let Some(place) = place.filter(|_| shown.field.typing) else { return };
     let start = f64::from(left) + look.far(FOOT_START);
@@ -643,6 +645,7 @@ mod tests {
             Entry { pane, number, name: format!("window-{number}"), awake, visited: 1, ..Entry::default() }
         };
         let mut session = |(index, (windows, awake)): (usize, &(usize, bool))| Session {
+            key: index.to_string(),
             name: format!("session-{index:02}"),
             entries: (1..=*windows).map(|number| entry(number, *awake)).collect(),
         };

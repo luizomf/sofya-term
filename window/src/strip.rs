@@ -1,6 +1,7 @@
 //! The row of the windows of a session, in the last line of the terminal: `notes:1 code:2`, close together, and
-//! the session at the right. With one window too, since the two make the name that every command takes, `docs:2`.
-//! As the row of tabs, it's only numbers, in pixels but for the constants.
+//! the session at the right. With one window too if somebody gave a name to it or to the session, since the two make
+//! the name that every command takes, `docs:2`. Without a name it's a terminal as any other, and has no row: only the
+//! light of Control B comes over its last line. As the row of tabs, it's only numbers, in pixels but for the constants.
 //!
 //! A mark has a place of its own after each name, so a bell moves nothing. A new name does, and waits for the
 //! mouse to be still: see `Still`.
@@ -143,7 +144,15 @@ impl Strip<'_> {
         let [mark, gap] = [MARK, GAP].map(|share| look.part(share));
         let labels = &mut look.labels;
         let baseline = labels.baseline(self.top, self.height);
-        let mut marks = vec![self.under(background)];
+        let right = f64::from(self.right());
+        if rows.windows.is_empty() {
+            let left = right - labels.width(LIGHT);
+            #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+            let under = self.under_from((left - gap).floor() as i32, background);
+            let light = labels.start(LIGHT, [left, right + 1.0], baseline, blue);
+            return if waits { [vec![under], light].concat() } else { vec![] };
+        }
+        let mut marks = vec![self.under_from(0, background)];
         for (index, (window, edges)) in rows.windows.iter().zip(self.edges()).enumerate() {
             let [left, right] = edges.map(f64::from);
             let color = if window.id == rows.window { blue } else { tint(if window.asleep { ASLEEP } else { AWAKE }) };
@@ -165,16 +174,17 @@ impl Strip<'_> {
             }
         }
         let (text, color) = if waits { (LIGHT, blue) } else { (rows.session.as_str(), tint(ASLEEP)) };
-        let right = f64::from(self.right());
         let left = right - labels.width(text).min(self.room().into());
         marks.extend(labels.start(text, [left, right + 1.0], baseline, color));
         marks
     }
 
-    /// All of the line.
-    fn under(&self, color: Rgb) -> Mark {
-        let size = [self.width, self.height.unsigned_abs()].map(|length| u16::try_from(length).unwrap_or(u16::MAX));
-        Mark { at: [0, i16::try_from(self.top).unwrap_or(i16::MAX)], size, color, image: None }
+    /// All of the line from here on.
+    fn under_from(&self, left: i32, color: Rgb) -> Mark {
+        let left = left.max(0);
+        let size = [self.width.saturating_sub(left.unsigned_abs()), self.height.unsigned_abs()];
+        let at = [left, self.top].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+        Mark { at, size: size.map(|length| u16::try_from(length).unwrap_or(u16::MAX)), color, image: None }
     }
 }
 
@@ -260,6 +270,19 @@ mod tests {
         };
         assert_eq!((right(false).len(), right(true).len()), ("docs".len(), LIGHT.len()));
         assert_ne!(right(false)[0].color, right(true)[0].color);
+    }
+
+    #[test]
+    fn a_plain_terminal_has_nothing_over_it_but_the_light_while_control_b_waits() {
+        let mut look = Look::new(HEIGHT);
+        let rows = Rows::default();
+        assert_eq!(look.lengths(&rows), [0; 0]);
+        let strip = strip(&[], 1920);
+        assert_eq!((strip.marks(&rows, false, &mut look), strip.find([20.0, 1010.0])), (vec![], None));
+        let marks = strip.marks(&rows, true, &mut look);
+        assert_eq!(marks.len(), 1 + LIGHT.len());
+        assert!(marks.iter().all(|mark| mark.at[0] > 1600), "the rest of the line is the terminal's");
+        assert_eq!(i32::from(marks[0].at[0]) + i32::from(marks[0].size[0]), 1920);
     }
 
     #[test]

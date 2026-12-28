@@ -133,12 +133,17 @@ impl Tab {
         self.views.iter().any(|view| view.rang)
     }
 
+    /// Whether it's only a terminal, as far as its user knows: see `sofya_panes::is_plain`.
+    pub fn is_plain(&self) -> bool {
+        matches!(&self.views[..], [view] if view.pane.is_unnamed())
+    }
+
     /// The session and this Mac, or what a program that may have windows of its own calls itself: it knows better
-    /// where its user is.
+    /// where its user is. One that is plain says what runs in it, and where.
     pub fn label(&self, host: &str) -> String {
         let view = self.view();
-        let title = view.own_title().filter(|_| view.may_have_its_own_windows());
-        title.map_or_else(|| format!("{} · {host}", self.session), Into::into)
+        let title = view.own_title().filter(|_| view.may_have_its_own_windows()).map(Into::into);
+        title.unwrap_or_else(|| if self.is_plain() { view.place() } else { format!("{} · {host}", self.session) })
     }
 }
 
@@ -276,6 +281,31 @@ mod tests {
             tab.view_mut().note(status(program, title));
             assert_eq!(tab.label("my-mac"), label);
         }
+    }
+
+    #[test]
+    fn a_tab_that_nobody_named_says_what_runs_in_it_and_where() {
+        let begun = Pane { automatic: Some("a".into()), folder: Some("/me/docs".into()), ..pane(1, "a", 0) };
+        let mut tab = tab(std::slice::from_ref(&begun), 1);
+        let _server = wake(tab.view_mut());
+        let status = |program: &str| Status { programs: vec![program.into()], ..Status::default() };
+        tab.view_mut().note(status("zsh"));
+        assert_eq!((tab.is_plain(), tab.label("my-mac")), (true, "zsh · docs".into()));
+        tab.view_mut().note(Status { title: "claude · other".into(), ..status("ssh") });
+        assert_eq!(tab.label("my-mac"), "claude · other");
+        tab.view_mut().note(status("zsh"));
+        for panes in [
+            vec![begun.clone(), pane(2, "a", 0)],
+            vec![Pane { name: "logs".into(), ..begun.clone() }],
+            vec![Pane { session: "work".into(), ..begun.clone() }],
+            vec![Pane { automatic: None, ..begun.clone() }],
+        ] {
+            tab.follow(&panes, |_| false);
+            assert!(!tab.is_plain() && tab.label("my-mac").ends_with(" · my-mac"), "{panes:?}");
+        }
+        let back = Pane { automatic: Some("work".into()), session: "work".into(), ..begun };
+        tab.follow(&[back], |_| false);
+        assert!(tab.is_plain());
     }
 
     #[test]

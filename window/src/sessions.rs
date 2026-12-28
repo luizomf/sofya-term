@@ -18,15 +18,25 @@ pub struct SpawnRequest {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+/// Whether whoever begins a session has said what it's about, by picking it among others by its folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    ByItsUser,
+    /// It has to be called something for the commands, and its tab says nothing of it.
+    Automatically,
+}
+
 /// A new session, with one window that is awake. Its command runs again when it wakes: whoever typed it is the
 /// one who goes there.
-pub fn begin(list: &List, request: SpawnRequest) -> Outcome<Pane> {
+pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<Pane> {
     let SpawnRequest { command, folder, environment } = request;
     let folder = folder.or_else(|| std::env::current_dir().ok());
     let pane = list.add(|panes| {
         let session = free_session(&name_after(folder.as_deref()), panes);
+        let automatic = (named == Named::Automatically).then(|| session.clone());
         let rerun = !command.is_empty();
-        Ok::<_, std::io::Error>(Pane { session, folder, command: command.clone(), rerun, ..Pane::default() })
+        let folder = folder.clone();
+        Ok::<_, std::io::Error>(Pane { session, automatic, folder, command: command.clone(), rerun, ..Pane::default() })
     })?;
     let environment = (!environment.is_empty()).then_some(environment.as_slice());
     if let Err(error) = list.start(&pane, Start { command: &command, environment, size: None }) {

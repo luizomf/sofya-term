@@ -37,9 +37,14 @@ running don't.
 ## Sessions and windows
 
 A window is one shell with its screen. A session is a name for windows that belong together, and each tab shows
-one session at a time. The row at the bottom lists its windows, `code:1 tests:2`, and has the name of the session at the
-right: with `docs` there, the second one is `docs:2` for every command. macOS calls a window what holds the tabs, and
-here that's a window of the app.
+one session at a time. macOS calls a window what holds the tabs, and here that's a window of the app.
+
+A new tab is a terminal with nothing around it. It becomes a session with the second window, or as soon as you give a
+name to it or to its window. From then on a row at the bottom lists the windows, `code:1 zsh:2`, and has the name of the
+session at the right: with `docs` there, the second one is `docs:2` for every command. A window without a name says what
+runs in it. Without the second window, or with an empty name in the place of the one you gave, it's only a terminal again.
+Until then `sofya ls` calls it by its folder, `docs-2` if there's a `docs`, since a command has to call it something. A
+session that `sofya new` begins has the row from the start.
 
 All of this, the keys and the names of the commands come from [tmux](https://github.com/tmux/tmux), whose authors deserve
 the credit.
@@ -122,7 +127,8 @@ window of it that you used last and that is awake, other than the one where you 
 | Control U, Control W | delete what was typed, or a word of it |
 | Shift Command S (as in sidebar), or Shift Command P | open it pinned, so that it stays beside the terminal, or pin it if it's open; again closes it |
 
-The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. Blue is
+The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. A tab that
+is only a terminal is there by what runs in it, with its folder. Blue is
 the window where you are, 🔔 one that rang, ✚ one that printed something since you were there, and `Z` one that sleeps.
 Looking wakes nothing, and only the window where you go wakes.
 
@@ -179,7 +185,8 @@ Shift Command P and Shift Command S never get there: they're the panel's.
 
 ## Tabs and the title bar
 
-With two tabs or more there's a row of them above the terminal, each with its session and the name of the Mac. The window opens without a title bar. To move it, take the mouse to the top and drag the three
+With two tabs or more there's a row of them above the terminal, each with its session and the name of the Mac, or with
+what runs in it and its folder, `zsh · docs`, while it's only a terminal. The window opens without a title bar. To move it, take the mouse to the top and drag the three
 dots that show up in the middle; a click there is still for the tab below them. Shift
 Command D shows the title bar, with its buttons.
 

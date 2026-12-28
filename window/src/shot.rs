@@ -16,7 +16,7 @@ use crate::{
     create,
     link::News,
     painter::{CursorLook, Gpu, Painter, Scene},
-    sessions::{SpawnRequest, begin},
+    sessions::{Named, SpawnRequest, begin},
     view::View,
     window::{SIZE, grid_size, origin},
 };
@@ -32,7 +32,8 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     let origin = origin(1, SCALE);
     let size = grid_size([width, height], origin, painter.set_font_size(options.font_size() * SCALE));
     let list = List::open()?;
-    let pane = begin(&list, SpawnRequest { command: options.command.clone(), ..SpawnRequest::default() })?;
+    let request = SpawnRequest { command: options.command.clone(), ..SpawnRequest::default() };
+    let pane = begin(&list, request, Named::Automatically)?;
     let mut view = View::new(pane);
     let (tell, news) = mpsc::channel();
     view.find(&list, move |_, news| {

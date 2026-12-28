@@ -15,7 +15,7 @@ use super::find::{Match, Order, Rank, find};
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Entry {
     pub pane: u32,
-    /// In its session, from 1.
+    /// In its session, from 1. It's 0 for the only one of a session that nobody named, which has none to show.
     pub number: usize,
     pub name: String,
     /// Empty if it would say nothing new.
@@ -48,6 +48,9 @@ impl Entry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Session {
+    /// The one that no other has.
+    pub key: String,
+    /// What it says here: the same, if somebody gave it.
     pub name: String,
     pub entries: Vec<Entry>,
 }
@@ -95,6 +98,13 @@ pub struct Group {
     /// Its windows are side by side.
     pub is_line: bool,
     pub rows: Vec<Row>,
+}
+
+impl Entry {
+    /// Its number, as far as it has one.
+    pub fn digits(&self) -> String {
+        if self.number == 0 { String::new() } else { self.number.to_string() }
+    }
 }
 
 impl Group {
@@ -172,7 +182,7 @@ impl Rows {
             now.iter_mut().find(|session| session.as_ref().is_some_and(is_it)).and_then(Option::take)
         };
         let mut kept: Vec<_> =
-            self.sessions.iter().map(|(before, is_line)| (take(&|one| one.name == before.name), *is_line)).collect();
+            self.sessions.iter().map(|(before, is_line)| (take(&|one| one.key == before.key), *is_line)).collect();
         // It may only have another name.
         for ((before, _), (after, _)) in self.sessions.iter().zip(&mut kept) {
             if after.is_none() {
@@ -242,7 +252,8 @@ impl Rows {
         let (mut lit, mut best) = (vec![], None::<Order>);
         let mut rows = vec![];
         for entry in &session.entries {
-            let Entry { number, name, title, .. } = entry;
+            let Entry { name, title, .. } = entry;
+            let number = entry.digits();
             let Some(Match { order, hits }) =
                 find(&self.query, &format!("{}:{number} {name} {title}", session.name), long)
             else {
@@ -251,7 +262,7 @@ impl Rows {
             let part = |from: usize, to: usize| {
                 hits.iter().filter(|hit| (from..to).contains(*hit)).map(|hit| hit - from).collect::<Vec<_>>()
             };
-            let at_name = long + 2 + number.to_string().len();
+            let at_name = long + 2 + number.len();
             let at_title = at_name + name.chars().count() + 1;
             if best.is_none_or(|best| order < best) {
                 (lit, best) = (part(0, long), Some(order));
@@ -282,8 +293,8 @@ impl Rows {
     fn best(&self) -> Option<Item> {
         let first = self.groups.first()?;
         let rank = |row: &Row| {
-            let Entry { number, name, title, .. } = &row.entry;
-            let text = format!("{}:{number} {name} {title}", first.name);
+            let Entry { name, title, .. } = &row.entry;
+            let text = format!("{}:{} {name} {title}", first.name, row.entry.digits());
             find(&self.query, &text, first.name.chars().count()).map(|found| found.order)
         };
         let best = first.rows.iter().min_by_key(|row| (rank(row), row.entry.effort(), row.entry.use_order()));
@@ -370,7 +381,31 @@ mod tests {
             visited: *visited,
             ..Entry::default()
         };
-        Session { name: name.into(), entries: (0..).zip(windows).map(entry).collect() }
+        Session { key: name.into(), name: name.into(), entries: (0..).zip(windows).map(entry).collect() }
+    }
+
+    /// Two that nobody named look the same here, and the list knows them apart.
+    #[test]
+    fn plain_ones_are_found_by_what_runs_there_and_by_their_folder_and_stay_in_their_place() {
+        let plain = |pane, program: &str, folder: &str, visited| {
+            let mut session = session(pane, &format!("docs-{pane}"), &[(folder, true, visited)]);
+            session.name = program.into();
+            session.entries[0].number = 0;
+            session
+        };
+        let mut rows = Rows::default();
+        rows.follow(vec![plain(1, "zsh", "~/docs", 9), plain(2, "zsh", "~/site", 8), plain(3, "vim", "~/docs", 7)]);
+        rows.sort();
+        for (query, pane) in [("site", 2), ("vim", 3), ("zsh docs", 1), ("docs vim", 3)] {
+            rows.look_for(query);
+            assert_eq!(rows.cursor(), Some(&Item::Window(pane)), "{query}");
+        }
+        rows.look_for("si");
+        let lit = &rows.chosen().unwrap().1.lit;
+        assert_eq!((&lit.name[..], &lit.number[..]), (&[2, 3][..], &[][..]));
+        rows.look_for("");
+        rows.follow(vec![plain(3, "vim", "~/docs", 7), plain(2, "make", "~/site", 8), plain(1, "zsh", "~/docs", 9)]);
+        assert_eq!(order(&rows), ["zsh", "make", "vim"], "whatever runs there now");
     }
 
     fn sessions() -> Vec<Session> {

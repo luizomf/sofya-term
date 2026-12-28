@@ -143,6 +143,20 @@ impl App {
 
     /// How wide the terminal is, by its shell, which has to have the keyboard.
     fn columns(&mut self) -> u32 {
+        self.size()[1]
+    }
+
+    /// How many lines it has: one less while there's a row for the windows of the session.
+    fn until_lines(&mut self, what: &str, lines: u32) {
+        let end = Instant::now() + PATIENCE;
+        while self.size()[0] != lines {
+            assert!(Instant::now() < end, "{what}: {:?}", self.size());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Of the terminal, in lines and columns.
+    fn size(&mut self) -> [u32; 2] {
         let size = self.folder.join("size");
         self.say(&format!("text stty size > {}", size.display()));
         let end = Instant::now() + PATIENCE;
@@ -150,7 +164,8 @@ impl App {
             let text = fs::read_to_string(&size).unwrap_or_default();
             if text.ends_with('\n') {
                 fs::remove_file(size).unwrap();
-                return text.split_whitespace().nth(1).unwrap().parse().unwrap();
+                let mut numbers = text.split_whitespace().map(|number| number.parse().unwrap());
+                return [numbers.next().unwrap(), numbers.next().unwrap()];
             }
             assert!(Instant::now() < end, "no shell has the keyboard, in {:?}", self.tabs());
             thread::sleep(Duration::from_millis(20));
@@ -672,4 +687,47 @@ fn an_open_panel_finds_what_others_have_just_done() {
     app.say("keys orchard");
     app.run(&["new", "-d", "-s", "orchard"]);
     app.enter_until(&["orchard"]);
+}
+
+/// A new tab is a terminal as any other, and becomes a session when somebody makes one of it.
+#[test]
+fn the_row_comes_with_a_second_window_or_with_a_name_and_goes_with_them() {
+    let mut app = App::open("plain");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
+    let whole = app.size()[0];
+    app.say("prefix 8 c");
+    app.until("a second window", &[first], 2);
+    app.until_lines("which has a row", whole - 1);
+    app.say("text exit");
+    app.until("it ended", &[first], 1);
+    app.until_lines("and the row with it", whole);
+
+    app.say("prefix 43 ,");
+    app.say("text logs"); // and Enter
+    app.until_lines("a window with a name", whole - 1);
+    app.run(&["rename-window", "-t", "%1", ""]);
+    app.until_lines("and without", whole);
+    app.press("11 b", "control");
+    app.press("21 $", "shift");
+    app.say("text work");
+    app.until("the session's", &["work"], 1);
+    app.until_lines("is one too", whole - 1);
+    app.press("11 b", "control");
+    app.press("21 $", "shift");
+    app.press("51 \u{7f}", "command");
+    app.enter();
+    app.until("without one it's called as before", &[first], 1);
+    app.until_lines("which nobody has to see", whole);
+
+    app.press("17 t", "command");
+    app.until("another", &[first, &format!("{first}-2")], 3);
+    app.until_the_shell_answers();
+    let below_the_tabs = app.size()[0];
+    app.type_in("new -s garden");
+    app.until("typed there", &[first, "garden"], 4);
+    app.until_the_shell_answers();
+    app.until_lines("one that is made with a name", below_the_tabs - 1);
 }

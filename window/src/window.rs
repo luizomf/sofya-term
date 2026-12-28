@@ -167,7 +167,7 @@ pub struct TerminalWindow {
     tabs: Vec<Tab>,
     /// The one that shows, and has the keyboard and the mouse.
     current: usize,
-    /// Of the terminal, without the line for the windows of a session.
+    /// Of the terminal, without the line for the windows of a session if they have one.
     grid: Size,
     prefix: Prefix,
     naming: Option<Naming>,
@@ -508,11 +508,12 @@ impl TerminalWindow {
             rang: view.rang,
             asleep: !view.is_awake(),
         };
+        let named = Some(self.tab()).filter(|tab| !tab.is_plain());
         let rows = Rows {
             tabs: self.tabs.iter().map(tab).collect(),
             tab: self.tab().id,
-            session: self.tab().session.clone(),
-            windows: self.tab().views.iter().map(window).collect(),
+            session: named.map_or_default(|tab| tab.session.clone()),
+            windows: named.map_or_default(|tab| tab.views.iter().map(window).collect()),
             window: self.view().pane.number.into(),
         };
         if self.chrome.name(rows, asked) {
@@ -768,12 +769,13 @@ impl TerminalWindow {
     fn pass_on(&mut self, [tab, index]: [usize; 2], notice: &Notice) {
         let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
         let what = format!("{title}\n{body}");
+        let is_plain = self.tabs[tab].is_plain();
         let Tab { session, views, .. } = &mut self.tabs[tab];
         let view = &mut views[index];
         if self.focus == Focus::New || !view.limiter.may_say(&what, Instant::now()) {
             return;
         }
-        let place = format!("{session} · {}", view.label());
+        let place = if is_plain { view.place() } else { format!("{session} · {}", view.label()) };
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
@@ -1173,18 +1175,20 @@ impl TerminalWindow {
 
     fn begin_naming(&mut self, session: bool) {
         let mut field = Search::default();
-        field.set(if session { &self.tab().session } else { &self.view().pane.name });
+        let tab = self.tab();
+        let session_name = if tab.is_plain() { "" } else { &tab.session };
+        field.set(if session { session_name } else { &tab.view().pane.name });
         self.naming = Some(Naming { session, field, wrong: None });
         self.show_search();
         self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
     }
 
-    /// Gives the name that was typed. An empty one is the folder's.
+    /// Gives the name that was typed. With an empty one it has none.
     fn finish_naming(&mut self) {
         let Some(Naming { session, field, .. }) = &self.naming else { return };
         let name = one_line(field.text());
         let renamed = if *session {
-            self.name_session(name)
+            self.name_session(&name)
         } else {
             self.list.edit(self.view().pane.number, |pane| pane.name = name).map(|there| {
                 // One that ended has no name to keep.
@@ -1206,17 +1210,16 @@ impl TerminalWindow {
     }
 
     /// Returns what's wrong with it.
-    fn name_session(&self, name: String) -> io::Result<Option<&'static str>> {
+    fn name_session(&self, name: &str) -> io::Result<Option<&'static str>> {
         let old = &self.tab().session;
         let panes = self.list.read()?;
-        let name = if name.is_empty() {
+        if name.is_empty() {
             let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
-            free_session(&name_after(self.view().pane.folder.as_deref()), &others)
-        } else {
-            name
-        };
+            let automatic = free_session(&name_after(self.view().pane.folder.as_deref()), &others);
+            return Ok(self.list.unname_session(old, &automatic)?.err().map(|_| "taken"));
+        }
         let taken = name != *old && panes.iter().any(|pane| pane.session == name);
-        Ok(self.list.rename_session(old, &name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
+        Ok(self.list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
     }
 
     fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
@@ -1383,11 +1386,7 @@ impl TerminalWindow {
             Shown::new(search, composing, &view.frame())
         });
         let naming = self.naming.as_ref().map(|Naming { session, field, wrong }| {
-            let (hint, what) = if *session {
-                (name_after(view.pane.folder.as_deref()), "session")
-            } else {
-                (View::new(Pane { name: String::new(), ..view.pane.clone() }).label(), "window")
-            };
+            let (hint, what) = if *session { ("no name".into(), "session") } else { (view.what_runs(), "window") };
             Shown::naming(field, &self.composing, &hint, wrong.unwrap_or(what))
         });
         let shown = naming.or(search);
@@ -1472,10 +1471,13 @@ impl TerminalWindow {
         let [width, high] = self.size;
         let mut grid = grid_size([width.saturating_sub(self.panel.room()), high], origin, cell);
         let height = i32::from(cell[1]);
-        // The last line is for the windows of the session, even with one: a second one moves nothing, and which
-        // one it is can always be read.
-        grid.rows = (grid.rows - 1).max(1);
-        self.chrome.set_floor([i32::from(origin[1]) + i32::from(grid.rows) * height, height]);
+        // The last line is for the windows of the session, even with one that has a name: a second one moves nothing,
+        // and which one it is can always be read. A plain terminal has all of them.
+        let above = (grid.rows - 1).max(1);
+        if self.chrome.has_strip() {
+            grid.rows = above;
+        }
+        self.chrome.set_floor([i32::from(origin[1]) + i32::from(above) * height, height]);
         self.grid = grid;
         self.view_mut().fit(grid);
         self.place_caret();

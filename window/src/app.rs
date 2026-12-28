@@ -31,7 +31,7 @@ use crate::{
     quit::{Fate, before_quitting},
     report,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
-    sessions::{SpawnRequest, begin},
+    sessions::{Named, SpawnRequest, begin},
     settings,
     tab::{AppEvent, Tab},
     window::{TerminalWindow, Wish},
@@ -219,7 +219,7 @@ impl App {
 
     /// A new session in a window of its own.
     fn open_new(&mut self, events: &ActiveEventLoop, area: Option<Area>, request: SpawnRequest) -> Outcome<()> {
-        let pane = begin(&self.list, request)?;
+        let pane = begin(&self.list, request, Named::Automatically)?;
         let tabs = vec![SavedTab::from(&pane)];
         self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?)
     }
@@ -376,7 +376,9 @@ impl App {
             return;
         }
         let done = match ask {
-            Ask::Open(request) => begin(&self.list, request).and_then(|pane| self.show(events, pane.number, None)),
+            Ask::Open(request) => {
+                begin(&self.list, request, Named::Automatically).and_then(|pane| self.show(events, pane.number, None))
+            }
             Ask::Show(pane) => self.show(events, pane, None),
             Ask::Go { pane, from } => self.show(events, pane, Some(from)),
             Ask::Door => Ok(()),
@@ -616,7 +618,8 @@ impl ApplicationHandler<AppEvent> for App {
             Some(Wish::Begin { folder, new_tab }) => {
                 let from = (!new_tab).then_some(window.view().pane.number);
                 let request = SpawnRequest { folder: Some(folder), ..SpawnRequest::default() };
-                let went = begin(&self.list, request).and_then(|pane| self.show(events, pane.number, from));
+                let begun = begin(&self.list, request, Named::ByItsUser);
+                let went = begun.and_then(|pane| self.show(events, pane.number, from));
                 self.settle(events, went);
             }
             Some(Wish::End) => {
@@ -624,7 +627,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, ended);
             }
             Some(Wish::OpenTab) => {
-                let begun = begin(&self.list, window.spawn_request());
+                let begun = begin(&self.list, window.spawn_request(), Named::Automatically);
                 let opened = begun.and_then(|pane| self.show(events, pane.number, None));
                 self.settle(events, opened);
             }

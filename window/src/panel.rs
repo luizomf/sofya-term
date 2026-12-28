@@ -18,7 +18,7 @@ use std::{
 pub use folders::Found;
 use look::{Field, Frame, Look, Plan, Shown};
 use rows::{Entry, Item, Rows, Session, Step};
-use sofya_panes::{List, Pane, index, sessions};
+use sofya_panes::{List, Pane, index, is_plain, sessions};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -32,7 +32,7 @@ use crate::{
     quit::host,
     search::{Search, Wanted},
     tab::Tab,
-    view::View,
+    view::{View, wakes_with},
 };
 
 /// What the terminal has to keep beside a pinned one, in logical pixels: some forty columns. With less than that
@@ -262,13 +262,15 @@ impl Panel {
         (open.followed, open.due) = (Some(Instant::now()), None);
         let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
         let views: Vec<_> = of_tabs.chain(open.others.iter().map(|other| (&other.view, true))).collect();
-        let entry = |pane: &Pane| {
-            let found = views.iter().find(|(view, _)| view.pane.number == pane.number);
+        let find = |pane: &Pane| views.iter().find(|(view, _)| view.pane.number == pane.number);
+        let entry = |pane: &Pane, is_plain: bool| {
+            let found = find(pane);
             let (name, title) = describe(pane, found.map(|(view, _)| *view));
+            let folder = || pane.folder.as_deref().map_or_default(readable);
             Entry {
                 pane: pane.number,
-                number: index(&open.panes, pane),
-                name,
+                number: if is_plain { 0 } else { index(&open.panes, pane) },
+                name: if is_plain { folder() } else { name },
                 title,
                 awake: found.is_some_and(|(_, awake)| *awake),
                 rang: found.is_some_and(|(view, _)| view.rang),
@@ -277,9 +279,15 @@ impl Panel {
                 visited: pane.visited,
             }
         };
-        let session = |name: &str| Session {
-            name: name.into(),
-            entries: sofya_panes::session(&open.panes, name).map(entry).collect(),
+        let session = |key: &str| {
+            let is_plain = is_plain(&open.panes, key);
+            let panes = || sofya_panes::session(&open.panes, key);
+            let what_runs = |pane| find(pane).map_or_else(|| wakes_with(pane), |(view, _)| view.what_runs());
+            Session {
+                key: key.into(),
+                name: panes().next().filter(|_| is_plain).map_or_else(|| key.into(), what_runs),
+                entries: panes().map(|pane| entry(pane, is_plain)).collect(),
+            }
         };
         let now = sessions(&open.panes).into_iter().map(session).collect();
         self.change(|rows| rows.follow(now))

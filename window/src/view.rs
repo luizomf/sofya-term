@@ -2,7 +2,8 @@
 //! awake.
 
 use std::{
-    path::PathBuf,
+    env,
+    path::{Path, PathBuf},
     sync::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
@@ -10,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use sofya_panes::{List, Pane, Start, name_after};
+use sofya_panes::{List, Pane, Start, readable};
 use sofya_wire::{Frame, Request, Size, Status};
 
 use crate::{
@@ -255,15 +256,41 @@ impl View {
         now.or_else(|| self.pane.folder.clone())
     }
 
-    /// Its own name, or the one of its folder.
+    /// Its own name, or what runs there.
     pub fn label(&self) -> String {
-        if self.pane.name.is_empty() { name_after(self.folder().as_deref()) } else { self.pane.name.clone() }
+        if self.pane.name.is_empty() { self.what_runs() } else { self.pane.name.clone() }
+    }
+
+    /// The program in front, or the one that starts when it wakes.
+    pub fn what_runs(&self) -> String {
+        self.program().map_or_else(|| wakes_with(&self.pane), readable)
+    }
+
+    /// What there is to tell it by when nobody gave a name to it or to its session.
+    pub fn place(&self) -> String {
+        let folder = self.folder().map(|folder| format!(" · {}", last_name(&folder)));
+        format!("{}{}", self.label(), folder.unwrap_or_default())
     }
 
     #[cfg(test)]
     pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
         self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
     }
+}
+
+/// What a window that sleeps runs when it wakes.
+pub fn wakes_with(pane: &Pane) -> String {
+    let shell = env::var_os("SHELL").unwrap_or_else(|| "sh".into());
+    let program = Path::new(pane.runs().first().unwrap_or(&shell));
+    readable(&program.file_name().unwrap_or(program.as_os_str()).to_string_lossy())
+}
+
+/// Of a folder, as a prompt that has no room for the rest.
+fn last_name(folder: &Path) -> String {
+    if env::home_dir().is_some_and(|home| home == folder) {
+        return "~".into();
+    }
+    readable(&folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy()) // the root has none
 }
 
 #[cfg(test)]
@@ -310,13 +337,25 @@ mod tests {
     }
 
     #[test]
-    fn a_window_is_named_by_its_folder_or_by_its_user() {
+    fn a_window_is_named_by_what_runs_there_or_by_its_user() {
         let (mut view, _server, _told) = open();
-        assert_eq!(view.label(), "notes");
-        view.note(Status { folder: Some("/me/code".into()), ..Status::default() });
-        assert_eq!(view.label(), "code", "its shell went there");
+        (view.pane.command, view.pane.rerun) = (vec!["/usr/bin/ssh".into(), "somewhere".into()], true);
+        assert_eq!((view.label(), view.place()), ("ssh".into(), "ssh · notes".into()), "or what will");
+        let status = |program: &str, folder: &str| Status {
+            programs: vec![program.into(), "less".into()],
+            folder: Some(folder.into()),
+            ..Status::default()
+        };
+        view.note(status("vim", "/me/code"));
+        assert_eq!((view.label(), view.place()), ("vim".into(), "vim · code".into()), "its shell went there");
+        view.note(status("a\nb", "/"));
+        assert_eq!(view.place(), "a?b · /");
         view.pane.name = "tests".into();
         assert_eq!(view.label(), "tests");
+        view.end(None);
+        view.pane.name.clear();
+        (view.pane.rerun, view.pane.folder) = (false, None);
+        assert_eq!((view.place(), view.what_runs()), (view.what_runs(), wakes_with(&Pane::default())), "a shell");
     }
 
     #[test]
