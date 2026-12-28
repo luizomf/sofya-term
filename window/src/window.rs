@@ -397,7 +397,7 @@ impl TerminalWindow {
 
     /// Leaves what shows as if the window had lost the keyboard and the mouse.
     fn let_go(&mut self) {
-        self.leave_search();
+        self.leave_bar();
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
         }
@@ -678,7 +678,7 @@ impl TerminalWindow {
             }
             News::Selected(text) if shows => {
                 view.search_for(&text);
-                self.show_search();
+                self.show_bar();
             }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => {
@@ -749,7 +749,7 @@ impl TerminalWindow {
                     self.show_order(moved);
                 }
             }
-            Touch::Search => self.type_in_search(true),
+            Touch::Search => self.type_in_bar(true),
             Touch::Panel => {
                 self.point_out(None);
                 return self.touch_panel(&event);
@@ -801,7 +801,7 @@ impl TerminalWindow {
                     self.panel.compose(&self.composing);
                     self.place_caret();
                 }
-                self.show_search();
+                self.show_bar();
                 self.window.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
@@ -843,8 +843,8 @@ impl TerminalWindow {
             self.panel.compose("");
             self.panel.insert(&text);
             self.show_panel();
-        } else if self.is_searching() {
-            self.insert_in_search(&text);
+        } else if self.is_in_bar() {
+            self.insert_in_bar(&text);
         } else if self.view().notice().is_none() {
             self.send(&Request::Text(text));
         }
@@ -852,7 +852,7 @@ impl TerminalWindow {
 
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
-        if !self.is_searching() {
+        if !self.is_in_bar() {
             let key = event.key_without_modifiers();
             let press = Press {
                 physical: event.physical_key,
@@ -885,14 +885,14 @@ impl TerminalWindow {
             self.panel.hold(event.physical_key);
         }
         // Those that type are for a shell.
-        let shortcut = shortcut.filter(|one| !(self.is_searching() && matches!(one, Shortcut::Type(_))));
+        let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
         if let Some(shortcut) = shortcut {
             if pressed {
                 return self.obey(shortcut);
             }
-        } else if self.is_searching() {
+        } else if self.is_in_bar() {
             if pressed {
-                self.press_in_search(event);
+                self.press_in_bar(event);
             }
         } else if self.view().notice().is_some() {
             if pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::Enter) {
@@ -944,7 +944,7 @@ impl TerminalWindow {
 
     fn begin_naming(&mut self, session: bool) {
         self.naming = Some(Naming::begin(session, self.tab()));
-        self.show_search();
+        self.show_bar();
         self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
     }
 
@@ -966,8 +966,8 @@ impl TerminalWindow {
                     if self.panel.is_typing() {
                         self.panel.insert(&text);
                         self.show_panel();
-                    } else if self.is_searching() {
-                        self.insert_in_search(&text);
+                    } else if self.is_in_bar() {
+                        self.insert_in_bar(&text);
                     } else {
                         self.paste(text);
                     }
@@ -976,18 +976,18 @@ impl TerminalWindow {
             Shortcut::Search => {
                 self.naming = None;
                 self.view_mut().open_search();
-                self.show_search();
+                self.show_bar();
             }
             Shortcut::SearchSelected => self.send(&Request::Selected),
             Shortcut::Seek(to) => self.send(&Request::Seek(to)),
             Shortcut::EndSearch => {
                 if self.naming.is_none() {
-                    self.leave_search();
+                    self.leave_bar();
                 }
                 self.view_mut().end_search();
-                self.show_search();
+                self.show_bar();
             }
-            Shortcut::SelectAll if self.is_searching() => self.type_in_search(true),
+            Shortcut::SelectAll if self.is_in_bar() => self.type_in_bar(true),
             Shortcut::SelectAll => self.send(&Request::SelectAll),
             Shortcut::Clear => self.send(&Request::Clear),
             Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
@@ -1036,41 +1036,41 @@ impl TerminalWindow {
     }
 
     /// The bar has the keyboard.
-    fn is_searching(&self) -> bool {
+    fn is_in_bar(&self) -> bool {
         !self.panel.is_typing() && (self.naming.is_some() || self.view().is_searching())
     }
 
     /// The terminal has it.
     fn is_in_terminal(&self) -> bool {
-        !self.is_searching() && !self.panel.is_typing()
+        !self.is_in_bar() && !self.panel.is_typing()
     }
 
     /// Gives the keyboard to the bar, if there's one, or back to the terminal. What was in the bar is selected, and
     /// that's the name if it has one: the search under it isn't in sight.
-    fn type_in_search(&mut self, typing: bool) {
+    fn type_in_bar(&mut self, typing: bool) {
         if let Some(naming) = self.naming.as_mut().filter(|_| typing) {
             naming.select();
         } else {
             if !typing {
-                self.leave_search();
+                self.leave_bar();
             }
             self.naming = None;
             self.view_mut().type_in_search(typing);
         }
-        self.show_search();
+        self.show_bar();
         self.window.request_redraw(); // the cursor of the terminal tells which has it
     }
 
-    fn insert_in_search(&mut self, text: &str) {
+    fn insert_in_bar(&mut self, text: &str) {
         if let Some(naming) = &mut self.naming {
             naming.insert(text);
         } else {
             self.view_mut().insert_in_search(text);
         }
-        self.show_search();
+        self.show_bar();
     }
 
-    fn press_in_search(&mut self, event: &KeyEvent) {
+    fn press_in_bar(&mut self, event: &KeyEvent) {
         let (key, typed, modifiers) = (&event.logical_key, event.text.as_deref(), self.modifiers);
         if let Some(naming) = &mut self.naming {
             let fared = naming.press(key, typed, modifiers, &self.tabs[self.current], &self.list);
@@ -1087,12 +1087,12 @@ impl TerminalWindow {
         if self.is_in_terminal() {
             self.stop_composing();
         }
-        self.show_search();
+        self.show_bar();
     }
 
     /// The bar is about to give the keyboard back, if it has it.
-    fn leave_search(&self) {
-        if self.is_searching() {
+    fn leave_bar(&self) {
+        if self.is_in_bar() {
             self.stop_composing();
         }
     }
@@ -1105,7 +1105,7 @@ impl TerminalWindow {
     }
 
     /// Shows the bar as it is by now, or that there's none. A name has it before a search.
-    fn show_search(&mut self) {
+    fn show_bar(&mut self) {
         let view = self.view();
         let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, view));
         let shown = naming.or_else(|| view.shown_search(&self.composing));
@@ -1118,7 +1118,7 @@ impl TerminalWindow {
         let (progress, notice) = (self.view().frame().progress, self.view().notice());
         self.chrome.show_progress(progress);
         self.chrome.show_notice(notice);
-        self.show_search();
+        self.show_bar();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
     }
@@ -1137,7 +1137,7 @@ impl TerminalWindow {
         };
         let pressed = state == ElementState::Pressed;
         if pressed {
-            self.type_in_search(false);
+            self.type_in_bar(false);
         }
         if button == Button::Left {
             if let Some(link) = self.address.as_ref().filter(|_| pressed) {
@@ -1208,7 +1208,7 @@ impl TerminalWindow {
     fn place_caret(&mut self) {
         let caret = if let Some(caret) = self.panel.caret() {
             caret.map(|length| u32::try_from(length).unwrap_or(0))
-        } else if self.is_searching() {
+        } else if self.is_in_bar() {
             self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
         } else {
             let Some(at) = self.view().frame().caret else { return };

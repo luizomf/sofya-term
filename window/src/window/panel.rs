@@ -29,7 +29,7 @@ impl TerminalWindow {
         if self.panel.is_typing() {
             return self.leave_panel();
         }
-        self.type_in_search(false);
+        self.type_in_bar(false);
         if self.panel.is_open() {
             self.catch_up(); // nobody may have told of the last change yet
             self.panel.begin_typing();
@@ -122,7 +122,7 @@ impl TerminalWindow {
                 let was_typing = self.panel.is_typing();
                 let wish = self.panel.click(self.modifiers.super_key());
                 if self.panel.is_typing() && !was_typing {
-                    self.type_in_search(false);
+                    self.type_in_bar(false);
                     self.read_folders();
                 }
                 wish
