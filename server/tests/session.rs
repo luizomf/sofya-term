@@ -1547,6 +1547,34 @@ fn the_title_comes_with_the_screen_and_a_new_window_knows_it() {
     assert_eq!(second.frame.title, "Olá");
 }
 
+/// Many shells give none, and would go by that of a tmux that ended.
+#[test]
+fn a_title_ends_with_the_whole_screen_of_its_program() {
+    const ENTER: &str = r"\033[?1049h\033[22;0;0t"; // as the terminfo of most systems has it, title stack included
+    const LEAVE: &str = r"\033[?1049l\033[23;0;0t";
+    let [before, tmux, after] = ["before", "tmux", "after"].map(|title| format!(r"\033]2;{title}\007"));
+    let cases: [(&[&str], &str); 8] = [
+        (&[&before, ENTER, &tmux], "tmux"),
+        (&[&before, ENTER, &tmux, LEAVE], "before"),
+        (&[ENTER, &tmux, LEAVE], ""),
+        (&[&before, ENTER, &tmux, LEAVE, &after], "after"), // the shell that is back gives its own
+        (&[&before, ENTER, &tmux, LEAVE, r"\033]2;\007"], ""),
+        (&[&before, ENTER, &tmux, LEAVE, "'; sleep 0.3; printf '", ENTER], "before"), // the next has yet to give any
+        (&[&before, r"\033[?47h", &tmux, r"\033[?47l"], "before"),
+        (&[&before, ENTER, &tmux, r"\033c"], ""), // a reset leaves no title at all
+    ];
+    for (index, (parts, title)) in cases.into_iter().enumerate() {
+        // All in one read, and each part in its own.
+        for (way, between) in ["", "'; sleep 0.05; printf '"].into_iter().enumerate() {
+            let script = format!("printf '{}ready'; sleep 60", parts.join(between));
+            let server = Server::start(&format!("titles-{index}-{way}"), &sh(&script));
+            let mut window = server.window();
+            window.see("ready");
+            assert_eq!(window.frame.title, title, "{script}");
+        }
+    }
+}
+
 #[test]
 fn an_impossible_request_costs_nothing_but_itself() {
     let server = Server::start("nonsense", &["/bin/cat"]);

@@ -24,8 +24,8 @@ use libghostty_vt::{
     effect::{
         ClipboardMime, ClipboardWrite, ConformanceLevel, DesktopNotification, DeviceAttributeFeature, DeviceAttributes,
         DeviceType, OnBell, OnClipboardWrite, OnColorScheme, OnDesktopNotification, OnDeviceAttributes,
-        OnProgressReport, OnPtyWrite, OnSize, OnXtversion, PrimaryDeviceAttributes, ProgressReport, ProgressState,
-        Replied, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        OnProgressReport, OnPtyWrite, OnReset, OnSize, OnTitleChanged, OnXtversion, PrimaryDeviceAttributes,
+        ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
     },
     focus,
     key::Encoder,
@@ -33,6 +33,7 @@ use libghostty_vt::{
     mode::Mode,
     paste,
     report::{ColorScheme, SizeReportSize},
+    screen::Screen,
     terminal::ScrollViewport,
 };
 use pty_process::blocking::{Command, Pts, Pty, open};
@@ -311,6 +312,8 @@ struct Effects {
     notice: Option<Notice>,
     /// The progress that the program last reported, and when.
     progress: Option<(Progress, Instant)>,
+    /// The last title that somebody gave outside of the alternate screen.
+    title: Vec<u8>,
 }
 
 impl OnBell for Effects {
@@ -335,6 +338,20 @@ impl OnProgressReport for Effects {
             _ => return self.progress = None,
         };
         self.progress = Some((Progress { state, percent: report.progress() }, Instant::now()));
+    }
+}
+
+impl OnTitleChanged for Effects {
+    fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
+        if let (Ok(Screen::Primary), Ok(title)) = (terminal.active_screen(), terminal.title()) {
+            title.clone_into(&mut self.title);
+        }
+    }
+}
+
+impl OnReset for Effects {
+    fn on_reset(&mut self, _: &Terminal<'_>) {
+        self.title.clear();
     }
 }
 
@@ -472,10 +489,13 @@ impl<'a> Session<'a> {
                 rang: false,
                 notice: None,
                 progress: None,
+                title: vec![],
             })?
             .with_on_bell()?
             .with_on_desktop_notification()?
             .with_on_progress_report()?
+            .with_on_title_changed()?
+            .with_on_reset()?
             .with_on_pty_write()?
             .with_on_clipboard_write()?
             .with_on_size()?
@@ -558,6 +578,7 @@ impl<'a> Session<'a> {
         let question = "Enter runs it again, and Control D ends this window.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
             self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
+            self.bring_title_back()?;
         }
         self.terminal.vt_write(format!("{TIDY}\r\n{trouble}. {question}\r\n").as_bytes());
         self.held_since = None;
@@ -669,6 +690,7 @@ impl<'a> Session<'a> {
                     }
                     let arrived = Instant::now();
                     self.image_files.write(&mut self.terminal, buffer.get(..read).unwrap_or_default())?;
+                    self.bring_title_back()?;
                     last = Instant::now();
                     self.parsing += last - arrived;
                 }
@@ -700,6 +722,20 @@ impl<'a> Session<'a> {
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
         self.note_askers()?;
         Ok(true)
+    }
+
+    /// A title that a program gave in the alternate screen ends with it, and the one from before is back. Many
+    /// shells give none, and would go by that of a tmux that ended. Ghostty leaves it there, and does nothing about
+    /// the title stack (XTWINOPS 22 and 23) either, which programs use at the same moments for the same end.
+    fn bring_title_back(&mut self) -> Outcome<()> {
+        if self.terminal.active_screen()? == Screen::Primary {
+            let title = &self.terminal.effect_handler::<Effects>()?.title;
+            if self.terminal.title()? != title {
+                let title = title.clone();
+                self.terminal.set_title(title.as_slice())?;
+            }
+        }
+        Ok(())
     }
 
     /// The process group in front, if any of it is left. Remembers the one before it.

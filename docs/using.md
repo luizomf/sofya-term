@@ -180,6 +180,9 @@ With two tabs or more there's a row of them above the terminal, each with its se
 dots that show up in the middle; a click there is still for the tab below them. Shift
 Command D shows the title bar, with its buttons.
 
+With tmux, ssh, mosh, screen or zellij in front, a tab has the title that comes from there, if one does. A title that a
+program gave while it had the whole screen, as tmux and Vim do, ends when it leaves, and the one from before is back.
+
 Shift Command B hides the row and gives its room to the terminal, until you press it again. The window
 keeps its size, the tabs stay, and the keys that change tabs work as before. When a tab rings meanwhile,
 the three dots stay there in yellow until you've been to it. Each new window opens with the row.
