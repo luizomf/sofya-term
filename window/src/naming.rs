@@ -39,6 +39,11 @@ impl Naming {
         Self { session, field, wrong: None }
     }
 
+    /// The next letter takes the place of what's there.
+    pub const fn select(&mut self) {
+        self.field.focus();
+    }
+
     pub fn insert(&mut self, text: &str) {
         self.field.insert(text);
     }

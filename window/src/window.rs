@@ -1041,12 +1041,15 @@ impl TerminalWindow {
         !self.is_searching() && !self.panel.is_typing()
     }
 
-    /// Gives the keyboard to the bar, if there's one, or back to the terminal.
+    /// Gives the keyboard to the bar, if there's one, or back to the terminal. What was in the bar is selected, and
+    /// that's the name if it has one: the search under it isn't in sight.
     fn type_in_search(&mut self, typing: bool) {
-        if !typing {
+        if let Some(naming) = self.naming.as_mut().filter(|_| typing) {
+            naming.select();
+        } else {
             self.naming = None;
+            self.view_mut().type_in_search(typing);
         }
-        self.view_mut().type_in_search(typing);
         self.show_search();
         self.window.request_redraw(); // the cursor of the terminal tells which has it
     }

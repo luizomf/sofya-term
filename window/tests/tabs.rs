@@ -1344,3 +1344,29 @@ fn a_session_begins_in_a_folder_of_the_panel() {
     app.until("in this tab", &["orchard"], 3);
     app.until_folder(3, &orchard);
 }
+
+/// Whoever searched before has that open under the name.
+#[test]
+fn all_of_a_name_is_selected_and_not_the_search_under_it() {
+    let mut app = App::open("all");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let there = app.write_down("first");
+    app.press("3 f", "command");
+    app.say("keys q");
+    app.say("click 100 300");
+    let mut wanted = String::new();
+    for (select, letter) in [("0 a", "c"), ("click", "d")] {
+        app.say("prefix 43 ,");
+        app.say("keys ab");
+        if select == "click" {
+            app.say("click 850 20"); // on the bar, as in a search
+        } else {
+            app.press(select, "command");
+        }
+        app.say(&format!("text {letter}"));
+        wanted += "end\n";
+        app.until_written(&there, &wanted);
+        assert_eq!(app.list.read().unwrap()[0].name, letter);
+    }
+}

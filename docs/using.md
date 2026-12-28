@@ -257,7 +257,7 @@ there the next time that you open Sofya, with the keyboard in the terminal.
 | | |
 | --- | --- |
 | Command C, Command V | copy, paste |
-| Command A | select everything, with what scrolled away |
+| Command A | select everything, with what scrolled away, or what you typed in a search or a name |
 | Command K | empty the screen, and forget what scrolled away |
 | Command F | look for something, on the screen and in what scrolled away |
 | Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
