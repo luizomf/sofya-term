@@ -27,8 +27,8 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | --- | --- |
 | `panes/17.json` | what's known of a pane: session, name, order, folder, command. It's in the list for as long as this is there |
 | `panes/17.sock`, `.lock`, `.log` | its server's: the socket, a lock that keeps a second one from starting, and what went wrong |
-| `panes/renaming` | the last session that got another name, and its panes: they have it from then on, though each file says it a little later |
-| `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later |
+| `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
+| `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
 | `windows.json` | the app's: its windows, their tabs, and those that were closed |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
@@ -43,7 +43,11 @@ made to end before that, the pane is there again, asleep. An `exit` typed just b
 back the same way, and a shell that somebody ends with `kill` alone counts as one that ended by itself if it leaves with a code.
 
 A file that can't be read stays as it is. The app says so once, `list-windows` shows it, and `kill-window -t %17`
-deletes it. Nobody can tell which session it was in, so until then `notes:2` names nothing: it could be another window by now.
+deletes it. Nobody can tell which session it was in, so until then `notes:2` names nothing, and `list-windows` says
+`notes:-`: it could be another window by now.
+
+A window that moves along its row takes the `order` of another. Whoever stops half way through leaves two with the same one, and
+the lower number goes first until one of them moves again.
 
 A copy of the app outside an Applications folder uses `sofya-dev` instead, and leaves your sessions alone; `SOFYA_STATE_DIR`
 says another place, for tests. A shell gets its own in `SOFYA_LIST`, beside its pane in `SOFYA_PANE`: the commands of

@@ -6,7 +6,7 @@
 //!
 //! A session's name is in the file of each of its panes, so another name is written down once in `renaming`,
 //! with their numbers, before any of them has it. From then on everybody reads the new one, and whoever changes
-//! the list next finishes what was left. It stays there until the next one: by then it changes nothing.
+//! the list next finishes what was left. It goes once they all have it.
 
 use std::{
     cmp::Reverse,
@@ -32,8 +32,14 @@ use crate::{
 /// middle of it holds nobody else for longer than this.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// The file that says which session got another name last.
+/// Held by whoever changes the list.
+const LOCK: &str = "list.lock";
+
+/// The file that says which session is getting another name.
 const RENAMING: &str = "renaming";
+
+/// How often to read them all again, when a session got another name meanwhile. That takes longer than reading.
+const TRIES: usize = 9;
 
 /// What's known of one, awake or not. Builds of several ages share these files, so a field never changes
 /// its meaning, and whoever writes one keeps what it doesn't know.
@@ -96,6 +102,11 @@ pub fn session<'a>(panes: &'a [Pane], name: &str) -> impl Iterator<Item = &'a Pa
 #[must_use]
 pub fn current<'a>(panes: &'a [Pane], name: &str) -> Option<&'a Pane> {
     session(panes, name).max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
+}
+
+/// The one of these that somebody was in last. None if nobody ever was in any.
+pub fn last<'a>(panes: impl IntoIterator<Item = &'a Pane>) -> Option<&'a Pane> {
+    panes.into_iter().filter(|pane| pane.visited > 0).max_by_key(|pane| pane.visited)
 }
 
 /// Its place in its session, from 1: there's never a gap.
@@ -176,6 +187,24 @@ impl List {
 
     /// The same, with those that can't be read after the others, in no session.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
+        self.steadily(|| self.read_once())
+    }
+
+    /// Reads again if a session got another name meanwhile, from beginning to end: only some of them would have it.
+    fn steadily(&self, mut read: impl FnMut() -> io::Result<Vec<Pane>>) -> io::Result<Vec<Pane>> {
+        let mut renamed = self.renamed();
+        for _ in 1..TRIES {
+            let panes = read()?;
+            let now = self.renamed();
+            if now == renamed {
+                return Ok(panes);
+            }
+            renamed = now;
+        }
+        read()
+    }
+
+    fn read_once(&self) -> io::Result<Vec<Pane>> {
         // Before and after: one that began meanwhile may be in some of the files only.
         let before = self.renaming();
         let mut panes = self.files()?;
@@ -241,6 +270,23 @@ impl List {
         .ok()
     }
 
+    /// How many times a session got another name, for who reads without a turn. It's in the file of the lock.
+    fn renamed(&self) -> Vec<u8> {
+        fs::read(self.state.join(LOCK)).unwrap_or_default()
+    }
+
+    /// Lets go of what says so, for who has the lock, when none of its panes needs it any more. One that can't be
+    /// read now may still say the old name.
+    fn forget_renaming(&self, renaming: &Renaming, panes: &[Pane]) -> io::Result<()> {
+        let mut its = panes.iter().filter(|pane| renaming.panes.contains(&pane.number));
+        if its.any(|pane| pane.damage.is_some() || renaming.is_late(pane)) {
+            return Ok(());
+        }
+        let count: u64 = String::from_utf8_lossy(&self.renamed()).parse().unwrap_or(0);
+        fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())?; // before it's gone
+        fs::remove_file(self.panes.join(RENAMING))
+    }
+
     /// Changes some of them, and returns what `change` does. It can't take one away.
     pub fn change<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
         let _turn = self.lock()?;
@@ -251,9 +297,13 @@ impl List {
     fn change_in_turn<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
         let mut panes = self.files()?;
         if let Some(renaming) = self.renaming() {
+            let mut done = true;
             for pane in panes.iter_mut().filter(|pane| renaming.is_late(pane)) {
                 pane.session.clone_from(&renaming.new);
-                let _ = self.write(pane); // if it can't, everybody goes on reading it as if it had
+                done &= self.write(pane).is_ok(); // if it can't, everybody goes on reading it as if it had
+            }
+            if done {
+                let _ = self.forget_renaming(&renaming, &panes); // or the next one does
             }
         }
         panes.retain(|pane| pane.damage.is_none() && !self.is_over(pane));
@@ -280,7 +330,7 @@ impl List {
             return Ok(Ok(()));
         }
         let _turn = self.lock()?;
-        // This finishes the one before, too, which is forgotten with the next.
+        // This finishes the one before, too.
         if self.change_in_turn(|panes| panes.iter().any(|pane| pane.session == new))? {
             return Ok(Err(format!("there's a session {new} already")));
         }
@@ -294,6 +344,49 @@ impl List {
         replace(&self.panes.join(RENAMING), &serde_json::to_vec(&renaming)?)?;
         let _ = self.change_in_turn(|_| ()); // it has the name by now, and whoever comes next tries again
         Ok(Ok(()))
+    }
+
+    /// Two windows of a session change places. False if one of them isn't there, or is in another session.
+    pub fn swap(&self, one: u32, other: u32) -> io::Result<bool> {
+        self.arrange(one, |row| {
+            let place = |number| row.iter().position(|one| *one == number);
+            let places = place(one).zip(place(other));
+            places.inspect(|(one, other)| row.swap(*one, *other)).is_some()
+        })
+    }
+
+    /// Puts a window in another place of its session: after the last of these that is there.
+    pub fn move_after(&self, number: u32, left: &[u32]) -> io::Result<bool> {
+        self.arrange(number, |row| {
+            row.retain(|one| *one != number);
+            row.insert(row.iter().rposition(|one| left.contains(one)).map_or(0, |index| index + 1), number);
+            true
+        })
+    }
+
+    /// Has the session of a window in the order that `change` leaves these numbers in, which are the same.
+    /// Whoever stops half way leaves some of them where they were.
+    fn arrange(&self, number: u32, change: impl FnOnce(&mut Vec<u32>) -> bool) -> io::Result<bool> {
+        self.change(|panes| {
+            let Some(name) = panes.iter().find(|pane| pane.number == number).map(|pane| pane.session.clone()) else {
+                return false;
+            };
+            let (mut row, orders): (Vec<_>, Vec<_>) =
+                session(panes, &name).map(|pane| (pane.number, pane.order)).unzip();
+            let before = row.clone();
+            let changed = change(&mut row);
+            if row == before {
+                return changed; // and nothing to write
+            }
+            // The places stay as they are, for one among them that can't be read now. Two may have the same.
+            let mut free = 0;
+            for (number, order) in row.into_iter().zip(orders) {
+                let order = order.max(free);
+                free = order.saturating_add(1);
+                panes.iter_mut().filter(|pane| pane.number == number).for_each(|pane| pane.order = order);
+            }
+            changed
+        })
     }
 
     /// Adds the one that `make` returns, looking at the others, after those of its session. Its number is
@@ -352,7 +445,7 @@ impl List {
 
     /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
     fn lock(&self) -> io::Result<File> {
-        let lock = File::options().create(true).truncate(false).write(true).open(self.state.join("list.lock"))?;
+        let lock = File::options().create(true).truncate(false).write(true).open(self.state.join(LOCK))?;
         let end = Instant::now() + self.patience;
         loop {
             match lock.try_lock() {
@@ -419,4 +512,34 @@ pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
 pub fn sessions(panes: &[Pane]) -> Vec<&str> {
     let mut seen = HashSet::new();
     panes.iter().map(|pane| pane.session.as_str()).filter(|session| seen.insert(*session)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+
+    use super::*;
+
+    #[test]
+    fn whoever_reads_through_a_whole_change_of_name_reads_again() {
+        let list = List::at(&env::temp_dir().join(format!("sofya-steady-{}", process::id()))).unwrap();
+        for _ in 0..2 {
+            list.add(|_| Ok::<_, io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap();
+        }
+        let mut reads = 0;
+        let read = || {
+            reads += 1;
+            let mut panes = list.read_once()?;
+            if reads == 1 {
+                list.rename_session("a", "b")?.unwrap();
+                panes.truncate(1);
+                panes.extend(list.read_once()?.pop());
+                assert_eq!(sessions(&panes), ["a", "b"]);
+            }
+            Ok(panes)
+        };
+        let panes = list.steadily(read).unwrap();
+        fs::remove_dir_all(list.state()).unwrap();
+        assert_eq!((sessions(&panes), panes.len(), reads), (vec!["b"], 2, 2));
+    }
 }

@@ -1,13 +1,16 @@
 //! What sessions and windows are called.
 
-use std::path::Path;
+use std::{env, path::Path};
 
 use crate::list::Pane;
 
-/// For what begins in this folder.
+/// For what begins in this folder. The user's own is `home`, and `~` would not do: a shell makes a path of it.
 #[must_use]
 pub fn name_after(folder: Option<&Path>) -> String {
     let Some(folder) = folder else { return "shell".into() };
+    if env::home_dir().is_some_and(|home| home == folder) {
+        return "home".into();
+    }
     let name = folder.file_name().unwrap_or(folder.as_os_str()); // the root has none
     readable(&name.to_string_lossy())
 }
@@ -47,7 +50,7 @@ pub fn check_session(name: &str) -> Result<(), String> {
 pub fn free_session(wanted: &str, panes: &[Pane]) -> String {
     let wanted = readable(wanted).replace(':', "-");
     let wanted = wanted.trim_start_matches(['%', '=', '-']).trim();
-    let wanted = if wanted.is_empty() { "shell" } else { wanted };
+    let wanted = if ["", "/"].contains(&wanted) { "shell" } else { wanted };
     let is_taken = |name: &str| panes.iter().any(|pane| pane.session == name);
     let mut name = wanted.to_owned();
     let mut number = 1_u32;
@@ -73,8 +76,9 @@ mod tests {
             (Some("/me/--=%x"), "x"),
             (Some("/me/%"), "shell"),
             (Some("/me/two\nlines"), "two?lines"),
-            (Some("/"), "/"),
+            (Some("/"), "shell"),
             (None, "shell"),
+            (env::home_dir().unwrap().to_str(), "home"),
         ] {
             let found = free_session(&name_after(folder.map(Path::new)), &panes);
             assert_eq!(found, name);

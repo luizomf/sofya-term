@@ -64,6 +64,14 @@ fn another_process() {
             list.rename_session(&old, &format!("another name each time, {turn}")).unwrap().unwrap();
         }
     }
+    if role == "move" {
+        for turn in 0..u64::MAX {
+            let row: Vec<_> = list.read().unwrap().iter().map(|pane| pane.number).collect();
+            let done =
+                if turn % 2 == 0 { list.move_after(row[0], &row) } else { list.swap(row[0], row[row.len() - 1]) };
+            assert!(done.unwrap());
+        }
+    }
     let mut made = vec![];
     for turn in 0..125 {
         let pane = add(&list, &role).number;
@@ -123,6 +131,27 @@ fn whoever_dies_while_it_changes_the_list_takes_nothing_along() {
     assert!(renamed > 0, "they died too early to say anything");
 }
 
+#[test]
+fn whoever_dies_while_it_moves_a_window_takes_nothing_along() {
+    let home = Home::new("moves");
+    let list = home.list();
+    let numbers: HashSet<_> = (0..20).map(|_| add(&list, "a").number).collect();
+    let mut rows = HashSet::new();
+    for turn in 0..40 {
+        let mut other = home.other("move");
+        thread::sleep(Duration::from_micros(15_000 + turn * 997));
+        other.kill().unwrap(); // with a -9
+        other.wait().unwrap();
+        let row: Vec<_> = list.read().unwrap().iter().map(|pane| pane.number).collect();
+        assert_eq!((row.len(), row.iter().copied().collect::<HashSet<_>>()), (20, numbers.clone()));
+        assert!(list.swap(row[3], row[4]).unwrap());
+        let now: Vec<_> = list.read().unwrap().iter().map(|pane| pane.number).collect();
+        assert_eq!([now[3], now[4]], [row[4], row[3]], "whatever it left there");
+        rows.insert(now);
+    }
+    assert!(rows.len() > 1, "they died too early to say anything");
+}
+
 /// As with a full disk: one of them can't be written.
 #[test]
 fn a_session_whose_new_name_is_not_written_everywhere_is_still_one_session() {
@@ -146,7 +175,7 @@ fn a_session_whose_new_name_is_not_written_everywhere_is_still_one_session() {
     fs::remove_dir(&obstacle).unwrap();
     list.rename_session("b", "c").unwrap().unwrap();
     list.rename_session("a", "b").unwrap().unwrap();
-    fs::remove_file(list.folder().join("renaming")).unwrap();
+    assert!(!list.folder().join("renaming").exists(), "they all have it");
     assert_eq!((named("a"), named("b"), named("c")), (vec![], vec![old], all), "and it's in their files");
 }
 
@@ -170,12 +199,130 @@ fn what_says_which_session_got_another_name_may_be_anything_and_no_window_is_los
         list.rename_session(&old, &new).unwrap().unwrap();
         assert_eq!(sessions(&list.read().unwrap()), [&new]);
     }
-    fs::remove_file(&file).unwrap();
     fs::create_dir(&file).unwrap();
     assert_eq!(list.read().unwrap().len(), 3);
     list.rename_session("b3", "c").unwrap_err();
     assert_eq!(sessions(&list.read().unwrap()), ["b3"], "all or nothing");
     assert_eq!(add(&list, "b3").number, 4);
+}
+
+/// Whoever reads takes no turn, and a name begins and is done while they do.
+#[test]
+fn a_reader_sees_one_session_while_it_gets_one_name_after_the_other() {
+    let home = Home::new("spans");
+    let list = home.list();
+    let moving: HashSet<_> = (0..30).map(|_| add(&list, "s0").number).collect();
+    let still: Vec<_> = (0..10).map(|_| add(&list, "other").number).collect();
+    let end = Instant::now() + Duration::from_secs(1);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            for turn in (0..).take_while(|_| Instant::now() < end) {
+                list.rename_session(&format!("s{turn}"), &format!("s{}", turn + 1)).unwrap().unwrap();
+            }
+        });
+        scope.spawn(|| {
+            for turn in (0..40).cycle().take_while(|_| Instant::now() < end) {
+                list.visit(turn + 1).unwrap();
+            }
+        });
+        while Instant::now() < end {
+            let panes = list.read().unwrap();
+            let (its, others): (Vec<_>, Vec<_>) = panes.iter().partition(|pane| moving.contains(&pane.number));
+            let names: HashSet<_> = its.iter().map(|pane| &pane.session).collect();
+            assert_eq!((its.len(), names.len()), (30, 1), "{names:?}");
+            assert_eq!(others.iter().map(|pane| pane.number).collect::<Vec<_>>(), still);
+            assert!(others.iter().all(|pane| pane.session == "other"));
+        }
+    });
+}
+
+#[test]
+fn a_name_that_was_given_does_not_reach_a_window_that_came_later() {
+    let home = Home::new("later");
+    let list = home.list();
+    let [_, second] = [(); 2].map(|()| add(&list, "a").number);
+    list.rename_session("a", "b").unwrap().unwrap();
+    list.remove(second).unwrap();
+    fs::remove_file(home.0.join("next")).unwrap();
+    assert_eq!(add(&list, "a").number, second, "the number is given again");
+    assert_eq!(sessions(&list.read().unwrap()), ["a", "b"]);
+}
+
+/// What a build before this one left there, and one of its windows that nobody can read for now.
+#[test]
+fn a_name_waits_for_the_one_that_cannot_be_read() {
+    let home = Home::new("waits");
+    let list = home.list();
+    let numbers = [(); 3].map(|()| add(&list, "b").number);
+    let file = list.folder().join("renaming");
+    fs::write(&file, r#"{"old":"a","new":"b","panes":[1,2,3]}"#).unwrap();
+    let whole = fs::read_to_string(list.place(2).file).unwrap().replace("\"b\"", "\"a\"");
+    fs::write(list.place(2).file, &whole[..20]).unwrap();
+    list.visit(1).unwrap();
+    assert!(file.exists());
+    fs::write(list.place(2).file, whole).unwrap(); // its user mended it
+    assert_eq!(session(&list.read().unwrap(), "b").map(|pane| pane.number).collect::<Vec<_>>(), numbers);
+    list.visit(1).unwrap();
+    assert!(!file.exists());
+    assert_eq!(sessions(&list.read().unwrap()), ["b"]);
+}
+
+#[test]
+fn windows_change_places_and_go_to_another() {
+    let home = Home::new("places");
+    let list = home.list();
+    let [one, two, three, four] = [(); 4].map(|()| add(&list, "a").number);
+    let other = add(&list, "b").number;
+    let row = || -> Vec<_> { session(&list.read().unwrap(), "a").map(|pane| pane.number).collect() };
+    assert!(list.swap(four, one).unwrap());
+    assert_eq!(row(), [four, two, three, one]);
+    assert!(!list.swap(one, other).unwrap() && !list.swap(one, 99).unwrap() && !list.swap(99, one).unwrap());
+    assert!(list.swap(two, two).unwrap());
+    assert_eq!(row(), [four, two, three, one]);
+    for (window, left, wanted) in [
+        (one, &[four][..], [four, one, two, three]),
+        (four, &[one, two, 99], [one, two, four, three]),
+        (three, &[], [three, one, two, four]),
+        (three, &[one, two, four], [one, two, four, three]),
+        (three, &[one, two, four], [one, two, four, three]),
+    ] {
+        assert!(list.move_after(window, left).unwrap());
+        assert_eq!(row(), wanted);
+    }
+    assert_eq!(add(&list, "a").number, *row().last().unwrap(), "a new one goes to the end all the same");
+    assert_eq!(session(&list.read().unwrap(), "b").count(), 1);
+}
+
+/// Whoever stops half way leaves two in the same place.
+#[test]
+fn windows_with_the_same_place_change_it_all_the_same() {
+    let home = Home::new("same");
+    let list = home.list();
+    let numbers = [(); 4].map(|()| add(&list, "a").number);
+    list.change(|panes| panes.iter_mut().for_each(|pane| pane.order = 7)).unwrap();
+    let row = || -> Vec<_> { session(&list.read().unwrap(), "a").map(|pane| pane.number).collect() };
+    let [one, two, three, four] = numbers;
+    assert_eq!(row(), numbers);
+    list.swap(two, three).unwrap();
+    assert_eq!(row(), [one, three, two, four]);
+    list.swap(one, three).unwrap();
+    assert_eq!(row(), [three, one, two, four]);
+}
+
+/// The place of one that can't be read is there for when it can.
+#[test]
+fn one_that_cannot_be_read_has_its_place_when_the_others_move_around_it() {
+    let home = Home::new("around");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let whole = fs::read(list.place(two).file).unwrap();
+    fs::write(list.place(two).file, "half a fi").unwrap();
+    assert!(!list.swap(one, two).unwrap());
+    assert!(list.swap(one, three).unwrap());
+    assert_eq!(fs::read(list.place(two).file).unwrap(), b"half a fi");
+    fs::write(list.place(two).file, whole).unwrap();
+    let row: Vec<_> = session(&list.read().unwrap(), "a").map(|pane| pane.number).collect();
+    assert_eq!(row, [three, two, one]);
 }
 
 #[test]

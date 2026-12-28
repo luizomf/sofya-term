@@ -14,8 +14,8 @@ mod servers;
 mod target;
 mod text;
 
-pub use list::{List, Pane, current, index, replace, session, sessions};
+pub use list::{List, Pane, current, index, last, replace, session, sessions};
 pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, listen, state};
 pub use servers::Start;
-pub use target::find;
+pub use target::{address, find, find_from};
