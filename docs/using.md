@@ -229,12 +229,21 @@ then on that tab is of that machine, as if you sat at it. Its new windows and th
 same folder, names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
 that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
 
+Or go there as you always did, with `ssh studio`, and type `sofya` at that prompt. The tab goes on with that machine, by the way that this ssh took, options and
+all, and a new window begins in the folder where you typed it. `Control B`, `d` brings you back to the prompt of the ssh, which was
+out of sight and in no list meanwhile. It ends with its ssh, or with the tab. From a tab of `studio` an `ssh` to a third machine does the
+same, one step further, and one back to where you are makes the tab one of here again. In an ssh, `sofya attach -t NAME` and
+`sofya new -s NAME` say which session you want there. In another terminal it tells you to use `--host`.
+
+When the network goes, the tab keeps what it showed, dimmed, and says that it's reconnecting. What you type meanwhile is lost, and it
+comes back by itself, with everything still running there.
+
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
 - One connection serves all the tabs of a machine, and ends when the last of them is closed.
 - `sofya --host` with a name of the machine where you are does nothing, whichever name that is.
 
 There it has to be in the `PATH` that an ssh has, in `~/.local/bin` or, on a Mac, in an app in one of the Applications folders. Nobody
-sees that screen from here, so a window that a command opens there doesn't come to the front, and `attach` says so instead.
+sees that screen from here, so a window that `--host` and a command open there doesn't come to the front, and `attach` says so instead.
 
 - If your `~/.ssh/config` shares connections (`ControlMaster`), put `ServerAliveInterval 5` there too: a connection that was already
   open goes by its own settings, and without that one a command waits for as long as the network is gone.
@@ -253,6 +262,9 @@ there: for a session called `garden`, `gar`, or `gar2` for its second window, or
 The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes
 back to the window where you were before. The name of a session alone goes to the window of it that you used last and
 that is awake, other than the one where you are.
+
+The windows of each machine that has a tab are in it too, under `garden · studio`: letters of the machine's name find them, and going to one goes to
+the tab of that machine. While there's no way there they're dim, as they were the last time, and nothing waits for them.
 
 An `ssh` window is found by the host where it goes too. A window that isn't found by those is found by its folder, by
 the last part of it: `docs` finds a window that is in `~/work/docs`, and shows the folder where its title goes. There

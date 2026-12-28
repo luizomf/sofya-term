@@ -7,6 +7,16 @@ use std::{
 
 use crate::{List, list::replace};
 
+/// A word that nobody else has, nor could guess.
+///
+/// # Errors
+/// When the system gives none.
+pub fn chance() -> io::Result<String> {
+    let mut chance = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut chance)?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(chance)))
+}
+
 impl List {
     /// What tells this machine from any other, for who may have come back to where they are: `localhost`, its name and
     /// its address are one. It's of the list, so another copy of Sofya with a list of its own is another.
@@ -23,9 +33,7 @@ impl List {
         if let Some(machine) = read()? {
             return Ok(machine);
         }
-        let mut chance = [0; 16];
-        File::open("/dev/urandom")?.read_exact(&mut chance)?;
-        let machine = format!("{:032x}", u128::from_ne_bytes(chance));
+        let machine = chance()?;
         replace(&file, machine.as_bytes())?;
         Ok(machine)
     }

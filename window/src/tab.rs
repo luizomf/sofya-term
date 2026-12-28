@@ -1,13 +1,16 @@
 //! A tab: a session, and the window of it that shows.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    mem,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use sofya_panes::{Pane, session};
 use winit::window::WindowId;
 
 use crate::{
     door::{Ask, Caller},
-    far::{self, Told},
+    far::{self, Told, machine_of},
     keys::Shortcut,
     link::News,
     panel::Found,
@@ -57,17 +60,34 @@ pub struct Tab {
     /// The last plain one that it showed, while it shows another: the terminal that its user was in before any
     /// session, and goes back to when they leave them all.
     pub shell: Option<u32>,
+    /// The windows where an ssh went from one machine to the next, up to the one that it shows: its user goes back by
+    /// them, and sees them nowhere else.
+    pub through: Vec<u32>,
+    /// Those that it goes through no more, which end.
+    pub over: Vec<u32>,
 }
 
 impl Tab {
     /// None if there's no such session.
-    pub fn new(SavedTab { session: name, pane, before, shell, .. }: &SavedTab, panes: &[Pane]) -> Option<Self> {
+    pub fn new(
+        SavedTab { session: name, pane, before, shell, through, .. }: &SavedTab,
+        panes: &[Pane],
+    ) -> Option<Self> {
         static COUNT: AtomicU64 = AtomicU64::new(1);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
         let views: Vec<_> = session(panes, name).cloned().map(View::new).collect();
         let front = views.iter().position(|view| view.pane.number == *pane).unwrap_or(0);
         let (session, before) = (name.clone(), before.clone());
-        (!views.is_empty()).then(|| Self { id, session, views, front, before, shell: *shell })
+        (!views.is_empty()).then(|| Self {
+            id,
+            session,
+            views,
+            front,
+            before,
+            shell: *shell,
+            through: through.clone(),
+            over: vec![],
+        })
     }
 
     /// Shows the session of another in its place of the row, and remembers its own, unless that ended.
@@ -78,12 +98,35 @@ impl Tab {
             plain: self.is_plain(),
         });
         let shell = own.as_ref().filter(|own| own.plain).map(|own| own.pane).or(self.shell);
-        *self = Self { id: self.id, before: own, shell: shell.filter(|_| !other.is_plain()), ..other };
+        let (through, over) = (mem::take(&mut self.through), mem::take(&mut self.over));
+        let shell = shell.filter(|_| !other.is_plain());
+        *self = Self { id: self.id, before: own, shell, through, over, ..other };
+        self.shorten();
+    }
+
+    /// Says that it came to this machine by the ssh in this window.
+    pub fn come_through(&mut self, way: u32) {
+        self.through.push(way);
+        self.shorten();
+    }
+
+    /// Back in a window, or in a machine, that it went through, the rest of the way was a turn around: there's never a
+    /// loop.
+    fn shorten(&mut self) {
+        let Some(shown) = self.views.get(self.front).map(|view| view.pane.number) else { return };
+        let same = self.through.iter().position(|way| *way == shown);
+        let near = || self.through.iter().position(|way| machine_of(*way) == machine_of(shown)).map(|at| at + 1);
+        if let Some(length) = same.or_else(near) {
+            let over: Vec<_> = self.through.drain(length..).filter(|way| *way != shown).collect();
+            self.before = self.before.take().filter(|spot| !over.contains(&spot.pane));
+            self.shell = self.shell.filter(|shell| !over.contains(shell));
+            self.over.extend(over);
+        }
     }
 
     /// The windows that it can go back to.
     pub fn behind(&self) -> impl Iterator<Item = u32> {
-        self.before.iter().map(|spot| spot.pane).chain(self.shell)
+        self.before.iter().map(|spot| spot.pane).chain(self.shell).chain(self.through.iter().copied())
     }
 
     pub fn view(&self) -> &View {
@@ -98,7 +141,8 @@ impl Tab {
         let view = self.view();
         let folder = || view.folder().and_then(|folder| Some(folder.to_str()?.to_owned()));
         let folder = self.is_plain().then(|| folder().unwrap_or_default());
-        SavedTab { before: self.before.clone(), shell: self.shell, folder, ..(&view.pane).into() }
+        let (before, through) = (self.before.clone(), self.through.clone());
+        SavedTab { before, shell: self.shell, through, folder, ..(&view.pane).into() }
     }
 
     /// The same for one that is closed, with the folder where its shell is at this moment.
@@ -119,7 +163,7 @@ impl Tab {
         if let Some(pane) = named {
             self.session.clone_from(&pane.session);
         }
-        let mut before = std::mem::take(&mut self.views);
+        let mut before = mem::take(&mut self.views);
         for pane in session(panes, &self.session) {
             let view = before.iter().position(|view| view.pane.number == pane.number).map(|at| before.remove(at));
             let mut view = view.unwrap_or_else(|| View::new(pane.clone()));

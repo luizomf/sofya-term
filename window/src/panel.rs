@@ -234,6 +234,7 @@ impl Panel {
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) {
         let Some(open) = &mut self.open else { return };
+        let panes: Vec<_> = panes.into_iter().filter(|pane| !pane.covered).collect();
         let mut before = std::mem::take(&mut open.others);
         for pane in &panes {
             if tabs.iter().any(|tab| tab.has(pane.number)) {

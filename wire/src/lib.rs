@@ -30,13 +30,16 @@ pub use turn::{Activity, Capture, Details, How, Part, Step, Stop, Typing, Until}
 ///
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 1..=3;
+pub const VERSIONS: RangeInclusive<u32> = 1..=4;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;
 
 /// The first version for who uses a shell without showing it: all from `Request::Type` and `Reply::Typed` on.
 pub const COMMANDS: u32 = 3;
+
+/// The first version with `Reply::Asks`.
+pub const COMING: u32 = 4;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -164,6 +167,14 @@ pub enum Reply {
         is_cut: bool,
     },
     Details(Box<Details>),
+    /// Somebody at the other end of an ssh wants the window that shows this one to show their machine. It comes to that
+    /// window, if it speaks `COMING`.
+    Asks {
+        /// What they said to be known by, there.
+        token: String,
+        /// What the ssh in front was started with, its own name first. None if there's none.
+        ssh: Option<Vec<OsString>>,
+    },
 }
 
 /// How a shell is, for whoever doesn't look at it.

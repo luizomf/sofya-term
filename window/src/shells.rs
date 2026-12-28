@@ -79,6 +79,12 @@ impl Shells {
         self.far.as_ref()?.last(machine)
     }
 
+    /// See `List::cover`.
+    pub fn cover(&self, pane: u32, is_covered: bool) -> io::Result<()> {
+        let sent = self.order(pane, |pane| Order::Cover(pane, is_covered));
+        sent.unwrap_or_else(|| sofya_cli::cover(&self.here, pane, is_covered))
+    }
+
     /// Of the machine of this one, how it is there. None if it's here.
     pub fn known(&self, pane: u32) -> Option<Known> {
         self.far.as_ref()?.known(pane)

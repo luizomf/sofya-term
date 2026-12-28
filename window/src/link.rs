@@ -1,6 +1,7 @@
 //! The window's end of the socket.
 
 use std::{
+    ffi::OsString,
     io,
     net::Shutdown,
     os::unix::net::UnixStream,
@@ -39,6 +40,11 @@ pub enum News {
     Selected(String),
     /// What is where the window asked.
     Found(Option<sofya_wire::Link>),
+    /// Somebody at the end of the ssh in front, if there's one, wants this window to show their machine: see `Reply::Asks`.
+    Asks {
+        token: String,
+        ssh: Option<Vec<OsString>>,
+    },
     /// There's no way any more to the machine of the server, which goes on. What ssh said, if anything.
     Cut(String),
     /// The server is gone, or it said why it wants nothing of this one.
@@ -115,6 +121,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
             Some(Reply::Link(link)) => tell(News::Found(link)),
+            Some(Reply::Asks { token, ssh }) => tell(News::Asks { token, ssh }),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None if !inbox.fill(&mut stream)? => return Ok(()),
             // Those are for the commands, which ask for them.

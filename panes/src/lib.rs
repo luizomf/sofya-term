@@ -19,6 +19,7 @@ mod target;
 pub mod text;
 
 pub use list::{List, Pane, current, entry, index, last, replace, session, sessions};
+pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, listen, make_private, state};
 pub use plain::{SHELLS, gives_way, is_plain};

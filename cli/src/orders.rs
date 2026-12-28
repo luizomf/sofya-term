@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sofya_panes::{List, Pane, free_session, name_after, text};
 
+use crate::come::receive;
+
 /// Between two looks at a shell that has yet to come to its first prompt.
 const AGAIN: Duration = Duration::from_millis(50);
 
@@ -38,6 +40,14 @@ pub enum Order {
     Close(u32),
     /// A new window, which sleeps until somebody shows it. Its number is in the answer.
     Begin(Beginning),
+    /// Somebody typed `sofya` in an ssh, and this is the window with it: see `come.rs`. The answer has the window that they want, if
+    /// they said which, or a new one if this `begins` one.
+    Come {
+        token: String,
+        begins: bool,
+    },
+    /// That ssh went from a window of this one, which is out of sight until its user is back: see `List::cover`.
+    Cover(u32, bool),
 }
 
 /// Where something begins.
@@ -118,6 +128,8 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::End(number) => list.kill(number)?,
         Order::Close(number) => close(list, number)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
+        Order::Come { token, begins } => return receive(list, &token, begins),
+        Order::Cover(number, is_covered) => cover(list, number, is_covered)?,
     }
     Ok(None)
 }
@@ -138,17 +150,37 @@ fn name_session(list: &List, number: u32, name: &str) -> io::Result<()> {
     named.map_err(io::Error::other)
 }
 
-/// One that has only begun is busy until its first prompt.
-fn close(list: &List, number: u32) -> io::Result<()> {
-    let mut is_over = list.close_plain(number)?;
-    while !is_over && list.is_new(number) {
-        thread::sleep(AGAIN);
-        is_over = list.end_plain(number)?;
+/// Takes one out of sight, or back. It ends with its ssh, as nobody would see what's left.
+///
+/// # Errors
+/// When the list can't be read or changed.
+pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
+    if list.cover(number, is_covered)? && is_covered {
+        let list = list.clone();
+        thread::Builder::new().name("covered".into()).spawn(move || {
+            if let Err(error) = list.end_after_ssh(number) {
+                eprintln!("%{number} stays, though its ssh is over: {error}");
+            }
+        })?;
     }
     Ok(())
 }
 
-fn begin(list: &List, Beginning { folder, like, beside }: &Beginning) -> io::Result<u32> {
+/// One that has only begun is busy until its first prompt, and one that no window came to see has no shell at all: its
+/// server leaves by itself, and then there's nothing to lose.
+fn close(list: &List, number: u32) -> io::Result<()> {
+    let is_empty = || list.process(number).is_some_and(|server| sofya_kernel::child(server).is_none());
+    let mut was_empty = false;
+    let mut is_over = list.close_plain(number)?;
+    while !is_over && (is_empty() || list.is_new(number) || was_empty) {
+        was_empty = is_empty();
+        thread::sleep(AGAIN);
+        is_over = if was_empty { list.close_plain(number)? } else { list.end_plain(number)? };
+    }
+    Ok(())
+}
+
+pub fn begin(list: &List, Beginning { folder, like, beside }: &Beginning) -> io::Result<u32> {
     let panes = list.read()?;
     let like = like.and_then(|like| panes.iter().find(|pane| pane.number == like));
     let folder = folder.clone().or_else(|| like.and_then(|like| list.folder_of(like)));
@@ -185,6 +217,8 @@ mod tests {
                 Order::Begin(Beginning { folder: None, like: Some(1), beside: true }),
                 r#"{"Begin":{"folder":null,"like":1,"beside":true}}"#,
             ),
+            (Order::Come { token: "a1".into(), begins: true }, r#"{"Come":{"token":"a1","begins":true}}"#),
+            (Order::Cover(1, true), r#"{"Cover":[1,true]}"#),
         ] {
             let line = format!(r#"{{"id":7,"order":{line}}}"#);
             assert_eq!(serde_json::to_string(&Ordered { id: 7, order: order.clone() }).unwrap(), line);

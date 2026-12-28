@@ -44,6 +44,15 @@ fn what_version_3_added_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version3.bin"));
 }
 
+#[test]
+fn what_version_4_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for ssh in [None, Some(vec!["ssh".into(), "box".into()])] {
+        pack(&Reply::Asks { token: "a1".into(), ssh }, &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version4.bin"));
+}
+
 fn requests_of_commands() -> Vec<Request> {
     let enter = Key {
         code: "Enter".into(),

@@ -100,6 +100,11 @@ A link that is cut says nothing at all, and the `sshd` there goes on for a long 
 if there's nothing to say, and a relay that hears nothing for thirty leaves: until then its pane counts as one that somebody sees, and a bell
 in it is written down nowhere. By hand, `sofya relay` leaves after thirty seconds too, unless something comes in.
 
+`sofya` at the end of an ssh asks the window to come, by a word in an escape sequence, which any file may have in it too. So the sequence names no machine: the server of
+the window says which ssh it has in front (`Reply::Asks`), the app goes there by the same way, and asks that machine for whom the word is. Only the one where
+somebody typed `sofya` a moment ago knows it (`cli/src/come.rs`), and then the tab is of that machine. The window where the ssh runs is `covered`: it's in the
+list, and nothing shows it. A tab knows all those that it went through (`Tab::through`), and never the same machine twice.
+
 What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
 program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.
 

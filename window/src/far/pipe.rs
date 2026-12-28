@@ -33,11 +33,14 @@ enum Kind {
     Clipboard,
     Selected,
     Risky,
+    Asks,
     Other,
+    /// The app has no use for it.
+    None,
 }
 
 /// What the first byte of a message says that it is, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 12] = [
+const KINDS: [Kind; 19] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -50,6 +53,14 @@ const KINDS: [Kind; 12] = [
     Kind::Other, // Bell
     Kind::Other, // Notice
     Kind::Other, // Alternate
+    // What the commands hear.
+    Kind::None,
+    Kind::None,
+    Kind::None,
+    Kind::None,
+    Kind::None,
+    Kind::None,
+    Kind::Asks,
 ];
 const SCREEN: u8 = 1;
 /// What a shell says for a program that isn't there.
@@ -169,7 +180,8 @@ impl Guard {
             Some(Kind::Risky) => asked(&mut self.pastes),
             Some(Kind::Selected) => asked(&mut self.selected),
             Some(Kind::Other) => true,
-            None => false, // the app has no use for the rest
+            Some(Kind::Asks) => self.is_shown,
+            Some(Kind::None) | None => false, // the app has no use for the rest
         })
     }
 }

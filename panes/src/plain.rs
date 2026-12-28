@@ -27,6 +27,9 @@ const MOMENT: Duration = Duration::from_millis(5);
 /// Between two looks at a shell: one that goes through many programs has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
 
+/// Between two looks at an ssh that may be over.
+const BETWEEN: Duration = Duration::from_secs(1);
+
 /// How long a shell may take to its first prompt.
 const TO_START: Duration = Duration::from_secs(3);
 
@@ -98,7 +101,7 @@ impl List {
     /// # Errors
     /// When the list can't be read or changed. It's there then, too.
     pub fn end_plain(&self, number: u32) -> io::Result<bool> {
-        if !self.may_go(number)? || !self.is_out_of_sight(number) || !self.waits(number) {
+        if !self.may_go(number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
             return Ok(false);
         }
         thread::sleep(PAUSE);
@@ -106,7 +109,7 @@ impl List {
         self.keep_folder(number, process)?; // if this program ends half way it's asleep, and still in the list
         // Whoever gives it a name now waits, and then finds that it went, or that it's as it was.
         let turn = self.lock()?;
-        if !self.may_go(number)? || self.process(number) != Some(process) || !self.waits(number) {
+        if !self.may_go(number)? || self.process(number) != Some(process) || !self.is_idle(number) {
             return Ok(false);
         }
         self.end(number, process)?;
@@ -137,7 +140,47 @@ impl List {
     /// Whether `end_plain` would end this one now, as far as anyone can tell without waiting.
     #[must_use]
     pub fn is_idle_plain(&self, number: u32) -> bool {
-        self.may_go(number).unwrap_or_default() && self.waits(number)
+        self.may_go(number).unwrap_or_default() && self.is_idle(number)
+    }
+
+    /// Takes a plain one out of sight, as another machine has its tab now, or back. What it has is a prompt at the end of an ssh,
+    /// so from then on it may end though that ssh runs. False if it's no plain one: that stays as it is.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn cover(&self, number: u32, is_covered: bool) -> io::Result<bool> {
+        self.change(|panes| {
+            let may = !is_covered || {
+                let of = panes.iter().find(|pane| pane.number == number);
+                of.is_some_and(|pane| !pane.kept && is_plain(panes, &pane.session))
+            };
+            let pane = panes.iter_mut().find(|pane| pane.number == number).filter(|_| may);
+            pane.map(|pane| pane.covered = is_covered).is_some()
+        })
+    }
+
+    /// Waits until the ssh of one that is covered is over, and ends it: its user went on by another way, and what's left is a
+    /// prompt that they never see. It returns when that's not so any more, too.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn end_after_ssh(&self, number: u32) -> io::Result<()> {
+        while self.is_covered(number)? {
+            let shell = self.process(number).and_then(sofya_kernel::child);
+            if shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)) {
+                return self.end_plain(number).map(drop);
+            }
+            thread::sleep(BETWEEN);
+        }
+        Ok(())
+    }
+
+    fn is_covered(&self, number: u32) -> io::Result<bool> {
+        Ok(self.read()?.iter().any(|pane| pane.number == number && pane.covered))
+    }
+
+    fn is_idle(&self, number: u32) -> bool {
+        self.is_covered(number).unwrap_or_default() || self.waits(number)
     }
 
     /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
@@ -147,7 +190,8 @@ impl List {
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())
             && pane.is_some_and(|pane| {
-                pane.command.is_empty() && pane.ended.is_none() && !pane.kept && is_plain(&panes, &pane.session)
+                let is_shell = pane.command.is_empty() && !pane.kept;
+                (is_shell || pane.covered) && pane.ended.is_none() && is_plain(&panes, &pane.session)
             }))
     }
 

@@ -40,9 +40,16 @@ static void go(const char *line, int has_terminal) {
     _exit(255);
 }
 
+static int send_all(int to, const char *bytes, ssize_t size) {
+    for (ssize_t sent = 0; size > 0; bytes += sent, size -= sent)
+        if ((sent = write(to, bytes, size)) <= 0) return 0;
+    return 1;
+}
+
+// A command goes on when a link is cut, and only its pipes say so. A terminal ends with it.
 static int leave(pid_t child, const char *said) {
     if (raw) tcsetattr(0, TCSANOW, &before);
-    kill(child, SIGKILL);
+    if (child) kill(child, SIGKILL);
     fprintf(stderr, "%s\n", said);
     return 255;
 }
@@ -60,44 +67,60 @@ int main(int count, char **words) {
     if (access(far, F_OK)) return fprintf(stderr, "ssh: Could not resolve hostname %s\n", words[at]), 255;
     if (is_cut()) return fprintf(stderr, "ssh: connect to host %s port 22: Network is unreachable\n", words[at]), 255;
     const char *line = at + 1 < count ? words[at + 1] : NULL;
-    int status = 0, terminal = -1;
+    // Of the far end: where what's typed goes, and where what it prints comes from.
+    int status = 0, to = -1, from = -1, in[2], out[2];
     struct winsize size = {24, 80, 0, 0};
     ioctl(0, TIOCGWINSZ, &size);
-    pid_t child = line ? fork() : forkpty(&terminal, NULL, NULL, &size);
-    if (!child) go(line, !line);
-    if (!line && !tcgetattr(0, &before)) {
-        struct termios plain = before;
-        cfmakeraw(&plain);
-        raw = !tcsetattr(0, TCSANOW, &plain);
-    }
+    pid_t child;
     if (line) {
-        // It has these from here on, and the other end has to notice when it's gone.
-        close(0);
-        close(1);
+        if (pipe(in) || pipe(out)) return 255;
+        child = fork();
+        if (!child) {
+            dup2(in[0], 0);
+            dup2(out[1], 1);
+            for (int pipe = 0; pipe < 2; pipe++) close(in[pipe]), close(out[pipe]);
+            go(line, 0);
+        }
+        close(in[0]);
+        close(out[1]);
+        to = in[1];
+        from = out[0];
+    } else {
+        child = forkpty(&from, NULL, NULL, &size);
+        if (!child) go(NULL, 1);
+        to = from;
+        if (!tcgetattr(0, &before)) {
+            struct termios plain = before;
+            cfmakeraw(&plain);
+            raw = !tcsetattr(0, TCSANOW, &plain);
+        }
     }
-    for (;;) {
-        if (is_cut()) return leave(child, "Connection closed by remote host");
-        if (line) {
-            if (waitpid(child, &status, WNOHANG) == child) return code(status);
-            usleep(5000);
-            continue;
-        }
-        fd_set from;
-        FD_ZERO(&from);
-        FD_SET(0, &from);
-        FD_SET(terminal, &from);
-        struct timeval moment = {0, 20000};
-        if (select(terminal + 1, &from, NULL, NULL, &moment) <= 0) continue;
-        char bytes[4096];
-        if (FD_ISSET(0, &from)) {
+    signal(SIGPIPE, SIG_IGN);
+    for (int types = 1;;) {
+        if (is_cut()) return leave(line ? 0 : child, "Connection closed by remote host");
+        fd_set ready;
+        FD_ZERO(&ready);
+        if (types) FD_SET(0, &ready);
+        FD_SET(from, &ready);
+        struct timeval moment = {0, 5000};
+        if (select(from + 1, &ready, NULL, NULL, &moment) <= 0) continue;
+        char bytes[65536];
+        if (FD_ISSET(0, &ready)) {
             ssize_t size = read(0, bytes, sizeof bytes);
-            if (size <= 0) return leave(child, "");
-            write(terminal, bytes, size);
+            if (size > 0) {
+                if (!send_all(to, bytes, size) && !line) break;
+            } else if (line) {
+                close(to);
+                types = 0;
+            } else {
+                return leave(child, "");
+            }
         }
-        if (FD_ISSET(terminal, &from)) {
-            ssize_t size = read(terminal, bytes, sizeof bytes);
+        if (FD_ISSET(from, &ready)) {
+            ssize_t size = read(from, bytes, sizeof bytes);
             if (size <= 0) break;
-            write(1, bytes, size);
+            // Whoever read it has left, and the other end hears of it by its pipe.
+            if (!send_all(1, bytes, size)) return leave(line ? 0 : child, "");
         }
     }
     waitpid(child, &status, 0);

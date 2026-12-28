@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
+mod come;
 mod far;
 
 use std::{

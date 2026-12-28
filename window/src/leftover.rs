@@ -12,7 +12,9 @@ use std::{
     time::Duration,
 };
 
-use crate::{far::machine_of, shells::Shells, tab::Tab};
+use sofya_panes::Pane;
+
+use crate::{far::machine_of, saved::Saved, shells::Shells, tab::Tab};
 
 /// Between two looks at a shell that has yet to come to its first prompt.
 const AGAIN: Duration = Duration::from_millis(50);
@@ -66,6 +68,21 @@ impl Leftovers {
         // Its user may have put one of these to sleep, to have it later.
         for pane in others {
             self.end(list, pane, Shells::end_plain);
+        }
+    }
+
+    /// Ends one that a tab went through and won't go back to. Nobody sees it any more.
+    pub fn end_way(&mut self, list: &Shells, pane: u32) {
+        if !self.tabs.values().any(|tab| tab.shown.contains(&pane) || tab.behind.contains(&pane)) {
+            self.end(list, pane, Shells::close_plain);
+        }
+    }
+
+    /// Ends those that are out of sight for a tab that is no more: the app left with no time to do it.
+    pub fn sweep(&mut self, list: &Shells, panes: &[Pane], saved: &Saved) {
+        let has = |pane: &Pane| saved.windows.iter().flat_map(|window| &window.tabs).any(|tab| tab.has_behind(pane));
+        for pane in panes.iter().filter(|pane| pane.covered && machine_of(pane.number).is_none() && !has(pane)) {
+            self.end(list, pane.number, Shells::close_plain);
         }
     }
 

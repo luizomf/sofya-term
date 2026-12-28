@@ -3,6 +3,7 @@
 //!
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
+mod come;
 mod drive;
 mod far;
 mod format;
@@ -20,11 +21,12 @@ use std::{
     process::ExitCode,
 };
 
+pub use come::receive;
 use drive::{capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
 use format::Format;
 use options::Given;
-pub use orders::{Answer, Beginning, Order, Ordered};
+pub use orders::{Answer, Beginning, Order, Ordered, cover};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
 use sofya_panes::text::quote;
@@ -198,7 +200,9 @@ pub fn is_command(name: &OsStr) -> bool {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
+    let mut is_new = false;
     let here = |(whole, short, command): &(&str, &str, Command)| {
+        is_new = whole.starts_with("new-");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
         // Only a person changes what a tab shows: a script has no terminal to type in.
@@ -215,6 +219,11 @@ pub fn run(words: &[OsString]) -> Outcome {
     };
     match done {
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
+        Ok(Some((pane, _))) if is_from_afar() => match called(Some(pane)) {
+            // It's there all the same.
+            None if is_new => Outcome::Over(ExitCode::SUCCESS),
+            how => how.unwrap_or_else(refused),
+        },
         Ok(Some((pane, from))) => Outcome::Show { pane, from },
         Err(Failure::Usage(why)) => {
             eprintln!("sofya: {why}; sofya --help says how");
@@ -239,6 +248,42 @@ pub fn run(words: &[OsString]) -> Outcome {
         }
     }
 }
+
+/// The window of this list where this was typed, by a person.
+#[must_use]
+pub fn typed_in() -> Option<u32> {
+    let list = List::open().ok().filter(|_| io::stdin().is_terminal())?;
+    own(&list, &list.read().ok()?).ok().map(|pane| pane.number)
+}
+
+/// Whether `sofya` alone is for the window at the other end of an ssh.
+#[must_use]
+pub fn is_called_from_afar() -> bool {
+    is_from_afar() && io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
+/// Has the window that shows this terminal come here, to this pane or to where somebody was last. None if it's no window of
+/// Sofya.
+#[must_use]
+pub fn called(pane: Option<u32>) -> Option<Outcome> {
+    match List::open().map_err(Failure::from).and_then(|list| come::come(&list, pane)) {
+        Ok(true) => return Some(Outcome::Over(ExitCode::SUCCESS)),
+        Ok(false) => return None,
+        Err(Failure::Other(why)) => eprintln!("sofya: {why}"),
+        Err(_) => {} // Control C
+    }
+    Some(Outcome::Over(ExitCode::FAILURE))
+}
+
+/// Says what to do in any other terminal.
+#[must_use]
+pub fn refused() -> Outcome {
+    eprintln!("sofya: {FROM_AFAR}");
+    Outcome::Over(ExitCode::FAILURE)
+}
+
+const FROM_AFAR: &str = "this shows a window on the screen of this machine, and you came by ssh: see it there, or use it from yours \
+                         with sofya --host HOST";
 
 /// One that ends a shell is not guessed from its beginning, unless it says which: `sl` is a slip away from `ls`.
 fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Result<(), Failure> {
@@ -334,7 +379,7 @@ fn say(lines: impl IntoIterator<Item = String>) -> Done {
 fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-sessions", arguments, "", "F")?;
     let format = format(&given)?;
-    let panes = list.read()?;
+    let panes = in_sight(list.read()?);
     if let Some(format) = format {
         let current = sessions(&panes).into_iter().filter_map(|name| current(&panes, name));
         return say(current.map(|pane| format.say(list, &panes, pane)));
@@ -349,11 +394,17 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     say(sessions(&panes).into_iter().map(line))
 }
 
+/// Without those that their user can't see in the app either, unless one is asked for.
+fn in_sight(panes: Vec<Pane>) -> Vec<Pane> {
+    panes.into_iter().filter(|pane| !pane.covered).collect()
+}
+
 fn list_windows(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-windows", arguments, "a", "tF")?;
     let format = format(&given)?;
-    let panes = list.read_all()?;
-    let only = if given.has('a') { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
+    let all = given.has('a');
+    let panes = if all { in_sight(list.read_all()?) } else { list.read_all()? };
+    let only = if all { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
     // One that can't be read may be of this session too.
     let wanted = |pane: &&Pane| pane.damage.is_some() || only.is_none_or(|only| pane.session == only);
     say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
@@ -362,8 +413,9 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("list-panes", arguments, "as", "tF")?;
     let format = format(&given)?;
-    let panes = list.read_all()?;
-    let target = if given.has('a') { None } else { Some(window(list, &panes, &given, 't')?) };
+    let all = given.has('a');
+    let panes = if all { in_sight(list.read_all()?) } else { list.read_all()? };
+    let target = if all { None } else { Some(window(list, &panes, &given, 't')?) };
     let wanted = |pane: &&Pane| {
         target.is_none_or(|one| if given.has('s') { pane.session == one.session } else { pane.number == one.number })
     };
@@ -431,8 +483,9 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     }
     // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
     // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
-    // Nor has whoever is at another machine, and doesn't see this one.
-    let comes = shows && !is_from_afar() && (io::stdin().is_terminal() || env::var_os("SOFYA_PANE").is_none());
+    // Nor has a program that came by ssh. A person who did may have a window there, which comes: see `come.rs`.
+    let is_person = io::stdin().is_terminal() || !is_from_afar() && env::var_os("SOFYA_PANE").is_none();
+    let comes = shows && is_person;
     let name = given.text('n').map_err(Failure::Usage)?.unwrap_or_default().to_owned();
     let mut size = SIZE;
     let pane = list.add(|panes| {
@@ -555,10 +608,8 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("attach-session", arguments, "", "t")?;
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
-    if is_from_afar() {
-        let why = "this shows a window on the screen of this machine, and you came by ssh: see it there, or use it from yours \
-                   with sofya --host HOST and another command";
-        return Err(why.to_owned().into());
+    if is_from_afar() && !is_called_from_afar() {
+        return Err(FROM_AFAR.to_owned().into());
     }
     if own.is_some() && !io::stdin().is_terminal() {
         let why = "this shows a window to a person, and nobody typed it: -t alone is enough for any other command";
@@ -567,7 +618,8 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let session = if let Some(target) = given.text('t').map_err(Failure::Usage)? {
         only_session(target, own.is_some())
     } else {
-        let others = || panes.iter().filter(|pane| pane.damage.is_none() && Some(pane.session.as_str()) != own);
+        let others =
+            || panes.iter().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
         let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
         // Not a tab that nobody made a session of, unless there's nothing else.
         let named = || others().filter(|pane| !is_plain(&panes, &pane.session));

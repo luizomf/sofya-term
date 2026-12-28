@@ -64,6 +64,10 @@ pub struct Pane {
     /// and maybe on the name of its session. It never leaves the list by itself, and that name stays its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
+    /// It's the shell where an ssh went to another machine, which took its tab since. No list shows it until its user is back,
+    /// and it ends with that ssh or with the tab. See `List::cover`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub covered: bool,
     /// Empty for the name of its folder.
     pub name: String,
     /// It grows from one window of a session to the next.
@@ -135,9 +139,9 @@ pub fn entry<'a>(panes: &'a [Pane], name: &str, awake: impl Fn(u32) -> bool) -> 
     latest(session(panes, name).filter(|pane| awake(pane.number))).or_else(|| current(panes, name))
 }
 
-/// The one of these that somebody was in last. None if nobody ever was in any.
+/// The one of these that somebody was in last. None if nobody ever was in any, but in one that's covered.
 pub fn last<'a>(panes: impl IntoIterator<Item = &'a Pane>) -> Option<&'a Pane> {
-    panes.into_iter().filter(|pane| pane.visited > 0).max_by_key(|pane| pane.visited)
+    panes.into_iter().filter(|pane| pane.visited > 0 && !pane.covered).max_by_key(|pane| pane.visited)
 }
 
 /// Its place in its session, from 1: there's never a gap.

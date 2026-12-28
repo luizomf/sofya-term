@@ -11,9 +11,9 @@ use libghostty_vt::{mode::Mode, screen::Screen};
 use rustix::{
     fs::OFlags,
     io::ioctl_fionread,
-    termios::{LocalModes, tcgetattr},
+    termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
-use sofya_wire::{Capture, Details, How, Key, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{COMING, Capture, Details, How, Key, Part, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
@@ -80,9 +80,22 @@ impl Session<'_> {
                 Told::Report(report) => self.turn.report(report, now),
                 Told::Clear(id) => self.turn.clear(&id, now),
                 Told::Expands => self.expands = true,
+                Told::Asks(token) => self.pass_on(token),
             }
         }
         Ok(())
+    }
+
+    /// The window finds the way by the ssh that it sees here, and not by what was printed, which any file may have.
+    fn pass_on(&mut self, token: String) {
+        let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some() && client.speaks(COMING))
+        else {
+            return;
+        };
+        let front = tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok());
+        let is_ssh = |process: &u32| sofya_kernel::program(*process).is_some_and(|program| program.ends_with("ssh"));
+        let ssh = front.and_then(|front| sofya_kernel::members(front).into_iter().find(is_ssh));
+        window.mention(&Reply::Asks { token, ssh: ssh.and_then(sofya_kernel::arguments) });
     }
 
     fn follow_mark(&mut self, mark: Mark, now: Instant) -> Outcome<()> {

@@ -50,7 +50,7 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
             let has_tab = tabs.iter().any(is_in);
             let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
             // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits.
-            let is_leftover = !has_tab && list.is_idle_plain(pane.number);
+            let is_leftover = (!has_tab || pane.covered) && list.is_idle_plain(pane.number);
             found.push(Server { pane: pane.number, process, seen, is_leftover });
         }
     }

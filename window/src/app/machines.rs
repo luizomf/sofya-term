@@ -7,7 +7,10 @@ use sofya_cli::{Answer, Beginning, Hop, Order};
 use sofya_panes::SHELLS;
 use winit::event_loop::ActiveEventLoop;
 
-use super::{App, Area, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, TerminalWindow, begin};
+use super::{
+    App, Area, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, TerminalWindow, begin,
+    come::{Asker, give_up},
+};
 use crate::{
     door::Caller,
     far::{Far, Told, machine_of},
@@ -28,15 +31,19 @@ pub(super) enum Then {
     Reopen(Closed),
     /// The same, with the window in the place of one that ended.
     Replace { closed: Closed, ended: u32 },
+    /// Somebody typed `sofya` there, in an ssh: see `come.rs`.
+    Come(Asker),
+    /// They did, and want this window, unless they said another.
+    Turn(Asker, Option<u32>),
 }
 
 /// Something that another machine is about to answer.
 pub(super) struct Wait {
     /// None while nobody knows which one it is.
-    machine: Option<u32>,
-    then: Then,
+    pub(super) machine: Option<u32>,
+    pub(super) then: Then,
     /// Whoever asked for it at the door.
-    caller: Option<Caller>,
+    pub(super) caller: Option<Caller>,
 }
 
 impl App {
@@ -118,6 +125,10 @@ impl App {
                 let done = match how {
                     Ok(machine) => self.arrive(events, machine, wait),
                     Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
+                    Err(why) if matches!(wait.then, Then::Come(_)) => {
+                        give_up(&why);
+                        Ok(())
+                    }
                     Err(why) => answer(wait.caller, Err(why.into())),
                 };
                 self.settle(events, done);
@@ -129,6 +140,10 @@ impl App {
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
                 let done = match wrong {
                     None => self.go_on(events, pane, wait),
+                    Some(why) if matches!(wait.then, Then::Turn(..)) => {
+                        give_up(&why);
+                        Ok(())
+                    }
                     Some(wrong) => answer(wait.caller, Err(wrong.into())),
                 };
                 self.settle(events, done);
@@ -151,6 +166,9 @@ impl App {
             return self.go_on(events, None, wait);
         }
         let wait = Wait { machine, ..wait };
+        if let Then::Come(asker) = wait.then {
+            return self.receive(events, machine, asker);
+        }
         let last = self.last_shown(machine).map_or_else(
             || match machine {
                 Some(machine) => Ok(self.list.last_of(machine)),
@@ -194,6 +212,8 @@ impl App {
             (Then::Reopen(closed), _) => self.reopen(events, closed).map(drop),
             (Then::Show { from }, Some(pane)) => self.show(events, pane, from),
             (Then::Open(area), Some(pane)) => self.open_there(events, pane, area),
+            (Then::Turn(asker, last), pane) => return self.turn(events, pane.or(last), &asker),
+            (Then::Come(_), _) => Ok(()),
             (Then::Replace { mut closed, ended }, Some(pane)) => {
                 self.replace_closed(ended, pane);
                 closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);

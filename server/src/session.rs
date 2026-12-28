@@ -363,6 +363,8 @@ enum Told {
     Clear(String),
     /// The shell makes something else of a `!` in what is typed at this prompt.
     Expands,
+    /// Somebody who came by an ssh asks for the window: see `Reply::Asks`. With what they're known by.
+    Asks(String),
 }
 
 impl OnBell for Effects {
@@ -424,7 +426,10 @@ impl OnProgramStatus for Effects {
             }
             Ok(ProgramStatusState::Clear) if id == EXPANDS => return self.told.push(Told::Expands),
             Ok(ProgramStatusState::Clear) if id == REST => return self.told.push(Told::Mark(Mark::Rest)),
-            Ok(ProgramStatusState::Clear) => return self.told.push(Told::Clear(id)),
+            Ok(ProgramStatusState::Clear) => {
+                let asks = id.strip_prefix(COME).map(|token| Told::Asks(token.into()));
+                return self.told.push(asks.unwrap_or(Told::Clear(id)));
+            }
             _ => return,
         };
         self.told.push(Told::Report(Report { id, record, message: text(status.message()) }));
@@ -522,6 +527,8 @@ struct Asker {
 /// that it's the prompt for the rest of a line, which the terminal takes for any other.
 const EXPANDS: &str = "sofya/expands";
 const REST: &str = "sofya/rest";
+/// What `sofya` says at the end of an ssh, before what it's known by there: see `come.rs`, of the commands.
+const COME: &str = "sofya/come/";
 
 /// Who types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

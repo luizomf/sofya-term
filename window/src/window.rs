@@ -309,6 +309,10 @@ impl TerminalWindow {
         self.tabs.iter()
     }
 
+    pub fn tabs_mut(&mut self) -> slice::IterMut<'_, Tab> {
+        self.tabs.iter_mut()
+    }
+
     /// Its last tab was closed, and it should go too.
     pub const fn is_empty(&self) -> bool {
         self.tabs.is_empty()
@@ -696,7 +700,8 @@ impl TerminalWindow {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
-            News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) => {}
+            // The last is for the app.
+            News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
         None
     }

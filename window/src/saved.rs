@@ -80,6 +80,9 @@ pub struct SavedTab {
     /// The terminal that it was before any session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<u32>,
+    /// See `Tab`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub through: Vec<u32>,
     /// Where its shell was, if nobody gave a name to it. It ends when the tab is closed, and to bring the tab back is
     /// to begin another there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +98,7 @@ impl SavedTab {
     /// Whether its user can go back from it to this window, a terminal that nobody named.
     pub fn has_behind(&self, pane: &Pane) -> bool {
         self.shell == Some(pane.number)
+            || self.through.contains(&pane.number)
             || self.before.as_ref().is_some_and(|spot| spot.plain && spot.pane == pane.number)
     }
 
@@ -156,7 +160,8 @@ impl Saved {
     /// they were if something still runs in them, and with nothing written down, a tab for each session that
     /// is `awake`.
     pub fn begin(found: Option<Self>, panes: &[Pane], awake: impl Fn(u32) -> bool) -> Self {
-        let runs = |session: &str| panes.iter().any(|pane| pane.session == session && awake(pane.number));
+        let runs =
+            |session: &str| panes.iter().any(|pane| pane.session == session && !pane.covered && awake(pane.number));
         let Some(found) = found else {
             let tabs = sessions(panes).into_iter().filter(|session| runs(session));
             let tabs = tabs.filter_map(|session| current(panes, session)).map(SavedTab::from);
@@ -200,7 +205,7 @@ fn still_there(
             None if closed && tab.folder.is_some() => tab.clone(),
             Some(pane) if seen.insert(pane.session.clone()) => {
                 let folder = tab.folder.clone().filter(|_| pane.is_unnamed());
-                SavedTab { before: tab.before.clone(), shell: tab.shell, folder, ..pane.into() }
+                SavedTab { session: pane.session.clone(), pane: pane.number, folder, ..tab.clone() }
             }
             _ => continue,
         };

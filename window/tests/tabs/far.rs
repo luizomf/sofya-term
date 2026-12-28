@@ -8,19 +8,19 @@ use super::*;
 /// The windows of a machine come after this in the list of the app.
 const SHIFT: u64 = 20;
 
-const fn far(slot: u64, pane: u64) -> u64 {
+pub const fn far(slot: u64, pane: u64) -> u64 {
     slot << SHIFT | pane
 }
 
 /// Another machine, as the one who is there sees it.
-struct Machine {
+pub struct Machine {
     folder: PathBuf,
-    list: List,
+    pub(super) list: List,
 }
 
 impl App {
     /// With machines of these names, and one that is this one: `here`.
-    fn with_machines(name: &str, machines: &[&str]) -> (Self, Vec<Machine>) {
+    pub(super) fn with_machines(name: &str, machines: &[&str]) -> (Self, Vec<Machine>) {
         let mut found = vec![];
         let app = Self::open_with(name, |folder| {
             let bin = folder.join("far/bin");
@@ -38,16 +38,16 @@ impl App {
     }
 
     /// Of the machine `slot`, by its session there.
-    fn there(slot: u32, session: &str) -> String {
+    pub(super) fn there(slot: u32, session: &str) -> String {
         format!("{session}\u{1f}{slot}")
     }
 
-    fn until_tabs(&self, what: &str, wanted: &[&str]) {
+    pub(super) fn until_tabs(&self, what: &str, wanted: &[&str]) {
         until(what, || self.tabs() == wanted, || format!("{:?}", self.tabs()));
     }
 
     /// Where the shell that has the keyboard is. What's typed while there's no way to it is lost, so it's typed again.
-    fn place(&mut self) -> PathBuf {
+    pub(super) fn place(&mut self) -> PathBuf {
         let place = self.folder.join("place");
         let end = Instant::now() + PATIENCE;
         loop {
@@ -73,7 +73,7 @@ fn install(home: &Path) {
     symlink(PathBuf::from(SOFYA).with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
 }
 
-fn until(what: &str, mut done: impl FnMut() -> bool, now: impl Fn() -> String) {
+pub fn until(what: &str, mut done: impl FnMut() -> bool, now: impl Fn() -> String) {
     let end = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < end, "{what}: {}", now());
@@ -90,30 +90,30 @@ impl Machine {
         Self { folder: folder.into(), list: List::at(&state).unwrap() }
     }
 
-    fn numbers(&self) -> Vec<u32> {
+    pub(super) fn numbers(&self) -> Vec<u32> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
         panes
     }
 
-    fn until_awake(&self, what: &str, wanted: &[u32]) {
+    pub(super) fn until_awake(&self, what: &str, wanted: &[u32]) {
         let awake = || self.numbers().into_iter().filter(|pane| self.list.process(*pane).is_some()).collect::<Vec<_>>();
         until(what, || awake() == wanted, || format!("{:?} of {:?}", awake(), self.numbers()));
     }
 
-    fn until_numbers(&self, what: &str, wanted: &[u32]) {
+    pub(super) fn until_numbers(&self, what: &str, wanted: &[u32]) {
         until(what, || self.numbers() == wanted, || format!("{:?}", self.numbers()));
     }
 
-    fn home(&self) -> PathBuf {
+    pub(super) fn home(&self) -> PathBuf {
         self.folder.join("home").canonicalize().unwrap()
     }
 
-    fn cut(&self) {
+    pub(super) fn cut(&self) {
         fs::write(self.folder.join("cut"), "").unwrap();
     }
 
-    fn mend(&self) {
+    pub(super) fn mend(&self) {
         fs::remove_file(self.folder.join("cut")).unwrap();
     }
 }

@@ -1,5 +1,6 @@
 //! The windows, all in one process: a Mac gives each process an icon in the Dock.
 
+mod come;
 mod machines;
 
 use std::{
@@ -257,6 +258,7 @@ impl App {
             // What goes on elsewhere goes on without a tab too.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             self.saved = Saved::begin(Saved::read(self.list.here()), &panes, awake);
+            self.leftovers.sweep(&self.list, &panes, &self.saved);
         }
         Ok(())
     }
@@ -389,10 +391,12 @@ impl App {
     fn leave_session(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
         let found = self.windows.iter().find_map(|window| Some((window, window.tabs().find(|tab| tab.has(from))?)));
-        let is_away = machine_of(from).is_some();
-        let Some((window, tab)) = found.filter(|(_, tab)| is_away || !tab.is_plain()) else { return Ok(()) };
+        let is_away = |tab: &Tab| machine_of(from).is_some() || !tab.through.is_empty();
+        let Some((window, tab)) = found.filter(|(_, tab)| is_away(tab) || !tab.is_plain()) else { return Ok(()) };
         let taken = self.taken(&panes);
-        let shell = panes.iter().find(|pane| Some(pane.number) == tab.shell && !taken.contains(&pane.session));
+        let find = |number: u32| panes.iter().find(|pane| pane.number == number && !taken.contains(&pane.session));
+        // Back by the way that it came, first.
+        let shell = tab.through.iter().rev().copied().find_map(find).or_else(|| find(tab.shell?));
         let shell = match shell {
             Some(pane) => pane.number,
             None => begin(self.list.here(), window.spawn_request(), Named::Automatically)?.number,
@@ -415,8 +419,10 @@ impl App {
             stale |= mem::take(&mut window.stale);
         }
         if stale {
+            self.uncover();
             let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
             self.leftovers.follow(&self.list, tabs);
+            self.leave_ways();
             // After that, which may have something for them to do.
             let had = self.tabs().flat_map(|tab| tab.views.iter().map(|view| view.pane.number).chain(tab.behind()));
             self.list.keep(&had.filter_map(machine_of).collect());
@@ -499,6 +505,8 @@ impl App {
             Ask::Show(pane) => self.show(events, pane, None),
             Ask::Go { pane, from } => self.show(events, pane, Some(from)),
             Ask::Door => Ok(()),
+            Ask::Has(pane) if self.tabs().any(|tab| tab.has(pane)) => Ok(()),
+            Ask::Has(_) => Err("no tab here has it".into()),
         };
         caller.answer(&done); // it's for them to say what went wrong
         self.settle(events, Ok(()));
@@ -671,6 +679,12 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn user_event(&mut self, events: &ActiveEventLoop, event: AppEvent) {
         match event {
+            AppEvent::Link(link, News::Asks { token, ssh }) => {
+                let from = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
+                let from = from.map(|view| view.pane.number);
+                let went = from.map_or(Ok(()), |from| self.come(events, from, token, ssh.as_deref()));
+                self.settle(events, went);
+            }
             AppEvent::Link(link, news) => {
                 let over = matches!(news, News::Over(_));
                 let mut news = Some(news);
