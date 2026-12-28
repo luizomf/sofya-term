@@ -1,13 +1,15 @@
 //! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
-//! typed there, and what to paint. The server does the looking.
+//! typed there, what that does to the window of the session that it looks in, and what to paint. The server does
+//! the looking. What `naming.rs` and the panel have for typing is the same `Search`.
 
-use sofya_wire::{Frame, Matches, Seek};
+use sofya_wire::{Frame, Matches, Request, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{
     painter::Mark,
     row::{Look, rounded, tint, whole},
     settings,
+    view::View,
 };
 
 /// In logical pixels: the bar, how far it is from the edges, and what's around its text.
@@ -104,6 +106,72 @@ impl Search {
     }
 }
 
+/// Each window of a session has a bar of its own.
+impl View {
+    /// The bar has the keyboard.
+    pub fn is_searching(&self) -> bool {
+        self.search.as_ref().is_some_and(|search| search.typing)
+    }
+
+    /// Opens the bar, with what was there if it's open, and gives it the keyboard.
+    pub fn open_search(&mut self) {
+        self.search.get_or_insert_default().focus();
+    }
+
+    /// Opens it with this in it.
+    pub fn search_for(&mut self, text: &str) {
+        self.search.get_or_insert_default().set(text);
+        self.look();
+    }
+
+    /// Gives the keyboard to the bar, if there's one, or back to the terminal.
+    pub const fn type_in_search(&mut self, typing: bool) {
+        let Some(search) = self.search.as_mut() else { return };
+        if typing {
+            search.focus();
+        } else {
+            search.typing = false;
+        }
+    }
+
+    pub fn insert_in_search(&mut self, text: &str) {
+        if let Some(search) = &mut self.search {
+            search.insert(text);
+            self.look();
+        }
+    }
+
+    /// `typed` is what the key types.
+    pub fn press_in_search(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) {
+        let Some(search) = &mut self.search else { return };
+        match search.press(key, typed, modifiers) {
+            Wanted::Nothing => {}
+            Wanted::Search => self.look(),
+            Wanted::Seek(to) => self.send(&Request::Seek(to)),
+            Wanted::Close => self.end_search(),
+        }
+    }
+
+    /// Has the server look for what's in the bar.
+    fn look(&self) {
+        if let Some(search) = &self.search {
+            self.send(&Request::Search(search.text().into()));
+        }
+    }
+
+    pub fn end_search(&mut self) {
+        if self.search.take().is_some() {
+            self.send(&Request::Search(String::new()));
+        }
+    }
+
+    /// What the bar says, if it's open.
+    pub fn shown_search(&self, composing: &str) -> Option<Shown> {
+        let search = self.search.as_ref()?;
+        Some(Shown::new(search, if search.typing { composing } else { "" }, &self.frame()))
+    }
+}
+
 /// What the bar says with no text in it, when it looks for something.
 const HINT: &str = "Search";
 
@@ -187,6 +255,11 @@ pub fn area(window: u32, top: i16, scale: f32) -> [i32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use sofya_panes::Pane;
+    use sofya_wire::Inbox;
+
     use super::*;
 
     const NONE: ModifiersState = ModifiersState::empty();
@@ -255,6 +328,45 @@ mod tests {
         assert_eq!(search.text(), "firstline");
         search.set(&"é".repeat(100_000));
         assert_eq!(search.text().chars().count(), LONGEST);
+    }
+
+    #[test]
+    fn the_server_is_asked_for_what_is_in_the_bar_while_it_is_open() {
+        let mut view = View::new(Pane::default());
+        let (stream, mut server) = UnixStream::pair().unwrap();
+        view.link_to(stream, |_| ());
+        let type_in = |view: &mut View, text: &str| {
+            view.press_in_search(&Key::Character(text.into()), Some(text), NONE);
+        };
+        type_in(&mut view, "x");
+        view.insert_in_search("x");
+        view.type_in_search(true);
+        view.end_search();
+        assert!(!view.is_searching() && view.shown_search("").is_none(), "there's no bar");
+
+        view.open_search();
+        assert!(view.is_searching());
+        type_in(&mut view, "a");
+        view.insert_in_search("b");
+        view.press_in_search(&Key::Named(NamedKey::Enter), Some("\r"), NONE);
+        assert_eq!(view.shown_search("´").unwrap().text, "ab´");
+        view.type_in_search(false);
+        assert!(!view.is_searching());
+        assert_eq!(view.shown_search("´").unwrap().text, "ab", "that's for the terminal");
+        view.open_search();
+        type_in(&mut view, "c");
+        view.search_for("d");
+        view.press_in_search(&Key::Named(NamedKey::Escape), None, NONE);
+        assert!(view.shown_search("").is_none());
+        drop(view);
+
+        let mut inbox = Inbox::default();
+        while inbox.fill(&mut server).unwrap() {}
+        let heard: Vec<Request> = std::iter::from_fn(|| inbox.take().unwrap()).collect();
+        let look = |text: &str| Request::Search(text.into());
+        let wanted = [look("a"), look("ab"), Request::Seek(Seek::Older), look("c"), look("d"), look("")];
+        assert!(heard.ends_with(&wanted), "{heard:?}");
+        assert_eq!(heard.iter().filter(|one| matches!(one, Request::Search(_))).count(), 5, "nothing before that");
     }
 
     #[test]

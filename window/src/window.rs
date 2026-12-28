@@ -46,7 +46,6 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
-    search::{Shown, Wanted},
     sessions::{SpawnRequest, add_window, folder_in_sight, host},
     settings,
     still::{Rows, Target},
@@ -746,8 +745,8 @@ impl TerminalWindow {
                 }
             }
             News::Selected(text) if shows => {
-                view.search.get_or_insert_default().set(&text);
-                self.search();
+                view.search_for(&text);
+                self.show_search();
             }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => {
@@ -1202,12 +1201,15 @@ impl TerminalWindow {
             }
             Shortcut::Search => {
                 self.naming = None;
-                self.view_mut().search.get_or_insert_default();
-                self.type_in_search(true);
+                self.view_mut().open_search();
+                self.show_search();
             }
             Shortcut::SearchSelected => self.send(&Request::Selected),
             Shortcut::Seek(to) => self.send(&Request::Seek(to)),
-            Shortcut::EndSearch => self.end_search(),
+            Shortcut::EndSearch => {
+                self.view_mut().end_search();
+                self.show_search();
+            }
             Shortcut::SelectAll if self.is_searching() => self.type_in_search(true),
             Shortcut::SelectAll => self.send(&Request::SelectAll),
             Shortcut::Clear => self.send(&Request::Clear),
@@ -1258,8 +1260,7 @@ impl TerminalWindow {
 
     /// The bar has the keyboard.
     fn is_searching(&self) -> bool {
-        !self.panel.is_typing()
-            && (self.naming.is_some() || self.view().search.as_ref().is_some_and(|search| search.typing))
+        !self.panel.is_typing() && (self.naming.is_some() || self.view().is_searching())
     }
 
     /// The terminal has it.
@@ -1272,13 +1273,7 @@ impl TerminalWindow {
         if !typing {
             self.naming = None;
         }
-        if let Some(search) = self.view_mut().search.as_mut() {
-            if typing {
-                search.focus();
-            } else {
-                search.typing = false;
-            }
-        }
+        self.view_mut().type_in_search(typing);
         self.show_search();
         self.window.request_redraw(); // the cursor of the terminal tells which has it
     }
@@ -1286,11 +1281,10 @@ impl TerminalWindow {
     fn insert_in_search(&mut self, text: &str) {
         if let Some(naming) = &mut self.naming {
             naming.insert(text);
-            self.show_search();
-        } else if let Some(search) = &mut self.view_mut().search {
-            search.insert(text);
-            self.search();
+        } else {
+            self.view_mut().insert_in_search(text);
         }
+        self.show_search();
     }
 
     fn press_in_search(&mut self, event: &KeyEvent) {
@@ -1304,41 +1298,17 @@ impl TerminalWindow {
             if fared == Fared::Given {
                 self.catch_up();
             }
-            return self.show_search();
+        } else {
+            self.view_mut().press_in_search(key, typed, modifiers);
         }
-        let Some(search) = &mut self.view_mut().search else { return };
-        match search.press(key, typed, modifiers) {
-            Wanted::Nothing => self.show_search(),
-            Wanted::Search => self.search(),
-            Wanted::Seek(to) => self.send(&Request::Seek(to)),
-            Wanted::Close => self.end_search(),
-        }
+        self.show_search();
     }
 
-    /// Has the server look for what's in the bar.
-    fn search(&mut self) {
-        if let Some(search) = &self.view().search {
-            self.send(&Request::Search(search.text().into()));
-            self.show_search();
-        }
-    }
-
-    fn end_search(&mut self) {
-        if self.view_mut().search.take().is_some() {
-            self.send(&Request::Search(String::new()));
-            self.show_search();
-            self.window.request_redraw();
-        }
-    }
-
+    /// Shows the bar as it is by now, or that there's none. A name has it before a search.
     fn show_search(&mut self) {
         let view = self.view();
-        let search = view.search.as_ref().map(|search| {
-            let composing = if search.typing { self.composing.as_str() } else { "" };
-            Shown::new(search, composing, &view.frame())
-        });
         let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, view));
-        let shown = naming.or(search);
+        let shown = naming.or_else(|| view.shown_search(&self.composing));
         self.chrome.show_search(shown);
         self.place_caret();
     }
