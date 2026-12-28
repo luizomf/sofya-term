@@ -69,9 +69,9 @@ session that has a tab is shown there. Only Command T adds one, and so does a co
 terminal, a tmux, a script.
 
 A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same
-tab. If only another tab has one, it takes you there. Windows where you never were, such as those of `new-window -d`,
-come after those, and with nothing awake you stay. When the last window of a session ends, its tab goes back the same
-way. One that never had another session closes instead, unless it's the only tab.
+tab. If there's none, it takes you to one of this session where you never were, such as those of `new-window -d`, and
+then to what another tab shows. With nothing awake you stay. When the last window of a session ends, its tab goes back
+the same way. One that never had another session closes instead, unless it's the only tab.
 
 Going to a session, by its name or back to it, shows the last window you were in that is awake. One that you put to
 sleep wakes when you go to that window, or when the whole session sleeps.
