@@ -122,6 +122,84 @@ struct Naming {
     wrong: Option<&'static str>,
 }
 
+/// What becomes of a name with a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fared {
+    /// It's still being typed.
+    Typed,
+    /// It's in the list.
+    Given,
+    Dropped,
+}
+
+impl Naming {
+    fn begin(session: bool, tab: &Tab) -> Self {
+        let mut field = Search::default();
+        let session_name = if tab.is_plain() { "" } else { &tab.session };
+        field.set(if session { session_name } else { &tab.view().pane.name });
+        Self { session, field, wrong: None }
+    }
+
+    fn insert(&mut self, text: &str) {
+        self.field.insert(text);
+    }
+
+    /// `typed` is what the key types, and `tab` the one whose name it is.
+    fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState, tab: &Tab, list: &List) -> Fared {
+        match self.field.press(key, typed, modifiers) {
+            Wanted::Nothing => {}
+            Wanted::Search => self.wrong = None,
+            Wanted::Seek(_) => {
+                self.finish(tab, list);
+                if self.wrong.is_none() {
+                    return Fared::Given;
+                }
+            }
+            Wanted::Close => return Fared::Dropped,
+        }
+        Fared::Typed
+    }
+
+    /// Gives the name that was typed. With an empty one it has none.
+    fn finish(&mut self, tab: &Tab, list: &List) {
+        let name = one_line(self.field.text());
+        let renamed = if self.session {
+            name_session(&name, tab, list)
+        } else {
+            list.edit(tab.view().pane.number, |pane| pane.name = name).map(|there| {
+                // One that ended has no name to keep.
+                (!there && list.is_damaged(tab.view().pane.number)).then_some("can't be read")
+            })
+        };
+        self.wrong = renamed.unwrap_or_else(|error| {
+            eprintln!("the name was not written down: {error}");
+            Some("failed")
+        });
+    }
+
+    /// What the bar says meanwhile. `composing` is what an input method has yet to finish.
+    fn shown(&self, composing: &str, view: &View) -> Shown {
+        let (hint, what) = if self.session { ("no name".into(), "session") } else { (view.what_runs(), "window") };
+        Shown::naming(&self.field, composing, &hint, self.wrong.unwrap_or(what))
+    }
+}
+
+/// Returns what's wrong with it.
+fn name_session(name: &str, tab: &Tab, list: &List) -> io::Result<Option<&'static str>> {
+    let old = &tab.session;
+    if name != old {
+        list.free_name(name)?;
+    }
+    let panes = list.read()?;
+    if name.is_empty() {
+        let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
+        let automatic = free_session(&name_after(tab.view().pane.folder.as_deref()), &others);
+        return Ok(list.unname_session(old, &automatic)?.err().map(|_| "taken"));
+    }
+    let taken = name != old && panes.iter().any(|pane| pane.session == name);
+    Ok(list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
+}
+
 /// Whether the window has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
@@ -1178,55 +1256,9 @@ impl TerminalWindow {
     }
 
     fn begin_naming(&mut self, session: bool) {
-        let mut field = Search::default();
-        let tab = self.tab();
-        let session_name = if tab.is_plain() { "" } else { &tab.session };
-        field.set(if session { session_name } else { &tab.view().pane.name });
-        self.naming = Some(Naming { session, field, wrong: None });
+        self.naming = Some(Naming::begin(session, self.tab()));
         self.show_search();
         self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
-    }
-
-    /// Gives the name that was typed. With an empty one it has none.
-    fn finish_naming(&mut self) {
-        let Some(Naming { session, field, .. }) = &self.naming else { return };
-        let name = one_line(field.text());
-        let renamed = if *session {
-            self.name_session(&name)
-        } else {
-            self.list.edit(self.view().pane.number, |pane| pane.name = name).map(|there| {
-                // One that ended has no name to keep.
-                (!there && self.list.is_damaged(self.view().pane.number)).then_some("can't be read")
-            })
-        };
-        let wrong = renamed.unwrap_or_else(|error| {
-            eprintln!("the name was not written down: {error}");
-            Some("failed")
-        });
-        if let Some(naming) = self.naming.as_mut().filter(|_| wrong.is_some()) {
-            naming.wrong = wrong;
-        } else {
-            self.naming = None;
-            self.catch_up();
-        }
-        self.show_search();
-        self.window.request_redraw();
-    }
-
-    /// Returns what's wrong with it.
-    fn name_session(&self, name: &str) -> io::Result<Option<&'static str>> {
-        let old = &self.tab().session;
-        if name != old {
-            self.list.free_name(name)?;
-        }
-        let panes = self.list.read()?;
-        if name.is_empty() {
-            let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
-            let automatic = free_session(&name_after(self.view().pane.folder.as_deref()), &others);
-            return Ok(self.list.unname_session(old, &automatic)?.err().map(|_| "taken"));
-        }
-        let taken = name != old && panes.iter().any(|pane| pane.session == name);
-        Ok(self.list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
     }
 
     fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
@@ -1338,8 +1370,8 @@ impl TerminalWindow {
     }
 
     fn insert_in_search(&mut self, text: &str) {
-        if let Some(Naming { field, .. }) = &mut self.naming {
-            field.insert(text);
+        if let Some(naming) = &mut self.naming {
+            naming.insert(text);
             self.show_search();
         } else if let Some(search) = &mut self.view_mut().search {
             search.insert(text);
@@ -1348,21 +1380,20 @@ impl TerminalWindow {
     }
 
     fn press_in_search(&mut self, event: &KeyEvent) {
-        let modifiers = self.modifiers;
-        if let Some(Naming { field, wrong, .. }) = &mut self.naming {
-            match field.press(&event.logical_key, event.text.as_deref(), modifiers) {
-                Wanted::Nothing => {}
-                Wanted::Search => *wrong = None,
-                Wanted::Seek(_) => return self.finish_naming(),
-                Wanted::Close => {
-                    self.naming = None;
-                    self.window.request_redraw();
-                }
+        let (key, typed, modifiers) = (&event.logical_key, event.text.as_deref(), self.modifiers);
+        if let Some(naming) = &mut self.naming {
+            let fared = naming.press(key, typed, modifiers, &self.tabs[self.current], &self.list);
+            if fared != Fared::Typed {
+                self.naming = None;
+                self.window.request_redraw();
+            }
+            if fared == Fared::Given {
+                self.catch_up();
             }
             return self.show_search();
         }
         let Some(search) = &mut self.view_mut().search else { return };
-        match search.press(&event.logical_key, event.text.as_deref(), modifiers) {
+        match search.press(key, typed, modifiers) {
             Wanted::Nothing => self.show_search(),
             Wanted::Search => self.search(),
             Wanted::Seek(to) => self.send(&Request::Seek(to)),
@@ -1392,10 +1423,7 @@ impl TerminalWindow {
             let composing = if search.typing { self.composing.as_str() } else { "" };
             Shown::new(search, composing, &view.frame())
         });
-        let naming = self.naming.as_ref().map(|Naming { session, field, wrong }| {
-            let (hint, what) = if *session { ("no name".into(), "session") } else { (view.what_runs(), "window") };
-            Shown::naming(field, &self.composing, &hint, wrong.unwrap_or(what))
-        });
+        let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, view));
         let shown = naming.or(search);
         self.chrome.show_search(shown);
         self.place_caret();
