@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for ssh in the tests: runs the line in the shell that the host is named after, with what an ssh would leave
+# it. NAME-too is another name of the same machine.
+while [ "$1" != -- ]; do shift; done
+shell=$(command -v "${2%-too}") || exit 255
+cd "$FAR_HOME" || exit 255
+exec env -i HOME="$FAR_HOME" USER="$(id -un)" SHELL="$shell" PATH=/usr/bin:/bin LANG="$LANG" \
+  SOFYA_STATE_DIR="$FAR_HOME/state" SSH_CONNECTION="127.0.0.1 1 127.0.0.1 22" SSH_AUTH_SOCK=/gone "$shell" -c "$3"

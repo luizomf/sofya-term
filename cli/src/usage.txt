@@ -26,6 +26,9 @@ Commands for sessions and windows, with the names that tmux gives them. To use a
     killw, kill-window  [-t WINDOW]           also killp, kill-pane
     kill-session        [-t SESSION]
 
+    --host HOST COMMAND...                    any of these on another machine, by your ssh, if it has sofya too
+    relay               [WINDOW]              for a program: what a window sends and takes, or how all of them are
+
 WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
 session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
 A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys).

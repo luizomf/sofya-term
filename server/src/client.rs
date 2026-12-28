@@ -140,6 +140,11 @@ impl Client {
         }
     }
 
+    /// Whether it may be a window about to show the shell: it has asked for nothing else, nor only to hear of it.
+    pub const fn may_attach(&self) -> bool {
+        !self.watches && self.early.is_none()
+    }
+
     /// Keeps it for whoever asks next.
     pub fn put_back(&mut self, request: Request) {
         self.early = Some(request);

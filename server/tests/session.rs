@@ -230,6 +230,31 @@ fn what_is_printed_with_no_window_is_there_later() {
     server.window().see("later");
 }
 
+/// As when a link from another machine is cut before its window said a word. Whoever only looks doesn't keep it.
+#[test]
+fn a_pane_that_no_window_came_to_see_sleeps_again() {
+    let mut left = Server::start("no-window", &sh("echo > began; sleep 60"));
+    let mut looks = watcher(&left);
+    drop(left.knock());
+    let slow = Server::start("comes-late", &sh("echo ready; sleep 60"));
+    let mut window = slow.stranger();
+    let end = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = left.process.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < end, "it's still there");
+        drop(UnixStream::connect(&left.place.socket)); // as each command that lists the panes
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success(), "so that whoever was starting it tries again");
+    while looks.hear().is_some() {}
+    assert!(left.list.has(7) && left.list.knock(7).unwrap().is_none() && !left.home.join("began").exists());
+    thread::sleep(Duration::from_secs(1));
+    window.ask(&attach());
+    window.see("ready"); // this one was there all the time
+}
+
 #[test]
 fn only_the_user_can_reach_the_socket() {
     let server = Server::start("private", &sh("sleep 60"));

@@ -1,14 +1,17 @@
 //! The questions as Linux takes them: all of it is in `/proc`.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{CString, OsStr, OsString},
     fs::{self, File},
-    io,
-    os::unix::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::OpenOptionsExt,
+    io::{self, Read as _},
+    os::{
+        fd::{AsRawFd as _, FromRawFd as _},
+        unix::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::OpenOptionsExt,
+        },
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// What's in the `stat` of a process, as far as anyone asks.
@@ -111,6 +114,45 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
 /// When the disk refuses.
 pub fn write_before(file: &File) -> io::Result<()> {
     file.sync_all()
+}
+
+/// What happens to the files of a folder: that some come or go, and not what's written in them.
+#[derive(Debug)]
+pub struct Changes(File);
+
+impl Changes {
+    /// From now on.
+    ///
+    /// # Errors
+    /// When there's no such folder, or this user watches too many.
+    pub fn of(folder: &Path) -> io::Result<Self> {
+        let folder = CString::new(folder.as_os_str().as_bytes())?;
+        // SAFETY: it only returns a number.
+        let watch = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+        if watch == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: it was opened above, and nobody else has it.
+        let watch = unsafe { File::from_raw_fd(watch) };
+        let wanted = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE;
+        // SAFETY: the path ends in null, and lives until this returns.
+        let failed = unsafe { libc::inotify_add_watch(watch.as_raw_fd(), folder.as_ptr(), wanted) } == -1;
+        if failed { Err(io::Error::last_os_error()) } else { Ok(Self(watch)) }
+    }
+
+    /// Waits for the next one. Many that come together count as one.
+    ///
+    /// # Errors
+    /// When the system has a reason not to tell.
+    pub fn wait(&self) -> io::Result<()> {
+        loop {
+            // Which files they are is for whoever looks.
+            match (&self.0).read(&mut [0; 4096]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                read => return read.map(drop),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

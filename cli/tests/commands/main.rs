@@ -5,13 +5,19 @@
 use std::{
     env,
     fs::{self, DirBuilder},
-    os::{fd::AsFd as _, unix::fs::DirBuilderExt},
+    net::Shutdown,
+    os::{
+        fd::{AsFd as _, OwnedFd},
+        unix::{fs::DirBuilderExt, net::UnixStream},
+    },
     path::PathBuf,
     process::{Command, Output, Stdio},
     sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
+
+mod far;
 
 use sofya_panes::{List, Pane};
 
@@ -62,7 +68,11 @@ impl Home {
         let mut command = Command::new(sofya);
         command.args(line).current_dir(&self.folder);
         command.env("SOFYA_STATE_DIR", &self.folder).env("SHELL", "/bin/sh").env("SECRET", "hunter2");
-        command.env_remove("TMUX").env_remove("SOFYA_PANE").env("SOFYA_LIST", &self.folder);
+        command
+            .env_remove("TMUX")
+            .env_remove("SOFYA_PANE")
+            .env_remove("SSH_CONNECTION")
+            .env("SOFYA_LIST", &self.folder);
         if let Some(pane) = pane {
             command.env("SOFYA_PANE", format!("%{pane}"));
         }
@@ -92,7 +102,7 @@ impl Home {
         self.list.read().unwrap()
     }
 
-    fn until(&self, what: &str, done: impl Fn() -> bool) {
+    fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + PATIENCE;
         while !done() {
             assert!(Instant::now() < end, "it never came to {what}: {:?}", self.panes());
@@ -710,6 +720,44 @@ fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     assert_eq!(home.run(&["list-windows", "-t", "alone", "-F", "#W"]).unwrap(), "sh", "as its row says");
     home.run(&["has-session", "-t", "typed"]).unwrap();
     home.run(&["new", "-d", "-s", "typed"]).unwrap_err();
+}
+
+/// As when an ssh that ran it here is gone.
+#[test]
+fn a_wait_that_nobody_would_hear_the_end_of_ends() {
+    let home = Home::new("unheard");
+    home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
+    for line in [&["wait-window", "-t", "a"][..], &["relay"]] {
+        let mut waits = home.command(None, line).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(waits.try_wait().unwrap(), None, "{line:?}");
+        drop(waits.stdout.take());
+        home.until("an end", || waits.try_wait().unwrap().is_some());
+    }
+}
+
+/// Whatever its output is: some of these look, to a system or another, as if nobody read them.
+#[test]
+fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
+    let home = Home::new("outputs");
+    home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
+    let (_pty, pts) = pty_process::blocking::open().unwrap();
+    let (other, socket) = UnixStream::pair().unwrap();
+    other.shutdown(Shutdown::Write).unwrap(); // as Bun does to the output of what it runs
+    let (_other, whole) = UnixStream::pair().unwrap();
+    let file = fs::File::create(home.folder.join("output")).unwrap();
+    let outputs = [
+        ("a terminal", Stdio::from(pts.as_fd().try_clone_to_owned().unwrap())),
+        ("a socket that nobody writes to", OwnedFd::from(socket).into()),
+        ("a socket", OwnedFd::from(whole).into()),
+        ("a file", file.into()),
+        ("nothing", Stdio::null()),
+    ];
+    for (output, stdout) in outputs {
+        let mut waits = home.command(None, &["wait-window", "-t", "a", "--timeout", "0.5"]);
+        let code = waits.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null()).status().unwrap().code();
+        assert_eq!(code, Some(124), "{output}");
+    }
 }
 
 /// 1 MB with all that a shell or a terminal could take for something else.

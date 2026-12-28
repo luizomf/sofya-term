@@ -126,14 +126,19 @@ const OTHERS: [&str; 24] = [
 /// Between the end of a shell and that of its pane. A Mac that's turned off ends the two programs a few
 /// milliseconds apart, or more if it's busy, and nobody sees this wait.
 const GRACE: Duration = Duration::from_secs(3);
+/// For a window to come, while nothing has begun: whoever starts a server for one connects again a moment later.
+const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 /// Until the shell ends, or the command does well, and the pane leaves the list. An error if it was made to end, or
-/// never began: then it stays there, asleep. With a size it starts without a window.
+/// never began: then it stays there, asleep, as when no window came. With a size it starts without one.
 pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>, kept: &mut Kept) -> Outcome<()> {
     let mut clients = vec![];
     let (size, colors) = match size {
         Some([cols, rows]) => (Size { cols, rows, cell: CELL }, None),
-        None => first_window(listener, &mut clients).map(|(size, colors)| (size, Some(colors)))?,
+        None => match first_window(listener, &mut clients)? {
+            Some((size, colors)) => (size, Some(colors)),
+            None => return Ok(()),
+        },
     };
     let (pty, mut pts) = open_pty(size)?;
     let runs = match command {
@@ -170,12 +175,19 @@ fn wait_for_the_end(listener: &UnixListener) {
     }
 }
 
-/// Nothing starts before there's a window, whose size is the program's from its first moment.
-fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<(Size, Colors)> {
+/// Nothing starts before there's a window, whose size is the program's from its first moment. None when nobody is there
+/// that may be one, as after a link from another machine that was cut too soon: the pane would seem awake with no shell.
+fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<Option<(Size, Colors)>> {
+    let began = Instant::now(); // and not since the last one left, or whoever looks again and again would keep it here
     loop {
+        let comes = clients.iter().any(Client::may_attach);
+        let left = (!comes).then(|| LONGEST_WAIT.saturating_sub(began.elapsed()));
+        if left.is_some_and(|left| left.is_zero()) {
+            return Ok(None);
+        }
         let mut waiting = vec![PollFd::new(listener, PollFlags::IN)];
         waiting.extend(clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
-        sleep(&mut waiting, None)?;
+        sleep(&mut waiting, left)?;
         drop(waiting);
         welcome(listener, clients);
         let mut found = None;
@@ -199,7 +211,7 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<(
                 Err(_) => {} // it left
             }
         }
-        if let Some(found) = found {
+        if found.is_some() {
             return Ok(found);
         }
     }

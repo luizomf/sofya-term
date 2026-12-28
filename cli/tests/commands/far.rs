@@ -1,0 +1,483 @@
+//! The same commands on another machine. Here a script stands in for ssh, and the machine is a folder; `just test-far`
+//! puts a real ssh in its place, to a container, and that's where a link can be cut.
+
+use std::{
+    io::{BufRead as _, BufReader, Read, Seek as _, Write as _},
+    net::{TcpListener, TcpStream},
+    os::unix::fs::symlink,
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    process::{Pid, Signal, kill_process},
+};
+use sofya_cli::{Greeting, News, hear};
+use sofya_wire::{Action, Colors, Frame, Inbox, Key, Reply, Request, Size, pack, shared};
+
+use super::*;
+
+/// With all that a shell on the way could take for something else.
+const ODD: &str = "it's \"$HOME\" $(touch never) `touch never` \\ \\\\ 'a\\'b' * ~ !! ; & | # %\n\ttwo é \u{1f980}";
+
+struct Far {
+    near: Home,
+    /// Of the machine, when a folder is all that it is.
+    folder: Option<Home>,
+    /// Where the `ssh` is.
+    bin: PathBuf,
+}
+
+impl Far {
+    fn new(name: &str) -> Self {
+        let near = Home::new(&format!("{name}-n"));
+        if let Some(bin) = env::var_os("SOFYA_TEST_SSH") {
+            return Self { near, folder: None, bin: bin.into() };
+        }
+        let folder = PathBuf::from("/tmp").join(format!("sofya-cli-{name}-f-{}", std::process::id()));
+        let bin = folder.join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let sofya = PathBuf::from(env!("CARGO_BIN_EXE_sofya-cli"));
+        symlink(sofya.with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
+        symlink(sofya, bin.join("sofya")).unwrap();
+        fs::write(folder.join(".zshrc"), "").unwrap(); // or zsh asks for one
+        let list = List::at(&folder.join("state")).unwrap();
+        let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/commands");
+        Self { near, folder: Some(Home { folder, list }), bin }
+    }
+
+    /// Those there are, each with the shell that it's named after.
+    fn hosts(&self) -> Vec<&'static str> {
+        let is_here = |shell: &&str| finish(Command::new("which").arg(shell)).status.success();
+        ["bash", "zsh", "fish"].into_iter().filter(|shell| self.folder.is_none() || is_here(shell)).collect()
+    }
+
+    fn prepare(&self, mut command: Command) -> Command {
+        let path = env::var_os("PATH").unwrap();
+        let path = env::join_paths(std::iter::once(self.bin.clone()).chain(env::split_paths(&path))).unwrap();
+        command.env("PATH", path);
+        if let Some(far) = &self.folder {
+            command.env("FAR_HOME", &far.folder);
+        }
+        command
+    }
+
+    fn command(&self, host: &str, line: &[&str]) -> Command {
+        self.prepare(self.near.command(None, &[&["--host", host], line].concat()))
+    }
+
+    fn run(&self, host: &str, line: &[&str]) -> Result<String, (i32, String)> {
+        said(finish(&mut self.command(host, line)))
+    }
+
+    /// What a shell there says to a line, with no `sofya` in between.
+    fn shell(&self, host: &str, line: &str) -> String {
+        let mut ssh = self.prepare(Command::new(self.bin.join("ssh")));
+        said(finish(ssh.args(["--", host, line]).stdin(Stdio::null()))).unwrap_or_default()
+    }
+
+    fn until(&self, what: &str, done: impl FnMut() -> bool) {
+        self.near.until(what, done);
+    }
+
+    fn window(&self, host: &str, target: &str) -> Window {
+        Window::open(self.command(host, &["relay", target]))
+    }
+}
+
+fn said(Output { status, stdout, stderr }: Output) -> Result<String, (i32, String)> {
+    let [out, wrong] = [stdout, stderr].map(|said| String::from_utf8(said).unwrap().trim_end().to_owned());
+    if status.success() { Ok(out) } else { Err((status.code().unwrap_or(-1), wrong)) }
+}
+
+/// What a window will be, without the pixels.
+struct Window {
+    ssh: Child,
+    greeting: Greeting,
+    to: ChildStdin,
+    from: ChildStdout,
+    inbox: Inbox,
+    frame: Frame,
+}
+
+impl Window {
+    fn open(mut relay: Command) -> Self {
+        let mut ssh = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (to, mut from) = (ssh.stdin.take().unwrap(), ssh.stdout.take().unwrap());
+        let greeting: Greeting = hear(&mut from).unwrap();
+        let mut window = Self { ssh, greeting, to, from, inbox: Inbox::default(), frame: Frame::default() };
+        window.ask(&Request::Hello(shared(&window.greeting.versions).unwrap()));
+        window.ask(&Request::Seen);
+        let colors = Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] };
+        window.ask(&Request::Attach { size: Size { cols: 80, rows: 24, cell: [10, 20] }, colors: Box::new(colors) });
+        window
+    }
+
+    fn ask(&mut self, request: &Request) {
+        let mut bytes = vec![];
+        pack(request, &mut bytes).unwrap();
+        self.to.write_all(&bytes).unwrap();
+    }
+
+    fn type_in(&mut self, text: &str) {
+        self.ask(&Request::Text(text.into()));
+    }
+
+    /// Whether there was one more thing to hear.
+    fn step(&mut self) -> bool {
+        loop {
+            match self.inbox.take().unwrap() {
+                Some(Reply::Screen(screen)) => {
+                    self.frame.apply(*screen);
+                    self.ask(&Request::Seen);
+                    return true;
+                }
+                Some(_) => return true,
+                None => {
+                    let left = Timespec::try_from(3 * PATIENCE).unwrap();
+                    let heard = poll(&mut [PollFd::new(&self.from, PollFlags::IN)], Some(&left)).unwrap();
+                    assert!(heard > 0, "nothing more came, and nothing ended:\n{}", self.frame.text());
+                    if !self.inbox.fill(&mut self.from).unwrap() {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    fn see(&mut self, wanted: &str) {
+        let end = Instant::now() + PATIENCE;
+        while !self.frame.text().contains(wanted) {
+            assert!(self.step() && Instant::now() < end, "{wanted:?} never came:\n{}", self.frame.text());
+        }
+    }
+
+    /// As when the ssh dies here.
+    fn cut(mut self) {
+        self.ssh.kill().unwrap();
+        self.ssh.wait().unwrap();
+    }
+}
+
+#[test]
+fn what_is_typed_arrives_as_it_was_whatever_the_shell_there() {
+    let far = Far::new("odd");
+    for host in far.hosts() {
+        let given = format!("ODD={ODD}");
+        let script = "printf %s \"$ODD\" > odd-given; stty -echo; echo ready; cat > odd-typed; echo over; sleep 60";
+        far.run(host, &["new", "-d", "-s", "odd", "-e", &given, script]).unwrap();
+        assert_eq!(far.run(host, &["wait-window", "-t", "odd", "--text", "ready"]).unwrap(), "found", "{host}");
+        far.run(host, &["type", "-t", "odd", ODD]).unwrap();
+        far.run(host, &["send-keys", "-t", "odd", "Enter", "C-d"]).unwrap();
+        assert_eq!(far.run(host, &["wait-window", "-t", "odd", "--text", "over"]).unwrap(), "found", "{host}");
+        assert_eq!(far.shell(host, "cat odd-given"), ODD, "{host}");
+        assert_eq!(far.shell(host, "cat odd-typed"), ODD, "{host}");
+        assert_eq!(far.shell(host, "ls never"), "", "{host}");
+        far.run(host, &["kill-session", "-t", "odd"]).unwrap();
+    }
+}
+
+#[test]
+fn a_command_ends_there_as_it_would_here() {
+    let far = Far::new("codes");
+    let code = |line: &[&str]| far.run("bash", line).unwrap_err();
+    assert_eq!(far.run("bash", &["new", "-dP", "-s", "codes"]).unwrap(), "codes:1");
+    assert_eq!(code(&["new", "-d", "-s", "codes"]), (1, "sofya: there's a session codes already".into()));
+    assert_eq!(code(&["wait-window", "-t", "codes", "--for", "x"]).0, 2);
+    let pane = far.run("bash", &["new", "-dP", "-s", "codes-late", "-F", "#{pane_id}", "sleep 60"]).unwrap();
+    assert_eq!(code(&["wait-window", "-t", &pane, "--timeout", "0.2"]).0, 124);
+    // These never get to leave.
+    for line in [&[][..], &["split-window"], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
+        let (code, why) = far.run("nowhere", line).unwrap_err();
+        assert!(code == 2 && !why.is_empty(), "{line:?}: {code} {why}");
+    }
+    assert_eq!(far.run("nowhere", &["ls"]).unwrap_err().0, 255, "as ssh says that there's no way there");
+    // It takes the machine's own screen, which whoever is here doesn't see.
+    let (code, why) = code(&["attach", "-t", "codes"]);
+    assert!(code == 1 && why.contains("--host"), "{why}");
+    far.run("bash", &["kill-session", "-t", "codes"]).unwrap();
+    far.run("bash", &["kill-session", "-t", "codes-late"]).unwrap();
+}
+
+#[test]
+fn a_file_is_typed_there_whole_or_not_at_all() {
+    let far = Far::new("whole");
+    let script = "stty -echo; echo ready; cat > whole; echo over; sleep 60";
+    far.run("bash", &["new", "-d", "-s", "whole", script]).unwrap();
+    far.run("bash", &["wait-window", "-t", "whole", "--text", "ready"]).unwrap();
+    let path = far.near.folder.join("text");
+    let text = format!("{ODD}\n").repeat(3000);
+    fs::write(&path, &text).unwrap();
+    // As one that came by a link that was cut.
+    let part = far.shell("bash", "printf half | PATH=~/.local/bin:$PATH sofya type -t whole --bytes 9 2>&1; echo $?");
+    assert!(part.contains("only a part") && part.ends_with('1'), "{part}");
+    let done = finish(far.command("bash", &["type", "-t", "whole"]).stdin(fs::File::open(&path).unwrap()));
+    assert!(done.status.success(), "{done:?}");
+    // What needs no input leaves it for whoever does, as a loop over some machines.
+    let mut input = fs::File::open(&path).unwrap();
+    let done = finish(far.command("bash", &["ls"]).stdin(input.try_clone().unwrap()));
+    assert!(done.status.success() && input.stream_position().unwrap() == 0, "{done:?}");
+    far.run("bash", &["send-keys", "-t", "whole", "C-d"]).unwrap();
+    far.run("bash", &["wait-window", "-t", "whole", "--text", "over"]).unwrap();
+    assert!(far.shell("bash", "cat whole") == text.trim_end(), "not what it was");
+    far.run("bash", &["kill-session", "-t", "whole"]).unwrap();
+}
+
+#[test]
+fn a_window_here_shows_a_shell_that_is_there_and_goes_on_without_it() {
+    let far = Far::new("shown");
+    for host in far.hosts() {
+        far.run(host, &["new", "-d", "-s", "shown"]).unwrap(); // it sleeps, and whoever looks wakes it
+        let mut first = far.window(host, "shown");
+        // Each at its time: a shell may drop what was typed ahead of the next one.
+        first.type_in("exec env PS1='re''ady> ' sh\r");
+        first.see("\nready>");
+        first.type_in("n=0; while read -r w; do n=$((n+1)); echo \"$w number $n\"; done\r");
+        first.type_in("line\r");
+        first.see("line number 1");
+        first.cut();
+        far.run(host, &["type", "-t", "shown", "--enter", "--no-wait", "--anyway", "alone"]).unwrap();
+        let mut again = far.window(host, "shown");
+        again.see("alone number 2");
+        assert!(again.frame.text().contains("line number 1"), "{host}");
+        again.type_in("back\r");
+        again.see("back number 3");
+        // The end of the shell is the end of the relay.
+        far.run(host, &["kill-session", "-t", "shown"]).unwrap();
+        while again.step() {}
+        assert!(again.ssh.wait().unwrap().success(), "{host}");
+    }
+    let (code, _) = far.run("bash", &["relay", "shown"]).unwrap_err();
+    assert_eq!(code, 1, "there's no such window");
+}
+
+#[test]
+fn a_relay_that_shows_nothing_leaves_a_window_that_wakes_again() {
+    let far = Far::new("hollow");
+    far.run("bash", &["new", "-d", "-s", "hollow"]).unwrap();
+    let relay = finish(far.command("bash", &["relay", "hollow"]).stdin(Stdio::null()));
+    assert!(relay.status.success(), "{relay:?}");
+    far.until("sleep", || far.run("bash", &["list-windows", "-t", "hollow"]).unwrap().contains(" asleep "));
+    // With no history to write as it ends, when the folder is gone.
+    far.run("bash", &["type", "-t", "hollow", "--enter", "--no-wait", "unset HISTFILE; echo o''ver"]).unwrap();
+    assert_eq!(far.run("bash", &["wait-window", "-t", "hollow", "--text", "over"]).unwrap(), "found");
+    far.run("bash", &["kill-session", "-t", "hollow"]).unwrap();
+}
+
+#[test]
+fn whoever_follows_a_machine_hears_what_changes_in_it() {
+    let far = Far::new("news");
+    far.run("bash", &["new", "-d", "-s", "news-a"]).unwrap();
+    let mut relay = far.command("bash", &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(relay.stdout.take().unwrap());
+    let first: News = hear(&mut lines).unwrap();
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || while hear::<News>(&mut lines).is_ok_and(|news| tell.send(news).is_ok()) {});
+    let until = |what: &str, done: &dyn Fn(&News) -> bool| {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let news = told.recv_timeout(left).unwrap_or_else(|_| panic!("it never told of {what}"));
+            assert_eq!(news.machine, first.machine);
+            if done(&news) {
+                return news;
+            }
+        }
+    };
+    let slept = first.windows.iter().find(|window| window.pane.session == "news-a").unwrap();
+    assert!(!slept.awake && slept.status.is_none());
+    far.run("bash", &["new", "-d", "-s", "news-b", "printf '\\033]2;a title\\007'; exec sleep 60"]).unwrap();
+    let titled = |news: &News| {
+        news.windows.iter().any(|window| window.status.as_ref().is_some_and(|status| status.title == "a title"))
+    };
+    let news = until("the title", &titled);
+    assert!(news.windows.iter().all(|window| window.number != slept.number), "nothing changed in that one");
+    far.run("bash", &["rename-session", "-t", "news-a", "news-c"]).unwrap();
+    until("the new name", &|news| news.windows.iter().any(|window| window.pane.session == "news-c"));
+    far.run("bash", &["kill-session", "-t", "news-b"]).unwrap();
+    until("the end", &|news| !news.gone.is_empty());
+    relay.kill().unwrap();
+    relay.wait().unwrap();
+    far.run("bash", &["kill-session", "-t", "news-c"]).unwrap();
+}
+
+#[test]
+fn a_machine_is_one_by_any_of_its_names() {
+    let far = Far::new("names");
+    let machine = |host: &str| {
+        let mut relay = far.command(host, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let news: News = hear(relay.stdout.as_mut().unwrap()).unwrap();
+        relay.kill().unwrap();
+        relay.wait().unwrap();
+        news.machine
+    };
+    assert_eq!(machine("bash"), machine("bash-too"));
+    assert_ne!(machine("bash"), far.near.list.machine().unwrap());
+}
+
+/// And so its keychain opens, as in one that the app starts.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_window_that_an_ssh_wakes_on_a_mac_belongs_to_the_login_on_its_screen() {
+    let far = Far::new("login");
+    let screen = format!("gui/{}", rustix::process::geteuid().as_raw());
+    let is_here = finish(Command::new("launchctl").args(["print", &screen])).status.success();
+    if far.folder.is_none() || !is_here {
+        return; // the machine is no Mac, or nobody is logged in
+    }
+    let script = "launchctl managername; exec sleep 60";
+    far.run("bash", &["new", "-d", "-s", "login", "-e", "A=b c", script]).unwrap();
+    assert_eq!(far.run("bash", &["wait-window", "-t", "login", "--text", "Aqua"]).unwrap(), "found");
+    // Others may be starting theirs right now.
+    far.until("have no job", || {
+        let jobs = finish(Command::new("launchctl").arg("list")).stdout;
+        !String::from_utf8_lossy(&jobs).contains("sofya-start")
+    });
+    far.run("bash", &["kill-session", "-t", "login"]).unwrap();
+    let state = far.folder.as_ref().unwrap().list.state().to_owned();
+    let left = fs::read_dir(state).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
+    let left: Vec<_> = left.filter(|name| name.contains("start")).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn who_gives_up_waiting_here_gives_up_there() {
+    let far = Far::new("give-up");
+    far.run("bash", &["new", "-d", "-s", "give-up", "sleep 100"]).unwrap();
+    let mut waits = far.command("bash", &["wait-window", "-t", "give-up"]).stdout(Stdio::piped()).spawn().unwrap();
+    let there = || far.shell("bash", "pgrep -f '[w]ait-window.*give-up'");
+    far.until("wait there", || !there().is_empty());
+    // As Ctrl+C does, with a signal that a job in the background doesn't have its children ignore.
+    kill_process(Pid::from_child(&waits), Signal::TERM).unwrap();
+    waits.wait().unwrap();
+    far.until("stop there", || there().is_empty());
+    far.run("bash", &["kill-session", "-t", "give-up"]).unwrap();
+}
+
+/// As when a laptop moves to another network: nobody says a word, and each side has yet to find out.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
+    let far = Far::new("silent");
+    far.run("bash", &["new", "-d", "-s", "silent", "n=0; while read -r w; do n=$((n+1)); echo \"$w $n\"; done"])
+        .unwrap();
+    let port = far.prepare(Command::new(far.bin.join("ssh"))).args(["-G", "bash"]).output().unwrap().stdout;
+    let port: u16 = port.lines().find_map(|line| line.unwrap().strip_prefix("port ")?.parse().ok()).unwrap();
+    let silent = Arc::new(AtomicBool::new(false));
+    let middle = forward(port, Arc::clone(&silent));
+    // The first `ssh` that is found passes by the middle, and leads to the next one.
+    let bin = far.near.folder.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let script = format!("#!/bin/sh\nexec '{}/ssh' -o Port={middle} \"$@\"\n", far.bin.display());
+    fs::write(bin.join("ssh"), script).unwrap();
+    fs::set_permissions(bin.join("ssh"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let mut relay = far.command("bash", &["relay", "silent"]);
+    let path = [bin.into_os_string(), env::var_os("PATH").unwrap()].join(std::ffi::OsStr::new(":"));
+    let mut window = Window::open(std::mem::replace(relay.env("PATH", path), Command::new("true")));
+    window.type_in("one\r");
+    window.see("one 1");
+    silent.store(true, Ordering::Relaxed);
+    let began = Instant::now();
+    // Another gets in at once, though the first one is still taken for present there.
+    let mut again = far.window("bash", "silent");
+    again.see("one 1");
+    again.type_in("two\r");
+    again.see("two 2");
+    assert!(began.elapsed() < Duration::from_secs(5));
+    while window.step() {}
+    let (given_up, code) = (began.elapsed(), window.ssh.wait().unwrap().code());
+    println!("given up after {given_up:.1?}");
+    assert!(code == Some(255) && given_up < Duration::from_secs(25), "{code:?} after {given_up:?}");
+    far.run("bash", &["kill-session", "-t", "silent"]).unwrap();
+}
+
+/// A way to a port, that stops carrying anything when told.
+fn forward(port: u16, silent: Arc<AtomicBool>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let middle = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (near, _) = listener.accept().unwrap();
+        let there = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        for (mut from, mut to) in [(near.try_clone().unwrap(), there.try_clone().unwrap()), (there, near)] {
+            let silent = Arc::clone(&silent);
+            thread::spawn(move || {
+                let mut bytes = [0; 1 << 14];
+                while let Ok(size @ 1..) = from.read(&mut bytes) {
+                    while silent.load(Ordering::Relaxed) {
+                        thread::sleep(PATIENCE);
+                    }
+                    to.write_all(&bytes[..size]).unwrap();
+                }
+            });
+        }
+    });
+    middle
+}
+
+/// To the first host in `SOFYA_TEST_HOST`, or `bash`.
+#[test]
+#[ignore = "numbers to read, and not to pass or fail: just test-far"]
+fn how_long_a_window_takes() {
+    let far = Far::new("numbers");
+    let host = env::var("SOFYA_TEST_HOST").unwrap_or_else(|_| "bash".into());
+    let median = |mut all: Vec<Duration>| {
+        all.sort();
+        (all[all.len() / 2], all[all.len() * 95 / 100])
+    };
+    far.run(&host, &["new", "-d", "-s", "numbers", "stty -echo; printf ready; exec cat"]).unwrap();
+    far.run(&host, &["wait-window", "-t", "numbers", "--text", "ready"]).unwrap();
+    let opened = (0..10).map(|_| {
+        let began = Instant::now();
+        let mut window = far.window(&host, "numbers");
+        window.see("ready");
+        let took = began.elapsed();
+        window.cut();
+        took
+    });
+    let opened = median(opened.collect());
+    let mut window = far.window(&host, "numbers");
+    window.see("ready");
+    let keys = (0..200).map(|number| {
+        thread::sleep(Duration::from_millis(20));
+        let word = format!("k{number:03}");
+        let began = Instant::now();
+        window.type_in(&format!("{word}\r"));
+        window.see(&word);
+        began.elapsed()
+    });
+    let keys = median(keys.collect());
+    far.run(&host, &["kill-session", "-t", "numbers"]).unwrap();
+    // A flood, and Ctrl+C: how many screens are still on the way. One command and not a loop of them, where a shell may
+    // miss the key between two.
+    far.run(&host, &["new", "-d", "-s", "flood", "sh"]).unwrap();
+    let mut window = far.window(&host, "flood");
+    window.type_in("PS1='$ '; seq 1 1000000000\r");
+    window.see("99");
+    thread::sleep(Duration::from_secs(1));
+    let ctrl_c = Key {
+        code: "KeyC".into(),
+        action: Action::Press,
+        shift: false,
+        ctrl: true,
+        alt: false,
+        plain: Some('c'),
+        text: Some("c".into()),
+    };
+    let began = Instant::now();
+    window.ask(&Request::Key(ctrl_c));
+    window.type_in("echo o''ver\r");
+    window.see("over");
+    let flood = began.elapsed();
+    far.run(&host, &["kill-session", "-t", "flood"]).unwrap();
+    println!(
+        "first screen {opened:.1?}, key to screen {keys:.2?} (the median, and 95 of 100), out of a flood {flood:.1?}"
+    );
+}

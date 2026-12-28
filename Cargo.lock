@@ -2019,6 +2019,10 @@ name = "sofya-cli"
 version = "0.1.0"
 dependencies = [
  "pty-process",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "sofya-kernel",
  "sofya-panes",
  "sofya-wire",
 ]

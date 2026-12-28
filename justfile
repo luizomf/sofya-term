@@ -71,6 +71,10 @@ app:
 test-linux:
     tools/linux.sh
 
+# The commands on another machine, by a real ssh to a container, with the link cut on the way
+test-far:
+    tools/far.sh
+
 # Memory, CPU and speed, beside another terminal: just bench sofya ghostty
 bench *terminals="sofya":
     cargo build --release --locked

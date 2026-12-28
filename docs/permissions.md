@@ -38,6 +38,12 @@ shell reads. tmux is the same. What it means:
   of commands that it may run without asking, `sofya type`, `sofya send-keys` and `sofya new-window` are as good as any
   command. `sofya wait-window`, `list-windows` and `capture-pane` only look, though a screen may show a secret.
 - **A sandbox has to keep `~/.local/state/sofya` out.** A program that reaches the sockets there is outside of it.
+- **`sofya --host` opens no door.** It's your ssh that gets into the other machine, or doesn't, and Sofya listens on no port.
+  Whoever gets in there as you could already type in the windows there.
+- **On a Mac, a window that a command by ssh opens or wakes belongs to the login on the screen.** `launchd` starts it there, so
+  what runs in it finds the keychain of that login open and has the permissions that you gave Sofya there, which the ssh itself doesn't. The same
+  ssh could already reach both by hand, with `launchctl` or by typing in a window. If a key of yours should get less than that, limit it in
+  `authorized_keys`.
 - Another user of the Mac can't: only you can enter that folder.
 
 What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a

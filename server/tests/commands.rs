@@ -68,7 +68,8 @@ impl Home {
         ];
         let environment = variables.map(|(name, value)| (name.into(), value.into()));
         let command: Vec<OsString> = command.iter().map(OsString::from).collect();
-        let how = Start { command: &command, environment: Some(&environment), size: Some([SIZE.cols, SIZE.rows]) };
+        let size = Some([SIZE.cols, SIZE.rows]);
+        let how = Start { command: &command, environment: Some(&environment), size, ..Start::default() };
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &pane, how).unwrap();
         pane.number
     }

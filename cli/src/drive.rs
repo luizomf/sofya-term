@@ -3,19 +3,23 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    io::{self, Read as _, Write as _},
+    io::{self, IsTerminal as _, Read as _, Write as _},
+    os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
 
 use sofya_panes::{List, Pane, Start};
 use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
-use crate::{Done, Failure, SIZE, environment, keys::key, options::Given, own, parse, parse_with, talk::Talk, window};
+use crate::{
+    Done, Failure, SIZE, environment, is_from_afar, keys::key, options::Given, own, parse, parse_with, talk::Talk,
+    window,
+};
 
 /// How long to wait while somebody has a line begun there.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// What `type` has of its own.
-const WORDS: [&str; 6] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet="];
+/// What `type` has of its own. How many bytes its input has is for `--host` to say, which knows that all of it left.
+const WORDS: [&str; 7] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet=", "bytes="];
 
 pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("type", arguments, "", "t", &WORDS)?;
@@ -29,7 +33,7 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if until.is_some() && given.has_word("no-wait") {
         return Err(Failure::Usage("--no-wait is for not waiting".into()));
     }
-    let text = text(&given.rest, enter)?;
+    let text = text(&given, enter)?;
     let anyway = given.has_word("anyway");
     let waits = enter && !given.has_word("no-wait");
     let (pane, from) = other(list, &given, "type")?;
@@ -66,14 +70,25 @@ fn check_order(given: &Given, arguments: &[OsString]) -> Result<(), Failure> {
     late.map_or(Ok(()), |word| Err(Failure::Usage(format!("{} goes before the text, or -- does", word.display()))))
 }
 
+/// Whether `type` with these takes what comes in, for lack of words.
+pub fn reads(arguments: &[OsString]) -> bool {
+    let words = |given: Given| given.rest;
+    !io::stdin().is_terminal()
+        && parse_with("type", arguments, "", "t", &WORDS).map(words).is_ok_and(|words| words.is_empty())
+}
+
 /// The words, or else what comes in. A file ends in a line break that is no Enter.
-fn text(words: &[OsString], enter: bool) -> Result<String, Failure> {
-    let mut text = if words.is_empty() && !io::IsTerminal::is_terminal(&io::stdin()) {
+fn text(given: &Given, enter: bool) -> Result<String, Failure> {
+    let mut text = if given.rest.is_empty() && !io::stdin().is_terminal() {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text)?;
+        let whole = given.word("bytes").map_err(Failure::Usage)?;
+        if whole.is_some_and(|whole| whole != text.len().to_string()) {
+            return Err(Failure::Other("only a part of the text came, and nothing was typed".into()));
+        }
         text
     } else {
-        let words = words.join(OsStr::new(" "));
+        let words = given.rest.join(OsStr::new(" "));
         words.into_string().map_err(|_| Failure::Other("only text can be typed".into()))?
     };
     text = text.replace("\r\n", "\n");
@@ -134,13 +149,14 @@ fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
     if let Some(talk) = Talk::to(list, pane.number)? {
         return Ok(talk);
     }
-    let how = Start {
-        command: pane.runs(),
-        environment: Some(&environment(&Given::default())?),
-        size: Some(pane.size.unwrap_or(SIZE)),
-    };
-    let stream = list.start(pane, how)?;
+    let stream = start(list, pane, Some(pane.size.unwrap_or(SIZE)))?;
     Talk::over(list, pane.number, stream)
+}
+
+pub fn start(list: &List, pane: &Pane, size: Option<[u16; 2]>) -> Result<UnixStream, Failure> {
+    let environment = environment(&Given::default())?;
+    let how = Start { command: pane.runs(), environment: Some(&environment), size, from_afar: is_from_afar() };
+    Ok(list.start(pane, how)?)
 }
 
 fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<(), Failure> {

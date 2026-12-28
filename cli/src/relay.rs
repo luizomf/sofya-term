@@ -1,0 +1,334 @@
+//! What a window on another machine hears of the ones here, by an ssh that runs this.
+//!
+//! `sofya relay WINDOW` is the way to the server of one: it begins with a line that says who speaks, a `Greeting`, and from
+//! then on what comes in goes to the server and what that says comes out, byte by byte. `sofya relay` tells of
+//! all of them, a line of `News` each time that something changes.
+//!
+//! The lines are JSON, since the two machines may have builds of different ages: a field never changes its meaning, and
+//! whoever reads one leaves out what it doesn't know. A shell there may print something of its own before the first, so
+//! what makes no sense is skipped.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    fs::File,
+    io::{self, ErrorKind, Read, Write},
+    iter, mem,
+    net::Shutdown,
+    ops::RangeInclusive,
+    os::{fd::AsFd as _, unix::net::UnixStream},
+    path::PathBuf,
+    sync::mpsc::{self, RecvTimeoutError, Sender},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sofya_kernel::Changes;
+use sofya_panes::{List, Pane, find, text};
+use sofya_wire::{Inbox, Reply, Request, Status, pack};
+
+use crate::{Done, Failure, drive::start, parse, talk::wait, unreadable};
+
+/// More changes may come right after one, as when a server starts.
+const TOGETHER: Duration = Duration::from_millis(30);
+/// How long to wait for the servers just found to say how they are. They take a few milliseconds.
+const MOMENT: Duration = Duration::from_millis(200);
+/// The least between two lines, for a program that never stops changing its title.
+const PACE: Duration = Duration::from_millis(100);
+/// What a shell may print before it runs a command, in bytes, for whoever waits for the first line.
+const LONGEST_NOISE: usize = 1 << 20;
+
+/// The first line of `sofya relay WINDOW`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Greeting {
+    /// See `List::machine`.
+    pub machine: String,
+    /// Those of the messages that the server speaks: `sofya_wire::shared` says in which one to begin.
+    pub versions: RangeInclusive<u32>,
+}
+
+/// A line of `sofya relay`. The first has all the windows, and any other those that changed since the one before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct News {
+    pub machine: String,
+    pub windows: Vec<Window>,
+    /// Those that are on the list no more.
+    pub gone: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub number: u32,
+    /// As the list has it.
+    pub pane: Pane,
+    pub awake: bool,
+    /// None if it sleeps, or if its server doesn't say.
+    pub status: Option<WindowStatus>,
+}
+
+/// A `Status`, which may change with the version of the messages. This one doesn't.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowStatus {
+    pub shell: Option<u32>,
+    #[serde(with = "text::path")]
+    pub folder: Option<PathBuf>,
+    pub programs: Vec<String>,
+    pub title: String,
+    pub shown: bool,
+    pub printed: bool,
+    pub rang: bool,
+}
+
+impl From<Status> for WindowStatus {
+    fn from(status: Status) -> Self {
+        let Status { shell, folder, programs, title, shown, printed, rang } = status;
+        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang }
+    }
+}
+
+/// The first line that is one of these. It takes nothing of what comes after it.
+pub fn hear<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
+    let (mut line, mut byte) = (vec![], [0]);
+    for _ in 0..LONGEST_NOISE {
+        from.read_exact(&mut byte)?;
+        if byte != *b"\n" {
+            line.extend(byte);
+        } else if let Ok(said) = serde_json::from_slice(&line) {
+            return Ok(said);
+        } else {
+            line.clear();
+        }
+    }
+    Err(io::Error::new(ErrorKind::InvalidData, "there's no sofya relay at the other side"))
+}
+
+/// Begins with an empty one, or what was printed before with no line break would be a part of it.
+fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
+    let start = if first { "\n" } else { "" };
+    let line = format!("{start}{}\n", serde_json::to_string(line)?);
+    let mut out = io::stdout().lock();
+    out.write_all(line.as_bytes())?;
+    out.flush()
+}
+
+pub fn relay(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse("relay", arguments, "", "")?;
+    match given.rest.as_slice() {
+        [] => tell(list),
+        [window] => {
+            let window = window.to_str().ok_or_else(|| Failure::Other("a window is text".into()))?;
+            pass(list, find(&list.read_all()?, window)?)
+        }
+        _ => Err(Failure::Usage("relay takes one window, or none for the list".into())),
+    }
+}
+
+/// Until the server hangs up, or whoever is at the other side does.
+fn pass(list: &List, pane: &Pane) -> Done {
+    if pane.damage.is_some() {
+        return Err(unreadable(pane.number));
+    }
+    let mut server = match list.knock(pane.number)? {
+        Some(server) => server,
+        // With no size: it begins with the one of the window that is about to show it.
+        None => start(list, pane, None)?,
+    };
+    let versions = list.versions(pane.number).ok_or_else(|| format!("%{} doesn't say what it speaks", pane.number))?;
+    say(&Greeting { machine: list.machine()?, versions }, true)?;
+    // Not by `io::stdin` and `io::stdout`, which keep some of it for later.
+    let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    let mut to = server.try_clone()?;
+    thread::spawn(move || {
+        let _ = carry(&mut input, &mut to); // it fails when the server is gone, which the other way tells
+        let _ = to.shutdown(Shutdown::Write);
+    });
+    carry(&mut server, &mut output)?;
+    Ok(None)
+}
+
+/// Until the end of what comes. On Linux `io::copy` would do it by `splice`, which holds the lock of a pipe for as long as
+/// it waits for something to put there: the sshd that reads the pipe stops with it, and its whole connection.
+fn carry(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut bytes = vec![0; 1 << 16];
+    loop {
+        match from.read(&mut bytes) {
+            Ok(0) => return Ok(()),
+            Ok(size) => to.write_all(&bytes[..size])?,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+enum Event {
+    /// The list may be another.
+    Listed,
+    Status(u32, Box<Status>),
+    /// Its server is gone.
+    Over(u32),
+    /// Whoever was told all this is.
+    Left,
+}
+
+/// Until whoever reads it leaves.
+fn tell(list: &List) -> Done {
+    let machine = list.machine()?;
+    let (tell, told) = mpsc::channel();
+    watch(list, &tell)?;
+    // Those that are awake, with what they say of themselves once they do.
+    let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
+    let mut panes = vec![];
+    let mut said: Option<BTreeMap<u32, Window>> = None;
+    let mut stale = true;
+    // Until when the servers may take to answer, and until when it's too soon for another line.
+    let (mut late, mut soon) = (Instant::now(), Instant::now());
+    loop {
+        if mem::take(&mut stale) {
+            panes = list.read_all()?;
+            panes.retain(|pane| pane.damage.is_none()); // nobody can show it, here or there
+            for number in panes.iter().map(|pane| pane.number) {
+                if !awake.contains_key(&number)
+                    && let Ok(Some(server)) = list.knock(number)
+                {
+                    follow(number, server, list.version(number), tell.clone());
+                    awake.insert(number, None);
+                    late = Instant::now() + MOMENT;
+                }
+            }
+        }
+        let until = if awake.values().any(Option::is_none) { soon.max(late) } else { soon };
+        let left = until.saturating_duration_since(Instant::now());
+        let waits = !left.is_zero();
+        if !waits {
+            let now = panes.iter().map(|pane| (pane.number, window(pane, awake.get(&pane.number)))).collect();
+            let news = compare(&machine, said.as_ref(), &now);
+            if said.is_none() || !news.windows.is_empty() || !news.gone.is_empty() {
+                say(&news, said.is_none())?;
+                soon = Instant::now() + PACE;
+            }
+            said = Some(now);
+        }
+        let event = if waits { told.recv_timeout(left) } else { told.recv().map_err(Into::into) };
+        let first = match event {
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Err(Failure::Unheard),
+            Ok(event) => event,
+        };
+        for event in iter::once(first).chain(told.try_iter()) {
+            match event {
+                Event::Listed => stale = true,
+                Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
+                Event::Over(number) => {
+                    awake.remove(&number);
+                    stale = true;
+                }
+                Event::Left => return Err(Failure::Unheard),
+            }
+        }
+    }
+}
+
+fn window(pane: &Pane, awake: Option<&Option<WindowStatus>>) -> Window {
+    Window { number: pane.number, pane: pane.clone(), awake: awake.is_some(), status: awake.cloned().flatten() }
+}
+
+/// What's another by now.
+fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap<u32, Window>) -> News {
+    let changed = now.iter().filter(|(number, window)| before.and_then(|before| before.get(number)) != Some(window));
+    let gone = before.into_iter().flat_map(BTreeMap::keys).filter(|number| !now.contains_key(number));
+    News {
+        machine: machine.into(),
+        windows: changed.map(|(_, window)| window.clone()).collect(),
+        gone: gone.copied().collect(),
+    }
+}
+
+/// Tells of each change in the list, and when nobody reads this any more.
+fn watch(list: &List, tell: &Sender<Event>) -> io::Result<()> {
+    let changes = Changes::of(list.folder())?;
+    let listed = tell.clone();
+    // They end with the program.
+    thread::spawn(move || {
+        while changes.wait().is_ok() {
+            thread::sleep(TOGETHER);
+            if listed.send(Event::Listed).is_err() {
+                break;
+            }
+        }
+    });
+    let left = tell.clone();
+    thread::spawn(move || {
+        let _ = wait(None, None);
+        left.send(Event::Left)
+    });
+    Ok(())
+}
+
+/// Tells how the shell of a pane is, each time that it changes. One of another version says nothing, until it's gone.
+fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<Event>) {
+    thread::spawn(move || {
+        let mut hello = vec![];
+        if let Some(version) = version {
+            pack(&Request::Hello(version), &mut hello)?;
+            pack(&Request::Watch, &mut hello)?;
+        }
+        let mut inbox = Inbox::default();
+        let mut hears = server.write_all(&hello).is_ok();
+        while hears {
+            match inbox.take() {
+                Ok(Some(Reply::Status(status))) => drop(tell.send(Event::Status(pane, status))),
+                Ok(Some(_)) => {}
+                Ok(None) => hears = inbox.fill(&mut server).unwrap_or(false),
+                Err(_) => hears = false,
+            }
+        }
+        drop(tell.send(Event::Over(pane)));
+        Ok::<_, io::Error>(())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another build may be at the other side: what's here is only added to.
+    #[test]
+    fn what_a_line_says_stays_as_it_is() {
+        let greeting = Greeting { machine: "a1".into(), versions: 1..=3 };
+        let line = r#"{"machine":"a1","versions":{"start":1,"end":3}}"#;
+        assert_eq!(serde_json::to_string(&greeting).unwrap(), line);
+        let status = WindowStatus {
+            shell: Some(7),
+            folder: Some("/a".into()),
+            programs: vec!["vim".into()],
+            title: "t".into(),
+            shown: true,
+            printed: false,
+            rang: true,
+        };
+        let pane = Pane { session: "notes".into(), folder: Some("/a".into()), ..Pane::default() };
+        let window = Window { number: 17, pane: Pane { number: 0, ..pane }, awake: true, status: Some(status) };
+        let news = News { machine: "a1".into(), windows: vec![window], gone: vec![3] };
+        let line = concat!(
+            r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
+            r#""command":[],"rerun":false,"visited":0,"size":null},"awake":true,"status":{"shell":7,"#,
+            r#""folder":"/a","programs":["vim"],"title":"t","shown":true,"printed":false,"rang":true}}],"gone":[3]}"#
+        );
+        assert_eq!(serde_json::to_string(&news).unwrap(), line);
+        assert_eq!(serde_json::from_str::<News>(line).unwrap(), news);
+        let newer = line.replace(r#""gone""#, r#""later":{"a":1},"gone""#);
+        assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from a build that says more");
+    }
+
+    #[test]
+    fn what_a_shell_prints_before_is_skipped_and_what_comes_after_stays() {
+        let mut said =
+            "Welcome {\"to\":1}\nno line break\n{\"machine\":\"a\",\"versions\":{\"start\":1,\"end\":2}}\nbytes"
+                .as_bytes();
+        assert_eq!(hear::<Greeting>(&mut said).unwrap(), Greeting { machine: "a".into(), versions: 1..=2 });
+        assert_eq!(said, b"bytes");
+        assert!(hear::<Greeting>(&mut b"sofya: not found\n".as_slice()).is_err());
+    }
+}

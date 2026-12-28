@@ -12,7 +12,7 @@ shows them and sends keys. There is one server for each shell, and it outlives i
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
 | `notify` | shows notifications |
-| `kernel` | knows in which folder a shell is and what runs in it; tells when a folder changes; hears signals again |
+| `kernel` | knows in which folder a shell is and what runs in it; tells when the files of a folder come or go; hears signals again |
 | `app` | what macOS asks and tells an app: whether it may quit, that it was opened again |
 | `canvas` | shows in the window what the GPU painted |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
@@ -30,6 +30,7 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
+| `machine` | who this machine is, a number drawn once: whoever comes by another name or address finds the same one |
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
 | `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
 | `windows.json` | the app's: its windows, their tabs, the session that each had before and the terminal that it was, and those that were closed |
@@ -71,6 +72,25 @@ the lower number goes first until one of them moves again.
 A copy of the app outside an Applications folder uses `sofya-dev` instead, and leaves your sessions alone; `SOFYA_STATE_DIR`
 says another place, for tests. A shell gets its own in `SOFYA_LIST`, beside its pane in `SOFYA_PANE`: the commands of
 one copy don't take the number for one of theirs.
+
+**Another machine** is an ssh away, and nothing else: no port, and no program that waits there. `sofya --host` becomes the system's
+`ssh`, with one line for the shell there. What's needed for a window to show a shell of another machine is two more commands, which only
+programs use:
+
+- `sofya relay %17` is the way to the server of a pane, which it wakes if it sleeps. It prints a line that says which machine that is
+  and which versions of the messages its server speaks, and from then on carries bytes both ways: the window talks to a server
+  far away as it does to one here. It ends with the server, or with the ssh, and the shell goes on.
+- `sofya relay` prints the list as a line of JSON, with how each window is, and one more line with what changed each time that something does.
+
+A server that starts for a window has no shell until the window says its size. If none is there after 5 seconds, as when a link is cut right at
+the beginning, the server leaves and the pane is asleep again.
+
+Both begin with an empty line, and whoever reads them skips what makes no sense, since the shell there may print something of its own first.
+A wait and a relay also look at their output, to leave when nobody reads it: an ssh that ends says nothing else.
+
+On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, and the keychain is closed there. So a command that came by one has
+`launchd` start the server, by a job of the login on the screen, which goes as soon as the server answers. What to run gets to it by a pipe
+and not by a file, since it may have a secret in it.
 
 **When a window is done** is something that only its server decides, in `turn.rs`, which knows no clock and no terminal:
 it's told of each Enter, each mark of the shell and each report of a program, and says whether that Enter was answered. What makes it

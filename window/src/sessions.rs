@@ -39,7 +39,7 @@ pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<Pane> 
         Ok::<_, std::io::Error>(Pane { session, automatic, folder, command: command.clone(), rerun, ..Pane::default() })
     })?;
     let environment = (!environment.is_empty()).then_some(environment.as_slice());
-    if let Err(error) = list.start(&pane, Start { command: &command, environment, size: None }) {
+    if let Err(error) = list.start(&pane, Start { command: &command, environment, ..Start::default() }) {
         list.kill(pane.number)?; // it may only be slow, and would go on where nobody finds it
         return Err(error.into());
     }

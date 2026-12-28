@@ -6,7 +6,7 @@ mod linux;
 mod mac;
 
 #[cfg(target_os = "linux")]
-pub use linux::{arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
+pub use linux::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
 #[cfg(target_os = "macos")]
 pub use mac::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
 
@@ -35,7 +35,7 @@ fn takes_keys_from(terminal: &File) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process::Command};
+    use std::{env, fs, process::Command, sync::mpsc, thread, time::Duration};
 
     use super::*;
 
@@ -53,5 +53,25 @@ mod tests {
         sleep.wait().unwrap();
         assert_eq!((cwd(sleep.id()), program(sleep.id()), foreground(sleep.id())), (None, None, None), "it's gone");
         fs::remove_dir(&place).unwrap();
+    }
+
+    #[test]
+    fn whoever_waits_hears_of_each_file_that_comes_or_goes() {
+        const SOON: Duration = Duration::from_secs(5);
+        let folder = env::temp_dir().join(format!("sofya-changes-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let changes = Changes::of(&folder).unwrap();
+        fs::write(folder.join("before"), "").unwrap(); // and before anyone waits
+        let (tell, told) = mpsc::channel();
+        thread::spawn(move || while changes.wait().is_ok() && tell.send(()).is_ok() {});
+        told.recv_timeout(SOON).unwrap();
+        fs::rename(folder.join("before"), folder.join("after")).unwrap();
+        told.recv_timeout(SOON).unwrap();
+        while told.recv_timeout(SOON / 50).is_ok() {}
+        fs::write(folder.join("after"), "more").unwrap();
+        assert!(told.recv_timeout(SOON / 50).is_err(), "the same files are there");
+        fs::remove_file(folder.join("after")).unwrap();
+        told.recv_timeout(SOON).unwrap();
+        fs::remove_dir(&folder).unwrap();
     }
 }

@@ -208,6 +208,33 @@ what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`
 A window opened by a Sofya from before these commands doesn't know them until it sleeps and wakes. What all of this lets a
 program do is in [Permissions](permissions.md#typing-in-other-windows).
 
+## Other machines
+
+`--host` runs a command on another machine, which has its own sessions:
+
+```sh
+sofya --host studio ls
+sofya --host studio new-window -dP 'just test'        # goes on there when this ssh ends
+sofya --host studio type -t %17 < notes.txt
+sofya --host studio wait-window -t %17                # Control C gives it up there too
+```
+
+It goes by the `ssh` that you have, with the names, the keys and the rest of your `~/.ssh/config`, and opens no port. What
+you type arrives as you typed it, quotes and line breaks included, and it prints and leaves there as it would here. 127
+says that there's no `sofya` on that machine. 255 is ssh's own code, for when it doesn't get there or the network is gone for 15
+seconds: nobody knows then whether the command ran, and trying again may do it twice. Look first, with `ls` or `capture-pane`.
+
+There it has to be in the `PATH` that an ssh has, in `~/.local/bin` or, on a Mac, in an app in one of the Applications folders. Nobody
+sees that screen from here, so a window opened there doesn't come to the front, and `attach` says so instead.
+
+- If your `~/.ssh/config` shares connections (`ControlMaster`), put `ServerAliveInterval 5` there too: a connection that was already
+  open goes by its own settings, and without that one a command waits for as long as the network is gone.
+- A text that is typed there from a file goes whole or not at all, if the network drops on the way.
+- On a Mac the shell belongs to whoever is logged in on its screen, as in one that the app opens, and so finds the keychain
+  open. If nobody is, it begins all the same, and the keychain stays closed to it until the window sleeps and wakes.
+- The first time that a program there wants your Documents, for instance, macOS asks on the screen of that Mac.
+- On a Linux where `KillUserProcesses=yes` (see `logind.conf`), logging out ends every window that began by ssh. Few come that way.
+
 ## The panel
 
 Command P opens it at the right, over the terminal. Type some letters of a session or of a window, and Enter goes

@@ -64,7 +64,7 @@ impl Home {
             .map(|(name, value)| (name.into(), value.as_os_str().to_owned()));
         let others = [("SHELL", shell), ("PATH", "/bin:/usr/bin")].map(|(name, value)| (name.into(), value.into()));
         let environment = [variables, others].concat();
-        let how = Start { command, environment: Some(&environment), size: Some([80, 24]) };
+        let how = Start { command, environment: Some(&environment), size: Some([80, 24]), ..Start::default() };
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
     }
 

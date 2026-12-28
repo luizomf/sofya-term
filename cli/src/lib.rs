@@ -4,9 +4,11 @@
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
 mod drive;
+mod far;
 mod format;
 mod keys;
 mod options;
+mod relay;
 mod talk;
 
 use std::{
@@ -18,8 +20,12 @@ use std::{
 };
 
 use drive::{capture_pane, send_keys, type_in, wait_window};
+pub use far::ssh;
 use format::Format;
 use options::Given;
+use relay::relay;
+pub use relay::{Greeting, News, Window, WindowStatus, hear};
+use sofya_panes::text::quote;
 use sofya_panes::{
     List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
     is_plain, last, name_after, only_session, readable, session, sessions,
@@ -31,7 +37,19 @@ pub const USAGE: &str = include_str!("usage.txt");
 const SIZE: [u16; 2] = [80, 24];
 /// All that a new shell gets from whoever types the command: an agent has variables that aren't for others,
 /// and a program started by one would take itself for a part of it.
-const VARIABLES: [&str; 8] = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "SSH_AUTH_SOCK", "SOFYA_STATE_DIR"];
+const VARIABLES: [&str; 9] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "TMPDIR",
+    AGENT,
+    "XDG_RUNTIME_DIR", // where Linux has what the user's own services answer to
+    "SOFYA_STATE_DIR",
+];
+/// The keys for ssh. One that came with an ssh leaves with it.
+const AGENT: &str = "SSH_AUTH_SOCK";
 /// The system's own. A shell adds the user's.
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -81,7 +99,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 20] = [
+const COMMANDS: [(&str, &str, Command); 21] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -102,6 +120,7 @@ const COMMANDS: [(&str, &str, Command); 20] = [
     ("wait-window", "", wait_window),
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
+    ("relay", "", relay),
 ];
 
 /// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
@@ -136,32 +155,49 @@ fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
     whole.map_or_else(begun, |one| vec![one])
 }
 
-/// Whether `sofya` was given one of the commands, or the beginning of some.
+/// The only one with this name.
+fn named(name: &OsStr) -> Result<&'static (&'static str, &'static str, Command), Failure> {
+    match name.to_str().map_or_default(commands).as_slice() {
+        [] => Err(Failure::Usage(elsewhere(name).map_or_else(
+            || format!("unknown command {}", name.display()),
+            |why| format!("{}: {why}", name.display()),
+        ))),
+        [one] => Ok(one),
+        several => {
+            let names: Vec<_> = several.iter().map(|(name, ..)| *name).collect();
+            Err(Failure::Usage(format!("{} may be any of these: {}", name.display(), names.join(", "))))
+        }
+    }
+}
+
+/// Whether what comes next is a machine where to run the rest.
+fn is_far(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|name| name == "--host" || name.starts_with("--host="))
+}
+
+/// Whether an ssh brought this command here. Whoever typed it sees another screen than the one of this machine.
+fn is_from_afar() -> bool {
+    env::var_os("SSH_CONNECTION").is_some()
+}
+
+/// Whether `sofya` was given one of the commands, or the beginning of some, or where to run one.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| !commands(name).is_empty()) || elsewhere(name).is_some()
+    name.to_str().is_some_and(|name| !commands(name).is_empty()) || elsewhere(name).is_some() || is_far(name)
 }
 
 /// Runs the first word as a command, with the others. What goes wrong it says by itself.
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let done = match name.to_str().map_or_default(commands).as_slice() {
-        [] => Err(Failure::Usage(elsewhere(name).map_or_else(
-            || format!("unknown command {}", name.display()),
-            |why| format!("{}: {why}", name.display()),
-        ))),
-        [(whole, short, command)] => check_beginning(name, [whole, short], arguments).and_then(|()| {
-            let list = List::open()?;
-            // Only a person changes what a tab shows: a script has no terminal to type in.
-            let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
-            Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
-        }),
-        several => {
-            let names: Vec<_> = several.iter().map(|(name, ..)| *name).collect();
-            Err(Failure::Usage(format!("{} may be any of these: {}", name.display(), names.join(", "))))
-        }
+    let here = |(whole, short, command): &(&str, &str, Command)| {
+        check_beginning(name, [whole, short], arguments)?;
+        let list = List::open()?;
+        // Only a person changes what a tab shows: a script has no terminal to type in.
+        let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
+        Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
     };
+    let done = if is_far(name) { Err(far::run(words)) } else { named(name).and_then(here) };
     match done {
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
         Ok(Some((pane, from))) => Outcome::Show { pane, from },
@@ -379,7 +415,8 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     }
     // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
     // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
-    let comes = shows && (io::stdin().is_terminal() || env::var_os("SOFYA_PANE").is_none());
+    // Nor has whoever is at another machine, and doesn't see this one.
+    let comes = shows && !is_from_afar() && (io::stdin().is_terminal() || env::var_os("SOFYA_PANE").is_none());
     let name = given.text('n').map_err(Failure::Usage)?.unwrap_or_default().to_owned();
     let mut size = SIZE;
     let pane = list.add(|panes| {
@@ -389,7 +426,8 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
         Ok::<_, Failure>(Pane { session, kept: !comes, name, folder, command, size, ..Pane::default() })
     })?;
     if shows || !command.is_empty() {
-        let how = Start { command: &command, environment: Some(&environment), size: Some(size) };
+        let how =
+            Start { command: &command, environment: Some(&environment), size: Some(size), from_afar: is_from_afar() };
         list.start(&pane, how)?;
     }
     if given.has('P') {
@@ -421,19 +459,9 @@ fn command_line(words: &[OsString]) -> Vec<OsString> {
     vec![shell, "-lic".into(), line]
 }
 
-/// As one word for a shell.
-fn quote(word: &OsStr) -> OsString {
-    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-    let mut quoted = vec![b'\''];
-    for byte in word.as_bytes() {
-        if *byte == b'\'' { quoted.extend(b"'\\''") } else { quoted.push(*byte) }
-    }
-    quoted.push(b'\'');
-    OsString::from_vec(quoted)
-}
-
 fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {
-    let kept = VARIABLES.iter().filter_map(|name| Some((OsString::from(name), env::var_os(name)?)));
+    let lasts = |name: &&&str| **name != AGENT || !is_from_afar();
+    let kept = VARIABLES.iter().filter(lasts).filter_map(|name| Some((OsString::from(name), env::var_os(name)?)));
     let mut environment: Vec<_> = kept.chain([("PATH".into(), PATH.into())]).collect();
     for pair in given.all('e') {
         let pair = pair.to_str().and_then(|pair| pair.split_once('=')).filter(|(name, _)| !name.is_empty());
@@ -511,6 +539,11 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("attach-session", arguments, "", "t")?;
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
+    if is_from_afar() {
+        let why = "this shows a window on the screen of this machine, and you came by ssh: see it there, or use it from yours \
+                   with sofya --host HOST and another command";
+        return Err(why.to_owned().into());
+    }
     if own.is_some() && !io::stdin().is_terminal() {
         let why = "this shows a window to a person, and nobody typed it: -t alone is enough for any other command";
         return Err(why.to_owned().into());
@@ -597,7 +630,8 @@ mod tests {
             assert_eq!(found(name).join(" or "), command, "{name}");
             assert!(is_command(name.as_ref()));
         }
-        for name in ["", "lss", "x", "-", "-e", "--help", "swapww", "new-session-"] {
+        assert!(is_command("--host".as_ref()) && is_command("--host=there".as_ref()));
+        for name in ["", "lss", "x", "-", "-e", "--help", "--hosts", "swapww", "new-session-"] {
             assert!(!is_command(name.as_ref()), "{name:?}");
         }
         for (long, short, _) in COMMANDS {

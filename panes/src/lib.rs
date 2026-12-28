@@ -8,12 +8,15 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod list;
+#[cfg(target_os = "macos")]
+mod login;
+mod machine;
 mod names;
 mod place;
 mod plain;
 mod servers;
 mod target;
-mod text;
+pub mod text;
 
 pub use list::{List, Pane, current, entry, index, last, replace, session, sessions};
 pub use names::{check_session, free_session, name_after, readable};

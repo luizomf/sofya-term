@@ -8,7 +8,7 @@ use std::{
     ops::RangeInclusive,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -31,6 +31,30 @@ pub struct Start<'a> {
     pub environment: Option<&'a [(OsString, OsString)]>,
     /// It starts at once, with so many columns and rows, and not with its first window.
     pub size: Option<[u16; 2]>,
+    /// An ssh brought whoever starts it, and on a Mac it's not to stay in the login of that one. Only for one with
+    /// variables of its own.
+    pub from_afar: bool,
+}
+
+/// One that was just started.
+enum Started {
+    Here(Child),
+    /// By the login on the screen, which says nothing of how it goes.
+    #[cfg(target_os = "macos")]
+    There {
+        _job: crate::login::Job,
+    },
+}
+
+impl Started {
+    /// How it left, if it did and that's known.
+    fn left(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Here(server) => server.try_wait(),
+            #[cfg(target_os = "macos")]
+            Self::There { .. } => Ok(None),
+        }
+    }
 }
 
 impl List {
@@ -58,10 +82,16 @@ impl List {
         (numbers.next(), numbers.next().zip(numbers.next()).map(|(oldest, newest)| oldest..=newest))
     }
 
+    /// Which versions of the messages the server of a pane speaks, known here or not. None if it never said.
+    #[must_use]
+    pub fn versions(&self, pane: u32) -> Option<RangeInclusive<u32>> {
+        self.said(pane).1
+    }
+
     /// In which version to talk to the server of a pane. None if it knows none of ours.
     #[must_use]
     pub fn version(&self, pane: u32) -> Option<u32> {
-        sofya_wire::shared(&self.said(pane).1?)
+        sofya_wire::shared(&self.versions(pane)?)
     }
 
     /// For a server of another version, which can't be asked to.
@@ -148,7 +178,7 @@ impl List {
             if let Some(stream) = self.knock(pane.number)? {
                 return Ok(stream);
             }
-            let left = server.try_wait()?;
+            let left = server.left()?;
             if left.is_some_and(|status| !status.success()) || Instant::now() > end {
                 let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
                 return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
@@ -161,20 +191,20 @@ impl List {
         }
     }
 
-    fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<Child> {
-        let log = self.place(pane.number).log;
-        let log = fs::File::create(&log)
-            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", log.display())))?;
+    fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<Started> {
+        let path = self.place(pane.number).log;
+        let log = fs::File::create(&path)
+            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
         // Out of the app it has no name or reasons to show in a request for permission.
         let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
-        let spawn = |folder: Option<&Path>| {
+        let command = |folder: Option<&Path>| {
             let mut server = Command::new(program);
             server.args(responsible.then_some("--responsible")).arg("--pane").arg(pane.number.to_string());
             if let Some([cols, rows]) = how.size {
                 server.arg("--size").arg(format!("{cols}x{rows}"));
             }
             server.args(how.command);
-            server.stdin(Stdio::null()).stdout(Stdio::null()).stderr(log.try_clone()?);
+            server.stdin(Stdio::null()).stdout(Stdio::null());
             if let Some(folder) = folder {
                 server.current_dir(folder);
             }
@@ -183,10 +213,19 @@ impl List {
             }
             // Or macOS keeps hundreds of megabytes ready for it, for good, after an image that took them.
             server.env("MallocLargeCache", "0");
-            server.spawn()
+            server
         };
+        #[cfg(target_os = "macos")]
+        if how.from_afar
+            && how.environment.is_some()
+            && let Ok(job) = crate::login::Job::start(self.state(), &command(pane.folder.as_deref()), &path)
+        {
+            return Ok(Started::There { _job: job });
+        }
+        let spawn = |folder: Option<&Path>| command(folder).stderr(log.try_clone()?).spawn();
         // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
         let server = spawn(pane.folder.as_deref()).or_else(|_| spawn(env::home_dir().as_deref()));
+        let server = server.map(Started::Here);
         server.map_err(|error| io::Error::new(error.kind(), format!("sofya-server didn't start: {error}")))
     }
 

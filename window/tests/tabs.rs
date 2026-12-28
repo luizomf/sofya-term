@@ -51,7 +51,7 @@ impl App {
         let mut sofya = Command::new(SOFYA);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
         sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
-        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST");
+        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
         sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
     }
 
@@ -208,7 +208,7 @@ impl App {
     fn run_in(&self, pane: Option<u32>, arguments: &[&str]) {
         let mut sofya = Command::new(SOFYA);
         sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env("SOFYA_LIST", &self.folder);
-        sofya.env("SHELL", "/bin/sh").env_remove("TMUX").env_remove("SOFYA_PANE");
+        sofya.env("SHELL", "/bin/sh").env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SSH_CONNECTION");
         if let Some(pane) = pane {
             sofya.env("SOFYA_PANE", format!("%{pane}"));
         }

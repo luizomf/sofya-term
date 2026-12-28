@@ -15,7 +15,8 @@ cargo build --release    # both programs, which stay side by side in target/rele
 just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
 ```
 
-The server is meant to run on Linux too, and nobody tried yet.
+The server and the commands run on Linux too, without the window: `cargo build --release -p sofya-server -p sofya-cli`, and
+`sofya-cli` goes in the `PATH` as `sofya`, with `sofya-server` beside it.
 
 A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
 the app that you use.
@@ -29,9 +30,14 @@ just setup                      # once: the tools, and the hook that checks befo
 just check                      # format, lints, tests, licenses, spelling and secrets
 just test-slow                  # with the tmux and vim that are installed, 200 MB of output, and 500 waits of each kind
 just test-linux                 # the servers, the list and the commands, in Docker
+just test-far                   # the commands on another machine: a real ssh to a container, and its link cut
 bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
 ```
+
+In `just check` a script stands in for ssh, and a folder for the other machine. It can't show what a real sshd does with
+its pipes, nor a link that goes silent: after a change to `relay.rs`, `far.rs` or `talk.rs`, run `just test-far` too. It prints how long the first
+screen and a key take.
 
 What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs.rs`), with a window that never
 reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types.
