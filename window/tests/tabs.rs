@@ -214,10 +214,10 @@ fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     app.say("text end");
     assert_eq!(app.written(&there), "end\n", "it heard nothing of the panel");
 
-    // Command W and Control B with a key that ends a window are for the panel, or for nobody.
+    // Command W and what comes after Control B are for the panel, or for nobody.
     app.say("down 35 p command");
     app.say("up 35 p command");
-    app.say("prefix 7 x");
+    app.say("prefix 8 c");
     app.say("down 13 w command");
     app.say("up 13 w command");
     app.say("text end");
