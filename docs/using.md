@@ -41,6 +41,9 @@ one session at a time. The row at the bottom lists its windows, `code:1 tests:2`
 right: with `docs` there, the second one is `docs:2` for every command. macOS calls a window what holds the tabs, and
 here that's a window of the app.
 
+All of this, the keys and the names of the commands come from [tmux](https://github.com/tmux/tmux), whose authors deserve
+the credit.
+
 Where the key begins with Control B, let go of it and then press the other.
 
 | To | Key | Command |

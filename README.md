@@ -64,6 +64,9 @@ rest.
 - [How it works](docs/design.md): the server, the window and what they say to each other
 - [Building, testing and measuring](docs/developing.md)
 
+Sessions, windows, Control B and the names of the commands are shamelessly copied from
+[tmux](https://github.com/tmux/tmux). All the credit for them goes to its authors.
+
 Sofya is written with Claude, Anthropic's AI, directed by its author. A hook runs `just check` before each
 push: strict lints, tests, licenses and secrets. To change something, start with [CLAUDE.md](CLAUDE.md): it's for
 people as much as for agents.
