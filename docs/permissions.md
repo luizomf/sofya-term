@@ -25,7 +25,8 @@ helps to know what a yes means:
 
 The name, the folder and the command of each window are in `~/.local/state/sofya`, where only you can
 enter, until the window ends. A password in the arguments of `sofya -e` is there too, and what `sofya -e`
-began with runs again when that window wakes. What `-e NAME=VALUE` gives a command isn't written down.
+began with runs again when that window wakes. What `sofya new-window -e NAME=VALUE` gives a command isn't
+written down.
 
 ## Images
 
