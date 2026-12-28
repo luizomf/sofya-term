@@ -3,7 +3,6 @@
 //!
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
-mod channels;
 mod drive;
 mod format;
 mod keys;
@@ -18,7 +17,6 @@ use std::{
     process::ExitCode,
 };
 
-use channels::wait_for;
 use drive::{capture_pane, send_keys, type_in, wait_window};
 use format::Format;
 use options::Given;
@@ -26,8 +24,6 @@ use sofya_panes::{
     List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
     is_plain, last, name_after, only_session, readable, session, sessions,
 };
-
-use sofya_wire::Request;
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -85,7 +81,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 21] = [
+const COMMANDS: [(&str, &str, Command); 20] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -104,13 +100,13 @@ const COMMANDS: [(&str, &str, Command); 21] = [
     ("type", "", type_in),
     ("send-keys", "send", send_keys),
     ("wait-window", "", wait_window),
-    ("wait-for", "wait", wait_for),
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
 ];
 
 /// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
-const OTHERS: [(&[&str], &str); 7] = [
+const OTHERS: [(&[&str], &str); 8] = [
+    (&["wait-for"], "nobody has to signal here: wait-window waits until a window is done, and says how that went"),
     (&["split-window", "splitw"], "there are no splits here: new-window opens another window"),
     (
         &["select-window", "selectw", "select-pane", "selectp", "next-window", "next", "previous-window", "prev"],
@@ -545,22 +541,19 @@ fn has_session(list: &List, arguments: &[OsString]) -> Done {
     Ok(None)
 }
 
-/// With `-p` it prints here what a format says of the window. Without it the text shows there, for whoever looks.
+/// Prints here what a format says of the window. Nothing shows there, so without `-p` it's refused.
 fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("display-message", arguments, "p", "tF")?;
+    if !given.has('p') {
+        return Err(Failure::Usage("display-message shows nothing in a window: with -p it prints here".into()));
+    }
     let words = given.rest.join(OsStr::new(" "));
     let words = words.to_str().ok_or_else(|| Failure::Other("a message is text".into()))?;
     let wanted = if words.is_empty() { given.text('F').map_err(Failure::Usage)?.unwrap_or("#S:#I #D") } else { words };
     let format = Format::parse(wanted).map_err(Failure::Usage)?;
     let panes = list.read_all()?;
     let pane = window(list, &panes, &given, 't')?;
-    let message = format.say(list, &panes, pane);
-    if given.has('p') {
-        return say([message]);
-    }
-    let talk = talk::Talk::to(list, pane.number)?;
-    talk.ok_or_else(|| format!("%{} is asleep, and nobody is there", pane.number))?.ask(&[Request::Say(message)])?;
-    Ok(None)
+    say([format.say(list, &panes, pane)])
 }
 
 #[cfg(test)]

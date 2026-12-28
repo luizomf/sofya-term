@@ -13,7 +13,7 @@ use rustix::{
     io::ioctl_fionread,
     termios::{LocalModes, tcgetattr},
 };
-use sofya_wire::{Capture, Details, Giver, How, Key, Notice, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{Capture, Details, Giver, How, Key, Part, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Line, Session, Told};
 use crate::{
@@ -40,8 +40,8 @@ const PROMPT: Duration = Duration::from_millis(500);
 const LONGEST_PROMPT: Duration = Duration::from_secs(10);
 
 // Each says the way out, for one that reads only this.
-const SILENT: &str = "the program there doesn't say when it's done: --text waits for something that it prints, --quiet \
-                      for it to print nothing for so long, and type --no-wait only types";
+const SILENT: &str = "the program there doesn't say when it's done: --text waits for something that it prints, and \
+                      type --no-wait only types";
 const UNHEARD: &str = "the program there got it, and said nothing of it: it may have been a command of its own, and \
                        capture-pane shows what it did";
 const OVER: &str = "its command ended, and an Enter there runs it again: send-keys Enter does that, and new-window \
@@ -313,19 +313,10 @@ impl Session<'_> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
         let verdict = self.turn.verdict(self.printed, now);
-        if verdict == Verdict::Open && !matches!(until, Until::Quiet(_)) {
+        if verdict == Verdict::Open {
             return Ok(Progress::Done(Reply::Failed(OPEN.into())));
         }
         match until {
-            Until::Quiet(milliseconds) => {
-                let quiet = now.saturating_duration_since(self.printed.max(self.turn.entered));
-                let left = Duration::from_millis(milliseconds).saturating_sub(quiet);
-                if left.is_zero() {
-                    done(How::Quiet)
-                } else {
-                    Ok(Progress::Going(Errand::Wait(until, now), Some(left)))
-                }
-            }
             Until::Text(ref text) => {
                 let is_due = next <= now || matches!(verdict, Verdict::Stopped(_));
                 if is_due && words::has(&self.terminal, text, self.given.as_ref())? {
@@ -365,39 +356,22 @@ impl Session<'_> {
         })
     }
 
-    /// Something to tell whoever looks at this, or could.
-    pub(super) fn pass_on(&mut self, text: &str) {
-        let notice = Reply::Notice(Notice { title: String::new(), body: text.into() });
-        let said = Reply::Said(text.into());
-        let shown = self.is_shown();
-        for client in &mut self.clients {
-            if client.attached.is_some() {
-                client.mention(if client.speaks(sofya_wire::COMMANDS) { &said } else { &notice });
-            } else if client.watches && !shown {
-                client.mention(&notice);
-            }
-        }
-    }
-
     /// Tells those who follow how it is, if that changed, and not faster than they need.
-    pub(super) fn tell_followers(&mut self) -> Outcome<()> {
+    pub(super) fn tell_followers(&mut self) {
         if !self.clients.iter().any(|client| client.follows) {
-            return Ok(());
+            return;
         }
         let now = Instant::now();
         if now < self.next_details {
             let next = self.next_look.map_or(self.next_details, |next| next.min(self.next_details));
             self.next_look = Some(next);
-            return Ok(());
+            return;
         }
         self.next_details = now + PACE;
         let since = self.since.filter(|(since, _)| *since == self.turn.since);
         let since = since.unwrap_or_else(|| (self.turn.since, epoch(self.turn.since, now)));
         self.since = Some(since);
         let details = Details {
-            size: [self.size.cols, self.size.rows],
-            tty: self.tty.clone(),
-            alternate: self.terminal.active_screen()? == Screen::Alternate,
             begun: self.line != Line::None,
             at_prompt: self.turn.waits_by_marks(now),
             activity: self.turn.activity(now),
@@ -406,10 +380,8 @@ impl Session<'_> {
             giver: self.turn.giver,
             app: self.turn.app().into(),
             reports: self.turn.reports().into(),
-            printed: epoch(self.printed, now),
         };
         self.clients.iter_mut().for_each(|client| client.inform_of_details(&details));
-        Ok(())
     }
 
     /// What was on its way goes nowhere: the program that it was for ended.

@@ -381,6 +381,9 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         (&["list-windows", "-t", "abc", "-x"], 2, "sofya: list-windows doesn't know -x; "),
         (&["list-windows", "-F", "#{pane_sync}"], 2, "sofya: "),
         (&["split-window", "-t", "abc"], 2, "sofya: "),
+        (&["wait-for", "built"], 2, "sofya: wait-for: nobody has to signal here: wait-window"),
+        (&["wait-window", "-t", "abc", "--quiet", "2"], 2, "sofya: there's no --quiet"),
+        (&["display-message", "-t", "abc", "hi"], 2, "sofya: display-message shows nothing in a window"),
         (&["type", "x"], 2, "sofya: "),
         (&["type", "-t", "abc", "x", "--enter"], 2, "sofya: "),
         (&["wait-window", "-t", "abc"], 1, "sofya: %1 is asleep"),
@@ -696,7 +699,7 @@ fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     home.run(&["wait-window", "-t", &at(waited)]).unwrap_err();
     home.run(&["send-keys", "-t", &at(waited), "Enter"]).unwrap();
     home.list.edit(waited, |pane| pane.kept = false).unwrap();
-    home.run(&["wait-window", "-t", &at(waited), "--quiet", "0.1"]).unwrap();
+    home.run(&["wait-window", "-t", &at(waited), "--timeout", "0.1"]).unwrap_err(); // sh says nothing
     // The one where it was opened may go first.
     let beside = home.run(&["new-window", "-dP", "-t", "alone", "-F", "#{pane_id}"]).unwrap();
     home.run(&["kill-window", "-t", &at(alone)]).unwrap();
@@ -726,22 +729,4 @@ fn a_long_text_arrives_as_it_was() {
     assert_eq!(home.run(&["wait-window", "-t", &pane, "--text", "over"]).unwrap(), "found");
     assert!(home.file("got") == text, "{} bytes of {}", home.file("got").len(), text.len());
     assert!(!home.folder.join("never").exists());
-}
-
-#[test]
-fn whoever_waits_for_a_name_goes_on_when_somebody_says_it() {
-    let home = Home::new("name");
-    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", "built"]).unwrap_err().0, 124);
-    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", ""]).unwrap_err().0, 2, "as with a variable that is empty");
-    thread::scope(|scope| {
-        let waits = [(); 2].map(|()| scope.spawn(|| home.run(&["wait-for", "--timeout", "10", "built"])));
-        thread::sleep(Duration::from_millis(300));
-        home.run(&["wait-for", "-S", "built"]).unwrap();
-        for wait in waits {
-            assert_eq!(wait.join().unwrap(), Ok(String::new()));
-        }
-    });
-    home.run(&["wait-for", "-S", "first"]).unwrap();
-    assert_eq!(home.run(&["wait-for", "--timeout", "10", "first"]), Ok(String::new()), "said before it's waited for");
-    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", "first"]).unwrap_err().0, 124, "and only once");
 }

@@ -155,7 +155,7 @@ it, even if it was in a tab that is closed.
 | `done` | an agent there finished its turn, and what it left in the background |
 | `blocked permission approve …` | a program there asks something: a permission, a question, or for you to sign in |
 | `error …` | a program there says that it failed |
-| `found`, `quiet` | what `--text` or `--quiet` waited for |
+| `found` | what `--text` waited for |
 
 `sofya` itself leaves with 0 for any of these: `ended 1` is a wait that went well. It leaves with 1 when it couldn't do it, when
 the window stopped without the `--text`, and when it can't be sure that this is the answer: somebody else gave the window
@@ -167,8 +167,8 @@ None of this is a guess. zsh says when each command begins and ends, with its co
 [Sofya asks it to](permissions.md#a-file-for-zsh), and fish does it by itself. A window that began with a command of
 its own, as `new-window -d 'just test'`, ends with it, and even when it's gone `wait-window -t %17` says how, for a day. An
 agent says how it is with OSC 7501, as Claude Code does. For a program that says nothing, such as bash, Python or an
-ssh, `type --enter` types nothing and says so, and there's `--text`, for something that it will print, `--quiet 2`, for two
-seconds in which it prints nothing, and `--no-wait`.
+ssh, `type --enter` types nothing and says so, and there's `--text`, for something that it will print, and
+`--no-wait`.
 
 - `--text` looks only at what came after the last Enter. Where what's typed takes a while to show up, as in an ssh, that may be
   the line itself: with `--text ready 'make && echo ready'` it would find that one. Wait for something else, or write `rea''dy`.
@@ -198,14 +198,11 @@ what's typed ahead, while something runs, goes as it is, as it may be for that. 
 What's typed for a shell goes to its history like anything else, and to yours if your shells share one. A space before the
 command keeps it out, if yours has `HIST_IGNORE_SPACE`.
 
-`display-message -t %17 'look here'` shows a line in that window for five seconds, or as a notification if nobody sees it. With
-`-p` it prints instead, as `-F` does in the commands that list and open: `#{pane_status}` is how the window is now, `working` or
-one of the above. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
-`window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
-`pane_current_path`, `pane_title`, `pane_tty`, `pane_width`, `pane_height`, `alternate_on`, and two of ours,
-`pane_status` and `window_asleep`. A window that nobody named has the name of what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
-
-`sofya wait-for built` waits until somebody says `sofya wait-for -S built`, for two scripts that agree on a name.
+`display-message -p -t %17 '#{pane_status}'` prints how the window is now, `working` or one of the above, and `-F` does the same in
+the commands that list and open. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`,
+`window_index`, `window_name`, `window_active`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
+`pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. A window that nobody named has the name of
+what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
 
 A window opened by a Sofya from before these commands doesn't know them until it sleeps and wakes. What all of this lets a
 program do is in [Permissions](permissions.md#typing-in-other-windows).

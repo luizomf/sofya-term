@@ -58,14 +58,13 @@ fn requests_of_commands() -> Vec<Request> {
     let typing = Typing { steps, from: Some(300), patience: Some(10_000), anyway: false, awaited: true };
     let bare = Typing { steps: vec![], from: None, patience: None, anyway: true, awaited: false };
     let capture = |part, joined| Request::Capture(Capture { part, joined, colored: !joined });
-    let waits = [Until::Stop, Until::Text("é".into()), Until::Quiet(2000)].map(Request::Wait);
+    let waits = [Until::Stop, Until::Text("é".into())].map(Request::Wait);
     let others = [
         Request::Type(Box::new(typing)),
         Request::Type(Box::new(bare)),
         capture(Part::Rows([None, Some(-300)]), true),
         capture(Part::Output, false),
         Request::Follow,
-        Request::Say("é".into()),
     ];
     waits.into_iter().chain(others).collect()
 }
@@ -73,14 +72,11 @@ fn requests_of_commands() -> Vec<Request> {
 fn replies_to_commands() -> Vec<Reply> {
     let blocked = Stop::Blocked { kind: "permission".into(), why: "é".into() };
     let stops = [Stop::Idle, Stop::Ended(-1), Stop::Done("a".into()), Stop::Error("b".into()), blocked, Stop::Gone];
-    let hows = stops.map(How::Stopped).into_iter().chain([How::Appeared, How::Quiet]);
+    let hows = stops.map(How::Stopped).into_iter().chain([How::Appeared]);
     let report =
         |record| Report { id: "a/b".into(), record, title: "é".into(), message: "c".into(), percent: Some(100) };
     let records = [Record::Idle, Record::Working, Record::Done, Record::Blocked("auth".into()), Record::Error];
     let details = Details {
-        size: [80, 300],
-        tty: "/dev/ttys001".into(),
-        alternate: true,
         begun: false,
         at_prompt: Some(true),
         activity: Activity::Stopped(Stop::Ended(1)),
@@ -89,7 +85,6 @@ fn replies_to_commands() -> Vec<Reply> {
         giver: Giver::Command(Some(300)),
         app: "agent".into(),
         reports: records.map(report).into(),
-        printed: 1 << 42,
     };
     let given = |giver, activity| Details { giver, activity, at_prompt: None, reports: vec![], ..details.clone() };
     let others = [
@@ -103,7 +98,6 @@ fn replies_to_commands() -> Vec<Reply> {
         Reply::Held,
         Reply::Failed("no".into()),
         Reply::Captured { text: "é".into(), is_cut: true },
-        Reply::Said("é".into()),
     ];
     let hows = hows.map(|how| Reply::Waited { turn: 300, how, mixed: false });
     first.into_iter().chain(hows).chain(others.map(|details| Reply::Details(Box::new(details)))).collect()

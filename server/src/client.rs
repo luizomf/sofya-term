@@ -191,16 +191,12 @@ impl Client {
         self.version.is_some_and(|spoken| spoken >= version)
     }
 
-    /// More of how it is, for one that follows, unless nothing changed but for when something was printed.
+    /// More of how it is, for one that follows, if that changed.
     pub fn inform_of_details(&mut self, details: &Details) {
         if !self.follows || !self.speaks(COMMANDS) || !self.outbox.is_empty() {
             return;
         }
-        let known = self
-            .details
-            .as_ref()
-            .is_some_and(|known| Details { printed: details.printed, ..known.clone() } == *details);
-        if !known {
+        if self.details.as_ref() != Some(details) {
             self.details = Some(details.clone());
             let _ = self.tell(&Reply::Details(Box::new(details.clone()))); // if it's gone, the next `poll` says so
         }

@@ -4,13 +4,12 @@ Commands for sessions and windows, with the names that tmux gives them. To use a
     sofya type -t %17 --enter 'just test'     types it, waits until it's done and says how that went: ended 0
     sofya capture-pane -t %17 --output        what that printed
 
-    type                -t WINDOW [--enter [--no-wait] [--text TEXT | --quiet SECONDS]] [--timeout SECONDS] [--anyway]
+    type                -t WINDOW [--enter [--no-wait] [--text TEXT]] [--timeout SECONDS] [--anyway]
                         [TEXT...]             or a text from the input. --no-wait is for what doesn't end, as a server
-    wait-window         -t WINDOW [--text TEXT | --quiet SECONDS] [--timeout SECONDS]   until it's done, or says TEXT
+    wait-window         -t WINDOW [--text TEXT] [--timeout SECONDS]   until it's done, or says TEXT
     send, send-keys     [-l] -t WINDOW KEY...   Enter, C-c, Up, or a text; -l takes no word for a key
     capturep, capture-pane [-eJ] [-t WINDOW] [-S ROW] [-E ROW] [--output]   the screen; -S - for all that scrolled away
-    display, display-message [-p] [-t WINDOW] TEXT   shows it there; with -p prints it here: '#{pane_status}'
-    wait, wait-for      [-S] [--timeout SECONDS] NAME   until somebody says -S NAME
+    display, display-message -p [-t WINDOW] FORMAT   prints what it says of the window: '#{pane_status}'
 
     ls, list-sessions   [-F FORMAT]
     lsw, list-windows   [-a] [-t SESSION] [-F FORMAT]

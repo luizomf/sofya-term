@@ -95,12 +95,14 @@ fn text(words: &[OsString], enter: bool) -> Result<String, Failure> {
 
 fn until(given: &Given) -> Result<Option<Until>, Failure> {
     let text = given.word("text").map_err(Failure::Usage)?;
-    match (text, seconds(given, "quiet")?) {
-        (Some(_), Some(_)) => Err(Failure::Usage("wait for a --text or to be --quiet".into())),
-        (Some(""), None) => Err(Failure::Usage("--text needs some".into())),
-        (Some(text), None) => Ok(Some(Until::Text(text.into()))),
-        (None, quiet) => Ok(quiet.map(|quiet| Until::Quiet(milliseconds(quiet)))),
+    if given.has_word("quiet") {
+        let why = "there's no --quiet, since silence may be a pause: --text waits for something that it prints";
+        return Err(Failure::Usage(why.into()));
     }
+    if text == Some("") {
+        return Err(Failure::Usage("--text needs some".into()));
+    }
+    Ok(text.map(|text| Until::Text(text.into())))
 }
 
 fn seconds(given: &Given, name: &str) -> Result<Option<Duration>, Failure> {
@@ -165,7 +167,7 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
         None => How::Stopped(list.end_of(pane).map_or(Stop::Gone, Stop::Ended)),
     };
     let How::Stopped(stop) = how else {
-        return crate::say([if how == How::Quiet { "quiet" } else { "found" }.into()]);
+        return crate::say(["found".into()]);
     };
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());

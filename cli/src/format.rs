@@ -19,7 +19,7 @@ struct Window<'a> {
 /// What each name says. A number for tmux's 0 and 1.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 21] = [
+const VALUES: [(&str, Value); 16] = [
     ("session_name", |window| window.pane.session.clone()),
     ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
     ("session_attached", |window| {
@@ -37,7 +37,6 @@ const VALUES: [(&str, Value); 21] = [
         }
     }),
     ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
-    ("window_activity", |window| window.of_details(|details| (details.printed / 1000).to_string())),
     ("window_asleep", |window| flag(window.status.is_none())),
     ("pane_id", |window| format!("%{}", window.pane.number)),
     ("pane_index", |_| "1".into()),
@@ -49,10 +48,6 @@ const VALUES: [(&str, Value); 21] = [
         now.or_else(|| window.pane.folder.clone()).map_or_default(|folder| folder.display().to_string())
     }),
     ("pane_title", |window| window.of_status(|status| Some(status.title.clone()))),
-    ("pane_tty", |window| window.of_details(|details| details.tty.clone())),
-    ("pane_width", |window| window.size(0)),
-    ("pane_height", |window| window.size(1)),
-    ("alternate_on", |window| window.of_details(|details| flag(details.alternate))),
     ("pane_status", |window| {
         window.of_details(|details| match &details.activity {
             Activity::Working => "working".into(),
@@ -83,11 +78,6 @@ impl Window<'_> {
 
     fn of_details(&self, value: impl FnOnce(&Details) -> String) -> String {
         self.details.as_ref().map_or_default(value)
-    }
-
-    fn size(&self, side: usize) -> String {
-        let both = self.details.as_ref().map(|details| details.size).or(self.pane.size);
-        both.and_then(|both| both.get(side).map(u16::to_string)).unwrap_or_default()
     }
 }
 
@@ -157,13 +147,12 @@ mod tests {
             session: "notes".into(),
             name: name.into(),
             folder: Some("/usr".into()),
-            size: Some([100, 30]),
             ..Pane::default()
         };
         let panes = [pane(3, "one"), pane(9, "two\nlines")];
         let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]));
         assert_eq!(say("#{pane_id}").unwrap(), "%9");
-        assert_eq!(say("#S:#I #D ##é #{pane_width}x#{pane_height}").unwrap(), "notes:2 %9 #é 100x30");
+        assert_eq!(say("#S:#I #D ##é").unwrap(), "notes:2 %9 #é");
         assert_eq!(say("#{window_asleep}#{session_attached}[#{pane_status}]#{pane_current_path}").unwrap(), "10[]/usr");
         assert_eq!(say("#{window_name}\t.").unwrap().lines().count(), 1);
         for wrong in ["#{?window_active,a,b}", "#{pane_colour}", "#", "#{pane_id", "#[bold]", "#é"] {

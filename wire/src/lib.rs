@@ -107,8 +107,6 @@ pub enum Request {
     Capture(Capture),
     /// Asks for the `Details` now, and again whenever they change.
     Follow,
-    /// Something to tell whoever has this shell in a window. It reaches no program.
-    Say(String),
 }
 
 /// How many screens may be on their way to a window. The socket alone doesn't tell: whatever carries
@@ -166,8 +164,6 @@ pub enum Reply {
         is_cut: bool,
     },
     Details(Box<Details>),
-    /// What a `Say` had to tell, for the window that shows the shell.
-    Said(String),
 }
 
 /// How a shell is, for whoever doesn't look at it.

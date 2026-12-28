@@ -8,7 +8,7 @@ use std::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use sofya_panes::{List, Pane, Start, readable};
@@ -47,8 +47,6 @@ pub struct View {
     taken: bool,
     /// Why there's no link, when it isn't that it sleeps.
     trouble: Option<String>,
-    /// What a command had to tell here, and until when it shows.
-    pub told: Option<(String, Instant)>,
     /// The title as the program gave it, and as it can be shown.
     said: String,
     title: String,
@@ -76,7 +74,6 @@ impl View {
             alternate: None,
             taken: false,
             trouble: None,
-            told: None,
             said: String::new(),
             title: String::new(),
             rang: false,

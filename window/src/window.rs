@@ -72,8 +72,6 @@ const CALM: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_millis(10);
 /// How long until the list may be free again.
 const LATER: Duration = Duration::from_millis(100);
-/// For what a command tells whoever looks at a window.
-const TOLD: Duration = Duration::from_secs(5);
 /// Longer than macOS takes to fill the screen with a window.
 const ENTRY: Duration = Duration::from_secs(1);
 /// Enough for a few windows, one after the other.
@@ -750,11 +748,6 @@ impl TerminalWindow {
                 self.name(false);
             }
             News::Notice(notice) if !here => self.pass_on(at, &notice),
-            News::Said(text) if here => {
-                view.told = Some((one_line(&text), Instant::now() + TOLD));
-                self.follow();
-            }
-            News::Said(body) => self.pass_on(at, &Notice { title: String::new(), body }),
             News::Risky(text) => {
                 if confirm_paste(&text) {
                     view.send(&Request::PasteAnyway(text));
@@ -1412,7 +1405,7 @@ impl TerminalWindow {
     fn follow(&mut self) {
         let (progress, notice) = (self.view().frame().progress, self.view().notice());
         self.chrome.show_progress(progress);
-        self.chrome.show_notice(notice.or_else(|| self.view().told.as_ref().map(|(text, _)| text.clone())));
+        self.chrome.show_notice(notice);
         self.show_search();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
@@ -1619,14 +1612,6 @@ impl TerminalWindow {
         }
     }
 
-    /// Takes away what a command told here, once there was time to read it.
-    pub fn untell(&mut self) {
-        let Some(tab) = self.tabs.get_mut(self.current) else { return };
-        if tab.view_mut().told.take_if(|(_, until)| *until <= Instant::now()).is_some() {
-            self.follow();
-        }
-    }
-
     /// Gives memory back if it has been still for long enough.
     pub fn rest(&mut self) {
         if self.calm.take_if(|calm| *calm <= Instant::now()).is_some() {
@@ -1644,7 +1629,6 @@ impl TerminalWindow {
             .chain(self.retry)
             .chain(self.visit)
             .chain(self.panel.due())
-            .chain(self.tabs.get(self.current).and_then(|tab| Some(tab.view().told.as_ref()?.1)))
             .min()
     }
 

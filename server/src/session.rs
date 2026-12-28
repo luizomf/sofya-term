@@ -797,7 +797,7 @@ impl<'a> Session<'a> {
             self.search();
             self.show()?;
             self.tell_watchers()?;
-            self.tell_followers()?;
+            self.tell_followers();
             if over {
                 return Ok(());
             }
@@ -1099,7 +1099,6 @@ impl<'a> Session<'a> {
             Request::Wait(until) => client.errand = Some(Errand::Wait(until, Instant::now())),
             Request::Capture(wanted) => client.tell(&self.capture(&wanted)?)?,
             Request::Follow => client.follows = true,
-            Request::Say(text) => self.pass_on(&text),
         }
         Ok(())
     }

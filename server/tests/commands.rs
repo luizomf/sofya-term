@@ -359,8 +359,7 @@ fn whoever_follows_hears_what_goes_on_and_who_asked() {
     talk.ask(&Request::Follow);
     let first = talk.details("rest", |details| details.activity == Activity::Stopped(Stop::Idle));
     assert_eq!((first.turn, first.giver, first.app.as_str()), (0, Giver::Nobody, "agent"));
-    assert_eq!((first.size, first.alternate, first.begun), ([80, 24], false, false));
-    assert!(Path::new(&first.tty).exists());
+    assert!(!first.begun);
     assert!(matches!(home.talk(pane).write(line_of("one")), Reply::Typed(1)));
     let done = talk.details("the end", |details| details.activity == Activity::Stopped(Stop::Done(String::new())));
     assert_eq!((done.turn, done.giver), (1, Giver::Command(Some(9))));
@@ -369,7 +368,7 @@ fn whoever_follows_hears_what_goes_on_and_who_asked() {
 }
 
 #[test]
-fn a_program_that_says_nothing_is_waited_for_in_other_ways() {
+fn a_program_that_says_nothing_is_waited_for_by_what_it_prints() {
     let home = Home::new("silent");
     let pane = home.open(&["/bin/sh", "-c", "while read -r line; do sleep 0.2; echo \"got $line\"; done"]);
     let mut talk = home.talk(pane);
@@ -377,10 +376,6 @@ fn a_program_that_says_nothing_is_waited_for_in_other_ways() {
     assert!(matches!(talk.write(Typing { awaited: false, ..line_of("two") }), Reply::Typed(1)));
     talk.ask(&Request::Wait(Until::Text("got two".into())));
     assert!(matches!(talk.hear(), Reply::Waited { turn: 1, how: How::Appeared, .. }));
-    talk.ask(&Request::Wait(Until::Quiet(300)));
-    let start = Instant::now();
-    assert!(matches!(talk.hear(), Reply::Waited { turn: 1, how: How::Quiet, .. }));
-    assert!(start.elapsed() > Duration::from_millis(200));
     assert!(!talk.capture(Part::Rows([None, None])).contains("one"));
     talk.ask(&Request::Capture(Capture { part: Part::Output, joined: false, colored: false }));
     assert!(matches!(talk.hear(), Reply::Failed(_)), "nobody marked where that begins");
@@ -594,11 +589,11 @@ fn the_commands_leave_the_window_and_its_size_alone() {
     let mut talk = home.talk(pane);
     assert_eq!(talk.give("stty size"), Stop::Ended(0));
     assert_eq!(talk.capture(Part::Output), "31 101");
-    talk.ask(&Request::Say("look here".into()));
+    window.ask(&Request::Find([0, 0]));
     loop {
         match window.hear() {
             Reply::Taken => panic!("the window lost its shell"),
-            Reply::Said(text) => break assert_eq!(text, "look here"),
+            Reply::Link(_) => break,
             _ => {}
         }
     }
@@ -632,8 +627,7 @@ fn a_shell_has_one_prompt_after_the_width_changes() {
     let going_on = "for each in 1 2; do\nprint this";
     for (line, wanted) in [(long.as_str(), vec![format!("% {long}")]), (going_on, vec![])] {
         window.ask(&Request::Text(if line == going_on { line.replace('\n', "\r") } else { line.into() }));
-        talk.ask(&Request::Wait(Until::Quiet(300)));
-        talk.hear();
+        thread::sleep(Duration::from_millis(500));
         let before = talk.capture(Part::Rows([None, None]));
         for cols in [146, 102, 146, 90, 102] {
             window.ask(&Request::Resize(size(cols)));

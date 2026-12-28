@@ -31,7 +31,6 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
-| `channels/` | who waits for which name, for `wait-for`: a file that each one holds a lock on |
 | `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
 | `windows.json` | the app's: its windows, their tabs, the session that each had before and the terminal that it was, and those that were closed |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |

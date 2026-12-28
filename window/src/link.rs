@@ -35,8 +35,6 @@ pub enum News {
     Bell,
     /// What a program has to say.
     Notice(Notice),
-    /// What a command has to tell whoever has the shell in a window.
-    Said(String),
     /// What's selected, to look for it.
     Selected(String),
     /// What is where the window asked.
@@ -115,7 +113,6 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
             Some(Reply::Link(link)) => tell(News::Found(link)),
-            Some(Reply::Said(text)) => tell(News::Said(text)),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None if !inbox.fill(&mut stream)? => return Ok(()),
             // Those are for the commands, which ask for them.

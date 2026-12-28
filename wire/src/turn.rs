@@ -40,8 +40,6 @@ pub enum Until {
     /// This text is in what was printed since the last Enter, or on the screen if there was none. The answer is how
     /// it stopped, if it does without that.
     Text(String),
-    /// Nothing was printed for so many milliseconds, nor was there an Enter.
-    Quiet(u64),
 }
 
 /// How a wait ended.
@@ -49,7 +47,6 @@ pub enum Until {
 pub enum How {
     Stopped(Stop),
     Appeared,
-    Quiet,
 }
 
 /// Why nothing goes on in a shell.
@@ -95,12 +92,6 @@ pub enum Part {
 /// How a shell is, for who wants to know more than its `Status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
-    /// The columns and the rows.
-    pub size: [u16; 2],
-    /// The file of its terminal.
-    pub tty: String,
-    /// Whether a program has the alternate screen.
-    pub alternate: bool,
     /// Somebody has a line begun.
     pub begun: bool,
     /// Whether the shell waits for a line, by the marks that it gives. None when they don't tell.
@@ -116,8 +107,6 @@ pub struct Details {
     pub app: String,
     /// All its reports that count now, the oldest first.
     pub reports: Vec<Report>,
-    /// When something was last printed, in milliseconds since 1970, as of this message: it isn't sent for this alone.
-    pub printed: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
