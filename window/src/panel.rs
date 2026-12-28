@@ -458,9 +458,9 @@ impl Panel {
             Key::Named(NamedKey::Enter) => return go(open.rows.cursor(), command),
             Key::Named(NamedKey::Tab) if is_plain => {
                 if modifiers.shift_key() {
-                    Step::Newer
+                    Step::Previous
                 } else {
-                    Step::Older
+                    Step::Next
                 }
             }
             Key::Named(NamedKey::ArrowDown) if is_plain => Step::Down(1),

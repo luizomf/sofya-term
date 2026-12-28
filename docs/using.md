@@ -221,7 +221,7 @@ window of it that you used last and that is awake, other than the one where you 
 | the same again, Escape, Control C, G or `[`, or a click outside | close it |
 | Enter, or a click | go there, in this tab, or in the one that already has that session |
 | Command Enter, Command click | go there in a new tab |
-| Tab, Shift Tab | to the window that you used before this one, and back |
+| Tab, Shift Tab | to the next window as the list reads, along a row and then down, and round; back the other way |
 | ↑ ↓, Control P and N, or K and J | to the row above, below |
 | ← → | along the windows of a session that sleeps, with nothing typed |
 | Control U, Control W | delete what was typed, or a word of it |

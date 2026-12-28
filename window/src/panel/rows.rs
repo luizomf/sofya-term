@@ -120,9 +120,9 @@ pub enum Step {
     Down(isize),
     /// So many windows to the right, or to the left, in a session that has them side by side.
     Right(isize),
-    /// To the window that was used before this one, or after.
-    Older,
-    Newer,
+    /// To the window that comes after this one as the list reads, or before it, going round.
+    Next,
+    Previous,
     First,
     Last,
 }
@@ -327,15 +327,9 @@ impl Rows {
 
     /// The window where the user was before the one that shows.
     fn before_this(&self) -> Option<Item> {
-        let used = self.by_use();
-        used.get(1).or_else(|| used.first()).cloned()
-    }
-
-    /// All that is shown, the last used first and the folders at the end.
-    fn by_use(&self) -> Vec<Item> {
-        let mut rows: Vec<_> = self.entries().collect();
-        rows.sort_by_key(|row| (matches!(row.item, Item::Folder(_)), row.entry.use_order()));
-        rows.into_iter().map(|row| row.item.clone()).collect()
+        let mut used: Vec<_> = self.entries().collect();
+        used.sort_by_key(|row| row.entry.use_order());
+        used.get(1).or_else(|| used.first()).map(|row| row.item.clone())
     }
 
     pub fn go(&mut self, step: Step) {
@@ -355,11 +349,11 @@ impl Rows {
             }
             Step::First => to(0),
             Step::Last => to(last),
-            Step::Older | Step::Newer => {
-                let used = self.by_use();
-                let at = used.iter().position(|item| item == cursor).unwrap_or(0);
-                let next = if step == Step::Older { at + 1 } else { at + used.len() - 1 };
-                Some(used[next % used.len()].clone())
+            Step::Next | Step::Previous => {
+                let all = lines.concat();
+                let at = all.iter().position(|item| *item == cursor).unwrap_or(0);
+                let next = if step == Step::Next { at + 1 } else { at + all.len() - 1 };
+                Some(all[next % all.len()].clone())
             }
         };
         self.cursor = next.or_else(|| self.cursor.take());
@@ -460,7 +454,7 @@ mod tests {
         assert_eq!(at(&alone), "a:1");
         alone.follow(vec![]);
         assert_eq!((at(&alone), alone.count()), (String::new(), 0));
-        alone.go(Step::Older);
+        alone.go(Step::Next);
         alone.sort();
     }
 
@@ -479,15 +473,23 @@ mod tests {
     }
 
     #[test]
-    fn tab_goes_by_last_use_wherever_the_rows_are() {
-        let steps = [Step::Older, Step::Older, Step::Older, Step::Newer, Step::Newer, Step::Newer, Step::Newer];
-        let walked = after(&mut rows(), &steps);
-        let wanted = ["garden:1", "garden:2", "attic:2", "garden:2", "garden:1", "garden-shed:1", "garden:3"];
-        assert_eq!(walked, wanted, "awake ones first");
+    fn tab_goes_to_the_next_window_as_the_list_reads() {
         let mut rows = rows();
+        assert_eq!(at(&rows), "garden-shed:1");
+        let walked = after(&mut rows, &[Step::Next; 9]);
+        let wanted =
+            ["attic:1", "attic:2", "Barn:1", "Barn:2", "Barn:3", "garden:1", "garden:2", "garden:3", "garden-shed:1"];
+        assert_eq!(walked, wanted, "along a row, then the next one, and round");
+        let back = after(&mut rows, &[Step::Previous; 9]);
+        let wanted =
+            ["garden:3", "garden:2", "garden:1", "Barn:3", "Barn:2", "Barn:1", "attic:2", "attic:1", "garden-shed:1"];
+        assert_eq!(back, wanted, "into a row from below, on its last window");
+        rows.set_folders(vec!["/x/code".into()]);
         rows.look_for("code");
         assert_eq!(at(&rows), "garden:1");
-        assert_eq!(after(&mut rows, &[Step::Older, Step::Older]), ["attic:1", "Barn:1"]);
+        let walked = after(&mut rows, &[Step::Next; 5]);
+        assert_eq!(walked, ["garden-shed:1", "attic:1", "Barn:1", "/x/code", "garden:1"], "a folder where it shows");
+        assert_eq!(after(&mut rows, &[Step::Previous; 2]), ["/x/code", "Barn:1"]);
     }
 
     #[test]

@@ -633,8 +633,10 @@ fn glass(scale: f32) -> Image {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
-    use crate::panel::rows::Session;
+    use crate::panel::rows::{Session, Step};
 
     /// `first` with three windows and more sessions after it, each with as many as it says, awake or not.
     fn rows(sessions: &[(usize, bool)]) -> Rows {
@@ -684,6 +686,29 @@ mod tests {
         let items: Vec<_> =
             rows.groups().iter().flat_map(|group| &group.rows).map(|row| Some(row.item.clone())).collect();
         assert_eq!(found.collect::<Vec<_>>(), items, "and a click finds each one");
+    }
+
+    #[test]
+    fn tab_reads_the_windows_left_to_right_and_then_down() {
+        let look = Look::new(1.0);
+        let mut rows = rows(&[(3, true), (9, false), (2, false)]);
+        let plan = Plan::new(&rows, 300, &look);
+        let tops: HashSet<_> = windows(&plan)[3..12].iter().map(|area| area[1]).collect();
+        assert!(tops.len() > 1, "the nine that sleep take more than a line");
+        rows.go(Step::First);
+        let places: Vec<_> = (0..=rows.count())
+            .map(|_| {
+                let [x, y, ..] = windows(&plan)
+                    .into_iter()
+                    .find(|&[x, y, ..]| plan.find(&rows, [x, y]).as_ref() == rows.cursor())
+                    .unwrap();
+                rows.go(Step::Next);
+                (y, x)
+            })
+            .collect();
+        let (again, once) = places.split_last().unwrap();
+        assert!(once.is_sorted_by(|one, next| one < next), "{once:?}");
+        assert_eq!(again, &once[0], "and round");
     }
 
     #[test]
