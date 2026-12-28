@@ -68,6 +68,8 @@ const LINES_PER_NOTCH: f32 = 3.0;
 const CALM: Duration = Duration::from_secs(2);
 /// Between a frame that couldn't be shown and the next try.
 const RETRY: Duration = Duration::from_millis(10);
+/// How long until the list may be free again.
+const LATER: Duration = Duration::from_millis(100);
 /// Longer than macOS takes to fill the screen with a window.
 const ENTRY: Duration = Duration::from_secs(1);
 /// Enough for a few windows, one after the other.
@@ -132,6 +134,8 @@ pub struct TerminalWindow {
     calm: Option<Instant>,
     /// When to try again to show the last change, and how many times in a row it couldn't be.
     retry: Option<Instant>,
+    /// When to write down that somebody is here, if that's still to do.
+    visit: Option<Instant>,
     refused: u32,
     /// The last change is at least on a sheet.
     painted: bool,
@@ -236,6 +240,7 @@ impl TerminalWindow {
             canvas,
             calm: None,
             retry: None,
+            visit: None,
             refused: 0,
             painted: false,
             look: CursorLook::Hidden,
@@ -422,21 +427,31 @@ impl TerminalWindow {
             view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         }
         view.attach(grid);
-        if view.is_awake() {
-            if focused {
-                view.send(&Request::Focus(true));
-            }
-            if let Err(error) = list.visit(view.pane.number) {
-                eprintln!("that somebody was here is not written down: {error}");
-            }
+        if view.is_awake() && focused {
+            view.send(&Request::Focus(true));
         }
         view.rang &= !focused;
+        self.visit = Some(Instant::now());
+        self.note_visit();
         self.wheel = [0.0; 2];
         self.last_key = Instant::now(); // so that the cursor shows at once
         self.stale = true;
         self.point_out(None);
         self.follow();
         self.name(true);
+    }
+
+    /// Writes down that somebody is in the window that shows, if it's time. While another program changes the
+    /// list there's another time: nobody waits for this one.
+    pub fn note_visit(&mut self) {
+        if self.visit.take_if(|visit| *visit <= Instant::now()).is_none() || !self.view().is_awake() {
+            return;
+        }
+        match self.list.without_waiting().visit(self.view().pane.number) {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => self.visit = Some(Instant::now() + LATER),
+            Err(error) => eprintln!("that somebody was here is not written down: {error}"),
+            Ok(_) => {}
+        }
     }
 
     /// Shows the names, each where it belongs. `asked` tells whether its user did what changed them.
@@ -476,7 +491,7 @@ impl TerminalWindow {
         let saved = self.saved();
         let mut stays = true;
         for tab in &mut self.tabs {
-            let same = tab.follow(panes, |pane| self.list.place(pane).file.exists());
+            let same = tab.follow(panes, |pane| self.list.is_damaged(pane));
             tab.listen(&self.list, teller(&self.proxy));
             stays &= same || Some(tab.id) != front;
         }
@@ -848,7 +863,10 @@ impl TerminalWindow {
         let renamed = if *session {
             self.name_session(name)
         } else {
-            self.list.edit(self.view().pane.number, |pane| pane.name = name).map(|_| None)
+            self.list.edit(self.view().pane.number, |pane| pane.name = name).map(|there| {
+                // One that ended has no name to keep.
+                (!there && self.list.is_damaged(self.view().pane.number)).then_some("can't be read")
+            })
         };
         let wrong = renamed.unwrap_or_else(|error| {
             eprintln!("the name was not written down: {error}");
@@ -1265,6 +1283,7 @@ impl TerminalWindow {
             .chain(self.calm)
             .chain(self.chrome.due())
             .chain(self.retry)
+            .chain(self.visit)
             .min()
     }
 

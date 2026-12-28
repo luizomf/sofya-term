@@ -4,16 +4,18 @@ use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::Command, thread};
 
 /// With the program the Mac has for it. A file is only shown in its folder: opening one may run it.
 pub fn open(address: &str) {
+    let Some(arguments) = arguments(address) else { return };
     let mut command = Command::new("/usr/bin/open");
-    if let Some(file) = file(address) {
-        command.arg("-R").arg(file);
-    } else if ["https://", "http://", "mailto:"].iter().any(|scheme| address.starts_with(scheme)) {
-        command.arg(address);
-    } else {
-        return;
-    }
+    command.args(arguments);
     // Somebody has to wait for it to end.
     thread::spawn(move || command.status());
+}
+
+/// What `open` is given for this address. None for any kind but a site, an email address and a file.
+fn arguments(address: &str) -> Option<Vec<OsString>> {
+    let has_a_program = ["https://", "http://", "mailto:"].iter().any(|scheme| address.starts_with(scheme));
+    let shown = file(address).map(|file| vec!["-R".into(), file]);
+    shown.or_else(|| has_a_program.then(|| vec![address.into()]))
 }
 
 /// The path in `file://HOST/PATH`, where %41 stands for an A.
@@ -44,5 +46,19 @@ mod tests {
         assert_eq!(file("file:///100%/x%zz"), Some("/100%/x%zz".into()), "not everything after a % is a number");
         assert_eq!(file("file://nothing"), None);
         assert_eq!(file("https://a.b/c"), None);
+    }
+
+    #[test]
+    fn only_sites_email_and_files_reach_open_and_never_as_an_option() {
+        for address in ["https://a.b/c", "http://a.b", "mailto:me@a.b"] {
+            assert_eq!(arguments(address), Some(vec![address.into()]));
+        }
+        for (address, file) in [("file://mac/Applications/A.app", "/Applications/A.app"), ("file:///-a/x", "/-a/x")] {
+            assert_eq!(arguments(address), Some(vec!["-R".into(), file.into()]), "shown, not opened");
+        }
+        for address in ["ssh://a.b", "tel:1", "javascript:alert(1)", "HTTPS://a.b", " https://a.b", "file:-a", "-a", ""]
+        {
+            assert_eq!(arguments(address), None, "{address:?}");
+        }
     }
 }

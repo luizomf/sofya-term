@@ -27,18 +27,27 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | --- | --- |
 | `panes/17.json` | what's known of a pane: session, name, order, folder, command. It's in the list for as long as this is there |
 | `panes/17.sock`, `.lock`, `.log` | its server's: the socket, a lock that keeps a second one from starting, and what went wrong |
-| `list.lock` | held by whoever changes the list, one at a time |
+| `panes/renaming` | the last session that got another name, and its panes: they have it from then on, though each file says it a little later |
+| `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later |
 | `next` | the number for the next pane |
 | `windows.json` | the app's: its windows, their tabs, and those that were closed |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
 A pane whose server isn't there is **asleep**, and nothing has to say so: a crash, a restart of the Mac and
 Control B `x` all end in the same place. Only two things delete a file from the list: a shell that ended by itself, and someone who
-asked for it. One that can't be read stays, and is reported. Each change is a whole new file in the place of the
-old one, written in an order that a power cut can't undo by half.
+asked for it. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
+
+A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
+So a server whose shell ended marks the pane, which is gone for everybody at once, and deletes the file 3 seconds later. If it's
+made to end before that, the pane is there again, asleep. An `exit` typed just before the Mac shuts down comes
+back the same way, and a shell that somebody ends with `kill` alone counts as one that ended by itself if it leaves with a code.
+
+A file that can't be read stays as it is. The app says so once, `list-windows` shows it, and `kill-window -t %17`
+deletes it. Nobody can tell which session it was in, so until then `notes:2` names nothing: it could be another window by now.
 
 A copy of the app outside an Applications folder uses `sofya-dev` instead, and leaves your sessions alone; `SOFYA_STATE_DIR`
-says another place, for tests.
+says another place, for tests. A shell gets its own in `SOFYA_LIST`, beside its pane in `SOFYA_PANE`: the commands of
+one copy don't take the number for one of theirs.
 
 A frame carries only the rows that changed, and one is made only when the window took the last: a slow
 window skips frames, and never holds the shell. An image is sent once, before the first frame that

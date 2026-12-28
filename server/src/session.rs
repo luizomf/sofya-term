@@ -110,6 +110,10 @@ const OTHERS: [&str; 24] = [
     "ZELLIJ_",
 ];
 
+/// Between the end of a shell and that of its pane. A Mac that's turned off ends the two programs a few
+/// milliseconds apart, or more if it's busy, and nobody sees this wait.
+const GRACE: Duration = Duration::from_secs(3);
+
 /// Until the shell ends, or the command does well, and the pane leaves the list. An error if it was made to end, or
 /// never began: then it stays there, asleep. With a size it starts without a window.
 pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>, kept: &mut Kept) -> Outcome<()> {
@@ -127,7 +131,23 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         }
     }
     // While the clients are still here: they look at the list as soon as they hear that it's over.
-    session.kept.forget()
+    if let Err(error) = session.kept.list.retire(session.kept.pane) {
+        eprintln!("the window seems asleep until it goes: {error}");
+    }
+    drop(session);
+    wait_for_the_end(listener);
+    Ok(kept.list.remove(kept.pane)?)
+}
+
+/// Whoever knocks hears that somebody is here, which is how the pane is known to be over, and nothing else.
+fn wait_for_the_end(listener: &UnixListener) {
+    let end = Instant::now() + GRACE;
+    while let Some(left) = end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
+        if sleep(&mut [PollFd::new(listener, PollFlags::IN)], Some(left)).is_err() {
+            return;
+        }
+        while listener.accept().is_ok() {}
+    }
 }
 
 /// Nothing starts before there's a window, whose size is the program's from its first moment.
@@ -180,7 +200,7 @@ fn shell() -> OsString {
     env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
 }
 
-fn program(command: &[OsString], pane: u32) -> Command {
+fn program(command: &[OsString], kept: &Kept) -> Command {
     let mut program = match command {
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
@@ -209,7 +229,9 @@ fn program(command: &[OsString], pane: u32) -> Command {
         .env("COLORTERM", "truecolor")
         .env("TERM_PROGRAM", "sofya")
         .env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"))
-        .env("SOFYA_PANE", format!("%{pane}")) // for a `sofya` typed there
+        // For a `sofya` typed there, which may be of another build, with another list.
+        .env("SOFYA_PANE", format!("%{}", kept.pane))
+        .env("SOFYA_LIST", kept.list.state())
 }
 
 /// None if it's there already.
@@ -495,7 +517,7 @@ impl<'a> Session<'a> {
     fn play(&mut self, listener: &UnixListener, command: &[OsString], pts: Pts) -> Outcome<Option<String>> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
-        let mut child = match program(command, self.kept.pane).spawn(pts) {
+        let mut child = match program(command, self.kept).spawn(pts) {
             Ok(child) => child,
             Err(error) if command.is_empty() => {
                 // Or the window would only see that it's over, as when a shell ends well.

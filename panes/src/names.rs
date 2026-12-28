@@ -12,9 +12,17 @@ pub fn name_after(folder: Option<&Path>) -> String {
     readable(&name.to_string_lossy())
 }
 
-/// In one line.
-fn readable(name: &str) -> String {
-    name.chars().map(|character| if character.is_control() { '?' } else { character }).collect()
+/// In one line, and with nothing that a terminal obeys: a folder may be called anything.
+#[must_use]
+pub fn readable(name: &str) -> String {
+    name.chars().map(|character| if is_hidden(character) { '?' } else { character }).collect()
+}
+
+/// Whether it can't be seen, but changes where the others go: a control code, the end of a line, or a turn
+/// to the other direction.
+const fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Whether a session may be called that: there has to be a way to say `session:window`, and to tell a name
@@ -26,7 +34,7 @@ pub fn check_session(name: &str) -> Result<(), String> {
         "can't have a colon"
     } else if name.starts_with(['%', '=', '-']) {
         "can't start with %, = or -"
-    } else if name.contains(char::is_control) {
+    } else if name.contains(is_hidden) {
         "has something that can't be read"
     } else {
         return Ok(());
@@ -76,7 +84,7 @@ mod tests {
 
     #[test]
     fn a_name_that_could_not_be_told_from_something_else_is_refused() {
-        for name in ["", " ", "a:b", "%1", "=a", "-t", "a\nb"] {
+        for name in ["", " ", "a:b", "%1", "=a", "-t", "a\nb", "a\u{202e}b"] {
             assert!(check_session(name).is_err(), "{name:?}");
         }
         for name in ["a", "my notes", "sofya.com", "1", "ç", "a%b"] {

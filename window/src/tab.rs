@@ -197,6 +197,25 @@ mod tests {
         assert_eq!((numbers(&tab), tab.session.as_str()), (vec![1, 2, 3], "a"));
     }
 
+    /// Each server is a process and a shell, and most windows only wait for the day they're needed.
+    #[test]
+    fn tabs_open_with_all_their_windows_asleep() {
+        let state = std::env::temp_dir().join(format!("sofya-tabs-{}", std::process::id()));
+        let list = List::at(&state).unwrap();
+        for turn in 0..77 {
+            let pane = Pane { session: format!("s{}", turn % 31), ..Pane::default() };
+            list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap();
+        }
+        let panes = list.read().unwrap();
+        for session in sofya_panes::sessions(&panes) {
+            let mut tab = Tab::new(&SavedTab { session: session.into(), pane: 0 }, &panes).unwrap();
+            tab.listen(&list, |_| ());
+            assert!(tab.follow(&panes, |_| false) && !tab.views.iter().any(View::is_awake));
+        }
+        assert_eq!(std::fs::read_dir(list.folder()).unwrap().count(), 77, "no server left a lock");
+        std::fs::remove_dir_all(&state).unwrap();
+    }
+
     #[test]
     fn after_one_that_ends_comes_one_that_is_awake() {
         let panes = [pane(1, "a", 9), pane(2, "a", 1), pane(3, "a", 2), pane(4, "a", 10)];

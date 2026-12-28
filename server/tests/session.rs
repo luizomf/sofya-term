@@ -5,7 +5,7 @@
 use std::{
     cell::Cell,
     env,
-    fs::{self, DirBuilder},
+    fs::{self, DirBuilder, File},
     net::Shutdown,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
@@ -439,6 +439,53 @@ fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it
         drop(window);
         server.process.wait().unwrap();
         assert_eq!(server.place.file.exists(), kept, "{end}");
+    }
+}
+
+/// A Mac that's turned off ends the two a moment apart, and many programs then say that they did well.
+#[test]
+fn a_shell_that_ends_just_before_its_server_is_made_to_leaves_its_pane_asleep() {
+    for script in ["read -r _", "trap 'exit 0' TERM; kill $$; sleep 9"] {
+        let mut server = Server::start("just", &sh(script));
+        let mut window = server.window();
+        window.type_in("\r");
+        while window.hear().is_some() {}
+        assert!(server.list.read().unwrap().is_empty() && server.place.file.exists(), "out of sight, but there");
+        kill_process(Pid::from_child(&server.process), Signal::TERM).unwrap();
+        server.process.wait().unwrap();
+        assert_eq!(server.list.read().unwrap().len(), 1, "{script}");
+        let place = server.place.file.with_file_name("7.json");
+        let mut next = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
+        next.args(["--pane", "7", "sleep", "9"]).env("SOFYA_STATE_DIR", &server.home).stdin(Stdio::null());
+        server.process = next.spawn().unwrap();
+        drop(server.window());
+        let pane = server.list.read().unwrap().remove(0);
+        assert_eq!((pane.ended, place.exists()), (None, true), "and it wakes like any other");
+    }
+}
+
+/// Whatever another program does with the list, or if it hangs in the middle of it.
+#[test]
+fn a_shell_goes_on_while_somebody_else_has_the_list() {
+    let server = Server::start_as("busy", &[], |server| {
+        plain_shell(server);
+        at_home(server);
+    });
+    let turn = File::create(server.home.join("list.lock")).unwrap();
+    turn.lock().unwrap();
+    let mut window = server.window();
+    for number in 0..5 {
+        window.type_in(&format!("cd /usr; echo $(({number} + 70))\r"));
+        window.see(&format!("{}", number + 70));
+        thread::sleep(Duration::from_millis(400)); // it looks where the shell is
+    }
+    let folder = || server.list.read().unwrap().remove(0).folder;
+    assert_eq!(folder(), None);
+    drop(turn);
+    let end = Instant::now() + PATIENCE;
+    while folder() != Some("/usr".into()) {
+        assert!(Instant::now() < end, "it never wrote it down: {:?}", folder());
+        thread::sleep(Duration::from_millis(10));
     }
 }
 

@@ -11,14 +11,20 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
         return pane.ok_or_else(|| format!("there's no window {target}"));
     }
     let (name, window) = target.split_once(':').map_or((target, ""), |(name, window)| (name, window));
-    let current = current(panes, name).ok_or_else(|| format!("there's no session {name}"))?;
+    let current = (!name.is_empty()).then(|| current(panes, name)).flatten();
+    let current = current.ok_or_else(|| format!("there's no session {name}"))?;
     if window.is_empty() {
         return Ok(current);
     }
-    if let Ok(wanted) = window.parse::<usize>()
-        && let Some(pane) = session(panes, name).nth(wanted.wrapping_sub(1))
-    {
-        return Ok(pane);
+    if let Ok(wanted) = window.parse::<usize>() {
+        // It may have been one of these, and then those after it have another place now.
+        if let Some(lost) = panes.iter().find(|pane| pane.damage.is_some()) {
+            let lost = lost.number;
+            return Err(format!("%{lost} can't be read, and may have been {target}: say which one by its %NUMBER"));
+        }
+        if let Some(pane) = session(panes, name).nth(wanted.wrapping_sub(1)) {
+            return Ok(pane);
+        }
     }
     let found: Vec<&Pane> = session(panes, name).filter(|pane| pane.label() == window).collect();
     match found.as_slice() {
@@ -69,5 +75,14 @@ mod tests {
             assert_eq!(find(&panes, target).ok().map(|pane| pane.number), number, "{target}");
         }
         assert_eq!(find(&panes, "a:y").unwrap_err(), "a:y is more than one window: a:2 (%5), a:3 (%9)");
+    }
+
+    #[test]
+    fn a_place_names_nothing_while_one_that_cannot_be_read_may_have_been_before_it() {
+        let pane = |number, session: &str| Pane { number, session: session.into(), ..Pane::default() };
+        let panes = [pane(1, "a"), pane(3, "a"), Pane { damage: Some("half of it".into()), ..pane(2, "") }];
+        for (target, number) in [("a:2", None), ("%2", Some(2)), ("%3", Some(3)), ("a", Some(1)), ("", None)] {
+            assert_eq!(find(&panes, target).ok().map(|pane| pane.number), number, "{target}");
+        }
     }
 }

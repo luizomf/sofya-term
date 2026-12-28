@@ -86,9 +86,17 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         saved: Saved::default(),
         stale: false,
         error: None,
+        damaged: HashSet::new(),
     };
     events.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
+}
+
+/// For its user, who may mend the file or let it go.
+fn tell_damaged(list: &List, pane: &Pane) -> String {
+    let (number, file, damage) = (pane.number, list.place(pane.number).file, pane.damage.as_deref());
+    let (file, damage) = (file.display(), damage.unwrap_or_default());
+    format!("A window can't be read, and has no tab: {file}: {damage}. To end it: sofya kill-window -t %{number}")
 }
 
 struct App {
@@ -113,6 +121,8 @@ struct App {
     stale: bool,
     /// Why the last window closed, when it wasn't the user's wish.
     error: Option<Box<dyn std::error::Error>>,
+    /// The panes that can't be read, and that the user was told of.
+    damaged: HashSet<u32>,
 }
 
 impl App {
@@ -142,9 +152,20 @@ impl App {
         self.windows.iter().flat_map(TerminalWindow::sessions).map(ToOwned::to_owned).collect()
     }
 
+    /// The list, and a word about what can't be read in it, once: no tab shows that.
+    fn read_list(&mut self) -> Outcome<Vec<Pane>> {
+        let (damaged, panes): (Vec<_>, _) = self.list.read_all()?.into_iter().partition(|pane| pane.damage.is_some());
+        let damaged = damaged.iter().filter(|pane| self.damaged.insert(pane.number));
+        let lines: Vec<_> = damaged.map(|pane| tell_damaged(&self.list, pane)).collect();
+        if !lines.is_empty() {
+            report(&*Box::<dyn std::error::Error>::from(lines.join("\n")));
+        }
+        Ok(panes)
+    }
+
     /// Everything that was there the last time, or a new session if there's nothing.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let panes = self.read_list()?;
         let Saved { windows, closed } = mem::take(&mut self.saved);
         self.saved.closed = closed;
         let mut opened = Ok(());
@@ -243,7 +264,7 @@ impl App {
 
     /// The same, as it is now.
     fn refresh(&mut self, asked: bool) -> Outcome<()> {
-        let panes = self.list.read()?;
+        let panes = self.read_list()?;
         self.follow_list(&panes, asked);
         Ok(())
     }
@@ -480,6 +501,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::rest);
             self.windows.iter_mut().for_each(TerminalWindow::retry);
+            self.windows.iter_mut().for_each(TerminalWindow::note_visit);
             self.windows.iter_mut().for_each(TerminalWindow::settle);
         }
     }

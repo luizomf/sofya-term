@@ -19,7 +19,7 @@ mod words;
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs::File,
+    fs::{self, File},
     io::{self, Write},
     process::ExitCode,
 };
@@ -76,8 +76,13 @@ fn run() -> Outcome<()> {
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
-    if !place.file.exists() {
+    if !list.has(pane) {
+        // Of what's here now, which nobody would take away.
+        let _ = (fs::remove_file(&place.lock), fs::remove_file(&place.log));
         return Err(format!("there's no pane %{pane}").into()); // and nobody would find its shell
+    }
+    if let Err(error) = list.wake(pane) {
+        eprintln!("%{pane} may be out of sight: {error}");
     }
     // For the windows: whom to end, and which versions to speak. One that knows only the oldest
     // reads no further than that, and gets it.

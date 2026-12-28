@@ -39,7 +39,7 @@ impl Home {
         let mut command = Command::new(sofya);
         command.args(line).current_dir(&self.folder);
         command.env("SOFYA_STATE_DIR", &self.folder).env("SHELL", "/bin/sh").env("SECRET", "hunter2");
-        command.env_remove("TMUX").env_remove("SOFYA_PANE");
+        command.env_remove("TMUX").env_remove("SOFYA_PANE").env("SOFYA_LIST", &self.folder);
         if let Some(pane) = pane {
             command.env("SOFYA_PANE", format!("%{pane}"));
         }
@@ -114,7 +114,11 @@ fn a_command_runs_with_nobody_there_and_its_window_goes_with_it() {
     home.until("run", || home.file("pane") == "%2\n");
     assert_eq!((home.file("size").trim(), home.file("folder").trim()), ("24 80", home.folder.to_str().unwrap()));
     let variables = home.file("variables");
-    assert!(variables.contains("MORE=a b") && !variables.contains("SECRET"), "{variables}");
+    let list = format!("SOFYA_LIST={}", home.folder.display());
+    assert!(
+        variables.contains(&list) && variables.contains("MORE=a b") && !variables.contains("SECRET"),
+        "{variables}"
+    );
     let line = home.run(&["list-panes", "-t", "a:it"]).unwrap();
     assert!(line.starts_with("a:2 %2 awake ") && line.ends_with("(it)"), "{line}");
     assert_eq!(home.run(&["ls"]).unwrap(), "a: 2 windows, 1 awake");
@@ -177,6 +181,77 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         assert!(found == code && said.starts_with(why), "{line:?}: {found}, {said}");
         assert_eq!(names(&home.panes()).len(), 1, "{line:?}");
     }
+}
+
+/// Whoever reads the list counts its lines, and a terminal obeys what is printed.
+#[test]
+fn a_window_has_one_line_whatever_its_folder_and_its_name_are() {
+    let home = Home::new("lines");
+    let folder = home.folder.join("odd\u{1b}]0;x\u{7}\nwork:1 %99 awake zsh ~\u{202e}");
+    fs::create_dir(&folder).unwrap();
+    home.run(&["new", "-d", "-s", "a", "-c", folder.to_str().unwrap()]).unwrap();
+    home.run(&["neww", "-d", "-t", "a", "-n", "two\nlines\u{1b}[2J", "-c", "/"]).unwrap();
+    let listed = home.run(&["list-windows", "-a"]).unwrap();
+    let [first, second] = listed.lines().collect::<Vec<_>>()[..] else { panic!("{listed:?}") };
+    assert!(first.ends_with("/odd?]0;x??work:1 %99 awake zsh ~?"), "{first:?}");
+    assert_eq!(second, "a:2 %2 asleep - / (two?lines?[2J)");
+}
+
+#[test]
+fn one_that_cannot_be_read_shows_and_nobody_ends_another_in_its_place() {
+    let home = Home::new("damaged");
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    for _ in 0..2 {
+        home.run(&["neww", "-d", "-t", "a"]).unwrap();
+    }
+    home.run(&["new", "-d", "-s", "b"]).unwrap();
+    fs::write(home.list.place(2).file, "half a fi").unwrap();
+    for line in [&["list-windows", "-a"][..], &["list-windows", "-t", "b"]] {
+        let listed = home.run(line).unwrap();
+        assert!(listed.lines().last().unwrap().starts_with("- %2 damaged - "), "{listed}");
+    }
+    let (code, why) = home.run(&["kill-window", "-t", "a:2"]).unwrap_err();
+    assert!(code == 1 && why.contains("%2 can't be read, and may have been a:2"), "{why}");
+    assert!(home.run(&["rename-window", "-t", "%2", "x"]).unwrap_err().1.contains("%2 can't be read"));
+    home.run(&["rename-session", "-t", "b", "c"]).unwrap();
+    home.run(&["kill-window", "-t", "%2"]).unwrap();
+    assert_eq!(home.panes().iter().map(|pane| pane.number).collect::<Vec<_>>(), [1, 3, 4]);
+    home.run(&["kill-window", "-t", "a:2"]).unwrap();
+    assert_eq!(home.panes().iter().map(|pane| pane.number).collect::<Vec<_>>(), [1, 4]);
+}
+
+/// Whoever hears that it failed runs it again.
+#[test]
+fn a_command_that_ends_at_once_did_well_and_its_window_is_gone_for_everybody() {
+    let home = Home::new("quick");
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    for turn in 0..20 {
+        assert_eq!(home.run(&["neww", "-d", "-t", "a", "echo >> ran"]), Ok(String::new()), "{turn}");
+    }
+    home.until("run", || home.file("ran").lines().count() == 20);
+    // Long before its file is.
+    let started = Instant::now();
+    home.until("be out of the list", || home.run(&["ls"]) == Ok("a: 1 window, 0 awake".into()));
+    assert_eq!(home.run(&["lsw", "-a"]).unwrap().lines().count(), 1);
+    assert!(home.run(&["kill-window", "-t", "a:2"]).is_err() && home.run(&["kill-window", "-t", "%21"]).is_err());
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    home.until("leave nothing", || fs::read_dir(home.list.folder()).unwrap().count() == 1);
+}
+
+/// Each copy of Sofya has a list, and the same numbers in it.
+#[test]
+fn a_window_of_another_list_is_not_the_one_where_it_was_typed() {
+    let home = Home::new("lists");
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    for other in [Some("/tmp"), Some("/no/such"), None] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sofya-cli"));
+        command.arg("kill-window").env("SOFYA_STATE_DIR", &home.folder).env("SOFYA_PANE", "%1");
+        command.env_remove("TMUX").env_remove("SOFYA_LIST").envs(other.map(|other| ("SOFYA_LIST", other)));
+        let output = command.output().unwrap();
+        assert_eq!((output.status.code(), home.panes().len()), (Some(2), 1), "{other:?}");
+    }
+    home.run_in(Some(1), &["kill-window"]).unwrap();
+    assert_eq!(home.panes(), []);
 }
 
 /// tmux passes on the variables of whoever started its server, whose window may be another one's by now.
