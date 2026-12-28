@@ -1,5 +1,5 @@
-//! Which session each tab shows, in the app itself: what commands typed in a tab do to it, and what keys do. Nobody
-//! sees its windows, by hide.m.
+//! Which session each tab shows, in the app itself: what commands typed in a tab do to it, what keys do, and where
+//! the panel goes. Nobody sees its windows, by hide.m.
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -26,10 +26,10 @@ struct App {
 }
 
 impl App {
-    fn open() -> Self {
+    fn open(name: &str) -> Self {
         assert!(PathBuf::from(SOFYA).with_file_name("sofya-server").exists(), "cargo build -p sofya-server first");
         // Short: a socket's path has at most 104 bytes.
-        let folder = PathBuf::from("/tmp").join(format!("sofya-app-{}", std::process::id()));
+        let folder = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
         let hide = folder.join("hide.dylib");
@@ -77,6 +77,47 @@ impl App {
     }
 }
 
+impl App {
+    /// A command of Sofya, from outside.
+    fn run(&self, arguments: &[&str]) {
+        let mut sofya = Command::new(SOFYA);
+        sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env_remove("TMUX").env_remove("SOFYA_PANE");
+        assert!(sofya.stdin(Stdio::null()).status().unwrap().success(), "{arguments:?}");
+    }
+
+    /// The server of each window from the first on. None for one that sleeps.
+    fn servers(&self) -> Vec<Option<u32>> {
+        let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
+        panes.sort_unstable();
+        panes.into_iter().map(|pane| self.list.process(pane)).collect()
+    }
+
+    /// Has the window that shows write down what it's told.
+    fn write_down(&mut self, name: &str) -> PathBuf {
+        let file = self.folder.join(name);
+        self.say(&format!("text cat > {}", file.display()));
+        let end = Instant::now() + PATIENCE;
+        while !file.exists() {
+            assert!(Instant::now() < end, "no shell");
+            thread::sleep(Duration::from_millis(20));
+        }
+        file
+    }
+
+    /// Waits until a line is there, and returns all of it.
+    fn written(&self, file: &PathBuf) -> String {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let text = fs::read_to_string(file).unwrap();
+            if text.ends_with("end\n") {
+                return text;
+            }
+            assert!(Instant::now() < end, "{text:?}, and {:?}", self.tabs());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 impl Drop for App {
     fn drop(&mut self) {
         let _ = self.process.kill();
@@ -90,7 +131,7 @@ impl Drop for App {
 
 #[test]
 fn a_tab_goes_from_one_session_to_another_and_back() {
-    let mut app = App::open();
+    let mut app = App::open("app");
     let first = sofya_panes::name_after(Some(&app.folder));
     let first = first.as_str();
     app.until("it opens", &[first], 1);
@@ -129,4 +170,61 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
         thread::sleep(Duration::from_millis(20));
     }
     app.until("there and back", &["c", "b"], 4);
+}
+
+/// Whoever types fast, or holds a key a little long, gets to the window that they meant, and no shell hears of it.
+#[test]
+fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
+    let mut app = App::open("panel");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    for session in ["garden", "barn", "shed"] {
+        app.run(&["new", "-d", "-s", session]);
+    }
+    let there = app.write_down("first");
+
+    // It stays open with its key held, and that key writes nothing.
+    app.say("down 35 p command");
+    for _ in 0..3 {
+        app.say("again 35 p command");
+    }
+    app.say("again 35 p");
+    app.say("up 35 p");
+    app.say("keys gar");
+    app.say("down 36 enter");
+    for _ in 0..5 {
+        app.say("again 36 enter");
+    }
+    app.until("all at once", &["garden"], 2);
+    let servers = app.servers();
+    assert!(matches!(servers[..], [Some(_), Some(_), None, None]), "only that one woke: {servers:?}");
+    for _ in 0..5 {
+        app.say("again 36 enter");
+    }
+    app.say("up 36 enter");
+    let garden = app.write_down("garden");
+    app.say("text end");
+    assert_eq!(app.written(&garden), "end\n");
+
+    app.say("down 35 p command");
+    app.say("up 35 p command");
+    app.say("down 36 enter");
+    app.say("up 36 enter");
+    app.until("with nothing typed, back to the last one", &[first.as_str()], 1);
+    app.say("text end");
+    assert_eq!(app.written(&there), "end\n", "it heard nothing of the panel");
+
+    // Command W and Control B with a key that ends a window are for the panel, or for nobody.
+    app.say("down 35 p command");
+    app.say("up 35 p command");
+    app.say("prefix 7 x");
+    app.say("down 13 w command");
+    app.say("up 13 w command");
+    app.say("text end");
+    let end = Instant::now() + PATIENCE;
+    while fs::read_to_string(&there).unwrap() != "end\nend\n" {
+        assert!(Instant::now() < end, "{:?}", app.tabs());
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.servers(), servers, "nothing else woke, or ended");
 }
