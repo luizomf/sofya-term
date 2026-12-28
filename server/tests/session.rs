@@ -473,12 +473,13 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
     });
     let turn = File::create(server.home.join("list.lock")).unwrap();
     turn.lock().unwrap();
-    let mut window = server.window();
+    let (mut window, started) = (server.window(), Instant::now());
     for number in 0..5 {
         window.type_in(&format!("cd /usr; echo $(({number} + 70))\r"));
         window.see(&format!("{}", number + 70));
         thread::sleep(Duration::from_millis(400)); // it looks where the shell is
     }
+    assert!(started.elapsed() < Duration::from_secs(5), "it waited: {:?}", started.elapsed());
     let folder = || server.list.read().unwrap().remove(0).folder;
     assert_eq!(folder(), None);
     drop(turn);
