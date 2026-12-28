@@ -23,6 +23,8 @@ pub enum Command {
     MoveRight,
     NameWindow,
     NameSession,
+    /// Opens the panel with every session, or closes it.
+    Panel,
     Sleep,
     /// Ends it for good.
     End,
@@ -118,7 +120,8 @@ const fn is_modifier(key: &Key) -> bool {
 
 fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
     if modifiers.control_key() {
-        return None;
+        let is_panel = modifiers == ModifiersState::CONTROL && matches!(key.as_ref(), Key::Character("l"));
+        return is_panel.then_some(Command::Panel);
     }
     // Capitals are other keys, unless it's Caps Lock that makes them.
     let plain = if let Key::Character(plain) = key { Some(plain.as_str()) } else { None };
@@ -132,6 +135,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         ">" => Command::MoveRight,
         "," => Command::NameWindow,
         "$" => Command::NameSession,
+        "s" | "w" => Command::Panel,
         "x" => Command::Sleep,
         "&" => Command::End,
         digit => Command::Go(digit.parse().ok().filter(|digit| (1..=9).contains(digit))?),
@@ -179,6 +183,9 @@ mod tests {
             (KeyCode::IntlBackslash, "<", "<", NONE, Command::MoveLeft), // it has a key of its own in Europe
             (KeyCode::Comma, ",", ",", NONE, Command::NameWindow),
             (KeyCode::Digit4, "4", "$", ModifiersState::SHIFT, Command::NameSession),
+            (KeyCode::KeyL, "l", "\u{c}", CONTROL, Command::Panel),
+            (KeyCode::KeyS, "s", "s", NONE, Command::Panel),
+            (KeyCode::KeyW, "w", "w", NONE, Command::Panel),
             (KeyCode::KeyX, "x", "x", NONE, Command::Sleep),
             (KeyCode::Digit7, "7", "&", ModifiersState::SHIFT, Command::End),
         ] {
@@ -193,7 +200,7 @@ mod tests {
             (KeyCode::Digit0, "0", "0", NONE),
             (KeyCode::KeyC, "c", "C", ModifiersState::SHIFT),
             (KeyCode::KeyX, "x", "\u{18}", CONTROL),
-            (KeyCode::KeyL, "l", "\u{c}", CONTROL),
+            (KeyCode::KeyN, "n", "\u{e}", CONTROL),
         ] {
             assert_eq!(after_prefix(code, key, text, modifiers), Step::Taken, "{text}");
         }

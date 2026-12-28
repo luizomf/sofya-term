@@ -92,6 +92,8 @@ pub struct Run {
     pub font: CTFont,
     pub glyphs: Vec<u16>,
     pub places: Vec<CGPoint>,
+    /// Where the text of each glyph starts, in UTF-16 units.
+    pub starts: Vec<usize>,
 }
 
 pub struct Font {
@@ -380,7 +382,8 @@ pub fn shape(text: &str, font: &CTFont) -> Vec<Run> {
     let runs = typeset(text, font).glyph_runs();
     let runs = runs.iter().filter_map(|run| {
         let font = run.attributes()?.find(&attribute)?.downcast::<CTFont>()?;
-        Some(Run { font, glyphs: run.glyphs().into_owned(), places: run.positions().into_owned() })
+        let starts = run.string_indices().iter().map(|start| usize::try_from(*start).unwrap_or(0)).collect();
+        Some(Run { font, glyphs: run.glyphs().into_owned(), places: run.positions().into_owned(), starts })
     });
     runs.collect()
 }

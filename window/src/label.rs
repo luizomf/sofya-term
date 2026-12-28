@@ -3,8 +3,18 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use core_foundation::{
+    array::CFArray,
+    base::{CFType, TCFType as _},
+    dictionary::CFDictionary,
+    number::CFNumber,
+    string::CFString,
+};
 use core_graphics::geometry::CGPoint;
-use core_text::font::{self as system, CTFont, kCTFontSystemFontType};
+use core_text::{
+    font::{self as system, CTFont, kCTFontSystemFontType},
+    font_descriptor::new_from_attributes,
+};
 
 use sofya_wire::Rgb;
 
@@ -19,6 +29,48 @@ const MORE: &str = "…";
 /// between letters would vary.
 const PLACES: f64 = 4.0;
 
+/// How letters look, besides their size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Regular,
+    /// A little bolder.
+    Medium,
+    /// With digits that are all as wide as each other, for a column of numbers.
+    Digits,
+}
+
+/// The names of the attributes of a font, as the system's constants have them: those are not safe to read.
+const USAGE: &str = "NSCTFontUIUsageAttribute";
+const FEATURES: &str = "NSCTFontFeatureSettingsAttribute";
+/// The usage that the system's own font of medium weight has.
+const MEDIUM: &str = "CTFontMediumUsage";
+/// `kNumberSpacingType` and `kMonospacedNumbersSelector`.
+const DIGITS: [(&str, i32); 2] = [("CTFeatureTypeIdentifier", 6), ("CTFeatureSelectorIdentifier", 0)];
+
+impl Cut {
+    /// The system's own font, so large in pixels.
+    fn font(self, size: f64) -> CTFont {
+        let regular = system::new_ui_font_for_language(kCTFontSystemFontType, size, None);
+        let with = |name: &'static str, value: CFType| CFDictionary::from_CFType_pairs(&[(CFString::new(name), value)]);
+        match self {
+            Self::Regular => regular,
+            Self::Medium => {
+                let usage = with(USAGE, CFString::new(MEDIUM).as_CFType());
+                system::new_from_descriptor(&new_from_attributes(&usage), size)
+            }
+            Self::Digits => {
+                let feature = DIGITS.map(|(name, value)| (CFString::new(name), CFNumber::from(value)));
+                let features = CFArray::from_CFTypes(&[CFDictionary::from_CFType_pairs(&feature)]);
+                let digits = with(FEATURES, features.as_CFType()).to_untyped();
+                regular
+                    .copy_descriptor()
+                    .create_copy_with_attributes(digits)
+                    .map_or(regular, |descriptor| system::new_from_descriptor(&descriptor, size))
+            }
+        }
+    }
+}
+
 /// Which font, which glyph of it, and how many of those places it's from the start of a pixel.
 type Key = (String, u16, u8);
 
@@ -32,6 +84,8 @@ pub struct Labels {
 struct Letter {
     font: CTFont,
     glyph: u16,
+    /// Where its text starts, in UTF-16 units.
+    start: usize,
     from: f64,
     to: f64,
 }
@@ -39,7 +93,11 @@ struct Letter {
 impl Labels {
     /// `size` is in pixels.
     pub fn new(size: f32) -> Self {
-        Self { font: system::new_ui_font_for_language(kCTFontSystemFontType, size.into(), None), drawn: HashMap::new() }
+        Self::cut(size, Cut::Regular)
+    }
+
+    pub fn cut(size: f32, cut: Cut) -> Self {
+        Self { font: cut.font(size.into()), drawn: HashMap::new() }
     }
 
     /// Where to write in a box, for the capitals to be halfway down.
@@ -50,19 +108,46 @@ impl Labels {
 
     /// Writes `text` between these two, in the middle, or as much of it as fits.
     pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
-        let line = self.cut(text, right - left);
+        let line = self.shorten(text, right - left);
         let end = line.last().map_or(0.0, |letter| letter.to);
         self.write(line, left + (right - left - end) / 2.0, baseline, color)
     }
 
     /// The same, from the left.
     pub fn start(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
-        let line = self.cut(text, right - left);
+        let line = self.shorten(text, right - left);
         self.write(line, left, baseline, color)
     }
 
+    /// The same, with the characters at these places in another color. They're in order.
+    pub fn start_lit(
+        &mut self,
+        text: &str,
+        [left, right]: [f64; 2],
+        baseline: i16,
+        [color, lit]: [Rgb; 2],
+        places: &[usize],
+    ) -> Vec<Mark> {
+        if places.is_empty() {
+            return self.start(text, [left, right], baseline, color);
+        }
+        let mut starts = vec![0]; // of each character
+        for character in text.chars() {
+            starts.push(starts[starts.len() - 1] + character.len_utf16());
+        }
+        let is_lit = |start: usize| {
+            let place = starts.partition_point(|one| *one <= start).saturating_sub(1);
+            places.binary_search(&place).is_ok()
+        };
+        let line = self.shorten(text, right - left);
+        let letters = line.into_iter().filter_map(|letter| {
+            self.draw(&letter, left + letter.from, baseline, if is_lit(letter.start) { lit } else { color })
+        });
+        letters.collect()
+    }
+
     /// As much of `text` as fits, and an ellipsis if that isn't all.
-    fn cut(&self, text: &str, width: f64) -> Vec<Letter> {
+    fn shorten(&self, text: &str, width: f64) -> Vec<Letter> {
         let mut line = self.set(text);
         let end = |line: &[Letter]| line.last().map_or(0.0, |letter| letter.to);
         if end(&line) > width {
@@ -73,6 +158,7 @@ impl Labels {
             line.truncate(line.iter().take_while(|letter| letter.to <= room).count());
             let start = end(&line);
             line.extend(self.set(MORE).into_iter().map(|letter| Letter {
+                start: usize::MAX, // it's no part of the text
                 from: letter.from + start,
                 to: letter.to + start,
                 ..letter
@@ -103,12 +189,12 @@ impl Labels {
     fn set(&self, text: &str) -> Vec<Letter> {
         let runs = shape(text, &self.font);
         let mut letters: Vec<Letter> = vec![];
-        for Run { font, glyphs, places } in runs {
-            for (glyph, place) in glyphs.into_iter().zip(places) {
+        for Run { font, glyphs, places, starts } in runs {
+            for ((glyph, place), start) in glyphs.into_iter().zip(places).zip(starts) {
                 if let Some(before) = letters.last_mut() {
                     before.to = place.x;
                 }
-                letters.push(Letter { font: font.clone(), glyph, from: place.x, to: place.x });
+                letters.push(Letter { font: font.clone(), glyph, start, from: place.x, to: place.x });
             }
         }
         if let Some(last) = letters.last_mut() {
@@ -129,6 +215,7 @@ impl Labels {
                 font: letter.font.clone(),
                 glyphs: vec![letter.glyph],
                 places: vec![CGPoint::new(rest, 0.0)],
+                starts: vec![],
             }))
         };
         let image = Arc::clone(self.drawn.entry(key).or_insert_with(draw));
@@ -171,6 +258,34 @@ mod tests {
         let (cut, end) = labels.tail(&"abc".repeat(100), [10.0, 110.0], 40, WHITE);
         assert!((end - 110.0).abs() < 1.0 && width(&cut) <= 100 && cut[0].at[0] >= 9, "{end}");
         assert_eq!(labels.tail("", [10.0, 110.0], 40, WHITE), (vec![], 10.0));
+    }
+
+    #[test]
+    fn some_letters_have_another_color_whatever_is_around_them() {
+        const YELLOW: Rgb = [255, 255, 0];
+        let mut labels = Labels::new(25.0);
+        let mut lit = |text: &str, places: &[usize], room: f64| {
+            let letters = labels.start_lit(text, [0.0, room], 40, [WHITE, YELLOW], places);
+            letters.iter().map(|letter| if letter.color == YELLOW { '*' } else { '.' }).collect::<String>()
+        };
+        assert_eq!(lit("garden", &[0, 2], 500.0), "*.*...");
+        assert_eq!(lit("a 👋 b日", &[2, 5], 500.0), ".*.*", "a space has no ink, and an emoji is two units");
+        assert_eq!(lit("garden", &[], 500.0), "......");
+        let cut = lit("a title of some length", &(0..22).collect::<Vec<_>>(), 100.0);
+        assert!(cut.ends_with("*."), "but not the ellipsis: {cut}");
+    }
+
+    #[test]
+    fn a_column_of_numbers_and_a_name_have_letters_of_their_own() {
+        let width = |cut, text: &str| Labels::cut(28.0, cut).width(text);
+        assert!((width(Cut::Digits, "1") - width(Cut::Digits, "4")).abs() < 0.01);
+        assert!((width(Cut::Regular, "1") - width(Cut::Regular, "4")).abs() > 0.5);
+        let ink = |cut| {
+            let letters = Labels::cut(28.0, cut).start("l", [0.0, 100.0], 40, WHITE);
+            let pixels = &letters[0].image.as_ref().unwrap().image.pixels;
+            pixels.iter().map(|level| u32::from(*level)).sum::<u32>()
+        };
+        assert!(ink(Cut::Medium) > ink(Cut::Regular) * 11 / 10, "a little bolder");
     }
 
     #[test]

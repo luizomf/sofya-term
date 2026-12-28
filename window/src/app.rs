@@ -535,8 +535,13 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, Ok(()));
             }
             AppEvent::Dropped(id, text) => {
-                if let Some(window) = self.windows.iter().find(|window| window.id() == id) {
-                    window.paste(text);
+                if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+                    window.drop(text);
+                }
+            }
+            AppEvent::Folders(id, found) => {
+                if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+                    window.take_folders(found);
                 }
             }
         }
@@ -595,6 +600,17 @@ impl ApplicationHandler<AppEvent> for App {
             Some(Wish::GoBack) => {
                 let pane = window.view().pane.number;
                 let went = self.go_back(events, pane);
+                self.settle(events, went);
+            }
+            Some(Wish::Go { pane, new_tab }) => {
+                let from = (!new_tab).then_some(window.view().pane.number);
+                let went = self.show(events, pane, from);
+                self.settle(events, went);
+            }
+            Some(Wish::Begin { folder, new_tab }) => {
+                let from = (!new_tab).then_some(window.view().pane.number);
+                let request = SpawnRequest { folder: Some(folder), ..SpawnRequest::default() };
+                let went = begin(&self.list, request).and_then(|pane| self.show(events, pane.number, from));
                 self.settle(events, went);
             }
             Some(Wish::End) => {

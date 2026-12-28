@@ -72,6 +72,9 @@ pub struct Scene<'a> {
     pub origin: [i16; 2],
 }
 
+/// What goes over the scene, the last ones over the others.
+pub type Marks<'a> = [&'a [Mark]; 2];
+
 /// Something over the scene: a plain rectangle, or an image. In pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
@@ -175,7 +178,7 @@ impl Painter {
     }
 
     /// Paints `scene`, and `marks` over it, on the whole of `target`, which is `size` pixels.
-    pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: &[Mark]) {
+    pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) {
         let quads = self.prepare(size, scene, marks);
         self.pictures.prepare(scene.frame, size, scene.origin);
         let screen = self.screen(size, scene);
@@ -225,7 +228,7 @@ impl Painter {
     }
 
     /// Paints `scene` out of sight and returns its pixels, four bytes each.
-    pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>, marks: &[Mark]) -> Outcome<Vec<u8>> {
+    pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) -> Outcome<Vec<u8>> {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shot"),
@@ -268,7 +271,7 @@ impl Painter {
     /// Not through `Queue::write_buffer` or a texture: both copy with the GPU, and one copy a
     /// frame is enough for Metal's driver to hold 160 MB more. The CPU writes in place instead,
     /// and only what's new.
-    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>, marks: &[Mark]) -> wgpu::Buffer {
+    fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
         let mut emptied = false;
         self.glyphs.begin();
@@ -570,8 +573,8 @@ fn backgrounds(
 }
 
 /// Adds what goes over it.
-fn cover(marks: &[Mark], glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
-    for &Mark { at, size, color, ref image } in marks {
+fn cover(marks: Marks<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
+    for &Mark { at, size, color, ref image } in marks.into_iter().flatten() {
         quads.push(match image {
             None => Quad::solid(at, size, color),
             Some(Part { image, from }) => {
@@ -782,7 +785,7 @@ mod tests {
         let frame = Frame { cols: 80, cells: cells.collect(), ..Frame::default() };
         let count = u32::try_from(characters.len() / COLS).expect("a few");
         let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([width * 80, height * count], scene, &[]).expect("a picture");
+        let pixels = painter.shot([width * 80, height * count], scene, [&[]; 2]).expect("a picture");
         pixels.chunks((width * 80 * height * 4) as usize).map(<[u8]>::to_vec).collect()
     }
 
@@ -824,7 +827,7 @@ mod tests {
             [mark(0, None), mark(1, part(&ink, [1, 0])), mark(2, part(&ink, [2, 1])), mark(3, part(&blue, [0, 1]))];
         let frame = Frame::default();
         let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([4, 1], scene, &marks).expect("a picture");
+        let pixels = painter.shot([4, 1], scene, [&marks, &[]]).expect("a picture");
         let colors: Vec<_> = pixels.chunks(4).map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
         assert_eq!(colors, [[200, 100, 50], [0, 0, 0], [200, 100, 50], [0, 0, 255]]);
     }
@@ -852,7 +855,7 @@ mod tests {
         let frame =
             Frame { cols: 8, cells: cells.collect(), placements: placements.collect(), pictures, ..Frame::default() };
         let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([8 * width, 2 * height], scene, &[]).expect("a picture");
+        let pixels = painter.shot([8 * width, 2 * height], scene, [&[]; 2]).expect("a picture");
         let at = |col: u32, y: u32| {
             let start = ((y * 8 * width + col * width + width / 2) * 4) as usize;
             [pixels[start], pixels[start + 1], pixels[start + 2]]
@@ -878,7 +881,7 @@ mod tests {
                 ..Frame::default()
             };
             let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            let pixels = painter.shot([4, 1], scene, &[]).expect("a picture");
+            let pixels = painter.shot([4, 1], scene, [&[]; 2]).expect("a picture");
             pixels.chunks(4).map(|pixel| pixel[0]).collect::<Vec<_>>()
         };
         assert_eq!(show([4, 1], [[0, 0], [4, 1]]), [0, 100, 200, 40], "as it is");
@@ -923,7 +926,7 @@ mod tests {
             let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
             let started = std::time::Instant::now();
             let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            painter.paint(&view, [size.width, size.height], scene, &[]);
+            painter.paint(&view, [size.width, size.height], scene, [&[]; 2]);
             times.push(started.elapsed());
             painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
         }

@@ -165,7 +165,7 @@ pub fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Imag
 }
 
 /// How much of each pixel it covers.
-fn disc(radius: u16) -> Image {
+pub fn disc(radius: u16) -> Image {
     let (side, middle) = (2 * radius, f32::from(radius));
     let ink = |x: u16, y: u16| {
         let far = |at: u16| f32::from(at) + 0.5 - middle;

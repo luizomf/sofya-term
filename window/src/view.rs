@@ -200,6 +200,16 @@ impl View {
         (!self.title.is_empty()).then_some(self.title.as_str())
     }
 
+    /// What runs in front, by the name of its file. None while nobody knows.
+    pub fn program(&self) -> Option<&str> {
+        self.status.as_ref()?.programs.first().map(String::as_str)
+    }
+
+    /// The process of that.
+    pub fn front(&self) -> Option<u32> {
+        sofya_kernel::foreground(self.status.as_ref()?.shell?)
+    }
+
     /// Whether what runs there has windows of its own, and so Control B is for it. Nobody knows before the
     /// server says so.
     pub fn has_its_own_windows(&self) -> bool {

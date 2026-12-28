@@ -9,7 +9,7 @@ use std::{
     io::{self, LineWriter, Write},
     mem,
     ops::RangeInclusive,
-    path::Path,
+    path::{Path, PathBuf},
     slice,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -39,6 +39,7 @@ use crate::{
     memory,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
+    panel::{self, Found, Panel},
     prefix::{Command, Prefix, Press, Step},
     question::confirm_paste,
     quit::{self, end_one},
@@ -79,7 +80,7 @@ const ENTRIES: u32 = 20;
 const FADED: f32 = 0.45;
 
 /// What only the app can do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     Open,
     OpenTab,
@@ -96,6 +97,16 @@ pub enum Wish {
     Sleep,
     /// The session that the tab showed before.
     GoBack,
+    /// This pane, in the tab that shows it or in this one, or in a new one.
+    Go {
+        pane: u32,
+        new_tab: bool,
+    },
+    /// The same, with a new session in this folder.
+    Begin {
+        folder: PathBuf,
+        new_tab: bool,
+    },
     /// To read the settings again.
     Reload,
 }
@@ -160,6 +171,7 @@ pub struct TerminalWindow {
     grid: Size,
     prefix: Prefix,
     naming: Option<Naming>,
+    panel: Panel,
     /// What's kept for the next time isn't how things are.
     pub stale: bool,
     font_size: f32,
@@ -177,8 +189,12 @@ pub struct TerminalWindow {
     pace: Option<LineWriter<File>>,
     /// The part of a column and of a line the wheel has moved so far.
     wheel: [f32; 2],
+    /// The part of a pixel that it moved the list of the panel.
+    panel_wheel: f32,
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
+    /// The same from the corner of the window, while it's over the panel.
+    mouse: [f64; 2],
     /// The buttons that went down in the tab that shows.
     held: Vec<Button>,
     /// The address under it, while Command is down.
@@ -257,6 +273,7 @@ impl TerminalWindow {
             grid: Size { cols: 1, rows: 1, cell: [1; 2] },
             prefix: Prefix::default(),
             naming: None,
+            panel: Panel::default(),
             stale: true,
             font_size,
             modifiers: ModifiersState::empty(),
@@ -269,7 +286,9 @@ impl TerminalWindow {
             composing: String::new(),
             pace: None,
             wheel: [0.0; 2],
+            panel_wheel: 0.0,
             pointer: [0; 2],
+            mouse: [0.0; 2],
             held: vec![],
             address: None,
             caret: [0; 4],
@@ -277,6 +296,9 @@ impl TerminalWindow {
         };
         let tell = teller(proxy);
         opened.tabs.iter_mut().for_each(|tab| tab.listen(list, tell.clone()));
+        if saved.pinned {
+            opened.open_panel([true, false]);
+        }
         opened.enter(true);
         opened.area = opened.own_area();
         // Only now, or it would have no other size to go back to.
@@ -426,6 +448,7 @@ impl TerminalWindow {
         }
         self.view_mut().detach();
         self.naming = None;
+        self.leave_panel();
     }
 
     /// What there is to do in a window of a session that begins to show. One that sleeps wakes when its user
@@ -489,6 +512,9 @@ impl TerminalWindow {
         if self.chrome.name(rows, asked) {
             self.fit();
         }
+        if self.panel.follow(&self.tabs, self.tabs[self.current].view().pane.number) {
+            self.show_panel();
+        }
     }
 
     /// Changes in the rows what waited for the mouse to be still.
@@ -520,6 +546,11 @@ impl TerminalWindow {
         self.stale |= self.saved() != saved;
         if self.tabs.is_empty() {
             return;
+        }
+        if self.panel.is_open() {
+            let tell = teller(&self.proxy);
+            let hear = move |id, news| tell(AppEvent::Link(id, news));
+            self.panel.take(panes.to_vec(), &self.tabs, &self.list, hear);
         }
         if stays && front == Some(self.tab().id) {
             self.name(asked);
@@ -612,6 +643,7 @@ impl TerminalWindow {
             born: self.born,
             area: self.area,
             full_screen: self.entering.is_some() || self.window.fullscreen().is_some(),
+            pinned: self.panel.is_pinned(),
             front: self.current,
             tabs: self.tabs.iter().map(Tab::saved).collect(),
         }
@@ -651,7 +683,13 @@ impl TerminalWindow {
     pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
         let find = |tab: &Tab| tab.views.iter().position(|view| view.id == link && view.is_awake());
         let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some([index, find(tab)?]));
-        let Some(at @ [tab, index]) = found else { return Some(news) };
+        let Some(at @ [tab, index]) = found else {
+            let left = self.panel.hear(link, news);
+            if left.is_none() {
+                self.name(false);
+            }
+            return left;
+        };
         let shows = tab == self.current && index == self.tab().front;
         let here = shows && self.is_focused();
         let view = &mut self.tabs[tab].views[index];
@@ -726,6 +764,16 @@ impl TerminalWindow {
         self.send(&Request::Paste(text));
     }
 
+    /// What was dragged into the window is for whoever has the keyboard.
+    pub fn drop(&mut self, text: String) {
+        if self.panel.is_typing() {
+            self.panel.insert(&text);
+            self.show_panel();
+        } else {
+            self.paste(text);
+        }
+    }
+
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
         let touch = self.chrome.touch(&event);
         match touch {
@@ -751,6 +799,11 @@ impl TerminalWindow {
                 }
             }
             Touch::Search => self.type_in_search(true),
+            Touch::Panel => {
+                self.point_out(None);
+                return self.touch_panel(&event);
+            }
+            Touch::Away => self.leave_panel(),
         }
         if touch != Touch::Through {
             return None;
@@ -791,22 +844,19 @@ impl TerminalWindow {
                 self.seek_address();
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => return self.press(&event),
-            WindowEvent::Ime(Ime::Commit(text)) => {
-                self.composing.clear();
-                self.typed();
-                if self.is_searching() {
-                    self.insert_in_search(&text);
-                } else if self.view().notice().is_none() {
-                    self.send(&Request::Text(text));
-                }
-            }
+            WindowEvent::Ime(Ime::Commit(text)) => self.type_text(text),
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.composing = text;
+                if self.panel.is_typing() {
+                    self.panel.compose(&self.composing);
+                    self.place_caret();
+                }
                 self.show_search();
                 self.window.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
+                self.leave_rows();
                 let [left, top] = self.origin().map(f64::from);
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
                 let pointer = [x - left, y - top].map(|at| at.floor() as i32);
@@ -818,10 +868,28 @@ impl TerminalWindow {
                 self.seek_address();
             }
             WindowEvent::MouseInput { state, button, .. } => self.click(state, button),
-            WindowEvent::CursorLeft { .. } => self.point_out(None),
+            WindowEvent::CursorLeft { .. } => {
+                self.point_out(None);
+                self.leave_rows();
+            }
             _ => {}
         }
         None
+    }
+
+    /// From an input method, or from the list of emoji.
+    fn type_text(&mut self, text: String) {
+        self.composing.clear();
+        self.typed();
+        if self.panel.is_typing() {
+            self.panel.compose("");
+            self.panel.insert(&text);
+            self.show_panel();
+        } else if self.is_searching() {
+            self.insert_in_search(&text);
+        } else if self.view().notice().is_none() {
+            self.send(&Request::Text(text));
+        }
     }
 
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
@@ -836,15 +904,28 @@ impl TerminalWindow {
                 state: event.state,
                 repeat: event.repeat,
             };
-            let step = self.prefix.press(press, self.view().has_its_own_windows());
+            let in_panel = self.panel.is_typing();
+            let step = self.prefix.press(press, !in_panel && self.view().has_its_own_windows());
             self.chrome.show_waiting(self.prefix.is_waiting());
             match step {
                 Step::Through => {}
                 Step::Taken => return None,
+                // The others are for the window that shows, which its user may take for the one in the panel.
+                Step::Do(command) if in_panel && command != Command::Panel => return None,
                 Step::Do(command) => return self.command(command),
             }
         }
+        if self.panel.swallows(event) {
+            return None;
+        }
         let shortcut = keys::shortcut(event, self.modifiers);
+        if pressed && self.panel.is_typing() {
+            let wish = self.panel.press(event, self.modifiers, shortcut);
+            return self.grant(wish);
+        }
+        if pressed && matches!(shortcut, Some(Shortcut::Panel | Shortcut::Pin)) {
+            self.panel.hold(event.physical_key);
+        }
         // Those that type are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_searching() && matches!(one, Shortcut::Type(_))));
         if let Some(shortcut) = shortcut {
@@ -897,8 +978,148 @@ impl TerminalWindow {
             Command::MoveRight => self.swap(Some(front + 1)),
             Command::NameWindow => self.begin_naming(false),
             Command::NameSession => self.begin_naming(true),
+            Command::Panel => self.toggle_panel(),
         }
         None
+    }
+
+    /// Opens the panel, or gives it the keyboard, or has it leave.
+    fn toggle_panel(&mut self) {
+        if self.panel.is_typing() {
+            return self.leave_panel();
+        }
+        self.type_in_search(false);
+        if self.panel.is_open() {
+            self.catch_up(); // nobody may have told of the last change yet
+            self.panel.begin_typing();
+            self.show_panel();
+        } else {
+            self.open_panel([false, true]);
+        }
+        self.read_folders();
+        self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
+    }
+
+    fn toggle_pin(&mut self) {
+        match (self.panel.is_pinned(), self.panel.is_typing()) {
+            (true, false) => self.panel.close(),
+            (true, true) => self.panel.pin(false),
+            (false, true) => self.panel.pin(true),
+            (false, false) => {
+                self.open_panel([true, false]);
+            }
+        }
+        self.stale = true;
+        self.fit();
+    }
+
+    /// What it's to show comes from the list, and from the links that there are. Nothing here waits.
+    fn open_panel(&mut self, how: [bool; 2]) {
+        let panes = self.list.read().unwrap_or_else(|error| {
+            eprintln!("the list can't be read: {error}");
+            self.tabs.iter().flat_map(|tab| &tab.views).map(|view| view.pane.clone()).collect()
+        });
+        let tell = teller(&self.proxy);
+        let hear = move |id, news| tell(AppEvent::Link(id, news));
+        self.panel.open(how, panes, &self.tabs, self.view().pane.number, &self.list, hear);
+        self.show_panel();
+    }
+
+    fn read_folders(&mut self) {
+        let (tell, id) = (teller(&self.proxy), self.window.id());
+        self.panel.read_folders(move |found| tell(AppEvent::Folders(id, found)));
+    }
+
+    pub fn take_folders(&mut self, found: Found) {
+        self.panel.take_folders(found);
+        self.show_panel();
+    }
+
+    /// Gives the keyboard back to the terminal. A pinned one stays there.
+    fn leave_panel(&mut self) {
+        if self.panel.is_typing() {
+            self.panel.leave();
+            self.show_panel();
+            self.window.request_redraw();
+        }
+    }
+
+    /// Fits it in the window as it is now, and has it painted if there's something new.
+    fn show_panel(&mut self) {
+        let scale = scale(&self.window);
+        let top = row::height(self.chrome.in_row(), scale);
+        let aside = self.panel.fit(panel::Place { size: self.size, top, scale });
+        self.chrome.show_panel(self.panel.area().map(|area| (area, self.panel.floats())), aside);
+        if self.panel.is_stale() {
+            self.window.request_redraw();
+        }
+        self.place_caret();
+    }
+
+    /// The mouse isn't over it.
+    fn leave_rows(&mut self) {
+        if self.panel.forget_mouse() {
+            self.window.request_redraw();
+        }
+    }
+
+    /// What the mouse does over the panel.
+    fn touch_panel(&mut self, event: &WindowEvent) -> Option<Wish> {
+        let wish = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = (*position).into();
+                self.panel.point(self.mouse);
+                panel::Wish::Nothing
+            }
+            WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
+                let wish = self.panel.click(self.mouse, self.modifiers.super_key());
+                if self.panel.is_typing() {
+                    self.type_in_search(false);
+                }
+                wish
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let down = match delta {
+                    MouseScrollDelta::LineDelta(_, notches) => {
+                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.grid.cell[1])
+                    }
+                    #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
+                    MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => *y as f32,
+                };
+                self.panel_wheel -= down;
+                let whole = self.panel_wheel.trunc();
+                self.panel_wheel -= whole;
+                #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels at a time")]
+                self.panel.scroll(whole as i32);
+                panel::Wish::Nothing
+            }
+            _ => panel::Wish::Nothing,
+        };
+        self.grant(wish)
+    }
+
+    /// Does what was asked for in the panel, and leaves the rest to the app.
+    fn grant(&mut self, wish: panel::Wish) -> Option<Wish> {
+        match wish {
+            panel::Wish::Nothing => {
+                self.show_panel();
+                None
+            }
+            panel::Wish::Leave => {
+                self.leave_panel();
+                None
+            }
+            panel::Wish::Obey(shortcut) => self.obey(shortcut),
+            // Before anything else, or a window that takes long to begin would leave it there.
+            panel::Wish::Go { pane, new_tab } => {
+                self.leave_panel();
+                Some(Wish::Go { pane, new_tab })
+            }
+            panel::Wish::Begin { folder, new_tab } => {
+                self.leave_panel();
+                Some(Wish::Begin { folder, new_tab })
+            }
+        }
     }
 
     fn begin_naming(&mut self, session: bool) {
@@ -964,7 +1185,14 @@ impl TerminalWindow {
             Shortcut::Copy => self.send(&Request::Copy),
             Shortcut::Paste => {
                 if let Some(text) = sofya_insert::copied() {
-                    if self.is_searching() { self.insert_in_search(&text) } else { self.paste(text) }
+                    if self.panel.is_typing() {
+                        self.panel.insert(&text);
+                        self.show_panel();
+                    } else if self.is_searching() {
+                        self.insert_in_search(&text);
+                    } else {
+                        self.paste(text);
+                    }
                 }
             }
             Shortcut::Search => {
@@ -987,6 +1215,8 @@ impl TerminalWindow {
                 self.chrome.toggle_row();
                 self.fit();
             }
+            Shortcut::Panel => self.toggle_panel(),
+            Shortcut::Pin => self.toggle_pin(),
             Shortcut::Emoji => pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
@@ -1004,6 +1234,7 @@ impl TerminalWindow {
     /// Shows the theme and the font that the settings have by now, and a size if it's a new one.
     pub fn dress(&mut self, size: Option<f32>) {
         self.chrome.dress();
+        self.panel.dress();
         self.painter.renew_font();
         self.font_size = size.unwrap_or(self.font_size);
         self.fit();
@@ -1022,7 +1253,13 @@ impl TerminalWindow {
 
     /// The bar has the keyboard.
     fn is_searching(&self) -> bool {
-        self.naming.is_some() || self.view().search.as_ref().is_some_and(|search| search.typing)
+        !self.panel.is_typing()
+            && (self.naming.is_some() || self.view().search.as_ref().is_some_and(|search| search.typing))
+    }
+
+    /// The terminal has it.
+    fn is_in_terminal(&self) -> bool {
+        !self.is_searching() && !self.panel.is_typing()
     }
 
     /// Gives the keyboard to the bar, if there's one, or back to the terminal.
@@ -1133,6 +1370,7 @@ impl TerminalWindow {
         };
         let pressed = state == ElementState::Pressed;
         if pressed {
+            self.leave_panel();
             self.type_in_search(false);
             self.wait_for_key(false);
         }
@@ -1183,7 +1421,9 @@ impl TerminalWindow {
         let scale = scale(&self.window);
         let cell = self.painter.set_font_size(self.font_size * scale);
         let origin = self.origin();
-        let mut grid = grid_size(self.size, origin, cell);
+        self.show_panel();
+        let [width, high] = self.size;
+        let mut grid = grid_size([width.saturating_sub(self.panel.room()), high], origin, cell);
         let height = i32::from(cell[1]);
         // The last line is for the windows of the session, even with one: a second one moves nothing, and which
         // one it is can always be read.
@@ -1198,7 +1438,9 @@ impl TerminalWindow {
     /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
     /// input method suggests. When that's out of sight, it's where it was last seen.
     fn place_caret(&mut self) {
-        let caret = if self.is_searching() {
+        let caret = if let Some(caret) = self.panel.caret() {
+            caret.map(|length| u32::try_from(length).unwrap_or(0))
+        } else if self.is_searching() {
             self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
         } else {
             let Some(at) = self.view().frame().caret else { return };
@@ -1244,11 +1486,13 @@ impl TerminalWindow {
         let scene = Scene {
             frame: faded.as_ref().unwrap_or(&frame),
             cursor: look,
-            composing: if self.is_searching() { "" } else { &self.composing },
+            composing: if self.is_in_terminal() { &self.composing } else { "" },
             link: self.address.as_ref(),
             origin: origin(self.chrome.in_row(), scale(&self.window)),
         };
-        let fate = self.canvas.show(|sheet| self.painter.paint(sheet, self.size, scene, self.chrome.marks()));
+        let fate = self.canvas.show(|sheet| {
+            self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
+        });
         let parsing = frame.parsing;
         drop(frame);
         self.calm = Some(Instant::now() + CALM);
@@ -1264,14 +1508,14 @@ impl TerminalWindow {
 
     fn blinking(&self) -> bool {
         self.is_focused()
-            && !self.is_searching()
+            && self.is_in_terminal()
             && !self.hidden
             && self.view().frame().cursor.is_some_and(|cursor| cursor.blinking)
     }
 
     fn cursor_look(&self) -> CursorLook {
         let still = self.last_key.elapsed();
-        if !self.is_focused() || self.is_searching() {
+        if !self.is_focused() || !self.is_in_terminal() {
             CursorLook::Idle
         } else if self.blinking() && still < RESTLESS && still.as_millis() / BLINK.as_millis() % 2 == 1 {
             CursorLook::Hidden

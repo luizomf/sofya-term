@@ -33,6 +33,10 @@ pub enum Shortcut {
     Bar,
     /// The same for the row of tabs.
     Row,
+    /// Opens the panel with every session, or closes it.
+    Panel,
+    /// Has it stay there, or go.
+    Pin,
     /// Opens the list of emoji and symbols.
     Emoji,
     Minimize,
@@ -60,9 +64,10 @@ pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut>
     shortcut.filter(|shortcut| !event.repeat || may_repeat(*shortcut))
 }
 
-/// A key held down a little long doesn't end one shell after the other, nor close all the windows.
+/// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the
+/// panel come and go.
 const fn may_repeat(shortcut: Shortcut) -> bool {
-    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll)
+    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll | Shortcut::Panel | Shortcut::Pin)
 }
 
 /// What a letter with Command does when there's no window to take it.
@@ -82,6 +87,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("d") if command && modifiers.shift_key() => Shortcut::Bar,
         Logical::Character("b") if command && modifiers.shift_key() => Shortcut::Row,
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
+        Logical::Character("p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
@@ -119,6 +125,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("m") => Shortcut::Minimize,
         Logical::Character("n") => Shortcut::Open,
         Logical::Character("t") => Shortcut::OpenTab,
+        Logical::Character("p") => Shortcut::Panel,
         Logical::Character("9") => Shortcut::Tab(usize::MAX),
         Logical::Character(key) if matches!(key.as_bytes(), [b'1'..=b'8']) => {
             Shortcut::Tab(usize::from(key.as_bytes()[0] - b'1'))

@@ -23,6 +23,7 @@ mod link;
 mod memory;
 mod open;
 mod painter;
+mod panel;
 mod pictures;
 mod prefix;
 mod question;

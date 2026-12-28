@@ -210,7 +210,7 @@ fn name(line: &str) -> &str {
 }
 
 /// Where an ssh goes, by what it was started with. None if that doesn't look like the name of a host.
-fn host(arguments: &[OsString]) -> Option<&str> {
+pub fn host(arguments: &[OsString]) -> Option<&str> {
     let (program, mut words) = arguments.split_first().map(|(program, words)| (program, words.iter()))?;
     if name(program.to_str()?) != "ssh" {
         return None; // the one that was listed has just left, and this one took its number

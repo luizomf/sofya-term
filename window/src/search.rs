@@ -47,6 +47,11 @@ impl Search {
         &self.text
     }
 
+    /// The next letter takes the place of the text.
+    pub const fn is_selected(&self) -> bool {
+        self.all
+    }
+
     /// Takes the keyboard, with what was there ready to be typed over.
     pub const fn focus(&mut self) {
         (self.typing, self.all) = (true, true);

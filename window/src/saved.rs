@@ -84,6 +84,9 @@ pub struct SavedWindow {
     /// Its own, which in full screen is the one it goes back to. None for wherever the system likes.
     pub area: Option<Area>,
     pub full_screen: bool,
+    /// Its panel stays there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     /// Which of the tabs is.
     pub front: usize,
     pub tabs: Vec<SavedTab>,

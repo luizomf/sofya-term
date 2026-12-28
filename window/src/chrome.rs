@@ -61,6 +61,10 @@ pub enum Touch {
     MoveWindow { window: u64, left: Vec<u64> },
     /// A click on the bar that looks for something.
     Search,
+    /// The panel's.
+    Panel,
+    /// A click that isn't on the panel, which was over the terminal and closes.
+    Away,
 }
 
 /// What the mouse is on.
@@ -73,6 +77,7 @@ enum Under {
     Search,
     /// Over a tab too, when there are any.
     Handle,
+    Panel,
 }
 
 /// What goes where the mouse does while the button is down.
@@ -98,6 +103,10 @@ pub struct Chrome {
     floor: [i32; 2],
     /// Control B waits for its next key.
     waits: bool,
+    /// Where the panel is, and whether it's over the terminal.
+    panel: Option<([i32; 4], bool)>,
+    /// How much of the width is only the panel's.
+    aside: u32,
     /// Why there's nothing to type in.
     notice: Option<String>,
     wanted: Wanted,
@@ -118,8 +127,9 @@ pub struct Chrome {
     /// The handle shows.
     near: bool,
     under: Under,
-    /// Where it is.
+    /// Where it is, and whether it's still in the window.
     mouse: LogicalPosition<f64>,
+    inside: bool,
     /// Where a button went down on the handle, over a tab. Nobody knows yet whether that's a click
     /// for the tab.
     pressed: Option<LogicalPosition<f64>>,
@@ -161,6 +171,8 @@ impl Chrome {
             unsure: false,
             floor: [0; 2],
             waits: false,
+            panel: None,
+            aside: 0,
             notice: None,
             wanted: Wanted::Shown,
             progress: None,
@@ -173,6 +185,7 @@ impl Chrome {
             near: false,
             under: Under::Terminal,
             mouse: LogicalPosition::new(0.0, 0.0),
+            inside: false,
             pressed: None,
             dragged: None,
             lent: 0,
@@ -241,6 +254,25 @@ impl Chrome {
         }
     }
 
+    /// Where the panel is, if it shows, whether it floats over the terminal, and how much of the width is only its.
+    pub fn show_panel(&mut self, panel: Option<([i32; 4], bool)>, aside: u32) {
+        if aside != self.aside {
+            self.aside = aside;
+            self.drawn = None;
+        }
+        if panel != self.panel {
+            self.panel = panel;
+            self.window.request_redraw();
+            // The mouse may be over something else now, without having moved.
+            self.approach(self.inside.then_some(self.mouse));
+        }
+    }
+
+    /// The width without the panel's part.
+    fn width(&self) -> u32 {
+        self.window.inner_size().width.saturating_sub(self.aside)
+    }
+
     /// Finds how much room each window of the session takes.
     fn measure(&mut self) {
         let height = self.floor[1];
@@ -294,8 +326,8 @@ impl Chrome {
 
     /// Where the bar that looks for something goes: its corner and its size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
-        let Row { tabs, width, scale } = self.row();
-        search::area(width, row::height(tabs, scale), scale)
+        let Row { tabs, scale, .. } = self.row();
+        search::area(self.width(), row::height(tabs, scale), scale)
     }
 
     /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
@@ -337,6 +369,7 @@ impl Chrome {
     pub fn touch(&mut self, event: &WindowEvent) -> Touch {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
+                self.inside = true;
                 let mouse = position.to_logical(self.window.scale_factor());
                 // winit says where it is with each click too.
                 if mouse != self.mouse {
@@ -352,9 +385,15 @@ impl Chrome {
                     return self.pull(dragged);
                 }
                 self.approach(Some(self.mouse));
-                if self.under == Under::Terminal { Touch::Through } else { Touch::Taken }
+                match self.under {
+                    Under::Terminal => Touch::Through,
+                    Under::Panel => Touch::Panel,
+                    _ => Touch::Taken,
+                }
             }
+            WindowEvent::MouseWheel { .. } if self.under == Under::Panel => Touch::Panel,
             WindowEvent::CursorLeft { .. } => {
+                self.inside = false;
                 self.approach(None);
                 Touch::Through
             }
@@ -391,6 +430,12 @@ impl Chrome {
     }
 
     fn press(&mut self, button: MouseButton) -> Touch {
+        if self.under == Under::Panel {
+            return Touch::Panel;
+        }
+        if self.panel.is_some_and(|(_, floats)| floats) {
+            return Touch::Away;
+        }
         let target = self.target().filter(|_| button == MouseButton::Left);
         if mem::take(&mut self.unsure) {
             return Touch::Taken; // it was aimed at what was there before
@@ -411,7 +456,7 @@ impl Chrome {
                 return Touch::Window(id);
             }
             (Under::Search, _) => return Touch::Search,
-            (Under::Tabs, None) | (Under::Windows, _) => {}
+            (Under::Tabs, None) | (Under::Windows | Under::Panel, _) => {}
             // It may be a click for the tab.
             (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),
             (Under::Handle, _) => self.grab(),
@@ -425,7 +470,7 @@ impl Chrome {
 
     fn strip(&self) -> Strip<'_> {
         let [top, height] = self.floor;
-        Strip { lengths: &self.lengths, width: self.window.inner_size().width, scale: self.scale(), top, height }
+        Strip { lengths: &self.lengths, width: self.width(), scale: self.scale(), top, height }
     }
 
     /// The tab or the window under the mouse, as what a click there is.
@@ -449,7 +494,7 @@ impl Chrome {
             if has_row || self.search.is_some() || self.address.is_some() || self.notice.is_some() {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                let area = self.search_area();
+                let (area, room) = (self.search_area(), self.width());
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
@@ -457,6 +502,7 @@ impl Chrome {
                 }
                 if let Some(notice) = &self.notice {
                     let top = i32::from(row::height(row.tabs, row.scale));
+                    let row = Row { width: room, ..row };
                     marks.extend(announce(notice, [top, self.floor[0]], &row, look));
                 }
                 if let Some(search) = &self.search {
@@ -464,7 +510,7 @@ impl Chrome {
                 }
                 if let Some((address, at_top)) = &self.address {
                     let top = at_top.then(|| row::height(row.tabs, row.scale));
-                    marks.extend(address::marks(address, size.into(), top, row.scale, look));
+                    marks.extend(address::marks(address, [room, size.height], top, row.scale, look));
                 }
             }
             // There's one from the first time that the window knew its size.
@@ -501,11 +547,14 @@ impl Chrome {
     fn approach(&mut self, at: Option<LogicalPosition<f64>>) {
         let at = at.filter(|_| self.lent == 0);
         let target = at.and_then(|_| self.target());
+        let on_panel = at.is_some_and(|at| self.is_on_panel(at));
         let on_search = at.is_some_and(|at| self.search.is_some() && self.is_on_search(at));
         let at = at.filter(|_| !self.bar && !self.is_full_screen());
         let width = self.window.inner_size().to_logical::<f64>(self.window.scale_factor()).width;
         let near = at.is_some_and(|at| at.y < NEAR);
-        let under = if at.is_some_and(|at| is_on_handle(at, width)) {
+        let under = if on_panel {
+            Under::Panel
+        } else if at.is_some_and(|at| is_on_handle(at, width)) {
             Under::Handle
         } else if matches!(target, Some(Touch::Tab(_))) {
             Under::Tabs
@@ -531,9 +580,11 @@ impl Chrome {
     }
 
     fn is_on_search(&self, at: LogicalPosition<f64>) -> bool {
-        let [x, y]: [f64; 2] = at.to_physical::<f64>(self.window.scale_factor()).into();
-        let [left, top, width, height] = self.search_area().map(f64::from);
-        (left..left + width).contains(&x) && (top..top + height).contains(&y)
+        is_in(self.search_area(), at.to_physical::<f64>(self.window.scale_factor()).into())
+    }
+
+    fn is_on_panel(&self, at: LogicalPosition<f64>) -> bool {
+        self.panel.is_some_and(|(area, _)| is_in(area, at.to_physical::<f64>(self.window.scale_factor()).into()))
     }
 
     /// Moves the window, or does what a double click on a bar does on this Mac.
@@ -555,6 +606,12 @@ impl Chrome {
             eprintln!("the window can't be moved: {error}");
         }
     }
+}
+
+/// `area` is a corner and a size.
+fn is_in(area: [i32; 4], [x, y]: [f64; 2]) -> bool {
+    let [left, top, width, height] = area.map(f64::from);
+    (left..left + width).contains(&x) && (top..top + height).contains(&y)
 }
 
 /// For a title that can be read.

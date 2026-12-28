@@ -1,0 +1,930 @@
+//! The panel at the right: every session with its windows, and a search that goes to any of them. What's here
+//! is what it's doing, and its keys and its mouse. What it lists is in `rows.rs`, how it looks in `look.rs`, and
+//! nothing here waits for a server or for a disk.
+//!
+//! While it's closed there's nothing of it but its letters, in case it opens again.
+
+mod find;
+mod folders;
+mod look;
+mod rows;
+
+use std::{env, path::Path};
+
+pub use folders::Found;
+use look::{Field, Frame, Look, Plan, Shown};
+use rows::{Entry, Item, Rows, Session, Step};
+use sofya_panes::{List, Pane, index, sessions};
+use winit::{
+    event::{ElementState, KeyEvent},
+    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
+};
+
+use crate::{
+    keys::Shortcut,
+    link::News,
+    painter::Mark,
+    quit::host,
+    search::{Search, Wanted},
+    tab::Tab,
+    view::View,
+};
+
+/// What the terminal has to keep beside a pinned one, in logical pixels: some forty columns. With less than that
+/// the panel goes over it, and only while it has the keyboard.
+const LEAST_BESIDE: f32 = 360.0;
+/// In rows.
+const PAGE: isize = 10;
+
+/// Where the window lets the panel be.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    /// Of the window, in pixels.
+    pub size: [u32; 2],
+    /// Where its tabs end.
+    pub top: i16,
+    pub scale: f32,
+}
+
+/// What its user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Nothing,
+    /// To give the keyboard back, and to close if it isn't pinned.
+    Leave,
+    /// To go to this pane, in a new tab or in the one that shows.
+    Go {
+        pane: u32,
+        new_tab: bool,
+    },
+    /// To begin a session in this folder.
+    Begin {
+        folder: std::path::PathBuf,
+        new_tab: bool,
+    },
+    /// Something that the window does.
+    Obey(Shortcut),
+}
+
+#[derive(Default)]
+pub struct Panel {
+    open: Option<Open>,
+    look: Option<Look>,
+    folders: folders::Folders,
+    /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
+    held: Vec<PhysicalKey>,
+    place: Place,
+}
+
+/// A pane that is awake and has no tab in this window, and whether there's a way to hear from it.
+struct Other {
+    view: View,
+    /// Its server is of another version, or in some trouble. All that's known is that it's there.
+    is_mute: bool,
+}
+
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
+struct Open {
+    pinned: bool,
+    typing: bool,
+    field: Search,
+    /// What an input method has yet to finish.
+    composing: String,
+    rows: Rows,
+    /// The list, as it was last read.
+    panes: Vec<Pane>,
+    others: Vec<Other>,
+    hover: Option<Item>,
+    /// What's under the mouse changed by itself since it moved, so a click takes none.
+    unsure: bool,
+    scroll: i32,
+    /// The cursor moved, so the list goes where it is. Otherwise it stays where the wheel left it.
+    follows: bool,
+    plan: Plan,
+    frame: Frame,
+    /// What to paint, until something changes.
+    drawn: Option<Vec<Mark>>,
+}
+
+impl Panel {
+    pub const fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// It has the keyboard.
+    pub fn is_typing(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.typing)
+    }
+
+    /// It stays when its user goes somewhere else.
+    pub fn is_pinned(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.pinned)
+    }
+
+    /// Opens it, with the keyboard if it's `typing`. `tell` hears of the folders, from other threads.
+    pub fn open(
+        &mut self,
+        [pinned, typing]: [bool; 2],
+        panes: Vec<Pane>,
+        tabs: &[Tab],
+        here: u32,
+        list: &List,
+        hear: impl Fn(u64, News) + Clone + Send + 'static,
+    ) {
+        self.open = Some(Open {
+            pinned,
+            typing,
+            field: Search::default(),
+            composing: String::new(),
+            rows: Rows::default(),
+            panes: vec![],
+            others: vec![],
+            hover: None,
+            unsure: false,
+            scroll: 0,
+            follows: true,
+            plan: Plan::default(),
+            frame: Frame::default(),
+            drawn: None,
+        });
+        self.take(panes, tabs, list, hear);
+        self.follow(tabs, here);
+        self.sort();
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    pub fn pin(&mut self, pinned: bool) {
+        if let Some(open) = &mut self.open {
+            open.pinned = pinned;
+        }
+        self.settle();
+    }
+
+    /// Takes the keyboard. Its rows may have another order from then on.
+    pub fn begin_typing(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.typing = true;
+        }
+        self.sort();
+    }
+
+    /// Gives the keyboard back. What isn't pinned closes.
+    pub fn leave(&mut self) {
+        let Some(open) = &mut self.open else { return };
+        if !open.pinned {
+            return self.close();
+        }
+        open.typing = false;
+        open.field = Search::default();
+        open.composing.clear();
+        open.rows.look_for("");
+        self.settle();
+    }
+
+    fn sort(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.rows.sort();
+            (open.scroll, open.follows) = (0, true);
+            (open.hover, open.unsure) = (None, false);
+        }
+        self.settle();
+    }
+
+    /// Looks for the folders where a session could begin. What was found before shows meanwhile.
+    pub fn read_folders(&mut self, tell: impl Fn(Found) + Clone + Send + 'static) {
+        if let Some(open) = &self.open {
+            let home = env::home_dir();
+            self.folders.read(&folders_of(&open.panes), home.as_deref(), tell);
+        }
+    }
+
+    pub fn take_folders(&mut self, found: Found) {
+        self.folders.take(found);
+        self.change(|_| {});
+    }
+
+    /// Takes the list as it is now, and links to those awake that have no tab here: nothing else tells how they
+    /// are.
+    pub fn take(
+        &mut self,
+        panes: Vec<Pane>,
+        tabs: &[Tab],
+        list: &List,
+        hear: impl Fn(u64, News) + Clone + Send + 'static,
+    ) {
+        let Some(open) = &mut self.open else { return };
+        let mut before = std::mem::take(&mut open.others);
+        for pane in &panes {
+            if tabs.iter().any(|tab| tab.has(pane.number)) {
+                continue;
+            }
+            let at = before.iter().position(|other| other.view.pane.number == pane.number);
+            let mut view = at.map_or_else(|| View::new(pane.clone()), |at| before.swap_remove(at).view);
+            view.pane = pane.clone();
+            let is_mute = view.find(list, hear.clone()).is_err();
+            if is_mute || view.is_awake() {
+                open.others.push(Other { view, is_mute });
+            }
+        }
+        open.panes = panes;
+    }
+
+    /// Takes how the windows are by now. Returns whether anything of it shows.
+    pub fn follow(&mut self, tabs: &[Tab], here: u32) -> bool {
+        let Some(open) = &self.open else { return false };
+        let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
+        let views: Vec<_> = of_tabs.chain(open.others.iter().map(|other| (&other.view, true))).collect();
+        let entry = |pane: &Pane| {
+            let found = views.iter().find(|(view, _)| view.pane.number == pane.number);
+            let (name, title) = describe(pane, found.map(|(view, _)| *view));
+            Entry {
+                pane: pane.number,
+                number: index(&open.panes, pane),
+                name,
+                title,
+                awake: found.is_some_and(|(_, awake)| *awake),
+                rang: found.is_some_and(|(view, _)| view.rang),
+                printed: found.is_some_and(|(view, _)| view.printed),
+                here: pane.number == here,
+                visited: pane.visited,
+            }
+        };
+        let session = |name: &str| Session {
+            name: name.into(),
+            entries: sofya_panes::session(&open.panes, name).map(entry).collect(),
+        };
+        let now = sessions(&open.panes).into_iter().map(session).collect();
+        self.change(|rows| rows.follow(now))
+    }
+
+    /// Changes what's listed. The mouse may be over something else then.
+    fn change(&mut self, change: impl FnOnce(&mut Rows)) -> bool {
+        let Some(open) = &mut self.open else { return false };
+        let before = open.rows.groups().to_vec();
+        change(&mut open.rows);
+        open.rows.set_folders(self.folders.without(&folders_of(&open.panes)));
+        let after = open.rows.groups();
+        if after == before {
+            return false;
+        }
+        let items = |groups: &[rows::Group]| -> Vec<Item> {
+            groups.iter().flat_map(|group| &group.rows).map(|row| row.item.clone()).collect()
+        };
+        if items(after) != items(&before) {
+            (open.hover, open.unsure) = (None, true);
+        }
+        self.settle();
+        true
+    }
+
+    /// What came through a link of its own. Gives it back if it's of no such link.
+    pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
+        let others = self.open.iter_mut().flat_map(|open| &mut open.others);
+        let Some(Other { view, .. }) = others.into_iter().find(|other| other.view.id == link) else {
+            return Some(news);
+        };
+        match news {
+            News::Status(status) => {
+                view.rang = false; // it says so again, until somebody has been there
+                view.note(*status);
+            }
+            News::Bell => view.rang = true,
+            News::Over(_) => view.end(None),
+            // It has the mouse of nobody, and its notices are for those who have a tab.
+            _ => {}
+        }
+        if let Some(open) = &mut self.open {
+            open.others.retain(|other| other.is_mute || other.view.is_awake());
+        }
+        None
+    }
+
+    /// Fits it in the window, now that this or the panel changed. Returns how much of the width it takes from the
+    /// terminal, in pixels.
+    pub fn fit(&mut self, place: Place) -> u32 {
+        if place != self.place {
+            self.place = place;
+            self.settle();
+        }
+        self.room()
+    }
+
+    pub fn room(&self) -> u32 {
+        if !self.is_beside() {
+            return 0;
+        }
+        let far = (look::WIDTH + look::MARGIN) * self.place.scale;
+        crate::row::whole(far).unsigned_abs().into()
+    }
+
+    /// It has a place of its own, and not over the terminal.
+    fn is_beside(&self) -> bool {
+        let least = (2.0f32.mul_add(look::MARGIN, look::WIDTH) + LEAST_BESIDE) * self.place.scale;
+        self.is_pinned() && self.place.size[0] >= u32::from(crate::row::whole(least).unsigned_abs())
+    }
+
+    /// Where it is, if it shows: its corner and its size, in pixels.
+    pub fn area(&self) -> Option<[i32; 4]> {
+        self.open.as_ref().filter(|open| open.typing || self.is_beside()).map(|open| open.frame.area)
+    }
+
+    /// Over the terminal, until its user is done with it.
+    pub fn floats(&self) -> bool {
+        self.is_typing() && !self.is_beside()
+    }
+
+    /// Where whoever types is, in pixels.
+    pub fn caret(&self) -> Option<[i32; 4]> {
+        let (open, look) = (self.open.as_ref().filter(|open| open.typing)?, self.look.as_ref()?);
+        Some(open.frame.typing(&open.field(), look))
+    }
+
+    /// Finds where everything goes.
+    fn settle(&mut self) {
+        let fills = self.is_beside();
+        let Some(open) = &mut self.open else { return };
+        let Place { size, top, scale } = self.place;
+        if scale <= 0.0 {
+            return; // no window yet
+        }
+        let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
+        let size = size.map(|side| i32::try_from(side).unwrap_or(i32::MAX));
+        // As wide as it is, whatever is in it.
+        let width = Frame::new(size, top.into(), 0, fills, look).area[2];
+        open.plan = Plan::new(&open.rows, width, look);
+        open.frame = Frame::new(size, top.into(), open.plan.height, fills, look);
+        let view = open.frame.view();
+        let follows = std::mem::take(&mut open.follows) && open.typing;
+        if let Some(cursor) = open.rows.cursor().filter(|_| follows) {
+            open.scroll = open.plan.follow(&open.rows, cursor, open.scroll, view, look);
+        }
+        open.scroll = open.plan.limit(open.scroll, view, look);
+        open.drawn = None;
+    }
+
+    /// What to paint over all the rest.
+    pub fn marks(&mut self) -> &[Mark] {
+        let (is_there, is_beside) = (self.area().is_some(), self.is_beside());
+        let (Some(open), Some(look)) = (self.open.as_mut().filter(|_| is_there), &mut self.look) else { return &[] };
+        if open.drawn.is_none() {
+            let place = match open.rows.cursor() {
+                Some(Item::Folder(folder)) => Some(readable(folder)),
+                _ => None,
+            };
+            let shown = Shown {
+                rows: &open.rows,
+                field: &open.field(),
+                hover: open.hover.as_ref(),
+                is_beside,
+                is_pinned: open.pinned,
+                scroll: open.scroll,
+                place,
+            };
+            open.drawn = Some(look::marks(&shown, &open.plan, &open.frame, look));
+        }
+        open.drawn.as_deref().unwrap_or_default()
+    }
+
+    /// Whether this key is none of anybody's business but the panel's: the end of one that went down here, or one
+    /// that is still down since then.
+    pub fn swallows(&mut self, event: &KeyEvent) -> bool {
+        let typing = self.is_typing();
+        swallows(&mut self.held, typing, event.physical_key, event.state, event.repeat)
+    }
+
+    /// This one opened it, or closed it.
+    pub fn hold(&mut self, key: PhysicalKey) {
+        if !self.held.contains(&key) {
+            self.held.push(key);
+        }
+    }
+
+    pub fn press(&mut self, event: &KeyEvent, modifiers: ModifiersState, shortcut: Option<Shortcut>) -> Wish {
+        let key = event.key_without_modifiers();
+        self.press_key(&key, event.text.as_deref(), modifiers, shortcut, event.repeat)
+    }
+
+    fn press_key(
+        &mut self,
+        key: &Key,
+        typed: Option<&str>,
+        modifiers: ModifiersState,
+        shortcut: Option<Shortcut>,
+        repeat: bool,
+    ) -> Wish {
+        let Some(open) = &mut self.open else { return Wish::Nothing };
+        let (command, control) = (modifiers.super_key(), modifiers.control_key());
+        let is_plain = (modifiers & !ModifiersState::SHIFT).is_empty();
+        let step = match key.as_ref() {
+            Key::Named(NamedKey::Escape) => return Wish::Leave,
+            Key::Named(NamedKey::Enter) if control || modifiers.alt_key() || repeat => return Wish::Nothing,
+            Key::Named(NamedKey::Enter) => return go(open.rows.cursor(), command),
+            Key::Named(NamedKey::Tab) if is_plain => {
+                if modifiers.shift_key() {
+                    Step::Newer
+                } else {
+                    Step::Older
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) if is_plain => Step::Down(1),
+            Key::Named(NamedKey::ArrowUp) if is_plain => Step::Down(-1),
+            Key::Named(NamedKey::PageDown) => Step::Down(PAGE),
+            Key::Named(NamedKey::PageUp) => Step::Down(-PAGE),
+            Key::Named(NamedKey::ArrowDown | NamedKey::End) => Step::Last,
+            Key::Named(NamedKey::ArrowUp | NamedKey::Home) => Step::First,
+            Key::Named(NamedKey::ArrowRight) if is_plain && open.field.text().is_empty() => Step::Right(1),
+            Key::Named(NamedKey::ArrowLeft) if is_plain && open.field.text().is_empty() => Step::Right(-1),
+            // As in fzf, and in a shell.
+            Key::Character("n" | "j") if modifiers == ModifiersState::CONTROL => Step::Down(1),
+            Key::Character("p" | "k") if modifiers == ModifiersState::CONTROL => Step::Down(-1),
+            Key::Character("u") if modifiers == ModifiersState::CONTROL => {
+                return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER);
+            }
+            Key::Character("w") if modifiers == ModifiersState::CONTROL => {
+                return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::ALT);
+            }
+            Key::Named(NamedKey::Backspace) => return self.edit(key, None, modifiers),
+            _ => {
+                return match shortcut {
+                    Some(Shortcut::SelectAll | Shortcut::Search) => {
+                        open.field.focus();
+                        self.settle();
+                        Wish::Nothing
+                    }
+                    Some(Shortcut::Close) => Wish::Leave,
+                    Some(shortcut) if is_harmless(shortcut) => Wish::Obey(shortcut),
+                    Some(_) => Wish::Nothing,
+                    None => self.edit(key, typed, modifiers),
+                };
+            }
+        };
+        open.rows.go(step);
+        open.follows = true;
+        self.settle();
+        Wish::Nothing
+    }
+
+    fn edit(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wish {
+        let Some(open) = &mut self.open else { return Wish::Nothing };
+        if open.field.press(key, typed, modifiers) == Wanted::Search {
+            open.look();
+        }
+        self.settle();
+        Wish::Nothing
+    }
+
+    /// Pasted, dropped, or from an input method.
+    pub fn insert(&mut self, text: &str) {
+        if let Some(open) = &mut self.open {
+            open.field.insert(text);
+            open.look();
+        }
+        self.settle();
+    }
+
+    pub fn compose(&mut self, text: &str) {
+        if let Some(open) = &mut self.open {
+            text.clone_into(&mut open.composing);
+            open.drawn = None;
+        }
+    }
+
+    /// The mouse is here now, in pixels. Returns whether something looks different.
+    pub fn point(&mut self, at: [f64; 2]) -> bool {
+        let found = self.find(at);
+        let Some(open) = &mut self.open else { return false };
+        open.unsure = false;
+        let changes = found != open.hover;
+        if changes {
+            open.hover = found;
+            open.drawn = None;
+        }
+        changes
+    }
+
+    /// It's somewhere else.
+    pub fn forget_mouse(&mut self) -> bool {
+        self.open.as_mut().is_some_and(|open| {
+            let forgot = open.hover.take().is_some();
+            open.drawn = open.drawn.take().filter(|_| !forgot);
+            forgot
+        })
+    }
+
+    /// A click is what Enter would be there. One on the search gives it the keyboard.
+    pub fn click(&mut self, at: [f64; 2], new_tab: bool) -> Wish {
+        let found = self.find(at);
+        let Some(open) = &mut self.open else { return Wish::Nothing };
+        if std::mem::take(&mut open.unsure) {
+            return Wish::Nothing; // it was aimed at what was there before
+        }
+        if let Some(item) = found {
+            open.rows.point_to(item);
+            self.settle();
+            return self.open.as_ref().map_or(Wish::Nothing, |open| go(open.rows.cursor(), new_tab));
+        }
+        let [_, y] = whole(at);
+        if (open.frame.search[0]..open.frame.search[1]).contains(&y) {
+            if open.typing {
+                open.field.focus();
+            } else {
+                self.begin_typing();
+            }
+            self.settle();
+        }
+        Wish::Nothing
+    }
+
+    fn find(&self, at: [f64; 2]) -> Option<Item> {
+        let open = self.open.as_ref()?;
+        let [x, y] = whole(at);
+        let [left, _, _, _] = open.frame.area;
+        let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
+        shows.then(|| open.plan.find(&open.rows, [x - left, y - open.frame.list[0] + open.scroll]))?
+    }
+
+    /// The wheel moved the list this far down, in pixels.
+    pub fn scroll(&mut self, down: i32) {
+        let (Some(open), Some(look)) = (&mut self.open, &self.look) else { return };
+        let scroll = open.plan.limit(open.scroll.saturating_add(down), open.frame.view(), look);
+        if scroll != open.scroll {
+            (open.scroll, open.hover, open.drawn) = (scroll, None, None);
+        }
+    }
+
+    /// Takes the colors that the settings have by now.
+    pub fn dress(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.drawn = None;
+        }
+    }
+
+    /// Whether it has to be painted again.
+    pub fn is_stale(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.drawn.is_none())
+    }
+}
+
+impl Open {
+    fn field(&self) -> Field {
+        Field {
+            text: format!("{}{}", self.field.text(), self.composing),
+            all: self.field.is_selected() && self.composing.is_empty(),
+            typing: self.typing,
+        }
+    }
+
+    /// Finds what's in the field by now.
+    fn look(&mut self) {
+        self.rows.look_for(self.field.text());
+        (self.scroll, self.follows) = (0, true);
+        (self.hover, self.unsure) = (None, false);
+    }
+}
+
+/// `held` has the keys that went down in the panel. Each of them is the panel's until it's up, wherever the
+/// keyboard is by then: the Enter that went to a window, held a little long, isn't for its shell.
+fn swallows(held: &mut Vec<PhysicalKey>, typing: bool, key: PhysicalKey, state: ElementState, repeat: bool) -> bool {
+    let at = held.iter().position(|one| *one == key);
+    match (state, at) {
+        (ElementState::Released, Some(at)) => {
+            held.swap_remove(at);
+            true
+        }
+        // One from before the panel has whoever heard that it's down.
+        (ElementState::Released, None) => false,
+        (ElementState::Pressed, Some(_)) if repeat => !typing,
+        (ElementState::Pressed, None) if repeat => typing,
+        (ElementState::Pressed, at) => {
+            // Nobody said that it was up, as when another app had the keyboard meanwhile.
+            if let Some(at) = at {
+                held.swap_remove(at);
+            }
+            if typing {
+                held.push(key);
+            }
+            false
+        }
+    }
+}
+
+fn go(item: Option<&Item>, new_tab: bool) -> Wish {
+    match item {
+        Some(Item::Window(pane)) => Wish::Go { pane: *pane, new_tab },
+        Some(Item::Folder(folder)) => Wish::Begin { folder: folder.clone(), new_tab },
+        None => Wish::Nothing,
+    }
+}
+
+/// What the window does as well with the panel open. The others are for the terminal, and one that ends a shell or
+/// empties its screen would do it to a window that nobody is looking at.
+const fn is_harmless(shortcut: Shortcut) -> bool {
+    matches!(
+        shortcut,
+        Shortcut::Panel
+            | Shortcut::Pin
+            | Shortcut::Paste
+            | Shortcut::Bigger
+            | Shortcut::Smaller
+            | Shortcut::OwnSize
+            | Shortcut::Reload
+            | Shortcut::FullScreen
+            | Shortcut::Bar
+            | Shortcut::Row
+            | Shortcut::Emoji
+            | Shortcut::Minimize
+            | Shortcut::Open
+            | Shortcut::OpenTab
+            | Shortcut::Reopen
+            | Shortcut::Tab(_)
+            | Shortcut::NextTab
+            | Shortcut::PreviousTab
+    )
+}
+
+fn folders_of(panes: &[Pane]) -> Vec<&Path> {
+    panes.iter().filter_map(|pane| pane.folder.as_deref()).collect()
+}
+
+/// A folder as a prompt has it.
+fn readable(folder: &Path) -> String {
+    let home = env::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(|rest| Path::new("~").join(rest)));
+    sofya_panes::readable(&home.as_deref().unwrap_or(folder).to_string_lossy())
+}
+
+/// The name of a window, and what else there is to say of it. The name is its own, or else what runs there, and
+/// the rest is the title that the program gives, or the host where an ssh goes.
+fn describe(pane: &Pane, view: Option<&View>) -> (String, String) {
+    let program = view.and_then(View::program);
+    let name = if pane.name.is_empty() {
+        program.map_or_else(|| name_asleep(pane), sofya_panes::readable)
+    } else {
+        pane.name.clone()
+    };
+    let place = view.filter(|_| program == Some("ssh")).and_then(View::front).and_then(|process| {
+        let arguments = sofya_kernel::arguments(process)?;
+        host(&arguments).map(ToOwned::to_owned)
+    });
+    let title = place.or_else(|| view.and_then(View::own_title).map(|title| plain(title).to_owned()));
+    let title = title.filter(|title| !is_same(title, &pane.session) && !is_same(title, &name));
+    (name, title.unwrap_or_default())
+}
+
+/// What it runs when it wakes, or where its shell was, unless the session says so already.
+fn name_asleep(pane: &Pane) -> String {
+    let program = pane.runs().first().and_then(|program| Path::new(program).file_name());
+    let folder = Some(pane.label()).filter(|label| !is_same(label, &pane.session));
+    let program = program.map(|program| sofya_panes::readable(&program.to_string_lossy()));
+    program.or(folder).unwrap_or_else(|| "shell".into())
+}
+
+/// A title without the signs that it starts with, of which some programs change one many times a second.
+fn plain(title: &str) -> &str {
+    let text = |title: &'_ str| title.find(|one: char| one.is_alphanumeric() || "~/".contains(one));
+    let title = title.split_at(text(title).unwrap_or(title.len())).1;
+    // A letter may be a sign too, with a dash after it.
+    match title.split_once(" - ") {
+        Some((sign, rest)) if sign.chars().count() == 1 => rest.trim(),
+        _ => title.trim(),
+    }
+}
+
+/// Whether two names say the same: a session's can't have every character that a folder's has.
+fn is_same(one: &str, other: &str) -> bool {
+    let letters = |name: &str| name.replace('.', "_").to_lowercase();
+    letters(one) == letters(other)
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+fn whole(at: [f64; 2]) -> [i32; 2] {
+    at.map(|at| at.floor() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashSet, fs, os::unix::fs::DirBuilderExt as _, sync::Arc, time::Instant};
+
+    use winit::keyboard::KeyCode;
+
+    use super::*;
+    use crate::saved::SavedTab;
+
+    const NONE: ModifiersState = ModifiersState::empty();
+    const PLACE: Place = Place { size: [3400, 2100], top: 60, scale: 2.0 };
+
+    struct Stage {
+        panel: Panel,
+        panes: Vec<Pane>,
+        tabs: Vec<Tab>,
+        list: List,
+    }
+
+    impl Stage {
+        /// Sessions of three windows, all asleep, and a tab in the third window.
+        fn new(name: &str, sessions: u32) -> Self {
+            let folder = env::temp_dir().join(format!("sofya-panel-{name}-{}", std::process::id()));
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).unwrap();
+            let pane = |number: u32| Pane {
+                number,
+                session: format!("garden-{:02}", (number - 1) / 3),
+                name: ["code", "term", "notes"][(number as usize - 1) % 3].into(),
+                order: number,
+                visited: if number > 3 { 0 } else { number.into() },
+                ..Pane::default()
+            };
+            let panes: Vec<_> = (1..=sessions * 3).map(pane).collect();
+            let tab = SavedTab { session: "garden-00".into(), pane: 3, before: None };
+            let tabs = vec![Tab::new(&tab, &panes).unwrap()];
+            Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap() }
+        }
+
+        fn open(&mut self, how: [bool; 2]) {
+            self.panel.open(how, self.panes.clone(), &self.tabs, 3, &self.list, |_, _| ());
+            self.panel.fit(PLACE);
+        }
+
+        fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wish {
+            self.panel.press_key(key, typed, modifiers, None, false)
+        }
+
+        fn write(&mut self, text: &str) {
+            for letter in text.chars().map(String::from) {
+                assert_eq!(self.press(&Key::Character(letter.as_str().into()), Some(&letter), NONE), Wish::Nothing);
+            }
+        }
+
+        fn enter(&mut self) -> Wish {
+            self.press(&Key::Named(NamedKey::Enter), Some("\r"), NONE)
+        }
+    }
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            drop(fs::remove_dir_all(self.list.state()));
+        }
+    }
+
+    #[test]
+    fn letters_and_enter_right_after_it_opens_go_where_they_say() {
+        let mut stage = Stage::new("typed", 12);
+        stage.open([false, true]);
+        assert_eq!(stage.enter(), Wish::Go { pane: 2, new_tab: false }, "back to the last one");
+        stage.write("11 not");
+        assert_eq!(stage.enter(), Wish::Go { pane: 36, new_tab: false });
+        assert_eq!(
+            stage.press(&Key::Named(NamedKey::Enter), Some("\r"), ModifiersState::SUPER),
+            Wish::Go { pane: 36, new_tab: true }
+        );
+        stage.write("zzz");
+        assert_eq!(stage.enter(), Wish::Nothing, "there's no such window");
+        assert_eq!(stage.press(&Key::Character("u".into()), Some("\u{15}"), ModifiersState::CONTROL), Wish::Nothing);
+        assert_eq!(stage.enter(), Wish::Go { pane: 2, new_tab: false });
+        assert_eq!(stage.press(&Key::Named(NamedKey::Escape), Some("\u{1b}"), NONE), Wish::Leave);
+    }
+
+    #[test]
+    fn no_shortcut_reaches_the_window_behind_if_it_could_hurt_it() {
+        let mut stage = Stage::new("shortcuts", 2);
+        stage.open([false, true]);
+        let mut press = |shortcut| {
+            stage.panel.press_key(&Key::Character("x".into()), None, ModifiersState::SUPER, Some(shortcut), false)
+        };
+        for shortcut in [Shortcut::End, Shortcut::Clear, Shortcut::CloseAll, Shortcut::Copy] {
+            assert_eq!(press(shortcut), Wish::Nothing, "{shortcut:?}");
+        }
+        assert_eq!(press(Shortcut::Close), Wish::Leave, "only the panel closes");
+        assert_eq!(press(Shortcut::NextTab), Wish::Obey(Shortcut::NextTab));
+        let enter = Key::Named(NamedKey::Enter);
+        assert_eq!(stage.panel.press_key(&enter, None, NONE, None, true), Wish::Nothing, "held since before");
+    }
+
+    #[test]
+    fn a_key_that_went_down_in_the_panel_never_reaches_a_shell() {
+        use ElementState::{Pressed, Released};
+        let [enter, letter] = [KeyCode::Enter, KeyCode::KeyL].map(PhysicalKey::Code);
+        let mut held = vec![];
+        let mut swallow = |typing, key, state, repeat| swallows(&mut held, typing, key, state, repeat);
+        assert!(!swallow(true, letter, Released, false), "the program heard that it went down, before the panel");
+        assert!(!swallow(true, enter, Pressed, false), "it's the panel's");
+        assert!(!swallow(true, enter, Pressed, true));
+        // The panel is closed by now.
+        assert!(swallow(false, enter, Pressed, true), "still down");
+        assert!(swallow(false, enter, Released, false));
+        assert!(!swallow(false, enter, Pressed, false), "a new one is the shell's");
+        assert!(!swallow(false, enter, Pressed, true));
+        assert!(!swallow(false, enter, Released, false));
+        assert!(swallow(true, letter, Pressed, true), "and one held since before the panel doesn't write in it");
+        assert!(!swallow(true, letter, Pressed, false));
+        assert!(!swallow(false, letter, Pressed, false), "nobody said that it was up");
+        assert!(!swallow(false, letter, Released, false), "but that was long ago");
+    }
+
+    #[test]
+    fn a_pinned_one_takes_its_room_only_if_the_terminal_keeps_enough() {
+        let mut stage = Stage::new("pinned", 2);
+        stage.open([true, false]);
+        assert_eq!((stage.panel.room(), stage.panel.floats(), stage.panel.is_typing()), (1016, false, false));
+        let narrow = Place { size: [1500, 2100], ..PLACE };
+        assert_eq!((stage.panel.fit(narrow), stage.panel.area()), (0, None), "there's no room for both");
+        stage.panel.begin_typing();
+        assert!(stage.panel.floats() && stage.panel.area().is_some(), "but it's there when it's called");
+        stage.panel.leave();
+        assert!(stage.panel.is_pinned() && stage.panel.area().is_none());
+        assert_eq!(stage.panel.fit(PLACE), 1016);
+        stage.panel.pin(false);
+        stage.panel.begin_typing();
+        stage.panel.leave();
+        assert!(!stage.panel.is_open());
+        stage.open([false, true]);
+        assert_eq!((stage.panel.room(), stage.panel.floats()), (0, true), "over the terminal, which keeps its size");
+    }
+
+    #[test]
+    fn a_click_goes_to_what_was_under_the_mouse_and_not_to_what_has_just_come() {
+        let mut stage = Stage::new("mouse", 4);
+        stage.open([false, true]);
+        let [left, _, width, _] = stage.panel.area().unwrap();
+        let top = stage.panel.open.as_ref().unwrap().frame.list[0];
+        // The first line sleeps, under a heading, with its windows side by side.
+        let at = [f64::from(left + width / 2 - 40), f64::from(top + 2 * (6 + 26 + 11))];
+        assert!(stage.panel.point(at));
+        let Wish::Go { pane, .. } = stage.panel.click(at, false) else { panic!("there's nothing there") };
+        assert!(pane <= 3);
+        stage.panes.retain(|pane| pane.number > 3);
+        stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
+        assert!(stage.panel.follow(&[], 0));
+        assert_eq!(stage.panel.click(at, false), Wish::Nothing, "another one moved there");
+        assert!(stage.panel.point(at));
+        assert!(matches!(stage.panel.click(at, false), Wish::Go { pane: 4.., .. }));
+    }
+
+    /// What the painter keeps of a letter is found by where its picture is, and it never forgets one.
+    #[test]
+    fn opening_it_again_brings_no_new_pictures() {
+        let mut stage = Stage::new("again", 6);
+        let mut seen = HashSet::new();
+        let mut count = vec![];
+        for _ in 0..50 {
+            stage.open([false, true]);
+            stage.write("gar");
+            let images = stage.panel.marks().iter().filter_map(|mark| mark.image.as_ref());
+            seen.extend(images.map(|part| Arc::as_ptr(&part.image)));
+            stage.panel.close();
+            assert_eq!(stage.panel.marks().len(), 0);
+            count.push(seen.len());
+        }
+        assert!(count[0] > 10);
+        assert_eq!(count[0], count[49]);
+    }
+
+    #[test]
+    fn names_say_what_runs_there_and_titles_only_what_is_new() {
+        let pane = |name: &str, command: &[&str]| Pane {
+            session: "my_site".into(),
+            name: name.into(),
+            folder: Some("/x/my.site".into()),
+            command: command.iter().map(Into::into).collect(),
+            rerun: true,
+            ..Pane::default()
+        };
+        let name = |pane: &Pane| describe(pane, None).0;
+        assert_eq!(name(&pane("code", &["/bin/vim"])), "code");
+        assert_eq!(name(&pane("", &["/bin/vim", "notes"])), "vim");
+        assert_eq!(name(&pane("", &[])), "shell", "the folder is what the session says");
+        assert_eq!(name(&Pane { folder: Some("/x/attic".into()), ..pane("", &[]) }), "attic");
+        assert_eq!(plain("✳ Fix the door"), "Fix the door");
+        assert_eq!(plain("π - my.site"), "my.site");
+        assert_eq!(plain("~/garden"), "~/garden");
+        assert_eq!(plain("⠋ "), "");
+        assert_eq!(plain("a - b"), "b");
+        assert_eq!(plain("vim - notes"), "vim - notes");
+        assert!(is_same("my.site", "my_site") && !is_same("my.site", "site"));
+    }
+
+    #[test]
+    #[ignore = "it measures, and wants a release build"]
+    fn a_hundred_windows_open_and_answer_within_a_frame() {
+        let mut stage = Stage::new("hundred", 40);
+        let mut time = |what: &str, run: &mut dyn FnMut(&mut Stage)| {
+            let start = Instant::now();
+            run(&mut stage);
+            stage.panel.marks();
+            let took = start.elapsed();
+            println!("{what}: {took:?}");
+            took.as_millis()
+        };
+        time("the first time, with every letter to draw", &mut |stage| stage.open([false, true]));
+        let mut slowest = 0;
+        for _ in 0..5 {
+            slowest = slowest.max(time("open", &mut |stage| stage.open([false, true])));
+            slowest = slowest.max(time("one letter", &mut |stage| stage.write("g")));
+            slowest = slowest.max(time("one more", &mut |stage| stage.write("n")));
+        }
+        assert!(slowest < 8, "{slowest} ms");
+    }
+}

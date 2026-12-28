@@ -48,7 +48,7 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     }
     let frame = view.frame();
     let scene = Scene { frame: &frame, cursor: CursorLook::Active, composing: "", link: None, origin };
-    let pixels = painter.shot([width, height], scene, &[])?;
+    let pixels = painter.shot([width, height], scene, [&[]; 2])?;
     drop(frame);
     list.kill(view.pane.number)?; // it was only for the picture
     Ok(write_ppm(BufWriter::new(create(path)?), [width, height], &pixels)?)

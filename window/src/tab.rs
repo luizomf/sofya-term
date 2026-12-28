@@ -9,6 +9,7 @@ use crate::{
     door::{Ask, Caller},
     keys::Shortcut,
     link::News,
+    panel::Found,
     saved::{SavedTab, Spot},
     view::View,
 };
@@ -31,6 +32,8 @@ pub enum AppEvent {
     Called(String),
     /// By another `sofya`, which waits for the answer.
     Asked(Ask, Caller),
+    /// Where sessions could begin, for the panel of this window.
+    Folders(WindowId, Found),
     /// The user dragged this into the window.
     Dropped(WindowId, String),
 }
