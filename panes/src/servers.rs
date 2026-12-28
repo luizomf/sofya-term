@@ -116,9 +116,6 @@ impl List {
                 return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
             }
             thread::sleep(MOMENT);
-            if !self.has(pane.number) {
-                return Err(io::Error::new(ErrorKind::NotFound, format!("%{} ended", pane.number)));
-            }
             if left.is_some() && self.knock(pane.number)?.is_none() {
                 // It gave way to another, which has yet to answer or was on its way out.
                 server = self.spawn(program, pane, how)?;

@@ -139,7 +139,8 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
     Ok(kept.list.remove(kept.pane)?)
 }
 
-/// Whoever knocks hears that somebody is here, which is how the pane is known to be over, and nothing else.
+/// Whoever knocks hears that somebody is here, and nothing else: that's how the pane is known to be over, and how
+/// who started a command that was done at once knows that it ran.
 fn wait_for_the_end(listener: &UnixListener) {
     let end = Instant::now() + GRACE;
     while let Some(left) = end.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {

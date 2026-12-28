@@ -245,8 +245,7 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     })?;
     if shows || !command.is_empty() {
         let how = Start { command: &command, environment: Some(&environment), size: Some(size) };
-        // One that's gone already ran, and was done before anybody knocked.
-        list.start(&pane, how).map(drop).or_else(|error| if list.has(pane.number) { Err(error) } else { Ok(()) })?;
+        list.start(&pane, how)?;
     }
     if given.has('P') {
         let panes = list.read()?;
