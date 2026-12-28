@@ -1,9 +1,9 @@
 // Loaded into the app by tabs.rs: its windows never reach the screen or the Dock, and it's typed in by lines of the
 // standard input. `text ls` is that and Enter, and `prefix 7 x` is Control B and the key 7, which types an x.
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
-// of these three, `shift+command` or `control` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
+// of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
-// `size 700 640` is how wide and how high the window is from then on.
+// `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -78,6 +78,8 @@ static BOOL type(NSString *line) {
             }
         } else if ([words[0] isEqual:@"click"]) {
             click(view, words[1].doubleValue, words[2].doubleValue);
+        } else if ([words[0] isEqual:@"compose"]) {
+            [(id)view setMarkedText:words[1] selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
         } else if ([words[0] isEqual:@"size"]) {
             [window setContentSize:NSMakeSize(words[1].doubleValue, words[2].doubleValue)];
         } else if ([words[0] isEqual:@"copy"]) {
@@ -89,6 +91,7 @@ static BOOL type(NSString *line) {
             NSEventModifierFlags modifiers = control ? NSEventModifierFlagControl : 0;
             if (shift) modifiers |= NSEventModifierFlagShift;
             if ([held containsString:@"command"]) modifiers |= NSEventModifierFlagCommand;
+            if ([held containsString:@"option"]) modifiers |= NSEventModifierFlagOption;
             NSString *text = control ? [NSString stringWithFormat:@"%c", [letter characterAtIndex:0] & 0x1f] : letter;
             key(view, shift ? text.uppercaseString : text, letter, words[1].intValue, modifiers, [words[0] characterAtIndex:0]);
         } else {

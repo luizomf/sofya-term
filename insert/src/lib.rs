@@ -85,6 +85,13 @@ extern "C-unwind" fn insert(view: &NSView, selector: Sel, text: &AnyObject, plac
     }
 }
 
+/// Has the system forget an accent that waits for its letter, or whatever else is being composed: the next key begins
+/// anew. winit says so with an empty `Ime::Preedit`.
+pub fn stop_composing(view: &NSView) {
+    // SAFETY: a method of any view that takes text. winit's passes it on to the system.
+    let () = unsafe { msg_send![view, unmarkText] };
+}
+
 fn compose(view: &NSView, text: &AnyObject) {
     let nowhere = NSRange::new(NSNotFound.cast_unsigned(), 0);
     // SAFETY: winit's view has this method, which is how an input method shows what it composes.

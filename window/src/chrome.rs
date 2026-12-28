@@ -201,6 +201,13 @@ impl Chrome {
         }
     }
 
+    /// Has the system forget what an input method was composing.
+    pub fn stop_composing(&self) {
+        if let Some(view) = native(&self.window).and_then(|native| native.contentView()) {
+            sofya_insert::stop_composing(&view);
+        }
+    }
+
     /// `asked` tells whether its user did what changed them. Returns whether the terminal has another room.
     pub fn name(&mut self, rows: Rows, asked: bool) -> bool {
         self.change(|still| still.set(rows, asked, Instant::now()))

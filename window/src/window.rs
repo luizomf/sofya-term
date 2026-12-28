@@ -1034,6 +1034,7 @@ impl TerminalWindow {
     /// room beside the terminal, opens too: whoever presses the key sees no panel.
     fn toggle_pin(&mut self) {
         if self.panel.is_pinned() && self.panel.area().is_some() {
+            self.stop_composing();
             self.panel.close();
         } else {
             if !self.panel.is_typing() {
@@ -1071,9 +1072,17 @@ impl TerminalWindow {
     /// else brings a tab to the front, the rest of what they type would go to a shell.
     pub fn leave_panel(&mut self) {
         if self.panel.is_typing() {
+            self.stop_composing();
             self.panel.leave();
             self.show_panel();
             self.window.request_redraw();
+        }
+    }
+
+    /// An accent that waits for its letter in the panel is not for the letter that the terminal gets next.
+    fn stop_composing(&self) {
+        if self.panel.is_typing() && !self.composing.is_empty() {
+            self.chrome.stop_composing();
         }
     }
 

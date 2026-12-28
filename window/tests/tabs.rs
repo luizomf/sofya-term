@@ -568,6 +568,64 @@ fn tab_in_a_panel_just_opened_pinned_moves_in_it_and_never_reaches_the_shell() {
     app.until_pinned(true);
 }
 
+/// With releases told too: a program would hear of a key that went down here and up there.
+#[test]
+fn what_the_panel_has_no_use_for_reaches_no_shell() {
+    let mut app = App::open("odd");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    app.until_the_shell_answers();
+    app.say(r"text printf '\033[>3u'");
+    let there = app.write_down("first");
+    let heard = app.until_heard(&there, &["down 38 j command", "up 38 j command"], "[106;9");
+    let keys = [
+        "48 \t", // Tab
+        "48 \u{19} shift",
+        "123 \u{f702}", // the arrows
+        "124 \u{f703}",
+        "125 \u{f701}",
+        "126 \u{f700}",
+        "123 \u{f702} option",
+        "124 \u{f703} command",
+        "125 \u{f701} shift",
+        "116 \u{f72c}", // Page Up and Page Down
+        "121 \u{f72d}",
+        "115 \u{f729}", // Home and End
+        "119 \u{f72b}",
+        "117 \u{f728}", // Delete, forward and back
+        "51 \u{7f}",
+        "51 \u{7f} command",
+        "122 \u{f704}", // F1, F5 and F12
+        "96 \u{f708}",
+        "111 \u{f70f}",
+        "0 a control",
+        "2 d control",
+        "6 z control",
+        "11 b option",
+        "3 f option",
+        "36 enter control",
+        "40 k command",
+        "38 j command",
+        "9 v command",
+    ];
+    app.say("copy pasted");
+    app.pin_panel();
+    // With rows to walk along, and with none.
+    for typed in ["", "zzz"] {
+        app.say(&format!("keys {typed}"));
+        for key in keys {
+            app.say(&format!("down {key}"));
+            app.say(&format!("again {key}"));
+            app.say(&format!("up {key}"));
+        }
+    }
+    app.say("compose \u{b4}");
+    app.say("click 100 300");
+    app.say("keys e");
+    app.until_written(&there, &format!("{heard}e\u{1b}[101;1:3uend\n"));
+    app.until_pinned(true);
+}
+
 #[test]
 fn the_key_that_pins_the_panel_is_told_to_no_program() {
     let mut app = App::open("pinned");
