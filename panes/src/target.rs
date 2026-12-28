@@ -1,6 +1,13 @@
 //! How a pane is named in a command: `%17`, `session`, `session:2` or `session:name`.
 
+use std::str::FromStr;
+
 use crate::list::{Pane, current, index, session};
+
+/// Digits and nothing else: `parse` alone takes `+1` too.
+fn number<T: FromStr>(text: &str) -> Option<T> {
+    text.bytes().all(|byte| byte.is_ascii_digit()).then(|| text.parse().ok()).flatten()
+}
 
 /// Which window of its session a pane is, as `find` takes it: `notes:2`. While one of the list can't be read it's
 /// `notes:-`, since nobody knows whether that one comes before it.
@@ -13,25 +20,58 @@ pub fn address(panes: &[Pane], pane: &Pane) -> String {
 
 /// The same as `find`, for who may leave the session out: from a window of `notes`, `3` and `:3` are `notes:3`, as
 /// the row says it.
+///
+/// It's never the session `3` instead, which is `3:`, or a window that nobody meant would end.
 pub fn find_from<'a>(panes: &'a [Pane], target: &str, session: Option<&str>) -> Result<&'a Pane, String> {
-    let is_number = target.bytes().all(|byte| byte.is_ascii_digit()) && !target.is_empty();
     let window = target.strip_prefix(':').filter(|window| !window.is_empty());
-    let Some((session, window)) = session.zip(window.or_else(|| is_number.then_some(target))) else {
-        return find(panes, target);
-    };
-    let here = find(panes, &format!("{session}:{window}"));
-    if is_number && here.is_ok() && panes.iter().any(|pane| pane.session == target) {
-        return Err(format!("{target} is a session, and a window of this one: say {target}: or :{target}"));
+    let window = window.or_else(|| number::<usize>(target).map(|_| target));
+    let Some((session, window)) = session.zip(window) else { return find(panes, target) };
+    find(panes, &format!("{session}:{window}")).map_err(|why| {
+        let is_session = panes.iter().any(|pane| pane.session == target);
+        if is_session { format!("{why}; the session {target} is {target}:") } else { why }
+    })
+}
+
+/// The window so many places after this one, for `+1`, or before it, for `-1`. The row ends at both sides. None if
+/// that isn't what `target` says.
+#[must_use]
+pub fn find_beside<'a>(panes: &'a [Pane], target: &str, own: &Pane) -> Option<Result<&'a Pane, String>> {
+    let steps = target.strip_prefix(':').unwrap_or(target);
+    let is_back = steps.starts_with('-');
+    let steps: usize = number(steps.strip_prefix(['+', '-'])?)?;
+    let from = index(panes, own);
+    let place = if is_back { from.checked_sub(steps) } else { from.checked_add(steps) };
+    let found = place.and_then(|place| session(panes, &own.session).nth(place.checked_sub(1)?));
+    let found = found.ok_or_else(|| format!("{} has no window at {target}", address(panes, own)));
+    Some(check_places(panes, target).and(found))
+}
+
+/// The session that this names, if it names no window of it. A number alone may be a window of the one where
+/// it's typed.
+#[must_use]
+pub fn only_session(target: &str, is_inside: bool) -> Option<&str> {
+    let name = target.strip_prefix('=').unwrap_or(target);
+    match name.split_once(':') {
+        Some((name, window)) => window.is_empty().then_some(name),
+        None if name.starts_with('%') || is_inside && number::<usize>(target).is_some() => None,
+        None => Some(name),
     }
-    here.or_else(|why| if is_number { find(panes, target).map_err(|_| why) } else { Err(why) })
+}
+
+/// While one can't be read, nobody knows which place the others have: it may have been before them.
+fn check_places(panes: &[Pane], target: &str) -> Result<(), String> {
+    panes.iter().find(|pane| pane.damage.is_some()).map_or(Ok(()), |lost| {
+        let lost = lost.number;
+        Err(format!("%{lost} can't be read, and may have been {target}: say which one by its %NUMBER"))
+    })
 }
 
 /// The pane that this names, in a list that is in order. A session alone means the window that its user is
 /// in. Names are exact: one that's only the beginning of another names nothing.
 pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
     let target = target.strip_prefix('=').unwrap_or(target); // that's how tmux asks for an exact one
-    if let Some(number) = target.strip_prefix('%') {
-        let pane = number.parse().ok().and_then(|number: u32| panes.iter().find(|pane| pane.number == number));
+    if let Some(wanted) = target.strip_prefix('%') {
+        let pane = number(wanted).and_then(|number: u32| panes.iter().find(|pane| pane.number == number));
         return pane.ok_or_else(|| format!("there's no window {target}"));
     }
     let (name, window) = target.split_once(':').map_or((target, ""), |(name, window)| (name, window));
@@ -40,12 +80,8 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
     if window.is_empty() {
         return Ok(current);
     }
-    if let Ok(wanted) = window.parse::<usize>() {
-        // It may have been one of these, and then those after it have another place now.
-        if let Some(lost) = panes.iter().find(|pane| pane.damage.is_some()) {
-            let lost = lost.number;
-            return Err(format!("%{lost} can't be read, and may have been {target}: say which one by its %NUMBER"));
-        }
+    if let Some(wanted) = number::<usize>(window) {
+        check_places(panes, target)?;
         if let Some(pane) = session(panes, name).nth(wanted.wrapping_sub(1)) {
             return Ok(pane);
         }
@@ -88,6 +124,9 @@ mod tests {
             ("a:3", Some(9)),
             ("a:7", Some(12)),
             ("a:0", None),
+            ("a:+1", None),
+            ("a:-1", None),
+            ("%+2", None),
             ("a:x", Some(4)),
             ("a:y", None),
             ("a:z", None),
@@ -108,9 +147,12 @@ mod tests {
             ("2", Some(4)),
             (":2", Some(4)),
             (":3", Some(5)),
-            ("3", None), // which one?
+            ("3", Some(5)), // and not the session
             ("3:", Some(1)),
-            ("9", Some(7)),
+            ("9", None),
+            ("9:", Some(7)),
+            ("=9", Some(7)),
+            (":+1", None),
             ("a:3", Some(5)),
             ("%4", Some(4)),
             ("8", None),
@@ -120,7 +162,22 @@ mod tests {
             assert_eq!(find_from(&panes, target, Some("a")).ok().map(|pane| pane.number), number, "{target}");
         }
         assert_eq!(find_from(&panes, "8", Some("a")).unwrap_err(), "there's no window 8 in the session a");
-        assert_eq!(find_from(&panes, "2", None).unwrap_err(), "there's no session 2", "typed elsewhere");
+        let why = "there's no window 9 in the session a; the session 9 is 9:";
+        assert_eq!(find_from(&panes, "9", Some("a")).unwrap_err(), why);
+        assert_eq!(find_from(&panes, "9", None).unwrap().number, 7, "typed elsewhere");
+        assert_eq!(find_from(&panes, "2", None).unwrap_err(), "there's no session 2");
+        for (target, inside, session) in [
+            ("a", true, Some("a")),
+            ("=a", true, Some("a")),
+            ("9:", true, Some("9")),
+            ("9", true, None),
+            ("9", false, Some("9")),
+            (":3", true, None),
+            ("a:3", true, None),
+            ("%3", false, None),
+        ] {
+            assert_eq!(only_session(target, inside), session, "{target}");
+        }
         assert_eq!(address(&panes, &panes[3]), "a:3");
     }
 
@@ -132,5 +189,31 @@ mod tests {
             assert_eq!(find(&panes, target).ok().map(|pane| pane.number), number, "{target}");
         }
         assert_eq!(address(&panes, &panes[1]), "a:-");
+        assert_eq!(find_beside(&panes, "+1", &panes[0]).unwrap().ok(), None);
+        // The number of a window here is no reason to end another session's.
+        let panes = [pane(1, "a"), pane(4, "2"), Pane { damage: Some("half of it".into()), ..pane(5, "") }];
+        assert_eq!(find_from(&panes, "2", Some("a")).ok(), None);
+    }
+
+    #[test]
+    fn a_window_is_found_by_how_far_it_is_and_the_row_has_ends() {
+        let pane = |number, session: &str| Pane { number, session: session.into(), order: number, ..Pane::default() };
+        let panes = [pane(1, "a"), pane(2, "a"), pane(3, "a"), pane(4, "b")];
+        for (target, number) in [
+            ("+1", Some(3)),
+            (":+1", Some(3)),
+            ("-1", Some(1)),
+            ("+0", Some(2)),
+            ("+2", None),
+            ("-2", None),
+            ("-9", None),
+        ] {
+            let found = find_beside(&panes, target, &panes[1]).unwrap();
+            assert_eq!(found.ok().map(|pane| pane.number), number, "{target}");
+        }
+        assert_eq!(find_beside(&panes, "+2", &panes[1]).unwrap().unwrap_err(), "a:2 has no window at +2");
+        for target in ["1", "a", "", "+", "-", "+a", "++1", "a:+1", "%1"] {
+            assert!(find_beside(&panes, target, &panes[1]).is_none(), "{target}");
+        }
     }
 }
