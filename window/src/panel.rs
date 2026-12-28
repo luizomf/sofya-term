@@ -1,4 +1,4 @@
-//! The panel at the right: every session with its windows, and a search that goes to any of them. What's here
+//! The panel at the right: every window, the awake ones by last use, and a search that goes to any of them. What's here
 //! is what it's doing, and its keys and its mouse. What it lists is in `rows.rs`, how it looks in `look.rs`, and
 //! nothing here waits for a server or for a disk.
 //!
@@ -272,6 +272,10 @@ impl Panel {
                 number: if is_plain { 0 } else { index(&open.panes, pane) },
                 name: if is_plain { folder() } else { name },
                 title,
+                folder: found
+                    .and_then(|(view, _)| view.folder())
+                    .or_else(|| pane.folder.clone())
+                    .map_or_default(|folder| last_part(&readable(&folder))),
                 awake: found.is_some_and(|(_, awake)| *awake),
                 rang: found.is_some_and(|(view, _)| view.rang),
                 printed: found.is_some_and(|(view, _)| view.printed),
@@ -710,6 +714,11 @@ fn folders_of(panes: &[Pane]) -> Vec<&Path> {
 fn readable(folder: &Path) -> String {
     let home = env::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(|rest| Path::new("~").join(rest)));
     sofya_panes::readable(&home.as_deref().unwrap_or(folder).to_string_lossy())
+}
+
+/// Of a folder as a prompt has it: the rest of the path is what most of them share.
+fn last_part(folder: &str) -> String {
+    folder.rsplit('/').next().unwrap_or_default().into()
 }
 
 /// The name of a window, and what else there is to say of it. The name is its own, or else what runs there, and

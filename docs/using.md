@@ -210,10 +210,15 @@ program do is in [Permissions](permissions.md#typing-in-other-windows).
 
 ## The panel
 
-Command P opens it at the right, over the terminal. Type some letters of a session, a window or a title, and Enter goes
+Command P opens it at the right, over the terminal. Type some letters of a session or of a window, and Enter goes
 there: for a session called `garden`, `gar`, or `gar2` for its second window, or `gar notes` for the one with that name.
-The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes back to the window where you were before. The name of a session alone goes to the
-window of it that you used last and that is awake, other than the one where you are.
+The letters have to be in that order, with anything between them, and words in any order. With nothing typed, Enter goes
+back to the window where you were before. The name of a session alone goes to the window of it that you used last and
+that is awake, other than the one where you are.
+
+A window that isn't found by those is found by its folder, by the last part of it: `docs` finds a window that is in
+`~/work/docs`, and shows the folder where its title goes. There the letters have nothing between them, and those found
+this way come last. Titles are only to read: a search doesn't look at them.
 
 | | |
 | --- | --- |
@@ -223,17 +228,19 @@ window of it that you used last and that is awake, other than the one where you 
 | Command Enter, Command click | go there in a new tab |
 | Tab, Shift Tab | to the next window as the list reads, along a row and then down, and round; back the other way |
 | ↑ ↓, Control P and N, or K and J | to the row above, below |
-| ← → | along the windows of a session that sleeps, with nothing typed |
+| ← → | along the windows of a line, below, with nothing typed |
 | Control U, Control W | delete what was typed, or a word of it |
 | Shift Command S (as in sidebar), or Shift Command P | open it pinned, so that it stays beside the terminal, or pin it if it's open; again closes it |
 
-The sessions that you used last come first, with a row for each window, and those that sleep are below, by name. A tab that
-is only a terminal is there by what runs in it, with its folder. Blue is
-the window where you are. The marks are in a column at the left: 🔔 a window that rang, ✚ one that printed something
-since you were there, and `Z` what sleeps, before the name of a session that sleeps whole, or before the number of a
-window that sleeps in a session that is awake. A click on the `Z` of a session goes to the window of it that you used
-last. Looking wakes nothing, and only the window where you
-go wakes.
+With nothing typed, on top are the windows that are awake, one in each row, the one that you used last first: its
+session and number, its name and its title, each in a column of its own. Below a line is what sleeps, by session and by
+name, with the windows of each side by side. A session with windows of both kinds is in both places, and no window is in
+the list twice. A search shows a row for each window that it finds.
+
+A tab that is only a terminal is there by what runs in it, with its folder. Blue is the window where you are. The marks
+are in a column at the left: 🔔 a window that rang, ✚ one that printed something since you were there, and `Z` what
+sleeps. Below the line it's said once, before the name of the session; a click on it goes to the window there that you
+used last. Looking wakes nothing, and only the window where you go wakes.
 
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
 begins one.

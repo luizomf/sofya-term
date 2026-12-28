@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 
 use sofya_wire::Rgb;
 
-use super::rows::{Entry, Item, Row, Rows};
+use super::rows::{Entry, Group, Item, Row, Rows};
 use crate::{
     font::Image,
     label::{Cut, Labels},
@@ -29,11 +29,10 @@ const EDGE: f32 = 16.0;
 const GLASS: f32 = 21.0;
 const CARET: [f32; 2] = [1.5, 20.0];
 
-/// The list: what's around it, a row, what's between two sessions, the line of one that sleeps, and what's between
-/// those that are awake and those that sleep.
+/// The list: what's around it, a row, the line of a session that sleeps, and what's between those on top and those
+/// below, with a line across it.
 const PADDING: [f32; 2] = [8.0, 6.0];
 const ROW: f32 = 26.0;
-const GAP: f32 = 6.0;
 const ROW_ASLEEP: f32 = 22.0;
 const BETWEEN: f32 = 14.0;
 const SIZE: f32 = 14.0;
@@ -42,18 +41,20 @@ const SMALL_SIZE: f32 = 12.0;
 /// The column of the marks, which is at the left of what each one is about.
 const MARK: f32 = 18.0;
 
-/// The column of the sessions, what's before a name in it and after, and how much of a narrow panel it may take.
-const SESSIONS: f32 = 180.0;
+/// What's before the name of a session.
 const BEFORE_SESSION: f32 = MARK + 2.0;
-const AFTER_SESSION: f32 = 10.0;
-const MOST: f32 = 0.36;
 
-/// A window: where its number ends, after the mark, what's between it and the name, before a title, and at the end
-/// of the row.
+/// A row of its own has columns after the mark: where the window is, its name, and its title, which has the rest. Of
+/// the first two, the share of the row that each takes and the most that it gets. Then what's between two columns, and
+/// at the end of the row.
+const WHERE: [f32; 2] = [0.36, 160.0];
+const NAMED: [f32; 2] = [0.28, 140.0];
+const BETWEEN_COLUMNS: f32 = 10.0;
+
+/// A window of a line: what's between its number and its name. The number of the first starts where the names of the
+/// rows on top do, so that it's all one grid.
 const RADIUS_OF_ROW: f32 = 6.0;
-const NUMBERS: f32 = MARK + 18.0;
 const AFTER_NUMBER: f32 = 8.0;
-const BEFORE_TITLE: f32 = 10.0;
 const END_OF_ROW: f32 = 6.0;
 
 /// Windows side by side: from a number to its name, and what's before a mark or a number and after a name.
@@ -131,6 +132,8 @@ struct Spot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
+    /// The line across, between those on top and those below.
+    Divider,
     /// The mark of a group that sleeps, before its name.
     Asleep(usize),
     /// The name of this group.
@@ -232,37 +235,47 @@ impl Plan {
     pub fn new(rows: &Rows, width: i32, look: &Look) -> Self {
         let [side, above] = PADDING.map(|length| look.px(length));
         let right = width - side;
-        let names = look.px(SESSIONS).min(whole(f32::from(i16::try_from(width).unwrap_or(i16::MAX)) * MOST).into());
-        let windows = side + names;
+        let [_, [named, _], _] = columns(right - side, look);
+        #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+        let [named, numbers] = [named, named + look.digits.width("1")].map(|from| side + from.round() as i32);
+        let session = named - side - look.px(BETWEEN_COLUMNS);
         let (row_height, line_height) = (look.px(ROW), look.px(ROW_ASLEEP));
         let mut plan = Self { spots: vec![], height: 0 };
         let mut y = above;
         for (group, one) in rows.groups().iter().enumerate() {
             let is_first_line = one.is_line && !rows.groups()[..group].iter().any(|before| before.is_line);
-            if group > 0 && (is_first_line || !one.is_line) {
-                y += look.px(if is_first_line { BETWEEN } else { GAP });
+            if is_first_line && group > 0 {
+                let line = look.px(LINE).max(1);
+                let area = [side, y + (look.px(BETWEEN) - line) / 2, right - side, line];
+                plan.spots.push(Spot { what: What::Divider, area });
+                y += look.px(BETWEEN);
             }
-            let height = if one.is_line { line_height } else { row_height };
-            plan.spots.push(Spot { what: What::Name(group), area: [side, y, names, height] });
+            if !one.is_line {
+                let what = What::Window { group, row: 0, starts: true };
+                plan.spots.push(Spot { what, area: [side, y, right - side, row_height] });
+                y += row_height;
+                continue;
+            }
+            let height = line_height;
+            let name = plan.spots.len();
+            plan.spots.push(Spot { what: What::Name(group), area: [side, y, session, height] });
             let first = y;
-            let mut x = windows;
+            let mut x = None;
             for (row, Row { entry, .. }) in one.rows.iter().enumerate() {
-                let mut starts = true;
-                let mut wide = right - windows;
-                if one.is_line {
-                    let long = |starts| length_in_line(entry, one.asleep, starts, look).min(right - windows);
-                    starts = x == windows || x + long(false) > right;
-                    if starts && x > windows {
-                        (x, y) = (windows, y + height);
-                    }
-                    wide = long(starts);
-                } else if row > 0 {
-                    y += height;
+                let before = lead(entry, one.asleep, look);
+                let long = |starts| length_in_line(entry, one.asleep, starts, look).min(right - numbers + before);
+                let starts = x.is_none_or(|x| x + long(false) > right);
+                if starts {
+                    y += if x.is_some() { height } else { 0 };
+                    x = Some(numbers - before);
                 }
-                plan.spots.push(Spot { what: What::Window { group, row, starts }, area: [x, y, wide, height] });
-                if one.is_line {
-                    x += wide;
+                let (from, wide) = (x.unwrap_or_default(), long(starts));
+                plan.spots.push(Spot { what: What::Window { group, row, starts }, area: [from, y, wide, height] });
+                if row == 0 {
+                    // A mark before the first one takes from the room of the name.
+                    plan.spots[name].area[2] = session.min(from - side);
                 }
+                x = Some(from + wide);
             }
             if one.asleep {
                 let area = [side, first, look.px(MARK), height];
@@ -317,10 +330,18 @@ fn item(rows: &Rows, what: What) -> Option<&Item> {
     Some(&rows.groups().get(group)?.rows.get(row)?.item)
 }
 
+/// From where a window of a line starts to where its number ends, if it's the first of the line.
+fn lead(entry: &Entry, all_asleep: bool, look: &Look) -> i32 {
+    let mark = mark_of(entry, all_asleep).map_or(0.0, |_| look.far(MARK));
+    #[expect(clippy::cast_possible_truncation, reason = "a number has a few digits")]
+    let before = (mark + look.digits.width(&entry.digits()) + look.far(CLOSE)).round() as i32;
+    before
+}
+
 /// How much room a window takes beside others.
 fn length_in_line(entry: &Entry, all_asleep: bool, starts: bool, look: &Look) -> i32 {
     let before = if starts {
-        look.far(NUMBERS) + look.far(AFTER_NUMBER)
+        f64::from(lead(entry, all_asleep, look)) + look.far(AFTER_NUMBER)
     } else {
         let column = mark_of(entry, all_asleep).map_or(0.0, |_| look.far(MARK));
         look.far(APART) + column + look.digits.width(&entry.digits()) + look.far(CLOSE)
@@ -330,8 +351,8 @@ fn length_in_line(entry: &Entry, all_asleep: bool, starts: bool, look: &Look) ->
     length
 }
 
-/// What goes before a window: what happened there since somebody was, or that it sleeps. When all of its session
-/// does, that's said once, before the session's name.
+/// What goes before a window: what happened there since somebody was, or that it sleeps. When all of a line does,
+/// that's said once, before the session's name.
 const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
     if entry.rang {
         Some("🔔")
@@ -437,13 +458,14 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         }
         let area = [x, y, *wide, *high];
         match *what {
+            What::Divider => marks.push(solid([x, y], [*wide, *high], tint(LINES))),
             What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
             What::Name(group) => {
                 let group = &shown.rows.groups()[group];
                 let shines =
                     cursor.is_some_and(|cursor| group.has(cursor)) || group.rows.iter().any(|row| row.entry.awake);
                 let color = tint(if shines { 1.0 } else { DIM });
-                let room = [f64::from(x) + look.far(BEFORE_SESSION), f64::from(x + wide) - look.far(AFTER_SESSION)];
+                let room = [f64::from(x) + look.far(BEFORE_SESSION), f64::from(x + wide)];
                 let baseline = look.medium.baseline(y, *high);
                 marks.extend(look.medium.start_lit(&group.name, room, baseline, [color, found()], &group.lit));
             }
@@ -462,7 +484,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 if group.is_line {
                     marks.extend(window_in_line(row, group.asleep, area, starts, is_chosen, look));
                 } else {
-                    marks.extend(window_row(row, group.asleep, area, is_chosen, look));
+                    marks.extend(window_row(group, row, area, is_chosen, look));
                 }
             }
         }
@@ -484,14 +506,9 @@ fn found() -> Rgb {
     if colors.is_light() { colors.palette[1] } else { FOUND.background }
 }
 
-fn window_row(
-    row: &Row,
-    all_asleep: bool,
-    [x, y, wide, high]: [i32; 4],
-    is_chosen: bool,
-    look: &mut Look,
-) -> Vec<Mark> {
-    let Entry { name, title, awake, here, .. } = &row.entry;
+/// A row of its own. Its columns are where they are in every other one, and each is cut in its own.
+fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
+    let Entry { name, title, folder, awake, here, .. } = &row.entry;
     let blue = settings::now().theme.colors.palette[4];
     let (color, dim) = match (is_chosen, here, awake) {
         (true, ..) => (tint(1.0), tint(TITLE_OF_CHOSEN)),
@@ -502,36 +519,83 @@ fn window_row(
     let ink = found();
     let is_folder = matches!(row.item, Item::Folder(_));
     let left = f64::from(x);
-    let right = f64::from(x + wide) - look.far(END_OF_ROW);
+    let [place, named, rest] = columns(wide, look).map(|column| column.map(|from_left| left + from_left));
     let baseline = look.text.baseline(y, high);
     let mut marks = vec![];
-    if let Some(mark) = mark_of(&row.entry, all_asleep).filter(|_| !is_folder) {
+    if let Some(mark) = mark_of(&row.entry, false).filter(|_| !is_folder) {
         marks.extend(write_mark(mark, left, [y, high], look));
     }
-    let numbers = left + look.far(NUMBERS);
-    if !is_folder {
-        marks.extend(write_number(&row.entry.digits(), numbers, baseline, [color, ink], &row.lit.number, look));
-    }
-    let start = numbers + look.far(AFTER_NUMBER);
-    marks.extend(look.text.start_lit(name, [start, right], baseline, [color, ink], &row.lit.name));
-    let start = start + look.text.width(name) + look.far(BEFORE_TITLE);
-    if !title.is_empty() && start < right {
-        marks.extend(look.text.start_lit(title, [start, right], baseline, [dim, ink], &row.lit.title));
+    marks.extend(write_place(group, row, place, baseline, [color, ink], look));
+    marks.extend(look.text.start_lit(name, named, baseline, [color, ink], &row.lit.name));
+    if !row.lit.folder.is_empty() {
+        marks.extend(write_folder(folder, &row.lit.folder, rest, baseline, [dim, ink], look));
+    } else if !title.is_empty() {
+        marks.extend(look.text.start(title, rest, baseline, dim));
     }
     marks
 }
 
-/// Its last digit ends at `right`.
-fn write_number(
-    number: &str,
-    right: f64,
+/// From where to where each column of a row so wide goes, from its left.
+fn columns(wide: i32, look: &Look) -> [[f64; 2]; 3] {
+    let (start, end) = (look.far(BEFORE_SESSION), f64::from(wide) - look.far(END_OF_ROW));
+    let gap = look.far(BETWEEN_COLUMNS);
+    let room = 2.0f64.mul_add(-gap, end - start).max(0.0);
+    let [place, named] = [WHERE, NAMED].map(|[share, most]| (room * f64::from(share)).min(look.far(most)));
+    let named_from = start + place + gap;
+    let rest_from = named_from + named + gap;
+    [[start, start + place], [named_from, named_from + named], [rest_from, end.max(rest_from)]]
+}
+
+/// `session:number`. A long name is cut, and the number stays: it's what tells two windows apart.
+fn write_place(
+    group: &Group,
+    row: &Row,
+    [from, to]: [f64; 2],
     baseline: i16,
     colors: [Rgb; 2],
-    lit: &[usize],
     look: &mut Look,
 ) -> Vec<Mark> {
+    if row.entry.number == 0 {
+        return look.medium.start_lit(&group.name, [from, to], baseline, colors, &group.lit);
+    }
+    let number = format!(":{}", row.entry.digits());
+    let end = to - look.text.width(&number);
+    let mut marks = look.medium.start_lit(&group.name, [from, end], baseline, colors, &group.lit);
+    let long = look.medium.width(&group.name);
+    let after = if long <= end - from {
+        from + long
+    } else {
+        marks.last().map_or(from, |last| f64::from(last.at[0]) + f64::from(last.size[0]) + 1.0)
+    };
+    let lit: Vec<_> = row.lit.number.iter().map(|place| place + 1).collect(); // after the colon
+    marks.extend(look.text.start_lit(&number, [after, to + 1.0], baseline, colors, &lit));
+    marks
+}
+
+/// The end of a folder, which says which one it is, with as much before it as it takes to show what was found.
+fn write_folder(
+    folder: &str,
+    lit: &[usize],
+    [from, to]: [f64; 2],
+    baseline: i16,
+    colors: [Rgb; 2],
+    look: &mut Look,
+) -> Vec<Mark> {
+    let without = |skip: usize| match skip {
+        0 => folder.to_owned(),
+        _ => format!("…{}", folder.chars().skip(skip).collect::<String>()),
+    };
+    let first = lit.first().copied().unwrap_or(0);
+    let fits = |skip: &usize| look.text.width(&without(*skip)) <= to - from;
+    let skip = (0..first).find(fits).unwrap_or(first);
+    let places: Vec<_> = lit.iter().map(|place| if skip == 0 { *place } else { place - skip + 1 }).collect();
+    look.text.start_lit(&without(skip), [from, to], baseline, colors, &places)
+}
+
+/// Its last digit ends at `right`.
+fn write_number(number: &str, right: f64, baseline: i16, color: Rgb, look: &mut Look) -> Vec<Mark> {
     let room = [right - look.digits.width(number), right + 1.0];
-    look.digits.start_lit(number, room, baseline, colors, lit)
+    look.digits.start(number, room, baseline, color)
 }
 
 fn window_in_line(
@@ -555,14 +619,14 @@ fn window_in_line(
     let baseline = look.text.baseline(y, high);
     let mark = mark_of(&row.entry, all_asleep);
     let (column, numbers, gap) = if starts {
-        (left, left + look.far(NUMBERS), AFTER_NUMBER)
+        (left, left + f64::from(lead(&row.entry, all_asleep, look)), AFTER_NUMBER)
     } else {
         let column = left + look.far(APART);
         let width = mark.map_or(0.0, |_| look.far(MARK));
         (column, column + width + look.digits.width(&number), CLOSE)
     };
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, column, [y, high], look));
-    marks.extend(write_number(&number, numbers, baseline, [of_number; 2], &[], look));
+    marks.extend(write_number(&number, numbers, baseline, of_number, look));
     let right = f64::from(x + wide) - look.far(APART);
     // With what the sum of its parts may be rounded by.
     let room = [numbers + look.far(gap), right + 1.0];
@@ -706,7 +770,7 @@ mod tests {
         }
         let plan = Plan::new(&rows, 500, &look);
         let tops: Vec<_> = windows(&plan)[..4].iter().map(|area| area[1]).collect();
-        assert_eq!(tops, [6, 32, 58, 90], "one row for each of those awake, and a gap between two sessions");
+        assert_eq!(tops, [6, 32, 58, 84], "one row for each of those awake, one right after the other");
         let found = windows(&plan).into_iter().map(|[x, y, wide, high]| plan.find(&rows, [x + wide / 2, y + high / 2]));
         let items: Vec<_> =
             rows.groups().iter().flat_map(|group| &group.rows).map(|row| Some(row.item.clone())).collect();
@@ -736,55 +800,124 @@ mod tests {
         assert_eq!(again, &once[0], "and round");
     }
 
+    /// All that's painted for these rows, at this density, without the keyboard.
+    fn paint(rows: &Rows, look: &mut Look) -> (Plan, Vec<Mark>) {
+        let plan = Plan::new(rows, 500, look);
+        let frame = Frame::new([516, 600], 0, plan.height, false, look);
+        let field = Field::default();
+        let shown =
+            Shown { rows, field: &field, hover: None, is_beside: false, is_pinned: false, scroll: 0, place: None };
+        let painted = marks(&shown, &plan, &frame, look);
+        (plan, painted)
+    }
+
+    /// Where the letters of a row start, between these two from the left of the panel.
+    fn starts(painted: &[Mark], top: i32, [from, to]: [i32; 2]) -> Option<i32> {
+        let is_there = |mark: &&Mark| {
+            let [x, y] = mark.at.map(i32::from);
+            mark.image.is_some() && (top..top + 26).contains(&y) && (from..to).contains(&x)
+        };
+        painted.iter().filter(is_there).map(|mark| i32::from(mark.at[0])).min()
+    }
+
+    #[test]
+    fn columns_do_not_move_from_row_to_row() {
+        let mut look = Look::new(1.0);
+        let entry = |pane, number| Entry {
+            pane,
+            number,
+            name: "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnn".into(),
+            title: "title".into(),
+            ..Entry::default()
+        };
+        let session = |name: &str, pane, number| {
+            let mut entry = entry(pane, number);
+            entry.awake = true;
+            Session { key: name.into(), name: name.into(), entries: vec![entry] }
+        };
+        let mut rows = Rows::default();
+        rows.follow(vec![session("a", 1, 1), session("a-very-long-name-of-a-session-indeed", 2, 7)]);
+        rows.sort();
+        let (plan, painted) = paint(&rows, &mut look);
+        let [left, top] = [look.px(MARGIN + PADDING[0]), look.px(MARGIN + SEARCH)];
+        #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+        let columns = columns(windows(&plan)[0][2], &look).map(|column| column.map(|side| left + side as i32));
+        for [from, to] in columns {
+            let first = starts(&painted, top + windows(&plan)[0][1], [from - 1, to]);
+            let second = starts(&painted, top + windows(&plan)[1][1], [from - 1, to]);
+            assert!(first.is_some(), "nothing from {from} to {to}");
+            assert_eq!(first, second, "from {from} to {to}");
+        }
+        // The number of the long one is at the end of its column, where no name reaches into the next.
+        let [[_, end], [next, _], _] = columns;
+        let second = top + windows(&plan)[1][1];
+        assert!(starts(&painted, second, [end - 16, end + 1]).is_some(), "its number stays");
+        assert_eq!(starts(&painted, second, [end + 2, next - 1]), None, "and what's cut stays in its column");
+    }
+
+    /// The names of the rows on top and the numbers that begin the lines below are in one column.
+    #[test]
+    fn what_is_below_is_on_the_grid_of_what_is_on_top() {
+        let look = Look::new(1.0);
+        let rows = rows(&[(1, true), (3, false), (12, false)]);
+        for width in [500, 340] {
+            let plan = Plan::new(&rows, width, &look);
+            let [_, [named, _], _] = columns(windows(&plan)[0][2], &look);
+            let digit = look.digits.width("1");
+            let starts: Vec<_> = plan
+                .spots
+                .iter()
+                .filter_map(|spot| match spot.what {
+                    What::Window { group, row, starts: true } if rows.groups()[group].is_line => {
+                        let before = lead(&rows.groups()[group].rows[row].entry, true, &look);
+                        Some(f64::from(spot.area[0] + before) - digit - f64::from(PADDING[0]))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(starts.len() > 2, "one of them wraps: {starts:?}");
+            // A number of two digits ends where the others do.
+            assert!(starts.iter().all(|start| (start - named).abs() <= digit + 1.0), "{named}: {starts:?}");
+        }
+    }
+
     #[test]
     fn marks_are_at_the_left_and_move_no_name() {
         let mut look = Look::new(1.0);
         let z = look.small.center(ASLEEP, [0.0, 20.0], 20, tint(FAINT))[0].image.clone().unwrap();
-        // The panes: 1 and 2 in a session that is awake, 3 to 5 in one that sleeps.
-        let list = |second_is_awake| {
+        // Panes 1 and 2 are awake, in one session, and 3 to 5 sleep in another.
+        let list = |first_is_awake| {
             let entry = |pane, number, awake| Entry { pane, number, name: "zsh".into(), awake, ..Entry::default() };
             let session = |name: &str, entries| Session { key: name.into(), name: name.into(), entries };
-            let mut rows = Rows::default();
             let mut used = entry(4, 2, false);
             used.visited = 9;
-            rows.follow(vec![
-                session("up", vec![entry(1, 1, true), entry(2, 2, second_is_awake)]),
+            vec![
+                session("up", vec![entry(1, 1, first_is_awake), entry(2, 2, true)]),
                 session("down", vec![entry(3, 1, false), used, entry(5, 3, false)]),
-            ]);
-            rows.sort();
-            rows
+            ]
         };
-        let mut paint = |rows: &Rows| {
-            let plan = Plan::new(rows, 500, &look);
-            let frame = Frame::new([516, 600], 0, plan.height, false, &look);
-            let shown = Shown {
-                rows,
-                field: &Field::default(),
-                hover: None,
-                is_beside: false,
-                is_pinned: false,
-                scroll: 0,
-                place: None,
-            };
-            let (marks_of_z, others): (Vec<_>, Vec<_>) =
-                marks(&shown, &plan, &frame, &mut look).into_iter().partition(|mark| {
-                    mark.image.as_ref().is_some_and(|part| Arc::ptr_eq(&part.image, &z.image) && part.from == z.from)
-                });
+        let mut rows = Rows::default();
+        rows.follow(list(true));
+        rows.sort();
+        let mut split = |rows: &Rows| {
+            let (plan, painted) = paint(rows, &mut look);
+            let (of_z, others): (Vec<_>, Vec<_>) = painted.into_iter().partition(|mark| {
+                mark.image.as_ref().is_some_and(|part| Arc::ptr_eq(&part.image, &z.image) && part.from == z.from)
+            });
             let others: Vec<_> = others.iter().map(|mark| (mark.at, mark.size)).collect();
-            (plan, marks_of_z.iter().map(|mark| mark.at[0]).collect::<Vec<_>>(), others)
+            (plan, of_z.iter().map(|mark| mark.at[0]).collect::<Vec<_>>(), others)
         };
-        let (_, awake, without) = paint(&list(true));
-        let rows = list(false);
-        let (plan, asleep, with) = paint(&rows);
-        assert_eq!(awake.len(), 1, "one for the whole session that sleeps");
-        let [window, session] = asleep[..] else { panic!("{asleep:?}") };
-        assert_eq!(session, awake[0]);
-        assert!(window > session, "one before a number, and one before a name");
+        let (_, awake, without) = split(&rows);
+        rows.follow(list(false)); // it goes to sleep where it is
+        let (plan, asleep, with) = split(&rows);
+        assert_eq!(awake.len(), 1, "one for the whole line that sleeps");
+        assert_eq!(asleep, [awake[0]; 2], "and one in the same column for the row that fell asleep");
         assert_eq!(with, without, "nothing moves to make room for it");
         let tops: Vec<_> = windows(&plan).iter().map(|area| area[1]).collect();
-        assert_eq!(tops, [6, 32, 72, 72, 72], "no heading, and a gap");
-        let [[x, y, ..], line] = [windows(&plan)[1], windows(&plan)[2]];
-        assert_eq!(plan.find(&rows, [x + 2, y + 2]), Some(Item::Window(2)), "a mark is part of its row");
+        assert_eq!(tops, [6, 32, 72, 72, 72], "a line across between them");
+        assert!(plan.spots.iter().any(|spot| spot.what == What::Divider && spot.area[1] == 64));
+        let [row, line] = [windows(&plan)[0], windows(&plan)[2]];
+        assert_eq!(plan.find(&rows, [row[0] + 2, row[1] + 2]), Some(Item::Window(1)), "a mark is part of its row");
         let side = look.px(PADDING[0]);
         assert_eq!(plan.find(&rows, [side + 2, line[1] + 2]), Some(Item::Window(4)), "the last used of them");
         assert_eq!(plan.find(&rows, [side + 40, line[1] + 2]), None, "a name is not to click");
@@ -807,6 +940,7 @@ mod tests {
         }
         all.push(Entry { pane: 3, number: 3, ..Entry::default() });
         rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all }]);
+        rows.sort();
         let plan = Plan::new(&rows, 1000, &look);
         let frame = Frame::new([1100, 900], 0, plan.height, false, &look);
         for (typing, is_pinned) in [(true, false), (false, true)] {
@@ -836,9 +970,11 @@ mod tests {
             }
             let height = look.px(ROW);
             let top = frame.list[0] + look.px(PADDING[1]);
-            let column = frame.area[0] + look.px(PADDING[0]) + look.px(SESSIONS).min(360);
+            let column = frame.area[0] + look.px(PADDING[0]);
             for (row, sign) in ["🔔", "✚", ASLEEP].into_iter().enumerate() {
-                let middle = top + i32::try_from(row).unwrap() * height + height / 2;
+                // Two rows on top, the line across, and the line that sleeps.
+                let line = 2 * height + look.px(BETWEEN) + look.px(ROW_ASLEEP) / 2;
+                let middle = top + [height / 2, height + height / 2, line][row];
                 // Not the corners of the row that the cursor is on.
                 let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
                 let drawn = painted.iter().find(|mark| {
@@ -873,7 +1009,7 @@ mod tests {
         let plan = Plan::new(&rows, 500, &look);
         let view = 200;
         let end = 40 * 26 + 12 - view;
-        let item = |row: usize| rows.groups()[0].rows[row].item.clone();
+        let item = |row: usize| rows.groups()[row].rows[0].item.clone();
         let follow = |row, scroll| plan.follow(&rows, &item(row), scroll, view, &look);
         assert_eq!(follow(2, 0), 0, "it shows already");
         assert_eq!(follow(0, 300), 0, "the first one shows what's above it");

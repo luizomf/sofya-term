@@ -12,6 +12,8 @@ pub enum Rank {
     Together,
     /// Its letters are there, with others between them.
     Scattered,
+    /// Some of it is nowhere but in the folder of the window.
+    Folder,
 }
 
 /// For the best to come first: the rank of the word that matches worst, then for all of them together how badly
@@ -48,6 +50,29 @@ pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     found.hits.sort_unstable();
     found.hits.dedup();
     Some(found)
+}
+
+/// The same, where `find` found nothing, with the folder of a window to look in too: a word that isn't in `text` has
+/// to be in `folder` with nothing between its letters, or it would be in nearly any. The places in the folder come
+/// after the match, and of two that would do it's the one nearer to its end.
+pub fn find_with_folder(query: &str, text: &str, session: usize, folder: &str) -> Option<(Match, Vec<usize>)> {
+    let folder: Vec<_> = folder.chars().map(small).collect();
+    let mut found = Match { order: (Rank::Folder, [0; 2]), hits: vec![] };
+    let mut in_folder = vec![];
+    for word in query.split_whitespace() {
+        if let Some(there) = find(word, text, session) {
+            found.hits.extend(there.hits);
+        } else {
+            let word: Vec<_> = word.chars().map(small).collect();
+            let at = folder.windows(word.len()).rposition(|part| part == word)?;
+            in_folder.extend(at..at + word.len());
+        }
+    }
+    for hits in [&mut found.hits, &mut in_folder] {
+        hits.sort_unstable();
+        hits.dedup();
+    }
+    Some((found, in_folder))
 }
 
 /// One character for each, so that places stay what they are.
@@ -98,6 +123,18 @@ mod tests {
         ] {
             assert_eq!(rank(query, text), wanted, "{query:?} in {text:?}");
         }
+    }
+
+    #[test]
+    fn a_word_that_no_name_has_may_be_in_the_folder_in_one_piece() {
+        let found = |query| {
+            let (found, folder) = find_with_folder(query, "garden:1 code", 6, "data-docs-docs")?;
+            Some((found.order.0, found.hits, folder))
+        };
+        assert_eq!(found("docs"), Some((Rank::Folder, vec![], vec![10, 11, 12, 13])), "the one at the end");
+        assert_eq!(found("gar data"), Some((Rank::Folder, vec![0, 1, 2], vec![0, 1, 2, 3])));
+        assert_eq!(found("dta"), None, "scattered letters say nothing");
+        assert_eq!(found("docs nowhere"), None);
     }
 
     #[test]

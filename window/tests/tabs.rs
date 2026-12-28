@@ -762,22 +762,22 @@ fn the_key_that_pins_the_panel_is_told_to_no_program() {
     app.until_written(&there, &format!("{heard}end\n"));
 }
 
-/// Of a window with no tab in this one, only its own server tells the title.
+/// Of a window with no tab in this one, only its own server tells what runs there, which names it.
 #[test]
 fn an_open_panel_finds_what_others_have_just_done() {
     let mut app = App::open("news");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
-    // It says them at once when somebody writes in the pipe, and nothing after that: what starts there would be news too.
+    // It starts another program when somebody writes in the pipe.
     let go = app.folder.join("go");
     assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
-    let line = r"read x < go; for title in 1 2 3 tulip; do printf '\033]2;%s\007' $title; done; read x < go";
+    let line = "read x < go; exec tail -f /dev/null";
     app.run(&["new", "-d", "-s", "garden", "-c", app.folder.to_str().unwrap(), line]);
     app.call_panel();
-    app.say("keys tulip");
+    app.say("keys tail");
     fs::write(go, "\n").unwrap();
     app.enter_until(&["garden"]);
-    app.until("by its last title", &["garden"], 2);
+    app.until("by what runs there", &["garden"], 2);
 
     app.call_panel();
     app.say("keys orchard");

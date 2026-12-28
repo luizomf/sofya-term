@@ -1,14 +1,19 @@
 //! What the panel lists, and the window that the cursor is on. Nothing here draws, or knows of servers.
 //!
-//! The order is decided when the panel opens, and when the search takes the keyboard. Until then each session
-//! stays where it is, whatever happens in it: nobody goes to a place that has just become another.
+//! On top are the windows that are awake, one in each row, the last used first: where was I working? Below them is
+//! what sleeps, by session and by name, the windows of each side by side. A search gives each window that it finds a
+//! row of its own.
+//!
+//! The order is decided when the panel opens, and when the search takes the keyboard. Until then each window stays
+//! where it is, whatever happens in it: nobody goes to a place that has just become another.
 
 use std::{
     cmp::Reverse,
+    collections::HashSet,
     path::{Path, PathBuf},
 };
 
-use super::find::{Match, Order, Rank, find};
+use super::find::{Match, Order, Rank, find, find_with_folder};
 
 /// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +25,8 @@ pub struct Entry {
     pub name: String,
     /// Empty if it would say nothing new.
     pub title: String,
+    /// The last part of where its shell is. Empty if nobody knows.
+    pub folder: String,
     pub awake: bool,
     pub rang: bool,
     pub printed: bool,
@@ -56,10 +63,6 @@ pub struct Session {
 }
 
 impl Session {
-    fn is_awake(&self) -> bool {
-        self.entries.iter().any(|entry| entry.awake)
-    }
-
     fn has(&self, pane: u32) -> bool {
         self.entries.iter().any(|entry| entry.pane == pane)
     }
@@ -78,7 +81,8 @@ pub enum Item {
 pub struct Lit {
     pub number: Vec<usize>,
     pub name: Vec<usize>,
-    pub title: Vec<usize>,
+    /// Of the folder of a window, if something was found nowhere else.
+    pub folder: Vec<usize>,
 }
 
 /// A window, or a folder, as it's shown.
@@ -90,12 +94,13 @@ pub struct Row {
     pub lit: Lit,
 }
 
-/// A session, or a folder, with what is shown of it.
+/// What is shown together: a window in a row of its own, under the name of its session, the windows of a session
+/// that are side by side, or a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
     pub lit: Vec<usize>,
-    /// None of its windows is awake, shown here or not.
+    /// None of the windows shown here is awake.
     pub asleep: bool,
     /// Its windows are side by side.
     pub is_line: bool,
@@ -134,8 +139,10 @@ const NEW: &str = "new session";
 
 #[derive(Debug, Default)]
 pub struct Rows {
-    /// As shown, and whether each one has its windows side by side.
-    sessions: Vec<(Session, bool)>,
+    /// In the order of those below.
+    sessions: Vec<Session>,
+    /// The panes of those on top, in order. All the others are below.
+    top: Vec<u32>,
     folders: Vec<PathBuf>,
     query: String,
     groups: Vec<Group>,
@@ -162,38 +169,39 @@ impl Rows {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
 
-    /// Those with something awake by last use, and then the others by name. The cursor goes to the window before
-    /// this one, so to open the panel and go is to go back and forth.
+    /// Those awake by last use, and then the others by session and by name. The cursor goes to the window before this
+    /// one, so to open the panel and go is to go back and forth.
     pub fn sort(&mut self) {
         self.query.clear();
-        for (session, is_line) in &mut self.sessions {
-            *is_line = !session.is_awake();
-        }
-        self.sessions.sort_by_cached_key(|(session, is_line)| {
-            let used = session.entries.iter().map(Entry::use_order).min();
-            (*is_line, used.filter(|_| !is_line), session.name.to_lowercase(), session.name.clone())
-        });
+        self.sessions.sort_by_cached_key(|session| (session.name.to_lowercase(), session.name.clone()));
+        let mut awake: Vec<_> =
+            self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake).collect();
+        awake.sort_by_key(|entry| entry.use_order());
+        self.top = awake.iter().map(|entry| entry.pane).collect();
         self.arrange();
         self.cursor = self.before_this();
     }
 
-    /// Takes the sessions as they are now, each where it was. A new one goes after those that are awake.
+    /// Takes the sessions as they are now, each window where it was. A new one that is awake goes after those on top,
+    /// and a new session below goes first.
     pub fn follow(&mut self, now: Vec<Session>) {
+        let known: HashSet<_> =
+            self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
         let mut now: Vec<_> = now.into_iter().map(Some).collect();
         let mut take = |is_it: &dyn Fn(&Session) -> bool| {
             now.iter_mut().find(|session| session.as_ref().is_some_and(is_it)).and_then(Option::take)
         };
-        let mut kept: Vec<_> =
-            self.sessions.iter().map(|(before, is_line)| (take(&|one| one.key == before.key), *is_line)).collect();
+        let mut kept: Vec<_> = self.sessions.iter().map(|before| take(&|one| one.key == before.key)).collect();
         // It may only have another name.
-        for ((before, _), (after, _)) in self.sessions.iter().zip(&mut kept) {
+        for (before, after) in self.sessions.iter().zip(&mut kept) {
             if after.is_none() {
                 *after = take(&|one| before.entries.iter().any(|entry| one.has(entry.pane)));
             }
         }
-        self.sessions = kept.into_iter().filter_map(|(session, is_line)| Some((session?, is_line))).collect();
-        let place = self.sessions.iter().position(|(_, is_line)| *is_line).unwrap_or(self.sessions.len());
-        self.sessions.splice(place..place, now.into_iter().flatten().map(|session| (session, false)));
+        self.sessions = now.into_iter().chain(kept).flatten().collect();
+        self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
+        let entries = self.sessions.iter().flat_map(|session| &session.entries);
+        self.top.extend(entries.filter(|entry| entry.awake && !known.contains(&entry.pane)).map(|entry| entry.pane));
         self.rearrange();
     }
 
@@ -235,53 +243,76 @@ impl Rows {
     }
 
     fn arrange(&mut self) {
-        let mut found: Vec<_> = self.sessions.iter().filter_map(|one| self.find_in(one)).collect();
-        if self.is_searching() {
-            found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
-            // It leaves alone those that match as well as each other. How far apart the letters are says less than
-            // the order of the list, where the last used come first.
-            found.sort_by_key(|((rank, [all, _]), group)| {
-                let is_folder = matches!(group.rows[0].item, Item::Folder(_));
-                (*rank, is_folder, *all)
-            });
-        }
-        self.groups = found.into_iter().map(|(_, group)| group).collect();
+        self.groups = if self.is_searching() { self.found() } else { self.listed() };
     }
 
-    /// What there is to show of a session.
-    fn find_in(&self, (session, is_line): &(Session, bool)) -> Option<(Order, Group)> {
+    /// Those on top, in their order.
+    fn on_top(&self) -> impl Iterator<Item = (&Session, &Entry)> {
+        self.top.iter().filter_map(|pane| {
+            self.sessions
+                .iter()
+                .find_map(|session| Some((session, session.entries.iter().find(|entry| entry.pane == *pane)?)))
+        })
+    }
+
+    /// The windows of a session that are below.
+    fn below<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = &'a Entry> {
+        session.entries.iter().filter(|entry| !self.top.contains(&entry.pane))
+    }
+
+    /// All of it: nothing was typed.
+    fn listed(&self) -> Vec<Group> {
+        let group = |session: &Session, is_line, entries: Vec<&Entry>| {
+            let asleep = entries.iter().all(|entry| !entry.awake);
+            let row =
+                |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
+            let rows = entries.iter().map(row).collect();
+            Group { name: session.name.clone(), lit: vec![], asleep, is_line, rows }
+        };
+        let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
+        let lines = self.sessions.iter().filter_map(|session| {
+            let entries: Vec<_> = self.below(session).collect();
+            (!entries.is_empty()).then(|| group(session, true, entries))
+        });
+        top.chain(lines).collect()
+    }
+
+    /// What the search finds, the best first.
+    fn found(&self) -> Vec<Group> {
+        let below = self.sessions.iter().flat_map(|session| self.below(session).map(move |entry| (session, entry)));
+        let windows = self.on_top().chain(below);
+        let mut found: Vec<_> = windows.filter_map(|(session, entry)| self.find_window(session, entry)).collect();
+        found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
+        // It leaves alone those that match as well as each other. How far apart the letters are says less than
+        // the order of the list, where the last used come first.
+        found.sort_by_key(|((rank, [all, _]), group)| {
+            let is_folder = matches!(group.rows[0].item, Item::Folder(_));
+            (*rank, is_folder, *all)
+        });
+        found.into_iter().map(|(_, group)| group).collect()
+    }
+
+    /// What there is to show of a window that is found.
+    fn find_window(&self, session: &Session, entry: &Entry) -> Option<(Order, Group)> {
         let long = session.name.chars().count();
-        let (mut lit, mut best) = (vec![], None::<Order>);
-        let mut rows = vec![];
-        for entry in &session.entries {
-            let Entry { name, title, .. } = entry;
-            let number = entry.digits();
-            let Some(Match { order, hits }) =
-                find(&self.query, &format!("{}:{number} {name} {title}", session.name), long)
-            else {
-                continue;
-            };
-            let part = |from: usize, to: usize| {
-                hits.iter().filter(|hit| (from..to).contains(*hit)).map(|hit| hit - from).collect::<Vec<_>>()
-            };
-            let at_name = long + 2 + number.len();
-            let at_title = at_name + name.chars().count() + 1;
-            if best.is_none_or(|best| order < best) {
-                (lit, best) = (part(0, long), Some(order));
-            }
-            let lit = Lit {
-                number: part(long + 1, at_name - 1),
-                name: part(at_name, at_title - 1),
-                title: part(at_title, usize::MAX),
-            };
-            rows.push(Row { item: Item::Window(entry.pane), entry: entry.clone(), lit });
-        }
-        let is_line = *is_line && !self.is_searching();
-        let asleep = !session.is_awake();
-        Some((best?, Group { name: session.name.clone(), lit, asleep, is_line, rows }))
+        let Entry { name, folder, .. } = entry;
+        let number = entry.digits();
+        let text = format!("{}:{number} {name}", session.name);
+        let (Match { order, hits }, in_folder) = find(&self.query, &text, long)
+            .map(|found| (found, vec![]))
+            .or_else(|| find_with_folder(&self.query, &text, long, folder))?;
+        let part = |from: usize, to: usize| {
+            hits.iter().filter(|hit| (from..to).contains(*hit)).map(|hit| hit - from).collect::<Vec<_>>()
+        };
+        let at_name = long + 2 + number.len();
+        let lit = Lit { number: part(long + 1, at_name - 1), name: part(at_name, usize::MAX), folder: in_folder };
+        let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
+        let (name, lit, asleep) = (session.name.clone(), part(0, long), !entry.awake);
+        Some((order, Group { name, lit, asleep, is_line: false, rows: vec![row] }))
     }
 
-    /// A window that is there wins over a session that isn't, unless its letters are all over the place.
+    /// A window that its names find wins over a session that isn't, unless its letters are all over the place. One
+    /// that only its folder finds comes after both.
     fn find_folder(&self, folder: &Path) -> Option<(Order, Group)> {
         let name = folder.file_name()?.to_string_lossy().into_owned();
         let Match { order: (rank, all), hits: lit } = find(&self.query, &name, name.chars().count())?;
@@ -290,17 +321,18 @@ impl Rows {
         Some(((rank.max(Rank::Together), all), Group { name, lit, asleep: false, is_line: false, rows: vec![row] }))
     }
 
-    /// The best of what was found: of the first session, the window that matches best. When they all do as well,
-    /// because it's the session's name that did, the last used one that is awake and where the user isn't yet, or else
-    /// where they are. One that sleeps wakes only if it's that or nothing.
+    /// The best of what was found: of the session of the first one, the window that matches best. When they all do as
+    /// well, because it's the session's name that did, the last used one that is awake and where the user isn't yet, or
+    /// else where they are. One that sleeps wakes only if it's that or nothing.
     fn best(&self) -> Option<Item> {
-        let first = self.groups.first()?;
-        let rank = |row: &Row| {
-            let Entry { name, title, .. } = &row.entry;
-            let text = format!("{}:{} {name} {title}", first.name, row.entry.digits());
-            find(&self.query, &text, first.name.chars().count()).map(|found| found.order)
-        };
-        let best = first.rows.iter().min_by_key(|row| (rank(row), row.entry.effort(), row.entry.use_order()));
+        let first = &self.groups.first()?.rows.first()?.item;
+        let Item::Window(pane) = *first else { return Some(first.clone()) };
+        let session = self.sessions.iter().find(|session| session.has(pane))?;
+        let rows = self.entries().filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
+        let best = rows.min_by_key(|row| {
+            let order = self.find_window(session, &row.entry).map(|(order, _)| order);
+            (order, row.entry.effort(), row.entry.use_order())
+        });
         best.map(|row| row.item.clone())
     }
 
@@ -450,8 +482,15 @@ mod tests {
     }
 
     #[test]
-    fn awake_sessions_come_by_last_use_and_the_others_by_name() {
-        assert_eq!(order(&rows()), ["garden", "garden-shed", "attic -", "Barn -"]);
+    fn those_awake_are_on_top_by_last_use_and_what_sleeps_is_below_by_name() {
+        let rows = rows();
+        assert_eq!(order(&rows), ["garden", "garden-shed", "garden", "attic -", "Barn -", "garden -"]);
+        let panes: Vec<_> = rows.entries().map(|row| row.entry.pane).collect();
+        assert_eq!(panes, [32, 40, 30, 10, 11, 20, 21, 22, 31], "and no window twice");
+        let mut never = Rows::default();
+        never.follow(vec![session(1, "a", &[("x", true, 0)]), session(2, "b", &[("y", true, 5)])]);
+        never.sort();
+        assert_eq!(order(&never), ["b", "a"], "nobody was ever in one of them");
     }
 
     #[test]
@@ -471,13 +510,16 @@ mod tests {
     fn up_and_down_go_by_rows_and_sideways_only_where_windows_are_side_by_side() {
         let mut rows = rows();
         let walked =
-            after(&mut rows, &[Step::Down(1), Step::Right(-1), Step::Right(-1), Step::Right(1), Step::Right(1)]);
+            after(&mut rows, &[Step::Down(2), Step::Right(-1), Step::Right(-1), Step::Right(1), Step::Right(1)]);
         assert_eq!(walked, ["attic:2", "attic:1", "attic:1", "attic:2", "attic:2"], "first where somebody was last");
-        assert_eq!(after(&mut rows, &[Step::Down(1), Step::Down(1)]), ["Barn:1"; 2], "nobody was ever there");
-        assert_eq!(after(&mut rows, &[Step::First, Step::Right(1), Step::Down(-1)]), ["garden:1"; 3]);
+        assert_eq!(
+            after(&mut rows, &[Step::Down(1), Step::Down(1), Step::Down(1)]),
+            ["Barn:1", "garden:2", "garden:2"]
+        );
+        assert_eq!(after(&mut rows, &[Step::First, Step::Right(1), Step::Down(-1)]), ["garden:3"; 3]);
         assert_eq!(
             after(&mut rows, &[Step::Down(2), Step::Down(99), Step::Down(-99)]),
-            ["garden:3", "Barn:1", "garden:1"]
+            ["garden:1", "garden:2", "garden:3"]
         );
     }
 
@@ -487,18 +529,36 @@ mod tests {
         assert_eq!(at(&rows), "garden-shed:1");
         let walked = after(&mut rows, &[Step::Next; 9]);
         let wanted =
-            ["attic:1", "attic:2", "Barn:1", "Barn:2", "Barn:3", "garden:1", "garden:2", "garden:3", "garden-shed:1"];
-        assert_eq!(walked, wanted, "along a row, then the next one, and round");
+            ["garden:1", "attic:1", "attic:2", "Barn:1", "Barn:2", "Barn:3", "garden:2", "garden:3", "garden-shed:1"];
+        assert_eq!(walked, wanted, "down those on top, along the lines, and round");
         let back = after(&mut rows, &[Step::Previous; 9]);
         let wanted =
-            ["garden:3", "garden:2", "garden:1", "Barn:3", "Barn:2", "Barn:1", "attic:2", "attic:1", "garden-shed:1"];
-        assert_eq!(back, wanted, "into a row from below, on its last window");
+            ["garden:3", "garden:2", "Barn:3", "Barn:2", "Barn:1", "attic:2", "attic:1", "garden:1", "garden-shed:1"];
+        assert_eq!(back, wanted, "into a line from below, on its last window");
         rows.set_folders(vec!["/x/code".into()]);
         rows.look_for("code");
-        assert_eq!(at(&rows), "garden:1");
+        assert_eq!(at(&rows), "garden-shed:1");
         let walked = after(&mut rows, &[Step::Next; 5]);
-        assert_eq!(walked, ["garden-shed:1", "attic:1", "Barn:1", "/x/code", "garden:1"], "a folder where it shows");
+        assert_eq!(walked, ["garden:1", "attic:1", "Barn:1", "/x/code", "garden-shed:1"], "a folder where it shows");
         assert_eq!(after(&mut rows, &[Step::Previous; 2]), ["/x/code", "Barn:1"]);
+    }
+
+    #[test]
+    fn a_window_is_found_by_its_folder_after_those_found_by_their_names() {
+        let mut all = sessions();
+        all[0].entries[0].folder = "docs".into(); // attic:1, asleep
+        all[2].entries[0].folder = "docs".into(); // garden:1, awake
+        all[1].entries[2].name = "docs".into(); // Barn:3
+        let mut rows = Rows::default();
+        rows.follow(all);
+        rows.sort();
+        rows.look_for("docs");
+        let found: Vec<_> = rows.entries().map(|row| (row.entry.pane, row.lit.folder.len())).collect();
+        assert_eq!(found, [(22, 0), (30, 4), (10, 4)]);
+        assert_eq!(at(&rows), "Barn:3");
+        rows.look_for("attic docs");
+        assert_eq!((at(&rows).as_str(), rows.count()), ("attic:1", 1), "a word in a name, another in the folder");
+        assert_eq!(rows.chosen().unwrap().0.lit, [0, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -511,7 +571,7 @@ mod tests {
             ("bterm", "Barn:2", 1),
             ("pi", "Barn:3", 1),
             ("attic", "attic:2", 2),
-            ("code", "garden:1", 4),
+            ("code", "garden-shed:1", 4),
             ("term barn", "Barn:2", 1),
             ("nowhere", "", 0),
         ] {
@@ -520,7 +580,7 @@ mod tests {
             assert!(rows.groups().iter().all(|group| !group.is_line));
         }
         rows.look_for("");
-        assert_eq!((order(&rows).len(), rows.count(), at(&rows).as_str()), (4, 9, "garden-shed:1"));
+        assert_eq!((order(&rows).len(), rows.count(), at(&rows).as_str()), (6, 9, "garden-shed:1"));
     }
 
     #[test]
@@ -554,7 +614,7 @@ mod tests {
         ]);
         rows.sort();
         rows.look_for("atm");
-        assert_eq!((order(&rows), at(&rows)), (vec!["attic".into(), "a-tm".into()], "attic:1".into()));
+        assert_eq!((order(&rows), at(&rows)), (vec!["attic".into(), "attic".into(), "a-tm".into()], "attic:1".into()));
         rows.look_for("aterm");
         assert_eq!(at(&rows), "attic:2");
     }
@@ -565,10 +625,12 @@ mod tests {
         all[0].entries[1].title = "a hill".into();
         let mut rows = Rows::default();
         rows.follow(all);
-        rows.look_for("att 2 te hi");
+        rows.look_for("hill");
+        assert_eq!(rows.count(), 0, "a title is only to read");
+        rows.look_for("att 2 te");
         let group = &rows.groups()[0];
-        let Lit { number, name, title } = &group.rows[0].lit;
-        assert_eq!([&group.lit, number, name, title], [&vec![0, 1, 2], &vec![0], &vec![0, 1], &vec![2, 3]]);
+        let Lit { number, name, .. } = &group.rows[0].lit;
+        assert_eq!([&group.lit, number, name], [&vec![0, 1, 2], &vec![0], &vec![0, 1]]);
     }
 
     #[test]
@@ -579,7 +641,7 @@ mod tests {
         rows.look_for("gate");
         assert_eq!((at(&rows).as_str(), rows.count()), ("/x/gate", 3), "before those with its letters here and there");
         rows.look_for("term");
-        assert_eq!((at(&rows).as_str(), order(&rows).last().unwrap().as_str()), ("garden:2", "term"));
+        assert_eq!((at(&rows).as_str(), order(&rows).last().unwrap().as_str()), ("attic:2", "term"));
         rows.look_for("shed");
         assert_eq!(order(&rows), ["garden-shed", "shed-2"]);
         // What comes late moves nobody.
@@ -599,10 +661,10 @@ mod tests {
         now[3].name = "shed".into();
         now.push(session(50, "new", &[("zsh", true, 101)]));
         rows.follow(now.clone());
-        assert_eq!(order(&rows), ["garden", "shed", "new", "attic -", "Barn -"]);
-        assert_eq!(at(&rows), "Barn:1", "and so does the cursor");
+        assert_eq!(order(&rows), ["garden", "shed", "garden", "new", "attic -", "Barn -", "garden -"]);
+        assert_eq!(at(&rows), "garden:2", "and so does the cursor");
         rows.sort();
-        assert_eq!(order(&rows), ["new", "Barn", "shed", "attic -", "garden -"]);
+        assert_eq!(order(&rows), ["new", "Barn", "shed", "attic -", "Barn -", "garden -"]);
     }
 
     #[test]
@@ -610,9 +672,9 @@ mod tests {
         let mut rows = rows();
         rows.go(Step::First);
         let mut now = sessions();
-        now[2].entries.remove(0);
+        now[2].entries.remove(2);
         rows.follow(now);
-        assert_eq!(at(&rows), "garden:2");
+        assert_eq!(at(&rows), "garden-shed:1");
         rows.follow(sessions().into_iter().take(2).collect());
         assert_eq!(at(&rows), "attic:2");
     }
