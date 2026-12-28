@@ -6,9 +6,9 @@ mod linux;
 mod mac;
 
 #[cfg(target_os = "linux")]
-pub use linux::{arguments, child, cwd, foreground, members, program, write_before};
+pub use linux::{arguments, child, children, cwd, foreground, members, program, write_before};
 #[cfg(target_os = "macos")]
-pub use mac::{Changes, arguments, child, cwd, foreground, members, program, write_before};
+pub use mac::{Changes, arguments, child, children, cwd, foreground, members, program, write_before};
 
 /// Resets the signals that whoever started this process told it to ignore, which its children would ignore
 /// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
@@ -31,6 +31,7 @@ mod tests {
         fs::create_dir(&place).unwrap();
         let mut sleep = Command::new("/bin/sleep").arg("100").current_dir(&place).spawn().unwrap();
         assert_eq!(child(std::process::id()), Some(sleep.id()));
+        assert_eq!(children(std::process::id()), [sleep.id()]);
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
         let file = fs::canonicalize("/bin/sleep").unwrap(); // which may be a link

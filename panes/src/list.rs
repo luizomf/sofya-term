@@ -2,7 +2,8 @@
 //!
 //! Whoever changes it holds `list.lock` meanwhile, reads it again, and puts a whole new file in the place of
 //! the old one. Nothing here deletes a file but `List::remove`, which is for a pane whose shell ended by
-//! itself, or that its user wants gone. One that can't be read is left where it is.
+//! itself, or that its user wants gone, and `List::end_plain`, for a tab with nothing in it that was closed. One
+//! that can't be read is left where it is.
 //!
 //! A session's name is in the file of each of its panes, so another name is written down once in `renaming`,
 //! with their numbers, before any of them has it. From then on everybody reads the new one, and whoever changes
@@ -25,6 +26,7 @@ use serde_json::{Map, Value};
 use crate::{
     names::{check_session, name_after},
     place::{Place, make_private, state},
+    plain::automatic,
     text,
 };
 
@@ -51,6 +53,9 @@ pub struct Pane {
     pub number: u32,
     /// The session that it's in. There's nothing else to a session than the panes that say so.
     pub session: String,
+    /// The name that Sofya found for that session, when nobody gave one. See `Pane::is_unnamed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<String>,
     /// Empty for the name of its folder.
     pub name: String,
     /// It grows from one window of a session to the next.
@@ -138,10 +143,16 @@ impl Renaming {
     fn is_late(&self, pane: &Pane) -> bool {
         pane.damage.is_none() && pane.session == self.old && self.panes.contains(&pane.number)
     }
+
+    /// Somebody gave this one, even if it's what Sofya had called it.
+    fn give(&self, pane: &mut Pane) {
+        pane.session.clone_from(&self.new);
+        pane.automatic = None;
+    }
 }
 
 /// The turn of whoever changes the list, until it goes.
-struct Turn(File);
+pub struct Turn(File);
 
 impl Drop for Turn {
     fn drop(&mut self) {
@@ -227,7 +238,7 @@ impl List {
         let mut panes = self.files()?;
         for renaming in before.into_iter().chain(self.renaming()) {
             let late = panes.iter_mut().filter(|pane| renaming.is_late(pane));
-            late.for_each(|pane| pane.session.clone_from(&renaming.new));
+            late.for_each(|pane| renaming.give(pane));
         }
         panes.retain(|pane| !self.is_over(pane));
         sort(&mut panes);
@@ -316,7 +327,7 @@ impl List {
         if let Some(renaming) = self.renaming() {
             let mut done = true;
             for pane in panes.iter_mut().filter(|pane| renaming.is_late(pane)) {
-                pane.session.clone_from(&renaming.new);
+                renaming.give(pane);
                 done &= self.write(pane).is_ok(); // if it can't, everybody goes on reading it as if it had
             }
             if done {
@@ -344,7 +355,10 @@ impl List {
             return Ok(Err(why));
         }
         if old == new {
-            return Ok(Ok(()));
+            let its = |panes: &mut [Pane]| {
+                panes.iter_mut().filter(|pane| pane.session == old).for_each(|pane| pane.automatic = None);
+            };
+            return self.change(its).map(Ok); // by now somebody wants it
         }
         let _turn = self.lock()?;
         // This finishes the one before, too.
@@ -406,13 +420,14 @@ impl List {
         })
     }
 
-    /// Adds the one that `make` returns, looking at the others, after those of its session. Its number is
-    /// one that no pane ever had.
+    /// Adds the one that `make` returns, looking at the others, after those of its session, which has no more of a
+    /// name than it had. Its number is one that no pane ever had.
     pub fn add<E: From<io::Error>>(&self, make: impl FnOnce(&[Pane]) -> Result<Pane, E>) -> Result<Pane, E> {
         let _turn = self.lock()?;
         let panes = self.read()?;
         let mut pane = make(&panes)?;
         pane.order = session(&panes, &pane.session).map(|one| one.order.saturating_add(1)).max().unwrap_or(0);
+        pane.automatic = automatic(&panes, &pane.session).or(pane.automatic);
         pane.number = self.next()?;
         self.write(&pane)?;
         Ok(pane)
@@ -445,10 +460,14 @@ impl List {
         Ok(())
     }
 
-    /// Takes one off the list: its shell ended by itself, or its user wants it gone. There's no other reason,
-    /// and no other way.
+    /// Takes one off the list: its shell ended by itself, or its user wants it gone. The only other way is
+    /// `end_plain`.
     pub fn remove(&self, number: u32) -> io::Result<()> {
-        let _turn = self.lock()?;
+        let turn = self.lock()?;
+        self.remove_in_turn(number, &turn)
+    }
+
+    pub(crate) fn remove_in_turn(&self, number: u32, _turn: &Turn) -> io::Result<()> {
         let Place { file, socket, lock, log } = self.place(number);
         // What its server left is of no use after the first one, and `is_over` counts on this order.
         for file in [file, socket, lock, log] {
@@ -461,7 +480,7 @@ impl List {
     }
 
     /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
-    fn lock(&self) -> io::Result<Turn> {
+    pub(crate) fn lock(&self) -> io::Result<Turn> {
         let lock = File::options().create(true).truncate(false).write(true).open(self.state.join(LOCK))?;
         let end = Instant::now() + self.patience;
         loop {

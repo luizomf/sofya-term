@@ -1,0 +1,129 @@
+//! Plain sessions: the ones that nobody asked for. A new tab begins one, and shows it as a terminal with nothing
+//! around it. A session is plain while it has one window, and neither of them has a name that somebody gave.
+//!
+//! One that is closed while its shell only waits leaves the list, as a tab of any terminal does. That's the one
+//! case in which something leaves it with nobody asking for that by its name, so whatever can't be told for sure
+//! keeps it there: at worst its user finds a shell too many.
+
+use std::{
+    ffi::{OsStr, OsString},
+    fs::File,
+    io, thread,
+    time::{Duration, Instant},
+};
+
+use crate::{List, Pane, session};
+
+/// The programs that wait for their user when they run nothing.
+pub const SHELLS: [&str; 12] =
+    ["bash", "csh", "dash", "elvish", "fish", "ksh", "login", "nu", "pwsh", "sh", "tcsh", "zsh"];
+
+/// How long a server may take to notice that a window left, or to leave.
+const PATIENCE: Duration = Duration::from_secs(1);
+const MOMENT: Duration = Duration::from_millis(5);
+
+/// Between two looks at a shell: one that goes through many programs has none for an instant.
+const PAUSE: Duration = Duration::from_millis(40);
+
+impl Pane {
+    /// Whether nobody gave a name to its session, nor to itself. In a file from before there was such a thing the
+    /// session has one. So it does if a build of then gives it another: that one leaves `automatic` as it was.
+    #[must_use]
+    pub fn is_unnamed(&self) -> bool {
+        self.damage.is_none() && self.name.is_empty() && self.automatic.as_ref() == Some(&self.session)
+    }
+}
+
+/// Whether this session is plain.
+#[must_use]
+pub fn is_plain(panes: &[Pane], name: &str) -> bool {
+    let mut windows = session(panes, name);
+    windows.next().is_some_and(Pane::is_unnamed) && windows.next().is_none()
+}
+
+/// What Sofya called a session, if none of its windows says that somebody gave it a name.
+pub fn automatic(panes: &[Pane], name: &str) -> Option<String> {
+    let mut windows = session(panes, name).map(|pane| &pane.automatic);
+    windows.next()?.clone().filter(|first| first == name && windows.all(|other| other.as_ref() == Some(first)))
+}
+
+impl List {
+    /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user and no
+    /// window of an app shows it. False if it's not so, or if nobody can tell: then it's there, awake or not.
+    ///
+    /// It may take a second, when whoever showed it has just left.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed. It's there then, too.
+    pub fn end_plain(&self, number: u32) -> io::Result<bool> {
+        if !self.may_go(number)? || !self.is_out_of_sight(number) || !self.waits(number) {
+            return Ok(false);
+        }
+        thread::sleep(PAUSE);
+        // Asleep first, so that whatever happens next it's still in the list.
+        Ok(self.waits(number) && self.sleep(number)? && self.drop_plain(number)?)
+    }
+
+    /// Whether this is all that a plain session has, and a shell. One that can't be read may be another window
+    /// of it.
+    fn may_go(&self, number: u32) -> io::Result<bool> {
+        let panes = self.read_all()?;
+        let pane = panes.iter().find(|pane| pane.number == number);
+        Ok(panes.iter().all(|pane| pane.damage.is_none())
+            && pane.is_some_and(|pane| pane.command.is_empty() && is_plain(&panes, &pane.session)))
+    }
+
+    /// Takes one that sleeps off the list, if it still may go. Somebody may have given it a name meanwhile, or
+    /// another window, or be waking it.
+    fn drop_plain(&self, number: u32) -> io::Result<bool> {
+        let turn = self.lock()?;
+        if !self.may_go(number)? {
+            return Ok(false);
+        }
+        // A server has this for as long as it's there. One that starts now gives up, and the next finds no pane.
+        let server = File::options().create(true).truncate(false).write(true).open(self.place(number).lock)?;
+        let end = Instant::now() + PATIENCE;
+        while server.try_lock().is_err() {
+            if self.knock(number)?.is_some() || Instant::now() > end {
+                return Ok(false);
+            }
+            thread::sleep(MOMENT); // the last one is on its way out
+        }
+        self.remove_in_turn(number, &turn)?;
+        Ok(true)
+    }
+
+    /// Whether no window shows it, now or in a moment. One that was just closed is still there for its server.
+    fn is_out_of_sight(&self, number: u32) -> bool {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            match self.status_within(number, PATIENCE) {
+                Some(status) if !status.shown => return true,
+                Some(_) if Instant::now() < end => thread::sleep(MOMENT),
+                _ => return false, // it's another app's, or nobody can tell
+            }
+        }
+    }
+
+    /// Whether the shell of a pane is at its prompt, as far as the system can tell: it's in front, and nothing that
+    /// it started is on its terminal. A helper of its prompt isn't.
+    fn waits(&self, number: u32) -> bool {
+        let shell = self.process(number).and_then(sofya_kernel::child);
+        shell.is_some_and(|shell| {
+            is_shell(shell)
+                && sofya_kernel::foreground(shell) == Some(shell)
+                && sofya_kernel::children(shell).into_iter().all(|child| sofya_kernel::foreground(child).is_none())
+        })
+    }
+}
+
+/// Whether this is a shell with nothing to do but what its user types. Another program may have taken the place of
+/// the one that was started (`exec`).
+fn is_shell(process: u32) -> bool {
+    let program = sofya_kernel::program(process);
+    let name = program.as_deref().and_then(|program| program.file_name()).and_then(OsStr::to_str);
+    let arguments = sofya_kernel::arguments(process);
+    let is_option = |argument: &OsString| argument.as_encoded_bytes().starts_with(b"-");
+    name.is_some_and(|name| SHELLS.contains(&name))
+        && arguments.is_some_and(|arguments| arguments.iter().skip(1).all(is_option))
+}

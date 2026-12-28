@@ -1,0 +1,243 @@
+//! When the window of a plain session leaves the list as its tab is closed: only while its shell waits, and nothing
+//! else is known of it. With real shells, since that's what the system has to tell apart.
+
+#![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
+
+use std::{
+    env,
+    ffi::OsString,
+    fs::{self, DirBuilder},
+    io::{Error, Write},
+    os::unix::{fs::DirBuilderExt, net::UnixStream},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use sofya_panes::{List, Pane, Start};
+use sofya_wire::{Colors, Request, Rgb, Size, VERSIONS, pack};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+struct Home {
+    path: PathBuf,
+    list: List,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        // Short: a socket's path has at most 104 bytes.
+        let path = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let list = List::at(&path).unwrap();
+        Self { path, list }
+    }
+
+    /// A plain session, as a new tab begins one, whose shell is at its prompt.
+    fn begin(&self, session: &str) -> u32 {
+        self.begin_with(session, &[])
+    }
+
+    fn begin_with(&self, session: &str, command: &[&str]) -> u32 {
+        let command: Vec<OsString> = command.iter().map(OsString::from).collect();
+        let pane = Pane {
+            session: session.into(),
+            automatic: Some(session.into()),
+            folder: Some(self.path.clone()),
+            command: command.clone(),
+            ..Pane::default()
+        };
+        let pane = self.list.add(|_| Ok::<_, Error>(pane)).unwrap();
+        self.start(&pane, &command);
+        if command.is_empty() {
+            self.run(pane.number, "echo ready > ready", "ready");
+        }
+        pane.number
+    }
+
+    fn start(&self, pane: &Pane, command: &[OsString]) {
+        let variables = [("SOFYA_STATE_DIR", self.path.as_path()), ("HOME", &self.path)]
+            .map(|(name, value)| (name.into(), value.as_os_str().to_owned()));
+        let others = [("SHELL", "/bin/sh"), ("PATH", "/bin:/usr/bin")].map(|(name, value)| (name.into(), value.into()));
+        let environment = [variables, others].concat();
+        let how = Start { command, environment: Some(&environment), size: Some([80, 24]) };
+        self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
+    }
+
+    /// A window of an app that shows it, until it's let go of.
+    fn show(&self, pane: u32) -> UnixStream {
+        let stream = self.list.knock(pane).unwrap().unwrap();
+        let color = Rgb::default();
+        let colors = Colors { foreground: color, background: color, cursor: color, palette: [color; 16] };
+        say(&stream, &Request::Hello(*VERSIONS.end()));
+        say(&stream, &Request::Attach { size: Size { cols: 80, rows: 24, cell: [10, 20] }, colors: Box::new(colors) });
+        until(|| self.list.status(pane).is_some_and(|status| status.shown));
+        stream
+    }
+
+    /// Types this there, and waits for it to leave a file, which goes.
+    fn run(&self, pane: u32, line: &str, file: &str) {
+        let window = self.show(pane);
+        say(&window, &Request::Text(format!("{line}\r")));
+        until(|| self.path.join(file).exists());
+        fs::remove_file(self.path.join(file)).unwrap();
+        leave(window);
+        // What `line` ran may be on its way out.
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    fn is_awake(&self, pane: u32) -> bool {
+        self.list.status(pane).is_some()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        for pane in self.list.read_all().unwrap_or_default() {
+            let _ = self.list.kill(pane.number);
+        }
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// As an app does when a tab is closed. A server doesn't notice at once that a window left without a word.
+fn leave(window: UnixStream) {
+    say(&window, &Request::Detach);
+    drop(window);
+}
+
+fn say(mut stream: &UnixStream, request: &Request) {
+    let mut bytes = vec![];
+    pack(request, &mut bytes).unwrap();
+    stream.write_all(&bytes).unwrap();
+}
+
+fn until(done: impl Fn() -> bool) {
+    let end = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < end, "it never came");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_plain_session_whose_shell_waits_ends_and_leaves_nothing() {
+    let home = Home::new("idle");
+    let pane = home.begin("docs");
+    let other = home.begin("other");
+    leave(home.show(pane));
+    assert!(home.list.end_plain(pane).unwrap());
+    assert!(!home.list.has(pane) && home.list.process(pane).is_none());
+    let left = fs::read_dir(home.list.folder()).unwrap();
+    let of_it = |name: &str| name.split('.').next() == Some(&pane.to_string());
+    assert_eq!(left.filter(|file| of_it(&file.as_ref().unwrap().file_name().to_string_lossy())).count(), 0);
+    assert!(home.is_awake(other), "and nothing happens to the others");
+}
+
+#[test]
+fn whatever_runs_there_goes_on_and_stays_in_the_list() {
+    let home = Home::new("runs");
+    for (turn, line) in [
+        "touch it; sleep 100",
+        "sleep 100 & touch it",
+        "sleep 100 | cat & touch it",
+        "(trap '' HUP; touch it; sleep 100) &",
+        "/bin/sh -c 'touch it; /bin/sh'",
+        "touch it; exec sleep 100",
+        "touch it; exec /bin/sh -c 'read line; read line'",
+        "touch it; exec /bin/cat",
+        "sleep 100 & touch it; exec /bin/sh",
+        "touch it; while :; do sleep 0.01; done",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pane = home.begin(&format!("s{turn}"));
+        home.run(pane, line, "it");
+        for _ in 0..3 {
+            assert!(!home.list.end_plain(pane).unwrap(), "{line}");
+        }
+        assert!(home.is_awake(pane) && home.list.has(pane), "{line}");
+    }
+}
+
+#[test]
+fn a_command_that_it_was_opened_with_stays() {
+    let home = Home::new("command");
+    let pane = home.begin_with("top", &["/bin/sh"]);
+    thread::sleep(Duration::from_millis(300));
+    assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "even if it's a shell");
+}
+
+/// Something that was left on purpose, out of the terminal, as the helpers of some prompts are.
+#[test]
+fn what_has_no_terminal_keeps_nothing() {
+    let home = Home::new("helper");
+    let pane = home.begin("docs");
+    let helper = "set +m; perl -e 'use POSIX; setsid(); open(F, \">it\"); close(F); sleep 5' &";
+    home.run(pane, helper, "it");
+    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
+}
+
+#[test]
+fn whatever_has_a_name_or_a_second_window_stays_awake() {
+    let home = Home::new("named");
+    let numbers = ["one", "two", "three"].map(|name| home.begin(name));
+    let [session, window, beside] = numbers;
+    home.list.rename_session("one", "work").unwrap().unwrap();
+    home.list.edit(window, |pane| pane.name = "logs".into()).unwrap();
+    let second = home.list.add(|_| Ok::<_, Error>(Pane { session: "three".into(), ..Pane::default() })).unwrap();
+    for pane in numbers {
+        assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane));
+    }
+    let damaged = home.list.place(second.number).file;
+    fs::write(&damaged, "half a fi").unwrap();
+    assert!(!home.list.end_plain(beside).unwrap() && home.is_awake(beside), "nobody can tell where that one is");
+    fs::remove_file(damaged).unwrap();
+    assert!(home.list.end_plain(beside).unwrap());
+    assert!(home.list.has(session) && home.list.has(window));
+}
+
+#[test]
+fn one_that_an_app_shows_stays() {
+    let home = Home::new("shown");
+    let pane = home.begin("docs");
+    let window = home.show(pane);
+    assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane));
+    leave(window);
+    assert!(home.list.end_plain(pane).unwrap());
+}
+
+/// Somebody names it, opens a second window or wakes it, at any moment while it goes.
+#[test]
+fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
+    let home = Home::new("races");
+    let mut stayed = 0;
+    for turn in 0..24_u32 {
+        let pane = home.begin("docs");
+        let went = thread::scope(|scope| {
+            let end = scope.spawn(|| home.list.end_plain(pane).unwrap());
+            thread::sleep(Duration::from_millis(u64::from(turn / 3) * 9));
+            let found = match turn % 3 {
+                0 => home.list.edit(pane, |pane| pane.name = "mine".into()).unwrap(),
+                1 => home.list.rename_session("docs", "work").unwrap().is_ok() && home.list.has(pane),
+                _ => {
+                    let program = Path::new(env!("CARGO_BIN_EXE_sofya-server"));
+                    let sleeping = Pane { number: pane, ..Pane::default() };
+                    let environment = [("SOFYA_STATE_DIR".into(), home.path.clone().into())];
+                    let how = Start { environment: Some(&environment), size: Some([80, 24]), ..Start::default() };
+                    let _ = home.list.start_with(program, &sleeping, how);
+                    false
+                }
+            };
+            let went = end.join().unwrap();
+            assert!(!(found && went), "turn {turn}: it had a name");
+            went
+        });
+        assert_eq!(home.list.has(pane), !went, "turn {turn}");
+        assert!(!went || home.list.process(pane).is_none(), "turn {turn}: no shell is on no list");
+        stayed += u32::from(!went);
+        home.list.kill(pane).unwrap();
+    }
+    assert!((1..24).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
+}

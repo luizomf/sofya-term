@@ -16,12 +16,18 @@ use std::{
 /// The PID of a child of a process that still runs, or None if it has none.
 #[must_use]
 pub fn child(pid: u32) -> Option<u32> {
-    let mut found: [c_int; 16] = [0; 16];
-    let room = c_int::try_from(size_of_val(&found)).ok()?;
+    children(pid).into_iter().next()
+}
+
+/// The PIDs of all of them, or of 256 if there are more.
+#[must_use]
+pub fn children(pid: u32) -> Vec<u32> {
+    let mut found: [c_int; 256] = [0; 256];
+    let (Ok(pid), Ok(room)) = (c_int::try_from(pid), c_int::try_from(size_of_val(&found))) else { return vec![] };
     // SAFETY: it writes no more than the room there is.
-    unsafe { libc::proc_listchildpids(pid.try_into().ok()?, found.as_mut_ptr().cast(), room) };
+    unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), room) };
     // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
-    found.into_iter().find(|child| *child > 0)?.try_into().ok()
+    found.into_iter().filter_map(|child| child.try_into().ok()).filter(|child| *child > 0).collect()
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.

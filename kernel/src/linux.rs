@@ -40,7 +40,13 @@ fn processes() -> Vec<u32> {
 /// The PID of a child of a process that still runs, or None if it has none.
 #[must_use]
 pub fn child(pid: u32) -> Option<u32> {
-    processes().into_iter().find(|child| stat(*child).is_some_and(|stat| stat.parent == pid))
+    children(pid).into_iter().next()
+}
+
+/// The PIDs of all of them.
+#[must_use]
+pub fn children(pid: u32) -> Vec<u32> {
+    processes().into_iter().filter(|child| stat(*child).is_some_and(|stat| stat.parent == pid)).collect()
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.

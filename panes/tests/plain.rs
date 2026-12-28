@@ -1,0 +1,122 @@
+//! Which sessions are plain, and that no other ever leaves the list by itself.
+
+#![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
+
+use std::{
+    env, fs,
+    io::Error,
+    os::unix::net::UnixListener,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use sofya_panes::{List, Pane, is_plain};
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(name: &str) -> (Self, List) {
+        let home = env::temp_dir().join(format!("sofya-plain-{name}-{}", std::process::id()));
+        let list = List::at(&home).unwrap();
+        (Self(home), list)
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// As a new tab does.
+fn begin(list: &List, session: &str) -> u32 {
+    let (session, automatic) = (session.to_owned(), Some(session.to_owned()));
+    list.add(|_| Ok::<_, Error>(Pane { session, automatic, ..Pane::default() })).unwrap().number
+}
+
+/// As a command does, or a second window.
+fn add(list: &List, session: &str) -> u32 {
+    list.add(|_| Ok::<_, Error>(Pane { session: session.into(), ..Pane::default() })).unwrap().number
+}
+
+fn plain(list: &List) -> Vec<String> {
+    let panes = list.read().unwrap();
+    let mut found: Vec<_> = panes.iter().map(|pane| pane.session.clone()).collect();
+    found.dedup();
+    found.retain(|session| is_plain(&panes, session));
+    found
+}
+
+#[test]
+fn a_session_is_plain_until_somebody_gives_a_name_or_a_second_window() {
+    let (_home, list) = Home::new("until");
+    let [one, two, three, four] = ["one", "two", "three", "four"].map(|name| begin(&list, name));
+    add(&list, "made by its name");
+    assert_eq!(plain(&list), ["four", "one", "three", "two"]);
+    list.rename_session("two", "work").unwrap().unwrap();
+    list.edit(three, |pane| pane.name = "logs".into()).unwrap();
+    add(&list, "four");
+    assert_eq!(plain(&list), ["one"]);
+    list.edit(three, |pane| pane.name.clear()).unwrap();
+    assert_eq!(plain(&list), ["one", "three"], "it has none again");
+    list.remove(four).unwrap();
+    assert_eq!(plain(&list), ["four", "one", "three"], "whichever of the two is left");
+    list.rename_session("work", "two").unwrap().unwrap();
+    list.rename_session("one", "one").unwrap().unwrap();
+    assert_eq!(plain(&list), ["four", "three"], "a name that somebody gave, even if it's the same");
+    assert!(list.has(one) && list.has(two));
+}
+
+/// Its files have no `automatic`, and what it writes keeps that of others.
+#[test]
+fn what_an_older_build_made_or_named_has_a_name() {
+    let (_home, list) = Home::new("older");
+    let [first, second] = ["docs", "code"].map(|name| begin(&list, name));
+    let old = r#"{"session": "docs-2", "name": "", "order": 0, "folder": "/me/docs", "command": [], "visited": 5}"#;
+    fs::write(list.place(9).file, old).unwrap();
+    let file = list.place(second).file;
+    let named = fs::read_to_string(&file).unwrap().replace(r#""session": "code""#, r#""session": "work""#);
+    fs::write(&file, &named).unwrap();
+    assert!(named.contains(r#""automatic": "code""#), "{named}");
+    assert_eq!(plain(&list), ["docs"]);
+    for number in [9, second] {
+        assert!(!list.end_plain(number).unwrap() && list.has(number));
+    }
+    list.visit(9).unwrap();
+    list.rename_session("work", "code").unwrap().unwrap();
+    add(&list, "docs-2");
+    list.remove(first).unwrap();
+    assert_eq!(plain(&list), [""; 0], "and nothing makes one of it later");
+}
+
+/// For half of them the name is only in `renaming` until somebody writes.
+#[test]
+fn a_name_that_is_not_in_its_file_yet_counts() {
+    let (_home, list) = Home::new("half");
+    let pane = begin(&list, "docs");
+    fs::write(list.folder().join("renaming"), format!(r#"{{"old":"docs","new":"work","panes":[{pane}]}}"#)).unwrap();
+    assert_eq!(plain(&list), [""; 0]);
+    list.visit(pane).unwrap();
+    assert!(!fs::read_to_string(list.place(pane).file).unwrap().contains("automatic"));
+}
+
+/// Its server would be there if its shell only waited.
+#[test]
+fn one_that_sleeps_stays() {
+    let (_home, list) = Home::new("sleeps");
+    let pane = begin(&list, "docs");
+    assert!(!list.end_plain(pane).unwrap() && list.has(pane));
+    assert!(!list.end_plain(99).unwrap());
+}
+
+/// It listens, and says nothing.
+#[test]
+fn one_whose_server_does_not_answer_stays() {
+    let (_home, list) = Home::new("silent");
+    let pane = begin(&list, "docs");
+    fs::write(list.place(pane).lock, format!("{} 1 99", std::process::id())).unwrap();
+    let _server = UnixListener::bind(list.place(pane).socket).unwrap();
+    let start = Instant::now();
+    assert!(!list.end_plain(pane).unwrap() && list.has(pane));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
