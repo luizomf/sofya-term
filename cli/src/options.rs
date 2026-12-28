@@ -1,15 +1,17 @@
 //! Options as tmux takes them: `-d -t notes`, `-dt notes` and `-tnotes` are the same, and they come before
-//! anything else.
+//! anything else. Those that tmux doesn't have are words: `--timeout 5` and `--timeout=5`.
 
 use std::{
     ffi::{OsStr, OsString},
     os::unix::ffi::OsStrExt,
+    time::Duration,
 };
 
 /// What came with a command.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Given {
     set: Vec<(char, Option<OsString>)>,
+    words: Vec<(&'static str, Option<OsString>)>,
     /// What isn't an option.
     pub rest: Vec<OsString>,
 }
@@ -17,6 +19,17 @@ pub struct Given {
 impl Given {
     /// `flags` are the letters that stand alone, and `valued` those that have a value.
     pub fn parse(command: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Self, String> {
+        Self::parse_with(command, arguments, flags, valued, &[])
+    }
+
+    /// The same, with those that are words, which have a value if there's a `=` after them.
+    pub fn parse_with(
+        command: &str,
+        arguments: &[OsString],
+        flags: &str,
+        valued: &str,
+        words: &[&'static str],
+    ) -> Result<Self, String> {
         let mut given = Self::default();
         let mut arguments = arguments.iter();
         while let Some(argument) = arguments.next() {
@@ -31,6 +44,18 @@ impl Given {
             if letters == "-" {
                 break;
             }
+            if let Some(word) = letters.strip_prefix('-') {
+                let (word, value) = word.split_once('=').map_or((word, None), |(word, value)| (word, Some(value)));
+                let found = words.iter().map(|one| (one.trim_end_matches('='), one.ends_with('=')));
+                let (name, takes) = found
+                    .into_iter()
+                    .find(|(name, takes)| *name == word && (*takes || value.is_none()))
+                    .ok_or_else(|| format!("{command} doesn't know {}", argument.display()))?;
+                let mut next = || value.map(OsString::from).or_else(|| arguments.next().cloned());
+                let value = if takes { Some(next().ok_or_else(|| format!("--{name} needs a value"))?) } else { None };
+                given.words.push((name, value));
+                continue;
+            }
             for (at, letter) in letters.char_indices() {
                 if flags.contains(letter) {
                     given.set.push((letter, None));
@@ -39,8 +64,6 @@ impl Given {
                     let value = here.map(OsString::from).or_else(|| arguments.next().cloned());
                     given.set.push((letter, Some(value.ok_or_else(|| format!("-{letter} needs a value"))?)));
                     break;
-                } else if letters.starts_with('-') {
-                    return Err(format!("{command} doesn't know -{letters}"));
                 } else {
                     return Err(format!("{command} doesn't know -{letter}"));
                 }
@@ -52,6 +75,21 @@ impl Given {
 
     pub fn has(&self, letter: char) -> bool {
         self.set.iter().any(|(one, _)| *one == letter)
+    }
+
+    pub fn has_word(&self, name: &str) -> bool {
+        self.words.iter().any(|(one, _)| *one == name)
+    }
+
+    pub fn word(&self, name: &str) -> Result<Option<&str>, String> {
+        let value = self.words.iter().rev().find(|(one, _)| *one == name).and_then(|(_, value)| value.as_deref());
+        value.map(|value| value.to_str().ok_or_else(|| format!("--{name} takes text"))).transpose()
+    }
+
+    /// In seconds, with or without a fraction.
+    pub fn seconds(&self, name: &str) -> Result<Option<Duration>, String> {
+        let parse = |text: &str| Duration::try_from_secs_f64(text.parse().ok()?).ok();
+        self.word(name)?.map(|text| parse(text).ok_or_else(|| format!("--{name} takes seconds"))).transpose()
     }
 
     /// All the values that it was given with.
@@ -92,5 +130,29 @@ mod tests {
         assert_eq!(parse("-d -F x"), Err("new doesn't know -F".into()));
         assert_eq!(parse("--detach"), Err("new doesn't know --detach".into()));
         assert_eq!(parse("-d -t"), Err("-t needs a value".into()));
+    }
+
+    #[test]
+    fn words_are_options_too() {
+        let parse = |line: &str| {
+            let words: Vec<_> = line.split(' ').map(OsString::from).collect();
+            Given::parse_with("type", &words, "", "t", &["enter", "timeout="])
+        };
+        for line in ["-t a --enter --timeout 1.5 b --enter", "--timeout=1.5 --enter -ta b --enter"] {
+            let given = parse(line).unwrap();
+            assert!(given.has_word("enter") && given.has('t'), "{line}");
+            assert_eq!(given.seconds("timeout"), Ok(Some(Duration::from_millis(1500))), "{line}");
+            assert_eq!(given.rest, ["b", "--enter"], "{line}");
+        }
+        for (line, why) in [
+            ("--wait", "type doesn't know --wait"),
+            ("--enter=yes", "type doesn't know --enter=yes"),
+            ("--timeout", "--timeout needs a value"),
+        ] {
+            assert_eq!(parse(line), Err(why.into()));
+        }
+        for time in ["soon", "-1", "inf", ""] {
+            assert!(parse(&format!("--timeout={time}")).unwrap().seconds("timeout").is_err(), "{time}");
+        }
     }
 }

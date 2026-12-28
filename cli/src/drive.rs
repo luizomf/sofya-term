@@ -1,0 +1,257 @@
+//! The commands that use a window without showing it: they type in it, wait for it and read it. A script or an agent
+//! has another one work by these, and none of them guesses.
+
+use std::{
+    ffi::{OsStr, OsString},
+    io::{self, Read as _, Write as _},
+    time::{Duration, Instant},
+};
+
+use sofya_panes::{List, Pane, Start};
+use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
+
+use crate::{Done, Failure, SIZE, environment, keys::key, options::Given, own, parse, parse_with, talk::Talk, window};
+
+/// How long to wait while somebody has a line begun there.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// What `type` has of its own.
+const WORDS: [&str; 6] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet="];
+
+pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse_with("type", arguments, "", "t", &WORDS)?;
+    let enter = given.has_word("enter");
+    check_order(&given, arguments)?;
+    let timeout = seconds(&given, "timeout")?;
+    let until = until(&given)?;
+    if !enter && (until.is_some() || given.has_word("no-wait")) {
+        return Err(Failure::Usage("type only waits after an --enter".into()));
+    }
+    if until.is_some() && given.has_word("no-wait") {
+        return Err(Failure::Usage("--no-wait is for not waiting".into()));
+    }
+    let text = text(&given.rest, enter)?;
+    let anyway = given.has_word("anyway");
+    let waits = enter && !given.has_word("no-wait");
+    let (pane, from) = other(list, &given, "type")?;
+    if waits && from == Some(pane.number) {
+        return Err("this window can't be done while it waits for itself: --no-wait only types".to_owned().into());
+    }
+    let mut steps = vec![];
+    steps.extend((!text.is_empty()).then(|| Step::Paste(text.clone())));
+    steps.extend(enter.then(|| key("Enter").map(Step::Key)).flatten());
+    if steps.is_empty() {
+        return Err(Failure::Usage("type needs something to type, in its words or in its input".into()));
+    }
+    let patience = (!anyway && !text.is_empty()).then(|| timeout.unwrap_or(PATIENCE));
+    let typing =
+        Typing { steps, from, patience: patience.map(milliseconds), anyway, awaited: waits && until.is_none() };
+    let mut requests = vec![Request::Type(Box::new(typing))];
+    requests.extend(waits.then(|| Request::Wait(until.clone().unwrap_or(Until::Stop))));
+    let mut talk = wake(list, &pane)?;
+    talk.ask(&requests)?;
+    let late = timeout.map(|timeout| Instant::now() + timeout);
+    // A little more, for a server that is about to say that somebody else was typing.
+    let typed = typed(&mut talk, late.map(|late| late + Duration::from_millis(500)))?;
+    if waits { finish(list, pane.number, &mut talk, until.as_ref(), late, Some(typed)) } else { Ok(None) }
+}
+
+/// An option after the text would be typed, by whoever thought that it was one.
+fn check_order(given: &Given, arguments: &[OsString]) -> Result<(), Failure> {
+    let is_ours = |word: &OsString| {
+        let word = word.to_str().and_then(|word| word.strip_prefix("--"));
+        word.is_some_and(|word| WORDS.iter().any(|ours| word.split('=').next() == Some(ours.trim_end_matches('='))))
+    };
+    let options = arguments.len() - given.rest.len();
+    let is_plain = arguments.get(options.wrapping_sub(1)).is_none_or(|last| last != "--");
+    let late = given.rest.iter().skip(1).find(|word| is_plain && is_ours(word));
+    late.map_or(Ok(()), |word| Err(Failure::Usage(format!("{} goes before the text, or -- does", word.display()))))
+}
+
+/// The words, or else what comes in. A file ends in a line break that is no Enter.
+fn text(words: &[OsString], enter: bool) -> Result<String, Failure> {
+    let mut text = if words.is_empty() && !io::IsTerminal::is_terminal(&io::stdin()) {
+        let mut text = String::new();
+        io::stdin().read_to_string(&mut text)?;
+        text
+    } else {
+        let words = words.join(OsStr::new(" "));
+        words.into_string().map_err(|_| Failure::Other("only text can be typed".into()))?
+    };
+    if enter && text.ends_with('\n') {
+        text.pop();
+    }
+    Ok(text)
+}
+
+fn until(given: &Given) -> Result<Option<Until>, Failure> {
+    let text = given.word("text").map_err(Failure::Usage)?;
+    match (text, seconds(given, "quiet")?) {
+        (Some(_), Some(_)) => Err(Failure::Usage("wait for a --text or to be --quiet".into())),
+        (Some(""), None) => Err(Failure::Usage("--text needs some".into())),
+        (Some(text), None) => Ok(Some(Until::Text(text.into()))),
+        (None, quiet) => Ok(quiet.map(|quiet| Until::Quiet(milliseconds(quiet)))),
+    }
+}
+
+fn seconds(given: &Given, name: &str) -> Result<Option<Duration>, Failure> {
+    given.seconds(name).map_err(Failure::Usage)
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The window that `-t` names, which has to: whoever forgets it would type where they are. And the one where this was
+/// typed, if it was in one.
+fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>), Failure> {
+    if !given.has('t') {
+        return Err(Failure::Usage(format!("{command} needs to know which window: -t %17")));
+    }
+    let panes = list.read_all()?;
+    let own = own(list, &panes).ok().map(|pane| pane.number);
+    Ok((window(list, &panes, given, 't')?.clone(), own))
+}
+
+/// Its server, which starts if it's asleep, with a shell of few variables.
+fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
+    if let Some(talk) = Talk::to(list, pane.number)? {
+        return Ok(talk);
+    }
+    let how = Start {
+        command: pane.runs(),
+        environment: Some(&environment(&Given::default())?),
+        size: Some(pane.size.unwrap_or(SIZE)),
+    };
+    let stream = list.start(pane, how)?;
+    Talk::over(list, pane.number, stream)
+}
+
+fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<u64, Failure> {
+    match talk.hear(late)? {
+        Some(Reply::Typed(turn)) => Ok(turn),
+        Some(Reply::Held) => Err(Failure::Held),
+        Some(Reply::Failed(why)) => Err(why.into()),
+        Some(_) => Err("its server answered something else".to_owned().into()),
+        None => Err("it ended before that was typed".to_owned().into()),
+    }
+}
+
+/// Hears how it went, and says it.
+fn finish(
+    list: &List,
+    pane: u32,
+    talk: &mut Talk,
+    until: Option<&Until>,
+    late: Option<Instant>,
+    typed: Option<u64>,
+) -> Done {
+    let how = match talk.hear(late)? {
+        Some(Reply::Waited { turn, how }) => {
+            if typed.is_some_and(|typed| typed != turn) {
+                eprintln!("sofya: somebody else gave it something to do meanwhile, and this is how that went");
+            }
+            how
+        }
+        Some(Reply::Failed(why)) => return Err(why.into()),
+        Some(_) => return Err("its server answered something else".to_owned().into()),
+        None => How::Stopped(list.end_of(pane).map_or(Stop::Gone, Stop::Ended)),
+    };
+    let How::Stopped(stop) = how else {
+        return crate::say([if how == How::Quiet { "quiet" } else { "found" }.into()]);
+    };
+    if stop == Stop::Gone {
+        return Err(format!("%{pane} is gone: its shell ended").into());
+    }
+    crate::say([describe(&stop)])?;
+    if let Some(Until::Text(text)) = until {
+        return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
+    }
+    Ok(None)
+}
+
+/// `ended 1`, or `blocked permission approve Bash: rm -r build`.
+pub fn describe(stop: &Stop) -> String {
+    let words = match stop {
+        Stop::Idle => vec!["idle"],
+        Stop::Ended(code) => return format!("ended {code}"),
+        Stop::Done(why) => vec!["done", why],
+        Stop::Error(why) => vec!["error", why],
+        Stop::Blocked { kind, why } => vec!["blocked", kind, why],
+        Stop::Gone => vec!["gone"],
+    };
+    words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse_with("wait-window", arguments, "", "t", &["timeout=", "text=", "quiet="])?;
+    crate::check_alone("wait-window", &given)?;
+    let until = until(&given)?;
+    let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
+    // One whose command did well is gone with it, and what's asked is how that went.
+    let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
+    let over = |number| list.end_of(number).map(|code| describe(&Stop::Ended(code)));
+    let (pane, from) = match other(list, &given, "wait-window") {
+        Err(failure) => return number.and_then(over).map_or(Err(failure), |how| crate::say([how])),
+        Ok(found) => found,
+    };
+    if from == Some(pane.number) {
+        return Err("this window can't be done while it waits for itself".to_owned().into());
+    }
+    let Some(mut talk) = Talk::to(list, pane.number)? else {
+        let asleep = || Err(format!("%{} is asleep, and nothing runs there", pane.number).into());
+        return over(pane.number).map_or_else(asleep, |how| crate::say([how]));
+    };
+    talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
+    finish(list, pane.number, &mut talk, until.as_ref(), late, None)
+}
+
+pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse("send-keys", arguments, "l", "t")?;
+    if given.rest.is_empty() {
+        return Err(Failure::Usage("send-keys needs a key, as Enter or C-c, or a text".into()));
+    }
+    let mut steps: Vec<Step> = vec![];
+    for word in &given.rest {
+        let word = word.to_str().ok_or_else(|| Failure::Other("only text can be typed".into()))?;
+        match key(word).filter(|_| !given.has('l')) {
+            Some(key) => steps.push(Step::Key(key)),
+            None => steps.push(Step::Text(word.into())),
+        }
+    }
+    let (pane, from) = other(list, &given, "send-keys")?;
+    let has_text = steps.iter().any(|step| matches!(step, Step::Text(_)));
+    let patience = has_text.then(|| milliseconds(PATIENCE));
+    let typing = Typing { steps, from, patience, anyway: true, awaited: false };
+    let mut talk = wake(list, &pane)?;
+    talk.ask(&[Request::Type(Box::new(typing))])?;
+    typed(&mut talk, None)?;
+    Ok(None)
+}
+
+pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse_with("capture-pane", arguments, "peJ", "tSE", &["output"])?;
+    crate::check_alone("capture-pane", &given)?;
+    let row = |option, end: Option<i32>| match given.text(option).map_err(Failure::Usage)? {
+        None => Ok(end),
+        Some("-") => Ok(None),
+        Some(row) => {
+            row.parse().map(Some).map_err(|_| Failure::Usage(format!("-{option} takes a number of a row, or -")))
+        }
+    };
+    let rows = [row('S', Some(0))?, row('E', None)?];
+    let part = if given.has_word("output") { Part::Output } else { Part::Rows(rows) };
+    let panes = list.read_all()?;
+    let pane = window(list, &panes, &given, 't')?.number;
+    let mut talk = Talk::to(list, pane)?.ok_or_else(|| format!("%{pane} is asleep, with nothing on its screen"))?;
+    match talk.answer(Request::Capture(Capture { part, joined: given.has('J'), colored: given.has('e') }))? {
+        Reply::Captured(text) => {
+            let mut out = io::stdout().lock();
+            let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+            out.write_all(text.as_bytes())?;
+            out.write_all(end.as_bytes())?;
+            Ok(None)
+        }
+        Reply::Failed(why) => Err(why.into()),
+        _ => Err("its server answered something else".to_owned().into()),
+    }
+}

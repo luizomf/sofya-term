@@ -5,7 +5,7 @@
 use std::{
     env,
     fs::{self, DirBuilder},
-    os::unix::fs::DirBuilderExt,
+    os::{fd::AsFd as _, unix::fs::DirBuilderExt},
     path::PathBuf,
     process::{Command, Output},
     thread,
@@ -32,8 +32,20 @@ impl Home {
         Self { folder, list }
     }
 
-    /// Typed in the window with this number, or in none.
+    /// Run by a program in the window with this number, or in none.
     fn type_in(&self, pane: Option<u32>, line: &[&str]) -> Output {
+        self.command(pane, line).output().unwrap()
+    }
+
+    /// What it said to a person, who has a terminal to type in, and with which code.
+    fn by_hand(&self, pane: Option<u32>, line: &[&str]) -> (i32, String) {
+        let (_pty, pts) = pty_process::blocking::open().unwrap();
+        let typed = pts.as_fd().try_clone_to_owned().unwrap();
+        let Output { status, stderr, .. } = self.command(pane, line).stdin(typed).output().unwrap();
+        (status.code().unwrap(), String::from_utf8(stderr).unwrap().trim_end().to_owned())
+    }
+
+    fn command(&self, pane: Option<u32>, line: &[&str]) -> Command {
         let sofya = PathBuf::from(env!("CARGO_BIN_EXE_sofya-cli"));
         assert!(sofya.with_file_name("sofya-server").exists(), "build it first: cargo build -p sofya-server");
         let mut command = Command::new(sofya);
@@ -43,7 +55,7 @@ impl Home {
         if let Some(pane) = pane {
             command.env("SOFYA_PANE", format!("%{pane}"));
         }
-        command.output().unwrap()
+        command
     }
 
     /// What it printed, or what went wrong with its code.
@@ -209,7 +221,7 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
 #[test]
 fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     let home = Home::new("last");
-    let shown = |pane, line: &[&str]| home.run_in(pane, line).unwrap_err();
+    let shown = |pane, line: &[&str]| home.by_hand(pane, line);
     assert_eq!(shown(None, &["a"]), (1, "sofya: there are no sessions".into()));
     home.run(&["new", "-d", "-s", "a"]).unwrap();
     assert_eq!(shown(Some(1), &["a"]), (1, "sofya: a is the only session".into()));
@@ -233,8 +245,6 @@ fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     }
 }
 
-/// Whoever put a window to sleep and left doesn't wake it by coming back, and what others opened out of sight waits
-/// for whoever asks for it.
 /// Which nobody sees, so that it's taken would make no sense.
 #[test]
 fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
@@ -247,7 +257,7 @@ fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
     let [docs, code] = [begin("docs"), begin("code")];
     let goes = |pane| {
         // There's no app here to show it, and it says which one that would be.
-        home.run_in(Some(docs), &["a"]).unwrap_err().1.contains(&format!("%{pane} "))
+        home.by_hand(Some(docs), &["a"]).1.contains(&format!("%{pane} "))
     };
     home.list.visit(code).unwrap();
     assert!(goes(code), "there's nothing else");
@@ -260,6 +270,8 @@ fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
     assert_eq!((code, why.contains("already")), (1, true), "somebody wanted that one: {why}");
 }
 
+/// Whoever put a window to sleep and left doesn't wake it by coming back, and what others opened out of sight waits
+/// for whoever asks for it.
 #[test]
 fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
     let home = Home::new("awake");
@@ -274,7 +286,7 @@ fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
         home.list.visit(pane).unwrap();
     }
     let goes = |line: &[&str], wanted| {
-        let (_, said) = home.run_in(Some(1), line).unwrap_err();
+        let (_, said) = home.by_hand(Some(1), line);
         assert!(said.starts_with(&format!("sofya: %{wanted} is there")), "{line:?}: {said}");
     };
     goes(&["a"], 2);
@@ -344,7 +356,12 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         (&["kill-window"][..], 2, "sofya: this isn't typed in a window of Sofya: say which one with -t; "),
         (&["kill-session", "-t", "ab"], 1, "sofya: there's no session ab"),
         (&["kill-window", "-t", "abc:2"], 1, "sofya: there's no window 2 in the session abc"),
-        (&["list-windows", "-t", "abc", "-F", "x"], 2, "sofya: list-windows doesn't know -F; "),
+        (&["list-windows", "-t", "abc", "-x"], 2, "sofya: list-windows doesn't know -x; "),
+        (&["list-windows", "-F", "#{pane_sync}"], 2, "sofya: "),
+        (&["split-window", "-t", "abc"], 2, "sofya: "),
+        (&["type", "x"], 2, "sofya: "),
+        (&["type", "-t", "abc", "x", "--enter"], 2, "sofya: "),
+        (&["wait-window", "-t", "abc"], 1, "sofya: %1 is asleep"),
         (&["kill-session", "abc"], 2, "sofya: kill-session doesn't take abc; "),
         (&["new", "-d", "-s", "a:b"], 1, "sofya: the name of a session can't have a colon"),
         (&["new", "-d", "-c", "/no/such"], 1, "sofya: /no/such isn't a folder"),
@@ -438,4 +455,90 @@ fn inside_tmux_nobody_knows_where_it_was_typed() {
     command.arg("kill-window").env("SOFYA_STATE_DIR", &home.folder);
     let output = command.env("SOFYA_PANE", "%1").env("TMUX", "/tmp/tmux,1,0").output().unwrap();
     assert_eq!((output.status.code(), home.panes().len()), (Some(2), 1));
+}
+
+/// The whole of what an agent does with another window, with a shell that reads as people have it.
+#[test]
+fn an_agent_uses_another_window() {
+    let home = Home::new("agent");
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+    let mine = |line: &[&str]| {
+        let mut command = home.command(Some(1), line);
+        let Output { status, stdout, stderr } =
+            command.env("SHELL", "/bin/zsh").env("HOME", &home.folder).output().unwrap();
+        let said = String::from_utf8([stdout, stderr].concat()).unwrap();
+        (status.code().unwrap(), said.trim_end().to_owned())
+    };
+    let good = |said: &str| (0, said.to_owned());
+    assert_eq!(mine(&["new", "-dP", "-s", "own", "-F", "#{pane_id}"]), good("%1"));
+    assert_eq!(mine(&["new-window", "-P", "-F", "#S:#I #{pane_id}"]), good("own:2 %2"), "and it shows none");
+    assert_eq!(mine(&["type", "-t", "%2", "--enter", "echo hello; false"]), good("ended 1"));
+    assert_eq!(mine(&["capture-pane", "-t", "%2", "--output"]), good("hello"));
+    assert_eq!(mine(&["display", "-p", "-t", "%2", "#{pane_status}"]), good("ended 1"));
+
+    assert_eq!(mine(&["type", "-t", "%2", "--enter", "--no-wait", "cat > got"]), good(""));
+    let (code, said) = mine(&["wait-window", "-t", "%2", "--timeout", "0.2"]);
+    assert_eq!(code, 124, "{said}");
+    assert_eq!(mine(&["send-keys", "-t", "%2", "one two", "Enter", "C-d"]), good(""));
+    assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 0"));
+    assert_eq!(home.file("got"), "one two\n");
+    let found = ["type", "-t", "%2", "--enter", "--text", "ready", "echo rea''dy; sleep 5"];
+    assert_eq!(mine(&found), good("found"));
+    assert_eq!(mine(&["send-keys", "-t", "%2", "C-c"]), good(""));
+    assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 130"));
+    assert_eq!(mine(&["type", "-t", "%2", "--enter", "--text", "never", "true"]).0, 1);
+
+    for (line, why) in [
+        (&["wait-window", "-t", "%1"][..], "for one's own to stop"),
+        (&["type", "-t", "%1", "--enter", "x"], "the same"),
+        (&["attach", "-t", "%2"], "nobody asked to see it"),
+    ] {
+        assert_ne!(mine(line).0, 0, "{line:?}: {why}");
+    }
+}
+
+#[test]
+fn a_window_that_is_gone_still_says_how_it_ended() {
+    let home = Home::new("gone");
+    let pane = home.run(&["new", "-dP", "-s", "a", "-F", "#{pane_id}", "sleep 0.2"]).unwrap();
+    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 0");
+    home.until("its end", || home.panes().is_empty());
+    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 0");
+    assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
+}
+
+/// 1 MB with all that a shell or a terminal could take for something else.
+#[test]
+fn a_long_text_arrives_as_it_was() {
+    let home = Home::new("long");
+    let line = "\t\"it's\" $(touch never) `touch never` \\ $HOME é \u{1f980} #{pane_id} % !!\n";
+    let text = line.repeat(1_000_000 / line.len() + 1);
+    fs::write(home.folder.join("text"), &text).unwrap();
+    let wants = "stty -echo; echo ready; cat > got; echo over; sleep 60";
+    let pane = home.run(&["new", "-dP", "-s", "a", "-F", "#{pane_id}", wants]).unwrap();
+    assert_eq!(home.run(&["wait-window", "-t", &pane, "--text", "ready"]).unwrap(), "found");
+    let from = fs::File::open(home.folder.join("text")).unwrap();
+    let done = home.command(None, &["type", "-t", &pane]).stdin(from).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+    home.run(&["send-keys", "-t", &pane, "C-d"]).unwrap();
+    assert_eq!(home.run(&["wait-window", "-t", &pane, "--text", "over"]).unwrap(), "found");
+    assert!(home.file("got") == text, "{} bytes of {}", home.file("got").len(), text.len());
+    assert!(!home.folder.join("never").exists());
+}
+
+#[test]
+fn whoever_waits_for_a_name_goes_on_when_somebody_says_it() {
+    let home = Home::new("name");
+    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", "built"]).unwrap_err().0, 124);
+    thread::scope(|scope| {
+        let waits = [(); 2].map(|()| scope.spawn(|| home.run(&["wait-for", "--timeout", "10", "built"])));
+        thread::sleep(Duration::from_millis(300));
+        home.run(&["wait-for", "-S", "built"]).unwrap();
+        for wait in waits {
+            assert_eq!(wait.join().unwrap(), Ok(String::new()));
+        }
+    });
+    home.run(&["wait-for", "-S", "first"]).unwrap();
+    assert_eq!(home.run(&["wait-for", "--timeout", "10", "first"]), Ok(String::new()), "said before it's waited for");
+    assert_eq!(home.run(&["wait-for", "--timeout", "0.1", "first"]).unwrap_err().0, 124, "and only once");
 }

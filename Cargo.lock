@@ -2018,7 +2018,9 @@ dependencies = [
 name = "sofya-cli"
 version = "0.1.0"
 dependencies = [
+ "pty-process",
  "sofya-panes",
+ "sofya-wire",
 ]
 
 [[package]]

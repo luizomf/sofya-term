@@ -1,10 +1,23 @@
-Commands for sessions and windows, with the names that tmux gives them:
+Commands for sessions and windows, with the names that tmux gives them. To use another window from a script or an agent:
 
-    ls, list-sessions
-    lsw, list-windows   [-a] [-t SESSION]
-    lsp, list-panes     [-as] [-t WINDOW]     the same, for scripts: a window has one pane
-    new, new-session    [-dP] [-s SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
-    neww, new-window    [-dP] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
+    sofya new-window -dP -F '#{pane_id}'      opens one that nobody sees, and prints which: %17
+    sofya type -t %17 --enter 'just test'     types it, waits until it's done and says how that went: ended 0
+    sofya capture-pane -t %17 --output        what that printed
+
+    type                -t WINDOW [--enter [--no-wait] [--text TEXT | --quiet SECONDS]] [--timeout SECONDS] [--anyway]
+                        [TEXT...]             or a text from the input. --no-wait is for what doesn't end, as a server
+    wait-window         -t WINDOW [--text TEXT | --quiet SECONDS] [--timeout SECONDS]   until it's done, or says TEXT
+    send, send-keys     [-l] -t WINDOW KEY...   Enter, C-c, Up, or a text; -l takes no word for a key
+    capturep, capture-pane [-eJ] [-t WINDOW] [-S ROW] [-E ROW] [--output]   the screen; -S - for all that scrolled away
+    display, display-message [-p] [-t WINDOW] TEXT   shows it there; with -p prints it here: '#{pane_status}'
+    wait, wait-for      [-S] [--timeout SECONDS] NAME   until somebody says -S NAME
+
+    ls, list-sessions   [-F FORMAT]
+    lsw, list-windows   [-a] [-t SESSION] [-F FORMAT]
+    lsp, list-panes     [-as] [-t WINDOW] [-F FORMAT]   the same: a window has one pane
+    has, has-session    [-t WINDOW]
+    new, new-session    [-dP] [-F FORMAT] [-s SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
+    neww, new-window    [-dP] [-F FORMAT] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
     attach, attach-session [-t WINDOW]        shows it; alone, the last session you were in; also switchc, switch-client
                                               (a tab that is only a terminal comes after any session)
     rename, rename-session [-t SESSION] NAME
@@ -14,10 +27,10 @@ Commands for sessions and windows, with the names that tmux gives them:
     killw, kill-window  [-t WINDOW]           also killp, kill-pane
     kill-session        [-t SESSION]
 
+WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
+session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
+A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys).
+The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there, and 124 when the time is up.
+With -d nothing is shown, nor when a program in a window here opens it with no terminal to type in. Without a COMMAND the window sleeps until somebody uses it.
+A COMMAND of one word goes to your shell as it is, and few variables go with it: -e adds one.
 The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.
-WINDOW is %17, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the session where this is
-typed: the session 2 is 2: there. swap-window also takes +1 and -1. Without -s or -t it's the one where this is typed.
-What you type in a tab shows there, or in the tab that has it already. From elsewhere, or by a script, it gets a new tab.
-With -d nothing is shown, and without a COMMAND the window sleeps until somebody goes to it. -P prints where
-the new one is. A COMMAND of one word goes to your shell as it is, and more words as they were given.
-It gets few variables, and not those of whoever types this: -e adds one.

@@ -1,0 +1,167 @@
+//! What to say of a window, in tmux's words: `#{pane_id} #{pane_current_path}`, or `#S:#I`.
+
+use std::path::PathBuf;
+
+use sofya_panes::{List, Pane, index, readable, session};
+use sofya_wire::{Activity, Details, Status};
+
+use crate::{drive::describe, talk::details};
+
+/// A window, and what its server says of it, if it's awake.
+struct Window<'a> {
+    list: &'a List,
+    panes: &'a [Pane],
+    pane: &'a Pane,
+    status: Option<Status>,
+    details: Option<Details>,
+}
+
+/// What each name says. A number for tmux's 0 and 1.
+type Value = fn(&Window<'_>) -> String;
+
+const VALUES: [(&str, Value); 21] = [
+    ("session_name", |window| window.pane.session.clone()),
+    ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
+    ("session_attached", |window| {
+        let mut others = session(window.panes, &window.pane.session);
+        flag(others.any(|pane| window.list.status(pane.number).is_some_and(|status| status.shown)))
+    }),
+    ("window_id", |window| format!("%{}", window.pane.number)),
+    ("window_index", |window| index(window.panes, window.pane).to_string()),
+    ("window_name", |window| window.pane.label()),
+    ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
+    ("window_activity", |window| window.of_details(|details| (details.printed / 1000).to_string())),
+    ("window_asleep", |window| flag(window.status.is_none())),
+    ("pane_id", |window| format!("%{}", window.pane.number)),
+    ("pane_index", |_| "1".into()),
+    ("pane_active", |_| flag(true)),
+    ("pane_pid", |window| window.of_status(|status| status.shell.map(|shell| shell.to_string()))),
+    ("pane_current_command", |window| window.of_status(|status| status.programs.first().cloned())),
+    ("pane_current_path", |window| {
+        let now = window.status.as_ref().and_then(|status| status.folder.as_ref()).map(PathBuf::from);
+        now.or_else(|| window.pane.folder.clone()).map_or_default(|folder| folder.display().to_string())
+    }),
+    ("pane_title", |window| window.of_status(|status| Some(status.title.clone()))),
+    ("pane_tty", |window| window.of_details(|details| details.tty.clone())),
+    ("pane_width", |window| window.size(0)),
+    ("pane_height", |window| window.size(1)),
+    ("alternate_on", |window| window.of_details(|details| flag(details.alternate))),
+    ("pane_status", |window| {
+        window.of_details(|details| match &details.activity {
+            Activity::Working => "working".into(),
+            Activity::Stopped(stop) => describe(stop),
+            Activity::Untold => String::new(),
+        })
+    }),
+];
+
+/// The names of one letter that tmux has for some of them.
+const LETTERS: [(char, &str); 6] = [
+    ('S', "session_name"),
+    ('I', "window_index"),
+    ('W', "window_name"),
+    ('T', "pane_title"),
+    ('D', "pane_id"),
+    ('P', "pane_index"),
+];
+
+fn flag(is: bool) -> String {
+    u8::from(is).to_string()
+}
+
+impl Window<'_> {
+    fn of_status(&self, value: impl FnOnce(&Status) -> Option<String>) -> String {
+        self.status.as_ref().and_then(value).unwrap_or_default()
+    }
+
+    fn of_details(&self, value: impl FnOnce(&Details) -> String) -> String {
+        self.details.as_ref().map_or_default(value)
+    }
+
+    fn size(&self, side: usize) -> String {
+        let both = self.details.as_ref().map(|details| details.size).or(self.pane.size);
+        both.and_then(|both| both.get(side).map(u16::to_string)).unwrap_or_default()
+    }
+}
+
+/// A piece of a format: something to say as it is, or a value.
+enum Piece<'a> {
+    Plain(&'a str),
+    Value(Value),
+}
+
+pub struct Format<'a>(Vec<Piece<'a>>);
+
+impl<'a> Format<'a> {
+    pub fn parse(format: &'a str) -> Result<Self, String> {
+        let mut pieces = vec![];
+        let mut rest = format;
+        while let Some((before, after)) = rest.split_once('#') {
+            pieces.push(Piece::Plain(before));
+            let letter = after.chars().next();
+            if letter == Some('#') {
+                pieces.push(Piece::Plain("#"));
+                rest = after.get(1..).unwrap_or_default();
+            } else if let Some((name, more)) = after.strip_prefix('{').and_then(|name| name.split_once('}')) {
+                pieces.push(Piece::Value(value(name)?));
+                rest = more;
+            } else if let Some((_, name)) = LETTERS.iter().find(|(one, _)| Some(*one) == letter) {
+                pieces.push(Piece::Value(value(name)?));
+                rest = after.get(1..).unwrap_or_default();
+            } else {
+                return Err(format!("a format doesn't take #{}: ## is a #", letter.map_or_default(String::from)));
+            }
+        }
+        pieces.push(Piece::Plain(rest));
+        Ok(Self(pieces))
+    }
+
+    /// On one line, whatever a folder or a title has in it.
+    pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> String {
+        let status = list.status(pane.number);
+        let details = status.as_ref().and_then(|_| details(list, pane.number));
+        let window = Window { list, panes, pane, status, details };
+        let pieces = self.0.iter().map(|piece| match piece {
+            Piece::Plain(text) => (*text).to_owned(),
+            Piece::Value(value) => readable(&value(&window)),
+        });
+        pieces.collect()
+    }
+}
+
+fn value(name: &str) -> Result<Value, String> {
+    let found = VALUES.iter().find(|(one, _)| *one == name).map(|(_, value)| *value);
+    found.ok_or_else(|| {
+        let names: Vec<_> = VALUES.iter().map(|(name, _)| *name).collect();
+        format!("there's no #{{{name}}} here, only {}", names.join(" "))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_format_is_said_or_refused_whole() {
+        let state = std::env::temp_dir().join(format!("sofya-format-{}", std::process::id()));
+        let list = List::at(&state).unwrap();
+        let pane = |number, name: &str| Pane {
+            number,
+            session: "notes".into(),
+            name: name.into(),
+            folder: Some("/usr".into()),
+            size: Some([100, 30]),
+            ..Pane::default()
+        };
+        let panes = [pane(3, "one"), pane(9, "two\nlines")];
+        let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]));
+        assert_eq!(say("#{pane_id}").unwrap(), "%9");
+        assert_eq!(say("#S:#I #D ##é #{pane_width}x#{pane_height}").unwrap(), "notes:2 %9 #é 100x30");
+        assert_eq!(say("#{window_asleep}#{session_attached}[#{pane_status}]#{pane_current_path}").unwrap(), "10[]/usr");
+        assert_eq!(say("#{window_name}\t.").unwrap().lines().count(), 1);
+        for wrong in ["#{?window_active,a,b}", "#{pane_colour}", "#", "#{pane_id", "#[bold]", "#é"] {
+            assert!(say(wrong).is_err(), "{wrong}");
+        }
+        std::fs::remove_dir_all(state).unwrap();
+    }
+}

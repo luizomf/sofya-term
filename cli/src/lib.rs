@@ -3,7 +3,12 @@
 //!
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
+mod channels;
+mod drive;
+mod format;
+mod keys;
 mod options;
+mod talk;
 
 use std::{
     env,
@@ -13,11 +18,16 @@ use std::{
     process::ExitCode,
 };
 
+use channels::wait_for;
+use drive::{capture_pane, send_keys, type_in, wait_window};
+use format::Format;
 use options::Given;
 use sofya_panes::{
     List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, is_plain,
     last, name_after, only_session, readable, session, sessions,
 };
+
+use sofya_wire::Request;
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -47,7 +57,15 @@ enum Failure {
     Other(String),
     /// Whoever read what it prints has left, as `head` does.
     Unheard,
+    /// Somebody has a line begun there.
+    Held,
+    /// The time for it is up.
+    Late,
 }
+
+/// The codes for those two, which whoever asked may try again. The second is the one of `timeout`.
+const HELD: u8 = 3;
+const LATE: u8 = 124;
 
 impl From<String> for Failure {
     fn from(why: String) -> Self {
@@ -67,7 +85,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 14] = [
+const COMMANDS: [(&str, &str, Command); 21] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -82,7 +100,35 @@ const COMMANDS: [(&str, &str, Command); 14] = [
     ("sleep-window", "", sleep_window),
     ("attach-session", "attach", attach),
     ("switch-client", "switchc", attach),
+    ("has-session", "has", has_session),
+    ("type", "", type_in),
+    ("send-keys", "send", send_keys),
+    ("wait-window", "", wait_window),
+    ("wait-for", "wait", wait_for),
+    ("capture-pane", "capturep", capture_pane),
+    ("display-message", "display", display_message),
 ];
+
+/// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
+const OTHERS: [(&[&str], &str); 7] = [
+    (&["split-window", "splitw"], "there are no splits here: new-window opens another window"),
+    (
+        &["select-window", "selectw", "select-pane", "selectp", "next-window", "next", "previous-window", "prev"],
+        "attach -t WINDOW goes to one, for a person: -t alone is enough for any other command",
+    ),
+    (
+        &["paste-buffer", "pasteb", "load-buffer", "loadb", "set-buffer", "setb"],
+        "there are no buffers here: type takes a text of any size from its input, as in: sofya type -t %17 < FILE",
+    ),
+    (&["pipe-pane", "pipep"], "capture-pane -S - says all that a window printed"),
+    (&["respawn-pane", "respawnp", "respawn-window", "respawnw"], "sleep-window ends a shell, and type wakes one"),
+    (&["kill-server"], "each window has a server of its own: kill-window or kill-session"),
+    (&["resize-pane", "resizep", "resize-window", "resizew"], "a window has the size of the tab that shows it"),
+];
+
+fn elsewhere(name: &OsStr) -> Option<&'static str> {
+    OTHERS.iter().find(|(names, _)| names.iter().any(|one| *one == name)).map(|(_, why)| *why)
+}
 
 /// The command with this name, or with this short one, or else those whose name begins so.
 fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
@@ -97,7 +143,7 @@ fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
 /// Whether `sofya` was given one of the commands, or the beginning of some.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| !commands(name).is_empty())
+    name.to_str().is_some_and(|name| !commands(name).is_empty()) || elsewhere(name).is_some()
 }
 
 /// Runs the first word as a command, with the others. What goes wrong it says by itself.
@@ -105,7 +151,10 @@ pub fn is_command(name: &OsStr) -> bool {
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
     let done = match name.to_str().map_or_default(commands).as_slice() {
-        [] => Err(Failure::Usage(format!("unknown command {}", name.display()))),
+        [] => Err(Failure::Usage(elsewhere(name).map_or_else(
+            || format!("unknown command {}", name.display()),
+            |why| format!("{}: {why}", name.display()),
+        ))),
         [(whole, short, command)] => check_beginning(name, [whole, short], arguments).and_then(|()| {
             let list = List::open()?;
             // Only a person changes what a tab shows: a script has no terminal to type in.
@@ -129,6 +178,14 @@ pub fn run(words: &[OsString]) -> Outcome {
             Outcome::Over(ExitCode::FAILURE)
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
+        Err(Failure::Held) => {
+            eprintln!("sofya: somebody is typing there, and nothing was typed: --timeout waits longer");
+            Outcome::Over(ExitCode::from(HELD))
+        }
+        Err(Failure::Late) => {
+            eprintln!("sofya: the time is up");
+            Outcome::Over(ExitCode::from(LATE))
+        }
     }
 }
 
@@ -147,11 +204,33 @@ fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Resul
     Given::parse(name, arguments, flags, valued).map_err(Failure::Usage)
 }
 
+/// The same, with options that are words.
+fn parse_with(
+    name: &str,
+    arguments: &[OsString],
+    flags: &str,
+    valued: &str,
+    words: &[&'static str],
+) -> Result<Given, Failure> {
+    Given::parse_with(name, arguments, flags, valued, words).map_err(Failure::Usage)
+}
+
 /// One that takes nothing but options.
 fn parse_alone(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {
     let given = parse(name, arguments, flags, valued)?;
+    check_alone(name, &given)?;
+    Ok(given)
+}
+
+fn check_alone(name: &str, given: &Given) -> Result<(), Failure> {
     let extra = given.rest.first().map(|extra| Failure::Usage(format!("{name} doesn't take {}", extra.display())));
-    extra.map_or(Ok(given), Err)
+    extra.map_or(Ok(()), Err)
+}
+
+/// What `-F` wants said of each, if it was given.
+fn format(given: &Given) -> Result<Option<Format<'_>>, Failure> {
+    let format = given.text('F').map_err(Failure::Usage)?;
+    format.map(Format::parse).transpose().map_err(Failure::Usage)
 }
 
 /// One that takes a name.
@@ -202,8 +281,13 @@ fn say(lines: impl IntoIterator<Item = String>) -> Done {
 }
 
 fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
-    parse_alone("list-sessions", arguments, "", "")?;
+    let given = parse_alone("list-sessions", arguments, "", "F")?;
+    let format = format(&given)?;
     let panes = list.read()?;
+    if let Some(format) = format {
+        let current = sessions(&panes).into_iter().filter_map(|name| current(&panes, name));
+        return say(current.map(|pane| format.say(list, &panes, pane)));
+    }
     let line = |name| {
         let all = session(&panes, name).count();
         let awake: Vec<_> = session(&panes, name).filter_map(|pane| list.status(pane.number)).collect();
@@ -215,27 +299,32 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
 }
 
 fn list_windows(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse_alone("list-windows", arguments, "a", "t")?;
+    let given = parse_alone("list-windows", arguments, "a", "tF")?;
+    let format = format(&given)?;
     let panes = list.read_all()?;
     let only = if given.has('a') { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
     // One that can't be read may be of this session too.
     let wanted = |pane: &&Pane| pane.damage.is_some() || only.is_none_or(|only| pane.session == only);
-    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane)))
+    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse_alone("list-panes", arguments, "as", "t")?;
+    let given = parse_alone("list-panes", arguments, "as", "tF")?;
+    let format = format(&given)?;
     let panes = list.read_all()?;
     let target = if given.has('a') { None } else { Some(window(list, &panes, &given, 't')?) };
     let wanted = |pane: &&Pane| {
         target.is_none_or(|one| if given.has('s') { pane.session == one.session } else { pane.number == one.number })
     };
-    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane)))
+    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
 /// `notes:2 %17 awake vim ~/notes`, and the name of the window if somebody gave it one. Of one that can't be
 /// read, its number and its file.
-fn line(list: &List, panes: &[Pane], pane: &Pane) -> String {
+fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> String {
+    if let Some(format) = format {
+        return format.say(list, panes, pane);
+    }
     if let Some(damage) = &pane.damage {
         return format!("- %{} damaged - {} ({damage})", pane.number, short(&list.place(pane.number).file));
     }
@@ -258,7 +347,7 @@ fn short(folder: &Path) -> String {
 }
 
 fn new_session(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse("new-session", arguments, "dP", "snce")?;
+    let given = parse("new-session", arguments, "dP", "snceF")?;
     let name = given.text('s').map_err(Failure::Usage)?;
     if let Some(name) = name {
         check_session(name)?;
@@ -272,12 +361,16 @@ fn new_session(list: &List, arguments: &[OsString]) -> Done {
 }
 
 fn new_window(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse("new-window", arguments, "dP", "tnce")?;
+    let given = parse("new-window", arguments, "dP", "tnceF")?;
     make(list, &given, |panes, _| Ok(target(list, panes, &given)?.session.clone()))
 }
 
 /// Adds a window to the session that `choose` names. It starts if there's something to run in it.
 fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Result<String, Failure>) -> Done {
+    let format = format(given)?;
+    if format.is_some() && !given.has('P') {
+        return Err(Failure::Usage("-F says what -P prints".into()));
+    }
     let folder = folder(given.all('c').last())?;
     let command = command_line(&given.rest);
     let environment = environment(given)?;
@@ -299,10 +392,15 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     }
     if given.has('P') {
         // For somebody's -t, which needs its number while the other name says nothing.
-        let address = address(&list.read_all()?, &pane);
-        say([if address.ends_with('-') { format!("%{}", pane.number) } else { address }])?;
+        let panes = list.read_all()?;
+        let address = address(&panes, &pane);
+        let short = || if address.ends_with('-') { format!("%{}", pane.number) } else { address };
+        say([format.map_or_else(short, |format| format.say(list, &panes, &pane))])?;
     }
-    Ok(shows.then_some(pane.number))
+    // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
+    // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
+    let inside = env::var_os("SOFYA_PANE").is_some();
+    Ok((shows && (io::stdin().is_terminal() || !inside)).then_some(pane.number))
 }
 
 fn folder(given: Option<&OsStr>) -> Result<PathBuf, Failure> {
@@ -414,6 +512,10 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("attach-session", arguments, "", "t")?;
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
+    if own.is_some() && !io::stdin().is_terminal() {
+        let why = "this shows a window to a person, and nobody typed it: -t alone is enough for any other command";
+        return Err(why.to_owned().into());
+    }
     let session = if let Some(target) = given.text('t').map_err(Failure::Usage)? {
         only_session(target, own.is_some())
     } else {
@@ -427,6 +529,30 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let entry = session.and_then(|name| entry(&panes, name, |pane| list.process(pane).is_some()));
     let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;
     if pane.damage.is_some() { Err(unreadable(pane.number)) } else { Ok(Some(pane.number)) }
+}
+
+fn has_session(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse_alone("has-session", arguments, "", "t")?;
+    window(list, &list.read_all()?, &given, 't')?;
+    Ok(None)
+}
+
+/// With `-p` it prints here what a format says of the window. Without it the text shows there, for whoever looks.
+fn display_message(list: &List, arguments: &[OsString]) -> Done {
+    let given = parse("display-message", arguments, "p", "tF")?;
+    let words = given.rest.join(OsStr::new(" "));
+    let words = words.to_str().ok_or_else(|| Failure::Other("a message is text".into()))?;
+    let wanted = if words.is_empty() { given.text('F').map_err(Failure::Usage)?.unwrap_or("#S:#I #D") } else { words };
+    let format = Format::parse(wanted).map_err(Failure::Usage)?;
+    let panes = list.read_all()?;
+    let pane = window(list, &panes, &given, 't')?;
+    let message = format.say(list, &panes, pane);
+    if given.has('p') {
+        return say([message]);
+    }
+    let talk = talk::Talk::to(list, pane.number)?;
+    talk.ok_or_else(|| format!("%{} is asleep, and nobody is there", pane.number))?.ask(&[Request::Say(message)])?;
+    Ok(None)
 }
 
 #[cfg(test)]

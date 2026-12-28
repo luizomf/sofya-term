@@ -25,6 +25,24 @@ helps to know what a yes means:
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
   again.
 
+## Typing in other windows
+
+Any program that runs as you can type in any window with `sofya type` and `send-keys`, read what's on its screen and what
+scrolled away, and nothing asks you first. That's what lets an agent work in another window, and there is no setting for
+it, since it would protect nothing: such a program could already open the same socket by itself, or change the files that your
+shell reads. tmux is the same. What it means:
+
+- **A window is as strong as what's open in it.** An ssh to a server, a `sudo` that still remembers your password, a root
+  shell: whoever runs as you on this Mac can type there. Close those when you're done.
+- **An agent that asks before each command can go around that** by typing in a window where nothing asks. If yours has a list
+  of commands that it may run without asking, `sofya type`, `sofya send-keys` and `sofya new-window` are as good as any
+  command. `sofya wait-window`, `list-windows` and `capture-pane` only look, though a screen may show a secret.
+- **A sandbox has to keep `~/.local/state/sofya` out.** A program that reaches the sockets there is outside of it.
+- Another user of the Mac can't: only you can enter that folder.
+
+What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a
+command that failed look as one that did well: don't let `ended 0` decide something that matters about a program that you don't trust.
+
 ## A file for zsh
 
 Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, before yours: it sets `ZDOTDIR` for that, puts it back

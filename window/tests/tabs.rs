@@ -381,7 +381,10 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("typed in a tab, it changes that one", &["a"], 2);
 
     app.run_in(Some(2), &["new", "-s", "b"]);
-    app.until("a script changes none", &["a", "b"], 3);
+    thread::sleep(Duration::from_millis(300));
+    app.until("a program in a window shows none", &["a"], 2);
+    app.run(&["attach", "-t", "b"]);
+    app.until("from elsewhere, it changes none", &["a", "b"], 3);
     app.until_the_shell_answers();
     app.type_in(&format!("a -t {first}"));
     app.until("nor does another tab", &["a", first], 1);

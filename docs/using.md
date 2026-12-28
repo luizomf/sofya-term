@@ -2,6 +2,7 @@
 
 - [Starting it](#starting-it) from a terminal, with a command or a session of its own
 - [Sessions and windows](#sessions-and-windows): open, sleep and end them, and what quitting does
+- [Scripts and agents](#scripts-and-agents): run something in another window, and know when it's done and how it went
 - [The panel](#the-panel): find any window by some letters of its name, and go there
 - [Keys and mouse](#keys-and-mouse)
 - [Tabs and the title bar](#tabs-and-the-title-bar)
@@ -113,6 +114,7 @@ a session, `session:2`, `session:name` or the number that `list-windows` shows (
 window of the session where you type, where a session called `2` is `2:`; without it, it's the window where you type.
 `swap-window` takes `+1` and `-1` too, and leaves you in the window where you are, `-d` or not. `new-window -d` opens
 one without showing it: with no command it sleeps, and a command there gets few variables, none of them from your shell.
+A program that opens one from a window here, with no terminal to type in, shows none either: your next keys would go there.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build
 if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a
@@ -120,6 +122,79 @@ terminal, it leaves with its last window.
 
 A command that fails keeps its window open, with what it said: Enter runs it again, and Control D ends
 the window. An ssh from before the network was up is one Enter away.
+
+## Scripts and agents
+
+A script, or an agent such as Claude Code, can work in another window: type there, wait until that's done, and read what
+came out. Nothing comes to the front, and you can go and look at any time.
+
+```sh
+pane=$(sofya new-window -dP -F '#{pane_id}')     # %17
+sofya type -t $pane --enter 'just test'          # waits, and prints: ended 1
+sofya capture-pane -t $pane --output             # what that printed
+sofya type -t $pane --enter --no-wait 'npm start'
+sofya wait-window -t $pane --text 'Listening' --timeout 60
+sofya send-keys -t $pane C-c
+```
+
+An agent that knows tmux needs only this in its instructions, `CLAUDE.md` or `AGENTS.md`:
+
+> In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya --help`.
+
+`%17` is safe to keep: no other window ever gets that number, while `notes:2` is another one when the row changes.
+
+**Waiting** ends when the other window stops, and prints how:
+
+| | |
+| --- | --- |
+| `ended 1` | the command ended with this code |
+| `idle` | nothing runs, and there was nothing to do |
+| `done` | an agent there finished its turn, and what it left in the background |
+| `blocked permission approve …` | a program there asks something: a permission, a question, or for you to sign in |
+| `error …` | a program there says that it failed |
+| `found`, `quiet` | what `--text` or `--quiet` waited for |
+
+`sofya` itself leaves with 0 for any of these: `ended 1` is a wait that went well. It leaves with 1 when it couldn't do it, or
+the window stopped without the `--text`, with 2 for a wrong usage, 3 when somebody was typing there, and 124 when the
+`--timeout` is over. Without a `--timeout` it waits for as long as it takes.
+
+None of this is a guess. zsh says when each command begins and ends, with its code, since
+[Sofya asks it to](permissions.md#a-file-for-zsh), and fish does it by itself. A window that began with a command of
+its own, as `new-window -d 'just test'`, ends with it, and even when it's gone `wait-window -t %17` says how, for a day. An
+agent says how it is with OSC 7501, as Claude Code does. For a program that says nothing, such as bash, Python or an
+ssh, `type --enter` types nothing and says so, and there's `--text`, for something that it will print, `--quiet 2`, for two
+seconds in which it prints nothing, and `--no-wait`.
+
+- `--text` looks only at what came after the last Enter, the line that was typed included: with
+  `--text ready 'make && echo ready'` it finds that at once. Wait for something else, or write `rea''dy`.
+- An agent that leaves a server running in the background never says that it's done. A `--timeout` is the way out.
+- An `exec zsh` starts one that marks nothing, and the window is silent from then on. Opening another is the way back.
+- What `--output` gives ends with a `%` when the command printed no line break at its end: that's zsh's.
+
+**Nobody's line is mixed with yours.** While you have a line begun in a window, what a command would type there waits until you
+send it or erase it, for 10 seconds or for the `--timeout`, and then it gives up with 3. Texts from many at once arrive whole, one
+after the other. In a program that reads each key by itself, such as `less`, Sofya can't tell a line begun from a key pressed,
+and there it lasts until the program leaves. `--anyway` waits for nobody.
+
+`type` pastes, so a text of many lines is one thing for a program that can tell (bracketed paste), and runs line by line in
+one that can't. Without words it takes its input: `sofya type -t %17 < notes.txt`. `send-keys` presses keys, by tmux's names.
+`type` won't give an Enter to a program that asks something, since that would be an answer: look first, and answer with
+`send-keys`. A window that sleeps wakes when something is typed there.
+
+What's typed for a shell goes to its history like anything else, and to yours if your shells share one. A space before the
+command keeps it out, if yours has `HIST_IGNORE_SPACE`.
+
+`display-message -t %17 'look here'` shows a line in that window for five seconds, or as a notification if nobody sees it. With
+`-p` it prints instead, as `-F` does in the commands that list and open: `#{pane_status}` is how the window is now, `working` or
+one of the above. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
+`window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
+`pane_current_path`, `pane_title`, `pane_tty`, `pane_width`, `pane_height`, `alternate_on`, and two of ours,
+`pane_status` and `window_asleep`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
+
+`sofya wait-for built` waits until somebody says `sofya wait-for -S built`, for two scripts that agree on a name.
+
+A window opened by a Sofya from before these commands doesn't know them until it sleeps and wakes. What all of this lets a
+program do is in [Permissions](permissions.md#typing-in-other-windows).
 
 ## The panel
 
@@ -168,7 +243,7 @@ there the next time that you open Sofya, with the keyboard in the terminal.
 | Escape, Shift Command F | close the search; a click on the terminal leaves it open and types there again, and then only the second closes it |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
 | Command Page Up, Command Page Down | a page at a time |
-| Command ↑ ↓ | to where a command began, if the shell marks it (OSC 133) |
+| Command ↑ ↓ | to where a command began, in zsh and in any shell that marks it (OSC 133) |
 | Control Command Space, or the Globe key | pick an emoji |
 | Command +, Command -, Command 0 | larger letters, smaller (from 4 to 100), and back to the size in the settings; remembered |
 | Shift Command , | read the settings again |
