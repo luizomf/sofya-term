@@ -81,6 +81,10 @@ pub struct Panel {
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
     held: Vec<Held>,
     place: Place,
+    /// Where the mouse was last over it, in pixels from the corner of the window.
+    mouse: [f64; 2],
+    /// The part of a pixel that the wheel moved the list so far.
+    wheel: f32,
 }
 
 /// A pane that is awake and has no tab in this window, and whether there's a way to hear from it.
@@ -534,7 +538,8 @@ impl Panel {
 
     /// The mouse is here now, in pixels. Returns whether something looks different.
     pub fn point(&mut self, at: [f64; 2]) -> bool {
-        let found = self.find(at);
+        self.mouse = at;
+        let found = self.find();
         let Some(open) = &mut self.open else { return false };
         open.unsure = false;
         let changes = found != open.hover;
@@ -555,8 +560,8 @@ impl Panel {
     }
 
     /// A click is what Enter would be there. One on the search gives it the keyboard.
-    pub fn click(&mut self, at: [f64; 2], new_tab: bool) -> Wish {
-        let found = self.find(at);
+    pub fn click(&mut self, new_tab: bool) -> Wish {
+        let found = self.find();
         let Some(open) = &mut self.open else { return Wish::Nothing };
         if std::mem::take(&mut open.unsure) {
             return Wish::Nothing; // it was aimed at what was there before
@@ -566,7 +571,7 @@ impl Panel {
             self.settle();
             return self.open.as_ref().map_or(Wish::Nothing, |open| go(open.rows.cursor(), new_tab));
         }
-        let [_, y] = whole(at);
+        let [_, y] = whole(self.mouse);
         if (open.frame.search[0]..open.frame.search[1]).contains(&y) {
             if open.typing {
                 open.field.focus();
@@ -578,16 +583,22 @@ impl Panel {
         Wish::Nothing
     }
 
-    fn find(&self, at: [f64; 2]) -> Option<Item> {
+    /// What's under the mouse.
+    fn find(&self) -> Option<Item> {
         let open = self.open.as_ref()?;
-        let [x, y] = whole(at);
+        let [x, y] = whole(self.mouse);
         let [left, _, _, _] = open.frame.area;
         let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
         shows.then(|| open.plan.find(&open.rows, [x - left, y - open.frame.list[0] + open.scroll]))?
     }
 
     /// The wheel moved the list this far down, in pixels.
-    pub fn scroll(&mut self, down: i32) {
+    pub fn scroll(&mut self, down: f32) {
+        self.wheel += down;
+        let whole = self.wheel.trunc();
+        self.wheel -= whole;
+        #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels at a time")]
+        let down = whole as i32;
         let (Some(open), Some(look)) = (&mut self.open, &self.look) else { return };
         let scroll = open.plan.limit(open.scroll.saturating_add(down), open.frame.view(), look);
         if scroll != open.scroll {
@@ -982,14 +993,28 @@ mod tests {
         // The first line sleeps, with its windows side by side.
         let at = [f64::from(left + width / 2 - 40), f64::from(top + 2 * (6 + 11))];
         assert!(stage.panel.point(at));
-        let Wish::Go { pane, .. } = stage.panel.click(at, false) else { panic!("there's nothing there") };
+        let Wish::Go { pane, .. } = stage.panel.click(false) else { panic!("there's nothing there") };
         assert!(pane <= 3);
         stage.panes.retain(|pane| pane.number > 3);
         stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
         assert!(stage.panel.follow(&[], 0));
-        assert_eq!(stage.panel.click(at, false), Wish::Nothing, "another one moved there");
+        assert_eq!(stage.panel.click(false), Wish::Nothing, "another one moved there");
         assert!(stage.panel.point(at));
-        assert!(matches!(stage.panel.click(at, false), Wish::Go { pane: 4.., .. }));
+        assert!(matches!(stage.panel.click(false), Wish::Go { pane: 4.., .. }));
+    }
+
+    #[test]
+    fn a_wheel_that_turns_slowly_moves_the_list_in_the_end() {
+        let mut stage = Stage::new("wheel", 80);
+        stage.open([false, true]);
+        let mut scroll = |down| {
+            stage.panel.scroll(down);
+            stage.panel.open.as_ref().unwrap().scroll
+        };
+        assert_eq!([0.5, 0.25, 0.25, 9.5, -0.5, -1.0].map(&mut scroll), [0, 0, 1, 10, 10, 9]);
+        assert_eq!(scroll(-99.0), 0);
+        let last = scroll(1e6);
+        assert_eq!((last > 100, scroll(1.0)), (true, last), "it has an end");
     }
 
     /// What the painter keeps of a letter is found by where its picture is, and it never forgets one.

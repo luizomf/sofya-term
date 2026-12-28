@@ -182,12 +182,8 @@ pub struct TerminalWindow {
     pace: Option<LineWriter<File>>,
     /// The part of a column and of a line the wheel has moved so far.
     wheel: [f32; 2],
-    /// The part of a pixel that it moved the list of the panel.
-    panel_wheel: f32,
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
-    /// The same from the corner of the window, while it's over the panel.
-    mouse: [f64; 2],
     /// The buttons that went down in the tab that shows.
     held: Vec<Button>,
     /// The address under it, while Command is down.
@@ -279,9 +275,7 @@ impl TerminalWindow {
             composing: String::new(),
             pace: None,
             wheel: [0.0; 2],
-            panel_wheel: 0.0,
             pointer: [0; 2],
-            mouse: [0.0; 2],
             held: vec![],
             address: None,
             caret: [0; 4],
@@ -1106,13 +1100,12 @@ impl TerminalWindow {
     fn touch_panel(&mut self, event: &WindowEvent) -> Option<Wish> {
         let wish = match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.mouse = (*position).into();
-                self.panel.point(self.mouse);
+                self.panel.point((*position).into());
                 panel::Wish::Nothing
             }
             WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
                 let was_typing = self.panel.is_typing();
-                let wish = self.panel.click(self.mouse, self.modifiers.super_key());
+                let wish = self.panel.click(self.modifiers.super_key());
                 if self.panel.is_typing() && !was_typing {
                     self.type_in_search(false);
                     self.read_folders();
@@ -1127,11 +1120,7 @@ impl TerminalWindow {
                     #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
                     MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => *y as f32,
                 };
-                self.panel_wheel -= down;
-                let whole = self.panel_wheel.trunc();
-                self.panel_wheel -= whole;
-                #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels at a time")]
-                self.panel.scroll(whole as i32);
+                self.panel.scroll(-down);
                 panel::Wish::Nothing
             }
             _ => panel::Wish::Nothing,
