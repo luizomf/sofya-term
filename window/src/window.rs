@@ -1073,19 +1073,20 @@ impl TerminalWindow {
     fn press_in_bar(&mut self, event: &KeyEvent) {
         let (key, typed, modifiers) = (&event.logical_key, event.text.as_deref(), self.modifiers);
         if let Some(naming) = &mut self.naming {
-            let fared = naming.press(key, typed, modifiers, &self.tabs[self.current], &self.list);
-            if fared != Fared::Typed {
-                self.naming = None;
-                self.window.request_redraw();
-            }
-            if fared == Fared::Given {
-                self.catch_up();
+            match naming.press(key, typed, modifiers, &self.tabs[self.current], &self.list) {
+                Fared::Typed => {}
+                Fared::Given => {
+                    self.naming = None;
+                    self.catch_up();
+                }
+                Fared::Dropped => self.naming = None,
             }
         } else {
             self.view_mut().press_in_search(key, typed, modifiers);
         }
         if self.is_in_terminal() {
             self.stop_composing();
+            self.window.request_redraw(); // its cursor tells that it has the keyboard again
         }
         self.show_bar();
     }
