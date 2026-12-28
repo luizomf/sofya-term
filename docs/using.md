@@ -161,7 +161,8 @@ The mouse selects, or goes to the program that asks for it, and the wheel goes t
 The Option key on the left is Alt for programs.
 
 A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
-as Neovim does. Not through tmux, which would make an Alt of it, and spoil the line at a prompt.
+as Neovim does. Not through tmux, which would make an Alt of it, and spoil the line at a prompt. Command P and
+Shift Command P never get there: they're the panel's.
 
 ## Tabs and the title bar
 

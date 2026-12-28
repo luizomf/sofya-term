@@ -464,8 +464,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
 /// The ink of the letters that a search found. On a light background yellow can't be read.
 fn found() -> Rgb {
     let colors = &settings::now().theme.colors;
-    let is_dark = colors.background.iter().map(|level| u32::from(*level)).sum::<u32>() < 3 * 128;
-    if is_dark { FOUND.background } else { colors.palette[1] }
+    if colors.is_light() { colors.palette[1] } else { FOUND.background }
 }
 
 fn window_row(row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {

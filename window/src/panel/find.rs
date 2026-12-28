@@ -15,8 +15,8 @@ pub enum Rank {
 }
 
 /// For the best to come first: the rank of the word that matches worst, then for all of them together how badly
-/// they do, how many letters come between theirs, and how many words need more than the session's name.
-pub type Order = (Rank, [usize; 3]);
+/// they do, and how many letters come between theirs.
+pub type Order = (Rank, [usize; 2]);
 
 /// Where a search was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +30,7 @@ pub struct Match {
 /// name. None if any of them isn't there.
 pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     let text: Vec<_> = text.chars().map(small).collect();
-    let mut found = Match { order: (Rank::Start, [0; 3]), hits: vec![] };
+    let mut found = Match { order: (Rank::Start, [0; 2]), hits: vec![] };
     for word in query.split_whitespace() {
         let places = closest(&word.chars().map(small).collect::<Vec<_>>(), &text)?;
         let (first, last) = (*places.first()?, *places.last()?);
@@ -41,9 +41,8 @@ pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
             _ if first < session => Rank::Session,
             _ => Rank::Together,
         };
-        let (worst, [all, letters, outside]) = found.order;
-        let outside = outside + usize::from(last >= session);
-        found.order = (worst.max(rank), [all + rank as usize, letters + between, outside]);
+        let (worst, [all, letters]) = found.order;
+        found.order = (worst.max(rank), [all + rank as usize, letters + between]);
         found.hits.extend(places);
     }
     found.hits.sort_unstable();
@@ -99,14 +98,6 @@ mod tests {
         ] {
             assert_eq!(rank(query, text), wanted, "{query:?} in {text:?}");
         }
-    }
-
-    #[test]
-    fn of_two_with_scattered_letters_the_closest_are_better_and_then_the_session() {
-        let order = |text: &str| find("tooldoor", text, text.find(':').unwrap()).unwrap().order;
-        assert!(order("tool-door:1 code") < order("tool-shed-door:1 code"));
-        assert!(order("tool-door:1 code") < order("barn:1 tool-door"), "each has one between them");
-        assert!(order("barn:1 tool-door") < order("tool-shed-door:1 code"));
     }
 
     #[test]

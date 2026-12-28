@@ -536,7 +536,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             AppEvent::Dropped(id, text) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
-                    window.drop(text);
+                    window.take_dropped(text);
                 }
             }
             AppEvent::Folders(id, found) => {

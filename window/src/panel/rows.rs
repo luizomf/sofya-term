@@ -218,10 +218,11 @@ impl Rows {
         let mut found: Vec<_> = self.sessions.iter().filter_map(|one| self.find_in(one)).collect();
         if self.is_searching() {
             found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
-            // It leaves alone those that match as well as each other.
-            found.sort_by_key(|((rank, more), group)| {
+            // It leaves alone those that match as well as each other. How far apart the letters are says less than
+            // the order of the list, where the last used come first.
+            found.sort_by_key(|((rank, [all, _]), group)| {
                 let is_folder = matches!(group.rows[0].item, Item::Folder(_));
-                (*rank, is_folder, *more)
+                (*rank, is_folder, *all)
             });
         }
         self.groups = found.into_iter().map(|(_, group)| group).collect();
@@ -459,6 +460,20 @@ mod tests {
         }
         rows.look_for("");
         assert_eq!((order(&rows).len(), rows.count()), (4, 9));
+    }
+
+    #[test]
+    fn scattered_letters_find_the_last_used_session_first_and_its_closest_window() {
+        let mut rows = Rows::default();
+        rows.follow(vec![
+            session(1, "a-tm", &[("x", false, 0)]),
+            session(10, "attic", &[("time", true, 5), ("term", true, 4)]),
+        ]);
+        rows.sort();
+        rows.look_for("atm");
+        assert_eq!((order(&rows), at(&rows)), (vec!["attic".into(), "a-tm".into()], "attic:1".into()));
+        rows.look_for("aterm");
+        assert_eq!(at(&rows), "attic:2");
     }
 
     #[test]

@@ -765,7 +765,7 @@ impl TerminalWindow {
     }
 
     /// What was dragged into the window is for whoever has the keyboard.
-    pub fn drop(&mut self, text: String) {
+    pub fn take_dropped(&mut self, text: String) {
         if self.panel.is_typing() {
             self.panel.insert(&text);
             self.show_panel();
