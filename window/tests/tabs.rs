@@ -181,6 +181,29 @@ impl App {
         file
     }
 
+    /// Does this until the window that shows is told of it, so that one that goes astray can be seen later. Returns
+    /// what's there by then.
+    fn until_heard(&mut self, file: &PathBuf, lines: &[&str], part: &str) -> String {
+        let end = Instant::now() + PATIENCE;
+        while !fs::read_to_string(file).unwrap().contains(part) {
+            assert!(Instant::now() < end, "it never hears of {lines:?}");
+            for line in lines {
+                self.say(line);
+            }
+            self.say("text ");
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.say("text start");
+        loop {
+            let text = fs::read_to_string(file).unwrap();
+            if text.ends_with("start\n") {
+                return text;
+            }
+            assert!(Instant::now() < end, "{text:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Types a last line, and waits until all that this window was told is there: this, and nothing else.
     fn until_written(&mut self, file: &PathBuf, wanted: &str) {
         self.say("text end");
@@ -325,11 +348,11 @@ fn the_panel_keeps_the_keyboard_whatever_comes_to_the_front() {
     app.until("and the panel went on", &[first, "garden"], 2);
 
     app.call_panel();
-    app.say("keys ba");
+    app.say("keys bar");
     let thief = app.folder.join("thief");
     app.run(&["new", "-s", "thief", &format!("cat > {}", thief.display())]);
     app.until("a new one", &[first, "garden", "thief"], 4);
-    app.say("keys rn");
+    app.say("keys n");
     app.enter();
     app.until("the same", &[first, "garden", "barn"], 3);
     app.until_written(&barn, "end\n");
@@ -373,20 +396,7 @@ fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
     app.until("back", &[first], 1);
     app.say(r"text printf '\033[?1000h\033[?1006h'");
     let there = app.write_down("first");
-    let end = Instant::now() + PATIENCE;
-    while !fs::read_to_string(&there).unwrap().contains("[<0;") {
-        assert!(Instant::now() < end, "a click says nothing here, so it can't tell of one that goes astray");
-        app.say("click 100 300");
-        app.say("text ");
-        thread::sleep(Duration::from_millis(20));
-    }
-    app.say("text start");
-    let mut heard = String::new();
-    while !heard.ends_with("start\n") {
-        assert!(Instant::now() < end, "{heard:?}");
-        thread::sleep(Duration::from_millis(20));
-        heard = fs::read_to_string(&there).unwrap();
-    }
+    let mut heard = app.until_heard(&there, &["click 100 300"], "[<0;");
     // A click beside the panel closes it, with the key that waited for another.
     app.call_panel();
     app.press("11 b", "control");
@@ -412,6 +422,10 @@ fn a_pinned_panel_is_remembered_and_one_key_lets_it_go() {
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
     app.until_pinned(false);
+    app.until_the_shell_answers();
+    app.say(r"text printf '\033[>3u'"); // it hears of the keys with Command that nobody else takes, held ones too
+    let there = app.write_down("first");
+    let heard = app.until_heard(&there, &["down 38 j command", "up 38 j command"], "[106;9");
     app.say("down 35 p shift+command");
     app.say("again 35 p shift+command"); // held a little long
     app.say("up 35 p shift+command");
@@ -421,6 +435,9 @@ fn a_pinned_panel_is_remembered_and_one_key_lets_it_go() {
     app.until_pinned(false);
     app.press("35 p", "shift+command");
     app.until_pinned(true);
+    app.say("down 53 \u{1b}");
+    app.say("up 53 \u{1b}");
+    app.until_written(&there, &format!("{heard}end\n"));
 }
 
 /// Of a window with no tab in this one, only its own server tells the title.
@@ -429,13 +446,14 @@ fn an_open_panel_finds_what_others_have_just_done() {
     let mut app = App::open("news");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
+    // It says them at once when somebody writes in the pipe, and nothing after that: what starts there would be news too.
     let go = app.folder.join("go");
-    let titles = r"for title in 1 2 3 4 5 tulip; do printf '\033]2;%s\007' $title; sleep 0.01; done; cat";
-    let line = format!("while [ ! -e {} ]; do sleep 0.02; done; {titles}", go.display());
-    app.run(&["new", "-d", "-s", "garden", &line]);
+    assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
+    let line = r"read x < go; for title in 1 2 3 tulip; do printf '\033]2;%s\007' $title; done; read x < go";
+    app.run(&["new", "-d", "-s", "garden", "-c", app.folder.to_str().unwrap(), line]);
     app.call_panel();
     app.say("keys tulip");
-    fs::write(go, "").unwrap();
+    fs::write(go, "\n").unwrap();
     app.enter_until(&["garden"]);
     app.until("by its last title", &["garden"], 2);
 
