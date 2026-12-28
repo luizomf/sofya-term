@@ -186,6 +186,17 @@ impl Labels {
         advance(text, &self.font)
     }
 
+    #[cfg(test)]
+    pub fn font_name(&self) -> String {
+        self.font.postscript_name()
+    }
+
+    /// The glyphs drawn so far, each with the name of its font.
+    #[cfg(test)]
+    pub fn glyphs(&self) -> impl Iterator<Item = (&str, u16)> {
+        self.drawn.keys().map(|(font, glyph, _)| (font.as_str(), *glyph))
+    }
+
     fn set(&self, text: &str) -> Vec<Letter> {
         let runs = shape(text, &self.font);
         let mut letters: Vec<Letter> = vec![];

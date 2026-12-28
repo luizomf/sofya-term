@@ -60,9 +60,8 @@ const END_OF_ROW: f32 = 6.0;
 const CLOSE: f32 = 5.0;
 const APART: f32 = 9.0;
 
-/// The foot, how far its text is from the left, and what's between two keys, and between a key and what it does.
+/// The foot, what's between two keys, and between a key and what it does.
 const FOOT: f32 = 32.0;
-const FOOT_START: f32 = 20.0;
 const KEYS: f32 = 18.0;
 const KEY: f32 = 6.0;
 
@@ -345,11 +344,17 @@ const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
     }
 }
 
-/// In the column of the marks that starts at `left`.
+/// In the column of the marks that starts at `left`, halfway down by what's drawn: a sign of another font sits
+/// wherever that font likes.
 fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
     let color = tint(if mark == ASLEEP { FAINT } else { 1.0 });
     let baseline = look.small.baseline(y, high);
-    look.small.center(mark, [left, left + look.far(MARK)], baseline, color)
+    let mut marks = look.small.center(mark, [left, left + look.far(MARK)], baseline, color);
+    for drawn in &mut marks {
+        let top = y + (high - i32::from(drawn.size[1])) / 2;
+        drawn.at[1] = i16::try_from(top).unwrap_or(drawn.at[1]);
+    }
+    marks
 }
 
 /// What to paint over the terminal.
@@ -570,7 +575,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let [top, bottom] = frame.foot;
     let baseline = look.small.baseline(top, bottom - top);
     let pin = if shown.is_pinned { "close" } else { "pin" };
-    let keys = [if shown.field.typing { ("⌘↵", "new tab") } else { ("⌘P", "search") }, ("⇧⌘S", pin)];
+    let keys = [if shown.field.typing { ("⌘⏎", "new tab") } else { ("⌘P", "search") }, ("⇧⌘S", pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
     for (key, what) in keys.into_iter().rev() {
         for (text, gap) in [(what, KEY), (key, KEYS)] {
@@ -586,9 +591,16 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
         Some(if *number == 0 { format!("{} · {name}", group.name) } else { format!("{}:{number}", group.name) })
     });
     let Some(place) = place.filter(|_| shown.field.typing) else { return };
-    let start = f64::from(left) + look.far(FOOT_START);
-    marks.extend(look.small.start("↵", [start, right], baseline, tint(DIM)));
-    let start = start + look.small.width("↵") + look.far(KEY);
+    // Enter is in the column of the marks, and where it goes starts with the names.
+    let column = left + look.px(PADDING[0]);
+    let room = [f64::from(column), f64::from(column) + look.far(MARK)];
+    let mut enter = look.small.center("⏎", room, baseline, tint(DIM));
+    for drawn in &mut enter {
+        let start = column + (look.px(MARK) - i32::from(drawn.size[0])) / 2;
+        drawn.at[0] = i16::try_from(start).unwrap_or(drawn.at[0]);
+    }
+    marks.extend(enter);
+    let start = f64::from(column) + look.far(BEFORE_SESSION);
     let mut room = [start, right];
     // Its end says which one it is.
     if look.small.width(&place) > right - start {
@@ -776,6 +788,82 @@ mod tests {
         let side = look.px(PADDING[0]);
         assert_eq!(plan.find(&rows, [side + 2, line[1] + 2]), Some(Item::Window(4)), "the last used of them");
         assert_eq!(plan.find(&rows, [side + 40, line[1] + 2]), None, "a name is not to click");
+    }
+
+    /// A sign of another font is drawn with another stroke, and where that font likes. Those that the panel writes
+    /// are of the system's own font, or here with why not.
+    #[test]
+    fn every_sign_is_of_the_system_font_or_says_why_not() {
+        let why_not = [
+            ("🔔", "an emoji, which only the emoji font has"),
+            ("✚", "the system's font has no such cross, and a mark is centered by what's drawn"),
+        ];
+        let mut look = Look::new(2.0);
+        let mut rows = rows(&[(3, true), (2, false)]);
+        let mut all = vec![];
+        for (pane, rang) in [(1, true), (2, false)] {
+            let entry = Entry { pane, number: pane as usize, awake: true, rang, printed: !rang, ..Entry::default() };
+            all.push(entry);
+        }
+        all.push(Entry { pane: 3, number: 3, ..Entry::default() });
+        rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all }]);
+        let plan = Plan::new(&rows, 1000, &look);
+        let frame = Frame::new([1100, 900], 0, plan.height, false, &look);
+        for (typing, is_pinned) in [(true, false), (false, true)] {
+            let field = Field { typing, ..Field::default() };
+            let shown =
+                Shown { rows: &rows, field: &field, hover: None, is_beside: false, is_pinned, scroll: 0, place: None };
+            let painted = marks(&shown, &plan, &frame, &mut look);
+            if typing {
+                let mut foot: Vec<_> = painted
+                    .iter()
+                    .filter(|mark| i32::from(mark.at[1]) > frame.list[1])
+                    // The corners of the panel are pictures too.
+                    .filter(|mark| {
+                        let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
+                        mark.image.as_ref().is_some_and(is_letter)
+                    })
+                    .map(|mark| [i32::from(mark.at[0]), i32::from(mark.size[0])])
+                    .collect();
+                foot.sort_unstable();
+                let [[enter, wide], [place, _]] = [foot[0], foot[1]];
+                let side = frame.area[0] + look.px(PADDING[0]);
+                let off = enter + wide / 2 - (side + look.px(MARK) / 2);
+                assert!(off.abs() <= 1, "Enter is {off} pixels off the column of the marks");
+                let off = place - (side + look.px(BEFORE_SESSION));
+                assert!((0..=3).contains(&off), "the place starts {off} pixels off the names");
+                assert!(enter + wide < place, "they touch");
+            }
+            let height = look.px(ROW);
+            let top = frame.list[0] + look.px(PADDING[1]);
+            let column = frame.area[0] + look.px(PADDING[0]) + look.px(SESSIONS).min(360);
+            for (row, sign) in ["🔔", "✚", ASLEEP].into_iter().enumerate() {
+                let middle = top + i32::try_from(row).unwrap() * height + height / 2;
+                // Not the corners of the row that the cursor is on.
+                let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
+                let drawn = painted.iter().find(|mark| {
+                    let [x, y] = mark.at.map(i32::from);
+                    let is_here = (column..column + look.px(MARK)).contains(&x) && (y - middle).abs() < height / 2;
+                    is_here && mark.image.as_ref().is_some_and(is_letter)
+                });
+                let drawn = drawn.unwrap_or_else(|| panic!("no {sign}"));
+                let off = i32::from(drawn.at[1]) + i32::from(drawn.size[1]) / 2 - middle;
+                assert!(off.abs() <= 1, "{sign} is {off} pixels off the middle of its row");
+            }
+        }
+        let system = Labels::new(SMALL_SIZE * 2.0).font_name();
+        let mut excused = HashSet::new();
+        for (sign, why) in why_not {
+            let mut alone = Labels::new(SMALL_SIZE * 2.0);
+            alone.start(sign, [0.0, 100.0], 50, tint(1.0));
+            let glyphs: Vec<_> = alone.glyphs().map(|(font, glyph)| (font.to_owned(), glyph)).collect();
+            assert!(glyphs.iter().all(|(font, _)| *font != system), "{sign} needs no excuse: {why}");
+            excused.extend(glyphs);
+        }
+        for (font, glyph) in look.small.glyphs() {
+            let is_excused = excused.contains(&(font.to_owned(), glyph));
+            assert!(font == system || is_excused, "glyph {glyph} of {font}");
+        }
     }
 
     #[test]
