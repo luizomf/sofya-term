@@ -75,6 +75,19 @@ impl App {
             thread::sleep(Duration::from_millis(20));
         }
     }
+
+    /// One that is only starting may lose what's typed, and looks like a program that runs: to put it to sleep
+    /// would ask first.
+    fn until_the_shell_answers(&mut self) {
+        let answer = self.folder.join("answer");
+        self.say(&format!("text : > {}", answer.display()));
+        let end = Instant::now() + PATIENCE;
+        while !answer.exists() {
+            assert!(Instant::now() < end, "no shell in {:?}", self.tabs());
+            thread::sleep(Duration::from_millis(20));
+        }
+        fs::remove_file(answer).unwrap();
+    }
 }
 
 impl App {
@@ -135,14 +148,16 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     let first = sofya_panes::name_after(Some(&app.folder));
     let first = first.as_str();
     app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
     app.type_in("new -s a");
     app.until("typed in a tab, it changes that one", &["a"], 2);
 
     let mut script = Command::new(SOFYA);
     script.args(["new", "-s", "b"]).env("SOFYA_STATE_DIR", &app.folder).env_remove("TMUX");
-    script.env("SOFYA_PANE", "%2").env("SOFYA_LIST", &app.folder).stdin(Stdio::null());
+    script.env("SOFYA_PANE", "%2").env("SOFYA_LIST", &app.folder).env("SHELL", "/bin/sh").stdin(Stdio::null());
     assert!(script.status().unwrap().success());
     app.until("a script changes none", &["a", "b"], 3);
+    app.until_the_shell_answers();
     app.type_in(&format!("a -t {first}"));
     app.until("nor does another tab", &["a", first], 1);
     app.type_in("a -t b");
@@ -154,6 +169,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("a session that ends leaves its tab to the one before", &[first, "b"], 1);
     app.type_in("new -s c");
     app.until("one to put to sleep", &["c", "b"], 4);
+    app.until_the_shell_answers();
     app.say("prefix 7 x");
     app.until("the last that is awake, in the same tab", &[first, "b"], 1);
     assert!(app.list.process(4).is_none() && app.list.has(4));
@@ -161,6 +177,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("where it was, which wakes since all of it sleeps", &["c", "b"], 4);
 
     // Whoever types fast doesn't wait for the tab to change.
+    app.until_the_shell_answers();
     let before = app.list.process(4);
     app.say("prefix 7 x");
     app.say("prefix 37 L");
