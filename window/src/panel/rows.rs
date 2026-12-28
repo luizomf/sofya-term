@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::find::{Match, Rank, find};
+use super::find::{Match, Order, Rank, find};
 
 /// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -219,22 +219,22 @@ impl Rows {
         if self.is_searching() {
             found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
             // It leaves alone those that match as well as each other.
-            found.sort_by_key(|(rank, group)| {
+            found.sort_by_key(|((rank, more), group)| {
                 let is_folder = matches!(group.rows[0].item, Item::Folder(_));
-                (rank.0, is_folder, rank.1)
+                (*rank, is_folder, *more)
             });
         }
         self.groups = found.into_iter().map(|(_, group)| group).collect();
     }
 
     /// What there is to show of a session.
-    fn find_in(&self, (session, is_line): &(Session, bool)) -> Option<((Rank, usize), Group)> {
+    fn find_in(&self, (session, is_line): &(Session, bool)) -> Option<(Order, Group)> {
         let long = session.name.chars().count();
-        let (mut lit, mut best) = (vec![], None::<(Rank, usize)>);
+        let (mut lit, mut best) = (vec![], None::<Order>);
         let mut rows = vec![];
         for entry in &session.entries {
             let Entry { number, name, title, .. } = entry;
-            let Some(Match { rank, hits }) =
+            let Some(Match { order, hits }) =
                 find(&self.query, &format!("{}:{number} {name} {title}", session.name), long)
             else {
                 continue;
@@ -244,8 +244,8 @@ impl Rows {
             };
             let at_name = long + 2 + number.to_string().len();
             let at_title = at_name + name.chars().count() + 1;
-            if best.is_none_or(|best| rank < best) {
-                (lit, best) = (part(0, long), Some(rank));
+            if best.is_none_or(|best| order < best) {
+                (lit, best) = (part(0, long), Some(order));
             }
             let lit = Lit {
                 number: part(long + 1, at_name - 1),
@@ -259,9 +259,9 @@ impl Rows {
     }
 
     /// A window that is there wins over a session that isn't, unless its letters are all over the place.
-    fn find_folder(&self, folder: &Path) -> Option<((Rank, usize), Group)> {
+    fn find_folder(&self, folder: &Path) -> Option<(Order, Group)> {
         let name = folder.file_name()?.to_string_lossy().into_owned();
-        let Match { rank: (rank, all), hits: lit } = find(&self.query, &name, name.chars().count())?;
+        let Match { order: (rank, all), hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
         Some(((rank.max(Rank::Together), all), Group { name, lit, is_line: false, rows: vec![row] }))
@@ -274,7 +274,7 @@ impl Rows {
         let rank = |row: &Row| {
             let Entry { number, name, title, .. } = &row.entry;
             let text = format!("{}:{number} {name} {title}", first.name);
-            find(&self.query, &text, first.name.chars().count()).map(|found| found.rank)
+            find(&self.query, &text, first.name.chars().count()).map(|found| found.order)
         };
         let best = first.rows.iter().min_by_key(|row| (rank(row), row.entry.here, row.entry.use_order()));
         best.map(|row| row.item.clone())
