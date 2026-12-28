@@ -67,9 +67,13 @@ it back. The last two ask first if something runs, but not when they're typed as
 session that has a tab is shown there. Only Command T adds one, and so does a command from elsewhere: another
 terminal, a tmux, a script.
 
-A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same tab.
-If only another tab has one, it takes you there, and with nothing awake you stay. When the last window of a session ends, its
-tab goes back the same way. One that never had another session closes instead, unless it's the only tab.
+A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same
+tab. If only another tab has one, it takes you there. Windows where you never were, such as those of `new-window -d`,
+come after those, and with nothing awake you stay. When the last window of a session ends, its tab goes back the same
+way. One that never had another session closes instead, unless it's the only tab.
+
+Going to a session, by its name or back to it, shows the last window you were in that is awake. One that you put to
+sleep wakes when you go to that window, or when the whole session sleeps.
 
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
@@ -81,9 +85,10 @@ all running. Turning the Mac off or logging out does it without asking. The next
 where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
 
 The commands work with the app closed too, and `sofya --help` has their options. The beginning of one is enough when no
-other has it: `sofya a -t notes`. `-t` takes a session, `session:2`, `session:name`
-or the number that `list-windows` shows (`%17`), always exact, and only `2` for a window of the session where you type; without
-it, it's the window where you type. `swap-window` leaves you in the window where you are, `-d` or not. `new-window -d` opens
+other has it: `sofya a -t notes`. One that ends a shell wants `-t` then, since `sl` is a slip away from `ls`. `-t` takes
+a session, `session:2`, `session:name` or the number that `list-windows` shows (`%17`), always exact, and only `2` for a
+window of the session where you type, where a session called `2` is `2:`; without it, it's the window where you type.
+`swap-window` takes `+1` and `-1` too, and leaves you in the window where you are, `-d` or not. `new-window -d` opens
 one without showing it: with no command it sleeps, and a command there gets few variables, none of them from your shell.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build

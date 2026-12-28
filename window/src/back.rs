@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use sofya_panes::{Pane, current, last};
+use sofya_panes::{Pane, current, entry, last};
 
 use crate::saved::Spot;
 
@@ -25,12 +25,15 @@ fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) 
     None
 }
 
-/// After this one went to sleep. A window that only another tab shows comes last: whoever came from this tab goes
-/// on in it.
+/// After this one went to sleep: to where somebody was last, and first in this tab. Then to those where nobody was
+/// yet, such as what a command opened out of sight: the ones of this session, and of the others.
 pub fn after_sleep(panes: &[Pane], slept: &Pane, taken: &HashSet<String>, awake: impl Fn(u32) -> bool) -> Option<u32> {
     let here = |pane: &Pane| pane.session == slept.session || !taken.contains(&pane.session);
     let next = last_awake(panes, |pane| pane.number != slept.number && here(pane), &awake);
-    next.or_else(|| last_awake(panes, |pane| !here(pane), awake)).map(|pane| pane.number)
+    let next = next.or_else(|| last_awake(panes, |pane| !here(pane), &awake));
+    let mut new: Vec<_> = panes.iter().filter(|pane| pane.visited == 0 && pane.number != slept.number).collect();
+    new.sort_by_key(|pane| (pane.session != slept.session, !here(pane)));
+    next.or_else(|| new.into_iter().find(|pane| awake(pane.number))).map(|pane| pane.number)
 }
 
 /// After the last window of a session ended. With none awake, back to the session before this one, asleep.
@@ -41,14 +44,23 @@ pub fn after_end<'a>(
     awake: impl Fn(u32) -> bool,
 ) -> Option<&'a Pane> {
     let free = |pane: &Pane| !taken.contains(&pane.session);
-    last_awake(panes, free, awake).or_else(|| find(panes, before?).filter(|pane| free(pane)))
+    last_awake(panes, free, &awake)
+        .or_else(|| entry(panes, &find(panes, before?)?.session, awake).filter(|pane| free(pane)))
 }
 
-/// The session that a tab showed before this one. If it's gone, or there was none, the last where somebody was.
-pub fn before(panes: &[Pane], session: &str, before: Option<&Spot>, taken: &HashSet<String>) -> Option<u32> {
+/// The session that a tab showed before this one. If it's gone, or there was none, the last where somebody was. A
+/// window that sleeps there wakes only if they all do.
+pub fn before(
+    panes: &[Pane],
+    session: &str,
+    before: Option<&Spot>,
+    taken: &HashSet<String>,
+    awake: impl Fn(u32) -> bool,
+) -> Option<u32> {
     let free = |pane: &&Pane| pane.session != session && !taken.contains(&pane.session);
     let known = before.and_then(|spot| find(panes, spot)).filter(|pane| pane.session != session);
-    known.or_else(|| last(panes.iter().filter(free))).map(|pane| pane.number)
+    let session = &known.or_else(|| last(panes.iter().filter(free)))?.session;
+    entry(panes, session, awake).map(|pane| pane.number)
 }
 
 /// It may have another name by now, or have lost that window.
@@ -89,7 +101,22 @@ mod tests {
         assert_eq!(next(&["b"], &[1, 3, 5]), Some(5), "another tab has that one, and goes on having it");
         assert_eq!(next(&["b"], &[1, 3]), Some(1));
         assert_eq!(next(&["b"], &[3]), Some(3), "it's awake, and nothing else is");
-        assert_eq!(next(&[], &[2, 6]), None, "nobody ever was in the other");
+        assert_eq!(next(&[], &[2, 6]), Some(6), "nobody ever was there, and it's the only one awake");
+        assert_eq!(next(&["d"], &[2, 6]), Some(6));
+        assert_eq!(next(&[], &[2]), None);
+    }
+
+    #[test]
+    fn those_where_nobody_was_come_after_the_others_and_the_ones_of_the_session_first() {
+        let mut panes = panes();
+        let new = |number, session: &str| Pane { number, session: session.into(), order: number, ..Pane::default() };
+        panes.extend([new(7, "a"), new(8, "a"), new(9, "e")]);
+        let next =
+            |awake: &[u32]| after_sleep(&panes, &panes[1], &taken(&["a", "b", "d"]), |pane| awake.contains(&pane));
+        assert_eq!(next(&[3, 6, 7, 8, 9]), Some(3), "somebody was there, though another tab shows it");
+        assert_eq!(next(&[2, 6, 7, 8, 9]), Some(7));
+        assert_eq!(next(&[2, 6, 9]), Some(9), "no tab shows it");
+        assert_eq!(next(&[2, 6]), Some(6));
     }
 
     #[test]
@@ -111,7 +138,7 @@ mod tests {
         let panes = panes();
         let go = |spot: Option<(&str, u32)>, others: &[&str]| {
             let spot = spot.map(|(session, pane)| Spot { session: session.into(), pane });
-            before(&panes, "a", spot.as_ref(), &taken(others))
+            before(&panes, "a", spot.as_ref(), &taken(others), |_| false)
         };
         assert_eq!(go(Some(("c", 5)), &["a"]), Some(5), "and not the last where somebody was, in another tab");
         assert_eq!(go(Some(("old name", 5)), &["a"]), Some(5));
@@ -120,6 +147,16 @@ mod tests {
         assert_eq!(go(Some(("gone", 99)), &["a"]), Some(3));
         assert_eq!(go(None, &["a", "b"]), Some(5));
         assert_eq!(go(None, &["a", "b", "c"]), None, "nobody was ever in the one left");
+    }
+
+    #[test]
+    fn to_go_back_to_a_session_wakes_nothing_while_one_of_its_windows_is_awake() {
+        let panes = panes();
+        let spot = Spot { session: "b".into(), pane: 3 };
+        let go = |awake: &[u32]| before(&panes, "a", Some(&spot), &taken(&["a"]), |pane| awake.contains(&pane));
+        assert_eq!(go(&[3, 4]), Some(3));
+        assert_eq!(go(&[4]), Some(4), "the other was put to sleep");
+        assert_eq!(go(&[1]), Some(3), "they all sleep");
     }
 
     #[test]

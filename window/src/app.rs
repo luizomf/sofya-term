@@ -304,7 +304,9 @@ impl App {
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
         let tab = self.tabs().find(|tab| tab.has(from));
-        let next = tab.and_then(|tab| back::before(&panes, &tab.session, tab.before.as_ref(), &self.taken(&panes)));
+        let awake = |pane| self.list.process(pane).is_some();
+        let next =
+            tab.and_then(|tab| back::before(&panes, &tab.session, tab.before.as_ref(), &self.taken(&panes), awake));
         next.map_or(Ok(()), |next| self.show(events, next, Some(from)))
     }
 

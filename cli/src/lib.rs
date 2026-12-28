@@ -15,8 +15,8 @@ use std::{
 
 use options::Given;
 use sofya_panes::{
-    List, Pane, Start, address, check_session, current, find, find_from, free_session, name_after, readable, session,
-    sessions,
+    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, last,
+    name_after, only_session, readable, session, sessions,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -106,7 +106,8 @@ pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
     let done = match name.to_str().map_or_default(commands).as_slice() {
         [] => Err(Failure::Usage(format!("unknown command {}", name.display()))),
-        [(.., command)] => List::open().map_err(Into::into).and_then(|list| {
+        [(whole, short, command)] => check_beginning(name, [whole, short], arguments).and_then(|()| {
+            let list = List::open()?;
             // Only a person changes what a tab shows: a script has no terminal to type in.
             let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
             Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
@@ -129,6 +130,17 @@ pub fn run(words: &[OsString]) -> Outcome {
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
     }
+}
+
+/// One that ends a shell is not guessed from its beginning, unless it says which: `sl` is a slip away from `ls`.
+fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Result<(), Failure> {
+    let [long, _] = whole;
+    let ends = long == "sleep-window" || long.starts_with("kill-");
+    if !ends || whole.iter().any(|whole| name == *whole) || parse(long, arguments, "", "t")?.has('t') {
+        return Ok(());
+    }
+    let name = name.display();
+    Err(Failure::Usage(format!("{name} may be {long}, which ends a shell: write all of it, or say which one with -t")))
 }
 
 fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {
@@ -370,7 +382,12 @@ fn kill_window(list: &List, arguments: &[OsString]) -> Done {
 fn swap_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("swap-window", arguments, "d", "st")?;
     let panes = list.read_all()?;
-    let [one, other] = [window(list, &panes, &given, 's')?, window(list, &panes, &given, 't')?];
+    let find = |option| {
+        let beside = given.text(option).ok().flatten().zip(own(list, &panes).ok());
+        let beside = beside.and_then(|(target, own)| find_beside(&panes, target, own));
+        beside.map_or_else(|| window(list, &panes, &given, option), |found| Ok(found?))
+    };
+    let [one, other] = [find('s')?, find('t')?];
     if let Some(damaged) = [one, other].iter().find(|pane| pane.damage.is_some()) {
         return Err(unreadable(damaged.number));
     }
@@ -387,18 +404,21 @@ fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     Ok(None)
 }
 
-/// Without `-t`, the session that somebody was in last, and not the one where this was typed.
+/// Without `-t`, the session that somebody was in last, and not the one where this was typed. A session where
+/// nobody was yet comes after the others.
 fn attach(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("attach-session", arguments, "", "t")?;
     let panes = list.read_all()?;
-    let pane = if given.has('t') {
-        window(list, &panes, &given, 't')?
+    let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
+    let session = if let Some(target) = given.text('t').map_err(Failure::Usage)? {
+        only_session(target, own.is_some())
     } else {
-        let own = own(list, &panes).ok().map(|pane| &pane.session);
-        let others = panes.iter().filter(|pane| pane.damage.is_none() && Some(&pane.session) != own);
+        let others = || panes.iter().filter(|pane| pane.damage.is_none() && Some(pane.session.as_str()) != own);
         let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
-        others.max_by_key(|pane| pane.visited).ok_or_else(none)?
+        Some(last(others()).or_else(|| others().next()).ok_or_else(none)?.session.as_str())
     };
+    let entry = session.and_then(|name| entry(&panes, name, |pane| list.process(pane).is_some()));
+    let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;
     if pane.damage.is_some() { Err(unreadable(pane.number)) } else { Ok(Some(pane.number)) }
 }
 

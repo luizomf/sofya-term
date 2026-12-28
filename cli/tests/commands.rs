@@ -182,6 +182,10 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
         (&["swapw", "-s:four", "-t%1"], "two four one three"),
         (&["swapw", "-t2"], "two one four three"),
         (&["swapw"], "two one four three"),
+        (&["swapw", "-t", "-1"], "one two four three"),
+        (&["swapw", "-d", "-t:+1"], "two one four three"),
+        (&["swapw", "-s4", "-t+1"], "two one three four"),
+        (&["swapw", "-s3", "-t4"], "two one four three"),
     ] {
         assert_eq!(home.run_in(Some(1), line), Ok(String::new()), "{line:?}");
         assert_eq!(row(), wanted, "{line:?}");
@@ -190,6 +194,7 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
     assert_eq!(row(), "three one four two", "from anywhere");
     for (line, code, why) in [
         (&["swapw", "-t9"][..], 1, "sofya: there's no window 9 in the session a"),
+        (&["swapw", "-t+9"], 1, "sofya: a:2 has no window at +9"),
         (&["swapw", "-t", "b"], 1, "sofya: a:2 and b:1 are in two sessions, and a window stays in its own"),
         (&["swapw", "-r", "-t1"], 2, "sofya: swap-window doesn't know -r; "),
     ] {
@@ -226,6 +231,73 @@ fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
         let (code, said) = shown(pane, line);
         assert!(code == 1 && said.starts_with(&format!("sofya: %{wanted} is there")), "{pane:?} {line:?}: {said}");
     }
+}
+
+/// Whoever put a window to sleep and left doesn't wake it by coming back, and what others opened out of sight waits
+/// for whoever asks for it.
+#[test]
+fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
+    let home = Home::new("awake");
+    home.run(&["new", "-d", "-s", "here"]).unwrap();
+    home.run(&["new", "-d", "-s", "b", "sleep 60"]).unwrap();
+    home.run(&["neww", "-d", "-t", "b", "sleep 60"]).unwrap();
+    home.run(&["neww", "-d", "-t", "b"]).unwrap();
+    for session in ["z", "0"] {
+        home.run(&["new", "-d", "-s", session, "sleep 60"]).unwrap();
+    }
+    for pane in [3, 2, 4, 1] {
+        home.list.visit(pane).unwrap();
+    }
+    let goes = |line: &[&str], wanted| {
+        let (_, said) = home.run_in(Some(1), line).unwrap_err();
+        assert!(said.starts_with(&format!("sofya: %{wanted} is there")), "{line:?}: {said}");
+    };
+    goes(&["a"], 2);
+    goes(&["a", "-t", "b"], 2);
+    goes(&["a", "-t", "b:3"], 4);
+    home.run(&["sleep-window", "-t", "b:1"]).unwrap();
+    goes(&["a"], 3);
+    home.run(&["sleep-window", "-t", "b:2"]).unwrap();
+    goes(&["a"], 4); // they all sleep
+    goes(&["a", "-t", "z"], 5);
+}
+
+/// Each of these ended a window that nobody asked for.
+#[test]
+fn a_number_or_a_slip_ends_no_window_but_the_one_that_it_says() {
+    let home = Home::new("slip");
+    home.run(&["new", "-d", "-s", "a", "sleep 60"]).unwrap();
+    for session in ["2", "z"] {
+        home.run(&["new", "-d", "-s", session]).unwrap();
+    }
+    let refused = |line: &[&str], code, wanted: &str| {
+        let (found, why) = home.run_in(Some(1), line).unwrap_err();
+        assert!(found == code && why.contains(wanted), "{line:?}: {found}, {why}");
+        let left: Vec<_> = home.list.read_all().unwrap().iter().map(|pane| pane.number).collect();
+        assert!(left.len() == 3 && home.list.process(1).is_some(), "{line:?}: {left:?}");
+    };
+    refused(&["kill-window", "-t", "2"], 1, "there's no window 2 in the session a; the session 2 is 2:");
+    refused(&["killw", "-t", "a:+1"], 1, "there's no window +1");
+    let whole = fs::read(home.list.place(3).file).unwrap();
+    fs::write(home.list.place(3).file, "half a fi").unwrap();
+    for target in ["2", ":2", "a:2"] {
+        refused(&["kill-window", "-t", target], 1, "%3 can't be read");
+    }
+    fs::write(home.list.place(3).file, whole).unwrap();
+    for (line, wanted) in [
+        (&["sl"][..], "sl may be sleep-window, which ends a shell"),
+        (&["sleep-w"], "sleep-window"),
+        (&["kill-s"], "kill-session"),
+        (&["kill-w"], "kill-window"),
+        (&["kill-p"], "kill-pane"),
+    ] {
+        refused(line, 2, wanted);
+    }
+    home.run_in(Some(1), &["sl", "-t", "a:1"]).unwrap();
+    assert_eq!(home.list.process(1), None);
+    home.run_in(Some(1), &["kill-w", "-t2:"]).unwrap();
+    home.run_in(Some(1), &["killw"]).unwrap();
+    assert_eq!(names(&home.panes()).len(), 1);
 }
 
 #[test]
