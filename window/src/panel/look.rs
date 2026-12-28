@@ -346,7 +346,8 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     let line = look.px(LINE).max(1);
     let mut marks = vec![];
     let [outer, inner, _] = look.discs.clone();
-    if shown.is_beside {
+    // With the keyboard it has the edge of one that's over the terminal, so that a glance tells who has it.
+    if shown.is_beside && !shown.field.typing {
         marks.extend(rounded([left, top], [width, height], &outer, tint(PINNED)));
     } else {
         marks.extend(rounded([left, top], [width, height], &outer, tint(LINES)));

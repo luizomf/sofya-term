@@ -129,7 +129,7 @@ Looking wakes nothing, and only the window where you go wakes.
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet. Enter there
 begins one.
 
-Pinned or not, the panel that you open has the keyboard: no key that you press there
+Pinned or not, the panel that you open has the keyboard, and an edge around it while it does: no key that you press there
 reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P
 searches in it again, and Shift Command S closes it. Its rows stay where they are while you work, and get in order again when
 you search. In a window that's too narrow for both, it only shows while you search, and either key brings it back. It's still

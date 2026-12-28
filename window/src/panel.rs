@@ -938,6 +938,17 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_one_has_an_edge_only_while_it_has_the_keyboard() {
+        let mut stage = Stage::new("edge", 2);
+        stage.open([false, true]);
+        let edge = stage.panel.marks()[0].color;
+        stage.panel.pin(true);
+        assert_eq!(stage.panel.marks()[0].color, edge);
+        stage.panel.leave();
+        assert_ne!(stage.panel.marks()[0].color, edge);
+    }
+
+    #[test]
     fn a_click_goes_to_what_was_under_the_mouse_and_not_to_what_has_just_come() {
         let mut stage = Stage::new("mouse", 4);
         stage.open([false, true]);
