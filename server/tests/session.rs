@@ -652,11 +652,12 @@ fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
 /// It never took back that it wanted to hear of the theme, the size and the focus.
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
-    // With `set -m` each program is a job, as in a shell that someone types in. And `head` would take more
-    // than the byte it's asked for.
+    // With `set -m` each program is a job, as in a shell that someone types in. The bash of a Mac now and then
+    // complains on the screen that it can't make one, and does: so what counts begins a line. And `head` would
+    // take more than the byte it's asked for.
     let script = r#"stty raw -echo; set -m
-        sh -c 'printf "\033[?1004;2031;2048hasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
-        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
+        sh -c 'printf "\033[?1004;2031;2048h\r\nasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
+        printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports", &sh(script));
     let mut window = server.window();
     window.see("asked");
@@ -675,8 +676,8 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
 #[test]
 fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
     let script = r#"stty raw -echo; set -m
-        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
-        sh -c 'printf "\033[?1004h again "; head -c 3 | tr "\033" E; sleep 60'"#;
+        sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2'
+        sh -c 'printf "\033[?1004h\r\nagain "; head -c 3 | tr "\033" E; sleep 60'"#;
     let server = Server::start("reports-again", &sh(script));
     let mut window = server.window();
     window.see("asked");
@@ -689,15 +690,15 @@ fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
 /// The one before is stopped and then killed, or leaves something of its own running for a while.
 #[test]
 fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
-    let stopped = r#"sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
+    let stopped = r#"sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         first=$(jobs -p); (sleep 1; kill -9 $first) &"#;
-    let leaves = r#"sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 &'"#;
+    let leaves = r#"sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 &'"#;
     for (name, first) in [("stopped", stopped), ("leaves", leaves)] {
         let script = format!(
             r#"stty raw -echo; set -m
             {first}
             stty raw -echo # which the shell undid for the one that stopped
-            sh -c 'printf "\033[?1004h again "; head -c 3 | tr "\033" E; sleep 60'
+            sh -c 'printf "\033[?1004h\r\nagain "; head -c 3 | tr "\033" E; sleep 60'
             :"# // or the shell would become its last program
         );
         // Only a shell that someone types in goes on when a program is stopped.
@@ -716,9 +717,9 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
 #[test]
 fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
     let inner = r#"set -m; printf inner; read -r _ # by itself, as a shell does at its prompt
-        sh -c 'printf " another "; sleep .3' # which is in front right before the one that asks
-        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2'
-        printf " prompt "; read -r line; printf %s "$line" | tr "\033" E; sleep 60"#;
+        sh -c 'printf "\r\nanother "; sleep .3' # which is in front right before the one that asks
+        sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2'
+        printf "\r\nprompt "; read -r line; set +m; printf %s "$line" | tr "\033" E; sleep 60"#;
     let server = Server::start_as("reports-inner", &sh(r#"stty raw -echo; set -m; sh -c "$INNER"; :"#), |server| {
         server.env("INNER", inner);
     });
@@ -739,9 +740,9 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     let inner = r#"set -m; stty raw -echo; printf "\033[H\033[2Jinner"; read -r _
         (sleep 1; kill -9 $FIRST; printf gone) &
         sh -c 'printf "\033[?1004h\033[H\033[2Jagain "; head -c 3 | tr "\033" E'
-        printf " prompt "; read -r line; printf %s "$line" | tr "\033" E; sleep 60"#;
+        printf "\r\nprompt "; read -r line; set +m; printf %s "$line" | tr "\033" E; sleep 60"#;
     let outer = r#"stty raw -echo; set -m
-        sh -c 'printf "\033[?1004hasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
+        sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         FIRST=$(jobs -p) sh -c "$INNER"; :"#;
     let server = Server::start_as("reports-outside", &["/bin/sh", "-ic", outer], |server| {
         server.env("INNER", inner);
@@ -766,8 +767,8 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
     let script = r#"stty raw -echo; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
-        sh -c 'kill -STOP $PPID; printf "\033[?1004hasked"; echo > done'
-        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
+        sh -c 'kill -STOP $PPID; printf "\033[?1004h\r\nasked"; echo > done'
+        printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start_as("reports-at-once", &sh(script), at_home);
     let signal = |process: u32, signal| {
         let process = i32::try_from(process).ok().and_then(Pid::from_raw).unwrap();
@@ -797,9 +798,9 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
 /// One that asked and died at once is taken for the shell itself, until the next one ends.
 #[test]
 fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
-    let script = r#"stty raw -echo; set -m; printf '\033[?1004hasked'; dd bs=1 count=1 2>/dev/null >&2
-        sh -c 'printf " next "; dd bs=1 count=1 2>/dev/null >&2'
-        printf ' prompt '; read -r line; printf %s "$line" | tr '\033' E; sleep 60"#;
+    let script = r#"stty raw -echo; set -m; printf '\033[?1004h\r\nasked'; dd bs=1 count=1 2>/dev/null >&2
+        sh -c 'printf "\r\nnext "; dd bs=1 count=1 2>/dev/null >&2'
+        printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports-unseen", &sh(script));
     let mut window = server.window();
     window.see("asked");
@@ -816,8 +817,8 @@ fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
 #[test]
 fn a_shell_hears_what_it_asked_for_itself() {
     let script = r#"stty raw -echo; set -m; printf '\033[?1004hfirst'; head -c 3 | tr '\033' E
-        printf '\033[?1004l'; sh -c 'printf " program "; dd bs=1 count=1 2>/dev/null >&2'
-        printf '\033[?1004h second '; IFS= read -r -n 3 heard; printf %s "$heard" | tr '\033' E; sleep 60"#;
+        printf '\033[?1004l'; sh -c 'printf "\r\nprogram "; dd bs=1 count=1 2>/dev/null >&2'
+        printf '\033[?1004h\r\nsecond '; IFS= read -r -n 3 heard; set +m; printf %s "$heard" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports-own", &sh(script));
     let mut window = server.window();
     window.see("first");
