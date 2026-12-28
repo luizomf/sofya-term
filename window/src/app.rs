@@ -29,7 +29,7 @@ use crate::{
     link::News,
     memory,
     painter::Gpu,
-    quit::{Fate, before_quitting},
+    quit::{Fate, before_quitting, end_leftovers},
     report,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
     sessions::{Named, SpawnRequest, begin},
@@ -624,6 +624,8 @@ impl ApplicationHandler<AppEvent> for App {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
         self.leftovers.wait();
+        let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
+        end_leftovers(&self.list, &tabs.flat_map(|tab| &tab.views).map(|view| view.pane.number).collect());
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

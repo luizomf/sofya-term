@@ -2,7 +2,15 @@
 //! Control B one, or ends it for good as Shift Command W does. Command Q asks too when some have no tab:
 //! they're easily forgotten. Those that nobody named and that only wait aren't missed, and leave the list.
 
-use std::{collections::HashMap, ffi::OsString, io, path::Path, process::Command, thread};
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    mem,
+    path::Path,
+    process::Command,
+    sync::{Mutex, PoisonError},
+    thread,
+};
 
 use sofya_app::{Question, ask};
 use sofya_panes::{List, SHELLS};
@@ -19,6 +27,10 @@ struct Server {
     is_leftover: bool,
 }
 
+/// What the question left out. They end as the app leaves, when it knows which panes its tabs have: what is written
+/// down may be older, and the server of a tab that isn't in front hears that nobody shows it.
+static LEFTOVERS: Mutex<Vec<Server>> = Mutex::new(vec![]);
+
 /// All that run, of whatever version.
 fn servers(list: &List) -> Outcome<Vec<Server>> {
     let panes = list.read()?;
@@ -27,9 +39,9 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
     let mut found = vec![];
     for pane in &panes {
         if let Some(process) = list.process(pane.number) {
-            let has_tab = tabs.iter().any(|tab| tab.session == pane.session);
+            let has_tab = tabs.iter().any(|tab| tab.is_of(pane) || tab.session == pane.session);
             let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
-            // A server may say for a moment that a window which has just left still shows it. `end_plain` waits.
+            // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits.
             let is_leftover = !has_tab && list.is_idle_plain(pane.number);
             found.push(Server { pane: pane.number, process, seen, is_leftover });
         }
@@ -45,9 +57,16 @@ pub fn before_quitting() -> Option<Question> {
     let asked = List::open().map_err(Into::into).and_then(|list| servers(&list)).and_then(|found| {
         let (leftovers, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|server| server.is_leftover);
         let Some((question, details)) = what_to_ask(&found, &what_runs(&found)) else {
-            return end_all(&[found, leftovers].concat()).map(|()| None);
+            leave(leftovers);
+            return end_all(&found).map(|()| None);
         };
-        let ask: Question = Box::new(move || may_quit(&question, &details, &found, &leftovers));
+        let ask: Question = Box::new(move || {
+            let may = may_quit(&question, &details, &found);
+            if may {
+                leave(leftovers);
+            }
+            may
+        });
         Ok(Some(ask))
     });
     asked.unwrap_or_else(|error| {
@@ -56,44 +75,58 @@ pub fn before_quitting() -> Option<Question> {
     })
 }
 
-/// Whether it's what the user wants, now that the shells are gone, or stay. The question says nothing of the
-/// `leftovers`, which go in both cases.
-fn may_quit(question: &str, details: &str, found: &[Server], leftovers: &[Server]) -> bool {
+fn leave(leftovers: Vec<Server>) {
+    *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner) = leftovers;
+}
+
+/// Ends what the question said nothing of, as the app leaves. One of a tab only sleeps, as the others did, and so does
+/// one that can't leave the list. What began to run since then goes on: nobody was asked about it.
+pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
+    let leftovers = mem::take(&mut *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner));
+    let end = |server: &Server| {
+        let is_gone = !tabs.contains(&server.pane) && list.end_plain(server.pane)?;
+        let sleeps = !is_gone && list.process(server.pane) == Some(server.process) && list.is_idle_plain(server.pane);
+        if sleeps { list.sleep(server.pane).map(drop) } else { Ok(()) }
+    };
+    thread::scope(|scope| {
+        for server in &leftovers {
+            scope.spawn(move || {
+                if let Err(error) = end(server) {
+                    eprintln!("%{} goes on, though the app has left: {error}", server.pane);
+                }
+            });
+        }
+    });
+}
+
+/// Whether it's what the user wants, now that the shells are gone, or stay.
+fn may_quit(question: &str, details: &str, found: &[Server]) -> bool {
     let answers = match found {
         [_] => ["Quit and Leave It", "Quit and End It"],
         _ => ["Quit and Leave Them", "Quit and End Them"],
     };
     // Enter is for what can be undone: Command Q is beside Command W.
     let answer = ask(question, details, &answers);
-    let ends = match answer {
-        None => vec![],
-        Some(1) => [found, leftovers].concat(),
-        Some(_) => leftovers.to_vec(),
-    };
-    if let Err(error) = end_all(&ends) {
+    if answer == Some(1)
+        && let Err(error) = end_all(found)
+    {
         report(&*error); // those that are left come back with the next window
     }
     answer.is_some()
 }
 
-/// They stay in the list, asleep, but for the leftovers that still are. The answer may have taken long, and nobody was
-/// asked about those that came meanwhile.
+/// They stay in the list, asleep. The answer may have taken long, and nobody was asked about those that
+/// came meanwhile.
 fn end_all(found: &[Server]) -> Outcome<()> {
     let list = List::open()?;
     let asked = found.iter().filter(|server| list.process(server.pane) == Some(server.process));
     // All at once, or the last would wait for the slowest of each of the others.
     #[expect(clippy::needless_collect, reason = "or each would begin after the one before it ended")]
     let ended: Vec<_> = thread::scope(|scope| {
-        let end = |server: &Server| {
-            let is_done = server.is_leftover && list.end_plain(server.pane)?;
-            // Something may have begun to run in a leftover since: its user wasn't asked, and it goes on.
-            let sleeps = !is_done && (!server.is_leftover || list.is_idle_plain(server.pane));
-            if sleeps { list.sleep(server.pane).map(drop) } else { Ok(()) }
-        };
-        let ends: Vec<_> = asked.map(|server| scope.spawn(move || end(server))).collect();
+        let ends: Vec<_> = asked.map(|server| scope.spawn(|| list.sleep(server.pane))).collect();
         ends.into_iter().filter_map(|end| end.join().ok()).collect()
     });
-    ended.into_iter().collect::<io::Result<()>>().map_err(Into::into)
+    ended.into_iter().try_for_each(|end| end.map(drop)).map_err(Into::into)
 }
 
 /// The question and its details, or None if nobody would miss these: shells in sight that only wait.
@@ -375,7 +408,8 @@ mod tests {
     fn one_window_ends_or_sleeps_and_the_others_go_on() {
         let folder = Folder::new();
         let list = List::at(&folder).unwrap();
-        let add = || list.add(|_| Ok::<_, io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap().number;
+        let add =
+            || list.add(|_| Ok::<_, std::io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap().number;
         let numbers = [add(), add(), add(), add()];
         let mut programs = numbers.map(|_| Command::new("/bin/sleep").arg("100").spawn().unwrap());
         for (number, program) in numbers.iter().zip(&programs) {

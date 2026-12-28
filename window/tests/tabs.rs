@@ -59,6 +59,10 @@ impl App {
     /// Quits it as its user does, with whatever it had to end.
     fn quit(&mut self) {
         self.say("quit");
+        self.until_it_left();
+    }
+
+    fn until_it_left(&mut self) {
         let end = Instant::now() + PATIENCE;
         while self.process.try_wait().unwrap().is_none() {
             assert!(Instant::now() < end, "it's still there");
@@ -1018,4 +1022,85 @@ fn a_session_may_have_the_name_of_the_folder_where_a_tab_begins() {
     app.close_tab();
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(app.list(), [1, 2, 3]);
+}
+
+/// What was written down about the tabs may be older than they are, and the server of one that is not in front hears that
+/// nobody shows it.
+#[test]
+fn quitting_ends_no_tab_however_new_it_is_or_whoever_took_its_name() {
+    let mut app = App::open("fast");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    for round in 0..4 {
+        let mut wanted: Vec<_> = app.panes();
+        let next = wanted.iter().max().unwrap() + 1;
+        for _ in 0..3 {
+            app.open_tab();
+        }
+        app.say("quit");
+        app.until_it_left();
+        wanted.extend(next..next + 3);
+        assert_eq!(app.list().into_iter().map(u64::from).collect::<Vec<_>>(), wanted, "round {round}");
+        assert_eq!(app.servers(), vec![None; wanted.len()], "round {round}");
+        assert_eq!(app.panes().len(), wanted.len(), "round {round}");
+        app.open_again();
+        app.until_the_shell_answers();
+    }
+
+    let highest = *app.list().iter().max().unwrap();
+    for pane in highest + 1..=highest + 2 {
+        app.open_tab();
+        app.until_list("another", &(1..=pane).collect::<Vec<_>>());
+        app.until_the_shell_answers();
+    }
+    let list = app.list();
+    fs::write(app.folder.join("windows.json"), "{}").unwrap();
+    app.quit();
+    assert_eq!(app.list(), list, "nothing was written down");
+}
+
+#[test]
+fn a_tab_that_gives_its_name_up_goes_on_whether_it_is_in_front_or_not() {
+    let mut app = App::open("taken");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    let second = format!("{first}-2");
+    app.until("it opens", &[first], 1);
+    app.until_the_shell_answers();
+    app.open_tab();
+    app.until("another", &[first, &second], 2);
+    app.until_the_shell_answers();
+    app.run(&["new", "-d", "-s", first]);
+    app.run(&["new", "-d", "-s", &second]);
+    let servers = app.servers();
+    thread::sleep(Duration::from_millis(1500)); // longer than it takes to go
+    assert_eq!((app.list(), app.panes()), (vec![1, 2, 3, 4], vec![1, 2]));
+    assert_eq!(app.servers(), servers);
+    assert!(servers[0].is_some() && servers[1].is_some());
+    app.until_the_shell_answers();
+    app.quit();
+    assert_eq!((app.list(), app.panes()), (vec![1, 2, 3, 4], vec![1, 2]));
+    app.open_again();
+    app.until_the_shell_answers();
+    assert_eq!(app.panes(), [1, 2]);
+}
+
+#[test]
+fn a_closed_window_of_the_app_comes_back_with_its_tabs_each_in_its_folder() {
+    let mut app = App::open("window");
+    let [b, c] = three_tabs(&mut app);
+    app.press("13 w", "option+command");
+    app.until_it_left();
+    assert_eq!(app.list(), [0; 0], "nothing ran there");
+    app.open_again();
+    app.until_list("one to begin with", &[4]);
+    app.until_the_shell_answers();
+    app.reopen_tab();
+    app.until_list("beside it", &[4, 5, 6, 7]);
+    app.until_folder(7, &c); // in front, as it was
+    let mut panes = app.list.read().unwrap();
+    panes.sort_unstable_by_key(|pane| pane.number);
+    let folders: Vec<_> = panes.into_iter().skip(1).map(|pane| pane.folder).collect();
+    assert_eq!(folders, [Some(app.folder.clone()), Some(b), Some(c)]);
 }
