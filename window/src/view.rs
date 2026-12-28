@@ -23,8 +23,9 @@ use crate::{
 
 /// Until the program gives a title.
 pub const NAME: &str = "Sofya";
-/// Those that have windows of their own, or something at the other side that may.
-const WITH_THEIR_OWN: [&str; 7] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij", "sofya"];
+/// Those that have windows of their own, or something at the other side that may. `sofya` takes no keys: a command
+/// of it is over by the time that a server says so, and Control B is for the tab that it changed.
+const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
 
 pub struct View {
     /// As the list says.
@@ -333,6 +334,7 @@ mod tests {
             (&["mosh-client"], true),
             (&["sh", "ssh"], true), // a script that goes somewhere
             (&["sshd"], false),
+            (&["sofya", "sofya-server"], false), // what was typed to come here, as it was then
             (&[], false),
         ] {
             let programs = programs.iter().copied().map(String::from).collect();
