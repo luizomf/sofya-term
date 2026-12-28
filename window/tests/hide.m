@@ -3,7 +3,7 @@
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
-// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter.
+// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `wheel 700 200 -3` turns the wheel there, three notches down.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -57,6 +57,15 @@ static void click(NSView *view, double x, double y) {
     [view mouseUp:event(NSEventTypeLeftMouseUp)];
 }
 
+static void turn(NSView *view, double x, double y, int up) {
+    NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
+    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, up);
+    // Of one that has no window, the place is on the screen, and is told from the top.
+    CGEventSetLocation(event, CGPointMake(at.x, CGDisplayBounds(CGMainDisplayID()).size.height - at.y));
+    [view scrollWheel:[NSEvent eventWithCGEvent:event]];
+    CFRelease(event);
+}
+
 static NSPasteboard *clipboard(void) {
     static NSPasteboard *own;
     return own = own ?: [NSPasteboard pasteboardWithUniqueName];
@@ -78,6 +87,8 @@ static BOOL type(NSString *line) {
             }
         } else if ([words[0] isEqual:@"click"]) {
             click(view, words[1].doubleValue, words[2].doubleValue);
+        } else if ([words[0] isEqual:@"wheel"]) {
+            turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {
             [(id)view setMarkedText:words[1] selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
         } else if ([words[0] isEqual:@"size"]) {

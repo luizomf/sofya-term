@@ -10,14 +10,17 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
-use sofya_panes::List;
+use sofya_panes::{List, Pane};
 
 const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Each app has its number, as two tests may choose the same name and run at the same time.
+static OPENED: AtomicU32 = AtomicU32::new(0);
 
 struct App {
     folder: PathBuf,
@@ -29,7 +32,8 @@ impl App {
     fn open(name: &str) -> Self {
         assert!(PathBuf::from(SOFYA).with_file_name("sofya-server").exists(), "cargo build -p sofya-server first");
         // Short: a socket's path has at most 104 bytes.
-        let folder = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
+        let number = OPENED.fetch_add(1, Ordering::Relaxed);
+        let folder = PathBuf::from("/tmp").join(format!("sofya-{name}-{number}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
         fs::create_dir(folder.join("home")).unwrap();
@@ -1223,4 +1227,120 @@ fn a_closed_window_of_the_app_comes_back_with_its_tabs_each_in_its_folder() {
     panes.sort_unstable_by_key(|pane| pane.number);
     let folders: Vec<_> = panes.into_iter().skip(1).map(|pane| pane.folder).collect();
     assert_eq!(folders, [Some(app.folder.clone()), Some(b), Some(c)]);
+}
+
+#[test]
+fn the_bar_that_looks_for_something_has_the_keyboard_until_its_user_leaves_it() {
+    let mut app = App::open("search");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let there = app.write_down("first");
+    let escape = |app: &mut App| app.press("53 \u{1b}", "");
+    app.press("3 f", "command");
+    app.say("keys gar");
+    app.say("text den"); // from an input method, and then Enter
+    app.say("copy pasted");
+    app.press("9 v", "command");
+    app.press("36 enter", "shift");
+    app.press("5 g", "command");
+    app.press("124 \u{f703}", "command"); // to the end of the line, in a shell
+    escape(&mut app);
+    app.until_written(&there, "end\n");
+
+    // A click beside it gives the keyboard back, and one on it takes it again.
+    app.press("3 f", "command");
+    app.say("keys a");
+    app.say("click 100 300");
+    app.say("keys b");
+    app.say("click 850 20");
+    app.say("keys c");
+    app.press("3 f", "shift+command");
+    app.say("keys d");
+    app.until_written(&there, "end\nbdend\n");
+
+    // What names a window takes its place, and gives it to it.
+    app.press("3 f", "command");
+    app.say("click 100 300");
+    app.say("prefix 43 ,");
+    app.say("keys a");
+    app.press("3 f", "command");
+    app.say("keys b");
+    escape(&mut app);
+    app.until_written(&there, "end\nbdend\nend\n");
+    assert!(app.list.read().unwrap().iter().all(|pane| pane.name.is_empty()), "nobody pressed Enter");
+}
+
+#[test]
+fn a_name_that_cannot_be_is_corrected_where_it_was_typed() {
+    let mut app = App::open("names");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    app.run(&["new", "-d", "-s", "garden"]);
+    let there = app.write_down("first");
+    let name_session = |app: &mut App| {
+        app.press("11 b", "control");
+        app.press("21 $", "shift");
+    };
+    name_session(&mut app);
+    for refused in ["garden", "a:b"] {
+        app.say(&format!("text {refused}"));
+        app.press("51 \u{7f}", "command");
+    }
+    app.say("copy work");
+    app.press("9 v", "command");
+    app.enter();
+    app.until("the third one can be", &["work"], 1);
+
+    // Escape and a click leave it as it was.
+    for leave in ["down 53 \u{1b}", "click 100 300"] {
+        name_session(&mut app);
+        app.say("keys other");
+        app.say(leave);
+        app.say("up 53 \u{1b}");
+    }
+    app.until_written(&there, "end\n");
+    assert_eq!(app.tabs(), ["work"]);
+}
+
+#[test]
+fn the_mouse_finds_in_the_panel_what_is_out_of_sight_and_its_search() {
+    let mut app = App::open("wheel");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let there = app.write_down("first");
+    for number in 10..40 {
+        let session = format!("s{number}");
+        app.list.add(|_| Ok::<_, std::io::Error>(Pane { session, ..Pane::default() })).unwrap();
+    }
+    app.pin_panel();
+    app.press("53 \u{1b}", "");
+    app.say("click 750 30");
+    app.say("keys s39");
+    app.enter_until(&["s39"]);
+    app.until("typed after a click on the search", &["s39"], 31);
+
+    app.call_panel();
+    app.say("wheel 700 200 -99");
+    app.say("click 690 584");
+    app.until("the last row, which nobody saw before", &["s38"], 30);
+    app.run(&["attach", "-t", "%1"]);
+    app.until("back", &["s38", first.as_str()], 1);
+    app.until_written(&there, "end\n");
+}
+
+#[test]
+fn a_session_begins_in_a_folder_of_the_panel() {
+    let mut app = App::open("folders");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let [garden, orchard] = ["garden", "orchard"].map(|name| app.folder.join("projects").join(name));
+    for folder in [&garden, &orchard] {
+        fs::create_dir_all(folder.join(".git")).unwrap();
+    }
+    app.run(&["new", "-d", "-s", "garden", "-c", garden.to_str().unwrap()]);
+    app.call_panel();
+    app.say("keys orchard");
+    app.enter_until(&["orchard"]);
+    app.until("in this tab", &["orchard"], 3);
+    app.until_folder(3, &orchard);
 }
