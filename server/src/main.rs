@@ -7,12 +7,15 @@ mod image_files;
 mod kept;
 mod keys;
 mod linger;
+mod marks;
 mod mouse;
+mod outgoing;
 mod png;
 mod screen;
 mod search;
 mod session;
 mod stretch;
+mod turn;
 mod watched;
 mod words;
 

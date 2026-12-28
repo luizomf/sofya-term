@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use sofya_wire::{
-    Act, Action, Button, Cell, Colors, Cursor, Key, Layer, Line, Link, Look, Matches, Notice, Placement, Pointer,
-    Progress, Reply, Request, Screen, Scroll, Seek, Shape, Size, Span, State, Status, Underline, pack,
+    Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, Giver, How, Key, Layer, Line, Link, Look,
+    Matches, Notice, Part, Placement, Pointer, Progress, Record, Reply, Report, Request, Screen, Scroll, Seek, Shape,
+    Size, Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
 /// Whoever changes one of these leaves behind the shells that run. Something new goes in a version of its
@@ -29,6 +30,82 @@ fn what_version_2_added_keeps_its_bytes() {
         pack(&reply, &mut bytes).unwrap();
     }
     assert_eq!(bytes, include_bytes!("version2.bin"));
+}
+
+#[test]
+fn what_version_3_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for request in requests_of_commands() {
+        pack(&request, &mut bytes).unwrap();
+    }
+    for reply in replies_to_commands() {
+        pack(&reply, &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version3.bin"));
+}
+
+fn requests_of_commands() -> Vec<Request> {
+    let enter = Key {
+        code: "Enter".into(),
+        action: Action::Press,
+        shift: false,
+        ctrl: true,
+        alt: false,
+        plain: None,
+        text: None,
+    };
+    let steps = vec![Step::Paste("é\n".into()), Step::Text("a".into()), Step::Key(enter)];
+    let typing = Typing { steps, from: Some(300), patience: Some(10_000), anyway: false, awaited: true };
+    let bare = Typing { steps: vec![], from: None, patience: None, anyway: true, awaited: false };
+    let capture = |part, joined| Request::Capture(Capture { part, joined, colored: !joined });
+    let waits = [Until::Stop, Until::Text("é".into()), Until::Quiet(2000)].map(Request::Wait);
+    let others = [
+        Request::Type(Box::new(typing)),
+        Request::Type(Box::new(bare)),
+        capture(Part::Rows([None, Some(-300)]), true),
+        capture(Part::Output, false),
+        Request::Follow,
+        Request::Say("é".into()),
+    ];
+    waits.into_iter().chain(others).collect()
+}
+
+fn replies_to_commands() -> Vec<Reply> {
+    let blocked = Stop::Blocked { kind: "permission".into(), why: "é".into() };
+    let stops = [Stop::Idle, Stop::Ended(-1), Stop::Done("a".into()), Stop::Error("b".into()), blocked, Stop::Gone];
+    let hows = stops.map(How::Stopped).into_iter().chain([How::Appeared, How::Quiet]);
+    let report =
+        |record| Report { id: "a/b".into(), record, title: "é".into(), message: "c".into(), percent: Some(100) };
+    let records = [Record::Idle, Record::Working, Record::Done, Record::Blocked("auth".into()), Record::Error];
+    let details = Details {
+        size: [80, 300],
+        tty: "/dev/ttys001".into(),
+        alternate: true,
+        begun: false,
+        activity: Activity::Stopped(Stop::Ended(1)),
+        since: 1 << 41,
+        turn: 300,
+        giver: Giver::Command(Some(300)),
+        app: "agent".into(),
+        reports: records.map(report).into(),
+        printed: 1 << 42,
+    };
+    let given = |giver, activity| Details { giver, activity, reports: vec![], ..details.clone() };
+    let others = [
+        given(Giver::Nobody, Activity::Untold),
+        given(Giver::Window, Activity::Working),
+        given(Giver::Command(None), Activity::Working),
+        details.clone(),
+    ];
+    let first = [
+        Reply::Typed(300),
+        Reply::Held,
+        Reply::Failed("no".into()),
+        Reply::Captured("é".into()),
+        Reply::Said("é".into()),
+    ];
+    let hows = hows.map(|how| Reply::Waited { turn: 300, how });
+    first.into_iter().chain(hows).chain(others.map(|details| Reply::Details(Box::new(details)))).collect()
 }
 
 fn requests() -> Vec<Request> {

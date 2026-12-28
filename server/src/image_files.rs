@@ -22,7 +22,13 @@ pub struct ImageFiles {
 }
 
 impl ImageFiles {
-    pub fn write(&mut self, terminal: &mut Terminal<'_>, mut bytes: &[u8]) -> libghostty_vt::error::Result<()> {
+    /// Returns what's left, if a string of the kind called OSC ended: that's how a program tells of itself, which is
+    /// for the caller to see before what comes next.
+    pub fn write<'b>(
+        &mut self,
+        terminal: &mut Terminal<'_>,
+        mut bytes: &'b [u8],
+    ) -> libghostty_vt::error::Result<&'b [u8]> {
         while !bytes.is_empty() {
             let mut opens = false;
             let mut until = bytes.len();
@@ -32,7 +38,7 @@ impl ImageFiles {
                 terminal.vt_write(more);
                 command.extend(more.iter().take((LONGEST + 1).saturating_sub(command.len())));
                 if rest.is_empty() {
-                    return Ok(());
+                    return Ok(rest);
                 }
                 opens = names_a_file(command);
                 self.command = None;
@@ -42,15 +48,19 @@ impl ImageFiles {
                 allow_files(terminal, true)?;
             }
             // The byte that ends a command may begin another.
-            let stop = terminal.vt_write_until(bytes.get(..until).unwrap_or_default(), Boundary::APC_START);
+            let stop = terminal
+                .vt_write_until(bytes.get(..until).unwrap_or_default(), Boundary::APC_START | Boundary::OSC_END);
             if opens {
                 allow_files(terminal, false)?;
             }
             let stop = stop?;
-            self.command = stop.map(|_| vec![]);
+            self.command = stop.filter(|stop| stop.reached.contains(Boundary::APC_START)).map(|_| vec![]);
             bytes = bytes.get(stop.map_or(until, |stop| stop.consumed)..).unwrap_or_default();
+            if stop.is_some_and(|stop| stop.reached.contains(Boundary::OSC_END)) {
+                return Ok(bytes);
+            }
         }
-        Ok(())
+        Ok(bytes)
     }
 }
 

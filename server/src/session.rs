@@ -1,6 +1,8 @@
 //! The shell, its terminal and the windows on it, in one thread that sleeps in `poll`
 //! until one of them has something to say.
 
+mod commands;
+
 use std::{
     borrow::Cow,
     env,
@@ -11,7 +13,10 @@ use std::{
     iter, mem,
     os::{
         fd::AsFd,
-        unix::net::{UnixListener, UnixStream},
+        unix::{
+            net::{UnixListener, UnixStream},
+            process::ExitStatusExt,
+        },
     },
     path::Path,
     thread,
@@ -24,10 +29,12 @@ use libghostty_vt::{
     effect::{
         ClipboardMime, ClipboardWrite, ConformanceLevel, DesktopNotification, DeviceAttributeFeature, DeviceAttributes,
         DeviceType, OnBell, OnClipboardWrite, OnColorScheme, OnDesktopNotification, OnDeviceAttributes,
-        OnProgressReport, OnPtyWrite, OnReset, OnSize, OnTitleChanged, OnXtversion, PrimaryDeviceAttributes,
-        ProgressReport, ProgressState, Replied, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        OnProgramStatus, OnProgressReport, OnPtyWrite, OnReset, OnSemanticPrompt, OnSize, OnTitleChanged, OnXtversion,
+        PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind, ProgramStatusState, ProgressReport, ProgressState,
+        PromptKind, Replied, SecondaryDeviceAttributes, SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
     },
     focus,
+    grid_ref::TrackedGridRef,
     key::Encoder,
     kitty::graphics::{Image, ImageFormat},
     mode::Mode,
@@ -42,23 +49,28 @@ use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     io::Errno,
     process::{Pid, test_kill_process_group},
-    termios::tcgetpgrp,
+    termios::{tcgetpgrp, ttyname},
 };
-use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State, Status};
+use sofya_wire::{
+    Colors, Giver, Key, Matches, Notice, Progress, Record, Reply, Report, Request, Rgb, Scroll, Size, State, Status,
+};
 
 use crate::{
     Outcome,
-    client::{Client, write_some},
+    client::{Client, Errand},
     image_files::ImageFiles,
     kept::Kept,
-    keys::{encode, takes_command, types},
+    keys::{chooses, encode, gives, lets_go, takes_command, types},
     linger::{LINGER, Linger},
+    marks::{ask_for_marks, can_mark},
     mouse::{self, Mouse},
+    outgoing::{Given, Outgoing},
     screen::{GridChanges, GridReader},
     search::Search,
     stretch::stretch,
+    turn::{Mark, Runs, Turn},
     watched::Watched,
-    words,
+    words::{self, Printed},
 };
 
 /// The fastest a window is given frames: past this, nobody sees the difference.
@@ -77,6 +89,8 @@ pub const SCROLLBACK_LINES: usize = 30_000;
 /// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
 /// images go.
 pub const IMAGES: u64 = 128_000_000;
+/// How a shell says that there was nothing to run.
+const NOT_FOUND: i32 = 127;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
 /// scrolls alone, colors, no cursor, `REPORTS`, and the mouse and the keys in its own terms.
 const TIDY: &str =
@@ -124,13 +138,19 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         None => first_window(listener, &mut clients).map(|(size, colors)| (size, Some(colors)))?,
     };
     let (pty, mut pts) = open_pty(size)?;
-    let mut session = Session::new(pty, size, colors.as_ref(), clients, kept)?;
+    let runs = match command {
+        [] if can_mark(&shell()) => Runs::MarkedShell,
+        [] => Runs::Shell,
+        _ => Runs::Command,
+    };
+    let mut session = Session::new(pty, size, colors.as_ref(), clients, kept, runs)?;
     while let Some(trouble) = session.play(listener, command, pts)? {
         match session.ask(listener, &trouble)? {
             Some(next) => pts = next,
             None => break,
         }
     }
+    session.say_goodbye(command.is_empty());
     // While the clients are still here: they look at the list as soon as they hear that it's over.
     if let Err(error) = session.kept.list.retire(session.kept.pane) {
         eprintln!("the window seems asleep until it goes: {error}");
@@ -169,9 +189,12 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<(
                     clients.insert(0, client);
                     found = Some((size, *colors));
                 }
-                Ok(_) => {
+                Ok(request) => {
                     if client.watches {
                         client.inform(&Status::default());
+                    }
+                    if let Some(request) = request {
+                        client.put_back(request);
                     }
                     clients.push(client);
                 }
@@ -204,6 +227,7 @@ fn shell() -> OsString {
 
 fn program(command: &[OsString], kept: &Kept) -> Command {
     let mut program = match command {
+        [] if can_mark(&shell()) => ask_for_marks(Command::new(shell()).arg("-l"), &kept.list),
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
     };
@@ -276,6 +300,10 @@ fn try_open_pty() -> pty_process::Result<(Pty, Pts)> {
     opened
 }
 
+fn tty_name(pts: &Pts) -> String {
+    ttyname(pts, vec![]).map_or_default(|name| name.to_string_lossy().into_owned())
+}
+
 fn pty_size(size: Size) -> pty_process::Size {
     let [width, height] = size.cell;
     pty_process::Size::new_with_pixel(
@@ -314,6 +342,18 @@ struct Effects {
     progress: Option<(Progress, Instant)>,
     /// The last title that somebody gave outside of the alternate screen.
     title: Vec<u8>,
+    /// What the shell and the program said of what they do.
+    told: Vec<Told>,
+}
+
+enum Told {
+    Mark(Mark),
+    Report {
+        app: String,
+        report: Report,
+    },
+    /// Of a report, by its id, and of its parts.
+    Clear(String),
 }
 
 impl OnBell for Effects {
@@ -338,6 +378,52 @@ impl OnProgressReport for Effects {
             _ => return self.progress = None,
         };
         self.progress = Some((Progress { state, percent: report.progress() }, Instant::now()));
+    }
+}
+
+impl OnSemanticPrompt for Effects {
+    fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, prompt: SemanticPrompt<'t>) {
+        let mark = match prompt.kind() {
+            Ok(SemanticPromptKind::PromptStart) if matches!(prompt.prompt_kind(), Ok(PromptKind::Primary)) => {
+                Mark::Prompt
+            }
+            Ok(SemanticPromptKind::OutputStart) => Mark::Output,
+            Ok(SemanticPromptKind::CommandEnd) => Mark::End(prompt.exit_code()),
+            _ => return,
+        };
+        self.told.push(Told::Mark(mark));
+    }
+}
+
+impl OnProgramStatus for Effects {
+    fn on_program_status<'t>(&mut self, _: &'t Terminal<'_>, status: ProgramStatus<'t>) {
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let id = text(status.id());
+        let record = match status.state() {
+            Ok(ProgramStatusState::Idle) => Record::Idle,
+            Ok(ProgramStatusState::Working) => Record::Working,
+            Ok(ProgramStatusState::Done) => Record::Done,
+            Ok(ProgramStatusState::Error) => Record::Error,
+            Ok(ProgramStatusState::Blocked) => {
+                let kind = match status.kind() {
+                    Ok(ProgramStatusKind::Permission) => "permission",
+                    Ok(ProgramStatusKind::Question) => "question",
+                    Ok(ProgramStatusKind::Auth) => "auth",
+                    _ => "",
+                };
+                Record::Blocked(kind.into())
+            }
+            Ok(ProgramStatusState::Clear) => return self.told.push(Told::Clear(id)),
+            _ => return,
+        };
+        let report = Report {
+            id,
+            record,
+            title: text(status.title()),
+            message: text(status.message()),
+            percent: status.progress(),
+        };
+        self.told.push(Told::Report { app: text(status.app()), report });
     }
 }
 
@@ -428,6 +514,17 @@ struct Asker {
     before: Option<Pid>,
 }
 
+/// What somebody types by hand, up to its Enter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Line {
+    #[default]
+    None,
+    /// It's still there after the program that runs, for the shell.
+    Begun,
+    /// It was for the program that runs, letter by letter.
+    Taken,
+}
+
 struct Session<'a> {
     pty: Pty,
     terminal: Terminal<'static>,
@@ -436,8 +533,27 @@ struct Session<'a> {
     mouse: Mouse,
     size: Size,
     clients: Vec<Client>,
-    /// Bytes on their way to the program.
-    outgoing: Vec<u8>,
+    outgoing: Outgoing,
+    /// Since when the next of it waits for the program.
+    waits_since: Option<Instant>,
+    turn: Turn,
+    /// When something was last printed.
+    printed: Instant,
+    /// Where the last Enter was.
+    given: Option<TrackedGridRef<'static>>,
+    output: Printed,
+    /// The line that somebody has begun in the window that shows this.
+    line: Line,
+    /// Since when there's a prompt, and whether the shell there tells pastes apart, once it reads.
+    prompt: Instant,
+    pastes: bool,
+    /// The file of the terminal.
+    tty: String,
+    /// When to look again at what the clients wait for.
+    next_look: Option<Instant>,
+    next_details: Instant,
+    /// When it came to be as it is, for the turn and in milliseconds since 1970.
+    since: Option<(Instant, u64)>,
     image_files: ImageFiles,
     linger: Linger,
     /// Spent on output since the last frame.
@@ -466,7 +582,15 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn new(pty: Pty, size: Size, colors: Option<&Colors>, clients: Vec<Client>, kept: &'a mut Kept) -> Outcome<Self> {
+    fn new(
+        pty: Pty,
+        size: Size,
+        colors: Option<&Colors>,
+        clients: Vec<Client>,
+        kept: &'a mut Kept,
+        runs: Runs,
+    ) -> Outcome<Self> {
+        let now = Instant::now();
         let mut terminal = Terminal::new(size.cols, size.rows)?;
         // Only this tells it how large a cell is, and so where an image goes.
         terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
@@ -490,10 +614,13 @@ impl<'a> Session<'a> {
                 notice: None,
                 progress: None,
                 title: vec![],
+                told: vec![],
             })?
             .with_on_bell()?
             .with_on_desktop_notification()?
             .with_on_progress_report()?
+            .with_on_program_status()?
+            .with_on_semantic_prompt()?
             .with_on_title_changed()?
             .with_on_reset()?
             .with_on_pty_write()?
@@ -510,7 +637,19 @@ impl<'a> Session<'a> {
             mouse: Mouse::new()?,
             size,
             clients,
-            outgoing: vec![],
+            outgoing: Outgoing::default(),
+            waits_since: None,
+            turn: Turn::new(runs, now),
+            printed: now,
+            given: None,
+            output: Printed::default(),
+            line: Line::None,
+            prompt: now,
+            pastes: false,
+            tty: String::new(),
+            next_look: None,
+            next_details: now,
+            since: None,
             image_files: ImageFiles::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,
@@ -538,6 +677,7 @@ impl<'a> Session<'a> {
     fn play(&mut self, listener: &UnixListener, command: &[OsString], pts: Pts) -> Outcome<Option<String>> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
+        self.tty = tty_name(&pts);
         let mut child = match program(command, self.kept).spawn(pts) {
             Ok(child) => child,
             Err(error) if command.is_empty() => {
@@ -548,12 +688,19 @@ impl<'a> Session<'a> {
                 }
                 return Err(reason.into());
             }
-            Err(error) => return Ok(Some(format!("{name} didn't start: {error}"))),
+            Err(error) => {
+                self.turn.end(NOT_FOUND, Instant::now());
+                return Ok(Some(format!("{name} didn't start: {error}")));
+            }
         };
         self.leader = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
         self.fronts = [self.leader, None];
         self.watched.stir();
         let status = self.watch(listener, move || child.wait())??;
+        if !command.is_empty() {
+            let code = status.code().or_else(|| status.signal().map(|signal| 128 + signal));
+            self.turn.end(code.unwrap_or(NOT_FOUND), Instant::now());
+        }
         let name = Path::new(&program_name).file_name().unwrap_or(&program_name).display();
         match status.code() {
             // Not its own idea, nor its user's: this is also how a Mac that's turned off ends it.
@@ -572,9 +719,11 @@ impl<'a> Session<'a> {
         let (pty, pts) = open_pty(self.size)?;
         self.pty = pty;
         self.askers = [None; REPORTS.len()]; // they were on the other one
+        self.tty = tty_name(&pts);
         self.leader = None;
         self.watched.stir();
         self.outgoing.clear();
+        self.line = Line::None;
         let question = "Enter runs it again, and Control D ends this window.";
         if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
             self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
@@ -585,7 +734,9 @@ impl<'a> Session<'a> {
         self.stale = true;
         // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
         let mut typed = File::from(pts.as_fd().try_clone_to_owned()?);
-        self.watch(listener, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))
+        let next = self.watch(listener, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))?;
+        self.turn.restart(Instant::now());
+        Ok(next)
     }
 
     /// Serves the windows until this returns, which it does on a thread of its own.
@@ -621,11 +772,15 @@ impl<'a> Session<'a> {
             self.drag_on()?;
             self.forget_progress()?;
             self.grant()?;
-            write_some(&mut self.pty, &mut self.outgoing)?;
+            // What was typed goes first: who waits for a turn gets it once nothing else is on its way.
+            self.write()?;
+            self.attend()?;
+            self.write()?;
             self.animate()?;
             self.search();
             self.show()?;
             self.tell_watchers()?;
+            self.tell_followers()?;
             if over {
                 return Ok(());
             }
@@ -634,7 +789,7 @@ impl<'a> Session<'a> {
 
     fn sleep(&self, listener: &UnixListener, over: &UnixStream) -> Outcome<Ready> {
         let mut shell = PollFlags::IN;
-        shell.set(PollFlags::OUT, !self.outgoing.is_empty());
+        shell.set(PollFlags::OUT, !self.outgoing.is_empty() && !self.outgoing.waits());
         let mut waiting =
             vec![PollFd::new(&self.pty, shell), PollFd::new(over, PollFlags::IN), PollFd::new(listener, PollFlags::IN)];
         waiting.extend(self.clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
@@ -657,6 +812,7 @@ impl<'a> Session<'a> {
                 .chain(progress)
                 .chain(picture)
                 .chain(search)
+                .chain(self.wait_for_commands())
                 .min(),
         )?;
         let gone = PollFlags::HUP | PollFlags::ERR;
@@ -689,9 +845,14 @@ impl<'a> Session<'a> {
                         self.linger.ends(true);
                     }
                     let arrived = Instant::now();
-                    self.image_files.write(&mut self.terminal, buffer.get(..read).unwrap_or_default())?;
+                    let mut bytes = buffer.get(..read).unwrap_or_default();
+                    while !bytes.is_empty() {
+                        bytes = self.image_files.write(&mut self.terminal, bytes)?;
+                        self.hear(arrived)?;
+                    }
                     self.bring_title_back()?;
                     last = Instant::now();
+                    self.printed = last;
                     self.parsing += last - arrived;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
@@ -802,7 +963,7 @@ impl<'a> Session<'a> {
         // Someone who just came in isn't among those `poll` told about.
         let stirred = stirred.iter().copied().chain(iter::repeat(false));
         for (mut client, stirred) in mem::take(&mut self.clients).into_iter().zip(stirred) {
-            if stirred {
+            if stirred || mem::take(&mut client.is_back) {
                 // It fails when the window has left, and what it said before that still counts.
                 let _ = client.flush();
                 let mut heard = client.listen().and_then(|()| client.request());
@@ -842,31 +1003,32 @@ impl<'a> Session<'a> {
                 if stretch(&mut self.terminal, &key)? {
                     self.stale = true;
                 } else {
-                    self.press(key, false)?;
+                    self.press(&key, false, Giver::Window)?;
                 }
             }
             Request::Command(key) => {
                 if takes_command(&mut self.encoder, &self.terminal)? {
-                    self.press(key, true)?;
+                    self.press(&key, true, Giver::Window)?;
                 }
             }
             Request::Text(text) => {
-                self.outgoing.extend_from_slice(text.as_bytes());
-                self.typed()?;
+                self.write_text(&text, Giver::Window)?;
             }
             Request::Paste(text) => {
                 // A program that tells pastes apart waits for its user, and the terminal takes out
                 // the codes that would say that the paste is over.
                 let sure = self.terminal.mode(Mode::BRACKETED_PASTE)?;
-                if !self.paste(&text, sure)? {
+                if !self.paste(&text, sure, Giver::Window)? {
                     client.tell(&Reply::Risky(text))?;
                 }
             }
             Request::PasteAnyway(text) => {
-                self.paste(&text, true)?;
+                self.paste(&text, true, Giver::Window)?;
             }
             Request::Pointer(pointer) => {
-                self.stale |= self.mouse.follow(&mut self.terminal, self.size, pointer, &mut self.outgoing)?;
+                let mut bytes = vec![];
+                self.stale |= self.mouse.follow(&mut self.terminal, self.size, pointer, &mut bytes)?;
+                self.outgoing.push(&bytes);
             }
             Request::Copy => {
                 if let Some(text) = words::selected(&self.terminal)? {
@@ -916,6 +1078,11 @@ impl<'a> Session<'a> {
                     client.tell(&Reply::Selected(text))?;
                 }
             }
+            Request::Type(typing) => client.errand = Some(Errand::Type(typing, Instant::now())),
+            Request::Wait(until) => client.errand = Some(Errand::Wait(until, Instant::now())),
+            Request::Capture(wanted) => client.tell(&self.capture(&wanted)?)?,
+            Request::Follow => client.follows = true,
+            Request::Say(text) => self.pass_on(&text),
         }
         Ok(())
     }
@@ -936,31 +1103,66 @@ impl<'a> Session<'a> {
             let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
             let mut buffer = [0; 8];
             let length = event.encode(&mut buffer)?;
-            self.outgoing.extend_from_slice(buffer.get(..length).unwrap_or_default());
+            self.outgoing.push(buffer.get(..length).unwrap_or_default());
         }
         Ok(())
     }
 
-    fn press(&mut self, key: Key, command: bool) -> Outcome<()> {
-        let (before, types) = (self.outgoing.len(), types(&key));
-        encode(&mut self.encoder, &self.terminal, key, command, &mut self.outgoing)?;
-        if types && self.outgoing.len() > before {
-            self.typed()?;
+    fn press(&mut self, key: &Key, command: bool, who: Giver) -> Outcome<()> {
+        let mut bytes = vec![];
+        encode(&mut self.encoder, &self.terminal, key.clone(), command, &mut bytes)?;
+        if bytes.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.outgoing.push(&bytes);
+        let (gives, types) = (gives(key, &bytes), types(key));
+        if gives {
+            self.outgoing.then(Given::Enter(who));
+        } else if chooses(key) {
+            self.outgoing.then(Given::Choice(who));
+        }
+        if gives || lets_go(key) {
+            self.line = Line::None;
+        } else if types && who == Giver::Window {
+            self.begin_line();
+        }
+        if types { self.typed() } else { Ok(()) }
+    }
+
+    /// The same characters as if each was typed.
+    fn write_text(&mut self, text: &str, who: Giver) -> Outcome<()> {
+        self.outgoing.push(text.as_bytes());
+        self.follow_text(text, false, who);
+        self.typed()
     }
 
     /// Writes it as a paste, without control codes. False if it holds a line break and nobody is
     /// `sure`: then nothing is written.
-    fn paste(&mut self, text: &str, sure: bool) -> Outcome<bool> {
+    fn paste(&mut self, text: &str, sure: bool, who: Giver) -> Outcome<bool> {
         let options = paste::Options::new().with_allow_unsafe(sure);
         let mimes = [ClipboardMime::new(b"text/plain")];
         match self.terminal.paste(options, &mimes, |_, out| out.write_all(text.as_bytes())) {
-            Ok(_) => self.typed()?,
+            Ok(_) => {}
             Err(libghostty_vt::Error::Rejected) => return Ok(false),
             Err(error) => return Err(error.into()),
         }
+        // Now, and not with the answers of the terminal, or a key would come before it.
+        let say = mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.say);
+        self.outgoing.push(&say);
+        self.follow_text(text, self.terminal.mode(Mode::BRACKETED_PASTE)?, who);
+        self.typed()?;
         Ok(true)
+    }
+
+    /// Text gives something to do too, when it has a line break and goes as if it was typed.
+    fn follow_text(&mut self, text: &str, whole: bool, who: Giver) {
+        let gives = !whole && text.contains(['\r', '\n']);
+        self.outgoing.then(if gives { Given::Enter(who) } else { Given::Choice(who) });
+        if gives && text.ends_with(['\r', '\n']) {
+            self.line = Line::None;
+        } else if who == Giver::Window && !text.is_empty() {
+            self.begin_line();
+        }
     }
 
     /// As Ghostty does: all of it at a prompt, which the shell then draws again, and otherwise what's
@@ -974,7 +1176,7 @@ impl<'a> Session<'a> {
         self.terminal.vt_write(b"\x1b_Ga=d,d=A,q=2\x1b\\"); // every image, wherever it is
         if self.terminal.is_cursor_at_prompt()? {
             self.terminal.vt_write(b"\x1b[2J\x1b[3J"); // the first may put lines where the second looks
-            self.outgoing.push(b'\x0c');
+            self.outgoing.push(b"\x0c");
         } else {
             let (above, column) = (self.terminal.cursor_y()?, self.terminal.cursor_x()? + 1);
             let lift = if above == 0 { String::new() } else { format!("\x1b[H\x1b[{above}M\x1b[1;{column}H") };
@@ -1070,7 +1272,7 @@ impl<'a> Session<'a> {
     /// and the next one doesn't hear of what's long past.
     fn grant(&mut self) -> Outcome<()> {
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
-        self.outgoing.append(&mut effects.say);
+        self.outgoing.push(&mem::take(&mut effects.say));
         let copy = effects.copy.take();
         if let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some()) {
             if let Some(text) = copy {

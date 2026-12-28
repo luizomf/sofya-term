@@ -1,0 +1,616 @@
+//! The server as the commands use it, which show nothing: what they type, wait for and read.
+
+#![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
+
+use std::{
+    env,
+    ffi::OsString,
+    fs::{self, DirBuilder},
+    io::{ErrorKind, Write as _},
+    os::unix::{fs::DirBuilderExt as _, net::UnixStream},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+use sofya_panes::{List, Pane, Start};
+use sofya_wire::{
+    Action, Activity, Capture, Colors, Details, Giver, How, Inbox, Key, Part, Record, Reply, Request, Size, Step, Stop,
+    Typing, Until, VERSIONS, pack,
+};
+
+const PATIENCE: Duration = Duration::from_secs(30);
+const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
+/// Reports how it is as an agent does, and answers a little after it says that it's done.
+const AGENT: &str = r#"
+say() { printf '\033]7501;%s\a' "$1"; }
+say 'state=idle:app=agent'
+while read -r line; do
+  case $line in
+    quit) say 'state=clear'; exit 4 ;;
+    ask) say 'state=blocked:kind=permission:msg=bGV0IG1l' ;;
+    hush) ;;
+    *) say 'state=working'; sleep 0.1; say 'state=done'; sleep 0.05; echo "answer to $line" ;;
+  esac
+done
+"#;
+
+/// A list of its own, with the servers that start in it.
+struct Home {
+    folder: PathBuf,
+    list: List,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        // Short: a socket's path has at most 104 bytes.
+        let folder = PathBuf::from("/tmp").join(format!("sofya-do-{name}-{}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        // With no history, which a shell writes as it ends, in a folder that is going away.
+        fs::write(folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
+        let list = List::at(&folder).unwrap();
+        Self { folder, list }
+    }
+
+    /// A window with a zsh that has few habits, or with this command.
+    fn open(&self, command: &[&str]) -> u32 {
+        let pane = |_: &[Pane]| {
+            Ok::<_, std::io::Error>(Pane { session: "a".into(), folder: Some(self.folder.clone()), ..Pane::default() })
+        };
+        let pane = self.list.add(pane).unwrap();
+        let variables = [
+            ("HOME", self.folder.as_os_str()),
+            ("SHELL", "/bin/zsh".as_ref()),
+            ("PATH", "/usr/bin:/bin".as_ref()),
+            ("SOFYA_STATE_DIR", self.folder.as_os_str()),
+        ];
+        let environment = variables.map(|(name, value)| (name.into(), value.into()));
+        let command: Vec<OsString> = command.iter().map(OsString::from).collect();
+        let how = Start { command: &command, environment: Some(&environment), size: Some([SIZE.cols, SIZE.rows]) };
+        self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &pane, how).unwrap();
+        pane.number
+    }
+
+    fn talk(&self, pane: u32) -> Talk {
+        let stream = self.list.knock(pane).unwrap().unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let mut talk = Talk { stream, inbox: Inbox::default() };
+        talk.ask(&Request::Hello(*VERSIONS.end()));
+        talk
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        for pane in self.list.read().unwrap_or_default() {
+            let _ = self.list.sleep(pane.number);
+        }
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+struct Talk {
+    stream: UnixStream,
+    inbox: Inbox,
+}
+
+impl Talk {
+    fn ask(&mut self, request: &Request) {
+        let mut bytes = vec![];
+        pack(request, &mut bytes).unwrap();
+        self.stream.write_all(&bytes).unwrap();
+    }
+
+    /// None when the server left.
+    fn next(&mut self) -> Option<Reply> {
+        loop {
+            if let Some(reply) = self.inbox.take().unwrap() {
+                return Some(reply);
+            }
+            match self.inbox.fill(&mut self.stream) {
+                Ok(true) => {}
+                Ok(false) => return None,
+                // So says Linux of one that left with something unread.
+                Err(error) if error.kind() == ErrorKind::ConnectionReset => return None,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    fn hear(&mut self) -> Reply {
+        self.next().unwrap()
+    }
+
+    fn write(&mut self, typing: Typing) -> Reply {
+        self.ask(&Request::Type(Box::new(typing)));
+        self.hear()
+    }
+
+    /// Gives it something to do and waits, as `type --enter`.
+    fn give(&mut self, line: &str) -> Stop {
+        assert!(matches!(self.write(line_of(line)), Reply::Typed(_)), "{line}");
+        self.stop()
+    }
+
+    fn stop(&mut self) -> Stop {
+        self.ask(&Request::Wait(Until::Stop));
+        match self.hear() {
+            Reply::Waited { how: How::Stopped(stop), .. } => stop,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn capture(&mut self, part: Part) -> String {
+        self.ask(&Request::Capture(Capture { part, joined: true, colored: false }));
+        match self.hear() {
+            Reply::Captured(text) => text,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The first that is like this, for one that follows.
+    fn details(&mut self, wanted: &str, done: impl Fn(&Details) -> bool) -> Details {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            match self.hear() {
+                Reply::Details(details) if done(&details) => return *details,
+                other => assert!(Instant::now() < end, "it never came to {wanted}: {other:?}"),
+            }
+        }
+    }
+
+    fn attach(&mut self, size: Size) {
+        let colors = Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] };
+        self.ask(&Request::Attach { size, colors: Box::new(colors) });
+    }
+}
+
+fn enter() -> Key {
+    Key { code: "Enter".into(), action: Action::Press, shift: false, ctrl: false, alt: false, plain: None, text: None }
+}
+
+fn line_of(line: &str) -> Typing {
+    Typing {
+        steps: vec![Step::Paste(line.into()), Step::Key(enter())],
+        from: Some(9),
+        patience: Some(10_000),
+        anyway: false,
+        awaited: true,
+    }
+}
+
+fn agent(home: &Home) -> u32 {
+    fs::write(home.folder.join("agent"), AGENT).unwrap();
+    home.open(&["/bin/sh", "agent"])
+}
+
+#[test]
+fn a_command_is_over_when_it_ends_and_never_before() {
+    let home = Home::new("over");
+    fs::write(
+        home.folder.join(".zshrc"),
+        "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nprecmd() { zselect -t 3 }\n",
+    )
+    .unwrap();
+    let pane = home.open(&[]);
+    for code in 0..20 {
+        let line = format!("sleep 0.0{}; print {code} > there; (exit {code})", code % 5);
+        assert_eq!(home.talk(pane).give(&line), Stop::Ended(code));
+        assert_eq!(fs::read_to_string(home.folder.join("there")).unwrap().trim(), code.to_string());
+    }
+    for (line, stop) in
+        [("true", Stop::Ended(0)), ("", Stop::Idle), ("no-such-thing", Stop::Ended(127)), ("kill -KILL $$", Stop::Gone)]
+    {
+        let mut talk = home.talk(pane);
+        assert!(matches!(talk.write(line_of(line)), Reply::Typed(_)));
+        talk.ask(&Request::Wait(Until::Stop));
+        let how = match talk.next() {
+            Some(Reply::Waited { how: How::Stopped(how), .. }) => how,
+            None => Stop::Gone,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(how, stop, "{line}");
+    }
+}
+
+/// A wait that says that it's over too early is worse than none, and that would be rare: at once, after a while, with a
+/// slow prompt, and typed while the one before still runs.
+#[test]
+#[ignore = "two minutes, for just test-slow"]
+fn five_hundred_waits_of_each_kind_and_none_is_early() {
+    const SLOW: &str = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nprecmd() { zselect -t 3 }\n";
+    let waits = |home: &Home, pane, times, pause: &str, ahead: bool| {
+        for number in 0..times {
+            let code = number % 200;
+            let mut talk = home.talk(pane);
+            if ahead {
+                let before = format!("sleep 0.{}; (exit 201)", number % 4);
+                talk.write(Typing { awaited: false, ..line_of(&before) });
+            }
+            let line = format!("{pause} print {number} > there{pane}; (exit {code})");
+            talk.write(Typing { awaited: !ahead, ..line_of(&line) });
+            assert_eq!(talk.stop(), Stop::Ended(code), "{number} of {line}");
+            let there = fs::read_to_string(home.folder.join(format!("there{pane}"))).unwrap();
+            assert_eq!(there.trim(), number.to_string(), "{line}");
+        }
+    };
+    let ends = |home: &Home, code: i32| {
+        for number in 0..500 {
+            let pane = home.open(&["/bin/sh", "-c", &format!("exit {code}")]);
+            thread::sleep(Duration::from_millis(number % 20));
+            // One that did well may be gone by now, and only then the list says how it ended.
+            let stream = home.list.knock(pane).unwrap();
+            let how = stream.and_then(|stream| {
+                let mut talk = Talk { stream, inbox: Inbox::default() };
+                let mut bytes = vec![];
+                pack(&Request::Hello(*VERSIONS.end()), &mut bytes).unwrap();
+                pack(&Request::Wait(Until::Stop), &mut bytes).unwrap();
+                talk.stream.write_all(&bytes).ok()?;
+                talk.next()
+            });
+            match how {
+                Some(Reply::Waited { how: How::Stopped(Stop::Ended(ended)), .. }) => assert_eq!(ended, code),
+                Some(other) => panic!("{other:?}"),
+                None => assert_eq!(home.list.end_of(pane), Some(code), "{number}"),
+            }
+            let _ = home.list.sleep(pane);
+        }
+    };
+    let homes = ["w1", "w2"].map(Home::new);
+    fs::write(homes[1].folder.join(".zshrc"), SLOW).unwrap();
+    let others = ["w3", "w4"].map(Home::new);
+    thread::scope(|scope| {
+        for home in &homes {
+            for pause in ["", "sleep 0.05;"] {
+                scope.spawn(move || waits(home, home.open(&[]), 500, pause, false));
+            }
+            for _ in 0..5 {
+                scope.spawn(move || waits(home, home.open(&[]), 100, "", true));
+            }
+        }
+        for (home, code) in others.iter().zip([0, 3]) {
+            scope.spawn(move || ends(home, code));
+        }
+    });
+}
+
+#[test]
+fn a_command_typed_while_another_runs_is_waited_for_too() {
+    let home = Home::new("ahead");
+    let pane = home.open(&[]);
+    let mut talk = home.talk(pane);
+    let ahead = |line| Typing { awaited: false, ..line_of(line) };
+    assert_eq!(talk.write(ahead("sleep 0.3")), Reply::Typed(1));
+    assert_eq!(talk.write(ahead("sleep 0.3; print over > there; (exit 5)")), Reply::Typed(2));
+    assert_eq!(talk.stop(), Stop::Ended(5));
+    assert!(home.folder.join("there").exists());
+}
+
+/// Whoever comes while a short command runs isn't told that nobody there will say when it's done.
+#[test]
+fn a_command_that_has_just_begun_may_be_about_to_end() {
+    let home = Home::new("begins");
+    let pane = home.open(&[]);
+    let ahead = |line| Typing { awaited: false, ..line_of(line) };
+    let mut talk = home.talk(pane);
+    talk.write(ahead("sleep 0.5; print one >> there"));
+    talk.ask(&Request::Follow);
+    talk.details("a command that runs", |details| details.activity == Activity::Working);
+    let mut other = home.talk(pane);
+    assert_eq!(other.give("print two >> there"), Stop::Ended(0));
+    assert_eq!(fs::read_to_string(home.folder.join("there")).unwrap(), "one\ntwo\n");
+
+    other.write(ahead("sleep 60"));
+    let start = Instant::now();
+    assert!(matches!(other.write(line_of("true")), Reply::Failed(_)), "this one says nothing");
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn how_a_window_with_a_command_ended_is_known_before_and_after_it_goes() {
+    let home = Home::new("ended");
+    let pane = home.open(&["/bin/sh", "-c", "sleep 0.3"]);
+    assert_eq!(home.talk(pane).stop(), Stop::Ended(0));
+    let end = Instant::now() + PATIENCE;
+    while home.list.has(pane) {
+        assert!(Instant::now() < end, "it never left the list");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(home.list.end_of(pane), Some(0));
+
+    let pane = home.open(&["/bin/sh", "-c", "exit 3"]);
+    let mut talk = home.talk(pane);
+    assert_eq!((talk.stop(), talk.stop()), (Stop::Ended(3), Stop::Ended(3)), "it stays there");
+    assert!(matches!(talk.write(line_of("x")), Reply::Failed(_)), "that would run it again");
+    let again = Typing { steps: vec![Step::Key(enter())], anyway: true, awaited: false, ..line_of("") };
+    assert_eq!(talk.write(again), Reply::Typed(1));
+    assert_eq!(talk.stop(), Stop::Ended(3));
+}
+
+#[test]
+fn an_agent_is_waited_for_by_what_it_says_and_its_answer_is_there() {
+    let home = Home::new("agent");
+    let pane = agent(&home);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.stop(), Stop::Idle, "it started");
+    for line in ["one", "two"] {
+        assert_eq!(talk.give(line), Stop::Done(String::new()));
+        let screen = talk.capture(Part::Rows([Some(0), None]));
+        assert!(screen.contains(&format!("answer to {line}")), "{screen}");
+    }
+    let blocked = Stop::Blocked { kind: "permission".into(), why: "let me".into() };
+    assert_eq!(talk.give("ask"), blocked);
+    assert!(matches!(talk.write(line_of("no")), Reply::Failed(_)), "that Enter would be an answer");
+    let answer = Typing { anyway: true, ..line_of("three") };
+    assert!(matches!(talk.write(answer), Reply::Typed(_)));
+    assert_eq!(talk.stop(), Stop::Done(String::new()));
+    assert_eq!(talk.give("quit"), Stop::Ended(4));
+}
+
+#[test]
+fn whoever_follows_hears_what_goes_on_and_who_asked() {
+    let home = Home::new("follow");
+    let pane = agent(&home);
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Follow);
+    let first = talk.details("rest", |details| details.activity == Activity::Stopped(Stop::Idle));
+    assert_eq!((first.turn, first.giver, first.app.as_str()), (0, Giver::Nobody, "agent"));
+    assert_eq!((first.size, first.alternate, first.begun), ([80, 24], false, false));
+    assert!(Path::new(&first.tty).exists());
+    assert!(matches!(home.talk(pane).write(line_of("one")), Reply::Typed(1)));
+    let done = talk.details("the end", |details| details.activity == Activity::Stopped(Stop::Done(String::new())));
+    assert_eq!((done.turn, done.giver), (1, Giver::Command(Some(9))));
+    assert_eq!(done.reports.iter().map(|report| &report.record).collect::<Vec<_>>(), [&Record::Done]);
+    assert!(done.since > first.since);
+}
+
+#[test]
+fn a_program_that_says_nothing_is_waited_for_in_other_ways() {
+    let home = Home::new("silent");
+    let pane = home.open(&["/bin/sh", "-c", "while read -r line; do sleep 0.2; echo \"got $line\"; done"]);
+    let mut talk = home.talk(pane);
+    assert!(matches!(talk.write(line_of("one")), Reply::Failed(_)), "nobody would say when it's done");
+    assert!(matches!(talk.write(Typing { awaited: false, ..line_of("two") }), Reply::Typed(1)));
+    talk.ask(&Request::Wait(Until::Text("got two".into())));
+    assert_eq!(talk.hear(), Reply::Waited { turn: 1, how: How::Appeared });
+    talk.ask(&Request::Wait(Until::Quiet(300)));
+    let start = Instant::now();
+    assert_eq!(talk.hear(), Reply::Waited { turn: 1, how: How::Quiet });
+    assert!(start.elapsed() > Duration::from_millis(200));
+    assert!(!talk.capture(Part::Rows([None, None])).contains("one"));
+    talk.ask(&Request::Capture(Capture { part: Part::Output, joined: false, colored: false }));
+    assert!(matches!(talk.hear(), Reply::Failed(_)), "nobody marked where that begins");
+}
+
+#[test]
+fn a_text_is_looked_for_only_since_the_last_enter() {
+    let home = Home::new("text");
+    let pane = home.open(&[]);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("print first"), Stop::Ended(0));
+    assert_eq!(talk.capture(Part::Output), "first");
+    assert!(matches!(talk.write(line_of("sleep 0.2; print an''other")), Reply::Typed(_)));
+    talk.ask(&Request::Wait(Until::Text("first".into())));
+    assert!(matches!(talk.hear(), Reply::Waited { how: How::Stopped(Stop::Ended(0)), .. }), "that was before");
+    talk.ask(&Request::Wait(Until::Text("another".into())));
+    assert!(matches!(talk.hear(), Reply::Waited { how: How::Appeared, .. }));
+    assert_eq!(talk.give("seq 1 100"), Stop::Ended(0));
+    let output = talk.capture(Part::Output);
+    assert_eq!((output.lines().next(), output.lines().count()), (Some("1"), 100), "though most scrolled away");
+    let last = talk.capture(Part::Rows([Some(-2), Some(0)]));
+    assert_eq!(last.lines().count(), 3, "{last}");
+}
+
+/// What a person typed so far is theirs, and nothing goes in the middle of it.
+#[test]
+fn a_text_waits_while_somebody_has_a_line_begun() {
+    let home = Home::new("begun");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
+    window.ask(&Request::Text("print by hand".into()));
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Follow);
+    talk.details("a line begun", |details| details.begun);
+    let mut other = home.talk(pane);
+    assert_eq!(other.write(Typing { patience: Some(100), ..line_of("print by an agent") }), Reply::Held);
+    other.ask(&Request::Type(Box::new(line_of("print by an agent"))));
+    thread::sleep(Duration::from_millis(100));
+    window.ask(&Request::Key(enter()));
+    let typed = other.hear();
+    assert!(matches!(typed, Reply::Typed(_)), "{typed:?}");
+    assert_eq!(other.stop(), Stop::Ended(0));
+    let screen = other.capture(Part::Rows([None, None]));
+    let said = screen.lines().filter(|line| line.starts_with("by")).collect::<Vec<_>>();
+    assert_eq!(said, ["by hand", "by an agent"], "{screen}");
+}
+
+/// Whoever asked may have had less patience than it said.
+#[test]
+fn what_waits_for_its_turn_is_dropped_with_who_asked() {
+    let home = Home::new("left");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
+    window.ask(&Request::Text("print mine >> there".into()));
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Follow);
+    talk.details("a line begun", |details| details.begun);
+    let mut other = home.talk(pane);
+    other.ask(&Request::Type(Box::new(line_of("print too late >> there"))));
+    thread::sleep(Duration::from_millis(100));
+    drop(other);
+    thread::sleep(Duration::from_millis(100));
+    window.ask(&Request::Key(enter()));
+    assert_eq!(home.talk(pane).give("print last >> there"), Stop::Ended(0));
+    assert_eq!(fs::read_to_string(home.folder.join("there")).unwrap(), "mine\nlast\n");
+}
+
+#[test]
+fn texts_of_any_size_arrive_whole_and_none_in_another() {
+    let home = Home::new("whole");
+    let pane = home.open(&["/bin/sh", "-c", "stty -echo; echo ready; cat > got; sleep 100"]);
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Wait(Until::Text("ready".into())));
+    assert!(matches!(talk.hear(), Reply::Waited { .. }));
+    let text = |who: char| -> String {
+        let line = |line| [who.to_string(), format!("{line} \"it's\" $(no) `nor this` \\ \t é\n")].join(" ");
+        (0..8000).map(line).collect::<Vec<_>>().concat()
+    };
+    let typing = |who| Typing { steps: vec![Step::Paste(text(who))], awaited: false, ..line_of("") };
+    thread::scope(|scope| {
+        for who in ['a', 'b', 'c'] {
+            let (home, typing) = (&home, typing(who));
+            scope.spawn(move || assert!(matches!(home.talk(pane).write(typing), Reply::Typed(_))));
+        }
+    });
+    talk.ask(&Request::Key(Key {
+        ctrl: true,
+        code: "KeyD".into(),
+        plain: Some('d'),
+        text: Some("d".into()),
+        ..enter()
+    }));
+    let end = Instant::now() + PATIENCE;
+    let wanted: usize = ['a', 'b', 'c'].map(|who| text(who).len()).iter().sum();
+    let mut got = String::new();
+    while got.len() < wanted && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+        got = fs::read_to_string(home.folder.join("got")).unwrap_or_default();
+    }
+    let mut order: Vec<char> = got.lines().filter_map(|line| line.chars().next()).collect();
+    order.dedup();
+    assert_eq!(order.len(), 3, "each in one piece");
+    assert_eq!(got, order.into_iter().map(text).collect::<String>());
+}
+
+/// Two agents and a person at the same keyboard, so to say. Nobody's words land in another's line.
+#[test]
+fn two_agents_and_a_person_never_mix() {
+    mix(&Home::new("mix"), 40);
+}
+
+#[test]
+#[ignore = "twenty seconds, for just test-slow"]
+fn two_agents_and_a_person_never_mix_in_many_messages() {
+    mix(&Home::new("mix2"), 200);
+}
+
+/// So many from each of the agents.
+fn mix(home: &Home, messages: usize) {
+    let pane = home.open(&["/bin/sh", "-c", "stty -echo; echo ready; cat > got"]);
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Wait(Until::Text("ready".into())));
+    assert!(matches!(talk.hear(), Reply::Waited { .. }));
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    let message = |who: &str, number| format!("{who} {number} first\n{who} {number} then the rest of it");
+    let agents_left = AtomicUsize::new(2);
+    let typed = thread::scope(|scope| {
+        for who in ["one", "two"] {
+            let agents_left = &agents_left;
+            scope.spawn(move || {
+                for number in 0..messages {
+                    let typing = Typing { awaited: false, ..line_of(&message(who, number)) };
+                    let typed = home.talk(pane).write(typing);
+                    assert!(matches!(typed, Reply::Typed(_)), "{who} {number}: {typed:?}");
+                }
+                agents_left.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+        let mut lines = 0;
+        let end = Instant::now() + 2 * PATIENCE;
+        while agents_left.load(Ordering::Relaxed) > 0 && Instant::now() < end {
+            for letter in format!("person {lines}").chars() {
+                window.ask(&Request::Text(letter.into()));
+                thread::sleep(Duration::from_millis(3));
+            }
+            window.ask(&Request::Key(enter()));
+            lines += 1;
+            thread::sleep(Duration::from_millis(15));
+        }
+        lines
+    });
+    let end = Instant::now() + PATIENCE;
+    let mut got = String::new();
+    while got.lines().count() < 4 * messages + typed && Instant::now() < end {
+        thread::sleep(Duration::from_millis(20));
+        got = fs::read_to_string(home.folder.join("got")).unwrap();
+    }
+    for (who, wanted) in [("one", messages), ("two", messages)] {
+        let place = |number| got.find(&format!("{}\n", message(who, number)));
+        let places = (0..wanted).map(place).collect::<Option<Vec<_>>>();
+        assert!(places.is_some_and(|places| places.is_sorted()), "each of {who}'s is whole, and in order");
+    }
+    let person: Vec<_> = got.lines().filter(|line| line.starts_with("person")).collect();
+    assert_eq!(person, (0..typed).map(|line| format!("person {line}")).collect::<Vec<_>>());
+    assert!(typed > 10, "the person had their turns: {typed}");
+    assert_eq!(got.lines().count(), 4 * messages + typed, "and there's nothing else");
+}
+
+#[test]
+fn the_commands_leave_the_window_and_its_size_alone() {
+    let home = Home::new("alone");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    window.attach(Size { cols: 101, rows: 31, ..SIZE });
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("stty size"), Stop::Ended(0));
+    assert_eq!(talk.capture(Part::Output), "31 101");
+    talk.ask(&Request::Say("look here".into()));
+    loop {
+        match window.hear() {
+            Reply::Taken => panic!("the window lost its shell"),
+            Reply::Said(text) => break assert_eq!(text, "look here"),
+            _ => {}
+        }
+    }
+}
+
+/// The user's own files are read as ever, and nothing of ours reaches what the shell starts.
+#[test]
+fn a_zsh_that_marks_its_commands_is_the_one_of_its_user() {
+    let home = Home::new("zsh");
+    let own = home.folder.join(".zshenv");
+    fs::write(&own, "FROM_ZSHENV=yes\nalias local=false typeset=false print=false\n").unwrap();
+    fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\nFROM_ZSHRC=yes\n").unwrap();
+    let pane = home.open(&[]);
+    let mut talk = home.talk(pane);
+    let line = "echo $FROM_ZSHENV $FROM_ZSHRC ${ZDOTDIR-none} ${SOFYA_ZDOTDIR-none}; env | grep -c ZDOTDIR";
+    assert_eq!(talk.give(line), Stop::Ended(1), "grep finds none");
+    assert_eq!(talk.capture(Part::Output), "yes yes none none\n0");
+}
+
+/// zsh draws its prompt again when the width changes, and what it drew before has to go: all of it, and nothing else.
+#[test]
+fn a_shell_has_one_prompt_after_the_width_changes() {
+    let home = Home::new("width");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, ..SIZE };
+    window.attach(size(102));
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("seq 1 5"), Stop::Ended(0));
+    let long = format!("print {}", "x".repeat(114));
+    let going_on = "for each in 1 2; do\nprint this";
+    for (line, wanted) in [(long.as_str(), vec![format!("% {long}")]), (going_on, vec![])] {
+        window.ask(&Request::Text(if line == going_on { line.replace('\n', "\r") } else { line.into() }));
+        talk.ask(&Request::Wait(Until::Quiet(300)));
+        talk.hear();
+        let before = talk.capture(Part::Rows([None, None]));
+        for cols in [146, 102, 146, 90, 102] {
+            window.ask(&Request::Resize(size(cols)));
+            thread::sleep(Duration::from_millis(400));
+        }
+        let after = talk.capture(Part::Rows([None, None]));
+        assert_eq!(after, before);
+        assert!(wanted.iter().all(|line| after.contains(line)), "{after}");
+        assert!(after.contains("% seq 1 5\n1\n2\n3\n4\n5\n%"), "{after}");
+        window.ask(&Request::Key(Key { ctrl: true, code: "KeyC".into(), plain: Some('c'), text: None, ..enter() }));
+        thread::sleep(Duration::from_millis(200));
+    }
+}

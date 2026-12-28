@@ -25,12 +25,18 @@ helps to know what a yes means:
 - `just app` signs without a certificate, and macOS takes each new build for another app: it asks
   again.
 
+## A file for zsh
+
+Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, before yours: it sets `ZDOTDIR` for that, puts it back
+at once, and then zsh reads your files as always. It has zsh mark where each command begins and ends, with its code
+(OSC 133), and where its prompt is. None of your files change, and what the shell starts sees nothing of it.
+
 ## What stays on the disk
 
 The name, the folder and the command of each window are in `~/.local/state/sofya`, where only you can
 enter, until the window ends. A password in the arguments of `sofya -e` is there too, and what `sofya -e`
 began with runs again when that window wakes. What `sofya new-window -e NAME=VALUE` gives a command isn't
-written down.
+written down. The code that a window's command ended with stays for a day, with the number of the window and nothing else.
 
 ## Images
 

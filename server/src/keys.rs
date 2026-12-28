@@ -84,6 +84,26 @@ pub fn types(key: &Key) -> bool {
     key.action != Action::Release && !modifier
 }
 
+/// Whether what was typed gives a program something to do: an Enter that nothing makes another thing of, as Shift does
+/// where a program can tell, or Alt.
+pub fn gives(key: &Key, bytes: &[u8]) -> bool {
+    let plain = !(key.shift || key.ctrl || key.alt);
+    key.action != Action::Release
+        && (bytes == b"\r"
+            || bytes == b"\n"
+            || plain && !bytes.is_empty() && ["Enter", "NumpadEnter"].contains(&&*key.code))
+}
+
+/// Whether it may answer a question by itself, as a letter does, a number or Escape.
+pub fn chooses(key: &Key) -> bool {
+    key.action != Action::Release && (key.text.is_some() || key.code == "Escape" || lets_go(key))
+}
+
+/// Whether the line that somebody was typing is gone with it: Control C, D and U.
+pub fn lets_go(key: &Key) -> bool {
+    key.ctrl && key.plain.is_some_and(|plain| ['c', 'd', 'u'].contains(&plain))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +169,19 @@ mod tests {
         // What tmux asks for with `extended-keys`.
         assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Enter") }), b"\x1b[27;2;13~");
         assert_eq!(sent_after(b"\x1b[>4;2m", Key { shift: true, ..named_key("Tab") }), b"\x1b[27;2;9~");
+    }
+
+    #[test]
+    fn an_enter_gives_something_to_do_unless_it_is_another_thing_there() {
+        let gives_after = |output: &[u8], key: Key| gives(&key, &sent_after(output, key.clone()));
+        for output in [&b""[..], b"\x1b[>1u", b"\x1b[>31u"] {
+            assert!(gives_after(output, named_key("Enter")));
+            assert!(!gives_after(output, Key { alt: true, ..named_key("Enter") }));
+            assert!(!gives_after(output, letter('a', "a")));
+        }
+        let shifted = Key { shift: true, ..named_key("Enter") };
+        assert!(!gives_after(b"\x1b[>1u", shifted), "a new line, in Claude Code");
+        assert!(!gives_after(b"\x1b[>31u", Key { action: Action::Release, ..named_key("Enter") }));
     }
 
     #[test]

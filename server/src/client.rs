@@ -4,11 +4,14 @@ use std::{
     collections::{HashSet, VecDeque},
     io::{self, ErrorKind, Write},
     os::unix::net::UnixStream,
+    sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
-use sofya_wire::{ALTERNATE, Inbox, Reply, Request, Screen, Status, UNSEEN, VERSIONS, pack};
+use sofya_wire::{
+    ALTERNATE, COMMANDS, Details, Inbox, Reply, Request, Screen, Status, Typing, UNSEEN, Until, VERSIONS, pack,
+};
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
 const PIECE: usize = 1 << 16;
@@ -16,8 +19,22 @@ const PIECE: usize = 1 << 16;
 /// side and the window wake once more.
 const ROOM: usize = 1 << 18;
 
+/// What a client asked for that takes its time. What it asks next is heard after that.
+#[derive(Debug)]
+pub enum Errand {
+    /// To type this, since then.
+    Type(Box<Typing>, Instant),
+    /// It's on its way to the program.
+    Typing,
+    /// To wait for this, and not to look for it before then.
+    Wait(Until, Instant),
+}
+
 /// A connection to the server's socket, with what came and what has yet to leave.
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Client {
+    /// No other has it, nor had.
+    pub id: u64,
     pub stream: UnixStream,
     inbox: Inbox,
     /// Messages on their way, each forgotten as it leaves.
@@ -30,6 +47,14 @@ pub struct Client {
     pub watches: bool,
     /// The last that it heard of that.
     status: Option<Status>,
+    pub errand: Option<Errand>,
+    /// It may have asked for something else during its errand.
+    pub is_back: bool,
+    /// Heard before there was a shell to do it.
+    early: Option<Request>,
+    /// It hears the details.
+    pub follows: bool,
+    details: Option<Details>,
     /// The last that it heard of the alternate screen.
     alternate: Option<bool>,
     /// The version that it speaks, once it said so.
@@ -42,9 +67,11 @@ pub struct Client {
 
 impl Client {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
         stream.set_nonblocking(true)?;
         let _ = set_socket_send_buffer_size(&stream, ROOM); // or it's only slower
         Ok(Self {
+            id: LAST.fetch_add(1, Ordering::Relaxed),
             stream,
             inbox: Inbox::default(),
             outbox: VecDeque::new(),
@@ -52,6 +79,11 @@ impl Client {
             fresh: true,
             watches: false,
             status: None,
+            errand: None,
+            is_back: false,
+            early: None,
+            follows: false,
+            details: None,
             alternate: None,
             version: None,
             unseen: None,
@@ -80,6 +112,12 @@ impl Client {
 
     /// What it asked next, if anything. An error when it makes no sense to this version.
     pub fn request(&mut self) -> io::Result<Option<Request>> {
+        if self.errand.is_some() {
+            return Ok(None);
+        }
+        if let Some(request) = self.early.take() {
+            return Ok(Some(request));
+        }
         loop {
             match self.inbox.take()? {
                 Some(Request::Hello(version)) if VERSIONS.contains(&version) => self.version = Some(version),
@@ -97,6 +135,18 @@ impl Client {
                 request => return Ok(request),
             }
         }
+    }
+
+    /// Keeps it for whoever asks next.
+    pub fn put_back(&mut self, request: Request) {
+        self.early = Some(request);
+        self.is_back = true;
+    }
+
+    /// Its errand is over, and it hears how it went.
+    pub fn answer(&mut self, reply: &Reply) {
+        (self.errand, self.is_back) = (None, true);
+        let _ = self.tell(reply); // if it's gone, the next `poll` says so
     }
 
     pub fn has(&self, picture: u64) -> bool {
@@ -128,10 +178,28 @@ impl Client {
 
     /// Whether a program has the alternate screen, unless it knows, or comes from a build that knew nothing of this.
     pub fn inform_of_alternate(&mut self, alternate: bool) {
-        let speaks = self.version.is_some_and(|version| version >= ALTERNATE);
-        if speaks && self.outbox.is_empty() && self.alternate != Some(alternate) {
+        if self.speaks(ALTERNATE) && self.outbox.is_empty() && self.alternate != Some(alternate) {
             self.alternate = Some(alternate);
             let _ = self.tell(&Reply::Alternate(alternate)); // if it's gone, the next `poll` says so
+        }
+    }
+
+    pub fn speaks(&self, version: u32) -> bool {
+        self.version.is_some_and(|spoken| spoken >= version)
+    }
+
+    /// More of how it is, for one that follows, unless nothing changed but for when something was printed.
+    pub fn inform_of_details(&mut self, details: &Details) {
+        if !self.follows || !self.speaks(COMMANDS) || !self.outbox.is_empty() {
+            return;
+        }
+        let known = self
+            .details
+            .as_ref()
+            .is_some_and(|known| Details { printed: details.printed, ..known.clone() } == *details);
+        if !known {
+            self.details = Some(details.clone());
+            let _ = self.tell(&Reply::Details(Box::new(details.clone()))); // if it's gone, the next `poll` says so
         }
     }
 

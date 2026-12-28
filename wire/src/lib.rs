@@ -9,6 +9,7 @@
 
 mod frame;
 mod post;
+mod turn;
 
 use std::{ffi::OsString, ops::RangeInclusive};
 
@@ -19,6 +20,7 @@ pub use frame::{
     Underline,
 };
 pub use post::{Inbox, pack};
+pub use turn::{Activity, Capture, Details, Giver, How, Part, Record, Report, Step, Stop, Typing, Until};
 
 /// The versions of the messages that this build speaks.
 ///
@@ -28,10 +30,13 @@ pub use post::{Inbox, pack};
 ///
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 1..=2;
+pub const VERSIONS: RangeInclusive<u32> = 1..=3;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;
+
+/// The first version for who uses a shell without showing it: all from `Request::Type` and `Reply::Typed` on.
+pub const COMMANDS: u32 = 3;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -92,6 +97,18 @@ pub enum Request {
     Seek(Seek),
     /// Asks for the selected text, to search for it. The answer is a `Selected`, or nothing when no text is.
     Selected,
+    /// Types this, from who may not show the shell. The answer is a `Typed`, a `Held` or a `Failed`, and what else
+    /// the client asks is heard after it.
+    Type(Box<Typing>),
+    /// Asks to be told when this comes. The answer is a `Waited` or a `Failed`. Who doesn't want to wait any longer
+    /// hangs up.
+    Wait(Until),
+    /// Asks for what's on the screen, or was. The answer is a `Captured` or a `Failed`.
+    Capture(Capture),
+    /// Asks for the `Details` now, and again whenever they change.
+    Follow,
+    /// Something to tell whoever has this shell in a window. It reaches no program.
+    Say(String),
 }
 
 /// How many screens may be on their way to a window. The socket alone doesn't tell: whatever carries
@@ -130,6 +147,21 @@ pub enum Reply {
     /// Whether a program has the alternate screen, as those that take all of it do. It comes to those who watch and
     /// speak `ALTERNATE`, at first and whenever it changes.
     Alternate(bool),
+    /// All of it was typed. The number is that of the last Enter that the shell got, by then, from anybody.
+    Typed(u64),
+    /// Nothing was typed: somebody else has a line begun there, and had it for as long as the client would wait.
+    Held,
+    /// What was asked can't be done, for this reason, and nothing was.
+    Failed(String),
+    /// What was waited for came, after the Enter with this number.
+    Waited {
+        turn: u64,
+        how: How,
+    },
+    Captured(String),
+    Details(Box<Details>),
+    /// What a `Say` had to tell, for the window that shows the shell.
+    Said(String),
 }
 
 /// How a shell is, for whoever doesn't look at it.

@@ -1,0 +1,34 @@
+# Sofya starts zsh with this file, which reads yours and has zsh mark where each command begins, where it ends and how
+# it did. That's how a window knows that a command is over, and what it printed.
+# https://gitlab.freedesktop.org/Per_Bothner/specifications/blob/master/proposals/semantic-prompts.md
+
+# Your files are where they always were, for this zsh and for whatever it starts.
+if [[ -n "${SOFYA_ZDOTDIR+set}" ]]; then
+  export ZDOTDIR="$SOFYA_ZDOTDIR"
+  unset SOFYA_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+
+if [[ -o interactive ]]; then
+  # A command ended, if there was one since the last prompt, and a prompt begins: in one go, so that nothing typed
+  # comes between the two. When the width changes, zsh draws its prompt again, and `redraw` has the terminal take the
+  # old one away. The prompt of a line that goes on begins one of its own (`k=i`), or the line above it would go too.
+  _sofya_precmd() {
+    builtin local code=$? end=
+    (( _sofya_ran )) && end=";$code"
+    builtin typeset -gi _sofya_ran=0
+    builtin print -rn -- $'\e]133;D'"$end"$'\a\e]133;A;redraw=1\a' > "$TTY"
+    [[ "$PS2" == *'133;P'* ]] || PS2=$'%{\e]133;P;k=i\a%}'"$PS2"
+  }
+  _sofya_preexec() {
+    builtin typeset -gi _sofya_ran=1
+    builtin print -rn -- $'\e]133;C\a' > "$TTY"
+  }
+  typeset -gi _sofya_ran=0
+  typeset -ga precmd_functions=(_sofya_precmd) preexec_functions=(_sofya_preexec)
+fi
+
+if [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]]; then
+  source "${ZDOTDIR:-$HOME}/.zshenv"
+fi

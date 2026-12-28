@@ -3,13 +3,13 @@
 use libghostty_vt::{
     Terminal,
     error::{Error, Result},
-    fmt::{Format, Formatter},
-    grid_ref::GridRef,
+    fmt::{Extras, Format, Formatter},
+    grid_ref::{GridRef, TrackedGridRef},
     point::{Coordinate, Point, Space},
-    screen::CellWide,
+    screen::{CellWide, Screen},
     selection::Selection,
 };
-use sofya_wire::Link;
+use sofya_wire::{Capture, Link, Part};
 
 /// What a window knows how to open.
 const SCHEMES: [&str; 4] = ["https://", "http://", "mailto:", "file://"];
@@ -26,6 +26,96 @@ const EDGES: [char; 14] = ['\0', ' ', '\t', '"', '\'', '`', '<', '>', '{', '}', 
 pub fn selected(terminal: &Terminal<'_>) -> Result<Option<String>> {
     let Some(selection) = terminal.selection()? else { return Ok(None) };
     Ok(Some(text(terminal, selection)?).filter(|text| !text.is_empty()))
+}
+
+/// Where the cursor is, wherever that goes from now on. Never in the alternate screen, which keeps nothing.
+pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'static>>> {
+    if terminal.active_screen()? == Screen::Alternate {
+        return Ok(None);
+    }
+    let at = Coordinate { x: terminal.cursor_x()?, y: terminal.cursor_y()?.into() };
+    terminal.track_grid_ref(Point::Active(at)).map(Some)
+}
+
+/// What the last command printed, from where it began to where it ended, if it did.
+#[derive(Debug, Default)]
+pub struct Printed {
+    pub from: Option<TrackedGridRef<'static>>,
+    pub to: Option<TrackedGridRef<'static>>,
+}
+
+/// None if there's no such part.
+pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> Result<Option<String>> {
+    let (rows, total) = (u32::from(terminal.rows()?), u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX));
+    let part = match wanted.part {
+        Part::Rows([first, last]) => {
+            let first_of_screen = i64::from(total.saturating_sub(rows));
+            let row = |row: i32| {
+                let row = (first_of_screen + i64::from(row)).clamp(0, i64::from(total) - 1);
+                u32::try_from(row).unwrap_or(0)
+            };
+            let [first, last] = [first.map_or(0, row), last.map_or_else(|| total.saturating_sub(1), row)];
+            let end = Coordinate { x: terminal.cols()?.saturating_sub(1), y: first.max(last) };
+            Some([Coordinate { x: 0, y: first.min(last) }, end])
+        }
+        Part::Output => {
+            let Some(from) = &output.from else { return Ok(None) };
+            if terminal.active_screen()? == Screen::Alternate {
+                return Ok(None);
+            }
+            since(terminal, from, output.to.as_ref())?
+        }
+    };
+    part.map_or_else(|| Ok(String::new()), |part| read(terminal, part, wanted)).map(Some)
+}
+
+/// All that's from one cell to another.
+fn read(terminal: &Terminal<'_>, [start, end]: [Coordinate; 2], how: &Capture) -> Result<String> {
+    let [start, end] = [terminal.grid_ref(Point::Screen(start))?, terminal.grid_ref(Point::Screen(end))?];
+    let mut formatter = Formatter::new(terminal)?;
+    formatter
+        .set_format(if how.colored { Format::Vt } else { Format::Plain })?
+        .set_extras(Extras::NONE)?
+        .set_unwrap(how.joined)?
+        .set_trim(true)?
+        .set_selection(Some(terminal.select(start, end, false)))?;
+    Ok(String::from_utf8_lossy(&formatter.format_alloc(None)?).replace("\r\n", "\n"))
+}
+
+/// Whether this is in what was printed since then, or else on the screen.
+pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'static>>) -> Result<bool> {
+    let screen = Capture { part: Part::Rows([Some(0), None]), joined: true, colored: false };
+    let is_whole = terminal.active_screen()? == Screen::Alternate;
+    let printed = if let Some(from) = from.filter(|from| !is_whole && from.has_value()) {
+        since(terminal, from, None)?.map(|part| read(terminal, part, &screen)).transpose()?
+    } else {
+        capture(terminal, &screen, &Printed::default())?
+    };
+    Ok(printed.is_some_and(|printed| printed.contains(text)))
+}
+
+/// The first and the last cell from one place to just before the other, or up to the cursor. None if there's none.
+fn since(
+    terminal: &Terminal<'_>,
+    from: &TrackedGridRef<'static>,
+    to: Option<&TrackedGridRef<'static>>,
+) -> Result<Option<[Coordinate; 2]>> {
+    // What went too far up to be kept, or was erased, leaves its place at the first row.
+    let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
+    let end = if let Some(to) = to {
+        to.point(Space::Screen)?.unwrap_or(start)
+    } else {
+        let above = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX).saturating_sub(terminal.rows()?.into());
+        Coordinate { x: terminal.cursor_x()?, y: above + u32::from(terminal.cursor_y()?) }
+    };
+    if (end.y, end.x) <= (start.y, start.x) {
+        return Ok(None);
+    }
+    let last = match end.x.checked_sub(1) {
+        Some(x) => Coordinate { x, y: end.y },
+        None => Coordinate { x: terminal.cols()?.saturating_sub(1), y: end.y.saturating_sub(1) },
+    };
+    Ok(Some([start, last]))
 }
 
 /// A line that went on in the next row for lack of room is one line.

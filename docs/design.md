@@ -30,6 +30,9 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
+| `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
+| `channels/` | who waits for which name, for `wait-for`: a file that each one holds a lock on |
+| `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
 | `windows.json` | the app's: its windows, their tabs, the session that each had before and the terminal that it was, and those that were closed |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
@@ -66,6 +69,16 @@ the lower number goes first until one of them moves again.
 A copy of the app outside an Applications folder uses `sofya-dev` instead, and leaves your sessions alone; `SOFYA_STATE_DIR`
 says another place, for tests. A shell gets its own in `SOFYA_LIST`, beside its pane in `SOFYA_PANE`: the commands of
 one copy don't take the number for one of theirs.
+
+**When a window is done** is something that only its server decides, in `turn.rs`, which knows no clock and no terminal:
+it's told of each Enter, each mark of the shell and each report of a program, and says whether that Enter was answered. What makes it
+hard is an Enter that comes while something else still runs, since the first end to come is not its own. Only an end
+that comes after the Enter counts, never a prompt by itself. If something ran when it was typed, a stop has to last a second, with nothing left to
+read in the PTY, before it's believed. And a program says that it's done before it paints its last answer, so
+that one waits until it stops painting. Being late by that much is the price of never being early.
+
+Whatever goes to the program leaves by one queue, `outgoing.rs`, each text whole. That's why two that type at once never mix,
+and why the server knows which Enter was whose.
 
 A frame carries only the rows that changed, and one is made only when the window took the last: a slow
 window skips frames, and never holds the shell. An image is sent once, before the first frame that

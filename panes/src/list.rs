@@ -35,6 +35,9 @@ use crate::{
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Held by whoever changes the list.
+/// The folder of how the commands ended whose panes are gone.
+const ENDED: &str = "ended";
+const LONGEST_MEMORY: Duration = Duration::from_hours(24);
 const LOCK: &str = "list.lock";
 
 /// The file that says which session is getting another name.
@@ -477,6 +480,25 @@ impl List {
             }
         }
         Ok(())
+    }
+
+    /// Writes down how the command of a pane ended that is about to leave the list, for who asks after that.
+    pub fn note_end(&self, number: u32, code: i32) -> io::Result<()> {
+        let folder = self.state.join(ENDED);
+        make_private(&folder)?;
+        for old in fs::read_dir(&folder)?.flatten() {
+            let age = old.metadata().and_then(|file| file.modified()).ok().and_then(|then| then.elapsed().ok());
+            if age.is_some_and(|age| age > LONGEST_MEMORY) {
+                let _ = fs::remove_file(old.path()); // or the next one does
+            }
+        }
+        fs::write(folder.join(number.to_string()), code.to_string())
+    }
+
+    /// How the command of one that left the list by itself ended, for a day.
+    #[must_use]
+    pub fn end_of(&self, number: u32) -> Option<i32> {
+        fs::read_to_string(self.state.join(ENDED).join(number.to_string())).ok()?.parse().ok()
     }
 
     /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
