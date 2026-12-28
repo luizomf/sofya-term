@@ -22,6 +22,7 @@ mod leftover;
 mod limiter;
 mod link;
 mod memory;
+mod naming;
 mod open;
 mod painter;
 mod panel;

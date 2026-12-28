@@ -16,7 +16,7 @@ use std::{
 };
 
 use sofya_canvas::{Canvas, FORMAT, Fate};
-use sofya_panes::{List, Pane, free_session, name_after};
+use sofya_panes::{List, Pane};
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
@@ -37,6 +37,7 @@ use crate::{
     keys::{self, Shortcut, Side},
     link::News,
     memory,
+    naming::{Fared, Naming},
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     panel::{self, Found, Panel},
@@ -45,7 +46,7 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
-    search::{Search, Shown, Wanted},
+    search::{Shown, Wanted},
     sessions::{SpawnRequest, add_window, folder_in_sight, host},
     settings,
     still::{Rows, Target},
@@ -111,93 +112,6 @@ pub enum Wish {
     },
     /// To read the settings again.
     Reload,
-}
-
-/// A name that is being typed.
-struct Naming {
-    /// Of the session, and not of the window.
-    session: bool,
-    field: Search,
-    /// Why it can't be that.
-    wrong: Option<&'static str>,
-}
-
-/// What becomes of a name with a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fared {
-    /// It's still being typed.
-    Typed,
-    /// It's in the list.
-    Given,
-    Dropped,
-}
-
-impl Naming {
-    fn begin(session: bool, tab: &Tab) -> Self {
-        let mut field = Search::default();
-        let session_name = if tab.is_plain() { "" } else { &tab.session };
-        field.set(if session { session_name } else { &tab.view().pane.name });
-        Self { session, field, wrong: None }
-    }
-
-    fn insert(&mut self, text: &str) {
-        self.field.insert(text);
-    }
-
-    /// `typed` is what the key types, and `tab` the one whose name it is.
-    fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState, tab: &Tab, list: &List) -> Fared {
-        match self.field.press(key, typed, modifiers) {
-            Wanted::Nothing => {}
-            Wanted::Search => self.wrong = None,
-            Wanted::Seek(_) => {
-                self.finish(tab, list);
-                if self.wrong.is_none() {
-                    return Fared::Given;
-                }
-            }
-            Wanted::Close => return Fared::Dropped,
-        }
-        Fared::Typed
-    }
-
-    /// Gives the name that was typed. With an empty one it has none.
-    fn finish(&mut self, tab: &Tab, list: &List) {
-        let name = one_line(self.field.text());
-        let renamed = if self.session {
-            name_session(&name, tab, list)
-        } else {
-            list.edit(tab.view().pane.number, |pane| pane.name = name).map(|there| {
-                // One that ended has no name to keep.
-                (!there && list.is_damaged(tab.view().pane.number)).then_some("can't be read")
-            })
-        };
-        self.wrong = renamed.unwrap_or_else(|error| {
-            eprintln!("the name was not written down: {error}");
-            Some("failed")
-        });
-    }
-
-    /// What the bar says meanwhile. `composing` is what an input method has yet to finish.
-    fn shown(&self, composing: &str, view: &View) -> Shown {
-        let (hint, what) = if self.session { ("no name".into(), "session") } else { (view.what_runs(), "window") };
-        Shown::naming(&self.field, composing, &hint, self.wrong.unwrap_or(what))
-    }
-}
-
-/// Returns what's wrong with it.
-fn name_session(name: &str, tab: &Tab, list: &List) -> io::Result<Option<&'static str>> {
-    let old = &tab.session;
-    if name != old {
-        list.free_name(name)?;
-    }
-    let panes = list.read()?;
-    if name.is_empty() {
-        let others: Vec<_> = panes.iter().filter(|pane| pane.session != *old).cloned().collect();
-        let automatic = free_session(&name_after(tab.view().pane.folder.as_deref()), &others);
-        return Ok(list.unname_session(old, &automatic)?.err().map(|_| "taken"));
-    }
-    let taken = name != old && panes.iter().any(|pane| pane.session == name);
-    Ok(list.rename_session(old, name)?.err().map(|_| if taken { "taken" } else { "not a name" }))
 }
 
 /// Whether the window has the keyboard.
