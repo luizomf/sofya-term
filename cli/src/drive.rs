@@ -43,8 +43,7 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
         return Err(Failure::Usage("type needs something to type, in its words or in its input".into()));
     }
     let patience = (!anyway && !text.is_empty()).then(|| timeout.unwrap_or(PATIENCE));
-    let typing =
-        Typing { steps, from, patience: patience.map(milliseconds), anyway, awaited: waits && until.is_none() };
+    let typing = Typing { steps, patience: patience.map(milliseconds), anyway, awaited: waits && until.is_none() };
     let mut requests = vec![Request::Type(Box::new(typing))];
     requests.extend(waits.then(|| Request::Wait(until.clone().unwrap_or(Until::Stop))));
     let mut talk = wake(list, &pane)?;
@@ -234,10 +233,10 @@ pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
             None => steps.push(Step::Text(word.into())),
         }
     }
-    let (pane, from) = other(list, &given, "send-keys")?;
+    let (pane, _) = other(list, &given, "send-keys")?;
     let has_text = steps.iter().any(|step| matches!(step, Step::Text(_)));
     let patience = has_text.then(|| milliseconds(PATIENCE));
-    let typing = Typing { steps, from, patience, anyway: true, awaited: false };
+    let typing = Typing { steps, patience, anyway: true, awaited: false };
     let mut talk = wake(list, &pane)?;
     talk.ask(&[Request::Type(Box::new(typing))])?;
     typed(&mut talk, None)?;

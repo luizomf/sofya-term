@@ -51,9 +51,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_wire::{
-    Colors, Giver, Key, Matches, Notice, Progress, Record, Reply, Report, Request, Rgb, Scroll, Size, State, Status,
-};
+use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State, Status};
 
 use crate::{
     Outcome,
@@ -68,7 +66,7 @@ use crate::{
     screen::{GridChanges, GridReader},
     search::Search,
     stretch::stretch,
-    turn::{Mark, Runs, Turn},
+    turn::{Mark, Record, Report, Runs, Turn},
     watched::Watched,
     words::{self, Printed},
 };
@@ -348,10 +346,7 @@ struct Effects {
 
 enum Told {
     Mark(Mark),
-    Report {
-        app: String,
-        report: Report,
-    },
+    Report(Report),
     /// Of a report, by its id, and of its parts.
     Clear(String),
     /// The shell makes something else of a `!` in what is typed at this prompt.
@@ -420,14 +415,7 @@ impl OnProgramStatus for Effects {
             Ok(ProgramStatusState::Clear) => return self.told.push(Told::Clear(id)),
             _ => return,
         };
-        let report = Report {
-            id,
-            record,
-            title: text(status.title()),
-            message: text(status.message()),
-            percent: status.progress(),
-        };
-        self.told.push(Told::Report { app: text(status.app()), report });
+        self.told.push(Told::Report(Report { id, record, message: text(status.message()) }));
     }
 }
 
@@ -523,6 +511,14 @@ struct Asker {
 const EXPANDS: &str = "sofya/expands";
 const REST: &str = "sofya/rest";
 
+/// Who types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Giver {
+    /// Who has it in a window, by hand.
+    Window,
+    Command,
+}
+
 /// What somebody types by hand, up to its Enter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Line {
@@ -566,8 +562,6 @@ struct Session<'a> {
     /// When to look again at what the clients wait for.
     next_look: Option<Instant>,
     next_details: Instant,
-    /// When it came to be as it is, for the turn and in milliseconds since 1970.
-    since: Option<(Instant, u64)>,
     image_files: ImageFiles,
     linger: Linger,
     /// Spent on output since the last frame.
@@ -665,7 +659,6 @@ impl<'a> Session<'a> {
             tty: String::new(),
             next_look: None,
             next_details: now,
-            since: None,
             image_files: ImageFiles::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,
@@ -1133,9 +1126,9 @@ impl<'a> Session<'a> {
         self.outgoing.push(&bytes);
         let (gives, types) = (gives(key, &bytes), types(key));
         if gives {
-            self.outgoing.then(Given::Enter { who, has_text: mem::take(&mut self.has_text) });
+            self.outgoing.then(Given::Enter { has_text: mem::take(&mut self.has_text) });
         } else if chooses(key) {
-            self.outgoing.then(Given::Choice(who));
+            self.outgoing.then(Given::Choice);
         }
         if gives || lets_go(key) {
             (self.line, self.has_text) = (Line::None, false);
@@ -1173,8 +1166,8 @@ impl<'a> Session<'a> {
     /// Text gives something to do too, when it has a line break and goes as if it was typed.
     fn follow_text(&mut self, text: &str, whole: bool, who: Giver) {
         let gives = !whole && text.contains(['\r', '\n']);
-        let enter = Given::Enter { who, has_text: self.has_text };
-        self.outgoing.then(if gives { enter } else { Given::Choice(who) });
+        let enter = Given::Enter { has_text: self.has_text };
+        self.outgoing.then(if gives { enter } else { Given::Choice });
         self.has_text &= !gives;
         if gives && text.ends_with(['\r', '\n']) {
             self.line = Line::None;

@@ -7,17 +7,15 @@ use std::{
     mem,
 };
 
-use sofya_wire::Giver;
-
 use crate::client::write_some;
 
 /// What comes to be when all that went before it was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
     /// Whoever is in front has something to do.
-    Enter { who: Giver, has_text: bool },
+    Enter { has_text: bool },
     /// It's an answer, if there was a question.
-    Choice(Giver),
+    Choice,
     /// All that this client had to type.
     All(u64),
 }
@@ -102,7 +100,7 @@ mod tests {
 
     #[test]
     fn it_goes_in_order_and_tells_what_came_to_be() {
-        let enter = Given::Enter { who: Giver::Window, has_text: false };
+        let enter = Given::Enter { has_text: false };
         let (mut outgoing, mut written) = (Outgoing::default(), vec![]);
         outgoing.push(b"by ");
         outgoing.push(b"hand\r");

@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use sofya_wire::{
-    Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, Giver, How, Key, Layer, Line, Link, Look,
-    Matches, Notice, Part, Placement, Pointer, Progress, Record, Reply, Report, Request, Screen, Scroll, Seek, Shape,
-    Size, Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
+    Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, How, Key, Layer, Line, Link, Look, Matches,
+    Notice, Part, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Seek, Shape, Size, Span, State, Status,
+    Step, Stop, Typing, Underline, Until, pack,
 };
 
 /// Whoever changes one of these leaves behind the shells that run. Something new goes in a version of its
@@ -55,8 +55,8 @@ fn requests_of_commands() -> Vec<Request> {
         text: None,
     };
     let steps = vec![Step::Paste("é\n".into()), Step::Text("a".into()), Step::Key(enter)];
-    let typing = Typing { steps, from: Some(300), patience: Some(10_000), anyway: false, awaited: true };
-    let bare = Typing { steps: vec![], from: None, patience: None, anyway: true, awaited: false };
+    let typing = Typing { steps, patience: Some(10_000), anyway: false, awaited: true };
+    let bare = Typing { steps: vec![], patience: None, anyway: true, awaited: false };
     let capture = |part, joined| Request::Capture(Capture { part, joined, colored: !joined });
     let waits = [Until::Stop, Until::Text("é".into())].map(Request::Wait);
     let others = [
@@ -73,25 +73,10 @@ fn replies_to_commands() -> Vec<Reply> {
     let blocked = Stop::Blocked { kind: "permission".into(), why: "é".into() };
     let stops = [Stop::Idle, Stop::Ended(-1), Stop::Done("a".into()), Stop::Error("b".into()), blocked, Stop::Gone];
     let hows = stops.map(How::Stopped).into_iter().chain([How::Appeared]);
-    let report =
-        |record| Report { id: "a/b".into(), record, title: "é".into(), message: "c".into(), percent: Some(100) };
-    let records = [Record::Idle, Record::Working, Record::Done, Record::Blocked("auth".into()), Record::Error];
-    let details = Details {
-        begun: false,
-        at_prompt: Some(true),
-        activity: Activity::Stopped(Stop::Ended(1)),
-        since: 1 << 41,
-        turn: 300,
-        giver: Giver::Command(Some(300)),
-        app: "agent".into(),
-        reports: records.map(report).into(),
-    };
-    let given = |giver, activity| Details { giver, activity, at_prompt: None, reports: vec![], ..details.clone() };
-    let others = [
-        given(Giver::Nobody, Activity::Untold),
-        given(Giver::Window, Activity::Working),
-        given(Giver::Command(None), Activity::Working),
-        details.clone(),
+    let details = [
+        Details { at_prompt: Some(true), activity: Activity::Stopped(Stop::Ended(1)) },
+        Details { at_prompt: Some(false), activity: Activity::Working },
+        Details { at_prompt: None, activity: Activity::Untold },
     ];
     let first = [
         Reply::Typed(300),
@@ -100,7 +85,7 @@ fn replies_to_commands() -> Vec<Reply> {
         Reply::Captured { text: "é".into(), is_cut: true },
     ];
     let hows = hows.map(|how| Reply::Waited { turn: 300, how, mixed: false });
-    first.into_iter().chain(hows).chain(others.map(|details| Reply::Details(Box::new(details)))).collect()
+    first.into_iter().chain(hows).chain(details.map(|details| Reply::Details(Box::new(details)))).collect()
 }
 
 fn requests() -> Vec<Request> {

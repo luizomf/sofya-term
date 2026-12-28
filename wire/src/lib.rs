@@ -20,7 +20,7 @@ pub use frame::{
     Underline,
 };
 pub use post::{Inbox, pack};
-pub use turn::{Activity, Capture, Details, Giver, How, Part, Record, Report, Step, Stop, Typing, Until};
+pub use turn::{Activity, Capture, Details, How, Part, Step, Stop, Typing, Until};
 
 /// The versions of the messages that this build speaks.
 ///

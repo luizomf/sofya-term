@@ -4,7 +4,7 @@ use std::{
     fs::File,
     mem,
     os::unix::fs::OpenOptionsExt,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use libghostty_vt::{mode::Mode, screen::Screen};
@@ -13,9 +13,9 @@ use rustix::{
     io::ioctl_fionread,
     termios::{LocalModes, tcgetattr},
 };
-use sofya_wire::{Capture, Details, Giver, How, Key, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{Capture, Details, How, Key, Part, Reply, Step, Stop, Typing, Until};
 
-use super::{Effects, Line, Session, Told};
+use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
     client::Errand,
@@ -77,7 +77,7 @@ impl Session<'_> {
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
                 }
-                Told::Report { app, report } => self.turn.report(&app, report, now),
+                Told::Report(report) => self.turn.report(report, now),
                 Told::Clear(id) => self.turn.clear(&id, now),
                 Told::Expands => self.expands = true,
             }
@@ -132,12 +132,12 @@ impl Session<'_> {
     fn follow_given(&mut self, given: Given) -> Outcome<()> {
         let now = Instant::now();
         match given {
-            Given::Enter { who, has_text } => {
+            Given::Enter { has_text } => {
                 self.given = words::mark(&self.terminal)?;
-                self.turn.enter(who, has_text, now);
+                self.turn.enter(has_text, now);
             }
-            Given::Choice(who) => {
-                self.turn.choose(who, now);
+            Given::Choice => {
+                self.turn.choose(now);
             }
             Given::All(id) => {
                 if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
@@ -250,7 +250,7 @@ impl Session<'_> {
                 Progress::Going(Errand::Type(typing, since), Some(left))
             });
         }
-        let who = Giver::Command(typing.from);
+        let who = Giver::Command;
         // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
         // may want what zsh makes of it, and has the line before them.
         let is_first = self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true);
@@ -368,19 +368,7 @@ impl Session<'_> {
             return;
         }
         self.next_details = now + PACE;
-        let since = self.since.filter(|(since, _)| *since == self.turn.since);
-        let since = since.unwrap_or_else(|| (self.turn.since, epoch(self.turn.since, now)));
-        self.since = Some(since);
-        let details = Details {
-            begun: self.line != Line::None,
-            at_prompt: self.turn.waits_by_marks(now),
-            activity: self.turn.activity(now),
-            since: since.1,
-            turn: self.turn.number,
-            giver: self.turn.giver,
-            app: self.turn.app().into(),
-            reports: self.turn.reports().into(),
-        };
+        let details = Details { at_prompt: self.turn.waits_by_marks(now), activity: self.turn.activity(now) };
         self.clients.iter_mut().for_each(|client| client.inform_of_details(&details));
     }
 
@@ -408,11 +396,4 @@ impl Session<'_> {
             client.answer(&Reply::Waited { turn, how: How::Stopped(stop.clone()), mixed: false });
         }
     }
-}
-
-/// In milliseconds since 1970.
-fn epoch(then: Instant, now: Instant) -> u64 {
-    let then = SystemTime::now() - now.saturating_duration_since(then);
-    let then = then.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(then.as_millis()).unwrap_or(u64::MAX)
 }

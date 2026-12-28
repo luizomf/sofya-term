@@ -238,9 +238,9 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "its marks say nothing of what is behind");
     home.run(pane, "kill %1; touch it", "it");
     let window = home.show(pane);
-    let turn = details().turn;
     say(&window, &Request::Text("\r".into()));
-    until(|| details().turn > turn && details().at_prompt == Some(true));
+    thread::sleep(Duration::from_millis(200)); // for the shell to read it
+    until(|| details().at_prompt == Some(true));
     leave(window);
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
 }

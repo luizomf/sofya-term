@@ -16,8 +16,8 @@ use std::{
 
 use sofya_panes::{List, Pane, Start};
 use sofya_wire::{
-    Action, Activity, Capture, Colors, Details, Giver, How, Inbox, Key, Part, Record, Reply, Request, Size, Step, Stop,
-    Typing, Until, VERSIONS, pack,
+    Action, Activity, Capture, Colors, Details, How, Inbox, Key, Part, Reply, Request, Size, Step, Stop, Typing, Until,
+    VERSIONS, pack,
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -79,6 +79,14 @@ impl Home {
         let mut talk = Talk { stream, inbox: Inbox::default() };
         talk.ask(&Request::Hello(*VERSIONS.end()));
         talk
+    }
+
+    fn wait_to_see(&self, pane: u32, text: &str) {
+        let end = Instant::now() + PATIENCE;
+        while !self.talk(pane).capture(Part::Rows([None, None])).contains(text) {
+            assert!(Instant::now() < end, "it never showed {text}");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -174,7 +182,6 @@ fn enter() -> Key {
 fn line_of(line: &str) -> Typing {
     Typing {
         steps: vec![Step::Paste(line.into()), Step::Key(enter())],
-        from: Some(9),
         patience: Some(10_000),
         anyway: false,
         awaited: true,
@@ -352,19 +359,14 @@ fn an_agent_is_waited_for_by_what_it_says_and_its_answer_is_there() {
 }
 
 #[test]
-fn whoever_follows_hears_what_goes_on_and_who_asked() {
+fn whoever_follows_hears_what_goes_on() {
     let home = Home::new("follow");
     let pane = agent(&home);
     let mut talk = home.talk(pane);
     talk.ask(&Request::Follow);
-    let first = talk.details("rest", |details| details.activity == Activity::Stopped(Stop::Idle));
-    assert_eq!((first.turn, first.giver, first.app.as_str()), (0, Giver::Nobody, "agent"));
-    assert!(!first.begun);
+    talk.details("rest", |details| details.activity == Activity::Stopped(Stop::Idle));
     assert!(matches!(home.talk(pane).write(line_of("one")), Reply::Typed(1)));
-    let done = talk.details("the end", |details| details.activity == Activity::Stopped(Stop::Done(String::new())));
-    assert_eq!((done.turn, done.giver), (1, Giver::Command(Some(9))));
-    assert_eq!(done.reports.iter().map(|report| &report.record).collect::<Vec<_>>(), [&Record::Done]);
-    assert!(done.since > first.since);
+    talk.details("the end", |details| details.activity == Activity::Stopped(Stop::Done(String::new())));
 }
 
 #[test]
@@ -440,9 +442,7 @@ fn a_text_waits_while_somebody_has_a_line_begun() {
     window.attach(SIZE);
     assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
     window.ask(&Request::Text("print by hand".into()));
-    let mut talk = home.talk(pane);
-    talk.ask(&Request::Follow);
-    talk.details("a line begun", |details| details.begun);
+    home.wait_to_see(pane, "print by hand");
     let mut other = home.talk(pane);
     assert_eq!(other.write(Typing { patience: Some(100), ..line_of("print by an agent") }), Reply::Held);
     other.ask(&Request::Type(Box::new(line_of("print by an agent"))));
@@ -465,9 +465,7 @@ fn what_waits_for_its_turn_is_dropped_with_who_asked() {
     window.attach(SIZE);
     assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
     window.ask(&Request::Text("print mine >> there".into()));
-    let mut talk = home.talk(pane);
-    talk.ask(&Request::Follow);
-    talk.details("a line begun", |details| details.begun);
+    home.wait_to_see(pane, "print mine");
     let mut other = home.talk(pane);
     other.ask(&Request::Type(Box::new(line_of("print too late >> there"))));
     thread::sleep(Duration::from_millis(100));

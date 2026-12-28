@@ -12,8 +12,6 @@ use crate::Key;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Typing {
     pub steps: Vec<Step>,
-    /// The pane where this was asked for, if it was in one.
-    pub from: Option<u32>,
     /// How long to wait, in milliseconds, while somebody has a line begun there. None is to type after it, or in it.
     pub patience: Option<u64>,
     /// Even for a program that has a question, which this may answer, or after the end of the command, which this may
@@ -92,21 +90,9 @@ pub enum Part {
 /// How a shell is, for who wants to know more than its `Status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
-    /// Somebody has a line begun.
-    pub begun: bool,
     /// Whether the shell waits for a line, by the marks that it gives. None when they don't tell.
     pub at_prompt: Option<bool>,
     pub activity: Activity,
-    /// When it came to be so, in milliseconds since 1970. With the turn, it tells one stop from another.
-    pub since: u64,
-    /// The number of the last Enter, or 0.
-    pub turn: u64,
-    /// Who gave it. Whoever it was is the one to be told how it went.
-    pub giver: Giver,
-    /// The program that reports how it is (OSC 7501), or that did in this turn. Empty when none does.
-    pub app: String,
-    /// All its reports that count now, the oldest first.
-    pub reports: Vec<Report>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,36 +102,4 @@ pub enum Activity {
     Stopped(Stop),
     /// Nobody there says when it's done.
     Untold,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Giver {
-    /// Nothing was asked of it since it began.
-    Nobody,
-    /// Who has it in a window.
-    Window,
-    /// A command, typed in this pane if it was in one.
-    Command(Option<u32>),
-}
-
-/// What a program says of one of the things that it does (OSC 7501).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Report {
-    /// Empty for the program itself. `build/test` is a part of `build`.
-    pub id: String,
-    pub record: Record,
-    pub title: String,
-    pub message: String,
-    /// Of a hundred.
-    pub percent: Option<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Record {
-    Idle,
-    Working,
-    Done,
-    /// It says what it needs, as in `Stop::Blocked`.
-    Blocked(String),
-    Error,
 }
