@@ -9,7 +9,7 @@ use std::{
     io::{self, LineWriter, Write},
     mem,
     ops::RangeInclusive,
-    path::{Path, PathBuf},
+    path::Path,
     slice,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -32,6 +32,7 @@ use winit::{
 
 use crate::{
     Outcome,
+    app::Wish,
     chrome::{Chrome, Touch, canvas, pick_emoji},
     create,
     keys::{self, Shortcut, Side},
@@ -78,40 +79,6 @@ const ENTRY: Duration = Duration::from_secs(1);
 const ENTRIES: u32 = 20;
 /// How much is left of the colors of a screen that another window has.
 const FADED: f32 = 0.45;
-
-/// What only the app can do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Wish {
-    Open,
-    OpenTab,
-    Reopen,
-    /// The tab that shows.
-    Close,
-    /// The window, with all its tabs.
-    CloseAll,
-    /// Another window in the session that shows.
-    OpenWindow,
-    /// The window of it that shows, for good.
-    End,
-    /// The same one, until somebody goes there.
-    Sleep,
-    /// The session that the tab showed before.
-    GoBack,
-    /// The terminal that it was before any session.
-    Leave,
-    /// This pane, in the tab that shows it or in this one, or in a new one.
-    Go {
-        pane: u32,
-        new_tab: bool,
-    },
-    /// The same, with a new session in this folder.
-    Begin {
-        folder: PathBuf,
-        new_tab: bool,
-    },
-    /// To read the settings again.
-    Reload,
-}
 
 /// Whether the window has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -35,7 +35,7 @@ use crate::{
     sessions::{Named, SpawnRequest, begin},
     settings,
     tab::{AppEvent, Tab},
-    window::{TerminalWindow, Wish},
+    window::TerminalWindow,
 };
 
 /// After the list changed, for what else is about to: many windows may end at once, and a server makes its
@@ -62,6 +62,40 @@ impl Options {
     pub fn font_size(&self) -> f32 {
         self.font_size.unwrap_or_else(memory::font_size)
     }
+}
+
+/// What only the app can do, and a window asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Open,
+    OpenTab,
+    Reopen,
+    /// The tab that shows.
+    Close,
+    /// The window, with all its tabs.
+    CloseAll,
+    /// Another window in the session that shows.
+    OpenWindow,
+    /// The window of it that shows, for good.
+    End,
+    /// The same one, until somebody goes there.
+    Sleep,
+    /// The session that the tab showed before.
+    GoBack,
+    /// The terminal that it was before any session.
+    Leave,
+    /// This pane, in the tab that shows it or in this one, or in a new one.
+    Go {
+        pane: u32,
+        new_tab: bool,
+    },
+    /// The same, with a new session in this folder.
+    Begin {
+        folder: PathBuf,
+        new_tab: bool,
+    },
+    /// To read the settings again.
+    Reload,
 }
 
 /// Whether to go on with no window, as apps do on a Mac. What someone started by hand, in a
