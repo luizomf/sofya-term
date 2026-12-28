@@ -914,7 +914,8 @@ fn more_typing_than_the_pty_holds_neither_blocks_nor_gets_lost() {
 
 #[test]
 fn what_a_window_said_last_arrives_though_it_left_without_looking() {
-    // It waits, or what `yes` was writing when it was killed may come after the words.
+    // It waits, or what `yes` was writing when it was killed may come after the words. And the shell of a Mac
+    // loses what it's writing itself when it hears that a child died.
     let script = "stty raw -echo; yes flood & head -c 20000 >/dev/null; kill $!; wait; printf '\\r\\nall of it'; cat";
     let server = Server::start("last-words", &sh(script));
     let mut window = server.window();
