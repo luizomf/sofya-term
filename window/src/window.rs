@@ -440,6 +440,7 @@ impl TerminalWindow {
             view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         }
         view.attach(grid);
+        view.learn(&list);
         if view.is_awake() && focused {
             view.send(&Request::Focus(true));
         }

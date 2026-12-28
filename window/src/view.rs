@@ -7,6 +7,7 @@ use std::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use sofya_panes::{List, Pane, Start, name_after};
@@ -51,6 +52,10 @@ pub struct View {
     /// While its bar is open.
     pub search: Option<Search>,
 }
+
+/// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
+/// milliseconds.
+const MOMENT: Duration = Duration::from_millis(100);
 
 impl View {
     pub fn new(pane: Pane) -> Self {
@@ -111,6 +116,17 @@ impl View {
         self.trouble = None;
         if let Err(error) = started.and_then(|()| self.find(list, tell)) {
             self.trouble = Some(one_line(&error.to_string()));
+        }
+    }
+
+    /// Asks its server how the shell is, if that's not known yet, for who shows it: what was typed meanwhile comes
+    /// next, and Control B may be for a tmux there.
+    pub fn learn(&mut self, list: &List) {
+        if self.link.is_some()
+            && self.status.is_none()
+            && let Some(status) = list.status_within(self.pane.number, MOMENT)
+        {
+            self.note(status);
         }
     }
 
