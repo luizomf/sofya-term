@@ -251,7 +251,7 @@ impl View {
     }
 
     /// Where its shell is, as far as anyone knows.
-    fn folder(&self) -> Option<PathBuf> {
+    pub fn folder(&self) -> Option<PathBuf> {
         let now = self.status.as_ref().and_then(|status| status.folder.clone()).map(PathBuf::from);
         now.or_else(|| self.pane.folder.clone())
     }

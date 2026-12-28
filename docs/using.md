@@ -68,7 +68,10 @@ Where the key begins with Control B, let go of it and then press the other.
 | bring back the last that was closed | Shift Command T | `sofya attach -t notes` |
 | quit | Command Q | |
 
-Closing a tab ends nothing: its windows go on, out of sight. Sleeping ends the shell and keeps the window in its place, with
+Closing a tab ends nothing that runs: its windows go on, out of sight, and the panel has them. Only a tab that is still
+just a terminal, with its shell at the prompt, ends with it, and leaves no window behind; Shift Command T brings it back
+with a new shell in the same folder. The same happens to the terminal that a tab was before it showed a session, once the
+tab is closed. If Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
 its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
@@ -91,7 +94,8 @@ something there has the whole screen, as a tmux does, and an editor too; at a pr
 other program, and for a tmux at the other side that was told not to take the whole screen, press it twice to send one.
 
 Quitting puts every window to sleep, and asks first if something runs or a session has no tab; Enter there leaves them
-all running. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
+all running. The tabs that are only terminals come back too. One that no tab has, and that only waits, ends without a
+question. Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
 where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
 
 The commands work with the app closed too, and `sofya --help` has their options. The beginning of one is enough when no

@@ -80,6 +80,21 @@ impl List {
         Ok(self.waits(number) && self.sleep(number)? && self.drop_plain(number)?)
     }
 
+    /// The same for one whose tab its user has just closed, where one that sleeps has nothing to lose either: so do
+    /// all those of a tab that nobody has been to since the app opened.
+    ///
+    /// # Errors
+    /// As above.
+    pub fn close_plain(&self, number: u32) -> io::Result<bool> {
+        if self.knock(number)?.is_none() { self.drop_plain(number) } else { self.end_plain(number) }
+    }
+
+    /// Whether `end_plain` would end this one now, as far as anyone can tell without waiting.
+    #[must_use]
+    pub fn is_idle_plain(&self, number: u32) -> bool {
+        self.may_go(number).unwrap_or_default() && self.waits(number)
+    }
+
     /// Whether this is all that a plain session has, and a shell. One that can't be read may be another window
     /// of it.
     fn may_go(&self, number: u32) -> io::Result<bool> {

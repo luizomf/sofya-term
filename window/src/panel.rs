@@ -793,7 +793,7 @@ mod tests {
                 ..Pane::default()
             };
             let panes: Vec<_> = (1..=sessions * 3).map(pane).collect();
-            let tab = SavedTab { session: "garden-00".into(), pane: 3, before: None };
+            let tab = SavedTab { session: "garden-00".into(), pane: 3, ..SavedTab::default() };
             let tabs = vec![Tab::new(&tab, &panes).unwrap()];
             Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap() }
         }

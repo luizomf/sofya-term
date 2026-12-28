@@ -637,7 +637,7 @@ impl TerminalWindow {
 
     /// Closes the tab that shows, whose windows go on, and returns how to bring it back.
     pub fn close(&mut self) -> Closed {
-        let window = SavedWindow { front: 0, tabs: vec![self.tab().saved()], ..self.saved() };
+        let window = SavedWindow { front: 0, tabs: vec![self.tab().closed(&self.list)], ..self.saved() };
         let left = self.tabs[..self.current].iter().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
         self.let_go();
         self.tabs.remove(self.current);
@@ -651,7 +651,8 @@ impl TerminalWindow {
 
     /// The same, with all of them.
     pub fn close_all(&mut self) -> Closed {
-        let window = self.saved();
+        let tabs = self.tabs.iter().map(|tab| tab.closed(&self.list)).collect();
+        let window = SavedWindow { tabs, ..self.saved() };
         self.let_go();
         self.tabs.clear();
         Closed { window, left: vec![] }

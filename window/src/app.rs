@@ -11,7 +11,7 @@ use std::{
 
 use rustix::process::{Pid, getppid};
 use sofya_kernel::Changes;
-use sofya_panes::{List, Pane, current};
+use sofya_panes::{List, Pane};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -25,6 +25,7 @@ use crate::{
     build::Build,
     door::{self, Ask, Caller, door},
     keys::{Shortcut, without_window},
+    leftover::Leftovers,
     link::News,
     memory,
     painter::Gpu,
@@ -84,6 +85,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         used: None,
         rising: None,
         saved: Saved::default(),
+        leftovers: Leftovers::default(),
         stale: false,
         error: None,
         damaged: HashSet::new(),
@@ -117,6 +119,8 @@ struct App {
     rising: Option<WindowId>,
     /// The windows that were there the last time and don't show, and what was closed.
     saved: Saved,
+    /// What the tabs had, and what of it ends now.
+    leftovers: Leftovers,
     /// What's written down isn't how things are.
     stale: bool,
     /// Why the last window closed, when it wasn't the user's wish.
@@ -247,7 +251,9 @@ impl App {
         }
         let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
         let index = shown.or(used).or_else(|| self.windows.len().checked_sub(1));
-        self.forget_closed(&tab.session);
+        if let Some(found) = found {
+            self.forget_closed(found);
+        }
         if shown.is_none() {
             match (index.map(|index| &mut self.windows[index]), Tab::new(&tab, &panes)) {
                 (Some(window), Some(tab)) => window.add(tab, window.next()),
@@ -262,12 +268,12 @@ impl App {
     }
 
     /// It has a tab again, or is about to.
-    fn forget_closed(&mut self, session: &str) {
+    fn forget_closed(&mut self, pane: &Pane) {
         for Closed { window, .. } in &mut self.saved.closed {
-            window.tabs.retain(|tab| tab.session != session);
+            window.tabs.retain(|tab| !tab.is_of(pane));
         }
         for window in &mut self.saved.windows {
-            window.tabs.retain(|tab| tab.session != session);
+            window.tabs.retain(|tab| !tab.is_of(pane));
         }
         self.saved.closed.retain(|closed| !closed.window.tabs.is_empty());
         self.saved.windows.retain(|window| !window.tabs.is_empty());
@@ -319,11 +325,16 @@ impl App {
         Ok(())
     }
 
-    /// Writes down how the windows are, if that changed. The shells don't depend on it.
+    /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells
+    /// don't depend on it.
     fn save(&mut self) {
         let mut stale = mem::take(&mut self.stale);
         for window in &mut self.windows {
             stale |= mem::take(&mut window.stale);
+        }
+        if stale {
+            let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
+            self.leftovers.follow(&self.list, tabs);
         }
         let Some(keeper) = self.keeper.as_mut().filter(|_| stale) else { return };
         let mut saved = self.saved.clone();
@@ -387,15 +398,27 @@ impl App {
         self.settle(events, Ok(()));
     }
 
-    /// Brings back the last tabs that were closed, each where it was. Those that sleep by now come back too.
+    /// Brings back the last tabs that were closed, each where it was. Those that sleep by now come back too, and one
+    /// that ended because nobody had named it begins again in its folder.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        let panes = self.list.read()?;
+        self.leftovers.wait(); // or one could be on its way out
+        let mut panes = self.list.read()?;
         while let Some(Closed { mut window, left }) = self.saved.closed.pop() {
             let taken = self.sessions();
             // It may have another name by now, or another window in front.
             for tab in &mut window.tabs {
-                let pane = panes.iter().find(|pane| pane.number == tab.pane).or_else(|| current(&panes, &tab.session));
-                *tab = pane.map_or_default(|pane| SavedTab { before: tab.before.take(), ..pane.into() });
+                let ended = tab.pane;
+                let pane = match (tab.find(&panes), &tab.folder) {
+                    (Some(pane), _) => Some(pane.clone()),
+                    (None, Some(folder)) => Some(self.begin_again(ended, folder)?),
+                    (None, None) => None,
+                };
+                *tab = pane.as_ref().map_or_default(|pane| SavedTab {
+                    before: tab.before.take(),
+                    shell: tab.shell,
+                    ..pane.into()
+                });
+                panes.extend(pane.filter(|_| panes.iter().all(|pane| pane.number != tab.pane)));
             }
             let tabs = window.tabs.iter().filter(|tab| !taken.contains(&tab.session));
             let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &panes)).collect();
@@ -413,6 +436,16 @@ impl App {
         }
         // One that this app found and was not asked to show.
         self.saved.windows.pop().map_or(Ok(()), |window| self.open(events, window, &panes))
+    }
+
+    /// Begins a session in the place of one that ended, whose window was this one, for what was closed at its right too.
+    fn begin_again(&mut self, ended: u32, folder: &str) -> Outcome<Pane> {
+        let folder = (!folder.is_empty()).then(|| folder.into());
+        let pane = begin(&self.list, SpawnRequest { folder, ..SpawnRequest::default() }, Named::Automatically)?;
+        for closed in &mut self.saved.closed {
+            closed.left.iter_mut().filter(|left| **left == ended).for_each(|left| *left = pane.number);
+        }
+        Ok(pane)
     }
 
     fn keep_closed(&mut self, closed: Closed) {
@@ -575,6 +608,7 @@ impl ApplicationHandler<AppEvent> for App {
     /// Command Q, a shutdown, and the last window if it goes with it.
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
+        self.leftovers.wait();
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

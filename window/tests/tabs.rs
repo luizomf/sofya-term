@@ -56,6 +56,81 @@ impl App {
         self.process = Self::start(&self.folder);
     }
 
+    /// Quits it as its user does, with whatever it had to end.
+    fn quit(&mut self) {
+        self.say("quit");
+        let end = Instant::now() + PATIENCE;
+        while self.process.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "it's still there");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The numbers of the windows in the list.
+    fn list(&self) -> Vec<u32> {
+        let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
+        panes.sort_unstable();
+        panes
+    }
+
+    fn until_list(&self, what: &str, wanted: &[u32]) {
+        let end = Instant::now() + PATIENCE;
+        while self.list() != wanted {
+            assert!(Instant::now() < end, "{what}: {:?}", self.list());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Which window each tab shows, as it was written down.
+    fn panes(&self) -> Vec<u64> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let tabs = saved["windows"][0]["tabs"].as_array().cloned().unwrap_or_default();
+        tabs.iter().map(|tab| tab["pane"].as_u64().unwrap()).collect()
+    }
+
+    fn until_panes(&self, what: &str, wanted: &[u64]) {
+        let end = Instant::now() + PATIENCE;
+        while self.panes() != wanted {
+            assert!(Instant::now() < end, "{what}: {:?}, and the list {:?}", self.panes(), self.list());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Until the shell of this window is there.
+    fn until_folder(&self, pane: u32, folder: &Path) {
+        let end = Instant::now() + PATIENCE;
+        let now = || self.list.process(pane).and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        while now().as_deref() != Some(folder) {
+            assert!(Instant::now() < end, "%{pane} is in {:?}", now());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn close_tab(&mut self) {
+        self.press("13 w", "command");
+    }
+
+    fn open_tab(&mut self) {
+        self.press("17 t", "command");
+    }
+
+    fn reopen_tab(&mut self) {
+        self.press("17 t", "shift+command");
+    }
+
+    /// Has something run in the tab that shows, until it ends.
+    fn keep_busy(&mut self) {
+        let busy = self.folder.join("busy");
+        self.say(&format!("text : > {}; sleep 1000", busy.display()));
+        let end = Instant::now() + PATIENCE;
+        while !busy.exists() {
+            assert!(Instant::now() < end, "no shell");
+            thread::sleep(Duration::from_millis(20));
+        }
+        fs::remove_file(busy).unwrap();
+    }
+
     /// See hide.m.
     fn say(&mut self, line: &str) {
         writeln!(self.process.stdin.as_mut().unwrap(), "{line}").unwrap();
@@ -730,4 +805,149 @@ fn the_row_comes_with_a_second_window_or_with_a_name_and_goes_with_them() {
     app.until("typed there", &[first, "garden"], 4);
     app.until_the_shell_answers();
     app.until_lines("one that is made with a name", below_the_tabs - 1);
+}
+
+#[test]
+fn a_closed_tab_leaves_nothing_in_the_list_unless_something_runs_or_has_a_name() {
+    let mut app = App::open("close");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    let second = format!("{first}-2");
+    app.open_tab();
+    app.until("another", &[first, &second], 2);
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until_list("it's gone", &[1]);
+
+    app.open_tab();
+    app.until("another", &[first, &second], 3);
+    app.keep_busy();
+    app.close_tab();
+    app.until("something runs in the last one", &[first], 1);
+
+    app.open_tab();
+    app.until("another", &[first, &format!("{first}-3")], 4);
+    app.say("prefix 8 c");
+    app.until("with two windows", &[first, &format!("{first}-3")], 5);
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until("back", &[first], 1);
+
+    for (pane, name) in [(6, "rename-window"), (7, "rename-session")] {
+        app.open_tab();
+        app.until_list("another", &(1..=pane).filter(|pane| *pane != 2).collect::<Vec<_>>());
+        app.until_the_shell_answers();
+        app.run(&[name, "-t", &format!("%{pane}"), name]);
+        app.close_tab();
+        app.until("back", &[first], 1);
+    }
+    thread::sleep(Duration::from_millis(1500)); // longer than it takes to go
+    assert_eq!(app.list(), [1, 3, 4, 5, 6, 7]);
+    assert!(app.servers().iter().all(Option::is_some), "and they all go on");
+}
+
+/// The first tab, and two more that are in folders of their own.
+fn three_tabs(app: &mut App) -> [PathBuf; 2] {
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    let folders = ["b", "c"].map(|name| app.folder.join(name));
+    for (pane, folder) in (2..).zip(&folders) {
+        fs::create_dir(folder).unwrap();
+        app.open_tab();
+        app.until_list("another", &(1..=pane).collect::<Vec<_>>());
+        app.until_the_shell_answers();
+        app.say(&format!("text cd {}", folder.display()));
+        app.until_folder(pane, folder);
+    }
+    folders
+}
+
+#[test]
+fn a_closed_tab_comes_back_in_its_place_with_a_new_shell_in_its_folder() {
+    let mut app = App::open("reopen");
+    let [b, c] = three_tabs(&mut app);
+    app.close_tab();
+    app.until_list("the third", &[1, 2]);
+    app.close_tab();
+    app.until_list("the second", &[1]);
+    // It may take the name that one of them had.
+    app.open_tab();
+    app.until_list("another", &[1, 4]);
+    app.until_the_shell_answers();
+
+    app.reopen_tab();
+    app.until_panes("the last that was closed", &[1, 5, 4]);
+    app.until_folder(5, &b);
+    app.reopen_tab();
+    app.until_panes("the one before", &[1, 5, 6, 4]);
+    app.until_folder(6, &c);
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until_list("closed again", &[1, 4, 5]);
+    app.open_again();
+    app.until_the_shell_answers();
+    app.reopen_tab();
+    app.until_panes("and it was written down", &[1, 5, 7, 4]);
+    app.until_folder(7, &c);
+
+    // Too fast for it to have ended.
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.reopen_tab();
+    app.until_panes("whichever it is", &[1, 5, 8, 4]);
+    app.until_the_shell_answers();
+    app.keep_busy();
+    app.close_tab();
+    app.until_panes("something runs in it", &[1, 5, 4]);
+    app.reopen_tab();
+    app.until_panes("the same one", &[1, 5, 8, 4]);
+}
+
+#[test]
+fn quitting_keeps_the_tabs_and_what_runs_and_nothing_else_that_nobody_named() {
+    let mut app = App::open("quit");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    let first = first.as_str();
+    app.until("it opens", &[first], 1);
+    app.open_tab();
+    app.until_list("another", &[1, 2]);
+    app.until_the_shell_answers();
+    app.type_in("new -s garden");
+    app.until("with a plain one behind it", &[first, "garden"], 3);
+    app.until_the_shell_answers();
+    assert_eq!(app.list(), [1, 2, 3], "it's there to go back to");
+    app.quit();
+    assert!(!app.folder.join("asked").exists(), "nobody would miss it");
+    assert_eq!((app.list(), app.servers()), (vec![1, 3], vec![None, None]));
+
+    app.open_again();
+    app.until("they're back", &[first, "garden"], 3);
+    app.until_the_shell_answers();
+    app.open_tab();
+    app.until_list("another", &[1, 3, 4]);
+    app.keep_busy();
+    app.close_tab();
+    app.until("closed", &[first, "garden"], 3);
+    app.run(&["new", "-d", "-s", "barn"]);
+    app.quit();
+    let asked = fs::read_to_string(app.folder.join("asked")).unwrap();
+    assert!(asked.contains("Quit Sofya with 2 shells open?"), "one of them with no tab: {asked}");
+    assert_eq!((app.list(), app.servers()), (vec![1, 3, 4, 5], vec![None; 4]), "something ran there");
+}
+
+#[test]
+fn tabs_that_nobody_went_to_since_the_app_opened_go_when_they_are_closed() {
+    let mut app = App::open("asleep");
+    three_tabs(&mut app);
+    app.quit();
+    assert_eq!((app.list(), app.servers()), (vec![1, 2, 3], vec![None; 3]));
+    app.open_again();
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until_list("the one in front", &[1, 2]);
+    app.close_tab();
+    app.until_list("one that sleeps", &[1]);
+    app.close_tab();
+    app.until_list("the app leaves with the last one, and not before that is gone", &[]);
 }

@@ -34,8 +34,11 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
 A pane whose server isn't there is **asleep**, and nothing has to say so: a crash, a restart of the Mac and
-Control B `x` all end in the same place. Only two things delete a file from the list: a shell that ended by itself, and someone who
-asked for it. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
+Control B `x` all end in the same place. Only three things delete a file from the list: a shell that ended by itself, someone who
+asked for it, and the app, when no tab has a pane any more that is **plain**. That's one whose file says in `automatic` that Sofya
+chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. It has
+to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
+an `automatic`. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
 So a server whose shell ended marks the pane, which is gone for everybody at once, and deletes the file 3 seconds later. If it's

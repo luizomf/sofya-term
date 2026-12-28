@@ -49,22 +49,31 @@ pub struct Tab {
     pub front: usize,
     /// What it showed before this session.
     pub before: Option<Spot>,
+    /// The last plain one that it showed, while it shows another: the terminal that its user was in before any
+    /// session, and goes back to when they leave them all.
+    pub shell: Option<u32>,
 }
 
 impl Tab {
     /// None if there's no such session.
-    pub fn new(SavedTab { session: name, pane, before }: &SavedTab, panes: &[Pane]) -> Option<Self> {
+    pub fn new(SavedTab { session: name, pane, before, shell, .. }: &SavedTab, panes: &[Pane]) -> Option<Self> {
         static COUNT: AtomicU64 = AtomicU64::new(1);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
         let views: Vec<_> = session(panes, name).cloned().map(View::new).collect();
         let front = views.iter().position(|view| view.pane.number == *pane).unwrap_or(0);
-        (!views.is_empty()).then(|| Self { id, session: name.clone(), views, front, before: before.clone() })
+        let (session, before) = (name.clone(), before.clone());
+        (!views.is_empty()).then(|| Self { id, session, views, front, before, shell: *shell })
     }
 
     /// Shows the session of another in its place of the row, and remembers its own, unless that ended.
     pub fn turn_to(&mut self, other: Self) {
-        let own = self.views.get(self.front).map(|view| Spot { session: self.session.clone(), pane: view.pane.number });
-        *self = Self { id: self.id, before: own, ..other };
+        let own = self.views.get(self.front).map(|view| Spot {
+            session: self.session.clone(),
+            pane: view.pane.number,
+            plain: self.is_plain(),
+        });
+        let shell = own.as_ref().filter(|own| own.plain).map(|own| own.pane).or(self.shell);
+        *self = Self { id: self.id, before: own, shell: shell.filter(|_| !other.is_plain()), ..other };
     }
 
     pub fn view(&self) -> &View {
@@ -76,7 +85,18 @@ impl Tab {
     }
 
     pub fn saved(&self) -> SavedTab {
-        SavedTab { before: self.before.clone(), ..(&self.view().pane).into() }
+        let view = self.view();
+        let folder = || view.folder().and_then(|folder| Some(folder.to_str()?.to_owned()));
+        let folder = self.is_plain().then(|| folder().unwrap_or_default());
+        SavedTab { before: self.before.clone(), shell: self.shell, folder, ..(&view.pane).into() }
+    }
+
+    /// The same for one that is closed, with the folder where its shell is at this moment.
+    pub fn closed(&self, list: &List) -> SavedTab {
+        let saved = self.saved();
+        let now =
+            saved.folder.as_ref().and_then(|_| list.folder_of(&self.view().pane)?.to_str().map(ToOwned::to_owned));
+        SavedTab { folder: now.or(saved.folder), ..saved }
     }
 
     /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since one that can't be read is no
@@ -172,7 +192,7 @@ mod tests {
     }
 
     fn tab(panes: &[Pane], front: u32) -> Tab {
-        Tab::new(&SavedTab { session: "a".into(), pane: front, before: None }, panes).unwrap()
+        Tab::new(&SavedTab { session: "a".into(), pane: front, ..SavedTab::default() }, panes).unwrap()
     }
 
     fn numbers(tab: &Tab) -> Vec<u32> {
@@ -254,7 +274,7 @@ mod tests {
         let other = |session: &str| Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &panes);
         tab.turn_to(other("b").unwrap());
         assert_eq!((tab.id, tab.session.as_str(), numbers(&tab)), (id, "b", vec![3]));
-        assert_eq!(tab.before, Some(Spot { session: "a".into(), pane: 2 }));
+        assert_eq!(tab.before, Some(Spot { session: "a".into(), pane: 2, plain: false }));
         assert_eq!(Tab::new(&tab.saved(), &panes).unwrap().before, tab.before, "the next time too");
         assert!(!tab.follow(&panes[..2], |_| false));
         tab.turn_to(other("a").unwrap());
@@ -263,6 +283,21 @@ mod tests {
         (panes[0].order, panes[1].order) = (1, 2);
         assert!(tab.follow(&panes[..2], |_| false));
         assert_eq!((numbers(&tab), tab.view().pane.number), (vec![2, 1], 1), "in another order, the same one in front");
+    }
+
+    #[test]
+    fn a_tab_knows_the_terminal_that_it_was_whatever_it_shows_after_that() {
+        let plain = |number, name: &str| Pane { automatic: Some(name.into()), ..pane(number, name, 0) };
+        let panes = [plain(1, "a"), pane(2, "b", 0), pane(3, "c", 0), plain(4, "d")];
+        let other = |name: &str| Tab::new(&SavedTab { session: name.into(), ..SavedTab::default() }, &panes).unwrap();
+        let mut tab = other("a");
+        assert_eq!(tab.shell, None);
+        for (name, shell) in [("b", Some(1)), ("c", Some(1)), ("a", None), ("b", Some(1)), ("d", None), ("c", Some(4))]
+        {
+            tab.turn_to(other(name));
+            assert_eq!(tab.shell, shell, "{name}");
+        }
+        assert_eq!(Tab::new(&tab.saved(), &panes).unwrap().shell, Some(4), "the next time too");
     }
 
     #[test]

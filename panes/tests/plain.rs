@@ -109,6 +109,27 @@ fn one_that_sleeps_stays() {
     assert!(!list.end_plain(99).unwrap());
 }
 
+/// All that there is in it is a folder.
+#[test]
+fn one_that_sleeps_goes_when_its_tab_is_closed_and_only_if_it_is_plain() {
+    let (_home, list) = Home::new("closed");
+    let [plain, session, window, two, command] = ["a", "b", "c", "d", "e"].map(|name| begin(&list, name));
+    let old = add(&list, "old");
+    list.rename_session("b", "work").unwrap().unwrap();
+    list.edit(window, |pane| pane.name = "logs".into()).unwrap();
+    let second = add(&list, "d");
+    list.edit(command, |pane| pane.command = vec!["/bin/sh".into()]).unwrap();
+    for pane in [old, session, window, two, second, command, 99] {
+        assert!(!list.close_plain(pane).unwrap() && list.has(pane) == (pane != 99), "%{pane}");
+    }
+    let starting = fs::File::create(list.place(plain).lock).unwrap();
+    starting.lock().unwrap();
+    assert!(!list.close_plain(plain).unwrap() && list.has(plain), "a server that is only starting has it");
+    starting.unlock().unwrap();
+    assert!(list.close_plain(plain).unwrap() && !list.has(plain));
+    assert_eq!(fs::read_dir(list.folder()).unwrap().count(), 6, "nor anything else of it");
+}
+
 /// It listens, and says nothing.
 #[test]
 fn one_whose_server_does_not_answer_stays() {

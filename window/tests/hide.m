@@ -3,7 +3,7 @@
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
-// `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter.
+// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
 
@@ -85,6 +85,8 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"copy"]) {
             [clipboard() clearContents];
             [clipboard() setString:words[1] forType:NSPasteboardTypeString];
+        } else if ([words[0] isEqual:@"quit"]) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
         } else if (![words[0] isEqual:@"prefix"]) {
             NSString *letter = [words[2] isEqual:@"enter"] ? @"\r" : words[2], *held = words.count > 3 ? words[3] : @"";
             BOOL control = [held containsString:@"control"], shift = [held containsString:@"shift"];
@@ -106,6 +108,7 @@ static BOOL type(NSString *line) {
 
 __attribute__((constructor)) static void start(void) {
     unsetenv("DYLD_INSERT_LIBRARIES"); // it's not for the shells
+    NSString *asked = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"asked"];
     void (^nothing)(id) = ^(id window) {};
     void (^nothing_for)(id, id) = ^(id window, id sender) {};
     replace(NSWindow.class, @selector(makeKeyAndOrderFront:), nothing_for);
@@ -116,7 +119,10 @@ __attribute__((constructor)) static void start(void) {
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL others) {});
     Class boards = object_getClass(NSPasteboard.class);
     replace(boards, @selector(generalPasteboard), ^NSPasteboard *(id board) { return clipboard(); });
-    replace(NSAlert.class, @selector(runModal), ^NSModalResponse(id alert) { return NSAlertSecondButtonReturn; });
+    replace(NSAlert.class, @selector(runModal), ^NSModalResponse(id alert) {
+        [[alert messageText] writeToFile:asked atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        return NSAlertSecondButtonReturn;
+    });
     SEL policy = @selector(setActivationPolicy:);
     BOOL (*set)(id, SEL, NSInteger) = (void *)class_getMethodImplementation(NSApplication.class, policy);
     replace(NSApplication.class, policy, ^BOOL(id app, NSInteger wanted) {
