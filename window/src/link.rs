@@ -5,7 +5,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    thread::{self, JoinHandle},
+    thread,
 };
 
 use sofya_wire::{Frame, Inbox, Notice, Reply, Request, Size, Status, pack};
@@ -45,7 +45,6 @@ pub enum News {
 pub struct Link {
     stream: UnixStream,
     writer: Writer,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl Link {
@@ -57,15 +56,14 @@ impl Link {
         tell: impl Fn(News) + Send + 'static,
     ) -> Outcome<Self> {
         let writer = Writer::new(stream.try_clone()?)?;
-        let mut link = Self { stream, writer, thread: None };
+        let link = Self { stream, writer };
         link.send(&Request::Hello(version));
         link.send(&Request::Watch);
         let (stream, frame) = (link.stream.try_clone()?, Arc::clone(frame));
-        let thread = thread::Builder::new().name("link".into()).spawn(move || {
+        thread::Builder::new().name("link".into()).spawn(move || {
             let news = follow(stream, &frame, &tell).map_err(|error| error.to_string());
             tell(News::Over(news));
         })?;
-        link.thread = Some(thread);
         Ok(link)
     }
 
@@ -85,13 +83,12 @@ impl Link {
 }
 
 impl Drop for Link {
-    /// The server hears that this one left when all that it said has.
+    /// The server hears that this one left when all that it said has. Nobody waits for the thread that reads:
+    /// about once in two thousand times macOS doesn't wake it, if something comes from the server at that
+    /// moment. Then it ends when the server hangs up too, and what it tells until then is of no link.
     fn drop(&mut self) {
         self.writer.close();
         let _ = self.stream.shutdown(Shutdown::Read); // it fails when the server is gone
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join(); // it fails if that one panicked, which it said by itself
-        }
     }
 }
 
@@ -122,7 +119,11 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        io::{Read, Write},
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
 
     use super::*;
 
@@ -142,6 +143,35 @@ mod tests {
         }
         assert_eq!(heard.drain(..2).as_slice(), [Request::Hello(1), Request::Watch]);
         heard
+    }
+
+    /// The app would hang with it, and once in a few thousand it did.
+    #[test]
+    fn a_link_that_goes_while_the_server_speaks_holds_nobody() {
+        const LINKS: usize = 5000;
+        let (tell, told) = mpsc::channel();
+        let opens = move || {
+            for _ in 0..LINKS {
+                let (stream, mut server) = UnixStream::pair().unwrap();
+                let tell = tell.clone();
+                let link = Link::open(stream, 1, &Shared::default(), move |news| drop(tell.send(news))).unwrap();
+                let answers = thread::spawn(move || {
+                    let mut bell = vec![];
+                    pack(&Reply::Bell, &mut bell).unwrap();
+                    while server.read(&mut [0; 64]).is_ok_and(|read| read > 0) {
+                        let _ = server.write_all(&bell);
+                    }
+                });
+                drop(link);
+                answers.join().unwrap();
+            }
+        };
+        thread::spawn(opens);
+        let mut over = 0;
+        while over < LINKS {
+            let news = told.recv_timeout(Duration::from_secs(5));
+            over += usize::from(matches!(news.unwrap_or_else(|_| panic!("it hangs after {over}")), News::Over(_)));
+        }
     }
 
     #[test]

@@ -52,6 +52,7 @@ impl Writer {
         self.queue = None;
         let Some(end) = self.end.take() else { return };
         if end.recv_timeout(GRACE) == Err(RecvTimeoutError::Disconnected) {
+            let _ = self.stream.shutdown(Shutdown::Write); // it fails when the server is gone
             return;
         }
         let Ok(stream) = self.stream.try_clone() else { return };
