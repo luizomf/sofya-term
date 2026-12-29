@@ -7,11 +7,12 @@ mod mac;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Changes, Notices, arguments, beside, child, cwd, foreground, members, peer, program, takes_keys, write_before,
+    Changes, Notices, arguments, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
+    write_before,
 };
 #[cfg(target_os = "macos")]
 pub use mac::{
-    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys,
+    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
     write_before,
 };
 

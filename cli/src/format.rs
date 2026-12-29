@@ -19,7 +19,7 @@ struct Window<'a> {
 /// What each name says. A number for tmux's 0 and 1.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 17] = [
+const VALUES: [(&str, Value); 18] = [
     ("session_name", |window| window.pane.session.clone()),
     ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
     ("session_attached", |window| {
@@ -45,6 +45,9 @@ const VALUES: [(&str, Value); 17] = [
     ("pane_index", |_| "1".into()),
     ("pane_active", |_| flag(true)),
     ("pane_pid", |window| window.of_status(|status| status.shell.map(|shell| shell.to_string()))),
+    ("pane_tty", |window| {
+        window.of_status(|status| Some(sofya_kernel::terminal(status.shell?)?.display().to_string()))
+    }),
     ("pane_current_command", |window| window.of_status(|status| status.programs.first().cloned())),
     ("pane_current_path", |window| {
         let now = window.status.as_ref().and_then(|status| status.folder.as_ref()).map(PathBuf::from);

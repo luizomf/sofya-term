@@ -69,8 +69,9 @@ pub fn beside(pid: u32) -> Vec<u32> {
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
 }
 
-/// The terminal of a process of this user.
-fn terminal(pid: u32) -> Option<File> {
+/// The file of the terminal of a process of this user, such as `/dev/ttys012`.
+#[must_use]
+pub fn terminal(pid: u32) -> Option<PathBuf> {
     unsafe extern "C" {
         fn devname_r(device: libc::dev_t, kind: libc::mode_t, name: *mut c_char, room: c_int) -> *mut c_char;
     }
@@ -83,8 +84,7 @@ fn terminal(pid: u32) -> Option<File> {
         return None;
     }
     let name = CStr::from_bytes_until_nul(&name).ok()?.to_str().ok()?;
-    // Or it could become the terminal of this program, or wait for a line that isn't there.
-    File::options().read(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(Path::new("/dev").join(name)).ok()
+    Some(Path::new("/dev").join(name))
 }
 
 /// Whether whoever reads the terminal of a process of this user takes each key as it comes, and shows it by itself.
@@ -92,7 +92,10 @@ fn terminal(pid: u32) -> Option<File> {
 /// That's how a shell has it while a line is typed at its prompt, and not while it runs one.
 #[must_use]
 pub fn takes_keys(pid: u32) -> bool {
-    terminal(pid).is_some_and(|terminal| crate::takes_keys_from(&terminal))
+    // Or it could become the terminal of this program, or wait for a line that isn't there.
+    let options = libc::O_NOCTTY | libc::O_NONBLOCK;
+    let open = |terminal| File::options().read(true).custom_flags(options).open(terminal).ok();
+    terminal(pid).and_then(open).is_some_and(|terminal| crate::takes_keys_from(&terminal))
 }
 
 /// The processes of a process group.

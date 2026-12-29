@@ -227,9 +227,10 @@ command keeps it out, if yours has `HIST_IGNORE_SPACE`.
 
 `display-message -p -t %17 '#{pane_status}'` prints how the window is now, `working` or one of the above, and `-F` does the same in
 the commands that list and open. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`,
-`window_index`, `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
+`window_index`, `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
 `pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. A window that nobody named has the name of
-what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
+what runs there, which changes: `-t` takes its `%17`. `pane_tty` tells in which window a
+process is: it's what `ps -o tty=` says of it, after `/dev/`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
 
 `window_activity` is when something was last printed there, in seconds since 1970, so `$(($(date +%s) - $(sofya display -p -t %17 '#{window_activity}')))`
 says for how long a worker has been silent. It's only to look at: silence may be a pause, and no wait goes by it. It's empty for a window that

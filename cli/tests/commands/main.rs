@@ -617,6 +617,19 @@ fn an_agent_uses_another_window() {
     }
 }
 
+/// As `ps` says it of a process, whose window it tells.
+#[test]
+fn a_window_says_which_terminal_it_is() {
+    let home = Home::new("tty");
+    home.run(&["new", "-d", "-s", "a", "tty > tty; sleep 60"]).unwrap();
+    home.run(&["new", "-d", "-s", "b"]).unwrap();
+    home.until("its terminal", || home.file("tty").ends_with('\n'));
+    let tty = home.file("tty");
+    assert!(tty.starts_with("/dev/"), "{tty}");
+    let all = home.run(&["list-windows", "-a", "-F", "#{pane_id} #{pane_tty}."]).unwrap();
+    assert_eq!(all, format!("%1 {}.\n%2 .", tty.trim_end()), "and one that sleeps has none");
+}
+
 #[test]
 fn a_window_that_is_gone_still_says_how_it_ended() {
     let home = Home::new("gone");

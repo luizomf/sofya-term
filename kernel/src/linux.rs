@@ -16,6 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What the number of any terminal in `/dev/pts` begins with.
+const PTS: u32 = 136;
+
 /// What's in the `stat` of a process, as far as anyone asks.
 struct Stat {
     parent: u32,
@@ -68,6 +71,19 @@ pub fn beside(pid: u32) -> Vec<u32> {
     let Some(terminal) = stat(pid).and_then(|stat| stat.terminal) else { return vec![] };
     let is_there = |process: &u32| stat(*process).is_some_and(|stat| stat.terminal == Some(terminal));
     processes().into_iter().filter(is_there).collect()
+}
+
+/// The file of the terminal of a process, such as `/dev/pts/12`. None for one that isn't a window's, as the console.
+#[must_use]
+pub fn terminal(pid: u32) -> Option<PathBuf> {
+    let [major, minor] = split(stat(pid)?.terminal?);
+    (major == PTS).then(|| format!("/dev/pts/{minor}").into())
+}
+
+/// The two parts of the number of a terminal, as `/proc` has it.
+const fn split(terminal: i32) -> [u32; 2] {
+    let terminal = terminal.cast_unsigned();
+    [terminal >> 8 & 0xfff, terminal >> 12 & 0xf_ff00 | terminal & 0xff]
 }
 
 /// Whether whoever reads the terminal of a process of this user takes each key as it comes, and shows it by itself.
@@ -228,6 +244,11 @@ mod tests {
         assert_eq!((parent, group, terminal, foreground), (3, 4, Some(34816), Some(6)));
         let Stat { terminal, foreground, .. } = parse("12 (sh) S 3 4 5 0 -1 4194560 1").unwrap();
         assert_eq!((terminal, foreground), (None, None), "it has no terminal");
+        assert_eq!(
+            [34816, 34839, 1_083_401, 1025].map(split),
+            [[136, 0], [136, 23], [136, 265], [4, 1]],
+            "past 255 too"
+        );
         assert!(parse("").is_none() && parse("12 (sh) S 3").is_none());
     }
 }
