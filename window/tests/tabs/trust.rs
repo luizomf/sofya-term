@@ -3,9 +3,11 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 
+use sofya_wire::{Reply, Screen, Status, VERSIONS, pack};
+
 use super::{
     come::begin,
-    far::{Machine, until},
+    far::{Machine, far, until},
     *,
 };
 
@@ -28,6 +30,33 @@ impl Machine {
         fs::remove_file(&file).unwrap();
         fs::write(&file, format!("#!/bin/sh\nREAL={SOFYA}\n{script}\n")).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The same, and it says these lines for its list and these messages for a window, whatever is asked of it. Then it only
+    /// listens. The first line is of the one window that it has, where somebody was at the end of time. Returns the files that
+    /// are there once it has said each of the two to the end.
+    fn say_only(&self, lines: &[String], messages: &[Reply]) -> [PathBuf; 2] {
+        let (folder, id) = (self.state(), self.list.machine().unwrap());
+        let pane = format!(
+            r#"{{"session":"home","name":"","order":0,"folder":"/","command":[],"rerun":false,"visited":{},"size":null}}"#,
+            u64::MAX
+        );
+        let window = format!(r#"{{"number":1,"pane":{pane},"awake":true,"status":null}}"#);
+        let line = |windows: &String| format!(r#"{{"machine":"{id}","windows":[{windows}],"gone":[]}}"#) + "\n";
+        let list: String = std::iter::once(&window).chain(lines).map(line).collect();
+        fs::write(folder.join("list"), list).unwrap();
+        let greeting = serde_json::json!({ "machine": id, "versions": VERSIONS });
+        let mut window = format!("{greeting}\n").into_bytes();
+        let screen = Reply::Screen(Box::new(Screen { cols: 10, rows: 2, ..Screen::default() }));
+        std::iter::once(&screen).chain(messages).for_each(|message| pack(message, &mut window).unwrap());
+        fs::write(folder.join("window"), window).unwrap();
+        let said = ["list", "window"].map(|what| folder.join(format!("said-{what}")));
+        self.take_over(&format!(
+            "case \"$*\" in 'relay --orders') said=list;; *) said=window;; esac\n\
+             cat {0}/$said; : > {0}/said-$said; exec cat > /dev/null",
+            folder.display()
+        ));
+        said
     }
 }
 
@@ -200,4 +229,33 @@ fn a_machine_that_is_known_comes_by_its_own_way_when_somebody_gets_to_it_through
     app.press("2 d", "");
     app.until_tabs("back", &[&here, &cave, &home]);
     assert_eq!(app.place(), first.home(), "at the prompt of the ssh");
+}
+
+/// It says more than any machine would, for its list and for the window that a tab shows. Before, the app did nothing else, for as
+/// long as that came. Now each waits its turn, and whoever sends it waits with it.
+#[test]
+fn a_machine_that_says_too_much_waits_and_the_app_goes_on() {
+    let (mut app, machines, here, _) = begin("much", &["cave"]);
+    let window = |turn: u32| {
+        let folder = format!("/{turn}{}", "a".repeat(4000));
+        let pane = format!(
+            r#"{{"session":"home","name":"","order":0,"folder":"{folder}","command":[],"rerun":false,"visited":1,"size":null}}"#
+        );
+        format!(r#"{{"number":1,"pane":{pane},"awake":true,"status":null}}"#)
+    };
+    let lines: Vec<_> = (0..400).map(window).collect();
+    let status = Reply::Status(Box::new(Status { title: "a".repeat(1000), ..Status::default() }));
+    let said = machines[0].say_only(&lines, &vec![status; 8000]);
+    app.type_in("--host cave");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    until("which shows it", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    let shown = Instant::now();
+    app.press("18 1", "command");
+    while shown.elapsed() < Duration::from_secs(4) {
+        let asked = Instant::now();
+        app.until_the_shell_answers();
+        assert!(asked.elapsed() < Duration::from_secs(2), "a shell of here answered after {:?}", asked.elapsed());
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(said.map(|said| said.exists()), [false, false], "it has more to say, and nobody to hear it yet");
 }

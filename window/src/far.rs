@@ -25,9 +25,10 @@ use std::{
     process::{self, ChildStdin, Command},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,16 @@ const SLOTS: u32 = 1 << (u32::BITS - SHIFT);
 /// How many windows of a machine are known here, and how long what it says of one may be, in bytes.
 const MOST_WINDOWS: usize = 1 << 12;
 const LONGEST_WINDOW: usize = 1 << 16;
+/// How long what it says of all of them may be, in bytes: that much is kept, drawn and written down for each machine. A window
+/// takes some 250 of them, and one with an agent that asks something a few times that.
+const MOST_LIST: usize = 1 << 20;
+/// How many things that programs there had to say wait for the app, and how long one may be, in bytes.
+const MOST_WORDS: usize = 64;
+const LONGEST_WORD: usize = 1 << 10;
+/// How much of what the machines say is written down in a second, in bytes. Each time takes all of them, and a machine changes
+/// what it says as often as it likes: a list of a hundred windows, some 30 KB, waits half a second for the next time, and the longest
+/// that one machine may have 16 seconds.
+const MOST_WRITTEN: u64 = 1 << 16;
 /// How many other ways to a machine are kept, the last ones that its user took.
 const MOST_WAYS: usize = 8;
 /// Before the number of the machine, in the name of a session.
@@ -127,6 +138,9 @@ struct Machine {
     /// The others by which its user got to it, from here.
     ways: Vec<Vec<Hop>>,
     windows: BTreeMap<u32, Window>,
+    /// How long what it said of each window was, in bytes.
+    #[serde(skip)]
+    sizes: BTreeMap<u32, usize>,
     /// What each does, which may have a question in it that's nobody else's: it isn't written down.
     #[serde(skip)]
     details: BTreeMap<u32, Does>,
@@ -180,8 +194,10 @@ pub struct Far {
     state: PathBuf,
     here: String,
     machines: Arc<Mutex<Vec<Machine>>>,
-    /// Held by whoever writes them down: each machine has a thread that does.
-    writes: Arc<Mutex<()>>,
+    /// Held by whoever writes them down, with when that may be done again: each machine has a thread that does.
+    writes: Arc<Mutex<Option<Instant>>>,
+    /// Something changed that isn't written down yet.
+    unsaved: Arc<AtomicBool>,
     /// Held by a click on a page until it opens: of two on the same page, the second goes by the port of the first.
     clicks: Arc<Mutex<()>>,
     tell: Tell,
@@ -199,8 +215,16 @@ impl Far {
         for machine in &mut machines {
             machine.is_used = true; // until the tabs say otherwise
         }
-        let (machines, writes) = (Arc::new(Mutex::new(machines)), Arc::default());
-        Ok(Self { state, here: list.machine()?, machines, writes, clicks: Arc::default(), tell: Arc::new(tell) })
+        let machines = Arc::new(Mutex::new(machines));
+        Ok(Self {
+            state,
+            here: list.machine()?,
+            machines,
+            writes: Arc::default(),
+            unsaved: Arc::default(),
+            clicks: Arc::default(),
+            tell: Arc::new(tell),
+        })
     }
 
     fn machines(&self) -> MutexGuard<'_, Vec<Machine>> {
@@ -445,12 +469,41 @@ impl Far {
     }
 
     /// Writes down what's known of them, for the next time. It's only what shows while there's no way there.
-    fn save(&self) {
+    /// No more of it than `MOST_WRITTEN` in a second: returns when to ask again, if what `changed` waits until then.
+    fn save(&self, changed: bool) -> Option<Instant> {
+        if changed {
+            self.unsaved.store(true, Relaxed);
+        }
+        let mut next = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.unsaved.load(Relaxed) {
+            return None;
+        }
+        let due = next.filter(|next| *next > Instant::now());
+        if due.is_none() {
+            let written = u64::try_from(self.write()).unwrap_or(u64::MAX);
+            let rest = Duration::from_millis(written.saturating_mul(1000) / MOST_WRITTEN);
+            *next = Some(Instant::now() + rest);
+        }
+        due
+    }
+
+    /// Writes down what waits for it, as the app leaves.
+    pub fn save_now(&self) {
         let _turn = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.unsaved.load(Relaxed) {
+            self.write();
+        }
+    }
+
+    /// For who has `writes`. Returns how long it was, in bytes.
+    fn write(&self) -> usize {
+        self.unsaved.store(false, Relaxed);
         let saved = serde_json::to_vec(&*self.machines()).map_err(io::Error::from);
+        let size = saved.as_ref().map_or(0, Vec::len);
         if let Err(error) = saved.and_then(|bytes| replace(&self.state.join(FILE), &bytes)) {
             eprintln!("what the other machines have is not written down: {error}");
         }
+        size
     }
 
     /// Where a new connection has its socket. None if there's no place for one: each ssh has its own then.
@@ -619,48 +672,100 @@ impl Machine {
         }
     }
 
-    /// Takes what it says. True if it's worth writing down.
-    fn take(&mut self, news: &News, is_first: bool) -> bool {
+    /// Takes what it says, which was `weighed`. True if it's worth writing down.
+    fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
         let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
             self.windows.clear();
+            self.sizes.clear();
             self.details.clear();
             self.last_words.clear();
         }
+        let stays = |number: &u32| !weighed.gone.contains(number);
+        self.windows.retain(|number, _| stays(number));
+        self.sizes.retain(|number, _| stays(number));
+        self.details.retain(|number, _| stays(number));
+        self.last_words.retain(|number, _| stays(number));
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
         // this machine.
         // Nor a number that would be one of another machine here.
         // Nor more than a list has, or longer: all of it is kept, written down and drawn.
-        let fits = |window: &Window| serde_json::to_vec(window).is_ok_and(|all| all.len() <= LONGEST_WINDOW);
-        let fine = |window: &&Window| {
-            window.number < 1 << SHIFT && check_session(&window.pane.session).is_ok() && fits(window)
-        };
         let mut room = MOST_WINDOWS.saturating_sub(self.windows.len());
-        let fine = news.windows.iter().filter(fine).filter(|window| {
-            let is_new = !self.windows.contains_key(&window.number);
-            let has_room = !is_new || room > 0;
-            room -= usize::from(is_new && room > 0);
-            has_room
-        });
-        let fine: Vec<_> = fine.cloned().collect();
-        self.windows.extend(fine.into_iter().map(|mut window| {
-            window.pane.name = readable(&window.pane.name);
-            let reports = window.reports.take();
-            match window.details.take() {
-                Some(details) => self.details.insert(window.number, (details, reports)),
-                None => self.details.remove(&window.number),
-            };
-            if let Some(word) = window.word.take()
-                && self.last_words.insert(window.number, word.number) != Some(word.number)
-            {
-                self.words.push((Far::pane(self.slot, window.number), word.text));
+        let mut used: usize = self.sizes.values().sum();
+        for (window, size) in news.windows.iter().zip(&weighed.sizes) {
+            let before = self.sizes.get(&window.number).copied();
+            let fits = *size <= LONGEST_WINDOW && used - before.unwrap_or(0) + size <= MOST_LIST;
+            let is_fine = window.number < 1 << SHIFT && check_session(&window.pane.session).is_ok() && fits;
+            if !is_fine || before.is_none() && room == 0 {
+                continue;
             }
-            (window.number, window)
-        }));
-        self.windows.retain(|number, _| !news.gone.contains(number));
-        self.details.retain(|number, _| !news.gone.contains(number));
+            room -= usize::from(before.is_none());
+            used = used - before.unwrap_or(0) + size;
+            self.sizes.insert(window.number, *size);
+            self.store(window.clone());
+        }
         changed
+    }
+
+    /// Keeps a window that is fine, and what it has that isn't written down.
+    fn store(&mut self, mut window: Window) {
+        window.pane.name = readable(&window.pane.name);
+        let reports = window.reports.take();
+        match window.details.take() {
+            Some(details) => self.details.insert(window.number, (details, reports)),
+            None => self.details.remove(&window.number),
+        };
+        if let Some(mut word) = window.word.take()
+            && self.last_words.insert(window.number, word.number) != Some(word.number)
+            && self.words.len() < MOST_WORDS
+        {
+            let end = (0..=LONGEST_WORD.min(word.text.len())).rev().find(|end| word.text.is_char_boundary(*end));
+            word.text.truncate(end.unwrap_or(0));
+            self.words.push((Far::pane(self.slot, window.number), word.text));
+        }
+        self.windows.insert(window.number, window);
+    }
+}
+
+/// What takes long to find out of a line, which may be as long as millions of numbers: it's done before anybody holds the
+/// machines, or the app would wait for it.
+struct Weighed {
+    /// How long what it says of each window is, in bytes.
+    sizes: Vec<usize>,
+    gone: HashSet<u32>,
+}
+
+fn weigh(news: &News) -> Weighed {
+    let size = |window: &Window| serde_json::to_vec(window).map_or(usize::MAX, |all| all.len());
+    Weighed { sizes: news.windows.iter().map(size).collect(), gone: news.gone.iter().copied().collect() }
+}
+
+/// Lets so many things pass in a second, at once or one by one, and has whoever brings more wait for its turn. What comes
+/// from another machine is done here as fast as it comes, and one that somebody took over would send nothing else.
+struct Pace {
+    most: u32,
+    /// When there's nothing left to wait for, if no other comes.
+    due: Instant,
+}
+
+impl Pace {
+    fn new(most: u32) -> Self {
+        Self { most, due: Instant::now() }
+    }
+
+    /// Takes one more, and returns how long to wait before the next.
+    fn take(&mut self, now: Instant) -> Duration {
+        const SECOND: Duration = Duration::from_secs(1);
+        self.due = self.due.max(now) + SECOND / self.most;
+        self.due.saturating_duration_since(now + SECOND)
+    }
+
+    fn wait(&mut self) {
+        let wait = self.take(Instant::now());
+        if !wait.is_zero() {
+            thread::sleep(wait);
+        }
     }
 }
 
@@ -685,6 +790,25 @@ mod tests {
 
     fn through(hosts: &[&str]) -> Vec<Hop> {
         hosts.iter().map(|host| Hop::to(host.as_ref())).collect()
+    }
+
+    /// What a machine says of a window, which sleeps.
+    fn window(number: u32, visited: u64, folder: &str) -> String {
+        let pane = format!(
+            r#"{{"session":"a","name":"","order":{number},"folder":"{folder}","command":[],"rerun":false,"visited":{visited},"size":null}}"#
+        );
+        format!(r#"{{"number":{number},"pane":{pane},"awake":false,"status":null}}"#)
+    }
+
+    fn news(windows: &[String], gone: &[u32]) -> News {
+        serde_json::from_str(&format!(r#"{{"machine":"c","windows":[{}],"gone":{gone:?}}}"#, windows.join(",")))
+            .unwrap()
+    }
+
+    impl Machine {
+        fn hear(&mut self, news: &News, is_first: bool) -> bool {
+            self.take(news, &weigh(news), is_first)
+        }
     }
 
     /// Goes there as whoever arrives does, when nobody follows the machine: its slot, or that of the machine whose own way
@@ -760,28 +884,97 @@ mod tests {
         let known: Vec<_> = far.machines().iter().map(|machine| (machine.slot, machine.id.clone())).collect();
         assert_eq!(known, [(3, "c".to_owned())]);
 
-        let window = |number: u32| {
-            let pane = r#"{"session":"a","name":"","order":0,"folder":"/","command":[],"rerun":false,"visited":1,"size":null}"#;
-            format!(r#"{{"number":{number},"pane":{pane},"awake":false,"status":null}}"#)
-        };
-        let news = format!(r#"{{"machine":"c","windows":[{},{}],"gone":[]}}"#, window(7), window(1 << SHIFT | 7));
-        let news: News = serde_json::from_str(&news).unwrap();
+        let heard = news(&[window(7, 1, "/"), window(1 << SHIFT | 7, 1, "/")], &[]);
         let numbers = far.with(3, |machine| {
-            machine.take(&news, true);
+            machine.hear(&heard, true);
             machine.all_details().map(|(pane, _)| pane).collect::<Vec<_>>()
         });
         assert_eq!(numbers, Some(vec![Far::pane(3, 7)]), "the other would be a window of the machine 4");
 
-        let long = window(8).replace(r#""name":"""#, &format!(r#""name":"{}""#, "a".repeat(LONGEST_WINDOW)));
-        let many: Vec<_> = (0..2 * MOST_WINDOWS).map(|number| window(u32::try_from(number).unwrap())).collect();
-        let news = format!(r#"{{"machine":"c","windows":[{long},{}],"gone":[]}}"#, many.join(","));
-        let news: News = serde_json::from_str(&news).unwrap();
+        let long = window(8, 1, &"a".repeat(LONGEST_WINDOW));
+        let many: Vec<_> = (0..2 * MOST_WINDOWS).map(|number| window(u32::try_from(number).unwrap(), 1, "/")).collect();
+        let heard = news(&[vec![long], many].concat(), &[]);
         let known = far.with(3, |machine| {
-            machine.take(&news, true);
-            machine.take(&news, false);
+            machine.hear(&heard, true);
+            machine.hear(&heard, false);
             (machine.windows.len(), machine.windows.contains_key(&8))
         });
         assert_eq!(known, Some((MOST_WINDOWS, true)), "the first of them, and the short one with that number");
+    }
+
+    /// It was all the windows that a list may have, each as long as one may be: 256 MB for a machine, kept and written down at
+    /// each change.
+    #[test]
+    fn what_a_machine_says_of_all_its_windows_is_no_longer_than_a_list() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let long = |number: u32, turn: u32| window(number, 1, &format!("/{turn}{}", "a".repeat(LONGEST_WINDOW / 2)));
+        let most = MOST_LIST / (LONGEST_WINDOW / 2) - 1;
+        for turn in 0..3 {
+            let all: Vec<_> = (0..200).map(|number| long(number, turn)).collect();
+            assert!(machine.hear(&news(&all, &[]), turn == 0));
+            assert_eq!(machine.windows.len(), most, "the first ones, which change as they like");
+            let folder = machine.windows[&0].pane.folder.as_ref().unwrap().to_string_lossy();
+            assert!(folder.starts_with(&format!("/{turn}a")));
+            assert!(serde_json::to_vec(&machine).unwrap().len() <= MOST_LIST);
+        }
+        machine.hear(&news(&[window(500, 1, "/")], &[0]), false);
+        assert!(machine.windows.contains_key(&500) && !machine.sizes.contains_key(&0), "one that went left its room");
+
+        // What its programs say waits for the app, which may have something else to do.
+        let said = |turn: usize| {
+            let word = format!(r#","word":{{"number":{turn},"text":"{}"}}}}"#, "é".repeat(LONGEST_WORD));
+            news(&[window(500, 1, "/").trim_end_matches('}').to_owned() + &word], &[])
+        };
+        for turn in 1..=2 * MOST_WORDS {
+            machine.hear(&said(turn), false);
+            machine.hear(&said(turn), false);
+        }
+        assert_eq!(machine.words.len(), MOST_WORDS);
+        assert!(machine.words.iter().all(|(_, text)| text.len() <= LONGEST_WORD && text.starts_with('é')));
+    }
+
+    #[test]
+    fn so_many_pass_in_a_second_and_whatever_comes_after_waits_for_its_turn() {
+        const SECOND: Duration = Duration::from_secs(1);
+        let mut pace = Pace::new(4);
+        let begun = Instant::now();
+        assert_eq!([(); 4].map(|()| pace.take(begun)), [Duration::ZERO; 4], "all at once");
+        assert_eq!([pace.take(begun), pace.take(begun)], [SECOND / 4, SECOND / 2]);
+        assert_eq!(pace.take(begun + 5 * SECOND), Duration::ZERO, "nobody came for a while");
+        let (mut now, mut passed) = (begun + 10 * SECOND, 0);
+        while now < begun + 20 * SECOND {
+            now += pace.take(now) + SECOND / 1000;
+            passed += 1;
+        }
+        assert!((40..=45).contains(&passed), "{passed}");
+    }
+
+    /// A machine changes what it says as often as it likes, and each time all of them were written down again.
+    #[test]
+    fn what_changed_is_written_down_at_once_and_the_more_it_is_the_longer_the_next_time_waits() {
+        let folder = Folder::new();
+        let far = Far::new(&List::at(&folder).unwrap(), |_| ()).unwrap();
+        let read = || fs::read_to_string(far.state.join(FILE)).unwrap_or_default();
+        assert_eq!((far.save(false), read()), (None, String::new()), "nothing changed");
+        for slot in 1..=3 {
+            far.machines().push(Machine { slot, ..Machine::default() });
+            thread::sleep(Duration::from_millis(20));
+            assert_eq!(far.save(true), None, "a few bytes, a moment ago");
+            assert!(read().contains(&format!(r#""slot":{slot},"#)));
+        }
+        far.with(1, |machine| machine.id = "a".repeat(MOST_LIST));
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(far.save(true), None);
+        far.with(1, |machine| machine.id = "b".into());
+        let due = far.save(true).expect("it waits");
+        let rest = Duration::from_secs(u64::try_from(MOST_LIST).unwrap() / MOST_WRITTEN);
+        let left = due.saturating_duration_since(Instant::now());
+        assert!(left > rest / 2 && left <= rest + Duration::from_secs(1), "{left:?}");
+        assert_eq!(far.save(false), Some(due));
+        assert!(read().len() > MOST_LIST, "as it was");
+        far.save_now();
+        assert!(read().len() < MOST_LIST, "the app is leaving");
+        assert_eq!(far.save(false), None);
     }
 
     /// Or the next app would find nothing in the file, and have no tab of any of them.
@@ -797,7 +990,8 @@ mod tests {
                 scope.spawn(move || {
                     for _ in 0..100 {
                         far.with(1, |machine| machine.id = "a".repeat(length));
-                        far.save();
+                        far.unsaved.store(true, Relaxed);
+                        far.save_now();
                         let read = fs::read(far.state.join(FILE)).unwrap();
                         serde_json::from_slice::<Vec<Machine>>(&read).unwrap();
                     }

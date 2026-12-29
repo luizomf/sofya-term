@@ -21,7 +21,7 @@ use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
 use sofya_wire::{Inbox, OUTPUTS, Reply, Request, pack, shared};
 
-use super::There;
+use super::{Pace, There};
 use crate::link::OLDER;
 
 /// For a whole screen at once, in bytes, as the server has.
@@ -30,6 +30,12 @@ const ROOM: usize = 1 << 18;
 const LONGEST: usize = 64 << 20;
 /// Of pictures that no screen shows yet, in bytes: more than a server keeps.
 const MOST_PIXELS: usize = 1 << 29;
+/// How many messages pass in a second, not counting the pieces of a picture, which are no event for the app. A server has a
+/// screen every 8 ms at most, some 125 in a second, and little else to say.
+const MOST_MESSAGES: u32 = 500;
+/// Of a message that is neither a screen, nor a picture, nor a text that the app asked for, in bytes: a title, a notice or a
+/// link is a line or two, and each of them waits in the app for its turn.
+const LONGEST_NEWS: usize = 1 << 16;
 
 enum Kind {
     Screen,
@@ -70,6 +76,7 @@ const KINDS: [Kind; 21] = [
     Kind::None,  // Reported, for the commands too
 ];
 const SCREEN: u8 = 1;
+const PIXELS: u8 = 2;
 /// What a shell says for a program that isn't there.
 pub const NOT_FOUND: i32 = 127;
 
@@ -190,8 +197,8 @@ impl Guard {
             Some(Kind::Risky) => asked(&mut self.pastes),
             Some(Kind::Selected) => asked(&mut self.selected),
             Some(Kind::Output) => asked(&mut self.outputs),
-            Some(Kind::Other) => true,
-            Some(Kind::Asks) => self.is_shown,
+            Some(Kind::Other) => message.len() <= LONGEST_NEWS,
+            Some(Kind::Asks) => self.is_shown && message.len() <= LONGEST_NEWS,
             Some(Kind::None) | None => false, // the app has no use for the rest
         })
     }
@@ -228,6 +235,7 @@ fn send(
 /// Until the server hangs up, or the way to it is gone. The messages pass as they are.
 fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mutex<Guard>) -> io::Result<()> {
     let mut message = vec![];
+    let mut pace = Pace::new(MOST_MESSAGES);
     loop {
         let mut header = [0; 4];
         near.read_exact(&mut header)?;
@@ -245,6 +253,10 @@ fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mu
         }
         if body.first() == Some(&SCREEN) {
             write(to, &[Request::Seen])?;
+        }
+        // The app does something for each, whichever tab shows, and would do nothing else.
+        if body.first() != Some(&PIXELS) {
+            pace.wait();
         }
     }
 }
@@ -280,7 +292,7 @@ pub fn last_words(child: &mut Child) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Capture, Colors, Notice, Part, Screen, Scrolled, Size};
+    use sofya_wire::{Capture, Colors, Notice, Part, Screen, Scrolled, Size, Status};
 
     use super::*;
 
@@ -360,6 +372,8 @@ mod tests {
         ] {
             assert!(takes(guard, &reply), "{reply:?}");
         }
+        let status = |title: usize| Reply::Status(Box::new(Status { title: "a".repeat(title), ..Status::default() }));
+        assert!(takes(guard, &status(LONGEST_NEWS / 2)) && !takes(guard, &status(LONGEST_NEWS)), "no title is so long");
 
         let piece = |bytes: usize| Reply::Pixels { picture: 1, size: [1, 1], pixels: vec![0; bytes] };
         let mut message = vec![];

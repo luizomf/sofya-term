@@ -103,9 +103,12 @@ tab typed the command, on a line that you sent to that ssh a moment ago, or when
   on another network, and it's a name of that machine from then on. If somebody took over what is at that name, and it says that it's one of your
   machines, the tabs of that machine show it once that machine is away, under the name that you typed for it. Sofya can't tell the two apart: the
   word of a machine is no secret.
+- **A machine is heard at a pace,** which no machine of yours gets near: 500 messages a second for a window, not counting the pieces of a picture, 20 lines
+  a second for its list, 4096 windows with 1 MB for all that it says of them, and 64 KB for a title or a notice. What's known of the machines is written down at 64 KB a second at
+  most. One that sends more waits, and the app goes on.
 - What such a tab shows is what that machine sent, cell by cell, and not what a program printed here. Sofya keeps of it only what a screen can
   have: a size that a window has, a short text in each cell, a picture with the room that its size says and 512 MB for all of them. A machine that
-  somebody took over can still keep the app busy with large screens. It can't run anything here, nor read anything.
+  somebody took over can still keep the app busy with large screens while its tab shows. It can't run anything here, nor read anything.
 
 ## What another machine copies
 

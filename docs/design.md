@@ -129,6 +129,8 @@ may say, so one that is known is reached by its own way: the one that it has, or
 the name of another, or through another machine, is not asked any further, and whoever went there goes to the machine by its own way instead (`place`, in `far.rs`, and
 `Follower::arrive`): or one that somebody took over would say that it's another, by itself or by a machine of its own, and have its tabs.
 
+What a machine says is taken at a pace and within a size (`Pace`, `MOST_LIST`), and written down a few times a second at most, less often the more it is.
+
 What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
 program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.
 

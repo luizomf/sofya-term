@@ -16,9 +16,9 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
 
 use super::{
-    Far, Machine, NOBODY, Place, Reach, Told, next,
+    Far, Machine, NOBODY, Pace, Place, Reach, Told, next,
     pipe::{last_words, refusal},
-    place, say, share, sweep,
+    place, say, share, sweep, weigh,
 };
 
 /// How long to wait before each try, and from then on the last.
@@ -46,6 +46,9 @@ const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(50);
 /// Of a line, in bytes. One that never ends isn't of `sofya relay`, and would take all the memory.
 const LONGEST: usize = 1 << 23;
+/// How many lines a machine may say in a second. `sofya relay` waits a tenth of a second between two, and each has the app
+/// look at all its windows again.
+const MOST_LINES: u32 = 20;
 
 /// Follows this one for as long as somebody uses it.
 pub fn keep(far: Far, machine: &mut Machine) {
@@ -347,6 +350,7 @@ impl Follower {
         let (mut tries, mut refusals, mut asked) = (0, 0_usize, 0);
         let mut unused: Option<Instant> = None;
         loop {
+            self.far.save(false);
             let went = match arrived.take() {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
                 None => self.connect().map(|there| there.map(|(session, news)| (session, news, None))),
@@ -411,14 +415,15 @@ impl Follower {
     }
 
     fn begin(&self, slot: u32, session: &mut Session, news: &News) {
+        let weighed = weigh(news);
         self.change(slot, |machine| {
-            machine.take(news, true);
+            machine.take(news, &weighed, true);
             machine.reach.orders = session.child.stdin.take();
             machine.reach.socket.clone_from(&session.socket);
             machine.reach.said.clear();
             machine.say_all(&self.far.here);
         });
-        self.far.save();
+        self.far.save(true);
         (self.far.tell)(Told::Listed);
     }
 
@@ -426,14 +431,19 @@ impl Follower {
     fn listen(&self, slot: u32, session: &mut Session) -> Option<String> {
         let mut late = None;
         let mut beat = Instant::now() + BEAT;
+        let mut pace = Pace::new(MOST_LINES);
         loop {
             if beat <= Instant::now() {
                 self.change(slot, Machine::beat)?;
                 beat = Instant::now() + BEAT;
             }
-            match session.next(&self.nudged, Some(late.unwrap_or(beat).min(beat))) {
+            // What changed waits here to be written down, if that was done a moment ago.
+            let unsaved = self.far.save(false);
+            let until = late.unwrap_or(beat).min(beat);
+            match session.next(&self.nudged, Some(unsaved.map_or(until, |unsaved| unsaved.min(until)))) {
                 Next::News(news) => {
                     let was_unsure = late.take().is_some();
+                    let weighed = weigh(&news);
                     let take = |machine: &mut Machine| {
                         machine.reach.asked.retain(|id| news.answers.iter().all(|answer| answer.id != *id));
                         machine.owed.retain(|id, _| news.answers.iter().all(|answer| answer.id != *id));
@@ -441,18 +451,18 @@ impl Follower {
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
-                        machine.take(&news, false)
+                        machine.take(&news, &weighed, false)
                     };
                     // None once it has let go of the machine, here or elsewhere.
-                    if self.change(slot, take)? {
-                        self.far.save();
-                    }
+                    let changed = self.change(slot, take)?;
+                    self.far.save(changed);
                     if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
                         (self.far.tell)(Told::Listed);
                     }
                     for answer in news.answers.into_iter().filter(|answer| answer.id != NOBODY) {
                         (self.far.tell)(Told::Answered(answer));
                     }
+                    pace.wait();
                 }
                 Next::Nudged => {
                     let ask = |machine: &mut Machine| {
@@ -463,6 +473,7 @@ impl Follower {
                     }
                     late = late.or_else(|| Some(Instant::now() + PATIENCE));
                 }
+                // It may be only the time to write something down.
                 Next::Late if late.is_none_or(|late| late > Instant::now()) => {}
                 Next::Late => return Some(String::new()),
                 Next::Over => return Some(self.why(session)),

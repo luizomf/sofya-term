@@ -173,6 +173,11 @@ impl Shells {
         }
     }
 
+    /// Writes down what's known of the other machines and waits for it, as the app leaves.
+    pub fn save_far(&self) {
+        self.far.iter().for_each(Far::save_now);
+    }
+
     /// Writes down where somebody was, if that waits and it's time.
     pub fn write_visits(&self) {
         let written = lock(&self.visits).write(&self.here);

@@ -851,6 +851,7 @@ impl ApplicationHandler<AppEvent> for App {
     /// Command Q, a shutdown, and the last window if it goes with it.
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
+        self.list.save_far();
         // Whoever quits was asked about a shell that a closed tab left on its way to its first prompt, as about the others, and
         // may open the app again at once. With the last window nobody was, and nobody sees the wait.
         if is_quitting() {
