@@ -44,9 +44,7 @@ fn what_runs_in_a_window_holds_it_unless_it_is_told_to_end() {
     let before = home.list.process(1);
     for line in ["sleep 100", "sleep 100 & cat"] {
         home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", line]);
-        home.until("it runs", || {
-            !["zsh", ""].contains(&&*home.run(&["display", "-p", "-t", "%1", "#{pane_current_command}"]).unwrap())
-        });
+        home.until_a_command_runs("%1");
         let (code, why) = home.run(&["respawn-window", "-t", "%1"]).unwrap_err();
         assert!(code == 1 && why.contains("something runs in %1: -k"), "{code}: {why}");
         assert_eq!(home.list.process(1), before);

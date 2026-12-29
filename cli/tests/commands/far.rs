@@ -334,7 +334,7 @@ fn a_window_here_shows_a_shell_that_is_there_and_goes_on_without_it() {
         far.run(host, &["type", "-t", "shown", "--enter", "--no-wait", "--anyway", "alone"]).unwrap();
         let mut again = far.window(host, "shown");
         again.see("alone number 2");
-        assert!(again.frame.text().contains("line number 1"), "{host}");
+        assert!(again.frame.text().contains("line number 1"), "{host}:\n{}", again.frame.text());
         again.type_in("back\r");
         again.see("back number 3");
         // The end of the shell is the end of the relay.

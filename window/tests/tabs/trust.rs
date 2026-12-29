@@ -197,6 +197,7 @@ fn a_machine_gets_none_of_the_tabs_of_another_by_a_machine_of_its_own_that_says_
         }
         let asked = mask.ask(&word);
         app.press("19 2", "command");
+        assert_eq!(app.place(), second.home()); // the ssh before may take with it what's typed as it leaves
         // In a window of Sofya the true one comes first, whatever the `PATH` of an ssh is.
         app.say("text ~/.local/bin/sofya");
         thread::sleep(Duration::from_secs(4));

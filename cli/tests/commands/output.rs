@@ -29,6 +29,6 @@ fn what_asks_for_the_output_in_its_own_window_gets_the_one_before() {
 
     // Whoever asks from elsewhere wants what is there now.
     home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 100"]);
-    home.until("it runs", || home.run(&["display", "-p", "-t", "%1", "#{pane_status}"]) == Ok("working".into()));
-    assert_eq!(home.with_zsh(&["capture-pane", "-t", "%1", "--output"]), (0, String::new()));
+    // Until the shell says that it runs, the last one is still the one before.
+    home.until("nothing", || home.with_zsh(&["capture-pane", "-t", "%1", "--output"]) == (0, String::new()));
 }

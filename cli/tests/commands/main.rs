@@ -109,6 +109,12 @@ impl Home {
         self.list.read().unwrap()
     }
 
+    /// Until zsh isn't what is in front there. No name is of a server that had no time to say it.
+    fn until_a_command_runs(&self, pane: &str) {
+        let front = || self.with_zsh(&["display", "-p", "-t", pane, "#{pane_current_command}"]).1;
+        self.until("a command that runs", || !matches!(front().as_str(), "" | "zsh"));
+    }
+
     fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + PATIENCE;
         while !done() {
@@ -722,8 +728,7 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
     let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
     for line in ["cat > ~/got", "wow!", "^a"] {
         home.with_zsh(&["type", "-t", &pane, "--enter", "--no-wait", line]);
-        let runs = || home.with_zsh(&["display", "-p", "-t", &pane, "#{pane_current_command}"]).1;
-        home.until("cat", || runs() != "zsh");
+        home.until_a_command_runs(&pane);
     }
     home.with_zsh(&["send-keys", "-t", &pane, "C-d"]);
     assert_eq!(home.with_zsh(&["wait-window", "-t", &pane, "--timeout", "10"]), (0, "ended 0".into()));
@@ -753,8 +758,7 @@ fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
     let while_it_runs = |line: &str, keys: &[&str]| {
         thread::scope(|scope| {
             let wait = scope.spawn(|| home.with_zsh(&["type", "-t", "%1", "--enter", line]));
-            let runs = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_current_command}"]).1;
-            home.until("a command that runs", || runs() != "zsh");
+            home.until_a_command_runs("%1");
             home.with_zsh(&[&["send-keys", "-t", "%1"], keys].concat());
             fs::write(home.folder.join("go"), "").unwrap();
             wait.join().unwrap()
