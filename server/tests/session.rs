@@ -1162,7 +1162,7 @@ fn a_shell_that_leaves_something_running_ends_all_the_same() {
 fn a_question_about_itself_is_answered_and_starts_nothing() {
     for (argument, code, answer) in [
         ("--help", 0, "sofya-server [--responsible]"),
-        ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
+        ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"))),
         ("--tabs", 1, "sofya-server: unknown argument --tabs;"),
     ] {
         let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));

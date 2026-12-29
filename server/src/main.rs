@@ -30,7 +30,7 @@ use std::{
 use libghostty_vt::sys::PNG_DECODER;
 use rustix::fs::{FlockOperation, flock};
 use sofya_panes::{List, listen};
-use sofya_wire::VERSIONS;
+use sofya_wire::{VERSIONS, name_and_version};
 
 use kept::Kept;
 
@@ -49,7 +49,7 @@ fn run() -> Outcome<()> {
     // Only the first: further on they may be the command's.
     match arguments.peek().and_then(|first| first.to_str()) {
         Some("--help") => return print(include_str!("usage.txt")),
-        Some("--version") => return print(concat!("sofya-server ", env!("CARGO_PKG_VERSION"), "\n")),
+        Some("--version") => return print(&name_and_version("sofya-server", option_env!("SOFYA_COMMIT"))),
         Some("--responsible" | "--pane") | None => {}
         Some(first) => return Err(format!("unknown argument {first}; sofya-server --help lists them all").into()),
     }

@@ -48,6 +48,17 @@ pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
     (VERSIONS.contains(&newest) && theirs.contains(&newest)).then_some(newest)
 }
 
+/// What a program answers to `--version`, such as `sofya 0.1.0 (29bd557)`. The commit is the `SOFYA_COMMIT` that there was when
+/// it was built, which `tools/build.sh` gives. A plain `cargo build` has none.
+#[must_use]
+pub fn name_and_version(program: &str, commit: Option<&str>) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match commit {
+        Some(commit) if !commit.is_empty() => format!("{program} {version} ({commit})\n"),
+        _ => format!("{program} {version}\n"),
+    }
+}
+
 /// A color: red, green and blue.
 pub type Rgb = [u8; 3];
 
@@ -335,5 +346,15 @@ mod tests {
         assert_eq!(shared(&(1..=1)), Some(1), "an older server");
         assert_eq!(shared(&(1..=900)), Some(*VERSIONS.end()), "a newer one that remembers us");
         assert_eq!(shared(&(800..=900)), None, "and one that doesn't");
+    }
+
+    #[test]
+    fn a_build_says_its_commit_when_it_was_given_one() {
+        let version = env!("CARGO_PKG_VERSION");
+        let said = |commit| name_and_version("sofya", commit);
+        assert_eq!(said(Some("29bd557-dirty")), format!("sofya {version} (29bd557-dirty)\n"));
+        for none in [None, Some("")] {
+            assert_eq!(said(none), format!("sofya {version}\n"));
+        }
     }
 }

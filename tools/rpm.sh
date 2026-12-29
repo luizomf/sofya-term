@@ -5,8 +5,7 @@ cd "$(dirname "$0")/.."
 for tool in cargo-about rpmbuild; do
   command -v $tool > /dev/null || { echo "$tool isn't here: run just setup" >&2; exit 1; }
 done
-# As in bundle.sh: a panic says in which file it was, and that would be a path of whoever built it.
-cargo build --release --locked -p sofya -p sofya-server --config "build.rustflags = ['--remap-path-prefix=$HOME=~']"
+tools/build.sh -p sofya -p sofya-server
 name=io.github.luizomf.sofya-term
 staged=$PWD/target/rpm/staged
 rm -rf target/rpm
@@ -19,7 +18,7 @@ install -D -m 644 -t "$licenses" LICENSE licenses/*
 cargo about generate --workspace --locked --fail -o "$licenses/crates.txt" tools/notices.hbs
 install -m 644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/rust.html"
 if grep -rqF "$HOME" "$staged"; then
-  echo "the path of your home is in there: does RUSTFLAGS or a Cargo config replace the flag above?" >&2
+  echo "the path of your home is in there: does RUSTFLAGS or a Cargo config replace the flag in build.sh?" >&2
   exit 1
 fi
 # By when it was committed: with the same number, or a lower one, dnf keeps what is installed.

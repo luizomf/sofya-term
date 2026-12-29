@@ -3,9 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
-# A panic says in which file it was, and that would be a path of whoever built it. Given this way it adds
-# to the flags of a Cargo config, where RUSTFLAGS would take their place.
-cargo build --release --locked --config "build.rustflags = ['--remap-path-prefix=$HOME=~']"
+tools/build.sh
 # Made beside the last one, which may be running, and takes its place when it's whole.
 app=target/new/Sofya.app
 rm -rf target/new
@@ -58,7 +56,7 @@ $(wishes)
 END
 plutil -lint -s $app/Contents/Info.plist
 if grep -raqF "$HOME" $app; then
-  echo "the path of your home is in the app: does RUSTFLAGS or a Cargo config replace the flag above?" >&2
+  echo "the path of your home is in the app: does RUSTFLAGS or a Cargo config replace the flag in build.sh?" >&2
   exit 1
 fi
 # For everybody to read, whatever the modes are here.

@@ -15,6 +15,8 @@ cargo build --release    # both programs, which stay side by side in target/rele
 just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
 ```
 
+What `just app` and `just rpm` make says its commit too, as in `sofya 0.1.0 (29bd557)`, with `-dirty` when a file isn't as in that commit.
+
 A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
 the app that you use. On Linux that's what is in a folder named `target`.
 

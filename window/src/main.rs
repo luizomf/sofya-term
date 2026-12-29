@@ -71,6 +71,7 @@ use door::{Ask, door};
 use sessions::SpawnRequest;
 use sofya_cli::Hop;
 use sofya_panes::List;
+use sofya_wire::name_and_version;
 use window::FONT_SIZES;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -189,7 +190,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
             Some("--help") => options.print = Some(format!("{}\n{}", include_str!("usage.txt"), sofya_cli::USAGE)),
-            Some("--version") => options.print = Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n").into()),
+            Some("--version") => options.print = Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))),
             Some("--font-size") => {
                 let size = value()?;
                 let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
@@ -243,10 +244,7 @@ mod tests {
         let printed = |line: &str| parsed(line).unwrap().print;
         let help = printed("--help").unwrap();
         assert!(help.contains("sofya -e COMMAND") && help.contains("new-window"));
-        assert_eq!(
-            printed("--font-size 11 --version"),
-            Some(concat!("sofya ", env!("CARGO_PKG_VERSION"), "\n").into())
-        );
+        assert_eq!(printed("--font-size 11 --version"), Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))));
         assert_eq!(printed("-e git --help"), None);
         assert_eq!(printed("--font-size 11 -e git --version"), None);
     }
