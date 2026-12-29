@@ -291,7 +291,9 @@ mod tests {
         assert_eq!(before.len(), 4, "a disc for all the corners, and three letters");
         assert_eq!(images("a", 2), before, "another one in front");
         let new = images("aa", 0).difference(&before).count();
-        assert!((1..=2).contains(&new), "the same letter, elsewhere in a pixel: {new}");
+        // How many depends on how wide the letter is, and so on the font.
+        let is_right = if cfg!(target_os = "macos") { new == 1 } else { (1..=2).contains(&new) };
+        assert!(is_right, "the same letter, elsewhere in a pixel: {new}");
     }
 
     #[test]

@@ -261,7 +261,7 @@ pub fn is_colored(font: &Typeface) -> bool {
     let look = || {
         let runs = shape(&FACE.to_string(), font);
         let own = runs.iter().all(|run| name(&run.font) == name(font));
-        if !font.font.has_char(FACE) || !own {
+        if !own || !Characters::of(font).has(FACE) {
             return false;
         }
         let side = 32.0;

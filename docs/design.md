@@ -164,8 +164,9 @@ desktop on Wayland. The rest of the window doesn't know which one it's on, but f
 - A frame goes to the compositor without waiting for the one before (`Mailbox`). To wait would hold all the windows while one is minimized.
 - The app can't stop for a question: a desktop takes a program that doesn't answer for one that hangs. So the question is a program of the
   desktop's, and what it was about is done when its answer comes, as an event, if it's still about the same shell (`AppEvent::Sure`).
-- systemd ends what a service started when the service ends, whatever became of it since. So a server that starts from inside of one, as when
-  a timer opens a window, gets a scope of its own (`panes/src/scope.rs`).
+- systemd ends what a service started when the service ends, whatever became of it since, and all that is in a scope when one program of it takes
+  the memory of the machine. So a server that starts from anywhere under the user's systemd, as from an app of the desktop or when a timer opens a
+  window, gets a scope of its own (`panes/src/scope.rs`), or starts plainly where nobody makes one.
 
 Memory on a Mac depends mostly on *when* it draws. Metal's driver keeps over 200 MB ready for
 an app that keeps drawing, and lets go about a second after it stops. Hence a cursor that

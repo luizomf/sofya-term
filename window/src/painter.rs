@@ -808,8 +808,9 @@ mod tests {
         let height = painter.glyphs.height();
         let crowded = rows(&mut painter, &characters);
         assert!(painter.glyphs.height() > height, "they don't fit at first");
-        // Some fonts have letters a pixel taller than their cell, which show in the line beside theirs.
-        let edge = 2 * usize::from(painter.glyphs.metrics().cell[0]) * 80 * 4;
+        // Elsewhere the font may have letters a pixel taller than their cell, which show in the line beside theirs.
+        let edge =
+            if cfg!(target_os = "macos") { 0 } else { 2 * usize::from(painter.glyphs.metrics().cell[0]) * 80 * 4 };
         let inside = |row: &[u8]| row[edge..row.len() - edge].to_vec();
         for (row, alone) in crowded.iter().zip(characters.chunks(40)) {
             painter.glyphs = Glyphs::new(48.0);

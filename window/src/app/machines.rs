@@ -93,8 +93,14 @@ impl App {
         let front = known.status.and_then(|status| status.programs.into_iter().next());
         let busy = front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')));
         let proxy = self.proxy.clone();
-        let later = move || drop(proxy.send_event(AppEvent::Sure { pane, process: None, fate }));
+        let process = self.shell_there(pane);
+        let later = move || drop(proxy.send_event(AppEvent::Sure { pane, process, fate }));
         if may_end(fate, busy.as_slice(), later) { self.end_there_now(pane, fate) } else { Ok(()) }
+    }
+
+    /// The process of the shell of a window of another machine, as far as that one has said.
+    pub(super) fn shell_there(&self, pane: u32) -> Option<u32> {
+        self.list.known(pane).filter(|known| known.awake)?.status?.shell
     }
 
     pub(super) fn end_there_now(&mut self, pane: u32, fate: Fate) -> Outcome<()> {

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
 import struct
 import subprocess
@@ -308,9 +309,22 @@ def copy(desk: Desk) -> None:
     desk.until("one line needs no question", lambda: "$ echo from outside" in desk.screen(pane))
     desk.hands.press(ENTER)
     desk.until("and runs", lambda: "\nfrom outside" in desk.screen(pane))
+    paste = ["wl-paste", "--no-newline"]
+    hangs = desk.run("wl-copy", "--foreground", "from one that hangs")
+    asked = [*paste, "--list-types"]
+    desk.until("another has the clipboard", lambda: subprocess.run(asked, env=desk.env, check=False).returncode == 0)
+    os.kill(hangs.pid, signal.SIGSTOP)
+    desk.hands.shortcut("v")
+    desk.hands.type("echo goes on\n")
+    desk.until("one that hangs doesn't hold the window", lambda: "\ngoes on" in desk.screen(pane))
+    os.kill(hangs.pid, signal.SIGCONT)
+    subprocess.run(["wl-copy", "echo after that"], env=desk.env, check=True)
+    desk.hands.shortcut("v")
+    desk.until("and the next paste is of the next one", lambda: "$ echo after that" in desk.screen(pane))
+    desk.hands.press(ENTER)
+    desk.until("and runs too", lambda: "\nafter that" in desk.screen(pane))
     desk.hands.shortcut("a")
     desk.hands.shortcut("c")
-    paste = ["wl-paste", "--no-newline"]
     read = lambda: subprocess.run(paste, env=desk.env, check=False, capture_output=True, text=True).stdout  # noqa: E731
     desk.until("others get what is copied", lambda: "\nfrom outside\n" in read())
 

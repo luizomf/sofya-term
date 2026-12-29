@@ -16,7 +16,14 @@ sudo dnf install target/rpm/*.rpm
 ```
 
 Rust comes from [rustup](https://rustup.rs). Elsewhere `cargo build --release -p sofya -p sofya-server` makes `sofya` and
-`sofya-server`, which go side by side in a folder of your `PATH`. The entry for the menu and the icon are in `tools/linux`, and both have to be
+`sofya-server`, which go side by side in a folder of your `PATH`. Copy them there:
+
+```sh
+install -m 755 target/release/sofya target/release/sofya-server ~/.local/bin/
+```
+
+A link into `target` is still a copy for trying things out, with the sessions of all the others there: the next build that you try could end the
+shells that you work in. The entry for the menu and the icon are in `tools/linux`, and both have to be
 called `io.github.luizomf.sofya-term`, or the desktop doesn't know whose the windows are.
 
 **A machine with no desktop** needs only the server and the commands, for [a window of another one](using.md#other-machines) to show
@@ -45,6 +52,9 @@ These work too, as in Ghostty:
 
 The window has the title bar of the desktop. Control Shift Alt D takes it away, as on a Mac: then the edges still pull, and the three dots at the
 top move the window.
+
+Three things of a Mac have no key here: closing a window with all its tabs, which the desktop does (Alt F4, or the cross), the list of emoji,
+which the desktop has too, and quitting.
 
 Nothing here quits the app: it leaves with its last window, and what runs goes on. Starting it again while it runs opens a tab.
 

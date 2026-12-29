@@ -182,18 +182,19 @@ pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32
             return Ok(());
         }
     }
-    end_same(list, pane, process, fate)
+    end_same(list, pane, process, fate).map(drop)
 }
 
-/// The answer may have taken long, and what runs there now may be something else.
-pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Outcome<()> {
-    if list.process(pane) == process {
-        match fate {
-            Fate::Sleep => drop(list.sleep(pane)?),
-            Fate::End => list.kill(pane)?,
-        }
+/// The answer may have taken long, and what runs there now may be something else: then it's left alone, and this is false.
+pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Outcome<bool> {
+    if list.process(pane) != process {
+        return Ok(false);
     }
-    Ok(())
+    match fate {
+        Fate::Sleep => drop(list.sleep(pane)?),
+        Fate::End => list.kill(pane)?,
+    }
+    Ok(true)
 }
 
 struct Process<'a> {

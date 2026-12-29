@@ -742,13 +742,18 @@ impl ApplicationHandler<AppEvent> for App {
                     window.take_sent(id, how);
                 }
             }
-            AppEvent::Sure { pane, fate, .. } if machine_of(pane).is_some() => {
-                let ended = self.end_there_now(pane, fate);
+            AppEvent::Sure { pane, process, fate } if machine_of(pane).is_some() => {
+                let is_same = self.shell_there(pane) == process;
+                let ended = if is_same { self.end_there_now(pane, fate) } else { Ok(()) };
                 self.settle(events, ended);
             }
             AppEvent::Sure { pane, process, fate } => {
-                let ended = end_same(self.list.here(), pane, process, fate).and_then(|()| self.refresh(true));
-                let left = ended.and_then(|()| if fate == Fate::Sleep { self.leave(events, pane) } else { Ok(()) });
+                let ended = end_same(self.list.here(), pane, process, fate);
+                let left = ended.and_then(|ended| {
+                    self.refresh(true)?;
+                    let sleeps = ended && fate == Fate::Sleep && !self.list.is_awake(pane);
+                    if sleeps { self.leave(events, pane) } else { Ok(()) }
+                });
                 self.settle(events, left);
             }
             AppEvent::Folders(id, found) => {

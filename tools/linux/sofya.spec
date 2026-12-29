@@ -1,7 +1,7 @@
 # For tools/rpm.sh, which builds both programs and gives the folder where everything is already in its place.
 Name: sofya-term
 Version: %{version}
-Release: 1%{?dist}
+Release: %{count}%{?dist}
 Summary: A terminal that stays when its window closes
 License: MIT
 URL: https://github.com/luizomf/sofya-term

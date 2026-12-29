@@ -129,26 +129,81 @@ fn names(panes: &[Pane]) -> Vec<String> {
     panes.iter().map(|pane| format!("{}:{}", pane.session, pane.label())).collect()
 }
 
+/// Runs this as a job of the user's own systemd, and whether it did well. Nobody runs any in most containers.
+#[cfg(target_os = "linux")]
+fn as_a_job(kind: &[&str], line: &Command) -> bool {
+    let mut run = Command::new("systemd-run");
+    run.args(["--user", "--quiet", "--collect"]).args(kind);
+    for one in line.get_envs().filter_map(|(name, value)| Some([name, value?])) {
+        run.arg("--setenv").arg(one.join("=".as_ref()));
+    }
+    run.arg(line.get_program()).args(line.get_args());
+    run.output().is_ok_and(|done| done.status.success())
+}
+
 /// As a timer or a queue does it: systemd ends whatever its service left when it's over.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_window_that_a_service_opens_outlives_it() {
-    let service = |line: &mut Command| {
-        let mut run = Command::new("systemd-run");
-        run.args(["--user", "--quiet", "--wait", "--collect"]);
-        for one in line.get_envs().filter_map(|(name, value)| Some([name, value?])) {
-            run.arg("--setenv").arg(one.join("=".as_ref()));
-        }
-        run.arg(line.get_program()).args(line.get_args());
-        run.output().is_ok_and(|done| done.status.success())
-    };
-    if !service(&mut Command::new("true")) {
-        return; // nobody runs services here, as in a container
+    if !as_a_job(&["--wait"], &Command::new("true")) {
+        return;
     }
     let home = Home::new("service");
-    assert!(service(&mut home.command(None, &["new", "-d", "-s", "job", "sleep 60"])));
+    assert!(as_a_job(&["--wait"], &home.command(None, &["new", "-d", "-s", "job", "sleep 60"])));
     thread::sleep(Duration::from_millis(500));
     assert_eq!(home.run(&["ls"]), Ok("job: 1 window, 1 awake".into()));
+}
+
+/// With no way to whoever makes a scope the server starts all the same, where it is.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_service_with_no_way_to_the_bus_opens_a_window_too() {
+    if !as_a_job(&["--wait"], &Command::new("true")) {
+        return;
+    }
+    let home = Home::new("no-bus");
+    fs::create_dir(home.folder.join("systemd")).unwrap();
+    // Somebody listens there, and never says a word.
+    let _silent =
+        ["bus", "systemd/private"].map(|name| std::os::unix::net::UnixListener::bind(home.folder.join(name)).unwrap());
+    for (name, runtime) in [("gone", std::path::Path::new("/nowhere")), ("silent", &home.folder)] {
+        let mut line = home.command(None, &["new", "-d", "-s", name, "sleep 60"]);
+        let bus = format!("unix:path={}/bus", runtime.display());
+        line.env("XDG_RUNTIME_DIR", runtime).env("DBUS_SESSION_BUS_ADDRESS", bus);
+        // It's gone with its service, unless that leaves it there.
+        assert!(as_a_job(&["--wait", "-p", "KillMode=process"], &line));
+        assert!(home.run(&["ls"]).unwrap().contains(&format!("{name}: 1 window, 1 awake")), "{name}");
+    }
+}
+
+/// As with an app of the desktop, which has a scope for all that it starts.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
+    if !as_a_job(&["--scope"], &Command::new("true")) {
+        return;
+    }
+    let home = Home::new("memory");
+    let sofya = env!("CARGO_BIN_EXE_sofya-cli");
+    let mut both = Command::new("/bin/sh");
+    both.arg("-c").arg(format!("{sofya} new -d -s greedy 'exec sh' && {sofya} new -d -s other 'exec sh'"));
+    for (name, value) in home.command(None, &[]).get_envs().filter_map(|(name, value)| Some((name, value?))) {
+        both.env(name, value);
+    }
+    assert!(as_a_job(&["--scope"], &both));
+    let scope = |pane: u32| {
+        let process = home.list.process(pane).unwrap();
+        fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap().trim_end().rsplit('/').next().unwrap().to_owned()
+    };
+    assert_ne!(scope(1), scope(2), "each has its own");
+    // Or it would take that of the machine.
+    let limit = ["--user", "set-property", "--runtime", &scope(1), "MemoryMax=100M", "MemorySwapMax=0"];
+    assert!(Command::new("systemctl").args(limit).status().unwrap().success());
+    home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "tail /dev/zero; echo it is $?"]).unwrap();
+    let screen = || home.run(&["capture-pane", "-t", "greedy"]).unwrap_or_default();
+    home.until("its end", || screen().contains("\nit is 137"));
+    thread::sleep(Duration::from_secs(1)); // for systemd to do what it does then
+    assert_eq!(home.run(&["ls"]), Ok("greedy: 1 window, 1 awake\nother: 1 window, 1 awake".into()));
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::{
     ops::RangeInclusive,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Child, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -24,9 +24,9 @@ use crate::{List, Pane};
 /// How long a server may take to start, or to leave.
 const PATIENCE: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(5);
-/// How long the login of a Mac may take to start one. It takes a third of a second, unless macOS holds it.
-#[cfg(target_os = "macos")]
-const LOGIN: Duration = Duration::from_secs(2);
+/// How long whoever starts one for us may take. The login of a Mac takes a third of a second, unless macOS holds it, and
+/// systemd a few hundredths, unless its bus hangs.
+const HELP: Duration = Duration::from_secs(2);
 
 /// What a server starts with.
 #[derive(Clone, Copy, Debug, Default)]
@@ -44,42 +44,36 @@ pub struct Start<'a> {
 
 /// One that was just started.
 enum Started {
-    Here(Child),
+    /// With when it was asked of systemd, if it was.
+    Here(Child, Option<Instant>),
     /// By the login on the screen, which says nothing of how it goes.
     #[cfg(target_os = "macos")]
-    There {
-        job: crate::login::Job,
-        since: Instant,
-    },
+    There { job: crate::login::Job, since: Instant },
 }
 
 impl Started {
     /// How it left, if it did and that's known.
     fn left(&mut self) -> io::Result<Option<ExitStatus>> {
         match self {
-            Self::Here(server) => server.try_wait(),
+            Self::Here(server, _) => server.try_wait(),
             #[cfg(target_os = "macos")]
             Self::There { .. } => Ok(None),
         }
     }
 
-    /// Whether the login had its time.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        expect(clippy::missing_const_for_fn, reason = "only a Mac has a login that is late")
-    )]
-    fn is_late(&self) -> bool {
+    /// When it was asked of somebody else, who may not do it.
+    const fn asked(&self) -> Option<Instant> {
         match self {
-            Self::Here(_) => false,
+            Self::Here(_, asked) => *asked,
             #[cfg(target_os = "macos")]
-            Self::There { since, .. } => since.elapsed() > LOGIN,
+            Self::There { since, .. } => Some(*since),
         }
     }
 
     /// Leaves it to itself. Somebody has to hear that it ended, or the system keeps its number until this program ends.
     fn let_go(self) {
         match self {
-            Self::Here(mut server) => {
+            Self::Here(mut server, _) => {
                 let _ = thread::Builder::new().name("server".into()).spawn(move || server.wait());
             }
             #[cfg(target_os = "macos")]
@@ -88,11 +82,14 @@ impl Started {
     }
 
     /// Ends one that is late, before it is anything.
-    #[cfg_attr(not(target_os = "macos"), expect(clippy::unused_self, reason = "as above"))]
     fn give_up(self) {
-        #[cfg(target_os = "macos")]
-        if let Self::There { job, .. } = self {
-            job.give_up();
+        match self {
+            Self::Here(mut server, _) => {
+                let _ = server.kill(); // it fails when it has just left
+                let _ = server.wait();
+            }
+            #[cfg(target_os = "macos")]
+            Self::There { job, .. } => job.give_up(),
         }
     }
 }
@@ -211,34 +208,38 @@ impl List {
     }
 
     /// The same, with a server from elsewhere.
-    pub fn start_with(&self, program: &Path, pane: &Pane, mut how: Start<'_>) -> io::Result<UnixStream> {
+    pub fn start_with(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<UnixStream> {
         let mut end = Instant::now() + PATIENCE;
-        let mut server = self.spawn(program, pane, how)?;
+        let mut helped = true;
+        let mut server = self.spawn(program, pane, how, helped)?;
         loop {
             if let Some(stream) = self.knock(pane.number)? {
                 server.let_go();
                 return Ok(stream);
             }
             let left = server.left()?;
-            if left.is_some_and(|status| !status.success()) || Instant::now() > end {
-                let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
-                return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
-            }
-            thread::sleep(MOMENT);
+            let failed = left.is_some_and(|status| !status.success());
             // A late one that has the lock is only slow. While it's ended nobody else gets it, so there are never two.
-            if server.is_late()
+            if let Some(asked) = server.asked()
+                && (failed || asked.elapsed() > HELP)
                 && let Some(lock) = self.idle(pane.number)?
             {
                 server.give_up();
                 drop(lock);
-                how.from_afar = false; // a window with no keychain is better than none
-                server = self.spawn(program, pane, how)?;
+                // A window with no keychain, or that ends with a service, is better than none.
+                helped = false;
+                server = self.spawn(program, pane, how, helped)?;
                 end = Instant::now() + PATIENCE;
                 continue;
             }
+            if failed || Instant::now() > end {
+                let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
+                return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
+            }
+            thread::sleep(MOMENT);
             if left.is_some() && self.knock(pane.number)?.is_none() {
                 // It gave way to another, which has yet to answer or was on its way out.
-                server = self.spawn(program, pane, how)?;
+                server = self.spawn(program, pane, how, helped)?;
             }
         }
     }
@@ -249,17 +250,22 @@ impl List {
         Ok(flock(&lock, FlockOperation::NonBlockingLockExclusive).is_ok().then_some(lock))
     }
 
-    fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>) -> io::Result<Started> {
+    /// `helped` tells whether to ask somebody else for it, where that's better.
+    fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>, helped: bool) -> io::Result<Started> {
         let path = self.place(pane.number).log;
         let log = fs::File::create(&path)
             .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
         // Out of the app it has no name or reasons to show in a request for permission.
         let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
+        #[cfg(target_os = "linux")]
+        let apart = helped && crate::scope::is_needed();
+        #[cfg(not(target_os = "linux"))]
+        let apart = false;
         let command = |folder: Option<&Path>| {
             #[cfg(target_os = "linux")]
-            let mut server = crate::scope::command(program);
+            let mut server = if apart { crate::scope::command(program) } else { Command::new(program) };
             #[cfg(not(target_os = "linux"))]
-            let mut server = std::process::Command::new(program);
+            let mut server = Command::new(program);
             server.args(responsible.then_some("--responsible")).arg("--pane").arg(pane.number.to_string());
             if let Some([cols, rows]) = how.size {
                 server.arg("--size").arg(format!("{cols}x{rows}"));
@@ -277,7 +283,8 @@ impl List {
             server
         };
         #[cfg(target_os = "macos")]
-        if how.from_afar
+        if helped
+            && how.from_afar
             && how.environment.is_some()
             && let Ok(job) = crate::login::Job::start(self.state(), &command(pane.folder.as_deref()), &path)
         {
@@ -286,7 +293,10 @@ impl List {
         let spawn = |folder: Option<&Path>| command(folder).stderr(log.try_clone()?).spawn();
         // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
         let server = spawn(pane.folder.as_deref()).or_else(|_| spawn(env::home_dir().as_deref()));
-        let server = server.map(Started::Here);
+        if apart && server.is_err() {
+            return self.spawn(program, pane, how, false); // there's no systemd-run, or it can't run
+        }
+        let server = server.map(|server| Started::Here(server, apart.then(Instant::now)));
         server.map_err(|error| io::Error::new(error.kind(), format!("sofya-server didn't start: {error}")))
     }
 
