@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     door::Caller,
-    far::{Far, Told, machine_of},
+    far::{self, Far, Told, machine_of},
     quit::may_end,
     tab::{AppEvent, Tab},
     view::View,
@@ -150,6 +150,8 @@ impl App {
                 let Some(wait) = self.waiting.remove(&id) else { return };
                 let typed = self.windows.iter_mut().find_map(|window| window.end_wait(id));
                 let machine = wait.machine;
+                // A number as a list gives them, or it would be a window of another machine here.
+                let pane = pane.filter(|pane| far::number(*pane) == *pane);
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
                 let done = match wrong {
                     None => self.go_on(events, pane, wait),

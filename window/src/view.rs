@@ -27,6 +27,7 @@ use crate::{
     shells::Shells,
     still::Target,
     tab::one_line,
+    typed::Typed,
 };
 
 /// Until the program gives a title.
@@ -119,6 +120,13 @@ pub struct View {
     pub limiter: Limiter,
     /// While its bar is open.
     pub search: Option<Search>,
+    /// What its user typed here.
+    typed: Typed,
+}
+
+/// The process that has the keyboard in this window, by what its server said. None on another machine.
+fn front_of(status: Option<&Status>, pane: u32) -> Option<u32> {
+    sofya_kernel::foreground(status.filter(|_| machine_of(pane).is_none())?.shell?)
 }
 
 /// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
@@ -164,7 +172,19 @@ impl View {
             printed: false,
             limiter: Limiter::default(),
             search: None,
+            typed: Typed::default(),
         }
+    }
+
+    /// Takes note of what its user types here, before it goes to the program.
+    pub fn note_typed(&mut self, request: &Request) {
+        let (status, pane) = (self.status.as_ref(), self.pane.number);
+        self.typed.note(request, Instant::now(), || front_of(status, pane));
+    }
+
+    /// Whether they have just typed `sofya` here, and sent that line: see `typed.rs`.
+    pub fn was_asked(&self) -> bool {
+        self.typed.named(Instant::now(), self.front())
     }
 
     pub fn is_awake(&self) -> bool {
@@ -500,8 +520,7 @@ impl View {
     /// The process of that.
     pub fn front(&self) -> Option<u32> {
         // The number that it has on another machine is of something else here.
-        let shell = self.status.as_ref().filter(|_| machine_of(self.pane.number).is_none())?.shell?;
-        sofya_kernel::foreground(shell)
+        front_of(self.status.as_ref(), self.pane.number)
     }
 
     /// Whether what runs there may have windows of its own, here or on another machine.

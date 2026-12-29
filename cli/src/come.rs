@@ -73,7 +73,8 @@ pub fn come(list: &List, pane: Option<u32>) -> Result<bool, Failure> {
         return Ok(true); // the window took it
     }
     let why = "the window didn't come. It goes by an ssh of its own, which can ask nobody for a password, and only to the machine \
-               that the ssh in front of it goes to. Where that window is, sofya --host HOST says what's wrong";
+               that the ssh in front of it goes to. The first time that it goes somewhere, it wants sofya typed out at this prompt, \
+               letter by letter. Where that window is, sofya --host HOST says what's wrong";
     Err(if gave_up { Failure::Unheard } else { why.to_owned().into() })
 }
 

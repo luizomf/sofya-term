@@ -19,6 +19,7 @@ mod output;
 mod pages;
 mod refused;
 mod respawn;
+mod trust;
 
 use std::{
     env,

@@ -15,7 +15,7 @@ impl App {
     }
 
     /// Those of this machine that show in a list, and all that there are.
-    fn seen(&self) -> [Vec<u32>; 2] {
+    pub(super) fn seen(&self) -> [Vec<u32>; 2] {
         let mut panes = self.list.read().unwrap();
         panes.sort_unstable_by_key(|pane| pane.number);
         let seen = panes.iter().filter(|pane| !pane.covered).map(|pane| pane.number).collect();
@@ -39,7 +39,7 @@ fn last_of(list: &List) -> u32 {
     list.read().unwrap().iter().max_by_key(|pane| pane.visited).unwrap().number
 }
 
-fn begin(name: &str, machines: &[&str]) -> (App, Vec<Machine>, String, PathBuf) {
+pub fn begin(name: &str, machines: &[&str]) -> (App, Vec<Machine>, String, PathBuf) {
     let (mut app, machines) = App::with_machines(name, machines);
     let here = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&here], 1);

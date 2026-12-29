@@ -272,6 +272,10 @@ out of sight and in no list meanwhile. It ends with its ssh, or with the tab. Fr
 same, one step further, and one back to where you are makes the tab one of here again. In an ssh, `sofya attach -t NAME` and
 `sofya new -s NAME` say which session you want there. In another terminal it tells you to use `--host`.
 
+The first time that a tab goes to a machine this way, type `sofya` out, at the keyboard: Sofya goes by the keys that you pressed, since that machine
+could print the same by itself. A line from the history, an alias or a paste does it from then on, by the same ssh, and `sofya --host` always does.
+[Why](permissions.md#a-tab-of-another-machine).
+
 When the network goes, the tab keeps what it showed, dimmed, and says that it's reconnecting. What you type meanwhile is lost, and it
 comes back by itself, with everything still running there.
 

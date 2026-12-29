@@ -1,11 +1,15 @@
 //! The gesture: somebody typed `sofya` at the end of an ssh, and the tab goes on with that machine. The way there is the
 //! one of the ssh that its server sees in front, and that machine says whether anybody asked for it: what was printed is only a word,
 //! which any file may have. The window where the ssh runs is out of sight until its user comes back: see `Tab::through`.
+//!
+//! The machine at the end of an ssh prints what it likes, and answers what it likes. So the word is taken from one where a tab
+//! was before, by this way, or when the keys that were pressed here typed the command: see `is_wanted`. Whoever is at the other
+//! end of an ssh that somebody only logged in by gets no tab, no file and no visit of the app that way.
 
 use std::ffi::OsString;
 
 use sofya_cli::{Hop, Order};
-use sofya_panes::{Pane, last};
+use sofya_panes::{Pane, last, readable};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
@@ -28,7 +32,7 @@ pub(super) struct Asker {
 
 /// Nobody has to know: it was no more than a word on a screen. Who typed it waits there, and says what may be wrong.
 pub(super) fn give_up(why: &str) {
-    eprintln!("an ssh asked for its tab to go there, and it stays: {why}");
+    eprintln!("an ssh asked for its tab to go there, and it stays: {}", readable(why));
 }
 
 impl App {
@@ -51,9 +55,20 @@ impl App {
         let Some(hop) = hop else { return self.receive(events, machine_of(from), asker) };
         let mut way = self.list.way(from).unwrap_or_default();
         way.push(hop);
+        if !self.is_wanted(from, &way) {
+            give_up("nobody typed sofya there, and no tab went that way before");
+            return Ok(());
+        }
         let visit = self.list.visit_machine(way)?;
         self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None });
         Ok(())
+    }
+
+    /// Whether its user asked for the tab with the pane `from` to go this way: they went there before, or have just typed it in
+    /// that pane. Without either it's only what a machine printed.
+    fn is_wanted(&self, from: u32, way: &[Hop]) -> bool {
+        let typed = || self.tabs().flat_map(|tab| &tab.views).any(|view| view.pane.number == from && view.was_asked());
+        self.list.went(way) || typed()
     }
 
     /// There, asks what they want. It's somewhere that no tab has, or a new window: the tab is to be of that machine. In the

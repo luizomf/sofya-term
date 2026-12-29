@@ -43,6 +43,11 @@ pub use pipe::{Pipe, Verdict};
 
 /// Where the number of the machine begins. No list gets to a million windows.
 const SHIFT: u32 = 20;
+/// One more than the last number that a machine may have: above it, the number of a window would be that of another machine's, or
+/// of one of this machine.
+const SLOTS: u32 = 1 << (u32::BITS - SHIFT);
+/// How many other ways to a machine are kept, the last ones that its user took.
+const MOST_WAYS: usize = 8;
 /// Before the number of the machine, in the name of a session.
 const MARK: char = '\u{1f}';
 /// What the path of a socket may have, less what ssh puts after it while it makes one.
@@ -116,6 +121,8 @@ struct Machine {
     slot: u32,
     id: String,
     way: Vec<Hop>,
+    /// The others by which its user got to it, from here.
+    ways: Vec<Vec<Hop>>,
     windows: BTreeMap<u32, Window>,
     /// What each does, which may have a question in it that's nobody else's: it isn't written down.
     #[serde(skip)]
@@ -183,6 +190,9 @@ impl Far {
         let state = list.state().to_owned();
         let read = fs::read(state.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let mut machines: Vec<Machine> = read.unwrap_or_default();
+        // The file is this app's own, and a number that isn't one of a machine would still name the windows of another.
+        let mut slots = BTreeSet::new();
+        machines.retain(|machine| (1..SLOTS).contains(&machine.slot) && slots.insert(machine.slot));
         for machine in &mut machines {
             machine.is_used = true; // until the tabs say otherwise
         }
@@ -279,6 +289,12 @@ impl Far {
     /// How to get to the one of this window.
     pub fn way(&self, pane: u32) -> Option<Vec<Hop>> {
         self.with(machine_of(pane)?, |machine| machine.way.clone())
+    }
+
+    /// Whether a tab was of a machine at the end of this way before. What an ssh prints may ask for one only then, or when its
+    /// user typed it.
+    pub fn went(&self, way: &[Hop]) -> bool {
+        self.machines().iter().any(|machine| machine.has(way))
     }
 
     /// Goes to a machine that may be new, this one, or one that has tabs. The answer is an `Arrived` with this number.
@@ -472,13 +488,62 @@ fn share(socket: &Path, is_first: bool) -> Vec<OsString> {
     vec!["-o".into(), who.into(), "-o".into(), path, "-o".into(), "ControlPersist=no".into()]
 }
 
+/// Where the machine that says this `id`, at the end of this way, is among those that are known, with a place for a new one.
+///
+/// A machine is the one that says so, and one that is known may come by a way that nobody took before: another name of it, or
+/// another network. But the way that led to one machine never leads to another that is known. Or one that its user goes to, and
+/// that somebody else took over, would say that it's one of the others while that one is away, and have its tabs from then on.
+fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<usize, String> {
+    let claimed = machines.iter().position(|machine| machine.id == id);
+    let led_elsewhere = || machines.iter().any(|machine| machine.id != id && machine.has(way));
+    match claimed {
+        Some(known) if machines[known].has(way) || !led_elsewhere() => Ok(known),
+        Some(_) => {
+            Err("it says that it's a machine that this app knows by another way, and it was another one before".into())
+        }
+        None => {
+            // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
+            machines.retain(|machine| !machine.has(way) || machine.is_used || machine.is_expected);
+            let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
+            if slot >= SLOTS {
+                return Err("this app knows of too many machines already".into());
+            }
+            machines.push(Machine { slot, id: id.into(), ..Machine::default() });
+            Ok(machines.len() - 1)
+        }
+    }
+}
+
 impl Machine {
+    /// Whether its user got to it by this way.
+    fn has(&self, way: &[Hop]) -> bool {
+        !way.is_empty() && (self.way == way || self.ways.iter().any(|other| other == way))
+    }
+
+    /// Its user got to it by this way, while there's another that works.
+    fn note_way(&mut self, way: &[Hop]) {
+        if !self.has(way) {
+            self.ways.push(way.into());
+            let more = self.ways.len().saturating_sub(MOST_WAYS);
+            self.ways.drain(..more);
+        }
+    }
+
+    /// From now on this is the way to it.
+    fn go_by(&mut self, way: &[Hop]) {
+        if self.way != way {
+            self.ways.retain(|other| other != way);
+            let before = mem::replace(&mut self.way, way.into());
+            self.note_way(&before);
+        }
+    }
+
     fn host(&self) -> String {
         self.way.last().map_or_default(Hop::host)
     }
 
     fn panes(&self) -> impl Iterator<Item = Pane> {
-        self.windows.values().filter(|window| window.number < 1 << SHIFT).map(|window| {
+        self.windows.values().map(|window| {
             let name = |name: &str| format!("{name}{MARK}{}", self.slot);
             let pane = &window.pane;
             Pane {
@@ -547,7 +612,9 @@ impl Machine {
         }
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
         // this machine.
-        let fine = news.windows.iter().filter(|window| check_session(&window.pane.session).is_ok());
+        // Nor a number that would be one of another machine here.
+        let fine = |window: &&Window| window.number < 1 << SHIFT && check_session(&window.pane.session).is_ok();
+        let fine = news.windows.iter().filter(fine);
         self.windows.extend(fine.cloned().map(|mut window| {
             window.pane.name = readable(&window.pane.name);
             let reports = window.reports.take();
@@ -582,6 +649,70 @@ fn sweep(folder: &Path) {
 mod tests {
     use super::*;
     use crate::folder::Folder;
+
+    fn way(host: &str) -> Vec<Hop> {
+        vec![Hop::to(host.as_ref())]
+    }
+
+    #[test]
+    fn a_machine_comes_by_a_new_way_and_never_by_the_way_of_another() {
+        let mut machines = vec![];
+        let arrive = |machines: &mut Vec<Machine>, host: &str, id: &str| {
+            let at = place(machines, &way(host), id)?;
+            machines[at].go_by(&way(host));
+            Ok::<_, String>(machines[at].slot)
+        };
+        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1));
+        assert_eq!(arrive(&mut machines, "garden", "b"), Ok(2));
+        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1));
+        assert_eq!(arrive(&mut machines, "studio.local", "a"), Ok(1), "another name of it");
+        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1), "and the first one again");
+        assert!(arrive(&mut machines, "garden", "a").is_err(), "the one that was b says that it's a");
+        assert!(arrive(&mut machines, "studio", "b").is_err());
+        assert_eq!(machines[0].way, way("studio"), "its tabs go where they went");
+        machines[1].is_used = true;
+        assert_eq!(arrive(&mut machines, "garden", "c"), Ok(3), "somebody set it up again, and it's a new one");
+        assert!(arrive(&mut machines, "garden", "a").is_err(), "which is none of the others either");
+        assert_eq!(arrive(&mut machines, "garden", "b"), Ok(2), "the one from before has a tab, and is there again");
+        // A new one at each visit, and no tab for any of them.
+        for visit in 0..2 * SLOTS {
+            assert_eq!(arrive(&mut machines, "garden", &format!("new-{visit}")), Ok(3), "{visit}");
+        }
+        assert_eq!(machines.len(), 3);
+        for known in 0..2 * MOST_WAYS {
+            arrive(&mut machines, &format!("name-{known}"), "a").unwrap();
+        }
+        assert_eq!(machines[0].ways.len(), MOST_WAYS);
+    }
+
+    #[test]
+    fn no_machine_gets_a_number_that_names_the_windows_of_another() {
+        assert_eq!((machine_of(Far::pane(SLOTS - 1, 7)), machine_of(Far::pane(SLOTS, 7))), (Some(SLOTS - 1), None));
+        let mut machines = vec![Machine { slot: SLOTS - 2, id: "a".into(), ..Machine::default() }];
+        assert_eq!(place(&mut machines, &way("b"), "b").map(|at| machines[at].slot), Ok(SLOTS - 1));
+        assert!(place(&mut machines, &way("c"), "c").is_err());
+        assert_eq!(machines.len(), 2);
+
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let saved = r#"[{"slot":0,"id":"a"},{"slot":4096,"id":"b"},{"slot":3,"id":"c"},{"slot":3,"id":"d"}]"#;
+        fs::write(list.state().join(FILE), saved).unwrap();
+        let far = Far::new(&list, |_| ()).unwrap();
+        let known: Vec<_> = far.machines().iter().map(|machine| (machine.slot, machine.id.clone())).collect();
+        assert_eq!(known, [(3, "c".to_owned())]);
+
+        let window = |number: u32| {
+            let pane = r#"{"session":"a","name":"","order":0,"folder":"/","command":[],"rerun":false,"visited":1,"size":null}"#;
+            format!(r#"{{"number":{number},"pane":{pane},"awake":false,"status":null}}"#)
+        };
+        let news = format!(r#"{{"machine":"c","windows":[{},{}],"gone":[]}}"#, window(7), window(1 << SHIFT | 7));
+        let news: News = serde_json::from_str(&news).unwrap();
+        let numbers = far.with(3, |machine| {
+            machine.take(&news, true);
+            machine.all_details().map(|(pane, _)| pane).collect::<Vec<_>>()
+        });
+        assert_eq!(numbers, Some(vec![Far::pane(3, 7)]), "the other would be a window of the machine 4");
+    }
 
     /// Or the next app would find nothing in the file, and have no tab of any of them.
     #[test]

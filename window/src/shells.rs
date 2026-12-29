@@ -70,6 +70,11 @@ impl Shells {
         self.far()?.order(pane, order(far::number(pane)))
     }
 
+    /// Whether a tab was of a machine at the end of this way before.
+    pub fn went(&self, way: &[Hop]) -> bool {
+        self.far.as_ref().is_some_and(|far| far.went(way))
+    }
+
     /// Goes to a machine: see `Far::visit`.
     pub fn visit_machine(&self, way: Vec<Hop>) -> Outcome<u64> {
         Ok(self.far()?.visit(way))

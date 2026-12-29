@@ -83,6 +83,26 @@ Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, bef
 at once, and then zsh reads your files as always. It has zsh mark where each command begins and ends, with its code
 (OSC 133), where its prompt is, when it wants the rest of a line, and whether a `!` brings back older commands. None of your files change, and what the shell starts sees nothing of it.
 
+## A tab of another machine
+
+A tab is [of another machine](using.md#other-machines) when you say so here: with `sofya --host`, or by typing `sofya` at the end of an ssh. That
+machine can print what `sofya` prints, and say yes to it, so its word alone gets it nothing. Sofya goes there when the keys that you pressed in that
+tab typed the command, on a line that you sent to that ssh a moment ago, or when a tab went there before by the same ssh. What it means:
+
+- **An ssh that you only logged in by stays an ssh.** The machine at its end sees what you type and paste there, as in any terminal, and no more:
+  a file is still its path here, a new tab is of here, and Sofya never connects to it by itself.
+- **A machine where a tab went once is taken at its word from then on.** If somebody else takes it over, your next ssh to it can become its tab without
+  you typing `sofya`. Then, as in any tab of it, a file or a picture that you paste or drop there goes there whole, a tab that you open from it
+  begins there, its sessions are in the panel, and Sofya connects to it at each start for as long as it has a tab. The tab says which machine it's
+  of, by the name that you typed for it.
+- **A machine says itself which one it is,** by a word that it keeps, so that all its names and addresses are one machine. One that you went to before
+  can't say later that it's another that Sofya knows: that is refused, and the tabs of the other stay its own. A machine that you go to for the first
+  time can. The word is no secret: each machine that has a tab hears the one of the machine where the app is. While the one that it names is away,
+  its tabs would then show the new one, under the name that you typed for the new one.
+- What such a tab shows is what that machine sent, cell by cell, and not what a program printed here. Sofya keeps of it only what a screen can
+  have: a size that a window has, a short text in each cell, a picture with the room that its size says and 512 MB for all of them. A machine that
+  somebody took over can still keep the app busy with large screens. It can't run anything here, nor read anything.
+
 ## What another machine copies
 
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
@@ -92,7 +112,7 @@ into a shell.
 ## Files for another machine
 
 What you paste or drop into a tab of another machine [goes there](using.md#in-a-tab-of-another-machine). Only you can begin that, with
-`Command V`, a drop, or `Control V`, and that machine has no way to ask for a file. What it means:
+`Command V`, a drop, or `Control V`, in a tab that is of that machine [because you said so](#a-tab-of-another-machine), and it has no way to ask for a file. What it means:
 
 - **It says itself what runs there.** One that isn't honest could say Claude Code when it's an editor, and your `Control V` there would send the
   picture, or the picture files, in your clipboard, and nothing else. Don't open a tab on a machine that shouldn't have what you copy.

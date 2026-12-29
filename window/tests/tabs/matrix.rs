@@ -2,6 +2,8 @@
 //! of an ssh and by `--host`, and the link cut in the middle. Two users of the container are two machines, `bash` and `zsh`.
 //! `just test-far` prepares all that.
 
+mod printed;
+
 use std::{
     io::{self, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},

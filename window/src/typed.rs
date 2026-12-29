@@ -1,0 +1,156 @@
+//! Whether somebody typed the name of Sofya in a window, on a line that they sent a moment ago. What a program prints can ask for
+//! anything, and only keys that were pressed here say that its user wanted it: see `app/come.rs`.
+
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use sofya_wire::{Action, Key, Request};
+
+/// The command, however its file was reached.
+const NAME: &str = "sofya";
+/// Of a line, in bytes. One that's longer had the name near its beginning, or it's of no use.
+const LONGEST: usize = 512;
+/// How long what was asked for by a line may take to come: a `sofya` at the end of an ssh waits less than this for its window.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// What went to a program from the keyboard since the last Enter, and what that Enter sent.
+pub struct Typed {
+    /// None when it can't be told, as after an arrow, or a paste.
+    line: Option<String>,
+    /// When a line with the name on it was last sent, and which program had the keyboard then, where that can be told.
+    named: Option<(Instant, Option<u32>)>,
+}
+
+impl Default for Typed {
+    fn default() -> Self {
+        Self { line: Some(String::new()), named: None }
+    }
+}
+
+impl Typed {
+    /// Takes note of what goes to the program, which `front` tells.
+    pub fn note(&mut self, request: &Request, now: Instant, front: impl FnOnce() -> Option<u32>) {
+        match request {
+            Request::Text(text) if !text.contains(char::is_control) => self.add(text),
+            // A clipboard has what any program put there.
+            Request::Text(_) | Request::Paste(_) | Request::PasteAnyway(_) => self.line = None,
+            Request::Key(key) if key.action != Action::Release => self.press(key, now, front),
+            _ => {}
+        }
+    }
+
+    /// Whether a line that was sent to the program `front` ran the command, a moment ago at most. What's typed after it changes
+    /// nothing, as the answer takes its time. What's typed at a prompt of here is for a shell, and not for the ssh that comes later.
+    pub fn named(&self, now: Instant, front: Option<u32>) -> bool {
+        self.named.is_some_and(|(when, to)| to == front && now.saturating_duration_since(when) <= PATIENCE)
+    }
+
+    fn add(&mut self, text: &str) {
+        if let Some(line) = &mut self.line {
+            line.push_str(text);
+            if line.len() > LONGEST {
+                self.line = None;
+            }
+        }
+    }
+
+    fn press(&mut self, key: &Key, now: Instant, front: impl FnOnce() -> Option<u32>) {
+        let is_plain = !key.ctrl && !key.alt;
+        match key.code.as_str() {
+            "Enter" | "NumpadEnter" => {
+                if self.line.replace(String::new()).is_some_and(|line| names(&line)) {
+                    self.named = Some((now, front()));
+                }
+            }
+            "KeyC" | "KeyU" if key.ctrl => self.line = Some(String::new()),
+            "Backspace" if is_plain => {
+                self.line.as_mut().and_then(String::pop);
+            }
+            code if ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|held| code.starts_with(held)) => {}
+            _ => match &key.text {
+                Some(text) if is_plain && !text.contains(char::is_control) => self.add(text),
+                _ => self.line = None, // it may have brought back an older line, or moved in this one
+            },
+        }
+    }
+}
+
+/// Whether a line runs the command, as a shell would read it: the first word of one of its parts.
+fn names(line: &str) -> bool {
+    let runs =
+        |part: &str| part.split_whitespace().next().and_then(|word| Path::new(word).file_name()) == Some(NAME.as_ref());
+    line.split(|one| ";&|()".contains(one)).any(runs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: &str, text: Option<&str>, ctrl: bool) -> Request {
+        let (action, text) = (Action::Press, text.map(Into::into));
+        Request::Key(Key { code: code.into(), action, shift: false, ctrl, alt: false, plain: None, text })
+    }
+
+    fn letters(word: &str) -> Vec<Request> {
+        word.chars().map(|one| key("KeyX", Some(&one.to_string()), false)).collect()
+    }
+
+    fn named_after(typed: &[Vec<Request>]) -> bool {
+        let (mut all, now) = (Typed::default(), Instant::now());
+        for request in typed.iter().flatten() {
+            all.note(request, now, || Some(7));
+        }
+        all.named(now, Some(7))
+    }
+
+    #[test]
+    fn only_a_line_that_was_typed_here_with_the_name_on_it_says_that_its_user_asked() {
+        let enter = || vec![key("Enter", None, false)];
+        let text = |text: &str| vec![Request::Text(text.into())];
+        for line in
+            ["sofya", " sofya ", "sofya attach -t garden", "cd deep; sofya", "cd deep&&sofya", "~/.local/bin/sofya new"]
+        {
+            assert!(named_after(&[letters(line), enter()]), "{line}");
+            assert!(named_after(&[text(line), enter()]), "{line}");
+        }
+        assert!(named_after(&[letters("sofyaa"), vec![key("Backspace", None, false)], enter()]));
+        assert!(named_after(&[letters("ls"), vec![key("KeyC", None, true)], letters("sofya"), enter()]));
+        assert!(named_after(&[letters("ls"), enter(), letters("sofya"), enter()]));
+
+        for line in [
+            "",
+            "ls",
+            "sofya-server",
+            "cat sofya.txt",
+            "echo sofya",
+            "printf ']7501;state=clear:id=sofya/come/a1'",
+            "echo 'sofya'",
+        ] {
+            assert!(!named_after(&[letters(line), enter()]), "{line}");
+        }
+        assert!(!named_after(&[letters("sofya")]), "nobody pressed Enter");
+        assert!(
+            named_after(&[letters("sofya"), enter(), letters("ls"), enter()]),
+            "typed while the answer was on its way"
+        );
+        assert!(!named_after(&[vec![Request::Paste("sofya".into())], enter()]), "a paste is what some program copied");
+        assert!(!named_after(&[vec![Request::Paste("so".into())], letters("sofya"), enter()]));
+        assert!(!named_after(&[vec![key("ArrowUp", None, false)], enter()]), "nobody knows which line that was");
+        assert!(!named_after(&[letters("fya"), vec![key("Home", None, false)], letters("so"), enter()]));
+        assert!(!named_after(&[letters("sofy"), vec![key("KeyA", Some("\u{1}"), true)], enter()]));
+        assert!(!named_after(&[vec![Request::Text("a".repeat(LONGEST)), Request::Text(" sofya".into())], enter()]));
+    }
+
+    #[test]
+    fn what_a_line_asked_for_has_to_come_soon_and_from_the_program_that_got_it() {
+        let (mut typed, begun) = (Typed::default(), Instant::now());
+        for request in [letters("sofya"), vec![key("Enter", None, false)]].iter().flatten() {
+            typed.note(request, begun, || Some(7));
+        }
+        assert!(typed.named(begun + PATIENCE, Some(7)));
+        assert!(!typed.named(begun + PATIENCE + Duration::from_millis(1), Some(7)));
+        assert!(!typed.named(begun, Some(8)) && !typed.named(begun, None), "it was for a shell, and an ssh came after");
+    }
+}

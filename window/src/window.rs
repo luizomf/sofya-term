@@ -340,6 +340,7 @@ impl TerminalWindow {
     /// The same, for what is typed: a window that is about to begin on another machine gets it, or this one does after what
     /// is on its way there.
     fn give(&mut self, request: Request) {
+        self.view_mut().note_typed(&request);
         let pane = self.view().pane.number;
         if self.coming.takes(pane) {
             self.coming.hold(request);

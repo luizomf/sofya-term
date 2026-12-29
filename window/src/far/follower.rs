@@ -18,7 +18,7 @@ use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
 use super::{
     Far, Machine, NOBODY, Reach, Told, next,
     pipe::{last_words, refusal},
-    say, share, sweep,
+    place, say, share, sweep,
 };
 
 /// How long to wait before each try, and from then on the last.
@@ -284,19 +284,22 @@ impl Follower {
             return tell(Ok(None));
         }
         let mut machines = self.far.machines();
-        let known = machines.iter().position(|machine| machine.id == news.machine);
-        let index = known.unwrap_or_else(|| {
-            let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
-            machines.push(Machine { slot, id: news.machine.clone(), ..Machine::default() });
-            machines.len() - 1
-        });
+        let index = match place(&mut machines, &self.way, &news.machine) {
+            Ok(index) => index,
+            Err(why) => {
+                drop(machines);
+                return tell(Err(why));
+            }
+        };
         let machine = &mut machines[index];
         (machine.is_used, machine.is_expected) = (true, true);
         let slot = machine.slot;
         let is_there = machine.reach.nudge.is_some() && machine.reach.orders.is_some();
-        if !is_there {
+        if is_there {
+            machine.note_way(&self.way);
+        } else {
             // This is the way that works, whatever there was before.
-            machine.way.clone_from(&self.way);
+            machine.go_by(&self.way);
             machine.reach = Reach { turn: self.turn, nudge: Some(nudge), ..Reach::default() };
         }
         drop(machines);
