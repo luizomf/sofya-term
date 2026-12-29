@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
+    Conversation,
     names::{check_session, name_after, readable},
     place::{Place, make_private, state},
     plain::automatic,
@@ -80,6 +81,10 @@ pub struct Pane {
     pub command: Vec<OsString>,
     /// Whether that runs again when it wakes. Otherwise it's a shell that wakes.
     pub rerun: bool,
+    /// What an agent and its user were at there, until they're done with it. A shell that opens there offers to go on with
+    /// it, and nothing does so by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Conversation>,
     /// When somebody last went to it, in milliseconds since 1970, or 0.
     pub visited: u64,
     /// The columns and rows that it had last.
@@ -292,6 +297,12 @@ impl List {
         };
         let pane = read.unwrap_or_else(|damage| Pane { damage: Some(damage), ..Pane::default() });
         Some(Pane { number, ..pane })
+    }
+
+    /// What there is to go on with in this one.
+    #[must_use]
+    pub fn conversation(&self, number: u32) -> Option<Conversation> {
+        self.file(number)?.conversation
     }
 
     /// What they all say.

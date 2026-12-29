@@ -254,14 +254,18 @@ impl List {
     }
 
     /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
-    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
+    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it. And a
+    /// conversation that somebody didn't go on with yet is something to lose.
     fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())
             && pane.is_some_and(|pane| {
                 let is_shell = pane.command.is_empty() && !pane.kept;
-                (is_shell || pane.covered) && pane.ended.is_none() && is_plain(&panes, &pane.session)
+                (is_shell || pane.covered)
+                    && pane.ended.is_none()
+                    && pane.conversation.is_none()
+                    && is_plain(&panes, &pane.session)
             }))
     }
 

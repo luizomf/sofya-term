@@ -19,7 +19,7 @@ use rustix::{
 };
 use sofya_wire::{COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
-use crate::{List, Pane, own_program};
+use crate::{Agent, List, Pane, own_program};
 
 /// How long a server may take to start, or to leave.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -329,7 +329,10 @@ impl List {
             if let Some([cols, rows]) = how.size {
                 server.arg("--size").arg(format!("{cols}x{rows}"));
             }
-            server.args(how.command);
+            // A command that runs again would begin another conversation, for somebody who comes back to the one it had. Whoever
+            // types there from elsewhere counts on the command, and gives a size.
+            let goes_on = how.size.is_none() && pane.conversation.is_some();
+            server.args(if goes_on { &[] } else { how.command });
             server.stdin(Stdio::null()).stdout(Stdio::null());
             if let Some(folder) = folder {
                 server.current_dir(folder);
@@ -363,8 +366,21 @@ impl List {
     pub fn sleep(&self, number: u32) -> io::Result<bool> {
         let Some(process) = self.process(number) else { return Ok(false) };
         self.keep_folder(number, process)?;
+        self.keep_conversation(number)?;
         self.end(number, process)?;
         Ok(true)
+    }
+
+    /// Writes down the conversation that somebody has there now. Its server does so too, as it goes, unless it's from
+    /// before there was such a thing.
+    pub fn keep_conversation(&self, number: u32) -> io::Result<()> {
+        let shell = self.process(number).and_then(sofya_kernel::child);
+        let front = shell.and_then(sofya_kernel::foreground);
+        let agent = front.and_then(|front| Some((Agent::of(front)?, front)));
+        if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process)) {
+            self.edit(number, |pane| pane.conversation = Some(conversation))?;
+        }
+        Ok(())
     }
 
     /// For the next shell of a pane, before the one that it has ends.

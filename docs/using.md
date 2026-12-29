@@ -9,6 +9,7 @@
 - [Search](#search)
 - [Paste and drop](#paste-and-drop)
 - [Links](#links)
+- [Claude Code, where you left it](#claude-code-where-you-left-it) after a sleep, a crash or a restart
 - [When an agent needs you](#when-an-agent-needs-you), or ended its turn, in a window that you aren't looking at
 - [Notifications and progress](#notifications-and-progress)
 - [Images](#images)
@@ -81,7 +82,8 @@ busy with a loop or a `read` of its own, one that an `exec zsh` began, one where
 one with a line that it has yet to read. If Sofya can't tell what a shell is doing, it goes on. A tab that is closed in its first 3 seconds
 ends once its shell gets to the prompt in that time, since nobody can tell what it runs first from what you typed: a command typed
 there that ends by then goes with the tab, and what it printed too. Sleeping ends the shell and keeps the window in its place, with
-its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
+its name and folder, and going there opens a new shell, with the line that [brings Claude Code back](#claude-code-where-you-left-it)
+if you were talking with it. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
 `sofya new` and `sofya attach` change the tab where you type them, and the session that was there goes on without one. A
@@ -468,6 +470,49 @@ With Command down, a link shows where it goes, and a click opens it. Links whose
 (`example.com/page`) and end as few files do: `docs.rs/x` doesn't. Only sites (`http`, `https`), email
 addresses (`mailto`) and files open, and a file is only shown in its folder. A link of any other kind does
 nothing.
+
+## Claude Code, where you left it
+
+A window slept, or the Mac restarted, with a Claude Code in the middle of something. Go to that window and the way back is already at
+the prompt:
+
+```
+% claude --dangerously-skip-permissions --effort high --resume 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+```
+
+Enter brings the conversation back. There's nothing to install or to turn on, and nothing runs until that Enter: fifty windows
+that wake are fifty lines, not fifty agents.
+
+- **If you want something else, type it.** The first letter, or a paste, takes the line's place. With a space, an arrow or Backspace you
+  edit it instead, to add an option for example.
+- **It waits for you.** Look and leave, sleep again, restart twice: it's there until you send something else in its place, or let go of
+  it with Control C or Control U. If you typed before it came, it comes the next time.
+- **What you quit is over.** After `/exit`, Control C or Control D in Claude Code there's no line. One that was killed, or that crashed, has it
+  the next time that the window wakes. In bash, which doesn't say how a command ended, that's only if the window sleeps within 3 seconds.
+- It's always the last conversation of the window: `/clear` begins another, and an empty one leaves no line. A `claude -p` never does.
+- A command that types there, as [an agent does](#scripts-and-agents), isn't held by the line and doesn't mix with it: the line goes away
+  first. In a window that a command woke there's none, and it comes the next time that you're the one who wakes it.
+- A window from `sofya -e claude` has the line in a shell, where it would have begun a new conversation.
+- In [a tab of another machine](#other-machines) it works the same, by the Sofya that is there.
+- The tab of a terminal that you never named, closed with the line still there, stays in the panel.
+
+Of the options that you gave, the line has the ones that Sofya knows to hold no secret: `--dangerously-skip-permissions`,
+`--allow-dangerously-skip-permissions`, `--permission-mode`, `--model`, `--effort`, `--remote-control` (without its name), `--chrome`, `--no-chrome`,
+`--ide` and `--brief`. The others are neither written down nor there. If one of those is missing, such as `--tools`, so is the permission to
+do anything without asking, and any `--permission-mode` but `plan`, since what you left out may be what kept that safe.
+
+There's no line, and the shell opens as it always did, when:
+
+- another Claude Code has that conversation open by then, or its file is gone, which Claude Code deletes after some weeks;
+- it was with a model that isn't Claude, which takes more than the line has;
+- another program started Claude Code: a script of yours, or a launcher;
+- your shell sets `CLAUDE_CONFIG_DIR` by itself, where Sofya doesn't see it;
+- the shell isn't zsh, fish or bash, or another one that edits its line.
+
+Sofya reads which conversation it is in the files that Claude Code keeps in `~/.claude`. Nobody promised that those stay as they are: if
+a new version changes them, the lines stop coming, and `claude --resume` is there as always. Other agents have none yet.
+
+A window from before Sofya did this has the line after a sleep or a quit, and not after a crash.
 
 ## When an agent needs you
 

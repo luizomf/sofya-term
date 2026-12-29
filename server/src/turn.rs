@@ -385,6 +385,11 @@ impl Turn {
         matches!(self.stage, Stage::Prompt | Stage::Open)
     }
 
+    /// Whether the shell says how each command ended.
+    pub const fn marks(&self) -> bool {
+        !matches!(self.stage, Stage::Unmarked)
+    }
+
     pub const fn is_open(&self) -> bool {
         matches!(self.stage, Stage::Open)
     }

@@ -103,6 +103,12 @@ fn leave(leftovers: Vec<Server>) {
 /// Ends what the question said nothing of, as the app leaves. One of a tab only sleeps, as the others did, and so does
 /// one that can't leave the list. What began to run since then goes on: nobody was asked about it.
 pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
+    // The Mac may be about to go, and the server of an older build writes down no conversation.
+    for pane in list.read().unwrap_or_default() {
+        if let Err(error) = list.keep_conversation(pane.number) {
+            eprintln!("%{} won't offer to go on with what was said there: {error}", pane.number);
+        }
+    }
     let leftovers = mem::take(&mut *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner));
     let end = |server: &Server| {
         let is_gone = !tabs.contains(&server.pane) && list.end_plain(server.pane)?;

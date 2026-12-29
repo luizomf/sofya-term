@@ -7,6 +7,7 @@
 // The server changes the list too, and a panic there takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+mod conversation;
 mod list;
 #[cfg(target_os = "macos")]
 mod login;
@@ -21,6 +22,7 @@ mod tabs;
 mod target;
 pub mod text;
 
+pub use conversation::{Agent, Conversation};
 pub use list::{List, Pane, current, entry, index, last, replace, session, sessions};
 pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};

@@ -2,6 +2,7 @@
 //! until one of them has something to say.
 
 mod commands;
+mod offer;
 mod taken;
 
 use std::{
@@ -58,6 +59,7 @@ use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Sc
 use crate::{
     Outcome,
     client::{Client, Errand},
+    conversation::Talk,
     draft::Draft,
     image_files::ImageFiles,
     kept::Kept,
@@ -141,6 +143,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// never began: then it stays there, asleep, as when no window came. With a size it starts without one.
 pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>, kept: &mut Kept) -> Outcome<()> {
     let mut clients = vec![];
+    let comes = size.is_none();
     let (size, colors) = match size {
         Some([cols, rows]) => (Size { cols, rows, cell: CELL }, None),
         None => match first_window(listener, &mut clients)? {
@@ -155,6 +158,8 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         _ => Runs::Command,
     };
     let mut session = Session::new(pty, size, colors.as_ref(), clients, kept, runs)?;
+    // With a size it was opened by a command, for something else.
+    session.talk = Talk::new(session.kept.list.conversation(session.kept.pane), comes && command.is_empty());
     while let Some(trouble) = session.play(listener, command, pts)? {
         match session.ask(listener, &trouble)? {
             Some(next) => pts = next,
@@ -620,6 +625,7 @@ struct Session<'a> {
     too_many: bool,
     /// For those who don't look.
     watched: Watched,
+    talk: Talk,
     kept: &'a mut Kept,
 }
 
@@ -712,6 +718,7 @@ impl<'a> Session<'a> {
             search: None,
             too_many: false,
             watched: Watched::default(),
+            talk: Talk::default(),
             kept,
         };
         if let Some(colors) = colors {
@@ -820,6 +827,7 @@ impl<'a> Session<'a> {
             self.grant()?;
             // What was typed goes first: who waits for a turn gets it once nothing else is on its way.
             self.write()?;
+            self.offer()?;
             self.attend()?;
             self.write()?;
             self.animate()?;
@@ -854,6 +862,7 @@ impl<'a> Session<'a> {
                 .into_iter()
                 .chain(self.watched.wait())
                 .chain(self.kept.wait())
+                .chain(self.talk.wait())
                 .chain(tick)
                 .chain(progress)
                 .chain(picture)
@@ -1177,8 +1186,14 @@ impl<'a> Session<'a> {
         if bytes.is_empty() {
             return Ok(());
         }
-        self.outgoing.push(&bytes);
         let types = types(key);
+        if types && who == Giver::Window {
+            if gives(key, &bytes) && self.is_too_soon() {
+                return Ok(());
+            }
+            self.touch_offer(&bytes);
+        }
+        self.outgoing.push(&bytes);
         let breaks = who == Giver::Window && types && self.breaks_line(key, &bytes)?;
         let gives = !breaks && gives(key, &bytes);
         if gives {
@@ -1188,6 +1203,9 @@ impl<'a> Session<'a> {
         }
         if gives || lets_go(key) {
             (self.line, self.has_text) = (Line::None, false);
+            if who == Giver::Window {
+                self.move_on();
+            }
         } else if types && who == Giver::Window && !self.begins_nothing(key) {
             self.begin_line();
         }
@@ -1196,6 +1214,9 @@ impl<'a> Session<'a> {
 
     /// The same characters as if each was typed.
     fn write_text(&mut self, text: &str, who: Giver) -> Outcome<()> {
+        if who == Giver::Window {
+            self.touch_offer(text.as_bytes());
+        }
         self.outgoing.push(text.as_bytes());
         self.follow_text(text, false, who)?;
         self.typed()
@@ -1210,6 +1231,9 @@ impl<'a> Session<'a> {
             Ok(_) => {}
             Err(libghostty_vt::Error::Rejected) => return Ok(false),
             Err(error) => return Err(error.into()),
+        }
+        if who == Giver::Window {
+            self.withdraw_offer();
         }
         // Now, and not with the answers of the terminal, or a key would come before it.
         let say = mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.say);
@@ -1227,6 +1251,9 @@ impl<'a> Session<'a> {
         self.has_text &= !gives;
         if who == Giver::Window {
             self.note_hand(text.ends_with('\\'))?;
+        }
+        if gives && who == Giver::Window {
+            self.move_on();
         }
         if gives && text.ends_with(['\r', '\n']) {
             self.line = Line::None;
@@ -1371,13 +1398,14 @@ impl<'a> Session<'a> {
     /// Tells those who watch how the shell is, if that changed. When no window shows it, they also hear it
     /// ring, and what it has to say.
     fn tell_watchers(&mut self) -> Outcome<()> {
-        if self.watched.is_due() {
+        if self.watched.is_due() || self.talk.wait().is_some_and(|wait| wait.is_zero()) {
             let title = String::from_utf8_lossy(self.terminal.title()?).into_owned();
             let shown = self.is_shown();
             self.front(); // which may be another since the last thing that was printed
             self.watched.look(self.leader, tcgetpgrp(&self.pty).ok(), title, shown);
+            self.follow_talk(Instant::now());
             let folder = self.watched.status.folder.as_deref().map(Path::new);
-            self.kept.note(folder, [self.size.cols, self.size.rows]);
+            self.kept.note(folder, [self.size.cols, self.size.rows], self.talk.conversation.as_ref());
             if !shown {
                 let effects = self.terminal.effect_handler_mut::<Effects>()?;
                 let rang = mem::take(&mut effects.rang).then_some(Reply::Bell);

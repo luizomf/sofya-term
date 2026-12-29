@@ -95,6 +95,11 @@ The name, the folder and the command of each window are in `~/.local/state/sofya
 enter, until the window ends. A password in the arguments of `sofya -e` is there too, and what `sofya -e`
 began with runs again when that window wakes. What `sofya new-window -e NAME=VALUE` gives a command isn't
 written down. The code that a window's command ended with stays for a day, with the number of the window and nothing else.
+Which conversation of Claude Code you were at in a window is there too, by its number, with the options that
+[Sofya knows](using.md#claude-code-where-you-left-it) and nothing else of that command line, until you're done with it. To know that,
+Sofya reads the names and the beginning of the files in `~/.claude`, and what is said there goes nowhere.
+What limited Claude Code from outside its options, such as a sandbox, a program that started it or a variable, isn't in the line that brings it
+back: look before you press Enter.
 What was sent here from another machine is in `files` there for a week.
 
 ## Images

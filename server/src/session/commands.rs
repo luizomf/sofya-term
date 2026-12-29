@@ -117,7 +117,9 @@ impl Session<'_> {
                 let output = Printed { from: words::mark(&self.terminal)?, to: None };
                 self.before = mem::replace(&mut self.output, output);
             }
-            Mark::End(_) => {
+            Mark::End(code) => {
+                self.talk.end(code);
+                self.kept.note_conversation(self.talk.conversation.as_ref());
                 self.expands = false; // until it says so again
                 self.draft.was_seen = false;
                 if self.output.from.is_some() && self.output.to.is_none() {
@@ -178,7 +180,7 @@ impl Session<'_> {
 
     /// Whether there's something typed that no program has read. In a terminal that gives them whole lines, only those
     /// count.
-    fn is_unread(&self) -> bool {
+    pub(super) fn is_unread(&self) -> bool {
         let flags = i32::try_from((OFlags::NOCTTY | OFlags::NONBLOCK).bits()).unwrap_or(0);
         // Not kept open: it would seem in use after its last program is gone.
         let tty = File::options().read(true).custom_flags(flags).open(&self.tty);
@@ -349,6 +351,7 @@ impl Session<'_> {
             self.draft.by_hand = None; // it was free, and what's there from now on is a command's
         }
         let who = Giver::Command;
+        self.withdraw_offer();
         // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
         // may want what zsh makes of it, and has the line before them.
         let is_first = self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true);

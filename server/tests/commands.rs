@@ -20,6 +20,8 @@ use sofya_wire::{
     VERSIONS, pack,
 };
 
+#[path = "commands/conversations.rs"]
+mod conversations;
 #[path = "commands/drafts.rs"]
 mod drafts;
 #[path = "commands/outputs.rs"]

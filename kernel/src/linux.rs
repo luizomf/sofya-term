@@ -14,6 +14,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// What the number of any terminal in `/dev/pts` begins with.
@@ -27,6 +28,8 @@ struct Stat {
     terminal: Option<i32>,
     /// Of its terminal.
     foreground: Option<u32>,
+    /// In ticks of the clock since the machine did.
+    began: u64,
 }
 
 fn stat(pid: u32) -> Option<Stat> {
@@ -40,7 +43,19 @@ fn parse(stat: &str) -> Option<Stat> {
     let group = rest.next()?.parse().ok()?;
     let terminal = rest.nth(1)?.parse().ok().filter(|terminal| *terminal != 0); // past its session
     let foreground = rest.next()?.parse().ok().filter(|group| *group > 0);
-    Some(Stat { parent, group, terminal, foreground })
+    let began = rest.nth(13)?.parse().ok()?;
+    Some(Stat { parent, group, terminal, foreground, began })
+}
+
+/// When a process began, to a second or so.
+#[must_use]
+pub fn began(pid: u32) -> Option<SystemTime> {
+    let ticks = stat(pid)?.began;
+    // SAFETY: it only answers with a number.
+    let in_a_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    let machine = fs::read_to_string("/proc/stat").ok()?;
+    let machine: u64 = machine.lines().find_map(|line| line.strip_prefix("btime "))?.trim().parse().ok()?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(machine + ticks.checked_div(in_a_second)?))
 }
 
 /// All that run, the oldest first unless the numbers began again.
@@ -240,9 +255,11 @@ mod tests {
 
     #[test]
     fn a_name_can_have_anything_in_it() {
-        let Stat { parent, group, terminal, foreground } = parse("12 (a) b (c d) S 3 4 5 34816 6 4194560 1").unwrap();
-        assert_eq!((parent, group, terminal, foreground), (3, 4, Some(34816), Some(6)));
-        let Stat { terminal, foreground, .. } = parse("12 (sh) S 3 4 5 0 -1 4194560 1").unwrap();
+        let rest = "4194560 1 0 0 0 2 3 0 0 20 0 1 0 98765 4096";
+        let stat = parse(&format!("12 (a) b (c d) S 3 4 5 34816 6 {rest}")).unwrap();
+        assert_eq!((stat.parent, stat.group, stat.terminal, stat.foreground), (3, 4, Some(34816), Some(6)));
+        assert_eq!(stat.began, 98765);
+        let Stat { terminal, foreground, .. } = parse(&format!("12 (sh) S 3 4 5 0 -1 {rest}")).unwrap();
         assert_eq!((terminal, foreground), (None, None), "it has no terminal");
         assert_eq!(
             [34816, 34839, 1_083_401, 1025].map(split),

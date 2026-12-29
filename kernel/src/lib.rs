@@ -7,7 +7,7 @@ mod mac;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Changes, Notices, arguments, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
+    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
     write_before,
 };
 #[cfg(target_os = "macos")]
@@ -120,11 +120,14 @@ mod tests {
         assert_eq!(child(std::process::id()), Some(sleep.id()));
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
+        let age = began(sleep.id()).unwrap().elapsed().unwrap_or_default(); // a Linux may say a moment that's to come
+        assert!(age < Duration::from_secs(60), "{age:?}");
         let file = fs::canonicalize("/bin/sleep").unwrap(); // which may be a link
         assert_eq!(program(sleep.id()), Some(file));
         sleep.kill().unwrap();
         sleep.wait().unwrap();
         assert_eq!((cwd(sleep.id()), program(sleep.id()), foreground(sleep.id())), (None, None, None), "it's gone");
+        assert_eq!(began(sleep.id()), None);
         fs::remove_dir(&place).unwrap();
     }
 
