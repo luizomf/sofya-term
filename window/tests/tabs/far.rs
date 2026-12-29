@@ -460,6 +460,15 @@ fn the_session_before_may_be_in_the_tab_of_another_machine_by_the_same_name() {
     until("and there again", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
     assert_eq!(app.place(), there.home());
     app.until_tabs("each in its own tab", &tabs);
+
+    app.say("prefix 7 x");
+    there.until_awake("it sleeps", &[]);
+    until("where one was before it", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+    assert_eq!(app.place(), here);
+    app.until_tabs("and its tab stays", &tabs);
+    app.say("prefix 37 L");
+    there.until_awake("to go back wakes it", &[1]);
+    assert_eq!(app.place(), there.home());
 }
 
 #[test]

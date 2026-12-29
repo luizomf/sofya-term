@@ -381,12 +381,11 @@ impl App {
     fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
         let mut panes = self.list.read()?;
         let Some(slept) = panes.iter().find(|pane| pane.number == slept).cloned() else { return Ok(()) };
-        panes.retain(|pane| machine_of(pane.number) == machine_of(slept.number));
         if self.keeper.is_none() {
             panes.retain(|pane| pane.session == slept.session); // another app may show the others
         }
-        let next = back::after_sleep(&panes, &slept, &self.taken(&panes), |pane| self.list.is_awake(pane));
-        next.map_or(Ok(()), |next| self.show(events, next, Some(slept.number)))
+        let next = back::after_sleep(&panes, &slept, |pane| self.list.is_awake(pane));
+        next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, slept.number))))
     }
 
     /// Goes to the session where somebody was before the one of this pane, if there's one: to its tab, if it has one.
@@ -394,7 +393,7 @@ impl App {
         let panes = self.list.read()?;
         let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
         let next = back::before(&panes, &here.session, |pane| self.list.is_awake(pane));
-        next.map_or(Ok(()), |next| self.show(events, next, Some(from)))
+        next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, from))))
     }
 
     /// Goes from a session to the terminal that this tab was before it, or to a new one in the same folder if it never

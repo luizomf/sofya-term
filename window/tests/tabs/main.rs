@@ -486,19 +486,18 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("the last that is awake, in the same tab", &[first, "b"], 1);
     assert!(app.list.process(4).is_none() && app.list.has(4));
     app.say("prefix 37 L");
-    app.until("where it was, which wakes since all of it sleeps", &["c", "b"], 4);
+    app.until("the one before that is awake, in its own tab", &[first, "b"], 3);
+    assert!(app.list.process(4).is_none(), "and that one sleeps on");
 
     // Whoever types fast doesn't wait for the tab to change.
     app.until_the_shell_answers();
-    let before = app.list.process(4);
+    app.type_in("a -t c");
+    app.until("to go there wakes it", &[first, "c"], 4);
+    app.until_the_shell_answers();
     app.say("prefix 7 x");
     app.say("prefix 37 L");
-    let end = Instant::now() + PATIENCE;
-    while app.list.process(4).is_none_or(|now| Some(now) == before) {
-        assert!(Instant::now() < end, "the second is lost: {:?}", app.tabs());
-        thread::sleep(Duration::from_millis(20));
-    }
-    app.until("there and back", &["c", "b"], 4);
+    app.until("to the one before, and from there to the one before that", &[first, "b"], 1);
+    assert!(app.list.process(4).is_none());
 }
 
 /// A tmux at the other side has to hear it, and there's nobody else for it while an ssh only shows a prompt.

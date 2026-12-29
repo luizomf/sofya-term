@@ -95,13 +95,13 @@ tab that never was a terminal, or whose terminal ended, gets a new one in the sa
 
 `sofya attach -t %17` shows a tab that is only a terminal in another, and gives it no name: it goes on being one.
 
-A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, in the same
-tab. If there's none, it takes you to one of this session where you never were, such as those of `new-window -d`, and
-then to what another tab shows. With nothing awake you stay. When the last window of a session ends, its tab goes back
-the same way. One that never had another session closes instead, unless it's the only tab.
+A window that you put to sleep takes you to the last one you were in that is awake, whatever its session, tab or
+machine. If there's none, it takes you to one of this machine where you never were, such as those of `new-window -d`, and
+of this session first. With nothing awake you stay. When the last window of a session ends, its tab goes back to the last
+one of the same machine that no other tab shows. One that never had another session closes instead, unless it's the only tab.
 
-Going to a session, by its name or back to it, shows the last window you were in that is awake. One that you put to
-sleep wakes when you go to that window, or when the whole session sleeps.
+Going to a session by its name shows the last window you were in that is awake, and `L` goes to the last of any other
+session. One that you put to sleep wakes when you go to that window, or when there's no other to go to.
 
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
