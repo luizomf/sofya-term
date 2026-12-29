@@ -65,6 +65,8 @@ impl Typed {
                 }
             }
             "KeyC" | "KeyU" if key.ctrl => self.line = Some(String::new()),
+            // The line stays as it is: one clears the screen around it, and the other ends a shell only where there's none.
+            "KeyL" | "KeyD" if key.ctrl && !key.alt => {}
             "Backspace" if is_plain => {
                 self.line.as_mut().and_then(String::pop);
             }
@@ -118,6 +120,11 @@ mod tests {
         assert!(named_after(&[letters("sofyaa"), vec![key("Backspace", None, false)], enter()]));
         assert!(named_after(&[letters("ls"), vec![key("KeyC", None, true)], letters("sofya"), enter()]));
         assert!(named_after(&[letters("ls"), enter(), letters("sofya"), enter()]));
+        let control = |code: &str| vec![key(code, None, true)];
+        assert!(named_after(&[control("KeyD"), letters("sofya"), enter()]), "that ended a shell, in the ssh");
+        assert!(named_after(&[letters("so"), control("KeyL"), letters("fya"), enter()]), "the line is as it was");
+        assert!(!named_after(&[vec![key("ArrowUp", None, false)], control("KeyL"), enter()]), "known or not");
+        assert!(!named_after(&[letters("q"), letters("sofya"), enter()]), "a pager took that key, and only it knows");
 
         for line in [
             "",

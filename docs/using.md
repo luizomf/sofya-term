@@ -276,7 +276,8 @@ same, one step further, and one back to where you are makes the tab one of here 
 
 The first time that a tab goes to a machine this way, type `sofya` out, at the keyboard: Sofya goes by the keys that you pressed, since that machine
 could print the same by itself. If it came from the history, a completion, an alias or a paste, `sofya` says so after 3 seconds, and goes on once you
-type it there and press Enter. Any of those does it from then on, by the same ssh, and `sofya --host` always does.
+type it there and press Enter. So it does when the line began with a key that a program took by itself, as the `q` that leaves a pager, or
+after an Escape. Any of those does it from then on, by the same ssh, and `sofya --host` always does.
 [Why](permissions.md#a-tab-of-another-machine).
 
 A machine that already has tabs here by a name of its own keeps that way. Type `sofya` in an ssh that got to it through another machine, and
