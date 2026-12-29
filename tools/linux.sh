@@ -43,11 +43,10 @@ git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! 
     tar -xmf - -C /src # dated now, since cargo goes by dates: a rebase during a build would leave it with what was built before
     adduser -D me # root may do what a user may not
     chown -R me /src /target /usr/local/cargo
-    # The library checks itself in a debug build, and a flood of output then takes seconds.
     exec su me -c "set -e
       cd /src
       export PATH=/target/zig-$zig:/usr/local/cargo/bin:$PATH CARGO_TARGET_DIR=/target CARGO_HOME=/usr/local/cargo
-      export LANG=C.UTF-8 LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast
+      export LANG=C.UTF-8
       crates=\"-p sofya-cli -p sofya-kernel -p sofya-panes -p sofya-responsible -p sofya-server -p sofya-wire\"
       [ $ONLY != build ] || exec cargo build --release --locked -p sofya-cli -p sofya-server
       cargo build --locked \$crates
