@@ -146,6 +146,8 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     thread::sleep(LONG_ENOUGH);
     assert_eq!(app.called().len(), 4, "it would be in the recording");
     fs::remove_file(app.folder.join("watched")).unwrap();
+    far::until("once it's over", || app.called().len() == 5, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[4], call);
 
     // One that nobody but commands ever gave anything.
     let (agent, theirs) = (app.folder.join("agent"), app.folder.join("theirs"));
@@ -154,7 +156,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.run(&["type", "-t", "work", "--enter", "--no-wait", "ask now"]);
     until_logged(&theirs, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 4, "that's for whoever typed it");
+    assert_eq!(app.called().len(), 5, "that's for whoever typed it");
 }
 
 /// Here and on another machine, both in windows that somebody left.

@@ -164,6 +164,8 @@ pub struct TerminalWindow {
     given: Vec<u32>,
     /// Those that they had in front of them, and left. The same.
     left: Vec<u32>,
+    /// What programs have to say to its user. The same.
+    notices: Vec<notice::Notice>,
     signs: HashMap<u32, Sign>,
     composing: String,
     pace: Option<LineWriter<File>>,
@@ -263,6 +265,7 @@ impl TerminalWindow {
             touched: now,
             given: vec![],
             left: vec![],
+            notices: vec![],
             signs: HashMap::new(),
             composing: String::new(),
             pace: None,
@@ -416,6 +419,10 @@ impl TerminalWindow {
 
     pub fn take_given(&mut self) -> Vec<u32> {
         mem::take(&mut self.given)
+    }
+
+    pub fn take_notices(&mut self) -> Vec<notice::Notice> {
+        mem::take(&mut self.notices)
     }
 
     pub fn take_left(&mut self) -> Vec<u32> {
@@ -912,7 +919,8 @@ impl TerminalWindow {
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
-        notice::show(view.pane.number, title, own, &body);
+        let (title, subtitle) = (title.to_owned(), own.to_owned());
+        self.notices.push(notice::Notice { pane: view.pane.number, title, subtitle, body, calls: false });
     }
 
     /// What was dragged into the window is for whoever has the keyboard.

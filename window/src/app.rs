@@ -33,7 +33,8 @@ use crate::{
     keys::{Shortcut, without_window},
     leftover::Leftovers,
     link::News,
-    memory, notice,
+    memory,
+    notice::{self, Board, Notice, Room},
     painter::Gpu,
     quit::{Fate, before_quitting, end_leftovers, end_same},
     report,
@@ -142,6 +143,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         error: None,
         damaged: HashSet::new(),
         calls: Calls::default(),
+        board: Board::default(),
         followed: HashSet::new(),
     };
     events.run_app(&mut app)?;
@@ -185,6 +187,7 @@ struct App {
     damaged: HashSet<u32>,
     /// What agents do for the user, in any window.
     calls: Calls,
+    board: Board,
     /// The panes of this machine that tell of it.
     followed: HashSet<u32>,
 }
@@ -457,27 +460,12 @@ impl App {
         }
     }
 
-    /// Has `calls.rs` hear what an agent rings and notifies for. Gives back what's of any other program.
-    fn take_word(&mut self, link: u64, news: News) -> Option<News> {
-        let word = match &news {
-            News::Bell => Heard::Word(String::new()),
-            News::Notice(notice) => Heard::notice(notice.clone()),
-            _ => return Some(news),
-        };
-        let pane = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link))?.pane.number;
-        if self.calls.takes_words(pane) {
-            self.hear_agent(pane, Some(word));
-            return None;
-        }
-        self.calls.let_through(pane);
-        Some(news)
-    }
-
     /// Takes what its user did in the windows: what they gave to an agent, and what they had in front of them.
     fn note_hands(&mut self) {
         for window in &mut self.windows {
             for pane in window.take_left() {
                 self.calls.see(pane, Instant::now());
+                self.board.see(pane, Instant::now());
             }
             for pane in window.take_given() {
                 self.calls.give(pane, Instant::now());
@@ -488,18 +476,36 @@ impl App {
     /// Calls its user for the agents that ended or need them, where nobody looks, and marks those.
     fn look_after_agents(&mut self) {
         self.note_hands();
-        let eyes = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
-        for (pane, what) in self.calls.look(&eyes, Instant::now()) {
-            self.call(pane, &what);
+        let now = Instant::now();
+        let eyes: HashMap<_, _> = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
+        for (pane, touched) in &eyes {
+            self.board.see(*pane, *touched);
         }
+        let said: Vec<_> = self.windows.iter_mut().flat_map(TerminalWindow::take_notices).collect();
+        let calls = self.calls.look(&eyes, now);
+        let calls: Vec<_> = calls.into_iter().filter_map(|(pane, what)| self.call(pane, &what)).collect();
+        for notice in said.into_iter().chain(calls) {
+            self.board.add(notice, now);
+            self.show_notice(now);
+        }
+        self.show_notice(now); // one that waited
         let signs = self.calls.signs();
         self.windows.iter_mut().for_each(|window| window.show_signs(&signs));
     }
 
-    /// Tells its user what an agent there wants. The window may have no tab, and then nothing here knows what it's called.
-    fn call(&self, pane: u32, what: &str) {
+    /// Shows what there is to show, if the screen is its user's alone.
+    fn show_notice(&mut self, now: Instant) {
+        let Some((notice, loud)) = self.board.take(Room::now, now) else { return };
+        notice::show(&notice, loud);
+        if notice.calls {
+            self.windows.first().into_iter().for_each(TerminalWindow::jump);
+        }
+    }
+
+    /// What to tell its user of an agent there. The window may have no tab, and then nothing here knows what it's called.
+    fn call(&self, pane: u32, what: &str) -> Option<Notice> {
         let panes = self.list.read().unwrap_or_default();
-        let Some(pane) = panes.iter().find(|one| one.number == pane) else { return };
+        let pane = panes.iter().find(|one| one.number == pane)?;
         let mut view = View::new(pane.clone());
         let known = self.list.known(pane.number);
         let status = known.as_ref().and_then(|known| known.status.clone());
@@ -509,10 +515,8 @@ impl App {
         let named = || format!("{}:{} · {}", far::name(&pane.session), index(&panes, pane), view.label());
         let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
         let place = known.map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
-        let title = view.own_title().unwrap_or_default();
-        if notice::show(pane.number, &place, title, &one_line(what)) {
-            self.windows.first().into_iter().for_each(TerminalWindow::jump);
-        }
+        let subtitle = view.own_title().unwrap_or_default().into();
+        Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
     }
 
     /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells
@@ -807,7 +811,9 @@ impl ApplicationHandler<AppEvent> for App {
             }
             AppEvent::Link(link, news) => {
                 let over = matches!(news, News::Over(_));
-                let mut news = self.take_word(link, news);
+                let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
+                let pane = view.map(|view| view.pane.number);
+                let mut news = self.calls.take(pane, news, Instant::now());
                 for window in &mut self.windows {
                     let Some(said) = news.take() else { break };
                     news = window.hear(link, said);
@@ -894,7 +900,7 @@ impl ApplicationHandler<AppEvent> for App {
         self.save();
         self.look_after_agents();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
-        let next: Option<Instant> = windows.chain(self.calls.due()).min();
+        let next: Option<Instant> = windows.chain(self.calls.due()).chain(self.board.due(Instant::now())).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

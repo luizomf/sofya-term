@@ -431,15 +431,17 @@ calls: macOS shows a notification with a sound, the panel marks the window, and 
 notification goes there. It's the same for a window of [another machine](#other-machines) that has a tab here, and for one with no
 tab.
 
-An agent is yours once you gave it something with an Enter of your own, in this app. Each Enter is worth one call:
+An agent is yours once you gave it something with an Enter of your own, in this app. Each Enter is worth two calls at most, for its
+first answer and for the end of all that came of it:
 
 | | |
 | --- | --- |
 | It asks something: a permission, a question, to sign in | calls at once, whatever it was doing |
 | It answered, or failed, a minute or more after your last Enter there | calls at once |
 | The same, sooner than that | the marks, and it calls when the minute is over, if you haven't been there |
-| It answered, and something that it began still runs | the same two, [once it says so](#an-answer-with-work-still-going-on) |
-| It goes on by itself after that, as when a part of it is done, or a command typed something there, and ends again | only the marks |
+| It answered, and something that it began still runs | the same two, [once it says so](#an-answer-with-work-still-going-on), and again when all of that is done, if you haven't been there since |
+| It says something between those two, as when a part of it is done | only the marks |
+| It goes on by itself after all that, or a command typed something there, and ends again | only the marks |
 | You have that window in front of you | nothing, unless you touch neither the keyboard nor the mouse there for two minutes: then you're somewhere else, and it calls |
 | An agent that only commands gave something to, as another agent does with `sofya type` or `sofya new-window` | nothing, not even for a question: it's for whoever typed it |
 | A build, or any other program that doesn't say how it is | nothing: it can ring by itself, as in `just test; printf '\a'` |
@@ -448,8 +450,9 @@ An agent is yours once you gave it something with an Enter of your own, in this 
 With the same window in a tab on two Macs, the one where you typed calls.
 
 **No sound** comes while a program listens to a microphone, as in a recording or a call, nor on a Mac that nobody touched for half an hour. While
-the screen is recorded or shared, by any app, there's no notification at all, only the marks. This goes for
-[what programs notify](#notifications-and-progress) too. A recording of the screen and of what the Mac plays, with no microphone, counts only as
+the screen is recorded or shared, by any app, nothing shows but the marks, and when that's over the newest of what came meanwhile does, if you
+haven't seen it. After three hours of that it shows, without a sound. This goes for
+[what programs notify](#notifications-and-progress) too. Sofya knows of the screen only as
 long as macOS tells of it, [which it doesn't promise](permissions.md#who-records-the-screen). On Linux nothing tells of any of this, and it's for the desktop to keep quiet. The rest is for macOS to decide: a Focus, such as Sleep, keeps
 Sofya quiet, and System Settings, Notifications has its sound.
 
@@ -467,7 +470,7 @@ it only says that it works, though it has answered you. It has a hook for the en
 }
 ```
 
-It says so each time, and Sofya decides whether that's worth a call. Any agent can do the same: a bell or a notification (OSC 9 or 777) of one
+It says so each time, and Sofya decides whether that's worth a call. A `claude -p` that a script or an agent runs there tells nothing of itself. Any agent can do the same: a bell or a notification (OSC 9 or 777) of one
 that works is taken for an answer. Without the hook, Claude Code tells of an answer a minute late when only commands still run, and when subagents do
 it calls once they are all done.
 
