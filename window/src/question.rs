@@ -1,26 +1,19 @@
 //! What the user is asked before something that can't be undone.
 
-use sofya_app::ask;
-
-use crate::tab::one_line;
+use crate::{system::confirm, tab::one_line};
 
 /// How much of a paste is shown.
 const LINES: usize = 8;
 const COLUMNS: usize = 80;
 
-/// Enter says yes, and Escape no.
-pub fn confirm(question: &str, details: &str, yes: &str) -> bool {
-    ask(question, details, &[yes]).is_some()
-}
-
-/// Whether to paste this into a program that takes each line for a command.
-pub fn confirm_paste(text: &str) -> bool {
+/// Whether to paste this into a program that takes each line for a command. `later` is as in `confirm`.
+pub fn confirm_paste(text: &str, later: impl FnOnce() + Send + 'static) -> bool {
     let question = match text.lines().count() {
         1 => "Paste this line and run it?".into(),
         lines => format!("Paste these {lines} lines and run them?"),
     };
     let why = "This program can't tell a paste from typing, so each line runs as soon as it arrives.";
-    confirm(&question, &format!("{why}\n\n{}", preview(text)), "Paste")
+    confirm(&question, &format!("{why}\n\n{}", preview(text)), "Paste", later)
 }
 
 /// Its beginning, as it can be read.

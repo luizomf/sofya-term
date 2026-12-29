@@ -1,0 +1,228 @@
+//! What a Linux desktop has for the app and its windows, on Wayland, and all that they know of it. `../system.rs` has
+//! the same names, for a Mac.
+
+#[path = "canvas.rs"]
+mod canvas;
+#[path = "desktop.rs"]
+mod desktop;
+#[path = "grip.rs"]
+mod grip;
+#[path = "picture.rs"]
+mod picture;
+#[path = "pieces.rs"]
+mod pieces;
+
+use std::{
+    cell::RefCell,
+    fs,
+    io::{self, IsTerminal as _},
+    path::PathBuf,
+    process::{Command, ExitStatus, Stdio},
+    sync::{Arc, LazyLock},
+    thread,
+};
+
+use sofya_clipboard::Clipboard;
+use sofya_panes::replace;
+use winit::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    event_loop::{ActiveEventLoop, EventLoop},
+    platform::wayland::{EventLoopBuilderExtWayland as _, WindowAttributesExtWayland as _},
+    window::{Window, WindowAttributes},
+};
+
+pub use canvas::{Canvas, FORMAT, Fate};
+pub use desktop::{notify, when_clicked, when_it_wakes};
+pub use grip::Grip;
+pub use picture::copied_picture;
+use pieces::pieces;
+pub use pieces::{Piece, typed};
+
+use crate::{Outcome, open::Target, painter::Gpu, tab::AppEvent};
+
+/// What to call this machine.
+pub const MACHINE: &str = "this computer";
+/// Whether a window opens with its title bar. The desktop's own has what moves it, and its edges what resizes it.
+pub const BAR: bool = true;
+/// By which the desktop knows the app: its file for the menu has the same name.
+const APP: &str = "io.github.luizomf.sofya-term";
+
+/// A question to ask before the app quits. The answer is whether it may.
+pub type Question = Box<dyn FnOnce() -> bool>;
+
+thread_local! {
+    /// As long as the app runs.
+    static CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
+}
+
+pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
+    let made = EventLoop::with_user_event().with_wayland().build();
+    made.map_err(|error| format!("a window needs a desktop on Wayland: {error}").into())
+}
+
+/// Before the first window.
+pub fn begin(events: &ActiveEventLoop) {
+    CLIPBOARD.set(Clipboard::new(events.owned_display_handle()));
+}
+
+pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
+    attributes.with_name(APP, "").with_decorations(BAR)
+}
+
+/// What is dragged into a window doesn't get here: winit 0.30 knows nothing of that on Wayland.
+pub fn dress_new(_: &Window, take_drop: impl Fn(Vec<Piece>) + 'static) {
+    drop(take_drop);
+}
+
+/// The desktop has its own colors for the bar.
+pub const fn dress(_: &Window) {}
+
+/// Has an input method forget what it was composing.
+pub fn stop_composing(window: &Window) {
+    window.set_ime_allowed(false);
+    window.set_ime_allowed(true);
+}
+
+/// Shows the bar, or hides it.
+pub fn set_bar(window: &Window, shows: bool) -> bool {
+    window.set_decorations(shows);
+    true
+}
+
+/// Does what a double click on a bar does.
+pub fn double_click_bar(window: &Window) {
+    window.set_maximized(!window.is_maximized());
+}
+
+/// Desktops have a key of their own for that.
+pub const fn pick_emoji() {}
+
+/// What finds a GPU: Vulkan, and always the same one. Its loader crashes when a thread ends one as another begins.
+pub fn instance() -> wgpu::Instance {
+    static ONE: LazyLock<wgpu::Instance> =
+        LazyLock::new(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()));
+    ONE.clone()
+}
+
+/// What to paint on, all over the window.
+pub fn canvas(window: &Arc<Window>, gpu: &Gpu) -> Option<Canvas> {
+    Canvas::new(window, gpu)
+}
+
+/// Its size, without what the desktop puts around it. Nobody but the desktop knows where it is.
+#[expect(clippy::unnecessary_wraps, reason = "a Mac may not say")]
+pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    Some((PhysicalPosition::default(), window.inner_size()))
+}
+
+/// The clipboard's text, or the files in it. Empty when it has none.
+pub fn copied() -> Vec<Piece> {
+    CLIPBOARD.with_borrow(|clipboard| clipboard.as_ref()?.text()).map_or_default(pieces)
+}
+
+/// Puts this text in the clipboard, in place of what was there.
+pub fn copy(text: &str) -> bool {
+    CLIPBOARD.with_borrow(|clipboard| clipboard.as_ref().map(|clipboard| clipboard.keep(text)).is_some())
+}
+
+/// Nothing quits the app here but the last of its windows, which leaves the shells.
+pub fn ask_first(_: fn() -> Option<Question>) -> bool {
+    true
+}
+
+/// A desktop opens another one. That one finds this one's door, and has it open a tab.
+pub fn when_opened_again(_: impl Fn() + Send + Sync + 'static) -> bool {
+    false
+}
+
+/// With no window there's no keyboard.
+pub fn watch_keys(_: impl Fn(&str, bool) -> bool + 'static) {}
+
+/// What was kept by these names between one window and the next. What nobody wrote down is zero.
+pub fn kept(names: [&str; 2]) -> [f32; 2] {
+    let said = file().and_then(|file| fs::read(file).ok()).unwrap_or_default();
+    let said: serde_json::Value = serde_json::from_slice(&said).unwrap_or_default();
+    #[expect(clippy::cast_possible_truncation, reason = "it was one before it was written")]
+    names.map(|name| said[name].as_f64().unwrap_or(0.0) as f32)
+}
+
+pub fn keep(numbers: [(&str, f32); 2]) {
+    let said: serde_json::Map<_, _> =
+        numbers.map(|(name, number)| (name.to_owned(), number.into())).into_iter().collect();
+    let kept = file().map(|file| replace(&file, serde_json::Value::from(said).to_string().as_bytes()));
+    if let Some(Err(error)) = kept {
+        eprintln!("the size of the letters is not written down: {error}");
+    }
+}
+
+fn file() -> Option<PathBuf> {
+    Some(sofya_panes::state().ok()?.join("font.json"))
+}
+
+/// Opens this with the program the desktop has for it, and waits for that. A file is only shown in its folder: opening
+/// one may run it.
+pub fn open(target: Target) -> io::Result<ExitStatus> {
+    match target {
+        Target::Address(address) => Command::new("xdg-open").arg(address).stdin(Stdio::null()).status(),
+        Target::File(file) => match desktop::show_file(file.as_ref()) {
+            Ok(()) => Ok(ExitStatus::default()),
+            Err(error) => Err(io::Error::other(error.message().to_owned())),
+        },
+    }
+}
+
+/// Says what went wrong to who opened the app from a menu: nobody reads what is printed there.
+pub fn show_error(error: &str) {
+    if !io::stderr().is_terminal() {
+        notify("", "Sofya", "", error);
+    }
+}
+
+/// Asks, and waits for one of these answers. Enter is the first, and Escape none of them. It's the desktop's own box,
+/// by the program that it has for scripts.
+pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
+    let [yes, others @ ..] = answers else { return None };
+    let text = format!("{question}\n\n{details}");
+    let mut kde = Command::new("kdialog");
+    kde.args(["--title", "Sofya", "--yes-label", yes]);
+    match others {
+        [] => kde.args(["--no-label", "Cancel", "--yesno"]),
+        [no, ..] => kde.args(["--no-label", no, "--yesnocancel"]),
+    };
+    kde.arg(plain(&text));
+    let mut gnome = Command::new("zenity");
+    gnome.args(["--question", "--no-markup", "--title", "Sofya", "--ok-label", yes, "--cancel-label", "Cancel"]);
+    gnome.args(others.iter().flat_map(|other| ["--extra-button", other])).arg("--text").arg(text);
+    // Each on the desktop that it's of, first.
+    let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
+    let boxes = if is_kde { [kde, gnome] } else { [gnome, kde] };
+    for mut one in boxes {
+        let Ok(done) = one.stdin(Stdio::null()).stderr(Stdio::null()).output() else { continue }; // it isn't here
+        let said = String::from_utf8_lossy(&done.stdout);
+        let other = others.iter().position(|other| said.trim() == *other).map(|index| index + 1);
+        return match done.status.code() {
+            Some(0) => Some(0),
+            Some(1) if one.get_program() == "kdialog" && !others.is_empty() => Some(1),
+            _ => other,
+        };
+    }
+    show_error("Nothing was done: to ask first, Sofya needs kdialog or zenity.");
+    None
+}
+
+/// Qt takes a text for HTML when it looks like that.
+fn plain(text: &str) -> String {
+    text.replace('<', "\u{2039}").replace('>', "\u{203a}")
+}
+
+/// Asks, and whether the answer is yes. The app goes on meanwhile, or the desktop would take it for a program that
+/// hangs: that's a no for now, and `later` is called if it's a yes.
+pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + Send + 'static) -> bool {
+    let [question, details, yes] = [question, details, yes].map(ToOwned::to_owned);
+    thread::spawn(move || {
+        if ask(&question, &details, &[&yes]).is_some() {
+            later();
+        }
+    });
+    false
+}

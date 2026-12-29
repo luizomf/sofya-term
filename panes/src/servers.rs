@@ -64,6 +64,10 @@ impl Started {
     }
 
     /// Whether the login had its time.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(clippy::missing_const_for_fn, reason = "only a Mac has a login that is late")
+    )]
     fn is_late(&self) -> bool {
         match self {
             Self::Here(_) => false,
@@ -84,6 +88,7 @@ impl Started {
     }
 
     /// Ends one that is late, before it is anything.
+    #[cfg_attr(not(target_os = "macos"), expect(clippy::unused_self, reason = "as above"))]
     fn give_up(self) {
         #[cfg(target_os = "macos")]
         if let Self::There { job, .. } = self {

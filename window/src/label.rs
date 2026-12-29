@@ -1,25 +1,12 @@
-//! Titles: a line of text in the system's own font, set by Core Text, which knows how letters go
+//! Titles: a line of text in the system's own font, set by the system, which knows how letters go
 //! together and which font has the ones that this one doesn't.
 
 use std::{collections::HashMap, sync::Arc};
 
-use core_foundation::{
-    array::CFArray,
-    base::{CFType, TCFType as _},
-    dictionary::CFDictionary,
-    number::CFNumber,
-    string::CFString,
-};
-use core_graphics::geometry::CGPoint;
-use core_text::{
-    font::{self as system, CTFont, kCTFontSystemFontType},
-    font_descriptor::new_from_attributes,
-};
-
 use sofya_wire::Rgb;
 
 use crate::{
-    font::{Image, Run, advance, draw_run, shape},
+    font::{Image, Point, Run, Typeface, advance, cap_height, draw_run, name, shape, system_font},
     painter::{Mark, Part},
 };
 
@@ -39,50 +26,18 @@ pub enum Cut {
     Digits,
 }
 
-/// The names of the attributes of a font, as the system's constants have them: those are not safe to read.
-const USAGE: &str = "NSCTFontUIUsageAttribute";
-const FEATURES: &str = "NSCTFontFeatureSettingsAttribute";
-/// The usage that the system's own font of medium weight has.
-const MEDIUM: &str = "CTFontMediumUsage";
-/// `kNumberSpacingType` and `kMonospacedNumbersSelector`.
-const DIGITS: [(&str, i32); 2] = [("CTFeatureTypeIdentifier", 6), ("CTFeatureSelectorIdentifier", 0)];
-
-impl Cut {
-    /// The system's own font, so large in pixels.
-    fn font(self, size: f64) -> CTFont {
-        let regular = system::new_ui_font_for_language(kCTFontSystemFontType, size, None);
-        let with = |name: &'static str, value: CFType| CFDictionary::from_CFType_pairs(&[(CFString::new(name), value)]);
-        match self {
-            Self::Regular => regular,
-            Self::Medium => {
-                let usage = with(USAGE, CFString::new(MEDIUM).as_CFType());
-                system::new_from_descriptor(&new_from_attributes(&usage), size)
-            }
-            Self::Digits => {
-                let feature = DIGITS.map(|(name, value)| (CFString::new(name), CFNumber::from(value)));
-                let features = CFArray::from_CFTypes(&[CFDictionary::from_CFType_pairs(&feature)]);
-                let digits = with(FEATURES, features.as_CFType()).to_untyped();
-                regular
-                    .copy_descriptor()
-                    .create_copy_with_attributes(digits)
-                    .map_or(regular, |descriptor| system::new_from_descriptor(&descriptor, size))
-            }
-        }
-    }
-}
-
 /// Which font, which glyph of it, and how many of those places it's from the start of a pixel.
 type Key = (String, u16, u8);
 
 pub struct Labels {
-    font: CTFont,
+    font: Typeface,
     /// Each letter is drawn once, whatever titles come: programs change them all the time.
     drawn: HashMap<Key, Arc<Image>>,
 }
 
 /// A glyph, and where it starts and ends on its line.
 struct Letter {
-    font: CTFont,
+    font: Typeface,
     glyph: u16,
     /// Where its text starts, in UTF-16 units.
     start: usize,
@@ -97,13 +52,13 @@ impl Labels {
     }
 
     pub fn cut(size: f32, cut: Cut) -> Self {
-        Self { font: cut.font(size.into()), drawn: HashMap::new() }
+        Self { font: system_font(cut, size.into()), drawn: HashMap::new() }
     }
 
     /// Where to write in a box, for the capitals to be halfway down.
     #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
     pub fn baseline(&self, top: i32, height: i32) -> i16 {
-        (f64::from(top) + f64::midpoint(height.into(), self.font.cap_height())).round() as i16
+        (f64::from(top) + f64::midpoint(height.into(), cap_height(&self.font))).round() as i16
     }
 
     /// Writes `text` between these two, in the middle, or as much of it as fits.
@@ -188,7 +143,7 @@ impl Labels {
 
     #[cfg(test)]
     pub fn font_name(&self) -> String {
-        self.font.postscript_name()
+        name(&self.font)
     }
 
     /// The glyphs drawn so far, each with the name of its font.
@@ -220,12 +175,12 @@ impl Labels {
         let (pixel, rest) = (place.floor(), place - place.floor());
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a window has a few thousand")]
         let (pixel, step) = (pixel as i16, (rest * PLACES) as u8);
-        let key = (letter.font.postscript_name(), letter.glyph, step);
+        let key = (name(&letter.font), letter.glyph, step);
         let draw = || {
             Arc::new(draw_run(&Run {
                 font: letter.font.clone(),
                 glyphs: vec![letter.glyph],
-                places: vec![CGPoint::new(rest, 0.0)],
+                places: vec![Point::new(rest, 0.0)],
                 starts: vec![],
             }))
         };
@@ -290,7 +245,8 @@ mod tests {
     fn a_column_of_numbers_and_a_name_have_letters_of_their_own() {
         let width = |cut, text: &str| Labels::cut(28.0, cut).width(text);
         assert!((width(Cut::Digits, "1") - width(Cut::Digits, "4")).abs() < 0.01);
-        assert!((width(Cut::Regular, "1") - width(Cut::Regular, "4")).abs() > 0.5);
+        // Many fonts of Linux have such digits anyway.
+        assert!((width(Cut::Regular, "1") - width(Cut::Regular, "4")).abs() > 0.5 || cfg!(target_os = "linux"));
         let ink = |cut| {
             let letters = Labels::cut(28.0, cut).start("l", [0.0, 100.0], 40, WHITE);
             let pixels = &letters[0].image.as_ref().unwrap().image.pixels;

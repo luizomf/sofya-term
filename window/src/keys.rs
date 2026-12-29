@@ -7,6 +7,12 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
+const MAC: bool = cfg!(target_os = "macos");
+
+/// What the panel says of its keys: to go there in a new tab, to search, and to have it stay.
+pub const HINTS: [&str; 3] =
+    if MAC { ["⌘⏎", "⌘P", "⇧⌘S"] } else { ["Ctrl+Shift+Enter", "Ctrl+Shift+P", "Ctrl+Shift+Alt+S"] };
+
 /// What the window does by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
@@ -60,7 +66,8 @@ pub enum Shortcut {
 }
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
-    let shortcut = find_shortcut(&event.key_without_modifiers(), modifiers);
+    let key = event.key_without_modifiers();
+    let shortcut = if MAC { find_shortcut(&key, modifiers) } else { find_elsewhere(&key, modifiers) };
     shortcut.filter(|shortcut| !event.repeat || may_repeat(*shortcut))
 }
 
@@ -136,6 +143,56 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     })
 }
 
+/// What the modifiers would be on a Mac, for what goes by those.
+pub fn as_on_a_mac(modifiers: ModifiersState) -> ModifiersState {
+    if MAC { modifiers } else { with_command(modifiers) }
+}
+
+/// What stands for Command where there's none: Control and Shift together. With Alt too, that's Shift and Command.
+fn with_command(modifiers: ModifiersState) -> ModifiersState {
+    if !modifiers.contains(ModifiersState::CONTROL.union(ModifiersState::SHIFT)) {
+        return modifiers;
+    }
+    let shift = if modifiers.alt_key() { ModifiersState::SHIFT } else { ModifiersState::empty() };
+    ModifiersState::SUPER | shift
+}
+
+/// Whether the mouse points at an address with these down.
+pub fn points(modifiers: ModifiersState) -> bool {
+    if MAC { modifiers.super_key() } else { modifiers.control_key() }
+}
+
+/// The same shortcuts as on a Mac, by `with_command`, and those that Ghostty has where there's no Command.
+fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
+    const NONE: ModifiersState = ModifiersState::empty();
+    const ALT: ModifiersState = ModifiersState::ALT;
+    const CONTROL: ModifiersState = ModifiersState::CONTROL;
+    const SHIFT: ModifiersState = ModifiersState::SHIFT;
+    const BOTH: ModifiersState = CONTROL.union(SHIFT);
+    Some(match (key.as_ref(), modifiers) {
+        (Logical::Named(NamedKey::Tab), CONTROL) | (Logical::Named(NamedKey::ArrowRight), BOTH) => Shortcut::NextTab,
+        (Logical::Named(NamedKey::Tab | NamedKey::ArrowLeft), BOTH) => Shortcut::PreviousTab,
+        (Logical::Named(NamedKey::F11), NONE) | (Logical::Named(NamedKey::Enter), CONTROL) => Shortcut::FullScreen,
+        (Logical::Named(NamedKey::Insert), CONTROL) => Shortcut::Copy,
+        (Logical::Named(NamedKey::Insert), SHIFT) => Shortcut::Paste,
+        (Logical::Named(NamedKey::PageUp), SHIFT) => Shortcut::Scroll(Scroll::PageUp),
+        (Logical::Named(NamedKey::PageDown), SHIFT) => Shortcut::Scroll(Scroll::PageDown),
+        (Logical::Named(NamedKey::Home), SHIFT) => Shortcut::Scroll(Scroll::Top),
+        (Logical::Named(NamedKey::End), SHIFT) => Shortcut::Scroll(Scroll::Bottom),
+        (Logical::Named(NamedKey::PageUp), BOTH) => Shortcut::Scroll(Scroll::PromptUp),
+        (Logical::Named(NamedKey::PageDown), BOTH) => Shortcut::Scroll(Scroll::PromptDown),
+        (Logical::Character("=" | "+"), CONTROL | BOTH) => Shortcut::Bigger,
+        (Logical::Character("-"), CONTROL) => Shortcut::Smaller,
+        (Logical::Character("0"), CONTROL) => Shortcut::OwnSize,
+        (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
+        (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
+            return find_shortcut(key, ModifiersState::SUPER);
+        }
+        _ if modifiers.contains(BOTH) => return find_shortcut(key, with_command(modifiers)),
+        _ => return None,
+    })
+}
+
 /// Which of the two Option keys is down, on a Mac: the left one is Alt, and the right one types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -146,7 +203,8 @@ pub enum Side {
 impl Side {
     /// Winit goes by the left one too, when both are.
     pub fn of(modifiers: Modifiers) -> Self {
-        if modifiers.lalt_state() == ModifiersKeyState::Pressed { Self::Left } else { Self::Right }
+        // Elsewhere the one that types is no Alt at all.
+        if !MAC || modifiers.lalt_state() == ModifiersKeyState::Pressed { Self::Left } else { Self::Right }
     }
 }
 
@@ -346,6 +404,44 @@ mod tests {
         assert_eq!(up(command), Some(Shortcut::Scroll(Scroll::PromptUp)));
         assert_eq!((up(ModifiersState::empty()), up(ModifiersState::ALT)), (None, None), "the shell's");
         assert_eq!(page(ModifiersState::empty()), None, "which programs know");
+    }
+
+    #[test]
+    fn where_there_is_no_command_control_and_shift_stand_for_it() {
+        const ALT: ModifiersState = ModifiersState::ALT;
+        const CONTROL: ModifiersState = ModifiersState::CONTROL;
+        const SHIFT: ModifiersState = ModifiersState::SHIFT;
+        const BOTH: ModifiersState = CONTROL.union(SHIFT);
+        let find = |key: &str, modifiers| find_elsewhere(&Logical::Character(key.into()), modifiers);
+        for (key, shortcut) in [
+            ("c", Shortcut::Copy),
+            ("v", Shortcut::Paste),
+            ("t", Shortcut::OpenTab),
+            ("w", Shortcut::Close),
+            ("p", Shortcut::Panel),
+            ("f", Shortcut::Search),
+            ("=", Shortcut::Bigger),
+            (",", Shortcut::Reload),
+        ] {
+            assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
+        }
+        for (key, shortcut) in
+            [("w", Shortcut::End), ("t", Shortcut::Reopen), ("d", Shortcut::Bar), ("h", Shortcut::PreviousTab)]
+        {
+            assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
+        }
+        assert_eq!((find("3", ALT), find("9", ALT)), (Some(Shortcut::Tab(2)), Some(Shortcut::Tab(usize::MAX))));
+        let letters = 'a'..='z';
+        for letter in letters.map(String::from) {
+            for modifiers in [ModifiersState::empty(), CONTROL, ALT, SHIFT, CONTROL | ALT, ModifiersState::SUPER] {
+                assert_eq!(find(&letter, modifiers), None, "{letter} is for programs, or for the desktop");
+            }
+        }
+        let named = |key, modifiers| find_elsewhere(&Logical::Named(key), modifiers);
+        assert_eq!(named(NamedKey::PageUp, SHIFT), Some(Shortcut::Scroll(Scroll::PageUp)));
+        for key in [NamedKey::ArrowLeft, NamedKey::Home, NamedKey::PageUp, NamedKey::Enter, NamedKey::Tab] {
+            assert_eq!((named(key, ModifiersState::empty()), named(key, ALT)), (None, None), "{key:?}");
+        }
     }
 
     #[test]

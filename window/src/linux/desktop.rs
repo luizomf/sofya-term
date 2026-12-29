@@ -1,0 +1,150 @@
+//! What the desktop does when it's asked by D-Bus: notifications, a file shown in its folder, and word of when the
+//! machine wakes. A thread of its own hears the answers.
+
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    thread,
+};
+
+use gio::{
+    BusType, Cancellable, DBusCallFlags, DBusConnection, DBusSignalFlags,
+    glib::{Error, MainContext, MainLoop, Variant, variant::ToVariant as _},
+    prelude::FileExt as _,
+};
+
+use super::APP;
+
+const NOTICES: [&str; 3] =
+    ["org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"];
+const FILES: [&str; 3] =
+    ["org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1"];
+const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
+/// In milliseconds: nobody waits for these, and one that hangs would keep a thread.
+const PATIENCE: i32 = 5000;
+/// What a click on a notification does, by the name that the desktop gives it.
+const CLICK: &str = "default";
+
+/// The number that the desktop gave to the last notification of each pane, and whose each is.
+static SAID: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
+type Tell = Box<dyn Fn(String) + Send + Sync>;
+static TELL: OnceLock<Tell> = OnceLock::new();
+
+fn said() -> MutexGuard<'static, HashMap<String, u32>> {
+    SAID.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Without this the program would end with the bus.
+fn connect(bus: BusType) -> Result<DBusConnection, Error> {
+    let bus = gio::bus_get_sync(bus, Cancellable::NONE)?;
+    bus.set_exit_on_close(false);
+    Ok(bus)
+}
+
+fn call(
+    bus: &DBusConnection,
+    [name, path, interface]: [&str; 3],
+    method: &str,
+    with: &Variant,
+) -> Result<Variant, Error> {
+    let (flags, nobody) = (DBusCallFlags::NONE, Cancellable::NONE);
+    bus.call_sync(Some(name), path, interface, method, Some(with), None, flags, PATIENCE, nobody)
+}
+
+/// Shows a notification, in place of what the same one sent before. A desktop with nothing for that shows none.
+pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str) {
+    let text: Vec<_> = [subtitle, body].into_iter().filter(|part| !part.is_empty()).map(plain).collect();
+    let (sender, title, text) = (sender.to_owned(), title.to_owned(), text.join("\n"));
+    // The desktop may be slow to answer, and the windows go on.
+    thread::spawn(move || {
+        if let Err(error) = send(&sender, &title, &text) {
+            eprintln!("what {sender} said is not shown: {}", error.message());
+        }
+    });
+}
+
+fn send(sender: &str, title: &str, text: &str) -> Result<(), Error> {
+    let bus = connect(BusType::Session)?;
+    let before = said().get(sender).copied().unwrap_or(0);
+    let actions = [CLICK, "Show"];
+    let hints = HashMap::from([("desktop-entry", APP.to_variant())]);
+    let with = ("Sofya", before, APP, title, text, &actions[..], hints, -1_i32).to_variant();
+    let answer = call(&bus, NOTICES, "Notify", &with)?;
+    if let Some((number,)) = answer.get::<(u32,)>() {
+        said().insert(sender.to_owned(), number);
+    }
+    Ok(())
+}
+
+/// The desktop takes some marks in a text for its own, and what a program says has none.
+fn plain(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Sets the handler of clicks: `tell` hears who sent each notification that the user clicks on.
+pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
+    if TELL.set(Box::new(tell)).is_err() {
+        return;
+    }
+    hear(BusType::Session, NOTICES, "ActionInvoked", |with| {
+        let Some((number, _)) = with.get::<(u32, String)>() else { return };
+        // Every program hears of every click.
+        let sender = said().iter().find(|(_, one)| **one == number).map(|(sender, _)| sender.clone());
+        if let Some((tell, sender)) = TELL.get().zip(sender) {
+            tell(sender);
+        }
+    });
+}
+
+/// Sets a handler for when this machine wakes: `tell` hears of it each time.
+pub fn when_it_wakes(tell: impl Fn() + Send + 'static) {
+    hear(BusType::System, LOGINS, "PrepareForSleep", move |with| {
+        if with.get::<(bool,)>() == Some((false,)) {
+            tell(); // it was true as it went to sleep
+        }
+    });
+}
+
+/// Has a thread hear a signal, for as long as the app runs. Without that bus nobody would ever send it.
+fn hear(
+    bus: BusType,
+    [name, path, interface]: [&'static str; 3],
+    signal: &'static str,
+    tell: impl Fn(&Variant) + Send + 'static,
+) {
+    let listen = move || {
+        let context = MainContext::new();
+        let heard = context.with_thread_default(|| {
+            let (bus, any) = (connect(bus)?, DBusSignalFlags::NONE);
+            let said = move |signal: gio::DBusSignalRef<'_>| tell(signal.parameters);
+            let _heard =
+                bus.subscribe_to_signal(Some(name), Some(interface), Some(signal), Some(path), None, any, said);
+            MainLoop::new(Some(&context), false).run();
+            Ok::<_, Error>(())
+        });
+        if let Ok(Err(error)) = heard {
+            eprintln!("nothing will come of {signal}: {}", error.message());
+        }
+    };
+    if let Err(error) = thread::Builder::new().name("desktop".into()).spawn(listen) {
+        eprintln!("nothing will come of {signal}: {error}");
+    }
+}
+
+/// Shows a file in its folder, in the desktop's program for that.
+pub fn show_file(file: &Path) -> Result<(), Error> {
+    let bus = connect(BusType::Session)?;
+    let address = gio::File::for_path(file).uri();
+    call(&bus, FILES, "ShowItems", &(vec![address.as_str()], "").to_variant()).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_program_says_is_shown_as_it_is() {
+        assert_eq!(plain("a <b>bold</b> & a link"), "a &lt;b&gt;bold&lt;/b&gt; &amp; a link");
+    }
+}

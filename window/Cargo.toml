@@ -12,16 +12,11 @@ publish.workspace = true
 bytemuck = { version = "1.25.0", features = ["derive"] }
 compact_str.workspace = true
 pollster.workspace = true
-read-fonts = "0.47.0"
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sofya-app.workspace = true
-sofya-canvas.workspace = true
 sofya-cli.workspace = true
-sofya-insert.workspace = true
 sofya-kernel.workspace = true
-sofya-notify.workspace = true
 sofya-panes.workspace = true
 sofya-wire.workspace = true
 wgpu.workspace = true
@@ -37,3 +32,16 @@ core-text = "22.0.0"
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-core-foundation", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { workspace = true, features = ["NSString", "NSUserDefaults"] }
+read-fonts = "0.47.0"
+sofya-app.workspace = true
+sofya-canvas.workspace = true
+sofya-insert.workspace = true
+sofya-notify.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cairo-rs = "0.22.11"
+gio = "0.22.11"
+pango = { version = "0.22.9", features = ["v1_50"] }
+pangocairo = "0.22.9"
+sofya-clipboard.workspace = true
+wgpu = { workspace = true, features = ["vulkan"] }

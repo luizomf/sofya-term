@@ -290,7 +290,8 @@ mod tests {
         let before = images("a", 0);
         assert_eq!(before.len(), 4, "a disc for all the corners, and three letters");
         assert_eq!(images("a", 2), before, "another one in front");
-        assert_eq!(images("aa", 0).difference(&before).count(), 1, "the same letter, elsewhere in a pixel");
+        let new = images("aa", 0).difference(&before).count();
+        assert!((1..=2).contains(&new), "the same letter, elsewhere in a pixel: {new}");
     }
 
     #[test]

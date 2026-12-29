@@ -1,0 +1,217 @@
+//! What a Mac has for the app and its windows, and all that they know of it. `linux/system.rs` has the same names.
+
+use std::{
+    ffi::OsString,
+    process::{Command, ExitStatus},
+    sync::Arc,
+};
+
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
+use objc2_foundation::{NSUserDefaults, ns_string};
+use winit::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    event::WindowEvent,
+    event_loop::{ActiveEventLoop, EventLoop},
+    platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS},
+    window::{Window, WindowAttributes},
+};
+
+pub use sofya_app::{Question, ask, ask_first, watch_keys, when_it_wakes, when_opened_again};
+pub use sofya_canvas::{Canvas, FORMAT, Fate};
+pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
+pub use sofya_notify::{notify, when_clicked};
+
+use crate::{Outcome, open::Target, painter::Gpu, settings, tab::AppEvent};
+
+/// What to call this machine.
+pub const MACHINE: &str = "this Mac";
+/// Whether a window opens with its title bar.
+pub const BAR: bool = false;
+
+pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
+    Ok(EventLoop::with_user_event().build()?)
+}
+
+/// Before the first window.
+pub fn begin(events: &ActiveEventLoop) {
+    // Or a Mac set to prefer tabs makes one of each new window.
+    events.set_allows_automatic_window_tabbing(false);
+}
+
+/// For a window that opens with no bar.
+pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
+        .with_fullsize_content_view(true)
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+        .with_titlebar_buttons_hidden(true)
+        // A click on a window that's behind only brings it forward.
+        .with_option_as_alt(OptionAsAlt::OnlyLeft)
+        .with_accepts_first_mouse(false)
+}
+
+/// `take_drop` gets what is dragged into the window.
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + 'static) {
+    let Some(native) = native(window) else { return };
+    native.setBackgroundColor(Some(&background()));
+    // Or the system goes on dragging it by where the bar would be: the first rows of text.
+    native.setMovable(false);
+    if let Some(view) = native.contentView() {
+        if !sofya_insert::take_text(&view) {
+            eprintln!("an emoji picked from the system's list won't be typed");
+        }
+        if !sofya_insert::take_drops(&view, take_drop) {
+            eprintln!("what is dragged into the window won't be typed");
+        }
+    }
+}
+
+/// Takes the colors that the settings have by now.
+pub fn dress(window: &Window) {
+    if let Some(native) = native(window) {
+        native.setBackgroundColor(Some(&background()));
+    }
+}
+
+/// Has the system forget what an input method was composing.
+pub fn stop_composing(window: &Window) {
+    if let Some(view) = native(window).and_then(|native| native.contentView()) {
+        sofya_insert::stop_composing(&view);
+    }
+}
+
+/// Shows the bar, or hides it. The window stays as large as it was. False if it can't.
+pub fn set_bar(window: &Window, shows: bool) -> bool {
+    let Some(native) = native(window) else { return false };
+    let frame = native.frame();
+    let mut style = native.styleMask();
+    style.set(NSWindowStyleMask::FullSizeContentView, !shows);
+    native.setStyleMask(style);
+    native.setMovable(shows);
+    native.setFrame_display(frame, true); // the new style kept the size of the contents instead
+    native.setTitleVisibility(if shows { NSWindowTitleVisibility::Visible } else { NSWindowTitleVisibility::Hidden });
+    for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(button) = native.standardWindowButton(button) {
+            button.setHidden(!shows);
+        }
+    }
+    // A new style takes the keyboard from the contents.
+    native.makeFirstResponder(native.contentView().as_deref().map(|view| &**view));
+    true
+}
+
+/// How the mouse holds a window. Its edges are the system's here, with a bar or without.
+#[derive(Default)]
+pub struct Grip(());
+
+#[expect(clippy::unused_self, reason = "elsewhere it has to remember")]
+impl Grip {
+    pub const fn touch(&self, _: &Window, _: &WindowEvent, _: bool) -> bool {
+        false
+    }
+
+    /// Whether what the mouse does now is the second click of two.
+    pub fn is_double_click(&self) -> bool {
+        let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
+        click.is_some_and(|click| click.clickCount() == 2)
+    }
+}
+
+/// Does what a double click on a bar does on this Mac.
+pub fn double_click_bar(window: &Window) {
+    let wish = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleActionOnDoubleClick"));
+    match wish.map(|wish| wish.to_string()).as_deref() {
+        Some("None") => {}
+        Some("Minimize") => window.set_minimized(true),
+        _ => window.set_maximized(!window.is_maximized()),
+    }
+}
+
+/// Opens the system's list of emoji and symbols, which it does by itself only for an app with an
+/// Edit menu.
+pub fn pick_emoji() {
+    if let Some(main) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main).orderFrontCharacterPalette(None);
+    }
+}
+
+/// What finds a GPU.
+pub fn instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+}
+
+/// What to paint on, all over the window.
+pub fn canvas(window: &Arc<Window>, gpu: &Gpu) -> Option<Canvas> {
+    Canvas::new(&*native(window)?.contentView()?, &gpu.device)
+}
+
+/// Where a window is, and its size.
+pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    Some((window.outer_position().ok()?, window.outer_size()))
+}
+
+/// What was kept by these names between one window and the next. What nobody wrote down is zero.
+pub fn kept(names: [&str; 2]) -> [f32; 2] {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    names.map(|name| defaults.floatForKey(&objc2_foundation::NSString::from_str(name)))
+}
+
+pub fn keep(numbers: [(&str, f32); 2]) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    for (name, number) in numbers {
+        defaults.setFloat_forKey(number, &objc2_foundation::NSString::from_str(name));
+    }
+}
+
+/// Opens this with the program the Mac has for it, and waits for that. A file is only shown in its folder: opening one
+/// may run it.
+pub fn open(target: Target) -> std::io::Result<ExitStatus> {
+    Command::new("/usr/bin/open").args(arguments(target)).status()
+}
+
+fn arguments(target: Target) -> Vec<OsString> {
+    match target {
+        Target::Address(address) => vec![address.into()],
+        Target::File(file) => vec!["-R".into(), file],
+    }
+}
+
+/// Says what went wrong to who opened the app from the Dock or the Finder: nobody reads what is printed there.
+pub fn show_error(error: &str) {
+    if std::env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
+        let script = "on run argv\ndisplay alert \"Sofya\" message (item 1 of argv)\nend run";
+        let _ = Command::new("/usr/bin/osascript").args(["-e", script, error]).spawn();
+    }
+}
+
+/// Asks, and whether the answer is yes. The app stops for it here. Where it can't, that's a no for now, and `later` is
+/// called if it's a yes.
+pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + Send + 'static) -> bool {
+    drop(later);
+    ask(question, details, &[yes]).is_some()
+}
+
+/// The window's own, which shows through the bar.
+fn background() -> Retained<NSColor> {
+    let [red, green, blue] = settings::now().theme.colors.background.map(|level| f64::from(level) / 255.0);
+    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
+}
+
+/// The window as the system knows it.
+fn native(window: &Window) -> Option<Retained<NSWindow>> {
+    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
+    // winit names a window by where it is in memory.
+    windows.iter().find(|native| Retained::as_ptr(native).addr() as u64 == u64::from(window.id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_shown_and_not_opened() {
+        assert_eq!(arguments(Target::File("/-a/x".into())), ["-R", "/-a/x"]);
+        assert_eq!(arguments(Target::Address("https://a.b".into())), ["https://a.b"]);
+    }
+}

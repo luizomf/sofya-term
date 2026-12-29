@@ -1,7 +1,7 @@
 #![doc = include_str!("usage.txt")]
 
-#[cfg(not(target_os = "macos"))]
-compile_error!("only Core Text, which is a Mac's, draws the letters so far");
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!("only a Mac and Linux have what a window needs so far");
 
 mod address;
 mod app;
@@ -43,9 +43,13 @@ mod shells;
 mod shot;
 mod still;
 mod strip;
+#[cfg_attr(target_os = "linux", path = "linux/system.rs")]
+mod system;
 mod tab;
 mod theme;
 mod tmux;
+#[cfg_attr(target_os = "linux", path = "linux/typeface.rs")]
+mod typeface;
 mod view;
 mod window;
 mod writer;
@@ -57,7 +61,7 @@ use std::{
     io::{self, IsTerminal as _, Write as _},
     os::unix::fs::PermissionsExt,
     path::{self, Path, PathBuf},
-    process::{Command, ExitCode},
+    process::ExitCode,
 };
 
 use app::Options;
@@ -120,11 +124,7 @@ fn create(path: &Path) -> Outcome<File> {
 /// Says what went wrong, and doesn't wait for anyone to read it.
 fn report(error: &dyn std::error::Error) {
     eprintln!("sofya: {error}");
-    // Opened from the Dock or the Finder, nobody reads what is printed.
-    if env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
-        let script = "on run argv\ndisplay alert \"Sofya\" message (item 1 of argv)\nend run";
-        let _ = Command::new("/usr/bin/osascript").args(["-e", script, &error.to_string()]).spawn();
-    }
+    system::show_error(&error.to_string());
 }
 
 /// What a command wants to see.

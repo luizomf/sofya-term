@@ -19,6 +19,7 @@ pub fn restart(arguments: impl IntoIterator<Item = OsString>) -> io::Error {
 
 /// Only macOS has such a thing.
 #[cfg(not(target_os = "macos"))]
+#[must_use]
 pub fn restart(_: impl IntoIterator<Item = OsString>) -> io::Error {
     io::ErrorKind::Unsupported.into()
 }

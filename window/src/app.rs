@@ -20,8 +20,7 @@ use sofya_panes::{List, Pane};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
-    platform::macos::ActiveEventLoopExtMacOS,
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy},
     window::WindowId,
 };
 
@@ -35,12 +34,13 @@ use crate::{
     link::News,
     memory,
     painter::Gpu,
-    quit::{Fate, before_quitting, end_leftovers},
+    quit::{Fate, before_quitting, end_leftovers, end_same},
     report,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
     sessions::{Named, SpawnRequest, begin},
     settings,
     shells::Shells,
+    system,
     tab::{AppEvent, Tab},
     window::TerminalWindow,
 };
@@ -118,7 +118,7 @@ fn stays() -> bool {
 
 /// Runs the app until it's told to quit, or the last window is closed.
 pub fn run(options: Options, list: List) -> Outcome<()> {
-    let events = EventLoop::with_user_event().build()?;
+    let events = system::event_loop()?;
     let proxy = events.create_proxy();
     // It fails when the app is leaving, and nobody is left to tell.
     let list = Shells::new(list, move |told| drop(proxy.send_event(AppEvent::Far(told))));
@@ -462,7 +462,7 @@ impl App {
     /// that is looked for now and then would come back late.
     fn watch_network(&self) {
         let list = self.list.clone();
-        sofya_app::when_it_wakes(move || list.look_again());
+        system::when_it_wakes(move || list.look_again());
         let list = self.list.clone();
         let watch = |mut notices: Notices| {
             thread::Builder::new().name("network".into()).spawn(move || {
@@ -670,22 +670,21 @@ impl ApplicationHandler<AppEvent> for App {
     /// winit gives a window only once the app is running.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.windows.is_empty() {
-            // Or a Mac set to prefer tabs makes one of each new window.
-            events.set_allows_automatic_window_tabbing(false);
-            if !sofya_app::ask_first(before_quitting) {
+            system::begin(events);
+            if !system::ask_first(before_quitting) {
                 eprintln!("quitting will leave the shells running");
             }
             let proxy = self.proxy.clone();
             // It fails once the app is leaving, and then there's nobody to open anything.
-            if !sofya_app::when_opened_again(move || drop(proxy.send_event(AppEvent::Opened))) {
+            if !system::when_opened_again(move || drop(proxy.send_event(AppEvent::Opened))) {
                 self.stays = false; // or nothing would bring a window
             }
             let proxy = self.proxy.clone();
-            sofya_app::watch_keys(move |letter, shift| {
+            system::watch_keys(move |letter, shift| {
                 without_window(letter, shift).is_some_and(|key| proxy.send_event(AppEvent::Pressed(key)).is_ok())
             });
             let proxy = self.proxy.clone();
-            sofya_notify::when_clicked(move |session| drop(proxy.send_event(AppEvent::Called(session))));
+            system::when_clicked(move |session| drop(proxy.send_event(AppEvent::Called(session))));
             self.open_door();
             self.watch_list();
             self.watch_network();
@@ -742,6 +741,15 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.waits_for(id)) {
                     window.take_sent(id, how);
                 }
+            }
+            AppEvent::Sure { pane, fate, .. } if machine_of(pane).is_some() => {
+                let ended = self.end_there_now(pane, fate);
+                self.settle(events, ended);
+            }
+            AppEvent::Sure { pane, process, fate } => {
+                let ended = end_same(self.list.here(), pane, process, fate).and_then(|()| self.refresh(true));
+                let left = ended.and_then(|()| if fate == Fate::Sleep { self.leave(events, pane) } else { Ok(()) });
+                self.settle(events, left);
             }
             AppEvent::Folders(id, found) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {

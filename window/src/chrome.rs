@@ -4,16 +4,10 @@
 
 use std::{mem, sync::Arc, time::Instant};
 
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
-use objc2_foundation::{NSUserDefaults, ns_string};
-use sofya_canvas::Canvas;
-use sofya_insert::Piece;
 use sofya_wire::{Colors, Progress, Rgb, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
-    platform::macos::WindowAttributesExtMacOS,
     window::{CursorIcon, Theme, Window, WindowAttributes},
 };
 
@@ -25,6 +19,7 @@ use crate::{
     settings,
     still::{Rows, Still, Target},
     strip::{self, Strip},
+    system::{self, Grip, Piece},
     theme::mix,
 };
 
@@ -96,6 +91,7 @@ type Pose = (PhysicalSize<u32>, f32, bool);
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Chrome {
     window: Arc<Window>,
+    grip: Grip,
     bar: bool,
     rows: Still,
     /// What a click is on may be something else since the mouse was last moved, so it takes none.
@@ -140,34 +136,17 @@ pub struct Chrome {
 }
 
 impl Chrome {
-    /// For a window that opens with no bar.
     pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
-        attributes
-            .with_fullsize_content_view(true)
-            .with_titlebar_transparent(true)
-            .with_title_hidden(true)
-            .with_titlebar_buttons_hidden(true)
-            .with_theme(Some(shade()))
+        system::attributes(attributes).with_theme(Some(shade()))
     }
 
     /// `take_drop` gets what is dragged into the window.
     pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + 'static) -> Self {
-        if let Some(native) = native(&window) {
-            native.setBackgroundColor(Some(&background()));
-            // Or the system goes on dragging it by where the bar would be: the first rows of text.
-            native.setMovable(false);
-            if let Some(view) = native.contentView() {
-                if !sofya_insert::take_text(&view) {
-                    eprintln!("an emoji picked from the system's list won't be typed");
-                }
-                if !sofya_insert::take_drops(&view, take_drop) {
-                    eprintln!("what is dragged into the window won't be typed");
-                }
-            }
-        }
+        system::dress_new(&window, take_drop);
         Self {
             window,
-            bar: false,
+            grip: Grip::default(),
+            bar: system::BAR,
             rows: Still::default(),
             unsure: false,
             floor: [0; 2],
@@ -197,16 +176,12 @@ impl Chrome {
     pub fn dress(&mut self) {
         self.drawn = None;
         self.window.set_theme(Some(shade()));
-        if let Some(native) = native(&self.window) {
-            native.setBackgroundColor(Some(&background()));
-        }
+        system::dress(&self.window);
     }
 
     /// Has the system forget what an input method was composing.
     pub fn stop_composing(&self) {
-        if let Some(view) = native(&self.window).and_then(|native| native.contentView()) {
-            sofya_insert::stop_composing(&view);
-        }
+        system::stop_composing(&self.window);
     }
 
     /// `asked` tells whether its user did what changed them. Returns whether the terminal has another room.
@@ -346,24 +321,10 @@ impl Chrome {
     /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
     pub fn toggle_bar(&mut self) {
         // Full screen has no bar, and changing one that nobody sees would be a surprise later.
-        let Some(native) = native(&self.window).filter(|_| !self.is_full_screen()) else { return };
-        self.bar = !self.bar;
-        let frame = native.frame();
-        let mut style = native.styleMask();
-        style.set(NSWindowStyleMask::FullSizeContentView, !self.bar);
-        native.setStyleMask(style);
-        native.setMovable(self.bar);
-        native.setFrame_display(frame, true); // the new style kept the size of the contents instead
-        let title = if self.bar { NSWindowTitleVisibility::Visible } else { NSWindowTitleVisibility::Hidden };
-        native.setTitleVisibility(title);
-        for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
-            if let Some(button) = native.standardWindowButton(button) {
-                button.setHidden(!self.bar);
-            }
+        if !self.is_full_screen() && system::set_bar(&self.window, !self.bar) {
+            self.bar = !self.bar;
+            self.approach(None);
         }
-        // A new style takes the keyboard from the contents.
-        native.makeFirstResponder(native.contentView().as_deref().map(|view| &**view));
-        self.approach(None);
     }
 
     /// Shows the row of tabs, or hides it. The terminal has its room then.
@@ -380,6 +341,9 @@ impl Chrome {
 
     /// Looks at each event first, for what the mouse does to the handle and to the tabs.
     pub fn touch(&mut self, event: &WindowEvent) -> Touch {
+        if self.grip.touch(&self.window, event, self.bar || self.is_full_screen()) {
+            return Touch::Taken;
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.inside = true;
@@ -471,7 +435,7 @@ impl Chrome {
             (Under::Search, _) => return Touch::Search,
             (Under::Tabs, None) | (Under::Windows | Under::Panel, _) => {}
             // It may be a click for the tab.
-            (Under::Handle, Some(_)) if !is_double_click() => self.pressed = Some(self.mouse),
+            (Under::Handle, Some(_)) if !self.grip.is_double_click() => self.pressed = Some(self.mouse),
             (Under::Handle, _) => self.grab(),
         }
         Touch::Taken
@@ -600,15 +564,10 @@ impl Chrome {
         self.panel.is_some_and(|(area, _)| is_in(area, at.to_physical::<f64>(self.window.scale_factor()).into()))
     }
 
-    /// Moves the window, or does what a double click on a bar does on this Mac.
+    /// Moves the window, or does what a double click on a bar does on this machine.
     fn grab(&self) {
-        if is_double_click() {
-            let wish = NSUserDefaults::standardUserDefaults().stringForKey(ns_string!("AppleActionOnDoubleClick"));
-            match wish.map(|wish| wish.to_string()).as_deref() {
-                Some("None") => {}
-                Some("Minimize") => self.window.set_minimized(true),
-                _ => self.window.set_maximized(!self.window.is_maximized()),
-            }
+        if self.grip.is_double_click() {
+            system::double_click_bar(&self.window);
         } else {
             self.drag();
         }
@@ -632,28 +591,8 @@ fn shade() -> Theme {
     if settings::now().theme.colors.is_light() { Theme::Light } else { Theme::Dark }
 }
 
-/// The window's own, which shows through the bar.
-fn background() -> Retained<NSColor> {
-    let [red, green, blue] = settings::now().theme.colors.background.map(|level| f64::from(level) / 255.0);
-    NSColor::colorWithSRGBRed_green_blue_alpha(red, green, blue, 1.0)
-}
-
-/// Whether what the mouse does now is the second click of two.
-fn is_double_click() -> bool {
-    let click = MainThreadMarker::new().and_then(|main| NSApplication::sharedApplication(main).currentEvent());
-    click.is_some_and(|click| click.clickCount() == 2)
-}
-
 fn has_slipped(from: LogicalPosition<f64>, to: LogicalPosition<f64>) -> bool {
     (to.x - from.x).hypot(to.y - from.y) > SLIP
-}
-
-/// Opens the system's list of emoji and symbols, which it does by itself only for an app with an
-/// Edit menu.
-pub fn pick_emoji() {
-    if let Some(main) = MainThreadMarker::new() {
-        NSApplication::sharedApplication(main).orderFrontCharacterPalette(None);
-    }
 }
 
 fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
@@ -698,18 +637,6 @@ fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
     let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color, image: None };
     let [left, center, right] = [-STEP, 0, STEP].map(corner);
     [across(left), down(left), across(center), down(center), across(right), down(right)]
-}
-
-/// What to paint on, all over the window.
-pub fn canvas(window: &Window, device: &wgpu::Device) -> Option<Canvas> {
-    Canvas::new(&*native(window)?.contentView()?, device)
-}
-
-/// The window as the system knows it.
-fn native(window: &Window) -> Option<Retained<NSWindow>> {
-    let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
-    // winit names a window by where it is in memory.
-    windows.iter().find(|native| Retained::as_ptr(native).addr() as u64 == u64::from(window.id()))
 }
 
 #[cfg(test)]

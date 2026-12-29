@@ -1,18 +1,17 @@
-//! What macOS keeps for this app between one window and the next.
-
-use objc2_foundation::{NSUserDefaults, ns_string};
+//! What the system keeps for this app between one window and the next.
 
 use crate::{
-    settings,
+    settings, system,
     window::{FONT_SIZE, FONT_SIZES},
 };
+
+const SIZE: &str = "FontSize";
+const INSTEAD_OF: &str = "FontSizeInsteadOf";
 
 /// The size that the letters had last, or their own. Whoever writes another size in the settings wants
 /// to see that one, whatever they had before.
 pub fn font_size() -> f32 {
-    let defaults = NSUserDefaults::standardUserDefaults();
-    let [last, instead_of] =
-        [ns_string!("FontSize"), ns_string!("FontSizeInsteadOf")].map(|key| defaults.floatForKey(key));
+    let [last, instead_of] = system::kept([SIZE, INSTEAD_OF]);
     one_of(last, instead_of, settings::now().size)
 }
 
@@ -24,9 +23,7 @@ fn one_of(last: f32, instead_of: f32, own: f32) -> f32 {
 }
 
 pub fn keep_font_size(size: f32) {
-    let defaults = NSUserDefaults::standardUserDefaults();
-    defaults.setFloat_forKey(size, ns_string!("FontSize"));
-    defaults.setFloat_forKey(settings::now().size, ns_string!("FontSizeInsteadOf"));
+    system::keep([(SIZE, size), (INSTEAD_OF, settings::now().size)]);
 }
 
 #[cfg(test)]

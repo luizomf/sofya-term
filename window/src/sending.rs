@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_insert::{Piece, typed};
+use crate::system::{Piece, typed};
 use sofya_wire::{Action, Key, Request};
 
 use crate::{

@@ -4,6 +4,7 @@ use std::{
     ffi::{CString, OsStr, OsString},
     fs::{self, File},
     io::{self, Read as _},
+    mem,
     os::{
         fd::{AsRawFd as _, FromRawFd as _},
         unix::{
@@ -148,6 +149,55 @@ impl Changes {
         loop {
             // Which files they are is for whoever looks.
             match (&self.0).read(&mut [0; 4096]) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                read => return read.map(drop),
+            }
+        }
+    }
+}
+
+/// What the kernel tells whoever asked for it.
+#[derive(Debug)]
+pub struct Notices(File);
+
+impl Notices {
+    /// The network is another, or came back: an address of this machine, or the way out of it.
+    pub const NETWORK: u32 =
+        (libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV6_IFADDR | libc::RTMGRP_IPV6_ROUTE)
+            as u32;
+
+    /// From now on.
+    ///
+    /// # Errors
+    /// When the kernel won't tell, as in some containers.
+    pub fn of(groups: u32) -> io::Result<Self> {
+        // SAFETY: it only returns a number.
+        let socket =
+            unsafe { libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE) };
+        if socket == -1 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: it was opened above, and nobody else has it.
+        let socket = unsafe { File::from_raw_fd(socket) };
+        // SAFETY: zero is a value for each of its numbers, and stands for any address.
+        let mut address: libc::sockaddr_nl = unsafe { mem::zeroed() };
+        address.nl_family = u16::try_from(libc::AF_NETLINK).unwrap_or_default();
+        address.nl_groups = groups;
+        let length = u32::try_from(size_of_val(&address)).unwrap_or_default();
+        // SAFETY: the address lives until this returns, and is as long as it says.
+        let failed = unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) } == -1;
+        if failed { Err(io::Error::last_os_error()) } else { Ok(Self(socket)) }
+    }
+
+    /// Waits for the next one.
+    ///
+    /// # Errors
+    /// When there won't be any more.
+    pub fn wait(&mut self) -> io::Result<()> {
+        loop {
+            match self.0.read(&mut [0; 8192]) {
+                // More came than there was room for, which is news all the same.
+                Err(error) if error.raw_os_error() == Some(libc::ENOBUFS) => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 read => return read.map(drop),
             }

@@ -8,6 +8,7 @@ use sofya_wire::Rgb;
 use super::rows::{Entry, Group, Item, Row, Rows};
 use crate::{
     font::Image,
+    keys::HINTS,
     label::{Cut, Labels},
     painter::{Mark, Part},
     row::{disc, rounded, tint, whole},
@@ -661,7 +662,8 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let [top, bottom] = frame.foot;
     let baseline = look.small.baseline(top, bottom - top);
     let pin = if shown.is_pinned { "close" } else { "pin" };
-    let keys = [if shown.field.typing { ("⌘⏎", "new tab") } else { ("⌘P", "search") }, ("⇧⌘S", pin)];
+    let [new_tab, search, pins] = HINTS;
+    let keys = [if shown.field.typing { (new_tab, "new tab") } else { (search, "search") }, (pins, pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
     for (key, what) in keys.into_iter().rev() {
         for (text, gap) in [(what, KEY), (key, KEYS)] {
@@ -1028,7 +1030,8 @@ mod tests {
         }
         for (font, glyph) in look.small.glyphs() {
             let is_excused = excused.contains(&(font.to_owned(), glyph));
-            assert!(font == system || is_excused, "glyph {glyph} of {font}");
+            // Elsewhere it depends on the desktop which font that is, and what it has.
+            assert!(font == system || is_excused || !cfg!(target_os = "macos"), "glyph {glyph} of {font}");
         }
     }
 

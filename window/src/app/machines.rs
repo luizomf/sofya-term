@@ -15,7 +15,7 @@ use crate::{
     door::Caller,
     far::{Far, Told, machine_of},
     quit::may_end,
-    tab::Tab,
+    tab::{AppEvent, Tab},
     view::View,
 };
 
@@ -92,9 +92,12 @@ impl App {
         let known = self.list.known(pane).unwrap_or_default();
         let front = known.status.and_then(|status| status.programs.into_iter().next());
         let busy = front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')));
-        if !may_end(fate, busy.as_slice()) {
-            return Ok(());
-        }
+        let proxy = self.proxy.clone();
+        let later = move || drop(proxy.send_event(AppEvent::Sure { pane, process: None, fate }));
+        if may_end(fate, busy.as_slice(), later) { self.end_there_now(pane, fate) } else { Ok(()) }
+    }
+
+    pub(super) fn end_there_now(&mut self, pane: u32, fate: Fate) -> Outcome<()> {
         match fate {
             Fate::End => self.list.ask(pane, Order::End).map(drop),
             Fate::Sleep => {

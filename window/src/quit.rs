@@ -13,14 +13,12 @@ use std::{
     thread,
 };
 
-use sofya_app::{Question, ask};
 use sofya_panes::{List, SHELLS};
 
 use crate::{
-    Outcome,
-    question::confirm,
-    report,
+    Outcome, report,
     saved::{Saved, SavedTab},
+    system::{Question, ask, confirm},
 };
 
 /// The server of a pane, and whether somebody sees what it runs.
@@ -166,24 +164,29 @@ pub enum Fate {
     End,
 }
 
-/// Whether its user doesn't mind, if anything runs there.
-pub fn may_end(fate: Fate, busy: &[String]) -> bool {
+/// Whether its user doesn't mind, if anything runs there. `later` is as in `confirm`.
+pub fn may_end(fate: Fate, busy: &[String], later: impl FnOnce() + Send + 'static) -> bool {
     let (question, yes) = match fate {
         Fate::Sleep => ("Put this window to sleep, and end what is running in it?", "Sleep"),
         Fate::End => ("End this window and what is running in it?", "End"),
     };
-    busy.is_empty() || confirm(question, &still_running(busy), yes)
+    busy.is_empty() || confirm(question, &still_running(busy), yes, later)
 }
 
-/// Does it, if its user doesn't mind.
-pub fn end_one(list: &List, pane: u32, fate: Fate) -> Outcome<()> {
+/// Does it, if its user doesn't mind. `later` is as in `confirm`, and gets the process of its server.
+pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32>) + Send + 'static) -> Outcome<()> {
     let process = list.process(pane);
-    if let Some(process) = process
-        && !may_end(fate, &what_runs(&[Server { pane, process, seen: true, is_leftover: false }]))
-    {
-        return Ok(());
+    if let Some(process) = process {
+        let busy = what_runs(&[Server { pane, process, seen: true, is_leftover: false }]);
+        if !may_end(fate, &busy, move || later(Some(process))) {
+            return Ok(());
+        }
     }
-    // The answer may have taken long, and what runs there now may be something else.
+    end_same(list, pane, process, fate)
+}
+
+/// The answer may have taken long, and what runs there now may be something else.
+pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Outcome<()> {
     if list.process(pane) == process {
         match fate {
             Fate::Sleep => drop(list.sleep(pane)?),
@@ -434,7 +437,7 @@ mod tests {
                     sleep(Duration::from_millis(100));
                     drop(listener); // as a server does when it leaves
                 });
-                end_one(&list, numbers[index], fate).unwrap();
+                end_one(&list, numbers[index], fate, |_| ()).unwrap();
             });
         }
         let ended = [0, 1].map(|index: usize| programs[index].wait().unwrap().signal());

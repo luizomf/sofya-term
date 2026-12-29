@@ -1,25 +1,33 @@
 //! Opens an address that a program showed. It may be hostile, so nothing here can run a file.
 
-use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::Command, thread};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, thread};
 
-/// With the program the Mac has for it. A file is only shown in its folder: opening one may run it.
-pub fn open(address: &str) {
-    let Some(arguments) = arguments(address) else { return };
-    let mut command = Command::new("/usr/bin/open");
-    command.args(arguments);
-    // Somebody has to wait for it to end.
-    thread::spawn(move || command.status());
+use crate::system;
+
+/// What an address leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A site or an email address, for the program that the system has for it.
+    Address(String),
+    /// Only to be shown in its folder: opening one may run it.
+    File(OsString),
 }
 
-/// What `open` is given for this address. None for any kind but a site, an email address and a file.
-fn arguments(address: &str) -> Option<Vec<OsString>> {
+pub fn open(address: &str) {
+    let Some(target) = target(address) else { return };
+    // Somebody has to wait for it to end.
+    thread::spawn(move || system::open(target));
+}
+
+/// None for any kind but a site, an email address and a file.
+fn target(address: &str) -> Option<Target> {
     let has_a_program = ["https://", "http://", "mailto:"].iter().any(|scheme| address.starts_with(scheme));
-    let shown = file(address).map(|file| vec!["-R".into(), file]);
-    shown.or_else(|| has_a_program.then(|| vec![address.into()]))
+    let shown = file(address).map(Target::File);
+    shown.or_else(|| has_a_program.then(|| Target::Address(address.into())))
 }
 
 /// The path in `file://HOST/PATH`, where %41 stands for an A.
-fn file(address: &str) -> Option<OsString> {
+pub fn file(address: &str) -> Option<OsString> {
     let address = address.strip_prefix("file://")?;
     let mut rest = &address.as_bytes()[address.find('/')?..];
     let mut path = vec![];
@@ -51,14 +59,14 @@ mod tests {
     #[test]
     fn only_sites_email_and_files_reach_open_and_never_as_an_option() {
         for address in ["https://a.b/c", "http://a.b", "mailto:me@a.b"] {
-            assert_eq!(arguments(address), Some(vec![address.into()]));
+            assert_eq!(target(address), Some(Target::Address(address.into())));
         }
         for (address, file) in [("file://mac/Applications/A.app", "/Applications/A.app"), ("file:///-a/x", "/-a/x")] {
-            assert_eq!(arguments(address), Some(vec!["-R".into(), file.into()]), "shown, not opened");
+            assert_eq!(target(address), Some(Target::File(file.into())), "shown, not opened");
         }
         for address in ["ssh://a.b", "tel:1", "javascript:alert(1)", "HTTPS://a.b", " https://a.b", "file:-a", "-a", ""]
         {
-            assert_eq!(arguments(address), None, "{address:?}");
+            assert_eq!(target(address), None, "{address:?}");
         }
     }
 }

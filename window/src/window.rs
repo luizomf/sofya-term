@@ -20,8 +20,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use sofya_canvas::{Canvas, FORMAT, Fate};
-use sofya_insert::Piece;
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
 use winit::{
@@ -29,17 +27,14 @@ use winit::{
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
-    platform::{
-        macos::{OptionAsAlt, WindowAttributesExtMacOS},
-        modifier_supplement::KeyEventExtModifierSupplement,
-    },
+    platform::modifier_supplement::KeyEventExtModifierSupplement,
     window::{CursorIcon, Fullscreen, UserAttentionType, Window, WindowId},
 };
 
 use crate::{
     Outcome,
     app::Wish,
-    chrome::{Chrome, Touch, canvas, pick_emoji},
+    chrome::{Chrome, Touch},
     coming::Coming,
     create,
     far::{self, Load},
@@ -60,6 +55,7 @@ use crate::{
     settings,
     shells::Shells,
     still::Rows,
+    system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
     theme::mix,
     view::{NAME, View},
@@ -187,8 +183,6 @@ impl TerminalWindow {
         font_size: f32,
     ) -> Outcome<Self> {
         let mut attributes = Window::default_attributes().with_title(NAME).with_inner_size(SIZE);
-        // A click on a window that's behind only brings it forward.
-        attributes = attributes.with_option_as_alt(OptionAsAlt::OnlyLeft).with_accepts_first_mouse(false);
         attributes = Chrome::attributes(attributes);
         if let Some(area) = saved.area {
             attributes = attributes.with_inner_size(area.size()).with_position(area.position());
@@ -206,7 +200,7 @@ impl TerminalWindow {
             Some(gpu) => gpu,
             None => gpu.insert(Gpu::new()?),
         };
-        let mut canvas = canvas(&window, &gpu.device).ok_or("no way to draw here")?;
+        let mut canvas = system::canvas(&window, gpu).ok_or("no way to draw here")?;
         let size = pixels(window.inner_size());
         canvas.resize(size);
 
@@ -331,7 +325,7 @@ impl TerminalWindow {
     fn give_pieces(&mut self, pieces: Vec<Piece>) {
         match sending::loads(&pieces).filter(|_| far::machine_of(self.view().pane.number).is_some()) {
             Some(loads) => self.send_there(pieces, loads),
-            None => self.give(Request::Paste(sofya_insert::typed(&pieces))),
+            None => self.give(Request::Paste(system::typed(&pieces))),
         }
     }
 
@@ -642,7 +636,8 @@ impl TerminalWindow {
     /// ended leaves with the next `sync`. True if it sleeps.
     pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<bool> {
         let pane = self.view().pane.number;
-        end_one(self.list.here(), pane, fate)?;
+        let tell = teller(&self.proxy);
+        end_one(self.list.here(), pane, fate, move |process| tell(AppEvent::Sure { pane, process, fate }))?;
         let sleeps = fate == quit::Fate::Sleep && !self.list.is_awake(pane);
         if sleeps {
             self.view_mut().end(None);
@@ -716,8 +711,8 @@ impl TerminalWindow {
 
     /// None in full screen, where it's the screen's and not its own.
     fn own_area(&self) -> Option<Area> {
-        let position = self.window.outer_position().ok().filter(|_| self.window.fullscreen().is_none())?;
-        Some(Area::new(position, self.window.outer_size()))
+        let (position, size) = system::area(&self.window).filter(|_| self.window.fullscreen().is_none())?;
+        Some(Area::new(position, size))
     }
 
     /// The same size and a little to the right and below, not to hide this one.
@@ -801,17 +796,19 @@ impl TerminalWindow {
             }
             News::Notice(notice) if !here => self.pass_on(at, &notice),
             News::Risky(text) => {
-                if confirm_paste(&text) {
+                let (tell, allowed) = (teller(&self.proxy), News::Allowed(text.clone()));
+                if confirm_paste(&text, move || tell(AppEvent::Link(link, allowed))) {
                     view.send(&Request::PasteAnyway(text));
                 }
             }
+            News::Allowed(text) => view.send(&Request::PasteAnyway(text)),
             News::Selected(text) if shows => {
                 view.search_for(&text);
                 self.show_bar();
             }
             News::Found(link) if shows => self.point_out(link),
             News::Copied(text) => {
-                if !sofya_insert::copy(&text) {
+                if !system::copy(&text) {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
@@ -836,13 +833,13 @@ impl TerminalWindow {
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
-        sofya_notify::notify(&view.pane.number.to_string(), title, own, &body);
+        system::notify(&view.pane.number.to_string(), title, own, &body);
     }
 
     /// What was dragged into the window is for whoever has the keyboard.
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
         if self.panel.is_typing() {
-            self.panel.insert(&sofya_insert::typed(&pieces));
+            self.panel.insert(&system::typed(&pieces));
             self.show_panel();
         } else {
             self.give_pieces(pieces);
@@ -852,14 +849,14 @@ impl TerminalWindow {
     /// The same, for what's in the clipboard. A picture alone is of use only to another machine: here whoever wants it
     /// reads the same clipboard.
     fn paste(&mut self) {
-        let pieces = sofya_insert::copied();
+        let pieces = system::copied();
         if pieces.is_empty() {
             let is_there = self.is_in_terminal() && far::machine_of(self.view().pane.number).is_some();
-            if let Some(picture) = is_there.then(sofya_insert::copied_picture).flatten() {
+            if let Some(picture) = is_there.then(system::copied_picture).flatten() {
                 self.send_there(vec![], vec![Load::Picture(picture)]);
             }
         } else if self.is_in_bar() {
-            self.insert_in_bar(&sofya_insert::typed(&pieces));
+            self.insert_in_bar(&system::typed(&pieces));
         } else {
             self.take_dropped(pieces);
         }
@@ -884,9 +881,9 @@ impl TerminalWindow {
                 false
             }
             Key::Character("v") if self.view().seeks_pictures_there() => {
-                let pieces = sofya_insert::copied();
+                let pieces = system::copied();
                 // A file that is no picture may come with one of its icon.
-                let picture = || sending::loads(&pieces).is_none().then(sofya_insert::copied_picture).flatten();
+                let picture = || sending::loads(&pieces).is_none().then(system::copied_picture).flatten();
                 if let Some(loads) = sending::pictures(&pieces) {
                     self.send_there(pieces, loads);
                 } else if let Some(picture) = picture() {
@@ -1057,7 +1054,7 @@ impl TerminalWindow {
         }
         let shortcut = keys::shortcut(event, self.modifiers);
         if pressed && self.panel.is_typing() {
-            let wish = self.panel.press(event, self.modifiers, shortcut);
+            let wish = self.panel.press(event, keys::as_on_a_mac(self.modifiers), shortcut);
             return self.grant(wish);
         }
         if pressed && matches!(shortcut, Some(Shortcut::Panel | Shortcut::Pin)) {
@@ -1176,7 +1173,7 @@ impl TerminalWindow {
             }
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),
-            Shortcut::Emoji => pick_emoji(),
+            Shortcut::Emoji => system::pick_emoji(),
             Shortcut::Minimize => self.window.set_minimized(true),
             Shortcut::FullScreen => {
                 self.toggle_full_screen();
@@ -1246,7 +1243,8 @@ impl TerminalWindow {
     }
 
     fn press_in_bar(&mut self, event: &KeyEvent) {
-        let (key, typed, modifiers) = (&event.logical_key, event.text.as_deref(), self.modifiers);
+        let (key, typed) = (&event.logical_key, event.text.as_deref());
+        let modifiers = keys::as_on_a_mac(self.modifiers);
         if let Some(naming) = &mut self.naming {
             match naming.press(key, typed, modifiers, &self.tabs[self.current], &self.list) {
                 Fared::Typed => {}
@@ -1344,7 +1342,7 @@ impl TerminalWindow {
 
     /// With Command down, asks the server whether the mouse is over an address.
     fn seek_address(&mut self) {
-        if !self.modifiers.super_key() {
+        if !keys::points(self.modifiers) {
             return self.point_out(None);
         }
         let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.grid.cell[axis])));
@@ -1355,7 +1353,7 @@ impl TerminalWindow {
 
     fn point_out(&mut self, address: Option<sofya_wire::Link>) {
         // Command may be up again by the time the answer comes.
-        let address = address.filter(|_| self.modifiers.super_key());
+        let address = address.filter(|_| keys::points(self.modifiers));
         self.chrome.show_address(address.as_ref().map(|link| link.address.as_str()));
         if address != self.address {
             self.window.set_cursor(if address.is_some() { CursorIcon::Pointer } else { CursorIcon::Text });

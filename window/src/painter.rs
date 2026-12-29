@@ -13,7 +13,7 @@ use crate::{
     font::{self, Image, Room, Style},
     glyphs::{ATLAS, Glyph, Glyphs, Pause, Upload},
     pictures::Pictures,
-    settings,
+    settings, system,
     theme::{CURRENT, FOUND, Pair},
 };
 
@@ -46,7 +46,7 @@ const fn opaque([r, g, b]: Rgb) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-/// Lets the CPU write where the GPU reads. Every Mac can.
+/// Lets the CPU write where the GPU reads. Every Mac can, and so can whatever has Vulkan.
 const IN_PLACE: wgpu::Features = wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
 
 /// How to show the cursor right now, whatever style the program chose.
@@ -94,13 +94,18 @@ pub struct Part {
 
 /// What draws, for as many windows as there are.
 pub struct Gpu {
+    /// For a surface, which takes the two that found the device.
+    #[cfg(target_os = "linux")]
+    pub instance: wgpu::Instance,
+    #[cfg(target_os = "linux")]
+    pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub queue: wgpu::Queue,
 }
 
 impl Gpu {
     pub fn new() -> Outcome<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = system::instance();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             ..wgpu::RequestAdapterOptions::default()
@@ -110,7 +115,14 @@ impl Gpu {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..wgpu::DeviceDescriptor::default()
         }))?;
-        Ok(Self { device, queue })
+        Ok(Self {
+            #[cfg(target_os = "linux")]
+            instance,
+            #[cfg(target_os = "linux")]
+            adapter,
+            device,
+            queue,
+        })
     }
 }
 

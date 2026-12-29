@@ -13,6 +13,7 @@ use winit::{
 use super::{LINES_PER_NOTCH, TerminalWindow, scale, teller, whole_notches};
 use crate::{
     app::Wish,
+    keys,
     panel::{self, Found},
     row,
     tab::AppEvent,
@@ -120,7 +121,7 @@ impl TerminalWindow {
             }
             WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
                 let was_typing = self.panel.is_typing();
-                let wish = self.panel.click(self.modifiers.super_key());
+                let wish = self.panel.click(keys::points(self.modifiers));
                 if self.panel.is_typing() && !was_typing {
                     self.type_in_bar(false);
                     self.read_folders();

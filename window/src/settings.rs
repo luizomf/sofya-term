@@ -17,6 +17,7 @@ use sofya_wire::Rgb;
 use crate::{
     font::is_installed,
     report,
+    system::MACHINE,
     theme::{OWN, Theme},
     window::{FONT_SIZE, FONT_SIZES},
 };
@@ -82,7 +83,7 @@ fn read(file: &Path) -> (Settings, Vec<String>) {
                         ("family", Value::String(family)) if is_installed(family) => {
                             settings.family = Some(family.clone());
                         }
-                        ("family", _) => wrong.tell("font.family", &format!("{value} isn't a font in this Mac")),
+                        ("family", _) => wrong.tell("font.family", &format!("{value} isn't a font in {MACHINE}")),
                         ("size", _) => match value.as_f64().and_then(font_size) {
                             Some(size) => settings.size = size,
                             None => wrong.tell("font.size", "goes from 4 to 100"),
@@ -211,9 +212,12 @@ mod tests {
 
     #[test]
     fn the_theme_and_the_font_are_the_ones_in_the_file() {
-        let (settings, wrong) = said(r#"{ "theme": "whole.json", "font": { "family": "Courier New", "size": 14.5 } }"#);
+        // One that isn't the usual one there.
+        let family = if cfg!(target_os = "macos") { "Courier New" } else { "Sans" };
+        let (settings, wrong) =
+            said(&format!(r#"{{ "theme": "whole.json", "font": {{ "family": "{family}", "size": 14.5 }} }}"#));
         assert_eq!(wrong, Vec::<String>::new());
-        assert_eq!((settings.family.as_deref(), settings.size), (Some("Courier New"), 14.5));
+        assert_eq!((settings.family.as_deref(), settings.size), (Some(family), 14.5));
         let Theme { colors, selected } = settings.theme;
         let all = [colors.background, colors.foreground, colors.cursor, selected.background, selected.foreground];
         assert!(all.iter().chain(&colors.palette).all(|color| *color == [10, 11, 12]));

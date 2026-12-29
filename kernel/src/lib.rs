@@ -6,7 +6,9 @@ mod linux;
 mod mac;
 
 #[cfg(target_os = "linux")]
-pub use linux::{Changes, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before};
+pub use linux::{
+    Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,
+};
 #[cfg(target_os = "macos")]
 pub use mac::{
     Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,

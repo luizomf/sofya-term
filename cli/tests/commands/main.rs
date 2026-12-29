@@ -136,8 +136,8 @@ fn a_window_that_a_service_opens_outlives_it() {
     let service = |line: &mut Command| {
         let mut run = Command::new("systemd-run");
         run.args(["--user", "--quiet", "--wait", "--collect"]);
-        for (name, value) in line.get_envs().filter_map(|(name, value)| Some((name, value?))) {
-            run.arg("--setenv").arg([name, value].join("=".as_ref()));
+        for one in line.get_envs().filter_map(|(name, value)| Some([name, value?])) {
+            run.arg("--setenv").arg(one.join("=".as_ref()));
         }
         run.arg(line.get_program()).args(line.get_args());
         run.output().is_ok_and(|done| done.status.success())

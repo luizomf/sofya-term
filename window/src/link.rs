@@ -33,6 +33,8 @@ pub enum News {
     Copied(String),
     /// Text that waits for its user to say whether to paste it.
     Risky(String),
+    /// The same, once they said yes, where the app doesn't stop for the answer.
+    Allowed(String),
     Bell,
     /// What a program has to say.
     Notice(Notice),

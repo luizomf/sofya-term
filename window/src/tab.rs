@@ -5,7 +5,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use sofya_insert::Piece;
 use sofya_panes::{Pane, session};
 use winit::window::WindowId;
 
@@ -15,9 +14,11 @@ use crate::{
     keys::Shortcut,
     link::News,
     panel::Found,
+    quit::Fate,
     saved::{SavedTab, Spot},
     shells::Shells,
     still::Target,
+    system::Piece,
     view::View,
 };
 
@@ -47,6 +48,8 @@ pub enum AppEvent {
     Dropped(WindowId, Vec<Piece>),
     /// What was on its way to another machine with this number is there, at these paths, or why it isn't.
     Sent(u64, Result<Vec<String>, String>),
+    /// Its user said yes to what ends a pane, whose server was this process then, where the app doesn't stop for the answer.
+    Sure { pane: u32, process: Option<u32>, fate: Fate },
 }
 
 /// In this app no other tab shows its session.
