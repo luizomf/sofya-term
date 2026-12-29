@@ -102,7 +102,9 @@ tab typed the command, on a line that you sent to that ssh a moment ago, or when
 - **A name that you call from here for the first time is taken at its word,** as it may be another name of a machine that Sofya knows, or the same one
   on another network, and it's a name of that machine from then on. If somebody took over what is at that name, and it says that it's one of your
   machines, the tabs of that machine show it once that machine is away, under the name that you typed for it. Sofya can't tell the two apart: the
-  word of a machine is no secret.
+  word of a machine is no secret. Another spelling of a name is a name called for the first time too, as `me@cave` or `-p 22 cave` for `cave`.
+  And a machine that says the word of another before Sofya ever went to that one is that machine here: while it has a tab, going to the true
+  one by its name shows the first, under the name of the first.
 - **Where you go back to is where you were in this app.** A machine says when somebody was in each of its windows, and that picks the one to begin
   with when you go to that machine, and nothing else. When you leave a window you're in the last one where Sofya saw you, on any machine, by
   the clock of here.
