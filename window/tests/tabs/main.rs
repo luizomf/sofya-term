@@ -1113,6 +1113,18 @@ fn tabs_that_nobody_went_to_since_the_app_opened_go_when_they_are_closed() {
     app.until_list("the app leaves with the last one, and not before that is gone", &[]);
 }
 
+#[test]
+fn a_server_that_ended_is_gone_though_the_app_goes_on() {
+    let mut app = App::open("gone");
+    app.until_the_shell_answers();
+    let server = app.servers()[0].unwrap().to_string();
+    let is_there = || Command::new("ps").args(["-p", &server]).stdout(Stdio::null()).status().unwrap().success();
+    assert!(is_there());
+    app.run(&["sleep-window", "-t", "%1"]);
+    far::until("nothing is left of it", || !is_there(), String::new);
+    assert!(app.process.try_wait().unwrap().is_none());
+}
+
 /// As out of a tmux.
 #[test]
 fn whoever_leaves_a_session_is_back_at_the_prompt_of_their_tab() {

@@ -72,6 +72,17 @@ impl Started {
         }
     }
 
+    /// Leaves it to itself. Somebody has to hear that it ended, or the system keeps its number until this program ends.
+    fn let_go(self) {
+        match self {
+            Self::Here(mut server) => {
+                let _ = thread::Builder::new().name("server".into()).spawn(move || server.wait());
+            }
+            #[cfg(target_os = "macos")]
+            Self::There { .. } => {}
+        }
+    }
+
     /// Ends one that is late, before it is anything.
     fn give_up(self) {
         #[cfg(target_os = "macos")]
@@ -200,6 +211,7 @@ impl List {
         let mut server = self.spawn(program, pane, how)?;
         loop {
             if let Some(stream) = self.knock(pane.number)? {
+                server.let_go();
                 return Ok(stream);
             }
             let left = server.left()?;
