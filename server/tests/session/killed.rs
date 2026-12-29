@@ -7,9 +7,10 @@ use super::*;
 /// shell says which command that was, as it was typed: so the scripts here have it in a variable.
 const EDITOR: &str = r#"printf "\033[?1049h\033[>1u\033[>4;2m\033[?1;1000;1006;2004h\033[5;8r\033[?25l"
     printf "\033[2;1Hediting"; dd bs=1 count=1 2>/dev/null >&2; printf "\033[38;5"; kill -9 $$"#;
-/// A shell at its prompt, which shows the next five bytes that it gets. Without `set +m` the one of a Mac now and then
+/// A shell at its prompt, which shows the next five bytes that it gets. It may be so quick that its first letter ends the
+/// sequence that was cut: that's the `~`, which nobody looks for. Without `set +m` the one of a Mac now and then
 /// complains in the middle of it.
-const PROMPT: &str = r"set +m; printf '\r\nprompt '; head -c 5 | tr '\033' E";
+const PROMPT: &str = r"set +m; printf '\r\n~prompt '; head -c 5 | tr '\033' E";
 
 fn start(name: &str, script: &str) -> Server {
     Server::start_as(name, &sh(script), |server| {
@@ -82,7 +83,7 @@ fn a_shell_has_its_screen_and_its_keys_back() {
 #[test]
 fn the_next_program_with_the_whole_screen_has_plain_keys_too() {
     let script = r#"stty raw -echo; set -m; sh -c "$EDITOR"
-        printf "\r\nprompt"; read -r line
+        printf "\r\n~prompt"; read -r line
         sh -c 'printf "\033[?1049hnext "; head -c 2 | tr "\033" E; sleep 60'; :"#;
     let server = start("killed-next", script);
     let mut window = server.window();
@@ -223,7 +224,8 @@ fn a_program_that_only_stopped_keeps_what_it_took() {
     window.until(|frame| has(frame, "E[27u", "before"), "the keys as the program wants them");
     window.see("again");
     window.press("Escape", None);
-    let twice = |frame: &Frame| frame.text().matches("E[27u").count() == 2;
+    // Some shells say the whole command again at `fg`, and what comes after it may go on in the next line.
+    let twice = |frame: &Frame| frame.text().replace('\n', "").matches("E[27u").count() == 2;
     window.until(|frame| twice(frame) && !frame.text().contains("before"), "the same after it's back");
 }
 
@@ -269,7 +271,7 @@ fn a_program_keeps_what_it_took_when_one_that_it_started_is_killed() {
 fn a_program_keeps_its_keys_when_one_that_it_started_had_the_whole_screen() {
     let outer = r#"stty raw -echo; set -m; sh -c "$AGENT"; :"#;
     let agent = r#"printf "\033[>1uagent"; sleep 0.3; set -m; sh -c "$EDITOR"
-        printf "\r\nback "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
+        printf "\r\n~back "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
     let server = Server::start_as("killed-agent", &sh(outer), |server| {
         server.env("AGENT", agent).env("EDITOR", EDITOR);
     });
