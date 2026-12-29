@@ -458,3 +458,15 @@ progress of the pane in front.
 Asked for its name (XTVERSION), Sofya says `ghostty 1.4.0 (sofya …)`: programs that know what a
 terminal can do by its name know that one, and what answers inside is Ghostty's. tmux is one of them,
 and lets links, progress and whole frames through. `TERM_PROGRAM` is `sofya`.
+
+A program that is killed, or an ssh whose link is cut, has no time to put the terminal back as it was. Sofya does it once the
+shell is in front again: what you type and click is no longer written in the way that the program had asked for, and if it had the
+whole screen, what was there up to the cursor stays above the prompt, with the reason if it gave one. In Ghostty that takes a
+`reset`. A program that you only stopped, with Control Z, keeps it all for when it's back, and so does one that still runs behind
+another. On another machine by ssh, or inside tmux, it's for what runs there to do. Some things to know:
+
+- If Control C does nothing in the programs after that, `stty sane` puts it right. Your zsh in a window of Sofya needs none of
+  it, but one that you start inside another shell may.
+- One that was drawing when it was killed may have the prompt in the middle of its last picture.
+- A function of your shell that calls `tput smcup` keeps the whole screen until its `tput rmcup`. On a machine with every core
+  busy it may lose it when a program that reads keys ends in the middle.

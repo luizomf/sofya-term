@@ -37,9 +37,11 @@ pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'stati
     terminal.track_grid_ref(Point::Active(at)).map(Some)
 }
 
+/// After a letter in the last column it stays over it until the next one, and here it's past it.
 fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
     let above = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX).saturating_sub(terminal.rows()?.into());
-    Ok(Coordinate { x: terminal.cursor_x()?, y: above + u32::from(terminal.cursor_y()?) })
+    let x = terminal.cursor_x()? + u16::from(terminal.is_cursor_pending_wrap()?);
+    Ok(Coordinate { x, y: above + u32::from(terminal.cursor_y()?) })
 }
 
 /// What the last command printed, from where it began to where it ended, if it did.
@@ -78,6 +80,14 @@ pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> R
     Ok(Some((text, is_cut)))
 }
 
+/// What's above the cursor, and before it in its row, with its colors.
+pub fn before_cursor(terminal: &Terminal<'_>) -> Result<String> {
+    let above = Capture { part: Part::Rows([Some(0), None]), joined: true, colored: true };
+    let end = cursor(terminal)?;
+    let start = Coordinate { x: 0, y: end.y - u32::from(terminal.cursor_y()?) };
+    up_to(terminal, start, end)?.map_or_else(|| Ok(String::new()), |part| read(terminal, part, &above))
+}
+
 /// All that's from one cell to another.
 fn read(terminal: &Terminal<'_>, [start, end]: [Coordinate; 2], how: &Capture) -> Result<String> {
     let [start, end] = [terminal.grid_ref(Point::Screen(start))?, terminal.grid_ref(Point::Screen(end))?];
@@ -112,6 +122,11 @@ fn since(
     // What went too far up to be kept, or was erased, leaves its place at the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
     let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
+    up_to(terminal, start, end)
+}
+
+/// The first cell and the one just before the end. None if there's none.
+fn up_to(terminal: &Terminal<'_>, start: Coordinate, end: Coordinate) -> Result<Option<[Coordinate; 2]>> {
     if (end.y, end.x) <= (start.y, start.x) {
         return Ok(None);
     }

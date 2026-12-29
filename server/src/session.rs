@@ -2,6 +2,7 @@
 //! until one of them has something to say.
 
 mod commands;
+mod taken;
 
 use std::{
     borrow::Cow,
@@ -71,6 +72,8 @@ use crate::{
     words::{self, Printed},
 };
 
+use taken::Taken;
+
 /// The fastest a window is given frames: past this, nobody sees the difference.
 const FRAME: Duration = Duration::from_millis(8);
 /// A program that says "don't draw yet" and dies must not freeze the window.
@@ -90,9 +93,12 @@ pub const IMAGES: u64 = 128_000_000;
 /// How a shell says that there was nothing to run.
 const NOT_FOUND: i32 = 127;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
-/// scrolls alone, colors, no cursor, `REPORTS`, and the mouse and the keys in its own terms.
+/// scrolls alone, colors, no cursor, `REPORTS`, and the mouse and the keys in its own terms, arrows and keypad included.
+/// The cursor goes to the first cell, see `tidy`.
 const TIDY: &str =
-    "\x1b[?2026l\x1b7\x1b[r\x1b8\x1b[0m\x1b[?25h\x1b[?1000;1002;1003;1004;2004;2031;2048l\x1b[=0u\x1b[>4;0m";
+    "\x1b[?2026l\x1b[r\x1b[0m\x1b[?7;25h\x1b[?1;6;1000;1002;1003;1004;2004;2031;2048l\x1b>\x1b[=0u\x1b[>4;0m";
+/// A program that printed something this long ago isn't in the middle of it.
+const STILL: Duration = Duration::from_millis(5);
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
@@ -514,7 +520,7 @@ fn is_gone(group: Pid) -> bool {
     test_kill_process_group(group) == Err(Errno::SRCH)
 }
 
-/// Of a report that's on.
+/// Of a report that's on, or of what else a program took.
 #[derive(Clone, Copy)]
 struct Asker {
     /// The process group that was in front when it was asked for.
@@ -594,6 +600,7 @@ struct Session<'a> {
     fronts: [Option<Pid>; 2],
     /// Who asked for each of `REPORTS` that's on, but for the leader and those it's too late to know.
     askers: [Option<Asker>; REPORTS.len()],
+    taken: Taken,
     next_frame: Instant,
     next_tick: Instant,
     /// For what moves in the images: when that began, and since then, when the next picture of it is due.
@@ -686,6 +693,7 @@ impl<'a> Session<'a> {
             leader: None,
             fronts: [None; 2],
             askers: [None; REPORTS.len()],
+            taken: Taken::default(),
             next_frame: Instant::now(),
             next_tick: Instant::now(),
             born: Instant::now(),
@@ -746,18 +754,15 @@ impl<'a> Session<'a> {
     fn ask(&mut self, listener: &UnixListener, trouble: &str) -> Outcome<Option<Pts>> {
         let (pty, pts) = open_pty(self.size)?;
         self.pty = pty;
-        self.askers = [None; REPORTS.len()]; // they were on the other one
+        (self.askers, self.taken) = ([None; REPORTS.len()], Taken::default()); // they were on the other one
         self.tty = tty_name(&pts);
         self.leader = None;
         self.watched.stir();
         self.drop_typing();
         let question = "Enter runs it again, and Control D ends this window.";
-        if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? {
-            self.terminal.vt_write(b"\x1b[?1049l"); // outside of it, this would move the cursor
-            self.bring_title_back()?;
-        }
-        self.terminal.vt_write(format!("{TIDY}\r\n{trouble}. {question}\r\n").as_bytes());
-        self.held_since = None;
+        self.leave_screen()?;
+        self.tidy()?;
+        self.terminal.vt_write(format!("\r\n{trouble}. {question}\r\n").as_bytes());
         self.stale = true;
         // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
         let mut typed = File::from(pts.as_fd().try_clone_to_owned()?);
@@ -798,6 +803,7 @@ impl<'a> Session<'a> {
             if shell && !self.listen(&mut buffer)? {
                 return Ok(());
             }
+            self.give_back(None)?; // of a program whose last child took a moment longer, too
             self.drag_on()?;
             self.forget_progress()?;
             self.grant()?;
@@ -875,6 +881,9 @@ impl<'a> Session<'a> {
                     }
                     let arrived = Instant::now();
                     let mut bytes = buffer.get(..read).unwrap_or_default();
+                    if arrived.duration_since(self.printed) > STILL {
+                        self.give_back(Some(bytes))?;
+                    }
                     while !bytes.is_empty() {
                         bytes = self.image_files.write(&mut self.terminal, bytes)?;
                         self.hear(arrived)?;
@@ -911,6 +920,7 @@ impl<'a> Session<'a> {
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
         self.note_askers()?;
+        self.note_taken()?;
         Ok(true)
     }
 
@@ -946,15 +956,21 @@ impl<'a> Session<'a> {
             if !is_gone(asker.group) {
                 continue;
             }
-            let heir = self.front().filter(|front| ![self.leader, asker.before].contains(&Some(*front)));
+            let heir = self.heir(asker);
             if heir.is_none() {
                 self.terminal.set_mode(mode, false)?;
             }
             if let Some(slot) = self.askers.get_mut(index) {
-                *slot = heir.map(|group| Asker { group, before: self.fronts[1] });
+                *slot = heir;
             }
         }
         Ok(())
+    }
+
+    /// The program in front after this one, unless it's a shell that got its terminal back.
+    fn heir(&mut self, gone: Asker) -> Option<Asker> {
+        let front = self.front().filter(|front| ![self.leader, gone.before].contains(&Some(*front)));
+        front.map(|group| Asker { group, before: self.fronts[1] })
     }
 
     /// Writes down who asked for each report that's on. Never the leader: a shell may ask for itself, as
@@ -973,18 +989,22 @@ impl<'a> Session<'a> {
         if !asks {
             return Ok(());
         }
-        // One that's gone counts while nobody took its place: it asked, and died before this.
-        let front = tcgetpgrp(&self.pty).ok();
-        if front != self.fronts[0] {
-            self.front();
-        }
-        let asker = front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] });
+        let asker = self.asker(tcgetpgrp(&self.pty).ok());
         for (mode, slot) in REPORTS.into_iter().zip(&mut self.askers) {
             if self.terminal.mode(mode)? {
                 *slot = slot.or(asker);
             }
         }
         Ok(())
+    }
+
+    /// This one in front, unless it's the leader. One that's gone counts while nobody took its place: it asked, and died
+    /// before this.
+    fn asker(&mut self, front: Option<Pid>) -> Option<Asker> {
+        if front != self.fronts[0] {
+            self.front();
+        }
+        front.filter(|_| front != self.leader).map(|group| Asker { group, before: self.fronts[1] })
     }
 
     /// Hears the clients that stirred, and forgets the ones that left.
@@ -1021,6 +1041,7 @@ impl<'a> Session<'a> {
 
     fn answer(&mut self, client: &mut Client, request: Request) -> Outcome<()> {
         self.drop_reports()?;
+        self.give_back(None)?;
         match request {
             Request::Attach { size, colors } => self.attach(client, size, &colors)?,
             Request::Detach => {

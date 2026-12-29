@@ -25,6 +25,9 @@ use sofya_wire::{
     Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
+#[path = "session/killed.rs"]
+mod killed;
+
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
 
