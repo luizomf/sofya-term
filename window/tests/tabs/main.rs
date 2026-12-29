@@ -13,12 +13,13 @@ mod matrix;
 use std::{
     env,
     fs::{self, DirBuilder},
+    hash::{DefaultHasher, Hash, Hasher},
     io::Write,
     os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        OnceLock,
+        Mutex, PoisonError,
         atomic::{AtomicU32, Ordering},
     },
     thread,
@@ -32,19 +33,30 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// Each app has its number, as two tests may choose the same name and run at the same time.
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
-/// What hide.m makes, once for all the tests: one for each app took as much of the machine as they did.
-fn hide() -> &'static Path {
-    static HIDE: OnceLock<PathBuf> = OnceLock::new();
-    HIDE.get_or_init(|| {
-        let hide = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hide.dylib");
-        let draft = hide.with_extension(std::process::id().to_string()); // another copy may be making it
-        let mut clang = Command::new("clang");
-        clang.args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications", "-o"]);
-        clang.arg(&draft);
-        assert!(clang.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hide.m")).status().unwrap().success());
-        fs::rename(draft, &hide).unwrap();
-        hide
-    })
+/// What a source beside these tests makes, with this name for the file. It's kept for the next time, by what's in the source:
+/// macOS looks into each new program before it runs, one at a time for the whole machine, and many copies of the tests wait
+/// for that.
+fn made(source: &str, name: &str, options: &[&str]) -> PathBuf {
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(source);
+    let mut what = DefaultHasher::new();
+    (fs::read(&path).unwrap(), options).hash(&mut what);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{source}-{:x}", what.finish()));
+    let made = folder.join(name);
+    if made.exists() {
+        return made;
+    }
+    fs::create_dir_all(&folder).unwrap();
+    let draft = folder.join(format!("{name}.{}", std::process::id())); // another copy may be making it
+    assert!(Command::new("clang").args(options).arg("-o").arg(&draft).arg(path).status().unwrap().success());
+    fs::rename(draft, &made).unwrap();
+    made
+}
+
+fn hide() -> PathBuf {
+    let options = ["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications"];
+    made("hide.m", "hide.dylib", &options)
 }
 
 struct App {
@@ -89,7 +101,7 @@ impl App {
     fn beside(&self, name: &str) -> Self {
         Self::open_with(name, |folder| {
             fs::create_dir_all(folder.join("far/bin")).unwrap();
-            fs::copy(self.folder.join("far/bin/ssh"), folder.join("far/bin/ssh")).unwrap();
+            symlink(made("machines.c", "ssh", &[]), folder.join("far/bin/ssh")).unwrap();
             symlink(self.folder.join("far/here"), folder.join("far/box")).unwrap();
         })
     }
@@ -484,9 +496,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
 #[test]
 fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     let mut app = App::open("ssh");
-    let ssh = app.folder.join("ssh");
-    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ssh.c");
-    assert!(Command::new("clang").arg("-o").arg(&ssh).arg(source).status().unwrap().success());
+    let ssh = made("ssh.c", "ssh", &[]);
     let session = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&session], 1);
     let far = app.folder.join("far");

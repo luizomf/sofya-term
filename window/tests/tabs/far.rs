@@ -23,8 +23,7 @@ impl App {
         let app = Self::open_with(name, |folder| {
             let bin = folder.join("far/bin");
             fs::create_dir_all(&bin).unwrap();
-            let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/machines.c");
-            assert!(Command::new("clang").arg("-o").arg(bin.join("ssh")).arg(source).status().unwrap().success());
+            symlink(made("machines.c", "ssh", &[]), bin.join("ssh")).unwrap();
             found = machines.iter().map(|name| Machine::new(&folder.join("far").join(name))).collect();
             let here = folder.join("far/here");
             fs::create_dir(&here).unwrap();
