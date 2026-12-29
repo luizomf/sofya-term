@@ -120,8 +120,13 @@ struct Talk {
 
 impl Talk {
     fn ask(&mut self, request: &Request) {
+        self.ask_all([request]);
+    }
+
+    /// At once, for a server that may leave after the first.
+    fn ask_all<'a>(&mut self, requests: impl IntoIterator<Item = &'a Request>) {
         let mut bytes = vec![];
-        pack(request, &mut bytes).unwrap();
+        requests.into_iter().for_each(|request| pack(request, &mut bytes).unwrap());
         self.stream.write_all(&bytes).unwrap();
     }
 
@@ -270,8 +275,8 @@ fn a_command_is_over_when_it_ends_and_never_before() {
         [("true", Stop::Ended(0)), ("", Stop::Idle), ("no-such-thing", Stop::Ended(127)), ("kill -KILL $$", Stop::Gone)]
     {
         let mut talk = home.talk(pane);
-        assert!(matches!(talk.write(line_of(line)), Reply::Typed(_)));
-        talk.ask(&Request::Wait(Until::Stop));
+        talk.ask_all(&[Request::Type(Box::new(line_of(line))), Request::Wait(Until::Stop)]);
+        assert!(matches!(talk.hear(), Reply::Typed(_)));
         let how = match talk.next() {
             Some(Reply::Waited { how: How::Stopped(how), .. }) => how,
             None => Stop::Gone,
