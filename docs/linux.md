@@ -6,21 +6,21 @@ back after a logout were tried there once. The others should do.
 
 ## Install
 
-There is no download yet. For Debian, Ubuntu and what comes from them, Docker builds the package, on any machine:
+There is no download yet. Docker builds a package for Debian 12, Ubuntu 22.04, Fedora 44 and what is newer, on any system, and for the processor of
+the machine that builds it:
 
 ```sh
-tools/debian.sh                  # target/deb/sofya-term_VERSION.deb, or just deb
-sudo apt install ./target/deb/*.deb
+tools/packages.sh                # target/packages, or just packages
+sudo apt install ./target/packages/*.deb
 ```
 
-It's for the processor of the machine that builds it, and for Debian 12 and 13, and Ubuntu 22.04, 24.04, 26.04 and 26.10. `just test-deb` installs it in
-each of them, opens a window where nobody sees it, and removes it. All that was on ARM (arm64). For Intel and AMD (amd64) `cargo check` finds nothing
-wrong, and nobody has built the package or run it there. Only what is committed goes in.
+Only what is committed goes in. `just test-packages` installs them in each of those that are in support, opens a window where nobody sees it, and removes
+them. On a desktop only the one for Fedora on ARM was used.
 
 The driver for the GPU, of `mesa-vulkan-drivers` or of who made the GPU, is only recommended, and without one no window opens. `sudo apt remove
 sofya-term` ends no shell: end first those that you don't want, since then no command is left to do it.
 
-On Fedora:
+With no Docker, on Fedora:
 
 ```sh
 sudo dnf install cairo-gobject-devel gcc glib2-devel pango-devel rpm-build

@@ -15,7 +15,7 @@ cargo build --release    # both programs, which stay side by side in target/rele
 just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
 ```
 
-What `just app`, `just rpm` and `just deb` make says its commit too, as in `sofya 0.1.0 (29bd557)`, with `-dirty` when a file isn't as in that commit.
+What `just app`, `just packages` and `just rpm` make says its commit too, as in `sofya 0.1.0 (29bd557)`, with `-dirty` when a file isn't as in that commit.
 
 A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
 the app that you use. On Linux that's what is in a folder named `target`.
@@ -30,7 +30,7 @@ just check                      # format, lints, tests, licenses, spelling and s
 just test-slow                  # with the tmux and vim that are installed, 200 MB of output, and 500 waits of each kind
 just test-desktop               # on Linux: the app itself, in a KWin that nobody sees
 just test-linux                 # the servers, the list and the commands, in Docker
-just test-deb                   # the package of `just deb`, in a clean container of each Debian and Ubuntu that it's for
+just test-packages              # what `just packages` made, in a clean container of each Debian, Ubuntu and Fedora that it's for
 just test-far                   # the commands and the tabs of other machines: a real ssh to a container, and its link cut
 bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals

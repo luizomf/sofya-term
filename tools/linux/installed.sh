@@ -1,11 +1,25 @@
 #!/bin/bash
-# Installs the .deb that comes in, uses it and removes it. For `debian.sh test`, in a container that goes away with it.
+# Installs the package that comes in, uses it and removes it. For `packages.sh test`, in a container that goes away with it.
 set -euo pipefail
-export DEBIAN_FRONTEND=noninteractive
 cd /tmp
-cat > sofya.deb
+cat > package
 as() { su - someone -c "$1"; } # each time a login of its own, which ends
-fetch() { apt-get -qq install --no-install-recommends "$@" > fetched.txt 2>&1 || { cat fetched.txt; exit 1; }; }
+quietly() { "$@" > quietly.txt 2>&1 || { cat quietly.txt; exit 1; }; }
+# Without what a package only recommends, or it would never show that something is missing.
+if command -v apt-get > /dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  mv package sofya.deb
+  fetch() { quietly apt-get -qq install --no-install-recommends "$@"; }
+  remove() { quietly apt-get -qq purge sofya-term; }
+  mine=./sofya.deb ps=procps
+  apt-get -qq update
+else
+  mv package sofya.rpm
+  fetch() { quietly dnf -yq install --setopt=install_weak_deps=False "$@"; }
+  remove() { quietly dnf -yq remove sofya-term; }
+  mine=./sofya.rpm ps=procps-ng
+  fetch findutils shadow-utils util-linux
+fi
 until_it() {
   for _ in {1..100}; do
     if "$@"; then return; fi
@@ -14,8 +28,7 @@ until_it() {
   echo "it never came to this: $*" >&2
   exit 1
 }
-apt-get -qq update
-fetch ./sofya.deb # without what it only recommends, or it would never show that something is missing
+fetch $mine
 useradd --create-home --shell /bin/bash someone
 as 'sofya --version && sofya-server --version'
 
@@ -27,7 +40,7 @@ until_it said
 echo "a session stays"
 
 # A desktop that nobody sees, and a driver that needs no GPU. The driver is what the package recommends.
-fetch weston mesa-vulkan-drivers procps
+fetch weston mesa-vulkan-drivers $ps
 mkdir -m 700 /tmp/desk
 chown someone /tmp/desk
 as 'XDG_RUNTIME_DIR=/tmp/desk exec weston --backend=headless-backend.so --socket=desk' > weston.txt 2>&1 &
@@ -41,7 +54,7 @@ echo "a window opens"
 
 pkill -x sofya
 pkill -x sofya-server
-apt-get -qq purge sofya-term > /dev/null 2>&1
-left=$(find / -xdev \( -path /proc -o -path /tmp -o -path /home \) -prune -o -iname '*sofya*' -print)
+remove
+left=$(find / -xdev \( -path /proc -o -path /tmp -o -path /home -o -path /var/cache -o -path /var/lib/dnf \) -prune -o -iname '*sofya*' -print)
 [[ -z $left ]] || { echo "left behind: $left" >&2; exit 1; }
 echo "it's gone, with all its files"

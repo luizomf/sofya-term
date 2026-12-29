@@ -70,15 +70,15 @@ test-slow:
 app:
     tools/bundle.sh
 
-# target/deb/sofya-term_VERSION.deb, in Docker, for each Debian and Ubuntu still in support
-deb:
-    tools/debian.sh
+# target/packages, a .deb and a .rpm, in Docker, for each Debian, Ubuntu and Fedora still in support
+packages:
+    tools/packages.sh
 
-# That one, installed, used and removed in a clean container of each of them
-test-deb:
-    tools/debian.sh test
+# Those, installed, used and removed in a clean container of each of them
+test-packages:
+    tools/packages.sh test
 
-# target/rpm/sofya-term-VERSION.rpm, on a Linux that has rpmbuild
+# target/rpm/sofya-term-VERSION.rpm, for the Fedora of this machine, with no Docker
 rpm:
     tools/rpm.sh
 

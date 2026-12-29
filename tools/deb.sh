@@ -1,6 +1,6 @@
 #!/bin/bash
 # Make target/deb/sofya-term_VERSION.deb with what is built on this machine, so for its release of Debian or Ubuntu and newer
-# ones. For all that are in support, debian.sh runs it on the oldest.
+# ones. For all that are in support, packages.sh runs it on the oldest.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 folder=$PWD/target/deb
