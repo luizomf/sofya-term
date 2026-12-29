@@ -139,6 +139,15 @@ pub struct Span {
 /// More than the server keeps, in bytes.
 const LARGEST: usize = 1 << 28;
 
+/// Of all the pictures that a window holds for one screen, in bytes: what a server keeps for both of its own.
+const MOST: usize = 1 << 29;
+
+/// How many bytes a picture of this size has. None if it's larger than any that a server keeps.
+fn whole(size: [u32; 2]) -> Option<usize> {
+    let bytes = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
+    bytes.filter(|bytes| *bytes <= LARGEST)
+}
+
 /// Of a screen.
 const MOST_CELLS: usize = 1 << 22;
 
@@ -239,15 +248,21 @@ impl Frame {
         (self.placements, self.parsing) = (screen.placements, screen.parsing);
     }
 
-    /// Takes in more of a picture. The first piece begins it.
+    /// Takes in more of a picture. The first piece begins it. A server here sends what it keeps, and one on another machine
+    /// may send anything: a picture gets no more than its size says, and those that wait for a screen no more than `MOST` together.
     pub fn collect(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) {
-        let known = self.pictures.entry(picture).or_insert_with(|| {
+        if !self.pictures.contains_key(&picture) {
+            let held: usize = self.pictures.values().map(|known| known.pixels.capacity()).sum();
+            let Some(room) = whole(size).filter(|room| held.saturating_add(*room) <= MOST) else { return };
             // All the room at once. One that grows leaves behind a freed block of each size, and macOS
             // keeps them.
-            let room = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
-            Picture { size, pixels: Vec::with_capacity(room.unwrap_or(0).min(LARGEST)) }
-        });
-        known.pixels.extend_from_slice(pixels);
+            self.pictures.insert(picture, Picture { size, pixels: Vec::with_capacity(room) });
+        }
+        if let Some(known) = self.pictures.get_mut(&picture)
+            && whole(known.size).is_some_and(|whole| known.pixels.len() + pixels.len() <= whole)
+        {
+            known.pixels.extend_from_slice(pixels);
+        }
     }
 
     /// What a person would read, without the blanks at the end of a line or of the screen.
@@ -314,6 +329,23 @@ mod tests {
         assert_eq!(frame.pictures.keys().collect::<Vec<_>>(), [&2]);
         frame.apply(with(&[]));
         assert!(frame.pictures.is_empty());
+    }
+
+    #[test]
+    fn a_picture_takes_what_its_size_says_and_all_of_them_no_more_than_a_server_keeps() {
+        let mut frame = Frame::default();
+        frame.collect(1, [2, 1], &[1; 8]);
+        frame.collect(1, [2, 1], &[2; 8]);
+        assert_eq!(frame.pictures[&1].pixels, [1; 8], "what came after all of it is of no picture");
+        frame.collect(2, [u32::MAX, u32::MAX], &[1; 4]);
+        frame.collect(3, [1 << 14, 1 << 14], &[1; 4]);
+        assert_eq!(frame.pictures.len(), 1, "no server keeps one of that size");
+        // Each says that it's large, and brings four bytes: the room for them is taken at once.
+        for picture in 10..1000 {
+            frame.collect(picture, [4096, 4096], &[1; 4]);
+        }
+        let held: usize = frame.pictures.values().map(|picture| picture.pixels.capacity()).sum();
+        assert!(held <= MOST && frame.pictures.len() == MOST / (4 * 4096 * 4096), "{held}");
     }
 
     #[test]
