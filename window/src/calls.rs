@@ -35,6 +35,10 @@ const READING: Duration = Duration::from_mins(2);
 /// that it's done.
 const MOMENT: Duration = Duration::from_secs(1);
 
+/// An agent that says that it's done so soon after its first answer had nothing else to do: it may only have waited for its
+/// hooks to end.
+const LAG: Duration = Duration::from_secs(10);
+
 /// What there is to say of a window, the most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
@@ -83,8 +87,8 @@ struct Agent {
     began: Instant,
     /// The last Enter of its user, until all that came of it is over.
     enter: Option<Instant>,
-    /// Something was said since then.
-    has_answered: bool,
+    /// When the first answer after that came.
+    answered: Option<Instant>,
     /// What it said last while it worked.
     word: String,
     /// Its user got what it said by itself, for as long as nobody knows whose it is.
@@ -104,7 +108,7 @@ impl Agent {
             since: now,
             began: now,
             enter: None,
-            has_answered: false,
+            answered: None,
             word: String::new(),
             has_told: false,
             unseen: None,
@@ -122,7 +126,7 @@ impl Agent {
         if self.is_blocked() && self.owner == Owner::Others {
             return;
         }
-        (self.enter, self.has_answered, self.unseen) = (Some(now), false, None);
+        (self.enter, self.answered, self.unseen) = (Some(now), None, None);
         if self.reports {
             self.owner = Owner::User;
         }
@@ -202,8 +206,9 @@ impl Agent {
             return;
         }
         let enter = self.enter.filter(|enter| *enter <= self.began || *enter + MOMENT < now);
-        let call = enter.filter(|_| is_over || !self.has_answered).map(|enter| now.max(enter + CHAT));
-        self.has_answered |= enter.is_some();
+        let is_another = self.answered.is_none_or(|answered| is_over && now > answered + LAG);
+        let call = enter.filter(|_| is_another).map(|enter| now.max(enter + CHAT));
+        self.answered = self.answered.or_else(|| enter.map(|_| now));
         self.enter = self.enter.filter(|_| !is_over || enter.is_none());
         self.miss(call, now);
     }
@@ -594,6 +599,9 @@ mod tests {
         // It rings as it's done, and that's one.
         stage.give().wait(120).speaks("").says(done()).wait(300);
         assert_eq!(stage.heard(), ["Done"]);
+        // Or a little later, when its hooks have ended.
+        stage.give().wait(120).speaks("").wait(9).says(done()).wait(300);
+        assert_eq!(stage.heard(), [STILL]);
         // Its question, with the others still at work.
         stage.give().wait(120).speaks("").wait(1).heard();
         stage.wait(300).says(asks());

@@ -56,9 +56,12 @@ impl Board {
         self.held.take_if(|(notice, since)| notice.pane == pane && then > *since);
     }
 
-    /// What there is to show now, and whether with a sound. The `room` is only looked at if there's something.
+    /// What there is to show now, and whether with a sound. The `room` is only looked at if there's something, or was since it
+    /// began to be watched: when that ends has to be known, or the next recording would seem a part of it.
     pub fn take(&mut self, room: impl FnOnce() -> Room, now: Instant) -> Option<(Notice, bool)> {
-        self.held.as_ref()?;
+        if self.held.is_none() && self.since.is_none() {
+            return None;
+        }
         let Room { is_watched, is_heard, untouched } = room();
         if !is_watched {
             self.since = None;
@@ -71,7 +74,7 @@ impl Board {
 
     /// When to look again.
     pub fn due(&self, now: Instant) -> Option<Instant> {
-        self.held.as_ref().map(|_| now + PACE)
+        (self.held.is_some() || self.since.is_some()).then(|| now + PACE)
     }
 }
 
@@ -117,7 +120,11 @@ mod tests {
         board.add(notice(1), after(61));
         assert_eq!(board.take(|| WATCHED, after(61)), None);
         board.see(1, after(62));
-        assert_eq!(board.take(|| ALONE, after(63)), None);
+        assert!(board.due(after(62)).is_some(), "to know when it ends");
+        assert_eq!((board.take(|| ALONE, after(63)), board.due(after(63))), (None, None));
+        // Another one, hours later.
+        board.add(notice(1), after(300));
+        assert_eq!(board.take(|| WATCHED, after(300)), None);
     }
 
     #[test]
