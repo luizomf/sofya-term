@@ -49,6 +49,10 @@ fn a_machine_gets_a_tab_when_its_name_was_typed_here_and_not_for_what_it_prints(
     assert!(asked.exists() && there.numbers().is_empty(), "nobody went there, not even to ask");
     assert_eq!(app.machines(), serde_json::Value::Null, "and no machine is written down");
 
+    // By a line that doesn't spell it, as one of the history: `sofya` there says what to do, and waits for it.
+    app.say("text s=sofya; $s");
+    thread::sleep(Duration::from_secs(4));
+    assert_eq!(app.tabs(), std::slice::from_ref(&here), "nobody typed it yet");
     // Key by key, as fingers do it, with something else typed before the answer is there.
     app.say("keys sofya");
     app.press("36 enter", "");
