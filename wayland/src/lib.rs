@@ -143,6 +143,13 @@ impl Desktop {
         Some(with_our_ends(text)).filter(|text| !text.is_empty())
     }
 
+    /// The list of files in the clipboard, or of other addresses, as a `text/uri-list`. The same.
+    #[must_use]
+    pub fn addresses(&self) -> Option<String> {
+        let list = self.take(Place::Clipboard, &[ADDRESSES], MOST, PATIENCE)?;
+        Some(String::from_utf8_lossy(&list).into_owned())
+    }
+
     /// The picture in the clipboard, as a PNG. The same.
     #[must_use]
     pub fn picture(&self) -> Option<Vec<u8>> {

@@ -210,6 +210,7 @@ mod tests {
     };
 
     use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::NSPasteboardTypeURL;
     use objc2_foundation::NSData;
 
     use super::*;
@@ -253,6 +254,18 @@ mod tests {
         assert_eq!(pasted(&copied).as_deref(), Some("/x/a\\ b.png /x/c"));
         assert_eq!(pasted(&[&[(text, "two\nlines, a b")]]).as_deref(), Some("two\nlines, a b"));
         assert_eq!(pasted(&[&[(&NSString::from_str("public.png"), "a picture")]]), None);
+    }
+
+    /// Any page can have its reader copy or drag that, and in a tab of another machine the file would go there.
+    #[test]
+    fn a_text_that_reads_as_the_address_of_a_file_is_a_text() {
+        let [_, text] = types();
+        let address = "file:///x/secret";
+        // SAFETY: a constant of the system's.
+        let url = unsafe { NSPasteboardTypeURL };
+        assert_eq!(pasted(&[&[(text, address)]]).as_deref(), Some(address));
+        assert_eq!(pasted(&[&[(url, address), (text, address)]]).as_deref(), Some(address));
+        assert_eq!(pasted(&[&[(url, address)]]), None);
     }
 
     #[test]

@@ -487,13 +487,14 @@ def drag_in(desk: Desk) -> None:
     desk.until("another program", lambda: desk.windows("another.program"))
     desk.script(
         "workspace.windowList().filter(w => `${w.resourceClass}`.includes('another.program'))"
-        ".forEach(w => { w.frameGeometry = {x: 0, y: 0, width: 200, height: 200}; workspace.raiseWindow(w) })"
+        ".forEach(w => { w.frameGeometry = {x: 0, y: 0, width: 300, height: 200}; workspace.raiseWindow(w) })"
     )
     desk.until("in a corner", lambda: desk.windows("another.program")[0]["x"] == 0)
     to = desk.middle()
     for name, at, typed in (
         ("files are typed as their paths", (50, 150), f"$ {desk.home}/a\\ file.txt {desk.home}/another"),
         ("a text as it is", (150, 150), "$ echo dragged"),
+        ("also one that says that it's a file", (250, 150), f"$ {files[1].as_uri()}"),
     ):
         done.unlink(missing_ok=True)
         hands.drag(at, (to[0] - at[0], to[1] - at[1]))
@@ -578,7 +579,7 @@ def start_again(desk: Desk) -> None:
 
 
 def send_there(desk: Desk) -> None:
-    """A picture in the clipboard goes to the machine of the tab."""
+    """A picture or a file in the clipboard goes to the machine of the tab, and nothing that only says that it's one."""
     there = desk.env | {"SOFYA_STATE_DIR": str(desk.home / "box")}
 
     def screen() -> str:
@@ -596,6 +597,17 @@ def send_there(desk: Desk) -> None:
     came = lambda: [file.read_bytes() for file in (desk.home / "box").glob("files/*/picture.png")]  # noqa: E731
     desk.until("a picture goes there", lambda: came() == [picture])
     desk.until("and its path is typed", lambda: "/picture.png" in screen().replace("\n", ""))
+    secret = desk.home / "a secret"
+    secret.write_text("of here")
+    subprocess.run(["wl-copy", secret.as_uri()], env=desk.env, check=True)
+    desk.hands.shortcut("v")
+    desk.until("a text that says that it's a file is a text", lambda: secret.as_uri() in screen().replace("\n", ""))
+    time.sleep(0.5)
+    sent = lambda: [file.read_text() for file in (desk.home / "box").glob("files/*/a secret")]  # noqa: E731
+    desk.until("and the file stays here", lambda: not sent())
+    subprocess.run(["wl-copy", "--type", "text/uri-list", f"{secret.as_uri()}\r\n"], env=desk.env, check=True)
+    desk.hands.shortcut("v")
+    desk.until("one that was copied as a file goes", lambda: sent() == ["of here"])
     (desk.home / "picture").write_bytes(picture)
     with (desk.home / "picture").open("rb") as file:
         hangs = subprocess.Popen([*copy_it, "--foreground"], env=desk.env, stdin=file)
@@ -752,7 +764,10 @@ def show_notices(said: Path, word: Path, told: Path) -> None:
 
 
 def show_other(word: Path, done: Path, files: list[Path]) -> None:
-    """Another program, with files to drag at its left and a text at its right. A click gets the desktop's word."""
+    """Another program, with files to drag at its left, then a text, and one that reads as a file.
+
+    A click gets the desktop's word.
+    """
     gi = system_module("gi")
     gi.require_version("Gtk", "4.0")
     gdk, gio, gtk = (system_module(f"gi.repository.{name}") for name in ("Gdk", "Gio", "Gtk"))
@@ -772,10 +787,11 @@ def show_other(word: Path, done: Path, files: list[Path]) -> None:
         return gdk.Display.get_default().get_app_launch_context().get_startup_notify_id(starts, [])
 
     def begin(app: object) -> None:
-        both = gtk.Box(homogeneous=True)
-        both.append(label("files", gdk.FileList.new_from_list([gio.File.new_for_path(str(file)) for file in files])))
-        both.append(label("text", "echo dragged"))
-        gtk.ApplicationWindow(application=app, child=both, default_width=200, default_height=200).present()
+        parts = gtk.Box(homogeneous=True)
+        parts.append(label("files", gdk.FileList.new_from_list([gio.File.new_for_path(str(file)) for file in files])))
+        parts.append(label("text", "echo dragged"))
+        parts.append(label("address", files[-1].as_uri()))
+        gtk.ApplicationWindow(application=app, child=parts, default_width=300, default_height=200).present()
 
     app = gtk.Application(application_id="another.program")
     app.connect("activate", begin)

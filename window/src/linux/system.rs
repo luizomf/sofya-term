@@ -41,8 +41,8 @@ use winit::{
 pub use canvas::{Canvas, FORMAT, Fate};
 pub use desktop::{desktop_ends, notify, untouched, when_clicked, when_it_wakes};
 pub use grip::Grip;
+use pieces::listed;
 pub use pieces::{Piece, typed};
-use pieces::{listed, pieces};
 pub use recorded::recorded;
 
 use crate::{Outcome, open::Target, painter::Gpu, settings, tab::AppEvent};
@@ -101,7 +101,7 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'stati
     let take = move |dropped| {
         take_drop(match dropped {
             Dropped::Addresses(list) => listed(&list),
-            Dropped::Text(text) => pieces(text),
+            Dropped::Text(text) => vec![Piece::Text(text)],
         });
     };
     if let Some(desktop) = DESKTOP.get() {
@@ -175,9 +175,13 @@ pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>
     Some((PhysicalPosition::default(), window.inner_size()))
 }
 
-/// The clipboard's text, or the files in it. Empty when it has none.
+/// The files in the clipboard, or its text. Empty when it has none.
 pub fn copied() -> Vec<Piece> {
-    DESKTOP.get().and_then(|desktop| desktop.text(Place::Clipboard)).map_or_default(pieces)
+    let Some(desktop) = DESKTOP.get() else { return vec![] };
+    let files = desktop.addresses().map(|list| listed(&list));
+    // The address of a page may come with a text that says more.
+    let files = files.filter(|files| !files.is_empty() && files.iter().all(|piece| matches!(piece, Piece::File(_))));
+    files.or_else(|| Some(vec![Piece::Text(desktop.text(Place::Clipboard)?)])).unwrap_or_default()
 }
 
 /// The picture in it, as a PNG.

@@ -1,4 +1,4 @@
-//! What is pasted, told apart: a file manager copies files as their addresses, a line each.
+//! What is pasted, told apart: a file manager gives files as a list of their addresses.
 //!
 //! How a path is typed is Ghostty 1.4.0's way in `Ghostty.Shell.swift`, as in `../../../insert/src/dropped.rs`.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
@@ -15,13 +15,8 @@ pub enum Piece {
     Text(String),
 }
 
-/// Files only when there's nothing else: a text may have the address of one in it.
-pub fn pieces(text: String) -> Vec<Piece> {
-    let files: Option<Vec<_>> = text.lines().map(|line| file(line).map(|path| Piece::File(path.into()))).collect();
-    files.filter(|files| !files.is_empty()).unwrap_or_else(|| vec![Piece::Text(text)])
-}
-
-/// Those of a `text/uri-list`, whose notes begin with a `#`.
+/// Those of a `text/uri-list`, whose notes begin with a `#`. Only what comes as such a list is a file. Any page can have its reader
+/// drag or copy a text that reads as the address of one, and in a tab of another machine the file would go there.
 pub fn listed(list: &str) -> Vec<Piece> {
     let lines = list.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with('#'));
     lines.map(|line| file(line).map_or_else(|| Piece::Text(line.into()), |path| Piece::File(path.into()))).collect()
@@ -70,16 +65,6 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-
-    #[test]
-    fn files_are_told_from_text_that_speaks_of_one() {
-        let file = |path: &str| Piece::File(path.into());
-        assert_eq!(pieces("file:///a%20b/c.png".into()), [file("/a b/c.png")]);
-        assert_eq!(pieces("file:///a\r\nfile:///b\r\n".into()), [file("/a"), file("/b")]);
-        for text in ["see file:///a", "file:///a\nand more", "https://a.b", "", "\n"] {
-            assert_eq!(pieces(text.into()), [Piece::Text(text.into())], "{text:?}");
-        }
-    }
 
     #[test]
     fn a_list_of_addresses_has_files_and_others_and_no_line_break_of_its_own() {
