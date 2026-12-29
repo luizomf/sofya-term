@@ -628,8 +628,10 @@ const fn style(cell: &Cell, spare: bool) -> Style {
 /// What has other colors than its own in this row, from its first column to its last: what a search
 /// found, and over it what's selected.
 fn covers(frame: &Frame, row: usize, selected: Pair) -> impl Iterator<Item = ([u16; 2], Pair)> {
-    let spans = frame.matches.iter().flat_map(|matches| &matches.spans);
-    let found = spans.filter(move |span| usize::from(span.row) == row);
+    // They come in the order of their rows: see `Frame::apply`.
+    let spans = frame.matches.as_ref().map_or(&[][..], |matches| matches.spans.as_slice());
+    let first = spans.partition_point(|span| usize::from(span.row) < row);
+    let found = spans[first..].iter().take_while(move |span| usize::from(span.row) == row);
     let found = found.map(|span| (span.cols, if span.current { CURRENT } else { FOUND }));
     found.chain(frame.selected.get(row).copied().flatten().map(move |cols| (cols, selected)))
 }
@@ -717,6 +719,16 @@ mod tests {
         let Metrics { cell: [width, _], underline, .. } = *Glyphs::new(20.0).metrics();
         let line = |x: i16| Quad::solid([5 + x * width.cast_signed(), 5], [width, underline[1]], [9; 3]);
         assert_eq!(quads(&frame, CursorLook::Hidden)[1..3], [line(0), line(1)]);
+    }
+
+    /// Each row looked at all of them: with as many as a screen may have, and as many rows, that was most of a second for a frame.
+    #[test]
+    fn a_row_has_what_was_found_in_it_and_looks_at_nothing_else() {
+        let span = |row, col| Span { row, cols: [col, col], current: false };
+        let spans = vec![span(0, 1), span(0, 0), span(2, 3)];
+        let frame = Frame { cols: 4, matches: Some(Matches { spans, ..Matches::default() }), ..Frame::default() };
+        let found = |row| covers(&frame, row, FOUND).map(|(cols, _)| cols[0]).collect::<Vec<_>>();
+        assert_eq!([found(0), found(1), found(2), found(3)], [vec![1, 0], vec![], vec![3], vec![]]);
     }
 
     #[test]

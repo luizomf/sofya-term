@@ -259,6 +259,8 @@ impl Frame {
         if let Some(matches) = &mut screen.matches {
             matches.spans.retain(|span| span.row < screen.rows);
             matches.spans.truncate(MOST_SPANS);
+            // Whoever draws a row looks for its own among them, and not at all of them for each row.
+            matches.spans.sort_by_key(|span| span.row);
         }
         let width = usize::from(screen.cols);
         self.cols = screen.cols;
@@ -422,6 +424,16 @@ mod tests {
         assert_eq!((frame.placements.len(), frame.pictures.len()), (MOST_PICTURES, MOST_PICTURES));
         let spans = frame.matches.take().unwrap().spans;
         assert!(spans.len() == MOST_SPANS && spans.iter().all(|span| span.row == 0));
+        let found = |row, col| Span { row, cols: [col, col], current: false };
+        let spans = vec![found(0, 2), found(1, 0), found(0, 1)];
+        frame.apply(Screen {
+            cols: 3,
+            rows: 2,
+            matches: Some(Matches { spans, ..Matches::default() }),
+            ..Screen::default()
+        });
+        let spans = frame.matches.take().unwrap().spans;
+        assert_eq!(spans, [found(0, 2), found(0, 1), found(1, 0)], "by their rows, for who draws one");
         frame.cells.clear();
         frame.apply(Screen { cols: 1025, rows: 1024, ..Screen::default() });
         assert!(frame.cells.is_empty(), "no window is so large");
