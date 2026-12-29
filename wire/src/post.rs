@@ -32,6 +32,8 @@ impl Inbox {
                     return Ok(read > 0);
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                // So says Linux of one that left with something unread, once all that it said was read.
+                Err(error) if error.kind() == ErrorKind::ConnectionReset => return Ok(false),
                 Err(error) => return Err(error),
             }
         }
@@ -57,6 +59,8 @@ fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Er
 
 #[cfg(test)]
 mod tests {
+    use std::{io::Write as _, os::unix::net::UnixStream};
+
     use compact_str::CompactString;
 
     use super::*;
@@ -89,6 +93,21 @@ mod tests {
         }
         assert_eq!(came, sent);
         assert!(!inbox.fill(&mut [].as_slice()).unwrap(), "the other side is gone");
+    }
+
+    #[test]
+    fn whoever_leaves_with_something_unread_is_gone_and_no_error() {
+        let (mut here, mut there) = UnixStream::pair().unwrap();
+        let said = Request::Text("the last".into());
+        let mut bytes = vec![];
+        pack(&said, &mut bytes).unwrap();
+        there.write_all(&bytes).unwrap();
+        here.write_all(b"nobody reads this").unwrap();
+        drop(there);
+        let mut inbox = Inbox::default();
+        assert!(inbox.fill(&mut here).unwrap());
+        assert_eq!(inbox.take::<Request>().unwrap(), Some(said));
+        assert!(!inbox.fill(&mut here).unwrap());
     }
 
     #[test]

@@ -204,7 +204,7 @@ fn pass(list: &List, pane: &Pane) -> Done {
     let (mut input, mut to) = (Input::new()?, server.try_clone()?);
     let (end, ended) = mpsc::channel();
     let over = end.clone();
-    thread::spawn(move || over.send(carry(&mut server, &mut output).map_err(Failure::from)));
+    thread::spawn(move || over.send(carry_all(&mut server, &mut output).map_err(Failure::from)));
     thread::spawn(move || {
         // It also fails when the server is gone, which the other way tells.
         if carry(&mut input, &mut to).is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
@@ -213,6 +213,15 @@ fn pass(list: &List, pane: &Pane) -> Done {
         let _ = to.shutdown(Shutdown::Write);
     });
     ended.recv().unwrap_or(Err(Failure::Unheard)).map(|()| None)
+}
+
+/// All that a server says until it ends, which is no failure.
+fn carry_all(server: &mut UnixStream, output: &mut impl Write) -> io::Result<()> {
+    match carry(server, output) {
+        // So says Linux of one that ended with something unread, once all that it said was read.
+        Err(error) if error.kind() == ErrorKind::ConnectionReset => Ok(()),
+        done => done,
+    }
 }
 
 /// What comes in, for as long as somebody is there. When a link goes silent the sshd here may keep it for hours, and the
@@ -459,6 +468,17 @@ mod tests {
     use sofya_wire::{Activity, Stop};
 
     use super::*;
+
+    #[test]
+    fn a_server_that_ends_with_something_unread_ends_well() {
+        let (mut here, mut server) = UnixStream::pair().unwrap();
+        server.write_all(b"the last").unwrap();
+        here.write_all(b"nobody reads this").unwrap();
+        drop(server);
+        let mut said = vec![];
+        carry_all(&mut here, &mut said).unwrap();
+        assert_eq!(said, b"the last");
+    }
 
     /// Another build may be at the other side: what's here is only added to.
     #[test]

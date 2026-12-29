@@ -6,7 +6,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, DirBuilder},
-    io::{ErrorKind, Write as _},
+    io::Write as _,
     os::unix::{fs::DirBuilderExt as _, net::UnixStream},
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
@@ -134,8 +134,6 @@ impl Talk {
             match self.inbox.fill(&mut self.stream) {
                 Ok(true) => {}
                 Ok(false) => return None,
-                // So says Linux of one that left with something unread.
-                Err(error) if error.kind() == ErrorKind::ConnectionReset => return None,
                 Err(error) => panic!("{error}"),
             }
         }

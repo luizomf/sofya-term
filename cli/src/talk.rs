@@ -96,7 +96,6 @@ impl Talk {
             match self.inbox.fill(&mut self.stream) {
                 Ok(true) => {}
                 Ok(false) => return Ok(None),
-                Err(error) if error.kind() == ErrorKind::ConnectionReset => return Ok(None),
                 Err(error) => return Err(error.into()),
             }
         }
