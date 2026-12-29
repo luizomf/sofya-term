@@ -227,7 +227,7 @@ mod tests {
     fn what_is_no_file_or_too_large_is_said_and_holds_nothing() {
         let folder = Folder::new();
         let (pipe, large) = (folder.join("pipe"), folder.join("large"));
-        assert!(Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+        assert!(sofya_kernel::output(Command::new("/usr/bin/mkfifo").arg(&pipe)).unwrap().status.success());
         fs::write(&large, vec![b' '; usize::try_from(LARGEST).unwrap() + 1]).unwrap();
         for (path, wrong) in [
             (Path::new("/dev/zero"), "isn't a file"),

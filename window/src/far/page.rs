@@ -15,7 +15,7 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, PoisonError, Weak, mpsc},
+    sync::{Arc, Weak, mpsc},
     thread,
     time::Duration,
 };
@@ -125,7 +125,7 @@ impl Shared {
         let mut ssh = self.ssh(&["-v"], &page.there());
         // Its input stays open: at the end of it, whoever is there may leave.
         ssh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let mut ssh = start(&mut ssh).map_err(|error| format!("ssh: {error}"))?;
+        let mut ssh = sofya_kernel::start(&mut ssh).map_err(|error| format!("ssh: {error}"))?;
         let errors = ssh.stderr.take().ok_or("ssh says nothing")?;
         let (tell, told) = mpsc::channel();
         thread::spawn(move || {
@@ -160,7 +160,7 @@ impl Port {
         let same = Some(page.port).filter(|port| is_free(*port));
         let (number, doors) =
             same.into_iter().chain((0..TRIES).filter_map(|_| free())).find_map(|port| Some((port, take(port)?)))?;
-        let (end, ended) = UnixStream::pair().ok()?;
+        let (end, ended) = sofya_kernel::pair().ok()?;
         let there = page.there();
         thread::Builder::new().name("page".into()).spawn(move || serve(doors, &ended, &shared, &there)).ok()?;
         Some(Self { number, _end: end })
@@ -179,14 +179,16 @@ fn is_free(port: u16) -> bool {
 
 /// One that the system gives. It's let go of, to be taken on both.
 fn free() -> Option<u16> {
+    let turn = sofya_kernel::alone();
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?.local_addr().ok()?.port();
+    drop(turn); // by now nobody has it
     is_free(port).then_some(port)
 }
 
 /// Both addresses, or the only one on a machine that has no IPv6. None if another has either, or the system keeps it for itself.
 fn take(port: u16) -> Option<Vec<TcpListener>> {
     // Or a program that starts meanwhile has the port too, and answers there after this let go of it.
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = sofya_kernel::alone();
     let mut doors = vec![TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?];
     match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
         Ok(other) => doors.push(other),
@@ -227,11 +229,17 @@ fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &s
         }
         if waiting.first().is_some_and(|ended| !ended.revents().is_empty()) {
             drop(waiting);
-            drop(doors); // first, so that whoever is sent out finds nobody at the door
+            // First, so that whoever is sent out finds nobody at the door. A program that is only starting has a copy of it too.
+            let turn = sofya_kernel::alone();
+            drop(doors);
+            drop(turn);
             return visits.iter().filter_map(Weak::upgrade).for_each(|visit| visit.end());
         }
         for door in doors.iter().filter(|_| !is_full) {
-            match door.accept().and_then(|(browser, _)| let_in(browser, shared.ssh(&[], there))) {
+            let turn = sofya_kernel::alone();
+            let came = door.accept(); // it never waits
+            drop(turn);
+            match came.and_then(|(browser, _)| let_in(browser, shared.ssh(&[], there))) {
                 Ok(visit) => visits.push(visit),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {}
                 Err(_) => thread::sleep(MOMENT), // as with too many files open, and whoever it was is still at the door
@@ -243,25 +251,14 @@ fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &s
 fn let_in(browser: TcpStream, mut ssh: Command) -> io::Result<Weak<Visit>> {
     browser.set_nonblocking(false)?; // on a Mac it's as the door is
     let _ = browser.set_nodelay(true); // or it's only slower
-    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let (near, far) = UnixStream::pair()?;
+    let (near, far) = sofya_kernel::pair()?;
     ssh.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far)).stderr(Stdio::null());
-    let child = ssh.spawn()?;
+    let child = sofya_kernel::start(&mut ssh)?;
     drop(ssh); // it has the other end, and nobody would notice when the child is gone
-    drop(turn);
     let visit = Arc::new(Visit { browser, near });
     let its = Arc::downgrade(&visit);
     thread::Builder::new().name("visit".into()).spawn(move || carry(child, &visit))?;
     Ok(its)
-}
-
-/// On a Mac a program that starts while a pipe or a socket of another is made gets it too, and whoever waits for the end of that waits for
-/// both. So those of here start one at a time.
-static TURN: Mutex<()> = Mutex::new(());
-
-fn start(program: &mut Command) -> io::Result<Child> {
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    program.spawn()
 }
 
 /// Until both sides have said all that they had to, or one is gone.

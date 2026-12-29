@@ -30,7 +30,8 @@ pub fn folder(client: u32) -> Option<PathBuf> {
 }
 
 fn ask(question: &mut Command, client: u32, patience: Duration) -> Option<PathBuf> {
-    let mut asked = question.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut asked =
+        sofya_kernel::start(question.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).ok()?;
     let answer = asked.stdout.take()?;
     let (tell, told) = mpsc::channel();
     // Past the limit it closes the pipe, which ends whatever goes on writing.

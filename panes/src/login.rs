@@ -143,7 +143,7 @@ fn session() -> String {
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
-    let done = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    let done = sofya_kernel::start(command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))?.wait()?;
     if done.success() { Ok(()) } else { Err(io::Error::other(format!("{}: {done}", command.get_program().display()))) }
 }
 

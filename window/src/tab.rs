@@ -283,7 +283,7 @@ mod tests {
 
     /// Without a server, as far as the tab can tell.
     fn wake(view: &mut View) -> UnixStream {
-        let (stream, server) = UnixStream::pair().unwrap();
+        let (stream, server) = sofya_kernel::pair().unwrap();
         view.link_to(stream, |_| ());
         server
     }

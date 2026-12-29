@@ -119,7 +119,7 @@ fn elsewhere(host: &str, said: &str) -> String {
 
 /// The first one never holds who writes to it.
 fn pair() -> std::io::Result<(UnixStream, UnixStream)> {
-    let (nudge, nudged) = UnixStream::pair()?;
+    let (nudge, nudged) = sofya_kernel::pair()?;
     nudge.set_nonblocking(true)?;
     Ok((nudge, nudged))
 }
@@ -284,7 +284,7 @@ impl Follower {
     fn run(&self, first: &[OsString], socket: Option<PathBuf>, key: Option<PathBuf>) -> Result<Session, String> {
         let mut command = ssh(&self.way, &super::more(), first, &["relay".into(), "--orders".into()]);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| format!("ssh: {error}"))?;
+        let mut child = sofya_kernel::start(&mut command).map_err(|error| format!("ssh: {error}"))?;
         let from = child.stdout.take().ok_or("ssh has no output")?;
         Ok(Session { child, from, line: vec![], looked: 0, socket, key })
     }
@@ -538,7 +538,7 @@ mod tests {
     fn a_line_comes_whole_and_one_that_never_ends_ends_the_way() {
         let news = r#"{"machine":"a","windows":[],"gone":[7]}"#;
         let line = format!("printf 'Welcome\\n{{'; sleep 0.1; printf '%s\\n' '{}'; yes | tr -d '\\n'", &news[1..]);
-        let mut child = Command::new("sh").arg("-c").arg(line).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = sofya_kernel::start(Command::new("sh").arg("-c").arg(line).stdout(Stdio::piped())).unwrap();
         let from = child.stdout.take().unwrap();
         let mut session = Session { child, from, line: vec![], looked: 0, socket: None, key: None };
         let (_nudge, nudged) = pair().unwrap();

@@ -123,11 +123,13 @@ impl List {
         Ok(stream)
     }
 
-    /// A Mac never waits, and refuses it as if nobody was there.
+    /// A Mac never waits, and refuses it as if nobody was there. A program that had this too would seem a window that never leaves.
     #[cfg(target_os = "macos")]
     fn reach(&self, pane: u32) -> io::Result<UnixStream> {
         let hangs = |error: &io::Error| error.kind() == ErrorKind::ConnectionRefused && self.is_held(pane);
+        let turn = sofya_kernel::alone();
         let reached = UnixStream::connect(self.place(pane).socket);
+        drop(turn);
         reached.map_err(|error| if hangs(&error) { ErrorKind::WouldBlock.into() } else { error })
     }
 

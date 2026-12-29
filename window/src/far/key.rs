@@ -5,13 +5,7 @@
 //! none and writes the key down. It's also asked about a key that ssh then refuses, so the file counts only once the machine
 //! has said something. Whoever has such a command of their own keeps it, and then nobody knows the key.
 
-use std::{
-    ffi::OsString,
-    fs,
-    path::Path,
-    process::{Command, Stdio},
-    sync::OnceLock,
-};
+use std::{ffi::OsString, fs, path::Path, process::Command, sync::OnceLock};
 
 use sofya_cli::Hop;
 
@@ -25,7 +19,7 @@ const LONGEST: usize = 1 << 13;
 pub fn ask(hop: &Hop, file: &Path) -> Option<Vec<OsString>> {
     static TELLS: OnceLock<bool> = OnceLock::new();
     let asks = line(file)?;
-    let said = |ssh: &mut Command| ssh.stdin(Stdio::null()).output().ok();
+    let said = |ssh: &mut Command| sofya_kernel::output(ssh).ok();
     let tells = || {
         said(Command::new("ssh").arg("-V")).is_some_and(|said| is_new_enough(&String::from_utf8_lossy(&said.stderr)))
     };
@@ -107,7 +101,7 @@ mod tests {
         let ask = |file: &Path, why: &str, key: &str| {
             let asks = line(file).unwrap().replace("%I", why).replace("%t", "ssh-ed25519").replace("%K", key);
             let sh = asks.strip_prefix("KnownHostsCommand=/bin/sh -c \"").and_then(|sh| sh.strip_suffix('"')).unwrap();
-            Command::new("/bin/sh").args(["-c", sh]).stderr(Stdio::null()).status().unwrap().success()
+            sofya_kernel::output(Command::new("/bin/sh").args(["-c", sh])).unwrap().status.success()
         };
         let file = folder.join("key");
         assert!(ask(&file, "ORDER", "AAAA") && !file.exists());

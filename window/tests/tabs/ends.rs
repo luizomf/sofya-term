@@ -13,7 +13,7 @@ fn start_slowly(app: &App, tenths: u32) {
 }
 
 fn signal(name: &str, process: u32) {
-    assert!(Command::new("kill").args([name, &process.to_string()]).status().unwrap().success());
+    assert!(sofya_kernel::output(Command::new("kill").args([name, &process.to_string()])).unwrap().status.success());
 }
 
 fn open(name: &str) -> (App, String) {
@@ -108,7 +108,7 @@ fn a_line_typed_into_a_shell_that_has_yet_to_read_it_runs_though_its_tab_closed(
     app.close_tab();
     app.until_panes("closed", &[1]);
     thread::sleep(Duration::from_millis(2500)); // longer than it takes to go
-    let _ = Command::new("kill").args(["-CONT", &shell.to_string()]).status(); // it may be gone
+    let _ = sofya_kernel::output(Command::new("kill").args(["-CONT", &shell.to_string()])); // it may be gone
     until("it ran", || ran.exists(), || format!("{:?}", app.list()));
     thread::sleep(Duration::from_millis(1500)); // longer than it takes to go
     assert_eq!(app.list(), [1, 2], "and what it said is there to read");

@@ -100,7 +100,7 @@ pub struct Pipe {
 
 /// Runs this, which is expected to get to the machine with this id.
 pub fn open(There { ssh, id, host }: There) -> io::Result<Pipe> {
-    let (stream, app) = UnixStream::pair()?;
+    let (stream, app) = sofya_kernel::pair()?;
     let _ = set_socket_send_buffer_size(&app, ROOM); // or it's only slower
     let (tell, verdict) = mpsc::channel();
     thread::Builder::new().name("pipe".into()).spawn(move || {
@@ -112,10 +112,10 @@ pub fn open(There { ssh, id, host }: There) -> io::Result<Pipe> {
 }
 
 fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result<Verdict> {
-    let (mut near, far) = UnixStream::pair()?;
+    let (mut near, far) = sofya_kernel::pair()?;
     let _ = set_socket_send_buffer_size(&near, ROOM);
     ssh.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far)).stderr(Stdio::piped());
-    let mut child = ssh.spawn()?;
+    let mut child = sofya_kernel::start(&mut ssh)?;
     drop(ssh); // it has the other end, and nobody would notice when the child is gone
     let Ok(Greeting { machine, versions }) = hear(&mut near) else { return Ok(verdict(&mut child, host)) };
     let version = shared(&versions).filter(|_| machine == id);
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_machine_that_is_too_old_for_a_question_is_not_asked_and_the_app_hears_why() {
-        let ((mut app, near), (mut far, to)) = (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
+        let ((mut app, near), (mut far, to)) = (sofya_kernel::pair().unwrap(), sofya_kernel::pair().unwrap());
         let ask = Request::Capture(Capture { part: Part::Output, joined: true, colored: false });
         write(&Mutex::new(app.try_clone().unwrap()), &[Request::Hello(OUTPUTS), ask]).unwrap();
         app.shutdown(Shutdown::Write).unwrap();

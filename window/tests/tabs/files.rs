@@ -48,8 +48,8 @@ impl Typed {
         let source = app.folder.join("program.c");
         fs::write(&source, PROGRAM).unwrap();
         for name in [name, "editor"] {
-            let clang = Command::new("clang").arg("-o").arg(app.folder.join(name)).arg(&source).status();
-            assert!(clang.unwrap().success());
+            let clang = sofya_kernel::output(Command::new("clang").arg("-o").arg(app.folder.join(name)).arg(&source));
+            assert!(clang.unwrap().status.success());
         }
         let file = app.folder.join(format!("typed-{name}"));
         let _ = fs::remove_file(&file);

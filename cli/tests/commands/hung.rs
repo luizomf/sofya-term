@@ -21,7 +21,8 @@ fn a_window_that_hangs_is_awake_for_another_machine_and_says_the_rest_once_it_go
     // As many as the system keeps for it.
     let end = Instant::now() + PATIENCE;
     while matches!(home.list.knock(1), Ok(Some(_))) && Instant::now() < end {}
-    let mut relay = home.command(None, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut relay =
+        sofya_kernel::start(home.command(None, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
     let mut lines = BufReader::new(relay.stdout.take().unwrap());
     let hung = hear::<News>(&mut lines);
     kill_process(server, Signal::CONT).unwrap(); // whatever comes of the rest

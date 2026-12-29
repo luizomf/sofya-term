@@ -255,7 +255,6 @@ pub fn area(window: u32, top: i16, scale: f32) -> [i32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixStream;
 
     use sofya_panes::Pane;
     use sofya_wire::Inbox;
@@ -333,7 +332,7 @@ mod tests {
     #[test]
     fn the_server_is_asked_for_what_is_in_the_bar_while_it_is_open() {
         let mut view = View::new(Pane::default());
-        let (stream, mut server) = UnixStream::pair().unwrap();
+        let (stream, mut server) = sofya_kernel::pair().unwrap();
         view.link_to(stream, |_| ());
         let type_in = |view: &mut View, text: &str| {
             view.press_in_search(&Key::Character(text.into()), Some(text), NONE);

@@ -615,7 +615,7 @@ mod tests {
     /// A view that is awake, the server's end of its link, and what it's told.
     fn open() -> (View, UnixStream, mpsc::Receiver<News>) {
         let mut view = View::new(Pane { folder: Some("/me/notes".into()), ..Pane::default() });
-        let (stream, server) = UnixStream::pair().unwrap();
+        let (stream, server) = sofya_kernel::pair().unwrap();
         let (tell, told) = mpsc::channel();
         view.link_to(stream, move |news| tell.send(news).unwrap_or_default());
         (view, server, told)
@@ -847,7 +847,7 @@ mod tests {
         view.note(status(1));
         view.end_for_now(None);
         assert_eq!(view.left, None, "nobody saw it");
-        let (stream, _other) = UnixStream::pair().unwrap();
+        let (stream, _other) = sofya_kernel::pair().unwrap();
         view.link_to(stream, |_| ());
         assert!(!view.is_back() && view.notice().unwrap().starts_with("open in another window"), "as before");
         let (mut view, _server, _told) = open();
@@ -858,7 +858,7 @@ mod tests {
         let left = view.left;
         view.left = left.and_then(|(left, shell)| Some((left.checked_sub(SILENCE)?, shell)));
         assert!(view.notice().unwrap().starts_with("asleep"));
-        let (stream, _other) = UnixStream::pair().unwrap();
+        let (stream, _other) = sofya_kernel::pair().unwrap();
         view.link_to(stream, |_| ());
         assert!(view.is_back());
         assert!(view.notice().unwrap().starts_with("open in another window"), "until it shows here");

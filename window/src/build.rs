@@ -49,7 +49,7 @@ impl Build {
     /// Opens the one in its place, as from the Dock. It's for this one to leave then.
     pub fn open_new(&self) -> Outcome<()> {
         let app = self.program.ancestors().nth(3).ok_or("it isn't in an app")?; // from Contents/MacOS
-        let opened = Command::new("/usr/bin/open").arg("-n").arg(app).output()?;
+        let opened = sofya_kernel::output(Command::new("/usr/bin/open").arg("-n").arg(app))?;
         if opened.status.success() {
             return Ok(());
         }

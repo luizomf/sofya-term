@@ -140,7 +140,7 @@ impl Courier {
 
     #[cfg(test)]
     pub fn idle() -> Self {
-        Self { near: UnixStream::pair().unwrap().0, gone: Arc::default(), given_up: Arc::default() }
+        Self { near: sofya_kernel::pair().unwrap().0, gone: Arc::default(), given_up: Arc::default() }
     }
 }
 
@@ -168,7 +168,7 @@ pub fn send(
     loads: Vec<Load>,
     tell: impl FnOnce(Result<Vec<String>, String>) + Send + 'static,
 ) -> io::Result<Courier> {
-    let (near, far) = UnixStream::pair()?;
+    let (near, far) = sofya_kernel::pair()?;
     let courier = Courier { near: near.try_clone()?, gone: Arc::default(), given_up: Arc::default() };
     let (gone, given_up) = (Arc::clone(&courier.gone), Arc::clone(&courier.given_up));
     ssh.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far)).stderr(Stdio::piped());
@@ -186,7 +186,7 @@ pub fn send(
                 let what = if is_one { "it has" } else { "together they have" };
                 return Err(format!("{what} more than 1 GB, which is the most that goes at once"));
             }
-            let mut child = ssh.spawn().map_err(|error| format!("ssh: {error}"))?;
+            let mut child = sofya_kernel::start(&mut ssh).map_err(|error| format!("ssh: {error}"))?;
             drop(ssh); // it has the other end, and nobody would notice when the child is gone
             let sent = carry(&near, &id, &loads, &gone);
             let _ = near.shutdown(Shutdown::Both); // or the other side waits for one more

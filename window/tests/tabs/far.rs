@@ -98,7 +98,8 @@ impl Machine {
         sofya.current_dir(&home).env("SOFYA_STATE_DIR", self.folder.join("state")).env("SHELL", "/bin/sh");
         sofya.env("HOME", &home).env("FAR", far).env("PATH", path.unwrap());
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
-        Beside(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped()).spawn().unwrap())
+        let sofya = sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped()));
+        Beside(sofya.unwrap(), self.folder.join("state"))
     }
 
     pub(super) fn numbers(&self) -> Vec<u32> {
@@ -155,7 +156,7 @@ impl Machine {
 }
 
 /// The app of a machine that is no folder of its own here.
-pub struct Beside(Child);
+pub struct Beside(Child, PathBuf);
 
 impl Beside {
     /// As its user does, with whatever it had to end.
@@ -169,6 +170,7 @@ impl Drop for Beside {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        let_go_of_clipboards(&self.1);
     }
 }
 
@@ -332,7 +334,8 @@ fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
             && words.contains(&"--orders".into())
     });
     let relay = relay.unwrap().to_string();
-    let signal = |name: &str| assert!(Command::new("kill").args([name, &relay]).status().unwrap().success());
+    let signal =
+        |name: &str| assert!(sofya_kernel::output(Command::new("kill").args([name, &relay])).unwrap().status.success());
     signal("-STOP");
     app.open_tab();
     app.close_tab();
@@ -348,7 +351,7 @@ fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
 
 /// All that this process began, and what those did.
 fn below(process: u32) -> Vec<u32> {
-    let found = Command::new("pgrep").arg("-P").arg(process.to_string()).output().unwrap().stdout;
+    let found = sofya_kernel::output(Command::new("pgrep").arg("-P").arg(process.to_string())).unwrap().stdout;
     let children = String::from_utf8(found).unwrap().lines().map(|line| line.parse().unwrap()).collect::<Vec<u32>>();
     children.into_iter().flat_map(|child| std::iter::once(child).chain(below(child))).collect()
 }

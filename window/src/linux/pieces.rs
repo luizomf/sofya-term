@@ -85,7 +85,9 @@ mod tests {
                 }
                 let line = typed(&[Piece::File(path.into())]);
                 assert!(!line.contains(char::is_control), "{line}");
-                let printed = Command::new(shell).args(["-c", &format!("printf %s {line}")]).output().unwrap().stdout;
+                let printed = sofya_kernel::output(Command::new(shell).args(["-c", &format!("printf %s {line}")]))
+                    .unwrap()
+                    .stdout;
                 assert_eq!(String::from_utf8_lossy(&printed), path, "{shell}: {line}");
             }
         }

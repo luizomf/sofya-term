@@ -279,7 +279,9 @@ fn file() -> Option<PathBuf> {
 pub fn open(target: Target) -> io::Result<ExitStatus> {
     let word = DESKTOP.get().and_then(Desktop::word).unwrap_or_default();
     match target {
-        Target::Address(address) => Command::new("xdg-open").arg(address).env(WORD, word).stdin(Stdio::null()).status(),
+        Target::Address(address) => {
+            sofya_kernel::start(Command::new("xdg-open").arg(address).env(WORD, word).stdin(Stdio::null()))?.wait()
+        }
         Target::File(file) => match desktop::show_file(file.as_ref(), &word) {
             Ok(()) => Ok(ExitStatus::default()),
             Err(error) => Err(io::Error::other(error.message().to_owned())),
@@ -313,7 +315,7 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
     let boxes = if is_kde { [kde, gnome] } else { [gnome, kde] };
     for mut one in boxes {
-        let Ok(done) = one.stdin(Stdio::null()).stderr(Stdio::null()).output() else { continue }; // it isn't here
+        let Ok(done) = sofya_kernel::output(&mut one) else { continue }; // it isn't here
         let said = String::from_utf8_lossy(&done.stdout);
         let other = others.iter().position(|other| said.trim() == *other).map(|index| index + 1);
         return match done.status.code() {

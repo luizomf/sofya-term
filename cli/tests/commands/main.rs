@@ -8,11 +8,10 @@ use std::{
     net::Shutdown,
     os::{
         fd::{AsFd as _, OwnedFd},
-        unix::{fs::DirBuilderExt, net::UnixStream},
+        unix::fs::DirBuilderExt,
     },
     path::PathBuf,
     process::{Command, Output, Stdio},
-    sync::{Mutex, PoisonError},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -27,13 +26,9 @@ use sofya_panes::{List, Pane};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Runs it to its end. They start one at a time: on macOS one that starts while the pipe of another is made gets it too,
-/// and whoever waits for the end of that waits for both.
+/// Runs it to its end.
 fn finish(command: &mut Command) -> Output {
-    static TURN: Mutex<()> = Mutex::new(());
-    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let started = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    drop(turn);
+    let started = sofya_kernel::start(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
     started.unwrap().wait_with_output().unwrap()
 }
 
@@ -851,7 +846,8 @@ fn a_wait_that_nobody_would_hear_the_end_of_ends() {
     let home = Home::new("unheard");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
     for line in [&["wait-window", "-t", "a"][..], &["relay"]] {
-        let mut waits = home.command(None, line).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut waits =
+            sofya_kernel::start(home.command(None, line).stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
         thread::sleep(Duration::from_millis(300));
         assert_eq!(waits.try_wait().unwrap(), None, "{line:?}");
         drop(waits.stdout.take());
@@ -865,9 +861,9 @@ fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
     let home = Home::new("outputs");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
     let (_pty, pts) = sofya_kernel::open_pty().unwrap();
-    let (other, socket) = UnixStream::pair().unwrap();
+    let (other, socket) = sofya_kernel::pair().unwrap();
     other.shutdown(Shutdown::Write).unwrap(); // as Bun does to the output of what it runs
-    let (_other, whole) = UnixStream::pair().unwrap();
+    let (_other, whole) = sofya_kernel::pair().unwrap();
     let file = fs::File::create(home.folder.join("output")).unwrap();
     let outputs = [
         ("a terminal", Stdio::from(pts.as_fd().try_clone_to_owned().unwrap())),

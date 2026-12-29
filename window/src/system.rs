@@ -208,7 +208,7 @@ pub fn keep(numbers: [(&str, f32); 2]) {
 /// Opens this with the program the Mac has for it, and waits for that. A file is only shown in its folder: opening one
 /// may run it.
 pub fn open(target: Target) -> std::io::Result<ExitStatus> {
-    Command::new("/usr/bin/open").args(arguments(target)).status()
+    sofya_kernel::start(Command::new("/usr/bin/open").args(arguments(target)))?.wait()
 }
 
 fn arguments(target: Target) -> Vec<OsString> {
@@ -222,7 +222,7 @@ fn arguments(target: Target) -> Vec<OsString> {
 pub fn show_error(error: &str) {
     if std::env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
         let script = "on run argv\ndisplay alert \"Sofya\" message (item 1 of argv)\nend run";
-        let _ = Command::new("/usr/bin/osascript").args(["-e", script, error]).spawn();
+        let _ = sofya_kernel::start(Command::new("/usr/bin/osascript").args(["-e", script, error]));
     }
 }
 

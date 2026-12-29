@@ -112,7 +112,7 @@ struct Window {
 
 impl Window {
     fn open(mut relay: Command) -> Self {
-        let mut ssh = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut ssh = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         let (to, mut from) = (ssh.stdin.take().unwrap(), ssh.stdout.take().unwrap());
         let greeting: Greeting = hear(&mut from).unwrap();
         let mut window = Self { ssh, greeting, to, from, inbox: Inbox::default(), frame: Frame::default() };
@@ -179,7 +179,7 @@ struct Sender {
 impl Sender {
     fn new(far: &Far, host: &str) -> Self {
         let mut relay = far.command(host, &["relay", "--files"]);
-        let mut ssh = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut ssh = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         let (to, mut from) = (ssh.stdin.take().unwrap(), ssh.stdout.take().unwrap());
         let Ready { ready, room } = hear(&mut from).unwrap();
         assert!(ready.len() == 32 && room > 0, "which machine it is, and that there's room");
@@ -205,7 +205,8 @@ fn a_file_lands_there_whole_by_its_name_or_not_at_all() {
     let large: Vec<u8> =
         (0..5_000_000_u32).flat_map(|number| number.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
     let sum = |bytes: &[u8]| {
-        let mut cksum = Command::new("cksum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut cksum =
+            sofya_kernel::start(Command::new("cksum").stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
         cksum.stdin.take().unwrap().write_all(bytes).unwrap();
         said(cksum.wait_with_output().unwrap()).unwrap()
     };
@@ -362,7 +363,8 @@ fn a_relay_that_shows_nothing_leaves_a_window_that_wakes_again() {
 fn whoever_follows_a_machine_hears_what_changes_in_it() {
     let far = Far::new("news");
     far.run("bash", &["new", "-d", "-s", "news-a"]).unwrap();
-    let mut relay = far.command("bash", &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut relay =
+        sofya_kernel::start(far.command("bash", &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
     let mut lines = BufReader::new(relay.stdout.take().unwrap());
     let first: News = hear(&mut lines).unwrap();
     let (tell, told) = mpsc::channel();
@@ -400,7 +402,7 @@ fn whoever_follows_a_machine_hears_what_changes_in_it() {
 fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
     let far = Far::new("orders");
     let relay = &mut far.command("bash", &["relay", "--orders"]);
-    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut relay = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let (mut to, from) = (relay.stdin.take().unwrap(), &mut BufReader::new(relay.stdout.take().unwrap()));
     let first: News = hear(from).unwrap();
     let mut windows: BTreeMap<_, _> = first.windows.into_iter().map(|window| (window.number, window)).collect();
@@ -449,7 +451,7 @@ fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
 fn a_window_that_closes_goes_though_the_one_who_showed_it_is_slow_to_leave() {
     let far = Far::new("slow");
     let relay = &mut far.command("bash", &["relay", "--orders"]);
-    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut relay = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let (mut to, from) = (relay.stdin.take().unwrap(), &mut BufReader::new(relay.stdout.take().unwrap()));
     let mut tell = |id: u64, order: Order| writeln!(to, "{}", serde_json::to_string(&Ordered { id, order }).unwrap());
     tell(1, Order::Begin(Beginning::default())).unwrap();
@@ -479,7 +481,7 @@ fn a_window_that_closes_goes_though_the_one_who_showed_it_is_slow_to_leave() {
 fn what_was_told_to_close_does_though_whoever_said_it_is_gone() {
     let far = Far::new("gone");
     let relay = &mut far.command("bash", &["relay", "--orders"]);
-    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut relay = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let (mut to, mut from) = (relay.stdin.take().unwrap(), BufReader::new(relay.stdout.take().unwrap()));
     writeln!(to, r#"{{"id":1,"order":{{"Begin":{{"folder":null,"like":null,"beside":false}}}}}}"#).unwrap();
     let pane = iter::repeat_with(|| hear::<News>(&mut from).unwrap())
@@ -488,7 +490,7 @@ fn what_was_told_to_close_does_though_whoever_said_it_is_gone() {
         .unwrap();
     // Its server waits for a window that never comes, and leaves by itself.
     let window = &mut far.command("bash", &["relay", &format!("%{pane}")]);
-    let mut window = window.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut window = sofya_kernel::start(window.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let _: Greeting = hear(window.stdout.as_mut().unwrap()).unwrap();
     drop((window.stdin.take(), window.stdout.take()));
     window.wait().unwrap();
@@ -503,7 +505,8 @@ fn what_was_told_to_close_does_though_whoever_said_it_is_gone() {
 fn a_machine_is_one_by_any_of_its_names() {
     let far = Far::new("names");
     let machine = |host: &str| {
-        let mut relay = far.command(host, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut relay =
+            sofya_kernel::start(far.command(host, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
         let news: News = hear(relay.stdout.as_mut().unwrap()).unwrap();
         relay.kill().unwrap();
         relay.wait().unwrap();
@@ -543,7 +546,8 @@ fn a_window_that_an_ssh_wakes_on_a_mac_belongs_to_the_login_on_its_screen() {
 fn who_gives_up_waiting_here_gives_up_there() {
     let far = Far::new("give-up");
     far.run("bash", &["new", "-d", "-s", "give-up", "sleep 100"]).unwrap();
-    let mut waits = far.command("bash", &["wait-window", "-t", "give-up"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut waits =
+        sofya_kernel::start(far.command("bash", &["wait-window", "-t", "give-up"]).stdout(Stdio::piped())).unwrap();
     let there = || far.shell("bash", "pgrep -f '[w]ait-window.*give-up'");
     far.until("wait there", || !there().is_empty());
     // As Ctrl+C does, with a signal that a job in the background doesn't have its children ignore.

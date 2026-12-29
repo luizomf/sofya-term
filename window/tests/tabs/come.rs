@@ -30,7 +30,7 @@ impl App {
     fn printed(&self, command: &str) -> String {
         let mut sofya = Command::new(SOFYA);
         sofya.arg(command).env("SOFYA_STATE_DIR", &self.folder).env_remove("SOFYA_PANE");
-        String::from_utf8(sofya.output().unwrap().stdout).unwrap()
+        String::from_utf8(sofya_kernel::output(&mut sofya).unwrap().stdout).unwrap()
     }
 }
 

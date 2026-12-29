@@ -156,7 +156,7 @@ mod tests {
 
     /// A link, the server's end, and a lot to say.
     fn stuck() -> (Link, UnixStream, Vec<Request>) {
-        let (stream, server) = UnixStream::pair().unwrap();
+        let (stream, server) = sofya_kernel::pair().unwrap();
         let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
         said.insert(2500, Request::Paste("a large one ".repeat(100_000)));
         (Link::open(stream, 1, &Shared::default(), |_| ()).unwrap(), server, said)
@@ -179,7 +179,7 @@ mod tests {
         let (tell, told) = mpsc::channel();
         let opens = move || {
             for _ in 0..LINKS {
-                let (stream, mut server) = UnixStream::pair().unwrap();
+                let (stream, mut server) = sofya_kernel::pair().unwrap();
                 let tell = tell.clone();
                 let link = Link::open(stream, 1, &Shared::default(), move |news| drop(tell.send(news))).unwrap();
                 let answers = thread::spawn(move || {

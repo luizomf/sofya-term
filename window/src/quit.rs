@@ -249,7 +249,7 @@ fn word(line: &str) -> Option<(&str, &str)> {
 }
 
 fn what_runs(servers: &[Server]) -> Vec<String> {
-    let listed = Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]).output();
+    let listed = sofya_kernel::output(Command::new("/bin/ps").args(["-axww", "-o", "pid=,ppid=,tty=,args="]));
     let listed = listed.map_or_default(|listed| String::from_utf8_lossy(&listed.stdout).into_owned());
     busy(servers, &parse(&listed), |process| host(&sofya_kernel::arguments(process)?).map(Into::into))
 }
@@ -448,7 +448,7 @@ mod tests {
         let add =
             || list.add(|_| Ok::<_, std::io::Error>(Pane { session: "a".into(), ..Pane::default() })).unwrap().number;
         let numbers = [add(), add(), add(), add()];
-        let mut programs = numbers.map(|_| Command::new("/bin/sleep").arg("100").spawn().unwrap());
+        let mut programs = numbers.map(|_| sofya_kernel::start(Command::new("/bin/sleep").arg("100")).unwrap());
         for (number, program) in numbers.iter().zip(&programs) {
             fs::write(list.place(*number).lock, format!("{} 1 1", program.id())).unwrap();
         }

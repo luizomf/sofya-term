@@ -1,7 +1,7 @@
 //! Whether somebody takes the screen or listens to a microphone, by what `PipeWire` carries: on Wayland each recording and
 //! each call goes through it. It's asked by the program that comes with it, and with neither there's nothing to tell.
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use serde_json::Value;
 
@@ -13,8 +13,11 @@ const MICROPHONE: &str = "Stream/Input/Audio";
 /// Whether a program takes the screen, and whether one listens to a microphone.
 pub fn recorded() -> [bool; 2] {
     let mut dump = Command::new("timeout");
-    dump.args(["5", "pw-dump", "--no-colors"]).stdin(Stdio::null()).stderr(Stdio::null());
-    let all = dump.output().ok().and_then(|said| serde_json::from_slice(&said.stdout).ok()).unwrap_or_default();
+    dump.args(["5", "pw-dump", "--no-colors"]);
+    let all = sofya_kernel::output(&mut dump)
+        .ok()
+        .and_then(|said| serde_json::from_slice(&said.stdout).ok())
+        .unwrap_or_default();
     [SCREEN, MICROPHONE].map(|kind| has(&all, kind))
 }
 

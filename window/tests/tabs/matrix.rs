@@ -93,7 +93,7 @@ fn real() -> PathBuf {
 
 /// What a line prints on that machine, by an ssh that nobody cuts.
 fn on(host: &str, line: &str) -> String {
-    let done = Command::new(real().join("ssh")).args([host, line]).stdin(Stdio::null()).output().unwrap();
+    let done = sofya_kernel::output(Command::new(real().join("ssh")).args([host, line])).unwrap();
     String::from_utf8(done.stdout).unwrap().trim_end().to_owned()
 }
 
@@ -127,7 +127,7 @@ fn open(name: &str) -> (App, Way) {
     for host in ["bash", "zsh"] {
         clear(host);
     }
-    let config = Command::new(real().join("ssh")).args(["-G", "bash"]).output().unwrap().stdout;
+    let config = sofya_kernel::output(Command::new(real().join("ssh")).args(["-G", "bash"])).unwrap().stdout;
     let config = String::from_utf8(config).unwrap();
     let port = config.lines().find_map(|line| line.strip_prefix("port ")?.parse().ok()).unwrap();
     let (way, near) = Way::new(port);
@@ -196,7 +196,7 @@ impl App {
         let shot = |pane: &u32| {
             let mut line = Command::new(SOFYA);
             line.args(["capture-pane", "-p", "-t", &format!("%{pane}")]).env("SOFYA_STATE_DIR", &self.folder);
-            let said = line.stdin(Stdio::null()).output().unwrap();
+            let said = sofya_kernel::output(&mut line).unwrap();
             let said = [said.stdout, said.stderr].map(|said| String::from_utf8_lossy(&said).trim_end().to_owned());
             format!("--- %{pane}\n{}", said.concat())
         };
@@ -415,8 +415,8 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
         (0..25_000_000_u32).flat_map(|number| number.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
     fs::write(&large, bytes).unwrap();
     let sum = |file: &Path| {
-        let said = Command::new("cksum").stdin(fs::File::open(file).unwrap()).output().unwrap().stdout;
-        String::from_utf8(said).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
+        let said = sofya_kernel::output(Command::new("cksum").arg(file)).unwrap().stdout;
+        String::from_utf8(said).unwrap().split_whitespace().take(2).collect::<Vec<_>>().join(" ")
     };
     app.go(true, "bash", "bash");
     app.until_names("there", &["home@1"]);
@@ -536,7 +536,7 @@ impl Served {
         assert!(is_over(&mut self.held));
         let socket = format!("ControlPath={}", self.app.folder.display());
         let left = || {
-            let all = Command::new("/bin/ps").args(["-axo", "pid,command"]).output().unwrap().stdout;
+            let all = sofya_kernel::output(Command::new("/bin/ps").args(["-axo", "pid,command"])).unwrap().stdout;
             let all = String::from_utf8_lossy(&all).into_owned();
             all.lines().filter(|line| line.contains(&socket)).map(ToOwned::to_owned).collect::<Vec<_>>()
         };

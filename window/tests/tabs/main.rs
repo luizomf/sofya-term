@@ -60,7 +60,12 @@ fn made(source: &str, name: &str, options: &[&str]) -> PathBuf {
     }
     fs::create_dir_all(&folder).unwrap();
     let draft = folder.join(format!("{name}.{}", std::process::id())); // another copy may be making it
-    assert!(Command::new("clang").args(options).arg("-o").arg(&draft).arg(path).status().unwrap().success());
+    assert!(
+        sofya_kernel::output(Command::new("clang").args(options).arg("-o").arg(&draft).arg(path))
+            .unwrap()
+            .status
+            .success()
+    );
     fs::rename(draft, &made).unwrap();
     made
 }
@@ -68,6 +73,14 @@ fn made(source: &str, name: &str, options: &[&str]) -> PathBuf {
 fn hide() -> PathBuf {
     let options = ["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications"];
     made("hide.m", "hide.dylib", &options)
+}
+
+/// Those that the app with this folder had for its own, by hide.m, however it ended. macOS goes through all that nobody let go of
+/// each time that any app ends.
+fn let_go_of_clipboards(state: &Path) {
+    let mut let_go = Command::new(made("let-go.m", "let-go", &["-fobjc-arc", "-framework", "Cocoa"]));
+    let_go.args(["copied", "dragged"].map(|name| format!("sofya-{name}-{}", state.display())));
+    let _ = sofya_kernel::output(&mut let_go); // it's only untidy
 }
 
 struct App {
@@ -105,7 +118,7 @@ impl App {
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
         sofya.env("FAR", far).env("PATH", path.unwrap());
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
-        sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped()).spawn().unwrap()
+        sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped())).unwrap()
     }
 
     /// The app of another machine, to which the one of this one is `box`.
@@ -285,7 +298,7 @@ impl App {
         if let Some(pane) = pane {
             sofya.env("SOFYA_PANE", format!("%{pane}"));
         }
-        let mut sofya = sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::null()).spawn().unwrap();
+        let mut sofya = sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::null())).unwrap();
         let end = Instant::now() + PATIENCE;
         while sofya.try_wait().unwrap().is_none() && Instant::now() < end {
             thread::sleep(Duration::from_millis(5));
@@ -449,6 +462,7 @@ impl Drop for App {
     fn drop(&mut self) {
         let _ = self.process.kill();
         let _ = self.process.wait();
+        let_go_of_clipboards(&self.folder);
         for pane in self.list.read().unwrap_or_default() {
             let _ = self.list.sleep(pane.number);
         }
@@ -861,7 +875,7 @@ fn an_open_panel_finds_what_others_have_just_done() {
     // It starts another program when somebody writes in the pipe. That one prints, as most do: a server looks when something is
     // printed or typed, and for half a second more.
     let go = app.folder.join("go");
-    assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
+    assert!(sofya_kernel::output(Command::new("mkfifo").arg(&go)).unwrap().status.success());
     fs::write(app.folder.join("news"), "news\n").unwrap();
     let line = "read x < go; exec tail -f news";
     app.run(&["new", "-d", "-s", "garden", "-c", app.folder.to_str().unwrap(), line]);
@@ -1183,7 +1197,7 @@ fn a_server_that_ended_is_gone_though_the_app_goes_on() {
     let mut app = App::open("gone");
     app.until_the_shell_answers();
     let server = app.servers()[0].unwrap().to_string();
-    let is_there = || Command::new("ps").args(["-p", &server]).stdout(Stdio::null()).status().unwrap().success();
+    let is_there = || sofya_kernel::output(Command::new("ps").args(["-p", &server])).unwrap().status.success();
     assert!(is_there());
     app.run(&["sleep-window", "-t", "%1"]);
     far::until("nothing is left of it", || !is_there(), String::new);

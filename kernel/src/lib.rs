@@ -1,11 +1,13 @@
 //! What only the kernel knows about what runs on this machine, and what only it can change.
 
+mod apart;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 mod pty;
 
+pub use apart::{alone, output, pair, start};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
@@ -71,7 +73,15 @@ fn takes_keys_from(terminal: &File) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, os::unix::net::UnixStream, process::Command, sync::mpsc, thread, time::Duration};
+    use std::{
+        env,
+        io::{BufRead as _, BufReader},
+        os::unix::net::UnixStream,
+        process::{Command, Stdio},
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
 
     use super::*;
 
@@ -119,7 +129,15 @@ mod tests {
         let place = env::temp_dir().join(format!("sofya-kernel-ç-{}", std::process::id()));
         fs::create_dir(&place).unwrap();
         let mut sleep = Command::new("/bin/sleep").arg("100").current_dir(&place).spawn().unwrap();
-        assert_eq!(child(std::process::id()), Some(sleep.id()));
+        // Its parent has those of other tests too.
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", "sleep 100 & echo $!; read -r line; kill $!"]);
+        let mut shell = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        BufReader::new(shell.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        assert_eq!(child(shell.id()), Some(said.trim().parse().unwrap()));
+        drop(shell.stdin.take());
+        shell.wait().unwrap();
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()), None);
         let age = began(sleep.id()).unwrap().elapsed().unwrap_or_default(); // a Linux may say a moment that's to come
