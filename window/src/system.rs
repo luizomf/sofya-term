@@ -54,7 +54,7 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
 }
 
 /// `take_drop` gets what is dragged into the window.
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + 'static) {
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
     let Some(native) = native(window) else { return };
     native.setBackgroundColor(Some(&background()));
     // Or the system goes on dragging it by where the bar would be: the first rows of text.
@@ -68,6 +68,23 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + 'static) {
         }
     }
 }
+
+/// Brings it to the front, and the app with it.
+pub fn raise(window: &Window) {
+    window.focus_window();
+}
+
+/// A Mac brings the app that runs to the front by itself.
+pub const fn note_start(_: &mut Vec<(OsString, OsString)>) {}
+
+/// Whether the middle button of the mouse pastes what was selected last. No Mac has that.
+pub const PASTES_SELECTED: bool = false;
+
+pub const fn selected() -> Option<String> {
+    None
+}
+
+pub const fn select(_: &str) {}
 
 /// Takes the colors that the settings have by now.
 pub fn dress(window: &Window) {

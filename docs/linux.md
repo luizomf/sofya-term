@@ -50,8 +50,12 @@ These work too, as in Ghostty:
 | Control Shift , | read the settings again |
 | Control, and Control click | on a link, show where it goes, and open it |
 
-In a tab of another machine, Control Shift V sends [the file or the picture](using.md#in-a-tab-of-another-machine) that you copied, and Control V a
-picture in Claude Code, as there. For a picture it takes `wl-paste`, of the package `wl-clipboard`.
+The middle button of the mouse pastes what was selected last, in any program, and what you select here is for it in the others. The clipboard stays
+as it is. A program that takes the whole screen, as vim, may have its own use for that button, so there it takes Shift.
+
+A file dragged into the window is typed as its path, and a text as it is. In a tab of another machine that sends
+[the file](using.md#in-a-tab-of-another-machine) first, and so does Control Shift V with the file or the picture that you copied. Control V sends a picture
+in Claude Code, as there.
 
 The window has the title bar of the desktop. Control Shift Alt D takes it away, as on a Mac: then the edges still pull, and the three dots at the
 top move the window.
@@ -61,6 +65,10 @@ which the desktop has too, and quitting.
 
 Nothing here quits the app: it leaves with its last window, and what runs goes on. Starting it again while it runs opens a tab.
 
+A click on a notification brings the window to the front with the right tab, and so does starting it again. For that the desktop has to give its word
+(`xdg-activation`), as KDE does; without it, the right tab is there when you go to the window. The browser comes to the front the same way when you
+click on a link here.
+
 ## Fonts
 
 Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains Mono if you have them, or else what your desktop has for
@@ -68,9 +76,6 @@ Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains
 
 ## What is missing
 
-- Files and text dragged into the window: the library for windows has no such thing on Wayland yet.
-- The middle button of the mouse pastes nothing, and what you select is copied only when you say so.
 - Where a window was isn't remembered, only its size: Wayland tells nobody.
-- A window can't come to the front by itself when a notification is clicked; the right tab is there when you go to it.
 - Many characters that are all new, as a first screen of Chinese, take a third of a second: here one thread at a time reads the fonts.
 - X11, for good.

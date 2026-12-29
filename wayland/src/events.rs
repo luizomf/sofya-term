@@ -1,0 +1,368 @@
+//! What the desktop says, by a thread of its own.
+
+use std::{
+    collections::HashMap,
+    mem,
+    os::fd::OwnedFd,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    thread,
+};
+
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+    globals::GlobalListContents,
+    protocol::{
+        wl_callback::{self, WlCallback},
+        wl_data_device::{self, WlDataDevice},
+        wl_data_device_manager::{DndAction, WlDataDeviceManager},
+        wl_data_offer::{self, WlDataOffer},
+        wl_data_source::{self, WlDataSource},
+        wl_keyboard::{self, WlKeyboard},
+        wl_pointer::{self, WlPointer},
+        wl_registry::{self, WlRegistry},
+        wl_seat::{self, Capability, WlSeat},
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols::{
+    wp::primary_selection::zv1::client::{
+        zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+        zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
+        zwp_primary_selection_offer_v1::{self, ZwpPrimarySelectionOfferV1},
+        zwp_primary_selection_source_v1::{self, ZwpPrimarySelectionSourceV1},
+    },
+    xdg::activation::v1::client::{
+        xdg_activation_token_v1::{self, XdgActivationTokenV1},
+        xdg_activation_v1::XdgActivationV1,
+    },
+};
+
+use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, with_our_ends};
+
+type Taker = Arc<Mutex<dyn Fn(Dropped) + Send>>;
+
+/// What it has said so far.
+#[derive(Default)]
+pub struct Known {
+    keyboard: Option<WlKeyboard>,
+    pointer: Option<WlPointer>,
+    /// Of the last thing that the user did in a window of ours. The desktop wants to hear it with whatever comes of it.
+    pub serial: u32,
+    /// The surface that has the keyboard, when it's one of ours.
+    pub front: Option<WlSurface>,
+    pub clipboard: Option<WlDataOffer>,
+    pub selected: Option<ZwpPrimarySelectionOfferV1>,
+    /// By where in memory the surface of each window is.
+    pub takers: HashMap<usize, Taker>,
+    /// What is being dragged over one of them, in the kind that it takes.
+    drag: Option<(WlDataOffer, &'static str, Taker)>,
+}
+
+/// What is known of something that another program has.
+#[derive(Default)]
+pub struct Offered {
+    kinds: Mutex<Vec<String>>,
+    /// It was dragged here, and both sides agree on what to do with it.
+    is_agreed: AtomicBool,
+}
+
+impl Offered {
+    fn add(&self, kind: String) {
+        self.kinds.lock().unwrap_or_else(PoisonError::into_inner).push(kind);
+    }
+
+    /// The first of these that it's in.
+    pub fn first_of(&self, wanted: &[&'static str]) -> Option<&'static str> {
+        let kinds = self.kinds.lock().unwrap_or_else(PoisonError::into_inner);
+        wanted.iter().find(|wanted| kinds.iter().any(|kind| kind == **wanted)).copied()
+    }
+}
+
+pub struct Events {
+    pub connection: Connection,
+    pub known: Arc<Mutex<Known>>,
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for Events {
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// All that came before this was heard.
+impl Dispatch<WlCallback, Sender<()>> for Events {
+    fn event(
+        _: &mut Self,
+        _: &WlCallback,
+        _: wl_callback::Event,
+        tell: &Sender<()>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let _ = tell.send(()); // it fails when nobody waits any more
+    }
+}
+
+delegate_noop!(Events: WlDataDeviceManager);
+delegate_noop!(Events: ZwpPrimarySelectionDeviceManagerV1);
+delegate_noop!(Events: XdgActivationV1);
+
+impl Dispatch<WlSeat, ()> for Events {
+    fn event(
+        this: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
+        let mut known = look(&this.known);
+        // One that was taken away says nothing more, and what comes in its place is another.
+        let keyboard = known.keyboard.take().filter(|_| has.contains(Capability::Keyboard));
+        let pointer = known.pointer.take().filter(|_| has.contains(Capability::Pointer));
+        known.keyboard = keyboard.or_else(|| has.contains(Capability::Keyboard).then(|| seat.get_keyboard(queue, ())));
+        known.pointer = pointer.or_else(|| has.contains(Capability::Pointer).then(|| seat.get_pointer(queue, ())));
+    }
+}
+
+impl Dispatch<WlKeyboard, ()> for Events {
+    fn event(
+        this: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut known = look(&this.known);
+        match event {
+            wl_keyboard::Event::Enter { serial, surface, .. } => {
+                (known.serial, known.front) = (serial, Some(surface));
+            }
+            wl_keyboard::Event::Leave { .. } => known.front = None,
+            wl_keyboard::Event::Key { serial, .. } => known.serial = serial,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlPointer, ()> for Events {
+    fn event(this: &mut Self, _: &WlPointer, event: wl_pointer::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_pointer::Event::Button { serial, .. } = event {
+            look(&this.known).serial = serial;
+        }
+    }
+}
+
+impl Dispatch<WlDataDevice, ()> for Events {
+    fn event(
+        this: &mut Self,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut known = look(&this.known);
+        match event {
+            wl_data_device::Event::Selection { id } => {
+                if let Some(before) = mem::replace(&mut known.clipboard, id) {
+                    before.destroy();
+                }
+            }
+            wl_data_device::Event::Enter { serial, surface, id: Some(offer), .. } => {
+                let taker = known.takers.get(&surface.id().as_ptr().addr()).cloned();
+                let kinds = [ADDRESSES, TEXT[0], TEXT[1], TEXT[2]];
+                let kind =
+                    offer.data::<Offered>().and_then(|offered| offered.first_of(&kinds)).filter(|_| taker.is_some());
+                offer.accept(serial, kind.map(Into::into));
+                if offer.version() >= 3 {
+                    // Never to move it: the file stays where it was.
+                    let copy = if kind.is_some() { DndAction::Copy } else { DndAction::None };
+                    offer.set_actions(copy, copy);
+                }
+                match kind.zip(taker) {
+                    Some((kind, taker)) => known.drag = Some((offer, kind, taker)),
+                    None => offer.destroy(),
+                }
+            }
+            wl_data_device::Event::Leave => {
+                if let Some((offer, ..)) = known.drag.take() {
+                    offer.destroy();
+                }
+            }
+            wl_data_device::Event::Drop => {
+                if let Some((offer, kind, taker)) = known.drag.take() {
+                    this.take_drop(offer, kind, taker);
+                }
+            }
+            _ => {}
+        }
+        drop(known);
+        let _ = this.connection.flush(); // or it goes with what is said next
+    }
+
+    event_created_child!(Self, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, Offered::default()),
+    ]);
+}
+
+impl Events {
+    /// The program where it comes from may take its time.
+    fn take_drop(&self, offer: WlDataOffer, kind: &'static str, taker: Taker) {
+        let connection = self.connection.clone();
+        let take = move || {
+            let from = pipe_for(&connection, |to| offer.receive(kind.into(), to));
+            let came = from.ok().and_then(|from| pipe::take(from, MOST, PATIENCE));
+            // To say so of one on which nobody agreed ends the connection, and every window with it.
+            let is_agreed = offer.data::<Offered>().is_some_and(|offered| offered.is_agreed.load(Ordering::Relaxed));
+            if came.is_some() && is_agreed && offer.version() >= 3 {
+                offer.finish();
+            }
+            offer.destroy();
+            let _ = connection.flush();
+            let text = with_our_ends(String::from_utf8_lossy(&came.unwrap_or_default()).into_owned());
+            if !text.is_empty() {
+                let dropped = if kind == ADDRESSES { Dropped::Addresses(text) } else { Dropped::Text(text) };
+                taker.lock().unwrap_or_else(PoisonError::into_inner)(dropped);
+            }
+        };
+        if let Err(error) = thread::Builder::new().name("drop".into()).spawn(take) {
+            eprintln!("what was dragged here is lost: {error}");
+        }
+    }
+}
+
+impl Dispatch<WlDataOffer, Offered> for Events {
+    fn event(
+        _: &mut Self,
+        _: &WlDataOffer,
+        event: wl_data_offer::Event,
+        offered: &Offered,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => offered.add(mime_type),
+            wl_data_offer::Event::Action { dnd_action } => {
+                offered.is_agreed.store(dnd_action == WEnum::Value(DndAction::Copy), Ordering::Relaxed);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataSource, Arc<str>> for Events {
+    fn event(
+        _: &mut Self,
+        source: &WlDataSource,
+        event: wl_data_source::Event,
+        text: &Arc<str>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { fd, .. } => give(fd, text),
+            wl_data_source::Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}
+
+fn give(to: OwnedFd, text: &Arc<str>) {
+    if let Err(error) = pipe::give(to, Arc::clone(text)) {
+        eprintln!("another program didn't get what was copied: {error}");
+    }
+}
+
+impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for Events {
+    fn event(
+        this: &mut Self,
+        _: &ZwpPrimarySelectionDeviceV1,
+        event: zwp_primary_selection_device_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_device_v1::Event::Selection { id } = event
+            && let Some(before) = mem::replace(&mut look(&this.known).selected, id)
+        {
+            before.destroy();
+        }
+    }
+
+    event_created_child!(Self, ZwpPrimarySelectionDeviceV1, [
+        zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE => (ZwpPrimarySelectionOfferV1, Offered::default()),
+    ]);
+}
+
+impl Dispatch<ZwpPrimarySelectionOfferV1, Offered> for Events {
+    fn event(
+        _: &mut Self,
+        _: &ZwpPrimarySelectionOfferV1,
+        event: zwp_primary_selection_offer_v1::Event,
+        offered: &Offered,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event {
+            offered.add(mime_type);
+        }
+    }
+}
+
+impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<str>> for Events {
+    fn event(
+        _: &mut Self,
+        source: &ZwpPrimarySelectionSourceV1,
+        event: zwp_primary_selection_source_v1::Event,
+        text: &Arc<str>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_primary_selection_source_v1::Event::Send { fd, .. } => give(fd, text),
+            zwp_primary_selection_source_v1::Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}
+
+/// Who waits for the desktop's word that a window may come to the front.
+pub enum Waiting {
+    /// A window of ours.
+    Ours(XdgActivationV1, WlSurface),
+    /// Whoever is about to start another program.
+    Other(Sender<String>),
+}
+
+impl Dispatch<XdgActivationTokenV1, Waiting> for Events {
+    fn event(
+        this: &mut Self,
+        asked: &XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        waiting: &Waiting,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            match waiting {
+                Waiting::Ours(activation, surface) => activation.activate(token, surface),
+                Waiting::Other(tell) => drop(tell.send(token)), // it fails when nobody waits any more
+            }
+            asked.destroy();
+            let _ = this.connection.flush(); // or it goes with what is said next
+        }
+    }
+}

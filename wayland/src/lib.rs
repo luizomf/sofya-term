@@ -1,0 +1,275 @@
+//! What a desktop on Wayland does for its programs, where the library for windows asks for nothing: the clipboard, what was
+//! selected last in any program, what is dragged into a window, and which window comes to the front.
+//!
+//! It's a part of the connection that the windows have, since the desktop only lets the one with the keyboard take or give
+//! anything. All of it is here because a program should have one `wl_data_device`: beside another one that wants no drags, `KWin` let nothing be dropped.
+#![cfg(target_os = "linux")]
+
+mod events;
+mod pipe;
+
+use std::{
+    fmt,
+    io::{self, PipeReader},
+    mem,
+    os::fd::{AsFd as _, BorrowedFd},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::channel},
+    thread,
+    time::Duration,
+};
+
+use events::{Events, Known, Offered, Waiting};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use wayland_client::{
+    Connection, Proxy, QueueHandle,
+    backend::{Backend, ObjectId},
+    globals::registry_queue_init,
+    protocol::{
+        wl_data_device::WlDataDevice, wl_data_device_manager::WlDataDeviceManager, wl_seat::WlSeat,
+        wl_surface::WlSurface,
+    },
+};
+use wayland_protocols::{
+    wp::primary_selection::zv1::client::{
+        zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+        zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+    },
+    xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1,
+};
+
+/// How long the program that has something may take to give it. The window that asks stands still meanwhile.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// The same for a picture, which may only be made once somebody asks for it.
+const PATIENCE_FOR_PICTURE: Duration = Duration::from_secs(2);
+
+/// How much of a text is taken, in bytes. The server hangs up on whoever sends it 64 MB, and nobody reads so much.
+const MOST: usize = 16 << 20;
+/// The same of a picture. One of an 8K screen has half of it before it's packed.
+const MOST_OF_PICTURE: usize = 256 << 20;
+
+/// By what names programs know a text, the surest first.
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+const PICTURE: &str = "image/png";
+/// Files, or other addresses, a line each.
+const ADDRESSES: &str = "text/uri-list";
+
+/// Where a text is kept for other programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Clipboard,
+    /// For the middle button of the mouse: whatever was selected last.
+    Selected,
+}
+
+/// What was let go over a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// As in a `text/uri-list`.
+    Addresses(String),
+    Text(String),
+}
+
+pub struct Desktop {
+    connection: Connection,
+    queue: QueueHandle<Events>,
+    known: Arc<Mutex<Known>>,
+    seat: WlSeat,
+    data: (WlDataDeviceManager, WlDataDevice),
+    /// Not every desktop has the next two.
+    selected: Option<(ZwpPrimarySelectionDeviceManagerV1, ZwpPrimarySelectionDeviceV1)>,
+    activation: Option<XdgActivationV1>,
+}
+
+fn look(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
+    known.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Desktop {
+    /// All that it has said by now. A click on a window behind others brings the window the keyboard, what was selected and the
+    /// click at once, and the other thread may be the last to look.
+    fn known(&self) -> MutexGuard<'_, Known> {
+        let (tell, told) = channel();
+        self.connection.display().sync(&self.queue, tell);
+        self.send();
+        let _ = told.recv_timeout(PATIENCE); // or it goes by what it knows
+        look(&self.known)
+    }
+
+    /// `display` is what the windows are on, and stays open for as long as the program runs. None if it isn't Wayland's.
+    #[must_use]
+    pub fn new(display: impl HasDisplayHandle + Send + 'static) -> Option<Self> {
+        let RawDisplayHandle::Wayland(handle) = display.display_handle().ok()?.as_raw() else { return None };
+        // SAFETY: a `display` that is there has a connection, and the thread below never lets go of it.
+        let backend = unsafe { Backend::from_foreign_display(handle.display.as_ptr().cast()) };
+        let connection = Connection::from_backend(backend);
+        let (globals, mut events) = registry_queue_init::<Events>(&connection).ok()?;
+        let queue = events.handle();
+        let seat: WlSeat = globals.bind(&queue, 1..=5, ()).ok()?;
+        let manager: WlDataDeviceManager = globals.bind(&queue, 1..=3, ()).ok()?;
+        let device = manager.get_data_device(&seat, &queue, ());
+        let selected = globals.bind(&queue, 1..=1, ()).ok().map(|manager: ZwpPrimarySelectionDeviceManagerV1| {
+            let device = manager.get_device(&seat, &queue, ());
+            (manager, device)
+        });
+        let activation = globals.bind(&queue, 1..=1, ()).ok();
+        let known = Arc::default();
+        let mut heard = Events { connection: connection.clone(), known: Arc::clone(&known) };
+        let listen = move || {
+            while events.blocking_dispatch(&mut heard).is_ok() {}
+            // The desktop is gone, and the windows find that by themselves.
+            mem::forget((heard, events, display));
+        };
+        thread::Builder::new().name("wayland".into()).spawn(listen).ok()?;
+        Some(Self { connection, queue, known, seat, data: (manager, device), selected, activation })
+    }
+
+    /// None if there's nothing there, or no text, or if whoever has it doesn't give it.
+    #[must_use]
+    pub fn text(&self, place: Place) -> Option<String> {
+        let text = String::from_utf8_lossy(&self.take(place, &TEXT, MOST, PATIENCE)?).into_owned();
+        Some(with_our_ends(text)).filter(|text| !text.is_empty())
+    }
+
+    /// The picture in the clipboard, as a PNG. The same.
+    #[must_use]
+    pub fn picture(&self) -> Option<Vec<u8>> {
+        let picture = self.take(Place::Clipboard, &[PICTURE], MOST_OF_PICTURE, PATIENCE_FOR_PICTURE);
+        picture.filter(|picture| !picture.is_empty())
+    }
+
+    /// In the first of these kinds that it's there in.
+    fn take(&self, place: Place, kinds: &[&'static str], most: usize, patience: Duration) -> Option<Vec<u8>> {
+        // Whoever asks us for what is ours is answered by the other thread, which wants it too.
+        let known = self.known();
+        let from = match place {
+            Place::Clipboard => {
+                let offer = known.clipboard.as_ref()?;
+                let kind = offer.data::<Offered>()?.first_of(kinds)?;
+                self.pipe(|to| offer.receive(kind.into(), to))
+            }
+            Place::Selected => {
+                let offer = known.selected.as_ref()?;
+                let kind = offer.data::<Offered>()?.first_of(kinds)?;
+                self.pipe(|to| offer.receive(kind.into(), to))
+            }
+        };
+        drop(known);
+        pipe::take(from?, most, patience)
+    }
+
+    fn pipe(&self, ask: impl FnOnce(BorrowedFd<'_>)) -> Option<PipeReader> {
+        pipe_for(&self.connection, ask).ok()
+    }
+
+    /// In place of what was there. Nobody says whether the desktop took it, and it doesn't from a program without the
+    /// keyboard.
+    pub fn keep(&self, place: Place, text: &str) {
+        let (text, serial) = (Arc::<str>::from(text), self.known().serial);
+        match (place, &self.data, &self.selected) {
+            (Place::Clipboard, (manager, device), _) => {
+                let source = manager.create_data_source(&self.queue, text);
+                for kind in TEXT {
+                    source.offer(kind.into());
+                }
+                device.set_selection(Some(&source), serial);
+            }
+            (Place::Selected, _, Some((manager, device))) => {
+                let source = manager.create_source(&self.queue, text);
+                for kind in TEXT {
+                    source.offer(kind.into());
+                }
+                device.set_selection(Some(&source), serial);
+            }
+            (Place::Selected, _, None) => {}
+        }
+        self.send();
+    }
+
+    /// From now on `take` gets what is dragged into this window, on a thread of its own.
+    pub fn take_drops(&self, window: &impl HasWindowHandle, take: impl Fn(Dropped) + Send + 'static) {
+        if let Some(surface) = surface(window) {
+            look(&self.known).takers.insert(surface.addr(), Arc::new(Mutex::new(take)));
+        }
+    }
+
+    /// Brings this window to the front, with the keyboard, if the desktop lets it. It does when the user wants that: `word`
+    /// is what it says so with, as when they click on a notification. With none, the window of ours that has the keyboard
+    /// may give it to another one.
+    pub fn raise(&self, window: &impl HasWindowHandle, word: Option<String>) {
+        let Some((activation, surface)) = self.activation.as_ref().zip(self.surface(window)) else { return };
+        let known = self.known();
+        if let Some(word) = word {
+            activation.activate(word, &surface);
+        } else if known.front.as_ref() != Some(&surface) {
+            self.ask_for_word(&known, activation, Waiting::Ours(activation.clone(), surface));
+        }
+        drop(known);
+        self.send();
+    }
+
+    /// With this another program may come to the front, for what its user did in a window of ours. None once they're elsewhere.
+    #[must_use]
+    pub fn word(&self) -> Option<String> {
+        let (tell, told) = channel();
+        self.ask_for_word(&self.known(), self.activation.as_ref()?, Waiting::Other(tell));
+        self.send();
+        told.recv_timeout(PATIENCE).ok()
+    }
+
+    fn ask_for_word(&self, known: &Known, activation: &XdgActivationV1, waiting: Waiting) {
+        if let Some(front) = &known.front {
+            let asked = activation.get_activation_token(&self.queue, waiting);
+            asked.set_serial(known.serial, &self.seat);
+            asked.set_surface(front);
+            asked.commit();
+        }
+    }
+
+    fn surface(&self, window: &impl HasWindowHandle) -> Option<WlSurface> {
+        let surface = surface(window)?;
+        // SAFETY: the window is there, and so is its surface. One that goes before its last use is known to be gone, since
+        // the library that made it is the same that this goes by.
+        let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
+        WlSurface::from_id(&self.connection, id).ok()
+    }
+
+    fn send(&self) {
+        let _ = self.connection.flush(); // what doesn't leave now goes with what the windows say next
+    }
+}
+
+fn surface(window: &impl HasWindowHandle) -> Option<*mut std::ffi::c_void> {
+    let RawWindowHandle::Wayland(handle) = window.window_handle().ok()?.as_raw() else { return None };
+    Some(handle.surface.as_ptr())
+}
+
+/// Has another program write in a pipe, by asking the desktop for that.
+fn pipe_for(connection: &Connection, ask: impl FnOnce(BorrowedFd<'_>)) -> io::Result<PipeReader> {
+    let (from, to) = io::pipe()?;
+    ask(to.as_fd());
+    let _ = connection.flush(); // the same as in `send`
+    Ok(from)
+}
+
+/// A text goes from one program to another with the line ends that mail has, or those of old Macs.
+fn with_our_ends(text: String) -> String {
+    if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
+}
+
+impl fmt::Debug for Desktop {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Desktop").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_end_as_they_do_here() {
+        for text in ["a\r\nb\r\n", "a\rb\r", "a\nb\n"] {
+            assert_eq!(with_our_ends(text.into()), "a\nb\n", "{text:?}");
+        }
+    }
+}

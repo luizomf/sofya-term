@@ -8,7 +8,7 @@ Icon=io.github.luizomf.sofya-term
 Terminal=false
 Categories=System;TerminalEmulator;
 Keywords=shell;prompt;command;commandline;
-StartupNotify=false
+StartupNotify=true
 StartupWMClass=io.github.luizomf.sofya-term
 Actions=new;
 

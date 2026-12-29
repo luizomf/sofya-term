@@ -57,7 +57,7 @@ A change that somebody can see or type comes with its doc in the same commit: `d
 | `window` | letters, theme, keyboard, mouse and GPU |
 | `panes` | the list of windows, awake or asleep, and how one wakes, sleeps and ends |
 | `cli` | the commands: `sofya ls`, `sofya new-window` and the others |
-| `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify`, `clipboard` | the calls to the system that need unsafe code, which the others forbid. All but `kernel` and `clipboard` are for a Mac alone |
+| `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify`, `wayland` | the calls to the system that need unsafe code, which the others forbid. `wayland` is for Linux alone, and all the others but `kernel` for a Mac |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`

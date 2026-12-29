@@ -14,23 +14,27 @@ import subprocess
 import sys
 import tempfile
 import time
+from importlib import import_module as system_module  # what the system's Python has, and no checker knows of
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-
-import dbus  # ty: ignore[import-not-found]
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-PROGRAMS = Path(__file__).parents[2] / "target/debug"
+dbus = system_module("dbus")
+dbus_bus = system_module("dbus.bus")
+ROOT = Path(__file__).parents[2]
+PROGRAMS = ROOT / "target/debug"
+APP = "io.github.luizomf.sofya-term"
 PATIENCE = 10.0
 FAKE_INPUT = "org_kde_kwin_fake_input"
 # The numbers of things in what is said on Wayland, and how long the beginning of each word is.
 DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
 # As the kernel numbers them.
-LEFT = 0x110
-ESCAPE, ENTER, CONTROL, SHIFT, ALT, F11 = 1, 28, 29, 42, 56, 87
+LEFT, MIDDLE = 0x110, 0x112
+ESCAPE, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS = 1, 28, 29, 42, 56, 87, 105
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
@@ -47,6 +51,10 @@ for line; do :; done
 export HOME={0} SOFYA_STATE_DIR={0}/box
 case $line in "env PATH="*) exec sh -c "$(echo "$line" | sed 's/^env PATH="[^"]*"/env PATH="$PATH"/')" ;; esac
 """
+# Takes the whole screen and the mouse, and shows what comes until Control C.
+WITH_MOUSE = (
+    r"(trap : INT; printf '\033[?1049h\033[?1000h\033[?1006h'; cat -v; printf '\033[?1006l\033[?1000l\033[?1049l')"
+)
 LAYOUT = "[Layout]\nLayoutList=br\nUse=true\n"
 
 
@@ -87,14 +95,14 @@ class Hands:
         self.send(INPUT, 9, struct.pack("<ii", int(x * 256), int(y * 256)))
         time.sleep(0.03)
 
-    def button(self, *, down: bool) -> None:
-        self.send(INPUT, 2, struct.pack("<II", LEFT, down))
+    def button(self, *, down: bool, code: int = LEFT) -> None:
+        self.send(INPUT, 2, struct.pack("<II", code, down))
         time.sleep(0.03)
 
-    def click(self, x: float, y: float) -> None:
+    def click(self, x: float, y: float, code: int = LEFT) -> None:
         self.move(x, y)
-        self.button(down=True)
-        self.button(down=False)
+        self.button(down=True, code=code)
+        self.button(down=False, code=code)
 
     def drag(self, start: tuple[float, float], by: tuple[float, float]) -> None:
         self.move(*start)
@@ -125,6 +133,9 @@ class Desk:
         self.processes: list[subprocess.Popen[bytes]] = []
         (home / "config").mkdir()
         (home / "config/kxkbrc").write_text(LAYOUT)
+        for file, place in (("desktop", "applications"), ("svg", "icons/hicolor/scalable/apps")):
+            (home / "data" / place).mkdir(parents=True)
+            shutil.copy(ROOT / f"tools/linux/sofya.{file}", home / f"data/{place}/{APP}.{file}")
         (home / ".profile").write_text("PS1='$ '\n")
         (home / "state").mkdir(mode=0o700)
         others = ("DISPLAY", "SOFYA_", "TMUX", "WAYLAND_DISPLAY")
@@ -136,6 +147,7 @@ class Desk:
             "SOFYA_STATE_DIR": str(home / "state"),
             "XDG_CONFIG_HOME": str(home / "config"),
             "XDG_CURRENT_DESKTOP": "KDE",
+            "XDG_DATA_HOME": str(home / "data"),
             "XDG_RUNTIME_DIR": str(home),
         }
         for folder in ("bin", "box"):
@@ -156,11 +168,11 @@ class Desk:
         self.run("kwin_wayland", "--virtual", "--no-lockscreen", *size, "--socket", "desk")
         self.until("a desktop", (home / "desk").exists)
         self.env |= {"WAYLAND_DISPLAY": "desk", "XDG_SESSION_TYPE": "wayland"}
-        self.bus = dbus.bus.BusConnection(address)
+        self.bus = dbus_bus.BusConnection(address)
         self.until("KWin on the bus", lambda: self.bus.name_has_owner("org.kde.KWin"))
         self.hands = Hands(home / "desk")
-        self.said = home / "said"
-        self.run(sys.executable, __file__, "notices", str(self.said))
+        self.said, self.word = home / "said", home / "word"
+        self.run(sys.executable, __file__, "notices", str(self.said), str(self.word))
         self.until("somebody who shows notifications", self.said.exists)
         if scale != 1:
             subprocess.run(["kscreen-doctor", f"output.1.scale.{scale}"], env=self.env, check=True, capture_output=True)
@@ -172,9 +184,9 @@ class Desk:
             shutil.copy2(PROGRAMS / name, self.app.parent / "new")
             (self.app.parent / "new").replace(self.app.parent / name)
 
-    def run(self, *command: str) -> subprocess.Popen[bytes]:
+    def run(self, *command: str, **more: str) -> subprocess.Popen[bytes]:
         with (self.home / "log").open("ab") as log:
-            process = subprocess.Popen(command, env=self.env, cwd=self.home, stdout=log, stderr=log)
+            process = subprocess.Popen(command, env=self.env | more, cwd=self.home, stdout=log, stderr=log)
         self.processes.insert(0, process)
         return process
 
@@ -201,6 +213,10 @@ class Desk:
         windows = [kwin.getWindowInfo(one) for one in {str(match[0]).split("_", 1)[1] for match in found}]
         return [window for window in windows if of in str(window.get("resourceClass"))]  # none if it has just gone
 
+    def icon(self) -> str:
+        found = self.ask("/WindowsRunner", "org.kde.krunner1").Match("")
+        return next(str(match[2]) for match in found if match[1] == "Sofya" or APP in str(match))
+
     def window(self) -> dict[str, Any]:
         return self.windows()[0]
 
@@ -225,6 +241,21 @@ class Desk:
 
     def screen(self, pane: str = "%1") -> str:
         return self.sofya("capture-pane", "-t", pane)
+
+    def leave(self) -> None:
+        """Goes to the other program, which gets the desktop's word there for a window to come to the front."""
+        self.word.unlink(missing_ok=True)
+        self.hands.click(50, 150)
+        self.until("the user is elsewhere", lambda: self.word.exists() and self.word.read_text())
+
+    def middle(self) -> tuple[float, float]:
+        window = self.window()
+        return window["x"] + window["width"] / 2, window["y"] + window["height"] / 2
+
+    def read(self, *more: str) -> str:
+        """What the clipboard has, or what was selected last."""
+        paste = ["wl-paste", "--no-newline", *more]
+        return subprocess.run(paste, env=self.env, check=False, capture_output=True, text=True).stdout
 
     def rows(self) -> int:
         """What the program in the first window knows of its size."""
@@ -352,15 +383,139 @@ def copy(desk: Desk) -> None:
     desk.until("others get what is copied", lambda: "\nfrom outside\n" in read())
 
 
+def select(desk: Desk) -> None:
+    """What the mouse selects is for its middle button, here and in others."""
+    hands, pane, at = desk.hands, desk.panes("pane_id")[-1], desk.middle()
+    subprocess.run(["wl-copy", "from the clipboard"], env=desk.env, check=True)
+    subprocess.run(["wl-copy", "--primary", "echo from the mouse"], env=desk.env, check=True)
+    hands.click(*at, MIDDLE)
+    desk.until(
+        "the middle button pastes what was selected elsewhere", lambda: "$ echo from the mouse" in desk.screen(pane)
+    )
+    hands.press(ENTER)
+    desk.until("once", lambda: desk.screen(pane).count("from the mouse") == 2)  # noqa: PLR2004, as it's typed and as it's printed
+    window = desk.window()
+    top = window["x"] + 12, window["y"] + BAR + 50  # there are two tabs, in a row of their own
+    hands.drag(top, (100, 0))
+    said = lambda: desk.read("--primary")  # noqa: E731
+    desk.until("others get what is selected here", lambda: said() and f"\n{said()}" in f"\n{desk.screen(pane)}")
+    whole = said()
+    hands.press(SHIFT, LEFTWARDS)
+    desk.until("and after a key makes it shorter", lambda: said() and whole.startswith(said()) and said() != whole)
+    desk.until("and the clipboard stays as it was", lambda: desk.read() == "from the clipboard")
+    subprocess.run(["wl-copy", "--primary", "pasted"], env=desk.env, check=True)
+    desk.sofya("type", "-t", pane, "--enter", "--no-wait", WITH_MOUSE)
+    desk.until("a program that has the mouse", lambda: "$" not in desk.screen(pane))
+    hands.click(*at, MIDDLE)
+    desk.until("gets the button", lambda: "^[[<1;" in desk.screen(pane))
+    hands.send(INPUT, 10, struct.pack("<II", SHIFT, 1))
+    hands.click(*at, MIDDLE)
+    hands.send(INPUT, 10, struct.pack("<II", SHIFT, 0))
+    desk.until("and what was selected only with Shift", lambda: desk.screen(pane).count("pasted") == 1)
+    hands.press(CONTROL, KEYS["c"])
+    desk.until("and is over", lambda: "$" in desk.screen(pane))
+
+
+def drag_in(desk: Desk) -> None:
+    hands, pane = desk.hands, desk.panes("pane_id")[-1]
+    files = [desk.home / name for name in ("a file.txt", "another")]
+    for file in files:
+        file.write_text("")
+    done = desk.home / "dragged"
+    desk.run(sys.executable, __file__, "other", str(desk.word), str(done), *map(str, files))
+    desk.until("another program", lambda: desk.windows("another.program"))
+    desk.script(
+        "workspace.windowList().filter(w => `${w.resourceClass}`.includes('another.program'))"
+        ".forEach(w => { w.frameGeometry = {x: 0, y: 0, width: 200, height: 200}; workspace.raiseWindow(w) })"
+    )
+    desk.until("in a corner", lambda: desk.windows("another.program")[0]["x"] == 0)
+    to = desk.middle()
+    for name, at, typed in (
+        ("files are typed as their paths", (50, 150), f"$ {desk.home}/a\\ file.txt {desk.home}/another"),
+        ("a text as it is", (150, 150), "$ echo dragged"),
+    ):
+        done.unlink(missing_ok=True)
+        hands.drag(at, (to[0] - at[0], to[1] - at[1]))
+        # A line that goes on in the next one may lose the space where it's cut.
+        desk.until(name, lambda typed=typed: typed.replace(" ", "") in "".join(desk.screen(pane).split()))
+        desk.until("and the other program hears that they came", done.exists)
+        desk.come_back()
+        hands.press(CONTROL, KEYS["c"])
+    for number in range(1, 6):
+        desk.leave()
+        subprocess.run(["wl-copy", "--primary", f"round {number}"], env=desk.env, check=True)
+        hands.click(*to, MIDDLE)
+        desk.until("the click that brings the window pastes too", lambda n=number: f"$ round {n}" in desk.screen(pane))
+        hands.press(CONTROL, KEYS["c"])
+
+
+def come_forward(desk: Desk) -> None:
+    """To the front, with the keyboard, when its user wants it and is elsewhere."""
+    hands, pane = desk.hands, desk.panes("pane_id")[-1]
+    desk.leave()
+    desk.script(
+        "workspace.windowList().filter(w => `${w.resourceClass}`.includes('sofya'))"
+        ".forEach(w => { w.minimized = true })"
+    )
+    desk.until("the window is out of sight", lambda: desk.window()["minimized"])
+    line = r"sleep 1; printf '\033]9;Done\007'"
+    desk.sofya("type", "-t", pane, "--enter", "--no-wait", line)
+    desk.until("what a program says is shown", lambda: "Done" in desk.said.read_text())
+    desk.until("a click on it brings the window back", lambda: not desk.window()["minimized"])
+    time.sleep(0.3)
+    hands.type("echo in front\n")
+    desk.until("with the keyboard", lambda: "\nin front" in desk.screen(pane))
+    hands.shortcut("n")
+    desk.until("another window", lambda: len(desk.windows()) > 1)
+    other = desk.panes("pane_id")[-1]
+    desk.until("and its prompt", lambda: "$" in desk.screen(other))
+    hands.type("sofya attach -t ")
+    hands.press(SHIFT, KEYS["5"])
+    hands.type(f"{pane[1:]}\n")
+    desk.until("one that asks for what the first shows", lambda: "attach" in desk.screen(other))
+    time.sleep(0.5)
+    hands.type("echo back here\n")
+    desk.until("gives it the keyboard", lambda: "\nback here" in desk.screen(pane))
+    desk.sofya("kill-window", "-t", other)
+    desk.until("and goes", lambda: len(desk.windows()) == 1)
+
+
+def open_link(desk: Desk) -> None:
+    """The program that opens it comes to the front, with the desktop's word for that."""
+    hands, pane, opened = desk.hands, desk.panes("pane_id")[-1], desk.home / "opened"
+    (desk.home / "bin/xdg-open").write_text(f'#!/bin/sh\necho "$1 $XDG_ACTIVATION_TOKEN." > {opened}\n')
+    (desk.home / "bin/xdg-open").chmod(0o700)
+    hands.shortcut("k")
+    desk.sofya("type", "-t", pane, "--enter", "--no-wait", "--anyway", "echo; echo http://a.b/c")
+    desk.until("an address", lambda: "\nhttp://a.b/c" in desk.screen(pane))
+    top = desk.screen(pane).split("\n").index("http://a.b/c")
+    window = desk.window()
+    at = window["x"] + 30, window["y"] + BAR + 50 + 18 * top  # as in `select`
+    hands.send(INPUT, 10, struct.pack("<II", CONTROL, 1))
+    hands.move(*at)
+    time.sleep(0.3)
+    hands.click(at[0] + 2, at[1])
+    hands.send(INPUT, 10, struct.pack("<II", CONTROL, 0))
+    desk.until("opens with a click", lambda: opened.exists() and opened.read_text().startswith("http://a.b/c "))
+    desk.until("in front", lambda: opened.read_text().strip() != "http://a.b/c .")
+
+
 def start_again(desk: Desk) -> None:
     """As by the menu, while it runs, and after an update."""
     desk.install()
     tabs = len(desk.panes("pane_id"))
-    other = desk.run(str(desk.app))
+    desk.leave()
+    other = desk.run(str(desk.app), XDG_ACTIVATION_TOKEN=desk.word.read_text(), DESKTOP_STARTUP_ID="another")
     desk.until("a second start leaves", lambda: other.poll() == 0)
     desk.until("with one more tab here", lambda: len(desk.panes("pane_id")) > tabs and len(desk.windows()) == 1)
+    pane = desk.panes("pane_id")[-1]
+    desk.until("which has a prompt", lambda: "$" in desk.screen(pane))
+    desk.hands.type("env\n")
+    env = lambda: desk.sofya("capture-pane", "-t", pane, "-S", "-")  # noqa: E731
+    desk.until("and the keyboard", lambda: "\nHOME=" in env() and env().rstrip().endswith("$"))
+    desk.until("and nothing of how it was started", lambda: "XDG_ACT" not in env() and "STARTUP" not in env())
     desk.hands.type("exit\n")
-    desk.until("which closes as any other", lambda: len(desk.panes("pane_id")) == tabs)
+    desk.until("it closes as any other", lambda: len(desk.panes("pane_id")) == tabs)
 
 
 def send_there(desk: Desk) -> None:
@@ -418,10 +573,25 @@ def lose_bar(desk: Desk) -> None:
 def walk(desk: Desk) -> None:
     app = desk.run(str(desk.app))
     desk.until("a window", desk.windows)
+    desk.until("with the icon of the app", lambda: desk.icon() == APP)
     desk.until("with a prompt", lambda: "$" in desk.screen())
     desk.hands.type("echo hello\n")
     desk.until("hears the keyboard", lambda: "\nhello" in desk.screen())
-    for step in (shape_window, hide_flood, write_letters, ask_first, call, copy, start_again, send_there, lose_bar):
+    for step in (
+        shape_window,
+        hide_flood,
+        write_letters,
+        ask_first,
+        call,
+        copy,
+        select,
+        drag_in,
+        come_forward,
+        open_link,
+        start_again,
+        send_there,
+        lose_bar,
+    ):
         step(desk)
     window = desk.window()
     desk.hands.click(window["x"] + window["width"] - CROSS, window["y"] + 20)
@@ -429,16 +599,14 @@ def walk(desk: Desk) -> None:
     desk.until("and the app leaves with its last window", lambda: app.poll() == 0)
 
 
-def show_notices(said: Path) -> None:
+def show_notices(said: Path, word: Path) -> None:
     """Stands for the desktop's own: writes down what it's asked to show, and has somebody click on it."""
-    import dbus.mainloop.glib  # noqa: PLC0415  # ty: ignore[import-not-found]
-    import dbus.service  # noqa: PLC0415  # ty: ignore[import-not-found]
-    from gi.repository import GLib  # noqa: PLC0415  # ty: ignore[import-not-found]
-
+    loop, service, glib = (system_module(name) for name in ("dbus.mainloop.glib", "dbus.service", "gi.repository.GLib"))
     name, path = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
+    numbers = count(7)
 
-    class Notices(dbus.service.Object):
-        @dbus.service.method(name, in_signature="susssasa{sv}i", out_signature="u")
+    class Notices(service.Object):
+        @service.method(name, in_signature="susssasa{sv}i", out_signature="u")
         def Notify(  # noqa: N802
             self,
             _app: str,
@@ -452,23 +620,66 @@ def show_notices(said: Path) -> None:
         ) -> int:
             with said.open("a") as file:
                 file.write(f"{title}|{body}\n")
-            GLib.timeout_add(500, lambda: self.ActionInvoked(7, "default"))
-            return 7
+            number = next(numbers)
+            glib.timeout_add(500, self.click, number)
+            return number
 
-        @dbus.service.signal(name, signature="us")
+        def click(self, number: int) -> None:
+            if word.exists():
+                self.ActivationToken(number, word.read_text())
+            self.ActionInvoked(number, "default")
+
+        @service.signal(name, signature="us")
+        def ActivationToken(self, number: int, word: str) -> None:  # noqa: N802
+            pass
+
+        @service.signal(name, signature="us")
         def ActionInvoked(self, number: int, action: str) -> None:  # noqa: N802
             pass
 
-    bus = dbus.SessionBus(mainloop=dbus.mainloop.glib.DBusGMainLoop())
-    kept = Notices(bus, path), dbus.service.BusName(name, bus)
+    bus = dbus.SessionBus(mainloop=loop.DBusGMainLoop())
+    kept = Notices(bus, path), service.BusName(name, bus)
     said.touch()
-    GLib.MainLoop().run()
+    glib.MainLoop().run()
     del kept
 
 
+def show_other(word: Path, done: Path, files: list[Path]) -> None:
+    """Another program, with files to drag at its left and a text at its right. A click gets the desktop's word."""
+    gi = system_module("gi")
+    gi.require_version("Gtk", "4.0")
+    gdk, gio, gtk = (system_module(f"gi.repository.{name}") for name in ("Gdk", "Gio", "Gtk"))
+
+    def label(text: str, value: object) -> object:
+        label, source = gtk.Label(label=text, hexpand=True, vexpand=True), gtk.DragSource()
+        source.set_content(gdk.ContentProvider.new_for_value(value))
+        source.connect("drag-end", lambda *_: done.touch())
+        label.add_controller(source)
+        click = gtk.GestureClick()
+        click.connect("released", lambda *_: word.write_text(ask_for_word()))
+        label.add_controller(click)
+        return label
+
+    def ask_for_word() -> str:
+        starts = gio.AppInfo.create_from_commandline("true", None, gio.AppInfoCreateFlags.SUPPORTS_STARTUP_NOTIFICATION)
+        return gdk.Display.get_default().get_app_launch_context().get_startup_notify_id(starts, [])
+
+    def begin(app: object) -> None:
+        both = gtk.Box(homogeneous=True)
+        both.append(label("files", gdk.FileList.new_from_list([gio.File.new_for_path(str(file)) for file in files])))
+        both.append(label("text", "echo dragged"))
+        gtk.ApplicationWindow(application=app, child=both, default_width=200, default_height=200).present()
+
+    app = gtk.Application(application_id="another.program")
+    app.connect("activate", begin)
+    app.run()
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["other"]:
+        return show_other(Path(sys.argv[2]), Path(sys.argv[3]), [Path(file) for file in sys.argv[4:]])
     if sys.argv[1:2] == ["notices"]:
-        return show_notices(Path(sys.argv[2]))
+        return show_notices(Path(sys.argv[2]), Path(sys.argv[3]))
     for scale in (1, 1.5):
         print(f"-- a screen of scale {scale}")
         with tempfile.TemporaryDirectory(prefix="sofya-") as home:

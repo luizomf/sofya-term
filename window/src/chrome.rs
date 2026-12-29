@@ -149,7 +149,7 @@ impl Chrome {
     }
 
     /// `take_drop` gets what is dragged into the window.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + 'static) -> Self {
+    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + Send + 'static) -> Self {
         system::dress_new(&window, take_drop);
         Self {
             window,

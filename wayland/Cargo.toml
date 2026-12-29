@@ -1,6 +1,6 @@
 [package]
-name = "sofya-clipboard"
-description = "The clipboard of a desktop on Wayland"
+name = "sofya-wayland"
+description = "What a desktop on Wayland does for its programs, where the library for windows asks for nothing"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,9 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 raw-window-handle = "0.6.2"
-smithay-clipboard = "0.7.3"
+rustix.workspace = true
+wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 
 # Unsafe code stays in crates like this one, so that the others go on without any.
 [lints.rust]

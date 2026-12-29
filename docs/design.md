@@ -16,7 +16,7 @@ shows them and sends keys. There is one server for each shell, and it outlives i
 | `app` | what macOS asks and tells an app: whether it may quit, that it was opened again |
 | `canvas` | shows in the window what the GPU painted |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
-| `clipboard` | the clipboard of a desktop on Wayland |
+| `wayland` | what a desktop on Wayland gives and takes: the clipboard, what is selected, what is dragged, and which window is in front |
 
 The compiler keeps them apart: the server can't draw and the window can't parse.
 

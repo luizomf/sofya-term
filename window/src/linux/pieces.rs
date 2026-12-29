@@ -21,6 +21,12 @@ pub fn pieces(text: String) -> Vec<Piece> {
     files.filter(|files| !files.is_empty()).unwrap_or_else(|| vec![Piece::Text(text)])
 }
 
+/// Those of a `text/uri-list`, whose notes begin with a `#`.
+pub fn listed(list: &str) -> Vec<Piece> {
+    let lines = list.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    lines.map(|line| file(line).map_or_else(|| Piece::Text(line.into()), |path| Piece::File(path.into()))).collect()
+}
+
 /// What to type for these: the paths of files as a shell wants them, and any other text as it is.
 pub fn typed(pieces: &[Piece]) -> String {
     let texts = pieces.iter().map(|piece| match piece {
@@ -73,6 +79,14 @@ mod tests {
         for text in ["see file:///a", "file:///a\nand more", "https://a.b", "", "\n"] {
             assert_eq!(pieces(text.into()), [Piece::Text(text.into())], "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_list_of_addresses_has_files_and_others_and_no_line_break_of_its_own() {
+        let list = "# from somewhere\r\nfile:///a%20b\r\nhttps://a.b/#c\r\n";
+        assert_eq!(listed(list), [Piece::File("/a b".into()), Piece::Text("https://a.b/#c".into())]);
+        assert_eq!(typed(&listed(list)), "/a\\ b https://a.b/#c");
+        assert_eq!(listed("\r\n"), []);
     }
 
     #[test]

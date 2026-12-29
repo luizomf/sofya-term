@@ -544,8 +544,11 @@ impl App {
                 let went = self.visit(vec![Hop::from_words(words)], Some(caller));
                 return self.settle(events, went);
             }
-            Ask::Open(request) => begin(self.list.here(), request, Named::Automatically)
-                .and_then(|pane| self.show(events, pane.number, None)),
+            Ask::Open(mut request) => {
+                system::note_start(&mut request.environment);
+                begin(self.list.here(), request, Named::Automatically)
+                    .and_then(|pane| self.show(events, pane.number, None))
+            }
             Ask::Show(pane) => self.show(events, pane, None),
             Ask::Go { pane, from } => self.show(events, pane, Some(from)),
             Ask::Door => Ok(()),

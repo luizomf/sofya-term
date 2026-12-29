@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     path::Path,
+    rc::Rc,
     sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,7 +16,7 @@ use gio::{
     prelude::FileExt as _,
 };
 
-use super::APP;
+use super::{APP, note_word};
 
 const NOTICES: [&str; 3] =
     ["org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"];
@@ -27,6 +28,7 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const PATIENCE: i32 = 5000;
 /// What a click on a notification does, by the name that the desktop gives it.
 const CLICK: &str = "default";
+const CLICKED: &str = "ActionInvoked";
 
 /// The number that the desktop gave to the last notification of each pane, and whose each is.
 static SAID: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
@@ -90,12 +92,16 @@ pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     if TELL.set(Box::new(tell)).is_err() {
         return;
     }
-    hear(BusType::Session, NOTICES, "ActionInvoked", |with| {
-        let Some((number, _)) = with.get::<(u32, String)>() else { return };
+    // The first brings the desktop's word that a window may come to the front, and only then the other comes.
+    hear(BusType::Session, NOTICES, &["ActivationToken", CLICKED], |signal, with| {
+        let Some((number, said_with)) = with.get::<(u32, String)>() else { return };
         // Every program hears of every click.
         let sender = said().iter().find(|(_, one)| **one == number).map(|(sender, _)| sender.clone());
-        if let Some((tell, sender)) = TELL.get().zip(sender) {
+        let Some((tell, sender)) = TELL.get().zip(sender) else { return };
+        if signal == CLICKED {
             tell(sender);
+        } else {
+            note_word(Some(said_with));
         }
     });
 }
@@ -119,44 +125,49 @@ pub fn untouched() -> Duration {
 
 /// Sets a handler for when this machine wakes: `tell` hears of it each time.
 pub fn when_it_wakes(tell: impl Fn() + Send + 'static) {
-    hear(BusType::System, LOGINS, "PrepareForSleep", move |with| {
+    hear(BusType::System, LOGINS, &["PrepareForSleep"], move |_, with| {
         if with.get::<(bool,)>() == Some((false,)) {
             tell(); // it was true as it went to sleep
         }
     });
 }
 
-/// Has a thread hear a signal, for as long as the app runs. Without that bus nobody would ever send it.
+/// Has a thread hear these signals, in the order that they come, for as long as the app runs. Without that bus nobody would
+/// ever send them.
 fn hear(
     bus: BusType,
     [name, path, interface]: [&'static str; 3],
-    signal: &'static str,
-    tell: impl Fn(&Variant) + Send + 'static,
+    signals: &'static [&'static str],
+    tell: impl Fn(&str, &Variant) + Send + 'static,
 ) {
     let listen = move || {
         let context = MainContext::new();
         let heard = context.with_thread_default(|| {
             let (bus, any) = (connect(bus)?, DBusSignalFlags::NONE);
-            let said = move |signal: gio::DBusSignalRef<'_>| tell(signal.parameters);
-            let _heard =
-                bus.subscribe_to_signal(Some(name), Some(interface), Some(signal), Some(path), None, any, said);
+            let tell = Rc::new(tell);
+            let hear = |signal: &&'static str| {
+                let tell = Rc::clone(&tell);
+                let said = move |signal: gio::DBusSignalRef<'_>| tell(signal.signal_name, signal.parameters);
+                bus.subscribe_to_signal(Some(name), Some(interface), Some(*signal), Some(path), None, any, said)
+            };
+            let _heard: Vec<_> = signals.iter().map(hear).collect();
             MainLoop::new(Some(&context), false).run();
             Ok::<_, Error>(())
         });
         if let Ok(Err(error)) = heard {
-            eprintln!("nothing will come of {signal}: {}", error.message());
+            eprintln!("nothing will come of {signals:?}: {}", error.message());
         }
     };
     if let Err(error) = thread::Builder::new().name("desktop".into()).spawn(listen) {
-        eprintln!("nothing will come of {signal}: {error}");
+        eprintln!("nothing will come of {signals:?}: {error}");
     }
 }
 
-/// Shows a file in its folder, in the desktop's program for that.
-pub fn show_file(file: &Path) -> Result<(), Error> {
+/// Shows a file in its folder, in the desktop's program for that. With this `word` it comes to the front.
+pub fn show_file(file: &Path, word: &str) -> Result<(), Error> {
     let bus = connect(BusType::Session)?;
     let address = gio::File::for_path(file).uri();
-    call(&bus, FILES, "ShowItems", &(vec![address.as_str()], "").to_variant()).map(drop)
+    call(&bus, FILES, "ShowItems", &(vec![address.as_str()], word).to_variant()).map(drop)
 }
 
 #[cfg(test)]

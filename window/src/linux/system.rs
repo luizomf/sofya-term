@@ -7,36 +7,38 @@ mod canvas;
 mod desktop;
 #[path = "grip.rs"]
 mod grip;
-#[path = "picture.rs"]
-mod picture;
 #[path = "pieces.rs"]
 mod pieces;
 
 use std::{
-    cell::RefCell,
+    ffi::OsString,
     fs,
     io::{self, IsTerminal as _},
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
     thread,
 };
 
-use sofya_clipboard::Clipboard;
 use sofya_panes::replace;
+use sofya_wayland::{Desktop, Dropped, Place};
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event_loop::{ActiveEventLoop, EventLoop},
-    platform::wayland::{EventLoopBuilderExtWayland as _, WindowAttributesExtWayland as _},
-    window::{Window, WindowAttributes},
+    platform::{
+        startup_notify::{
+            EventLoopExtStartupNotify as _, WindowAttributesExtStartupNotify as _, reset_activation_token_env,
+        },
+        wayland::{EventLoopBuilderExtWayland as _, WindowAttributesExtWayland as _},
+    },
+    window::{ActivationToken, Window, WindowAttributes},
 };
 
 pub use canvas::{Canvas, FORMAT, Fate};
 pub use desktop::{notify, untouched, when_clicked, when_it_wakes};
 pub use grip::Grip;
-pub use picture::copied_picture;
-use pieces::pieces;
 pub use pieces::{Piece, typed};
+use pieces::{listed, pieces};
 
 use crate::{Outcome, open::Target, painter::Gpu, tab::AppEvent};
 
@@ -50,9 +52,21 @@ const APP: &str = "io.github.luizomf.sofya-term";
 /// A question to ask before the app quits. The answer is whether it may.
 pub type Question = Box<dyn FnOnce() -> bool>;
 
-thread_local! {
-    /// As long as the app runs.
-    static CLIPBOARD: RefCell<Option<Clipboard>> = const { RefCell::new(None) };
+/// As long as the app runs.
+static DESKTOP: OnceLock<Desktop> = OnceLock::new();
+
+/// What the desktop calls the word that a window may come to the front, for the program that it starts.
+const WORD: &str = "XDG_ACTIVATION_TOKEN";
+
+/// The last that it gave, until a window uses it.
+static GIVEN: Mutex<Option<String>> = Mutex::new(None);
+
+fn note_word(word: Option<String>) {
+    *GIVEN.lock().unwrap_or_else(PoisonError::into_inner) = word.filter(|word| !word.is_empty());
+}
+
+fn take_word() -> Option<String> {
+    GIVEN.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
@@ -62,16 +76,46 @@ pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
 
 /// Before the first window.
 pub fn begin(events: &ActiveEventLoop) {
-    CLIPBOARD.set(Clipboard::new(events.owned_display_handle()));
+    if let Some(desktop) = Desktop::new(events.owned_display_handle()) {
+        let _ = DESKTOP.set(desktop); // there's one already
+    }
+    note_word(events.read_token_from_env().map(ActivationToken::into_raw));
+    reset_activation_token_env(); // or every program in a shell would have it
 }
 
 pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
-    attributes.with_name(APP, "").with_decorations(BAR)
+    let attributes = attributes.with_name(APP, "").with_decorations(BAR);
+    match take_word() {
+        Some(word) => attributes.with_activation_token(ActivationToken::from_raw(word)),
+        None => attributes,
+    }
 }
 
-/// What is dragged into a window doesn't get here: winit 0.30 knows nothing of that on Wayland.
-pub fn dress_new(_: &Window, take_drop: impl Fn(Vec<Piece>) + 'static) {
-    drop(take_drop);
+/// `take_drop` gets what is dragged into the window.
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
+    let take = move |dropped| {
+        take_drop(match dropped {
+            Dropped::Addresses(list) => listed(&list),
+            Dropped::Text(text) => pieces(text),
+        });
+    };
+    if let Some(desktop) = DESKTOP.get() {
+        desktop.take_drops(window, take);
+    }
+}
+
+/// Brings it to the front, if the desktop lets it: when its user clicked on a notification, or opened the app again, and
+/// from another window of ours.
+pub fn raise(window: &Window) {
+    if let Some(desktop) = DESKTOP.get() {
+        desktop.raise(window, take_word());
+    }
+}
+
+/// The app was started again, with these variables, for one more tab. The desktop's word was for that one.
+pub fn note_start(environment: &mut Vec<(OsString, OsString)>) {
+    let words = environment.extract_if(.., |(name, _)| name == WORD || name == "DESKTOP_STARTUP_ID");
+    note_word(words.filter(|(name, _)| name == WORD).last().and_then(|(_, word)| word.into_string().ok()));
 }
 
 /// The desktop has its own colors for the bar.
@@ -117,12 +161,32 @@ pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>
 
 /// The clipboard's text, or the files in it. Empty when it has none.
 pub fn copied() -> Vec<Piece> {
-    CLIPBOARD.with_borrow(|clipboard| clipboard.as_ref()?.text()).map_or_default(pieces)
+    DESKTOP.get().and_then(|desktop| desktop.text(Place::Clipboard)).map_or_default(pieces)
+}
+
+/// The picture in it, as a PNG.
+pub fn copied_picture() -> Option<Vec<u8>> {
+    DESKTOP.get()?.picture()
 }
 
 /// Puts this text in the clipboard, in place of what was there.
 pub fn copy(text: &str) -> bool {
-    CLIPBOARD.with_borrow(|clipboard| clipboard.as_ref().map(|clipboard| clipboard.keep(text)).is_some())
+    DESKTOP.get().map(|desktop| desktop.keep(Place::Clipboard, text)).is_some()
+}
+
+/// Whether the middle button of the mouse pastes what was selected last, in any program.
+pub const PASTES_SELECTED: bool = true;
+
+/// What that is.
+pub fn selected() -> Option<String> {
+    DESKTOP.get()?.text(Place::Selected)
+}
+
+/// It's this now.
+pub fn select(text: &str) {
+    if let Some(desktop) = DESKTOP.get() {
+        desktop.keep(Place::Selected, text);
+    }
 }
 
 /// Nothing quits the app here but the last of its windows, which leaves the shells.
@@ -159,12 +223,13 @@ fn file() -> Option<PathBuf> {
     Some(sofya_panes::state().ok()?.join("font.json"))
 }
 
-/// Opens this with the program the desktop has for it, and waits for that. A file is only shown in its folder: opening
-/// one may run it.
+/// Opens this with the program the desktop has for it, which comes to the front, and waits for that. A file is only shown in its
+/// folder: opening one may run it.
 pub fn open(target: Target) -> io::Result<ExitStatus> {
+    let word = DESKTOP.get().and_then(Desktop::word).unwrap_or_default();
     match target {
-        Target::Address(address) => Command::new("xdg-open").arg(address).stdin(Stdio::null()).status(),
-        Target::File(file) => match desktop::show_file(file.as_ref()) {
+        Target::Address(address) => Command::new("xdg-open").arg(address).env(WORD, word).stdin(Stdio::null()).status(),
+        Target::File(file) => match desktop::show_file(file.as_ref(), &word) {
             Ok(()) => Ok(ExitStatus::default()),
             Err(error) => Err(io::Error::other(error.message().to_owned())),
         },

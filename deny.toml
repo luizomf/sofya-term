@@ -13,6 +13,8 @@ unsound = "all" # wherever it comes from: by default only what we chose ourselve
 wildcards = "deny"
 allow-wildcard-paths = true
 multiple-versions = "allow" # they come from wgpu and winit, and not much can be done here
+# `wayland` finds the windows of winit by what they are in memory, which only the same version of this knows.
+deny = [{ crate = "wayland-backend", deny-multiple-versions = true }]
 
 [sources]
 unknown-registry = "deny"

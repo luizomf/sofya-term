@@ -8,6 +8,7 @@ mod calls;
 mod output;
 mod pages;
 mod panel;
+mod selected;
 mod sending;
 
 use std::{
@@ -182,6 +183,8 @@ pub struct TerminalWindow {
     caret: [u32; 4],
     /// The button that's down opened an address, and the server knows nothing of it.
     opening: bool,
+    /// The selected text was asked for to look for it, and not for the mouse.
+    seeks: bool,
 }
 
 impl TerminalWindow {
@@ -277,6 +280,7 @@ impl TerminalWindow {
             address: None,
             caret: [0; 4],
             opening: false,
+            seeks: false,
         };
         let tell = teller(proxy);
         opened.tabs.iter_mut().for_each(|tab| tab.listen(list, tell.clone()));
@@ -405,7 +409,7 @@ impl TerminalWindow {
     /// has to be asked again once it's there.
     pub fn raise(&self) -> bool {
         self.window.set_minimized(false);
-        self.window.focus_window(); // winit does nothing while it's minimized
+        system::raise(&self.window); // a Mac does nothing while it's minimized
         self.window.is_minimized() != Some(true)
     }
 
@@ -805,10 +809,7 @@ impl TerminalWindow {
                 }
             }
             News::Allowed(text) => view.send(&Request::PasteAnyway(text)),
-            News::Selected(text) if shows => {
-                view.search_for(&text);
-                self.show_bar();
-            }
+            News::Selected(text) if shows => self.take_selected(&text),
             News::Found(link) if view.hears_of_link() && shows => self.point_out(link),
             // What a program copies nobody asked for.
             News::Copied(text) => {
@@ -1070,7 +1071,11 @@ impl TerminalWindow {
                 self.typed();
                 self.window.set_cursor_visible(false); // until the mouse moves
             }
+            let selects = self.selects(&request);
             self.give(request);
+            if selects {
+                self.ask_for_selected();
+            }
         }
         None
     }
@@ -1133,7 +1138,7 @@ impl TerminalWindow {
                 self.view_mut().open_search();
                 self.show_bar();
             }
-            Shortcut::SearchSelected => self.send(&Request::Selected),
+            Shortcut::SearchSelected => self.seek_selected(),
             Shortcut::Seek(to) => self.send(&Request::Seek(to)),
             Shortcut::EndSearch => {
                 if self.naming.is_none() {
@@ -1143,7 +1148,10 @@ impl TerminalWindow {
                 self.show_bar();
             }
             Shortcut::SelectAll if self.is_in_bar() => self.type_in_bar(true),
-            Shortcut::SelectAll => self.send(&Request::SelectAll),
+            Shortcut::SelectAll => {
+                self.send(&Request::SelectAll);
+                self.ask_for_selected();
+            }
             Shortcut::Clear => self.send(&Request::Clear),
             Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
@@ -1327,6 +1335,7 @@ impl TerminalWindow {
             return; // it went down in another tab, which was told that it's up
         }
         self.point(if pressed { Act::Press(button) } else { Act::Release(button) });
+        self.follow_click(button, pressed);
     }
 
     /// With Command down, asks the server whether the mouse is over an address.

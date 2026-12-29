@@ -66,6 +66,12 @@ A desktop on Wayland asks nothing in the name of Sofya, and no program sees the 
 - **Whatever runs as you can type in any window,** as [above](#typing-in-other-windows).
 - A question, as before a paste that would run, is a box of `kdialog` or `zenity`. With neither, nothing is asked and it's a no.
 - A notification has what the program said, for as long as the desktop keeps it.
+- **What you select is for the middle button at once,** with no key to copy it, as in other programs there. Whichever window you go to next can
+  read it, as it can the clipboard, so don't select a password that you wouldn't copy.
+- What the middle button pastes, and a text that you drag in, came from another program, and Sofya asks first where it would ask for any other
+  paste. It takes at most 16 MB of text, and waits a second for it.
+- A program that opens an address for you gets the desktop's word that it may come to the front, once. The word that Sofya was started with goes to its
+  own window, and no shell sees it.
 
 ## A file for zsh
 
