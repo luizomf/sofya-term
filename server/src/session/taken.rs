@@ -19,7 +19,7 @@ use rustix::{
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
 
-use super::{Asker, Session, TIDY, is_gone};
+use super::{Asker, Session, TIDY};
 use crate::{Outcome, words};
 
 /// Who took each, if it's known. Each of the two screens has its own keys, and here they are those of the shell's: the
@@ -68,7 +68,7 @@ impl Session<'_> {
         }
         let is_whole = self.terminal.active_screen()? == Screen::Alternate;
         let taker = if is_whole { self.taken.screen } else { self.taken.keys };
-        let Some(taker) = taker.filter(|taker| is_gone(taker.group)) else { return Ok(()) };
+        let Some(taker) = taker.filter(|taker| self.has_ended(taker.group)) else { return Ok(()) };
         // The last words of the program may be there too, and give it all back.
         let may_leave = next.map_or_else(|| self.has_words(), |words| is_whole && leaves(words));
         if may_leave {
@@ -87,7 +87,7 @@ impl Session<'_> {
         let (column, is_full) = (self.terminal.cursor_x()?, self.terminal.is_cursor_pending_wrap()?);
         self.leave_screen()?;
         // Who had the keys before it, if it's still there, has the rest too.
-        if self.taken.keys.is_none_or(|taker| is_gone(taker.group)) {
+        if self.taken.keys.is_none_or(|taker| self.has_ended(taker.group)) {
             self.tidy()?;
         }
         if !left.is_empty() {

@@ -22,6 +22,8 @@ const PTS: u32 = 136;
 
 /// What's in the `stat` of a process, as far as anyone asks.
 struct Stat {
+    /// Only its number is left, for its parent to hear how it ended.
+    ended: bool,
     parent: u32,
     group: u32,
     /// Its number.
@@ -38,13 +40,14 @@ fn stat(pid: u32) -> Option<Stat> {
 
 /// The second part is a name in parentheses, which may have some of its own, and spaces.
 fn parse(stat: &str) -> Option<Stat> {
-    let mut rest = stat.rsplit_once(')')?.1.split_whitespace().skip(1); // whether it sleeps
+    let mut rest = stat.rsplit_once(')')?.1.split_whitespace();
+    let ended = matches!(rest.next()?, "Z" | "X");
     let parent = rest.next()?.parse().ok()?;
     let group = rest.next()?.parse().ok()?;
     let terminal = rest.nth(1)?.parse().ok().filter(|terminal| *terminal != 0); // past its session
     let foreground = rest.next()?.parse().ok().filter(|group| *group > 0);
     let began = rest.nth(13)?.parse().ok()?;
-    Some(Stat { parent, group, terminal, foreground, began })
+    Some(Stat { ended, parent, group, terminal, foreground, began })
 }
 
 /// When a process began, to a second or so.
@@ -116,6 +119,15 @@ pub fn takes_keys(pid: u32) -> bool {
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
     processes().into_iter().filter(|process| stat(*process).is_some_and(|stat| stat.group == group)).collect()
+}
+
+/// Whether all processes of a process group ended, though their numbers may still be there. They are for good in a
+/// container whose first process takes no notice of those that lost their parent.
+#[must_use]
+pub fn all_ended(group: u32) -> bool {
+    let runs = |process| stat(process).is_some_and(|stat| stat.group == group && !stat.ended);
+    // The first of them is mostly there, and one question is less than one for each process of the machine.
+    !runs(group) && !processes().into_iter().any(runs)
 }
 
 /// The process at the other end of a socket of this machine, as it was when it connected.
@@ -251,14 +263,36 @@ impl Notices {
 
 #[cfg(test)]
 mod tests {
+    use std::{os::unix::process::CommandExt as _, process::Command, thread};
+
     use super::*;
+
+    /// As an orphan in a container where nobody asks how it ended.
+    #[test]
+    fn a_group_ended_though_nobody_asked_how() {
+        let mut first = Command::new("true").process_group(0).spawn().unwrap();
+        let group = first.id();
+        let mut second = Command::new("sleep").arg("60").process_group(group.cast_signed()).spawn().unwrap();
+        while !stat(group).unwrap().ended {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!all_ended(group), "the second runs");
+        second.kill().unwrap();
+        while !all_ended(group) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(members(group), [group, second.id()], "their numbers are there");
+        first.wait().unwrap();
+        second.wait().unwrap();
+    }
 
     #[test]
     fn a_name_can_have_anything_in_it() {
         let rest = "4194560 1 0 0 0 2 3 0 0 20 0 1 0 98765 4096";
         let stat = parse(&format!("12 (a) b (c d) S 3 4 5 34816 6 {rest}")).unwrap();
         assert_eq!((stat.parent, stat.group, stat.terminal, stat.foreground), (3, 4, Some(34816), Some(6)));
-        assert_eq!(stat.began, 98765);
+        assert_eq!((stat.began, stat.ended), (98765, false));
+        assert!(parse(&format!("12 (S) Z 3 4 5 34816 6 {rest}")).unwrap().ended);
         let Stat { terminal, foreground, .. } = parse(&format!("12 (sh) S 3 4 5 0 -1 {rest}")).unwrap();
         assert_eq!((terminal, foreground), (None, None), "it has no terminal");
         assert_eq!(

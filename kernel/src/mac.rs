@@ -109,6 +109,13 @@ pub fn members(group: u32) -> Vec<u32> {
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
 }
 
+/// Whether all processes of a process group ended, though their numbers may still be there. launchd leaves none of those
+/// that lost their parent, so whoever asks the kernel for the group knows already.
+#[must_use]
+pub const fn all_ended(_group: u32) -> bool {
+    false
+}
+
 /// The process at the other end of a socket of this machine, as it was when it connected.
 #[must_use]
 pub fn peer(stream: &UnixStream) -> Option<u32> {

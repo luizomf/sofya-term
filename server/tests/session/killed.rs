@@ -177,14 +177,17 @@ fn the_prompt_shows_though_the_program_was_printing() {
     let script = r#"stty raw -echo; exec 2>/dev/null; n=0
         while [ $n -lt 10 ]; do
             n=$((n + 1)); printf "\033[H\033[2Jbefore $n."
-            (until [ -s busy ]; do sleep 0.01; done; sleep 0.05; kill -9 "$(cat busy)") &
+            (until [ -e go ]; do sleep 0.01; done; kill -9 "$(cat busy)") &
             sh -c 'stty raw -echo; printf "\033[?1049h"; echo $$ > busy; while :; do printf "\033[3;1Hediting"; done'
-            rm busy; printf "\r\nthe prompt $n."; read -r line
+            rm busy go; printf "\r\nthe prompt $n."; read -r line
         done; sleep 60"#;
     let server = Server::start_as("killed-busy", &["/bin/sh", "-ic", script], at_home);
     let mut window = server.window();
     for time in 1..=10 {
         let [before, prompt] = ["before", "prompt"].map(|word| format!("{word} {time}."));
+        // One that's gone before the server looks is nobody it knows of.
+        window.wait(|screen| screen.contains("editing") && !screen.contains("before"), "the program");
+        fs::write(server.home.join("go"), "").unwrap();
         window.wait(|screen| follow(screen, &[&before, &prompt]), &prompt);
         window.type_in("\n");
     }

@@ -955,12 +955,18 @@ impl<'a> Session<'a> {
         front
     }
 
+    /// Whether nothing of this group runs. The one in front does, and there's no need to look at each of its processes.
+    fn has_ended(&self, group: Pid) -> bool {
+        let is_front = || tcgetpgrp(&self.pty) == Ok(group);
+        is_gone(group) || !is_front() && sofya_kernel::all_ended(group.as_raw_nonzero().get().unsigned_abs())
+    }
+
     /// Turns off each report whose program is gone, if a shell is back in front: it would take it for
     /// something typed. Any other program there may have asked too, which nothing tells, and keeps it.
     fn drop_reports(&mut self) -> Outcome<()> {
         for (index, mode) in REPORTS.into_iter().enumerate() {
             let Some(Some(asker)) = self.askers.get(index).copied() else { continue };
-            if !is_gone(asker.group) {
+            if !self.has_ended(asker.group) {
                 continue;
             }
             let heir = self.heir(asker);
