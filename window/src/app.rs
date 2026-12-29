@@ -666,6 +666,9 @@ impl App {
             self.options.font_size = Some(last.font_size()); // for the one after it
         }
         self.drop_empty();
+        // On a busy machine many events come before `about_to_wait`, and one may close a tab that nobody took note of yet:
+        // its shell would stay.
+        self.save();
         match result {
             Err(error) if !self.windows.is_empty() => report(&*error),
             Ok(()) if !self.windows.is_empty() || !self.waiting.is_empty() => {}

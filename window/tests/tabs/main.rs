@@ -1119,6 +1119,16 @@ fn tabs_that_nobody_went_to_since_the_app_opened_go_when_they_are_closed() {
     app.until_list("the app leaves with the last one, and not before that is gone", &[]);
 }
 
+/// Whoever types fast while the machine is busy: the app hears of both before it has a moment for itself.
+#[test]
+fn a_tab_that_opens_and_closes_in_one_breath_leaves_nothing() {
+    let mut app = App::open("breath");
+    app.until_the_shell_answers();
+    app.say("down 17 t command then down 13 w command");
+    app.open_tab();
+    app.until_list("the one after it, and not that one", &[1, 3]);
+}
+
 #[test]
 fn a_server_that_ended_is_gone_though_the_app_goes_on() {
     let mut app = App::open("gone");

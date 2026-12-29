@@ -7,6 +7,7 @@
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
+// What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
@@ -225,9 +226,10 @@ __attribute__((constructor)) static void start(void) {
         for (ssize_t length; (length = getline(&line, &room, stdin)) > 0;) {
             line[length - 1] = 0;
             NSString *said = @(line);
+            NSArray<NSString *> *parts = [said componentsSeparatedByString:@" then "];
             // An app that has just started has no window yet.
-            for (__block BOOL done = NO; !done; done ? 0 : usleep(10000)) {
-                dispatch_sync(dispatch_get_main_queue(), ^{ done = type(said); });
+            for (__block NSUInteger done = 0; done < parts.count; done < parts.count ? usleep(10000) : 0) {
+                dispatch_sync(dispatch_get_main_queue(), ^{ while (done < parts.count && type(parts[done])) done++; });
             }
         }
     }];
