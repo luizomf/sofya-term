@@ -63,7 +63,7 @@ Where the key begins with Control B, let go of it and then press the other.
 | go to a window | Control B and `1` to `9`, or a click | `sofya attach -t notes:2` |
 | go to the next, the one before, the last one you were in | Control B `n`, `p`, `l` | |
 | go to another session in this tab | | `sofya attach -t notes` |
-| go back to the session that this tab had before | Control B `L` | `sofya attach`, to the last you were in, and to a tab that is only a terminal if there is no other |
+| go back to the session where you were before, in whichever tab or machine | Control B `L` | `sofya attach`, to the last you were in, and to a tab that is only a terminal if there is no other |
 | leave a session, for the terminal that this tab was | Control B `d` | |
 | move a window along the row | Control B `<` and `>`, or drag it | `sofya swap-window -s 4 -t 2` |
 | name a window, the session | Control B `,` and `$` | `sofya rename-window`, `rename-session` |

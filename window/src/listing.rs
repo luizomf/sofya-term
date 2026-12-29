@@ -94,7 +94,7 @@ const COMMANDS: [(Command, &str); 14] = [
     (Command::Next, "to the next window"),
     (Command::Previous, "to the window before"),
     (Command::Last, "to the last window that you were in"),
-    (Command::LastSession, "to the session that this tab had before"),
+    (Command::LastSession, "to the session where you were before"),
     (Command::Leave, "leave the session"),
     (Command::MoveLeft, "move the window to the left"),
     (Command::MoveRight, "move the window to the right"),
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(line("read the settings again"), settings);
         assert!(said.contains(&format!("    {panel} ")));
         assert_eq!(line("to that window"), "1 to 9");
-        assert_eq!(line("to the session that this tab had before"), "L");
+        assert_eq!(line("to the session where you were before"), "L");
         assert!(said.contains("s, w, Control L"), "{said}");
         assert_eq!(said.contains("pick an emoji"), MAC, "nothing here has no key");
     }

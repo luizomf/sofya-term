@@ -439,6 +439,30 @@ fn a_window_there_is_named_put_to_sleep_ended_and_found_again_from_here() {
 }
 
 #[test]
+fn the_session_before_may_be_in_the_tab_of_another_machine_by_the_same_name() {
+    let (mut app, machines) = App::with_machines("before", &["box"]);
+    let there = &machines[0];
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.type_in(&format!("rename-session -t {first} home"));
+    app.until_tabs("the name that the other one will have", &["home"]);
+    let here = app.place();
+    app.type_in("--host box");
+    let tabs = ["home", &App::there(1, "home")];
+    app.until_tabs("a tab there", &tabs);
+    assert_eq!(app.place(), there.home());
+
+    app.say("prefix 37 L");
+    until("back here", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+    assert_eq!(app.place(), here);
+    app.say("prefix 37 L");
+    until("and there again", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    assert_eq!(app.place(), there.home());
+    app.until_tabs("each in its own tab", &tabs);
+}
+
+#[test]
 fn a_closed_tab_of_another_machine_comes_back_in_its_folder() {
     let (mut app, machines) = App::with_machines("back", &["box"]);
     let there = &machines[0];

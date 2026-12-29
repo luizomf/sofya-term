@@ -389,13 +389,11 @@ impl App {
         next.map_or(Ok(()), |next| self.show(events, next, Some(slept.number)))
     }
 
-    /// Goes to the session that the tab with this pane showed before, if there's one.
+    /// Goes to the session where somebody was before the one of this pane, if there's one: to its tab, if it has one.
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
-        let tab = self.tabs().find(|tab| tab.has(from));
-        let awake = |pane| self.list.is_awake(pane);
-        let next =
-            tab.and_then(|tab| back::before(&panes, &tab.session, tab.before.as_ref(), &self.taken(&panes), awake));
+        let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
+        let next = back::before(&panes, &here.session, |pane| self.list.is_awake(pane));
         next.map_or(Ok(()), |next| self.show(events, next, Some(from)))
     }
 
