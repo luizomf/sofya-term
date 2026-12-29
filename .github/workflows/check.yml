@@ -1,0 +1,51 @@
+# What the hook runs before a push, on both systems.
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    # A Mac costs money in a private repository.
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # `just check` reads every commit
+          persist-credentials: false
+      - name: What Linux doesn't have
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends fish fonts-dejavu fonts-noto-cjk fonts-noto-color-emoji imagemagick \
+            libpango1.0-dev mesa-vulkan-drivers tmux vim zsh
+          sudo ln -sf bash /bin/sh # as on Fedora and a Mac: the tests write for it
+          echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+      # Which letter comes from which font is part of what's tested.
+      - run: brew install --quiet --cask font-fira-code-nerd-font font-jetbrains-mono
+      - name: What Fedora has for its own letters
+        if: runner.os == 'Linux'
+        run: brew install --quiet --cask font-noto-sans font-noto-sans-mono font-noto-sans-symbols font-noto-sans-symbols-2
+      - run: brew install --quiet just zig
+      - run: just setup
+      # A failure is one, unless it's of tests that are known to fail now and then: those get one more try, and a warning.
+      - run: |
+          just check && exit
+          failed=$(sed -n 's/ --- FAILED$//p' target/test.txt)
+          [[ -n $failed ]] || exit 1
+          unknown=$(grep -vxFf .github/unsteady.txt <<< "$failed") || [[ $? == 1 ]]
+          [[ -z $unknown ]] || { echo "::error::failed: ${unknown//$'\n'/, }"; exit 1; }
+          echo "::warning::tried once more, for what is in .github/unsteady.txt: ${failed//$'\n'/, }"
+          just check

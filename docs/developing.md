@@ -41,6 +41,9 @@ its pipes, nor a link that goes silent: after a change to `relay.rs`, `come.rs`,
 screen and a key take. On a Mac it also goes through each way that two or three machines may be around a tab, with an sshd of its own, open
 only to this machine, for the container to come back by.
 
+On a Mac the tests know which letter comes from which font, and take FiraCode Nerd Font and JetBrains Mono: `brew install --cask
+font-fira-code-nerd-font font-jetbrains-mono`, if you have neither.
+
 `just check` runs on both systems, and each leaves out what only the other has: after a change to `window/src/system.rs`, `typeface.rs` or what is in
 `linux/`, run it on both, and `just test-desktop` on Linux. That one has a desktop, a bus and a home of its own, types and clicks there, and looks at what comes of it.
 

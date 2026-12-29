@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
-check: format lint python shell spelling dependencies test history
+check: format lint python shell workflows spelling dependencies test history
 
 # What can be fixed by itself
 fix:
@@ -38,6 +38,13 @@ python:
 shell:
     @shellcheck --format gcc bench/*.sh tools/*.sh tools/linux/*.sh .githooks/*
     @for file in bench/*.zsh; do zsh -n "$file" || exit; done
+
+# Among other things, that an action from outside is pinned by its commit, and that no job may do more than it has to.
+[private]
+workflows:
+    @actionlint
+    @mkdir -p target
+    @zizmor --quiet --offline --no-progress .github > target/zizmor.txt 2>&1 || { cat target/zizmor.txt; exit 1; }
 
 [private]
 spelling:
@@ -102,5 +109,5 @@ bench *terminals="sofya":
 
 # What `check` runs, and the hook that runs it before each push
 setup:
-    brew install --quiet cargo-about cargo-deny cargo-shear gitleaks ruff shellcheck ty typos-cli
+    brew install --quiet actionlint cargo-about cargo-deny cargo-shear gitleaks ruff shellcheck ty typos-cli zizmor
     git config core.hooksPath .githooks
