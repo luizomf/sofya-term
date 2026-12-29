@@ -642,7 +642,7 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
 #[test]
 fn a_window_says_which_terminal_it_is() {
     let home = Home::new("tty");
-    home.run(&["new", "-d", "-s", "a", "tty > tty; sleep 60"]).unwrap();
+    home.run(&["new", "-d", "-s", "a", "echo $(tty) > tty; sleep 60"]).unwrap();
     home.run(&["new", "-d", "-s", "b"]).unwrap();
     home.until("its terminal", || home.file("tty").ends_with('\n'));
     let tty = home.file("tty");
