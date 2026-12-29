@@ -8,7 +8,7 @@ use std::{
     os::unix::net::UnixStream,
     path::PathBuf,
     process::{Child, ChildStdout, Stdio},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -133,6 +133,9 @@ struct Follower {
     turn: u64,
 }
 
+/// How it went to get to a machine: None if nobody uses it any more.
+type Arrival = Result<Option<(Session, Box<News>)>, String>;
+
 /// An ssh that runs there.
 struct Session {
     child: Child,
@@ -239,7 +242,7 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
 
 impl Follower {
     /// Gets there. What comes first is all that it has. None if nobody uses it any more.
-    fn connect(&self) -> Result<Option<(Session, Box<News>)>, String> {
+    fn connect(&self) -> Arrival {
         loop {
             let began = Instant::now();
             let mut session = self.start()?;
@@ -286,8 +289,10 @@ impl Follower {
         let told = self.far.tell.clone();
         let tell = move |how| told(Told::Arrived(visit, how));
         let mut claimed: Option<String> = None;
+        let mut ahead = self.go_ahead();
+        let mut early = None;
         loop {
-            let (session, news) = match self.connect() {
+            let (session, news) = match early.take().unwrap_or_else(|| self.connect()) {
                 Ok(Some(there)) => there,
                 Ok(None) => return,
                 Err(said) => {
@@ -313,6 +318,9 @@ impl Follower {
                         (self.way, self.id) = (machine.way.clone(), Some(machine.id.clone()));
                     }
                     drop(machines);
+                    // Somebody is on the way to it already, if it's the one that it seemed to be.
+                    let gone = ahead.take().filter(|(way, _)| !is_there && claimed.is_none() && *way == self.way);
+                    early = gone.and_then(|(_, went)| went.join().ok());
                     match (is_there, &claimed) {
                         (true, _) => return tell(Ok(Some(slot))),
                         (false, Some(_)) => return tell(Err(elsewhere(&host, ""))), // its way changed meanwhile
@@ -343,6 +351,26 @@ impl Follower {
             self.id = Some(news.machine.clone());
             return self.follow(slot, Some((session, news, visit)));
         }
+    }
+
+    /// Goes to a machine that is known, by its own way, while this goes through another to what has the same name there: if that
+    /// says that it's that machine, the one at the end of its own way is to say so, and each takes its time to answer. None if
+    /// no machine looks like it, or if more than one does.
+    fn go_ahead(&self) -> Option<(Vec<Hop>, JoinHandle<Arrival>)> {
+        let [_, .., last] = self.way.as_slice() else { return None };
+        let machines = self.far.machines();
+        // One that no tab has is let go of in a moment, though somebody follows it still.
+        let is_like = |machine: &&Machine| {
+            let stays = machine.is_there() && machine.is_used;
+            !stays && machine.way != self.way && machine.way.last().is_some_and(|hop| hop.host() == last.host())
+        };
+        let mut like = machines.iter().filter(is_like);
+        let (Some(machine), None) = (like.next(), like.next()) else { return None };
+        let (far, way, id) = (self.far.clone(), machine.way.clone(), Some(machine.id.clone()));
+        drop(machines);
+        let follower = Self { far, way: way.clone(), nudged: self.nudged.try_clone().ok()?, id, turn: self.turn };
+        let went = thread::Builder::new().name("machine".into()).spawn(move || follower.connect());
+        Some((way, went.ok()?))
     }
 
     /// Until nobody uses it.

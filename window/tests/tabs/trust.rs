@@ -278,3 +278,26 @@ fn a_machine_that_says_too_much_waits_and_the_app_goes_on() {
     }
     assert_eq!(said.map(|said| said.exists()), [false, false], "it has more to say, and nobody to hear it yet");
 }
+
+/// A machine that is known by its own name, with no tab, takes a while to answer, as over a slow link. Whoever gets to it through
+/// another and types `sofya` waited for it twice, one after the other, and past what the `sofya` there waits for a window.
+#[test]
+fn a_slow_machine_that_is_known_is_asked_by_its_own_way_while_the_other_way_answers() {
+    let (mut app, machines, here, _) = begin("slow", &["box", "cave"]);
+    let [first, second] = &machines[..] else { panic!() };
+    app.open_tabs_of(&[("box", first)]);
+    app.close_tab();
+    app.until_tabs("no tab of the first", &[&here]);
+    app.open_tabs_of(&[("cave", second)]);
+    app.ssh("box", &first.home());
+    first.take_over("case \"$*\" in 'relay --orders') sleep 4;; esac; exec $REAL \"$@\"");
+    let asked = Instant::now();
+    app.say("text sofya");
+    until(
+        "a tab of the first",
+        || app.tabs().iter().any(|tab| tab.ends_with("\u{1f}1")),
+        || format!("{:?}", app.tabs()),
+    );
+    assert!(asked.elapsed() < Duration::from_secs(7), "it took {:?}", asked.elapsed());
+    assert_eq!(app.ways()[0], r#"[["box"]] []"#);
+}
