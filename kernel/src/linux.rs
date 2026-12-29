@@ -1,6 +1,8 @@
 //! The questions as Linux takes them: all of it is in `/proc`.
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::{CString, OsStr, OsString},
     fs::{self, File},
     io::{self, Read as _},
@@ -123,11 +125,19 @@ pub fn members(group: u32) -> Vec<u32> {
 
 /// Whether all processes of a process group ended, though their numbers may still be there. They are for good in a
 /// container whose first process takes no notice of those that lost their parent.
+///
+/// It's asked for each key and each thing that's printed, so it remembers one that runs: only when that one is gone does it
+/// look at all the processes of the machine again.
 #[must_use]
 pub fn all_ended(group: u32) -> bool {
-    let runs = |process| stat(process).is_some_and(|stat| stat.group == group && !stat.ended);
-    // The first of them is mostly there, and one question is less than one for each process of the machine.
-    !runs(group) && !processes().into_iter().any(runs)
+    thread_local!(static RUNNING: RefCell<HashMap<u32, u32>> = RefCell::default());
+    let runs = |process: &u32| stat(*process).is_some_and(|stat| stat.group == group && !stat.ended);
+    RUNNING.with_borrow_mut(|running| {
+        let known = running.remove(&group).unwrap_or(group); // the first of them is mostly there
+        let found = Some(known).filter(runs).or_else(|| processes().into_iter().find(runs));
+        running.extend(found.map(|process| (group, process)));
+        found.is_none()
+    })
 }
 
 /// The process at the other end of a socket of this machine, as it was when it connected.

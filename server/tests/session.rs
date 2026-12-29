@@ -29,6 +29,9 @@ use sofya_wire::{
 mod echo;
 #[path = "session/killed.rs"]
 mod killed;
+#[cfg(target_os = "linux")]
+#[path = "session/left.rs"]
+mod left;
 #[path = "session/scrolled.rs"]
 mod scrolled;
 
