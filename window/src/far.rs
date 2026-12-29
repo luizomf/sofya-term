@@ -28,10 +28,11 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Status};
@@ -213,7 +214,23 @@ impl Far {
     pub fn new(list: &List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
         let state = list.state().to_owned();
         let read = fs::read(state.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let mut machines: Vec<Machine> = read.unwrap_or_default();
+        let read: Vec<Value> = read.unwrap_or_default();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
+        let now = u64::try_from(now).unwrap_or(u64::MAX);
+        let unsaved = Arc::new(AtomicBool::new(false));
+        // A build from before the app kept where its user was wrote none of it down. Once, it's what each machine said last, and
+        // no later than now: an agent that works there calls its user as before, and where they go from now on comes first.
+        let known = |saved: Value| {
+            let is_older = saved.get("visits").is_none();
+            let mut machine: Machine = serde_json::from_value(saved).ok()?;
+            if is_older {
+                let said = machine.windows.iter().map(|(number, window)| (*number, window.pane.visited.min(now)));
+                machine.visits = said.filter(|(_, visited)| *visited > 0).collect();
+                unsaved.store(true, Relaxed);
+            }
+            Some(machine)
+        };
+        let mut machines: Vec<Machine> = read.into_iter().filter_map(known).collect();
         // The file is this app's own, and a number that isn't one of a machine would still name the windows of another.
         let mut slots = BTreeSet::new();
         machines.retain(|machine| (1..SLOTS).contains(&machine.slot) && slots.insert(machine.slot));
@@ -226,7 +243,7 @@ impl Far {
             here: list.machine()?,
             machines,
             writes: Arc::default(),
-            unsaved: Arc::default(),
+            unsaved,
             clicks: Arc::default(),
             tell: Arc::new(tell),
         })
@@ -939,6 +956,30 @@ mod tests {
         assert_eq!(machines[0].way, way("box"));
         assert_eq!(arrive(&mut machines, &way("cave.local"), "newer"), Ok(2));
         assert_eq!((&machines[1].way, &machines[1].ways), (&way("cave.local"), &vec![way("cave")]));
+    }
+
+    /// The first start of a build that keeps where its user was: they were where each machine said, and no later than now.
+    #[test]
+    fn where_somebody_was_before_the_app_kept_it_is_what_each_machine_said_last() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let windows =
+            format!(r#"{{"1":{},"2":{},"3":{}}}"#, window(1, 50, "/"), window(2, u64::MAX, "/"), window(3, 0, "/"));
+        let saved = format!(
+            r#"[{{"slot":1,"id":"a","windows":{windows}}},{{"slot":2,"id":"b","windows":{windows},"visits":{{"1":7}}}}]"#
+        );
+        fs::write(list.state().join(FILE), saved).unwrap();
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        let far = Far::new(&list, |_| ()).unwrap();
+        let visits = |slot| far.with(slot, |machine| machine.visits.clone()).unwrap();
+        assert_eq!((visits(1)[&1], visits(1).len(), visits(2)), (50, 2, BTreeMap::from([(1, 7)])));
+        assert!(u128::from(visits(1)[&2]) >= before && visits(1)[&2] < u64::MAX, "no later than now");
+        far.save(false);
+        let again = Far::new(&list, |_| ()).unwrap();
+        again.with(1, |machine| machine.visits.clear());
+        again.save(true);
+        let third = Far::new(&list, |_| ()).unwrap();
+        assert_eq!(third.last_visit(), 7, "only once: nobody was in those any more");
     }
 
     #[test]
