@@ -53,6 +53,7 @@ fn run() -> Outcome<()> {
         Some("--responsible" | "--pane") | None => {}
         Some(first) => return Err(format!("unknown argument {first}; sofya-server --help lists them all").into()),
     }
+    sofya_kernel::close_inherited(); // before anything here is open
     sofya_kernel::hear_signals();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());

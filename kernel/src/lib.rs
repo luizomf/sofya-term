@@ -14,7 +14,11 @@ pub use mac::{
     Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,
 };
 
-use std::{fs::File, mem::MaybeUninit, os::fd::AsRawFd};
+use std::{
+    fs::{self, File},
+    mem::MaybeUninit,
+    os::fd::{AsRawFd, RawFd},
+};
 
 /// Resets the signals that whoever started this process told it to ignore, which its children would ignore
 /// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
@@ -22,6 +26,24 @@ pub fn hear_signals() {
     for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGCHLD] {
         // SAFETY: it's the default, and no code of ours runs then. It fails only for a signal that isn't one.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+}
+
+/// Closes what whoever started this process left open for it, past the standard three.
+///
+/// Such a pipe would stay open for as long as this process and its children live, and so would whoever waits for its end.
+/// It's for the start, before anything else: then all that's open was somebody else's.
+pub fn close_inherited() {
+    let Ok(open) = fs::read_dir("/dev/fd") else { return };
+    let open: Vec<RawFd> = open.filter_map(|file| file.ok()?.file_name().to_str()?.parse().ok()).collect();
+    for file in open.into_iter().filter(|file| *file > libc::STDERR_FILENO) {
+        // SAFETY: it only answers with a number, also for one that isn't open, as the folder above by now.
+        let flags = unsafe { libc::fcntl(file, libc::F_GETFD) };
+        // One that closes by itself when a program starts can't have come from outside: a library of the system has it.
+        if flags != -1 && flags & libc::FD_CLOEXEC == 0 {
+            // SAFETY: it came from outside, so nothing here knows of it.
+            unsafe { libc::close(file) };
+        }
     }
 }
 
@@ -39,7 +61,7 @@ fn takes_keys_from(terminal: &File) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process::Command, sync::mpsc, thread, time::Duration};
+    use std::{env, process::Command, sync::mpsc, thread, time::Duration};
 
     use super::*;
 

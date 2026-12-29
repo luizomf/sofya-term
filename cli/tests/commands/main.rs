@@ -25,7 +25,7 @@ use sofya_panes::{List, Pane};
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Runs it to its end. They start one at a time: on macOS one that starts while the pipe of another is made gets it too,
-/// and a server that it leaves would hold that open for good.
+/// and whoever waits for the end of that waits for both.
 fn finish(command: &mut Command) -> Output {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);

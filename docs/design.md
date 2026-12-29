@@ -122,6 +122,9 @@ On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, 
 and not by a file, since it may have a secret in it. When the job can't start it, or macOS holds it for 2 seconds with a question, the one that was
 held is ended, under the lock of its pane, and the command starts another by itself.
 
+A server begins by closing whatever was open in the program that started it, but for the standard three. A script that waits for the end of a pipe would
+otherwise wait until the window ends, and the shell would have the files of the app.
+
 **When a window is done** is something that only its server decides, in `turn.rs`, which knows no clock and no terminal:
 it's told of each Enter, each mark of the shell and each report of a program, and says whether that Enter was answered. What makes it
 hard is an Enter that comes while something else still runs, since the first end to come is not its own. Only an end
