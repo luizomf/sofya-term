@@ -558,7 +558,7 @@ do anything without asking, and any `--permission-mode` but `plan`, since what y
 
 There's no line, and the shell opens as it always did, when:
 
-- another Claude Code has that conversation open by then, or its file is gone, which Claude Code deletes after some weeks;
+- another Claude Code has that conversation open, for longer than the last one takes to leave (10 seconds), or its file is gone, which Claude Code deletes after some weeks;
 - it was with a model that isn't Claude, which takes more than the line has;
 - another program started Claude Code: a script of yours, or a launcher;
 - your shell sets `CLAUDE_CONFIG_DIR` by itself, where Sofya doesn't see it;

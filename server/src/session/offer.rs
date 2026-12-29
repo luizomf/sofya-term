@@ -21,7 +21,11 @@ impl Session<'_> {
         if self.talk.offer != Offer::Due || self.printed.elapsed() < STILL || !self.reads_a_line() {
             return Ok(());
         }
-        let Some(line) = self.talk.conversation.as_ref().and_then(Conversation::line) else {
+        let is_open = self.talk.conversation.as_ref().is_some_and(Conversation::is_open);
+        if self.talk.is_held(is_open, Instant::now()) {
+            return Ok(());
+        }
+        let Some(line) = self.talk.conversation.as_ref().filter(|_| !is_open).and_then(Conversation::line) else {
             // It goes on elsewhere, or there's nothing left of it.
             (self.talk.offer, self.talk.conversation) = (Offer::None, None);
             self.kept.note_conversation(None);
@@ -32,9 +36,11 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// How long until it's time to look whether the shell reads.
+    /// How long until it's time to look again whether the line may come.
     pub(super) fn wait_to_offer(&self) -> Option<Duration> {
         let left = STILL.saturating_sub(self.printed.elapsed());
+        // An agent that leaves says so to nobody here.
+        let left = if self.talk.waits_for_an_agent() { left.max(STILL) } else { left };
         (self.talk.offer == Offer::Due && !left.is_zero()).then_some(left)
     }
 

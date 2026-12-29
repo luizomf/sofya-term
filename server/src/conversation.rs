@@ -15,6 +15,10 @@ const GRACE: Duration = Duration::from_secs(3);
 /// Nobody has read the line so soon: an Enter is one more of somebody who taps it while the shell opens.
 const TO_READ: Duration = Duration::from_millis(400);
 
+/// How long an agent may take to leave after its shell did, and it has more to do then on a busy machine. One that is
+/// still there after that goes on elsewhere.
+const TO_LEAVE: Duration = Duration::from_secs(10);
+
 /// The line that goes on with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Offer {
@@ -36,6 +40,8 @@ pub struct Talk {
     /// The one that was in front last, and what it said of itself.
     agent: Option<(Pid, Agent)>,
     gone: Option<Instant>,
+    /// Since when its line waits for an agent that still has the conversation.
+    held: Option<Instant>,
 }
 
 impl Talk {
@@ -59,6 +65,16 @@ impl Talk {
                 (self.conversation, self.agent, self.gone) = (None, None, None);
             }
         }
+    }
+
+    /// Whether its line has to wait, by whether some agent still has the conversation: the one of the shell before this.
+    pub fn is_held(&mut self, is_open: bool, now: Instant) -> bool {
+        self.held = is_open.then(|| self.held.unwrap_or(now));
+        self.held.is_some_and(|since| now.saturating_duration_since(since) < TO_LEAVE)
+    }
+
+    pub const fn waits_for_an_agent(&self) -> bool {
+        self.held.is_some()
     }
 
     /// How long until it's worth another look, though nothing happens.
@@ -121,5 +137,16 @@ mod tests {
         assert!(!talk.is_too_soon(last + TO_READ));
         let mut none = Talk { shown: Some(shown), ..Talk::default() };
         assert!(!none.is_too_soon(shown), "there's no line");
+    }
+
+    #[test]
+    fn the_line_waits_for_an_agent_that_leaves_and_not_for_one_that_stays() {
+        let (mut talk, begin) = (Talk::default(), Instant::now());
+        assert!(!talk.is_held(false, begin));
+        assert!(talk.is_held(true, begin));
+        assert!(talk.is_held(true, begin + TO_LEAVE / 2));
+        assert!(!talk.is_held(false, begin + TO_LEAVE / 2), "it left");
+        assert!(talk.is_held(true, begin + TO_LEAVE));
+        assert!(!talk.is_held(true, begin + TO_LEAVE * 2), "it goes on elsewhere");
     }
 }

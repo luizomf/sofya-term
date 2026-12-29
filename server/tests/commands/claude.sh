@@ -15,7 +15,11 @@ note() {
     $$ "$id" "${KIND_OF_AGENT:-interactive}" "$now" "$prompted" > "$state/sessions/new.$$"
   mv "$state/sessions/new.$$" "$state/sessions/$$.json"
 }
-leave() { rm "$state/sessions/$$.json"; exit "$1"; }
+leave() {
+  while [ -e "$HOME/busy" ]; do sleep 0.02; done
+  rm "$state/sessions/$$.json"
+  exit "$1"
+}
 trap 'leave 143' TERM
 trap 'leave 129' HUP
 echo "$*" >> "$HOME/started"

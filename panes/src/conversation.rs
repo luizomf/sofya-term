@@ -86,12 +86,12 @@ impl Agent {
 }
 
 impl Conversation {
-    /// What to type to go on with it. None if there's nothing left of it, if it goes on elsewhere, or if it was with
-    /// a model of somebody else, which takes more than this line: with it alone all that was said would go to another place.
+    /// What to type to go on with it, once it isn't open. None if there's nothing left of it, or if it was with a model
+    /// of somebody else, which takes more than this line: with it alone all that was said would go to another place.
     #[must_use]
     pub fn line(&self) -> Option<String> {
         let is_id = self.id.len() == 36 && self.id.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit());
-        if !is_id || self.is_open() || first_model(self.file()?).is_some_and(|model| !model.starts_with("claude")) {
+        if !is_id || first_model(self.file()?).is_some_and(|model| !model.starts_with("claude")) {
             return None;
         }
         // It was in a file since then, and is typed for a shell.
@@ -102,8 +102,9 @@ impl Conversation {
         Some(line.join(" "))
     }
 
-    /// Whether some agent has it now.
-    fn is_open(&self) -> bool {
+    /// Whether some agent has it now: elsewhere, or in a shell that ended, for as long as it takes to leave.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
         let files = home().and_then(|home| fs::read_dir(home.join("sessions")).ok());
         files.into_iter().flatten().flatten().any(|file| {
             let process = file.path().file_stem().and_then(|name| name.to_str()?.parse().ok());

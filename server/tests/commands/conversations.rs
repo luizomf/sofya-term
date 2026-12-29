@@ -168,6 +168,19 @@ fn it_is_one_enter_away_after_a_sleep_and_nothing_runs_before_that() {
 }
 
 #[test]
+fn it_waits_for_an_agent_that_takes_a_moment_to_leave() {
+    let place = Place::new("leaves");
+    place.converse(&mut place.go(), "claude");
+    let busy = place.home.folder.join("busy");
+    fs::write(&busy, "").unwrap();
+    place.sleep();
+    drop(place.go());
+    place.has_no_offer();
+    fs::remove_file(busy).unwrap();
+    assert!(place.offered().starts_with("claude --resume "));
+}
+
+#[test]
 fn it_is_there_after_a_crash_and_after_a_mac_that_ends_one_program_after_another() {
     let place = Place::new("crash");
     let server =
