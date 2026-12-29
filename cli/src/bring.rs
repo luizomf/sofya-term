@@ -203,11 +203,7 @@ impl Visit {
         // A person who typed this reads what ssh says, and may have to answer.
         let errors = if more.is_empty() { Stdio::inherit() } else { Stdio::piped() };
         let mut ssh = through(way, more, first, runs);
-        let mut child = ssh
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(errors)
-            .spawn()
+        let mut child = sofya_kernel::start(ssh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(errors))
             .map_err(|error| format!("ssh: {error}"))?;
         let pipes = child.stdin.take().zip(child.stdout.take());
         let (mut to, from) = pipes.ok_or("ssh has no pipes")?;

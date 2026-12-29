@@ -15,8 +15,8 @@ fn prepare(name: &str, date: &str) -> (Far, PathBuf) {
     let programs = home.join(".local/bin");
     let kit = kits.join("x86_64.tar.gz");
     let made =
-        Command::new("tar").arg("-czf").arg(&kit).arg("-C").arg(&programs).args(["sofya", "sofya-server"]).status();
-    assert!(made.unwrap().success());
+        finish(Command::new("tar").arg("-czf").arg(&kit).arg("-C").arg(&programs).args(["sofya", "sofya-server"]));
+    assert!(made.status.success());
     fs::copy(&kit, kits.join("aarch64.tar.gz")).unwrap();
     fs::remove_dir_all(programs).unwrap();
     let sum = finish(Command::new("sha256sum").arg(&kit)).stdout;
@@ -56,8 +56,9 @@ fn pack(home: &Path, programs: [&str; 2]) {
     }
     let kits = home.join("kits");
     let kit = kits.join("x86_64.tar.gz");
-    let packed = Command::new("tar").arg("-czf").arg(&kit).arg("-C").arg(&made).arg(".").status();
-    assert!(packed.unwrap().success());
+    let mut packed = Command::new("tar");
+    packed.arg("-czf").arg(&kit).arg("-C").arg(&made).arg(".");
+    assert!(finish(&mut packed).status.success());
     fs::copy(&kit, kits.join("aarch64.tar.gz")).unwrap();
     let sum = String::from_utf8(finish(Command::new("sha256sum").arg(&kit)).stdout).unwrap();
     let about = fs::read_to_string(kits.join("about")).unwrap();
@@ -150,7 +151,7 @@ fn a_link_that_is_cut_in_the_middle_leaves_nothing() {
     for (shell, signal) in ["sh", "bash"].into_iter().flat_map(|shell| signals.map(|signal| (shell, signal))) {
         let mut there = Command::new(shell);
         there.args(["-c", SCRIPT]).env("HOME", &home).stdin(Stdio::piped());
-        let mut there = there.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut there = sofya_kernel::start(there.stdout(Stdio::piped()).stderr(Stdio::piped())).unwrap();
         let mut to = there.stdin.take().unwrap();
         writeln!(to, "100 {}", "a".repeat(64)).unwrap();
         to.write_all(&kit[..kit.len() / 2]).unwrap();
@@ -161,7 +162,7 @@ fn a_link_that_is_cut_in_the_middle_leaves_nothing() {
         }
         drop((there.stdout.take(), there.stderr.take()));
         if let Some(signal) = signal {
-            assert!(Command::new("kill").args([signal, &there.id().to_string()]).status().unwrap().success());
+            assert!(finish(Command::new("kill").args([signal, &there.id().to_string()])).status.success());
         }
         drop(to);
         assert!(!there.wait().unwrap().success());

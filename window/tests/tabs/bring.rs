@@ -36,10 +36,10 @@ fn open(name: &str) -> (App, Machine) {
         fs::set_permissions(made.join(program), fs::Permissions::from_mode(0o755)).unwrap();
     }
     let kit = kits.join("x86_64.tar.gz");
-    let packed =
-        Command::new("tar").arg("-czf").arg(&kit).arg("-C").arg(&made).args(["sofya", "sofya-server"]).status();
-    assert!(packed.unwrap().success());
-    let sum = Command::new("shasum").args(["-a", "256"]).arg(&kit).output().unwrap().stdout;
+    let mut packs = Command::new("tar");
+    packs.arg("-czf").arg(&kit).arg("-C").arg(&made).args(["sofya", "sofya-server"]);
+    assert!(sofya_kernel::output(&mut packs).unwrap().status.success());
+    let sum = sofya_kernel::output(Command::new("shasum").args(["-a", "256"]).arg(&kit)).unwrap().stdout;
     let sum = String::from_utf8(sum).unwrap();
     fs::write(kits.join("about"), format!("100\nx86_64 {}\n", &sum[..64])).unwrap();
     app.until_panes("it opens", &[1]);
@@ -63,7 +63,7 @@ impl App {
         let shows = || {
             let mut line = Command::new(SOFYA);
             line.args(["capture-pane", "-p", "-t", "%1"]).env("SOFYA_STATE_DIR", &self.folder);
-            format!("{}\n{}", asked(), String::from_utf8_lossy(&line.output().unwrap().stdout))
+            format!("{}\n{}", asked(), String::from_utf8_lossy(&sofya_kernel::output(&mut line).unwrap().stdout))
         };
         until("it asks", || asked() == "Put Sofya on box?", shows);
     }

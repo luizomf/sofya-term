@@ -35,7 +35,7 @@ pub fn command(program: &Path) -> Command {
 /// Whether this systemd takes that policy for a scope. One from before, as in Ubuntu 22.04, never ends a scope for want of memory,
 /// and makes none when it's asked for something that it doesn't know.
 fn knows_luck() -> bool {
-    let said = Command::new("systemd-run").arg("--version").output().map_or_default(|done| done.stdout);
+    let said = sofya_kernel::output(Command::new("systemd-run").arg("--version")).map_or_default(|done| done.stdout);
     version(&String::from_utf8_lossy(&said)).is_none_or(|version| version >= 252)
 }
 
