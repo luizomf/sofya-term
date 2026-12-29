@@ -567,11 +567,13 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     app.until_tabs("it goes to the tab of its machine", &[&near, &cave, &one]);
     assert_eq!(app.place(), machines[0].home());
 
+    // What it was yet to hear of when the way was cut, it can't know.
+    let known = app.folder.join("machines.json");
+    let read = || fs::read_to_string(&known).unwrap_or_default();
+    until("it heard of both", || read().matches(r#""session":"garden""#).count() == 2, read);
     machines[1].cut();
     app.call_panel();
     app.say("text garden cave");
-    let known = app.folder.join("state/machines.json");
-    let known = if known.exists() { known } else { app.folder.join("machines.json") };
     until(
         "it knows what was there",
         || app.tabs() == [&*near, &two, &one],
