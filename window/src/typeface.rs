@@ -317,7 +317,7 @@ impl Canvas {
         self.context.stroke_path();
     }
 
-    /// As an [`Image`] has them, from the upper left corner.
+    /// As an [`Image`](crate::font::Image) has them, from the upper left corner.
     pub fn pixels(self) -> Vec<u8> {
         let Self { context, mut bytes, colored } = self;
         drop(context);
