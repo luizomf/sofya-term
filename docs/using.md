@@ -193,7 +193,15 @@ wrong usage, 3 when somebody was typing there or in a menu, and 124 when the `--
 None of this is a guess. zsh says when each command begins and ends, with its code, since
 [Sofya asks it to](permissions.md#a-file-for-zsh), and fish does it by itself. A window that began with a command of
 its own, as `new-window -d 'just test'`, ends with it, and even when it's gone `wait-window -t %17` says how, for a day. An
-agent says how it is with OSC 7501, as Claude Code does. For a program that says nothing, such as bash, Python or an
+agent says how it is with OSC 7501, as Claude Code does. bash, which is what most servers have, says it too, from
+its version 4.4 on, with this at the end of its `~/.bashrc`:
+
+```sh
+PS0='\e]133;C\a'
+PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
+```
+
+For a program that says nothing, such as bash without that, Python or an
 ssh, `type --enter` types nothing and says so, and there's `--text`, for something that it will print, and
 `--no-wait`.
 
