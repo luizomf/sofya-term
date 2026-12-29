@@ -6,8 +6,8 @@ back after a logout were tried there once. The others should do.
 
 ## Install
 
-There is no download yet. Docker builds a package for Debian 12, Ubuntu 22.04, Fedora 44 and what is newer, on any system, and for the processor of
-the machine that builds it:
+[Installing Sofya](install.md#on-linux) has the packages to download, for Debian 12, Ubuntu 22.04, Fedora 44 and what is newer. To make both
+yourself, for the processor of the machine that builds them, it takes Docker and nothing else, on any system:
 
 ```sh
 tools/packages.sh                # target/packages, or just packages

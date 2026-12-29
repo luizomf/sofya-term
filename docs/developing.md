@@ -66,3 +66,7 @@ the others.
 
 `bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
 up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting took.
+
+## Release
+
+[Releasing](releasing.md) says how a build gets to those who don't make their own.

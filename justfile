@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
-check: format lint python shell workflows spelling dependencies test history
+check: format lint python shell workflows spelling dependencies messages test history
 
 # What can be fixed by itself
 fix:
@@ -57,6 +57,11 @@ dependencies:
     @cargo deny --locked --log-level error check --hide-inclusion-graph > target/deny.txt 2>&1 || { cat target/deny.txt; exit 1; }
     @cargo about generate --workspace --locked --fail -o target/crates.txt tools/notices.hbs > target/about.txt 2>&1 || { cat target/about.txt; exit 1; }
     @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
+
+# What a nightly or a release said to a server is never said in another way. `wire/src/lib.rs` has how something new goes in.
+[private]
+messages:
+    @for tag in $(git tag --merged HEAD --list nightly 'v*'); do git diff --exit-code --diff-filter=a --stat "$tag" -- 'wire/tests/version*.bin' || { echo "$tag was installed with these messages as they were: put them back, and the new ones in a new version"; exit 1; }; done
 
 [private]
 test:

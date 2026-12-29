@@ -65,7 +65,7 @@ if grep -raqF "$HOME" $app; then
 fi
 # For everybody to read, whatever the modes are here.
 chmod -R u=rwX,go=rX $app
-# Without a certificate: enough for the Mac that made it.
+# Without a certificate: enough for the Mac that made it. sign.sh gives it the one that a release has.
 # The server goes by the app's identifier here. Signed with a certificate it gets one of its own, with
 # `.sofya-server` at the end. macOS ties what the user allowed to it, so neither should change.
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
