@@ -7,7 +7,7 @@ use std::{
     collections::HashSet,
     env,
     fs::{self, DirBuilder, File},
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, Write},
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -49,7 +49,19 @@ impl Drop for Home {
 }
 
 fn add(list: &List, session: &str) -> Pane {
-    list.add(|_| Ok::<_, std::io::Error>(Pane { session: session.into(), ..Pane::default() })).unwrap()
+    list.add(|_| Ok::<_, io::Error>(Pane { session: session.into(), ..Pane::default() })).unwrap()
+}
+
+/// Asks until it's its turn. A `List` gives up after the time that somebody would wait at a screen, with nothing changed, and
+/// when many change it without a pause on a busy disk, one may wait longer.
+fn sure<T>(mut change: impl FnMut() -> io::Result<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        match change() {
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < end => {}
+            done => return done.unwrap(),
+        }
+    }
 }
 
 /// What the other processes do. By itself it does nothing.
@@ -74,12 +86,12 @@ fn another_process() {
     }
     let mut made = vec![];
     for turn in 0..125 {
-        let pane = add(&list, &role).number;
-        list.edit(pane, |pane| pane.name = turn.to_string()).unwrap();
-        list.visit(pane).unwrap();
+        let pane = sure(|| list.add(|_| Ok(Pane { session: role.clone(), ..Pane::default() }))).number;
+        sure(|| list.edit(pane, |pane| pane.name = turn.to_string()));
+        sure(|| list.visit(pane));
         // Of each five, four end.
         if turn % 5 != 0 {
-            list.remove(pane).unwrap();
+            sure(|| list.remove(pane));
         }
         made.push(pane);
     }

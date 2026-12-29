@@ -17,7 +17,10 @@ use std::{
     os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +31,21 @@ const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Each app has its number, as two tests may choose the same name and run at the same time.
 static OPENED: AtomicU32 = AtomicU32::new(0);
+
+/// What hide.m makes, once for all the tests: one for each app took as much of the machine as they did.
+fn hide() -> &'static Path {
+    static HIDE: OnceLock<PathBuf> = OnceLock::new();
+    HIDE.get_or_init(|| {
+        let hide = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hide.dylib");
+        let draft = hide.with_extension(std::process::id().to_string()); // another copy may be making it
+        let mut clang = Command::new("clang");
+        clang.args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications", "-o"]);
+        clang.arg(&draft);
+        assert!(clang.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hide.m")).status().unwrap().success());
+        fs::rename(draft, &hide).unwrap();
+        hide
+    })
+}
 
 struct App {
     folder: PathBuf,
@@ -49,14 +67,6 @@ impl App {
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
         fs::create_dir(folder.join("home")).unwrap();
-        let hide = folder.join("hide.dylib");
-        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hide.m");
-        let mut clang = Command::new("clang");
-        clang
-            .args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications", "-o"])
-            .arg(&hide)
-            .arg(source);
-        assert!(clang.status().unwrap().success());
         prepare(&folder);
         let process = Self::start(&folder);
         let list = List::at(&folder).unwrap();
@@ -72,7 +82,7 @@ impl App {
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
         sofya.env("FAR", far).env("PATH", path.unwrap());
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
-        sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
+        sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped()).spawn().unwrap()
     }
 
     /// The app of another machine, to which the one of this one is `box`.
@@ -166,14 +176,15 @@ impl App {
         }
     }
 
-    /// Has something run in the tab that shows, until it ends.
+    /// Has something run in the tab that shows, until it ends. It's what says that it runs: to its shell nothing does yet, for an
+    /// instant.
     fn keep_busy(&mut self) {
         self.keep_busy_for("1000");
     }
 
     fn keep_busy_for(&mut self, seconds: &str) {
         let busy = self.folder.join("busy");
-        self.say(&format!("text : > {}; sleep {seconds}", busy.display()));
+        self.say(&format!("text sh -c ': > {}; sleep {seconds}'", busy.display()));
         let end = Instant::now() + PATIENCE;
         while !busy.exists() {
             assert!(Instant::now() < end, "no shell");
@@ -200,15 +211,25 @@ impl App {
         tabs.iter().map(|tab| tab["session"].as_str().unwrap().to_owned()).collect()
     }
 
-    /// Waits until these are the tabs, and somebody is in this window, which is awake.
+    /// The window that the tab in front shows, as it was written down.
+    fn shown(&self) -> Option<u64> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let window = &saved["windows"][0];
+        window["tabs"][usize::try_from(window["front"].as_u64()?).unwrap()]["pane"].as_u64()
+    }
+
+    /// Waits until these are the tabs, and somebody is in this window, which is awake. When the shell of another ends the
+    /// list says so before the app is here, and until then what's typed is for the one that ended.
     fn until(&self, what: &str, tabs: &[&str], pane: u32) {
         let end = Instant::now() + PATIENCE;
         loop {
             let last = self.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
-            if self.tabs() == tabs && last == Some(pane) && self.list.process(pane).is_some() {
+            let is_here = last == Some(pane) && self.shown() == Some(pane.into());
+            if self.tabs() == tabs && is_here && self.list.process(pane).is_some() {
                 return;
             }
-            assert!(Instant::now() < end, "{what}: {:?}, in {last:?}", self.tabs());
+            assert!(Instant::now() < end, "{what}: {:?}, in {last:?} and {:?}", self.tabs(), self.shown());
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -241,8 +262,7 @@ impl App {
         if let Some(pane) = pane {
             sofya.env("SOFYA_PANE", format!("%{pane}"));
         }
-        let hide = self.folder.join("hide.dylib");
-        let mut sofya = sofya.env("DYLD_INSERT_LIBRARIES", hide).stdin(Stdio::null()).spawn().unwrap();
+        let mut sofya = sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::null()).spawn().unwrap();
         let end = Instant::now() + PATIENCE;
         while sofya.try_wait().unwrap().is_none() && Instant::now() < end {
             thread::sleep(Duration::from_millis(5));
@@ -392,7 +412,7 @@ impl App {
         self.say("text end");
         let end = Instant::now() + PATIENCE;
         loop {
-            let text = fs::read_to_string(file).unwrap();
+            let text = fs::read_to_string(file).unwrap_or_default(); // what makes it may be only starting
             if text == wanted {
                 return;
             }
@@ -811,10 +831,12 @@ fn an_open_panel_finds_what_others_have_just_done() {
     let mut app = App::open("news");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
-    // It starts another program when somebody writes in the pipe.
+    // It starts another program when somebody writes in the pipe. That one prints, as most do: a server looks when something is
+    // printed or typed, and for half a second more.
     let go = app.folder.join("go");
     assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
-    let line = "read x < go; exec tail -f /dev/null";
+    fs::write(app.folder.join("news"), "news\n").unwrap();
+    let line = "read x < go; exec tail -f news";
     app.run(&["new", "-d", "-s", "garden", "-c", app.folder.to_str().unwrap(), line]);
     app.call_panel();
     app.say("keys tail");

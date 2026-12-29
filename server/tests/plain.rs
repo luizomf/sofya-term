@@ -55,6 +55,7 @@ impl Home {
         self.start(&pane, &command, shell);
         if command.is_empty() {
             self.run(pane.number, "echo ready > ready", "ready");
+            self.until_it_waits(pane.number);
         }
         pane.number
     }
@@ -88,6 +89,11 @@ impl Home {
         leave(window);
         // What `line` ran may be on its way out.
         thread::sleep(Duration::from_millis(100));
+    }
+
+    /// Until its shell is back at its prompt, which on a busy machine is a while after what it ran has left a file.
+    fn until_it_waits(&self, pane: u32) {
+        until(|| self.list.process(pane).and_then(sofya_kernel::child).is_some_and(sofya_kernel::takes_keys));
     }
 
     fn is_awake(&self, pane: u32) -> bool {
@@ -257,6 +263,7 @@ fn what_has_no_terminal_keeps_nothing() {
         "set +m; perl -e 'use POSIX; setsid(); open(F, \">it\"); close(F); sleep 5' &"
     };
     home.run(pane, helper, "it");
+    home.until_it_waits(pane);
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
 }
 

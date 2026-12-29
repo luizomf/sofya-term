@@ -595,7 +595,8 @@ fn an_agent_uses_another_window() {
     assert_eq!(mine(&["send-keys", "-t", "%2", "one two", "Enter", "C-d"]), good(""));
     assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 0"));
     assert_eq!(home.file("got"), "one two\n");
-    let found = ["type", "-t", "%2", "--enter", "--text", "ready", "echo rea''dy; sleep 5"];
+    // Whoever says so is what the key ends: between two commands of a line there may be none.
+    let found = ["type", "-t", "%2", "--enter", "--text", "ready", r#"sh -c 'echo rea""dy; sleep 5'"#];
     assert_eq!(mine(&found), good("found"));
     assert_eq!(mine(&["send-keys", "-t", "%2", "C-c"]), good(""));
     assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 130"));

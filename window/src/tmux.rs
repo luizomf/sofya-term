@@ -26,16 +26,16 @@ const END: &str = "//\n";
 pub fn folder(client: u32) -> Option<PathBuf> {
     let tmux = sofya_kernel::program(client).filter(|program| program.ends_with("tmux"))?;
     // It takes the one who asks for one who can't read an accent, unless told so with -u.
-    ask(Command::new(tmux).args(["-u", "list-clients", "-F", "#{client_pid} #{pane_current_path}//"]), client)
+    ask(Command::new(tmux).args(["-u", "list-clients", "-F", "#{client_pid} #{pane_current_path}//"]), client, PATIENCE)
 }
 
-fn ask(question: &mut Command, client: u32) -> Option<PathBuf> {
+fn ask(question: &mut Command, client: u32, patience: Duration) -> Option<PathBuf> {
     let mut asked = question.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let answer = asked.stdout.take()?;
     let (tell, told) = mpsc::channel();
     // Past the limit it closes the pipe, which ends whatever goes on writing.
     thread::spawn(move || tell.send(io::read_to_string(answer.take(MOST))));
-    let answer = told.recv_timeout(PATIENCE);
+    let answer = told.recv_timeout(patience);
     let _ = asked.kill(); // it fails when it's done, as it should be
     let _ = asked.wait();
     find(&answer.ok()?.ok()?, client)
@@ -70,13 +70,14 @@ mod tests {
         // As a script would, whose own child goes on when it's killed.
         let mut flood = Command::new("/bin/sh");
         flood.args(["-c", "/usr/bin/yes '1 /one//' & wait"]);
-        assert_eq!(ask(&mut flood, 1), Some("/one".into()));
+        // How long a user waits has nothing to do with it, and two programs have to start first.
+        assert_eq!(ask(&mut flood, 1, Duration::from_secs(20)), Some("/one".into()));
     }
 
     #[test]
     fn one_that_hangs_is_not_waited_for() {
         let started = Instant::now();
-        assert_eq!(ask(Command::new("/bin/sleep").arg("60"), 1), None);
+        assert_eq!(ask(Command::new("/bin/sleep").arg("60"), 1, PATIENCE), None);
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 

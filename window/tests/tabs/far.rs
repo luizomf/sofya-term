@@ -44,9 +44,11 @@ impl App {
         until(what, || self.tabs() == wanted, || format!("{:?}", self.tabs()));
     }
 
-    /// Where the shell that has the keyboard is. What's typed while there's no way to it is lost, so it's typed again.
+    /// Where the shell that has the keyboard is. What's typed while there's no way to it is lost, so it's typed again, and a
+    /// slow shell then answers twice: each question has a file of its own.
     pub(super) fn place(&mut self) -> PathBuf {
-        let place = self.folder.join("place");
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        let place = self.folder.join(format!("place-{}", ASKED.fetch_add(1, Ordering::Relaxed)));
         let end = Instant::now() + PATIENCE;
         loop {
             assert!(Instant::now() < end, "no shell has the keyboard, in {:?}", self.tabs());

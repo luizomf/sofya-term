@@ -298,8 +298,6 @@ mod tests {
     use std::{
         fs,
         os::unix::{net::UnixListener, process::ExitStatusExt},
-        thread::sleep,
-        time::Duration,
     };
 
     use rustix::process::Signal;
@@ -430,14 +428,16 @@ mod tests {
         }
         // The last one's isn't there: nobody answers, and the number may be anyone's.
         let listening = [0, 1, 2].map(|index| UnixListener::bind(list.place(numbers[index]).socket).unwrap());
-        let mut listening = listening.into_iter();
+        let mut listening = listening.into_iter().peekable();
         for (index, fate) in [(0, Fate::End), (1, Fate::Sleep), (3, Fate::End)] {
-            let listener = if index == 3 { None } else { listening.next() };
+            let server = listening.next_if(|_| index != 3).zip(programs.get_mut(index));
             thread::scope(|scope| {
-                scope.spawn(|| {
-                    sleep(Duration::from_millis(100));
-                    drop(listener); // as a server does when it leaves
-                });
+                if let Some((listener, program)) = server {
+                    scope.spawn(move || {
+                        program.wait().unwrap(); // until it's told to end
+                        drop(listener);
+                    });
+                }
                 end_one(&list, numbers[index], fate, |_| ()).unwrap();
             });
         }
