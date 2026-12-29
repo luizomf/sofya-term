@@ -4,7 +4,8 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fs, io,
+    fs,
+    io::{self, Write as _},
     os::unix::ffi::OsStringExt as _,
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
@@ -12,12 +13,18 @@ use std::{
     thread,
 };
 
-use rustix::process::{Pid, Signal, geteuid, kill_process};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, geteuid, kill_process, test_kill_process},
+};
 
 use crate::text::quote;
 
 /// What the login itself has for its programs, and an ssh doesn't: the keys for ssh, and where temporary files go.
 const OF_THE_LOGIN: [&str; 2] = ["SSH_AUTH_SOCK", "TMPDIR"];
+
+/// How the name of each begins. Then comes the process that made it, and how many it had made before.
+const NAME: &str = "sofya-start-";
 
 /// It goes, with its files, when whoever made it has what they wanted.
 pub struct Job {
@@ -34,13 +41,14 @@ impl Job {
     /// just started.
     pub fn start(folder: &Path, program: &Command, log: &Path) -> io::Result<Self> {
         static STARTED: AtomicU32 = AtomicU32::new(0); // two may start at once, and each ends its own job
-        let name = format!("sofya-start-{}-{}", process::id(), STARTED.fetch_add(1, Ordering::Relaxed));
-        let job = Self {
-            label: format!("io.github.luizomf.sofya-term.{name}"),
-            pipe: folder.join(&name),
-            file: folder.join(&name).with_extension("plist"),
-            started: folder.join(&name).with_extension("process"),
-        };
+        let before = folder.to_owned();
+        // Beside this one, which waits for none of it. What isn't done when this program ends is for the next.
+        let _ = thread::Builder::new().name("sweep".into()).spawn(move || sweep(&before));
+        let name = format!("{NAME}{}-{}", process::id(), STARTED.fetch_add(1, Ordering::Relaxed));
+        let job = Self::named(folder, &name);
+        if job.files().iter().any(|file| file.exists()) {
+            job.clear(); // of one that was killed, and had the number that this program has now
+        }
         run(Command::new("/usr/bin/mkfifo").args(["-m", "600"]).arg(&job.pipe))?;
         // A folder with a character that XML has for itself makes no job, and then it's as with nobody logged in.
         let about = format!(
@@ -58,9 +66,21 @@ impl Job {
         fs::write(&job.file, about)?;
         run(Command::new("/bin/launchctl").arg("bootstrap").arg(session()).arg(&job.file))?;
         let (pipe, script) = (job.pipe.clone(), script(program, log, &job.started));
-        // It waits for the shell to open the other end.
-        thread::spawn(move || fs::write(pipe, script));
+        thread::spawn(move || tell(&pipe, &script));
         Ok(job)
+    }
+
+    fn named(folder: &Path, name: &str) -> Self {
+        Self {
+            label: format!("io.github.luizomf.sofya-term.{name}"),
+            pipe: folder.join(name),
+            file: folder.join(name).with_extension("plist"),
+            started: folder.join(name).with_extension("process"),
+        }
+    }
+
+    const fn files(&self) -> [&PathBuf; 3] {
+        [&self.file, &self.pipe, &self.started]
     }
 
     /// Ends what it started too, which the end of the job alone would leave there. macOS may be holding it, for as long as
@@ -76,15 +96,45 @@ impl Job {
     fn leave(&self) {
         let _ = run(Command::new("/bin/launchctl").arg("bootout").arg(format!("{}/{}", session(), self.label)));
     }
+
+    /// What it started goes on.
+    fn clear(&self) {
+        self.leave();
+        for file in self.files() {
+            let _ = fs::remove_file(file); // it's not there if it was never made
+        }
+    }
 }
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.leave();
-        for file in [&self.file, &self.pipe, &self.started] {
-            let _ = fs::remove_file(file); // it's not there if it was never made
-        }
+        self.clear();
     }
+}
+
+/// Clears the jobs of those that were killed before they could. What each started may be a server with a shell by now, and
+/// goes on.
+fn sweep(folder: &Path) {
+    let Ok(files) = fs::read_dir(folder) else { return };
+    let name = |file: io::Result<fs::DirEntry>| Some(file.ok()?.file_name().to_str()?.split('.').next()?.to_owned());
+    let mut left: Vec<_> = files.filter_map(name).filter(|name| maker(name).is_some_and(is_gone)).collect();
+    left.sort_unstable();
+    left.dedup();
+    for name in left {
+        drop(Job::named(folder, &name));
+    }
+}
+
+/// The process that made the job with this name, if it's the name of one.
+fn maker(name: &str) -> Option<Pid> {
+    let (process, count) = name.strip_prefix(NAME)?.split_once('-')?;
+    let _: u32 = count.parse().ok()?;
+    Pid::from_raw(process.parse().ok()?)
+}
+
+/// One of another user is there, and only refuses.
+fn is_gone(process: Pid) -> bool {
+    test_kill_process(process) == Err(Errno::SRCH)
 }
 
 /// Of this user, on the screen.
@@ -95,6 +145,12 @@ fn session() -> String {
 fn run(command: &mut Command) -> io::Result<()> {
     let done = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
     if done.success() { Ok(()) } else { Err(io::Error::other(format!("{}: {done}", command.get_program().display()))) }
+}
+
+/// It waits for the shell to open the other end. If the pipe is gone by then no file takes its place, which would have the
+/// secrets in it.
+fn tell(pipe: &Path, script: &[u8]) -> io::Result<()> {
+    fs::File::options().write(true).open(pipe)?.write_all(script)
 }
 
 /// The same command as a line for a shell, which leaves it running. It has its own variables and those of the login, and
@@ -153,6 +209,14 @@ mod tests {
             false
         }));
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_to_run_is_never_written_to_a_file() {
+        let gone = env::temp_dir().join(format!("sofya-gone-{}", process::id()));
+        let told = tell(&gone, b"SECRET=hunter2");
+        assert_eq!(told.map_err(|error| error.kind()), Err(io::ErrorKind::NotFound));
+        assert!(!gone.exists());
     }
 
     #[test]

@@ -121,6 +121,8 @@ On a Mac what an ssh starts belongs to the ssh's own login, even after it ends, 
 `launchd` start the server, by a job of the login on the screen, which goes as soon as the server answers. What to run gets to it by a pipe
 and not by a file, since it may have a secret in it. When the job can't start it, or macOS holds it for 2 seconds with a question, the one that was
 held is ended, under the lock of its pane, and the command starts another by itself.
+A command that is killed in the middle leaves its job there, and the next one that needs a job takes it away: the name has the number of the
+process that made it, and one that still runs keeps its own. The server that such a job had started goes on.
 
 A server begins by closing whatever was open in the program that started it, but for the standard three. A script that waits for the end of a pipe would
 otherwise wait until the window ends, and the shell would have the files of the app.
