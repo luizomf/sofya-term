@@ -67,6 +67,7 @@ Where the key begins with Control B, let go of it and then press the other.
 | move a window along the row | Control B `<` and `>`, or drag it | `sofya swap-window -s 4 -t 2` |
 | name a window, the session | Control B `,` and `$` | `sofya rename-window`, `rename-session` |
 | put a window to sleep, and wake it by going there | Control B `x` | `sofya sleep-window` |
+| have another shell in the same window | | `sofya respawn-window` |
 | end a window for good | `exit`, Control B `&` or Shift Command W | `sofya kill-window` |
 | close a tab, or a window of the app and its tabs | Command W, Option Command W | |
 | bring back the last that was closed | Shift Command T | `sofya attach -t notes` |
@@ -123,6 +124,11 @@ window of the session where you type, where a session called `2` is `2:`; withou
 `swap-window` takes `+1` and `-1` too, and leaves you in the window where you are, `-d` or not. `new-window -d` opens
 one without showing it: with no command it sleeps, and a command there gets few variables, none of them from your shell.
 A program that opens one from a window here, with no terminal to type in, shows none either: your next keys would go there.
+
+`sofya respawn-window` ends the shell of a window and begins another there: the window keeps its number, its name, its folder and its
+tab. A shell that no longer does what it should is one reason, and a new version of Sofya is the other: what keeps a shell and its
+screen is a program that began with it, so a window that was open when you updated goes on with the old one until then. It refuses when
+something runs there, in the background too, and `-k` ends that. What the window showed is gone, and what scrolled away with it.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build
 if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a
@@ -228,7 +234,7 @@ what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`
 says for how long a worker has been silent. It's only to look at: silence may be a pause, and no wait goes by it. It's empty for a window that
 sleeps, and for one from before Sofya had it.
 
-A window opened by a Sofya from before these commands doesn't know them until it sleeps and wakes. What all of this lets a
+A window opened by a Sofya from before these commands doesn't know them until it has another shell: `sofya respawn-window -t %17`. What all of this lets a
 program do is in [Permissions](permissions.md#typing-in-other-windows).
 
 ## Other machines

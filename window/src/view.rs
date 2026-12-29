@@ -89,6 +89,8 @@ pub struct View {
     /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
     /// can't tell.
     pub alternate: Option<bool>,
+    /// When its shell ended while it showed, and which one that was.
+    left: Option<(Instant, Option<u32>)>,
     /// Another app shows it, or another host.
     taken: bool,
     /// The way to its machine is gone, and it may go on there. What ssh said, if anything.
@@ -117,6 +119,8 @@ pub struct View {
 const MOMENT: Duration = Duration::from_millis(100);
 /// How long a server may owe something before its user has to know. A program that draws may have it keep a frame for a second.
 pub const SILENCE: Duration = Duration::from_millis(1500);
+/// How long one whose shell ended has to get another, to go on as if nothing had happened: past this somebody woke it.
+const BACK: Duration = Duration::from_secs(5);
 /// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
 const CUTS: u32 = 3;
 
@@ -134,6 +138,7 @@ impl View {
             owed: None,
             begins: false,
             alternate: None,
+            left: None,
             taken: false,
             cut: None,
             cuts: 0,
@@ -301,7 +306,7 @@ impl View {
             return;
         };
         link.attach(grid);
-        (self.grid, self.taken, self.printed) = (Some(grid), false, false);
+        (self.grid, self.taken, self.printed, self.left) = (Some(grid), false, false, None);
         self.owed = self.there.is_none().then(Instant::now);
         if let Some(search) = &self.search {
             link.send(&Request::Search(search.text().into())); // the server forgot it
@@ -309,7 +314,7 @@ impl View {
     }
 
     pub fn detach(&mut self) {
-        self.owed = None;
+        (self.owed, self.left) = (None, None);
         if self.grid.take().is_some() {
             self.send(&Request::Detach);
         }
@@ -328,6 +333,14 @@ impl View {
         (self.grid, self.taken, self.owed) = (None, true, None);
     }
 
+    /// Its server left, and not by what somebody did here. It may have another in a moment, as after `sofya respawn-window`.
+    pub fn end_for_now(&mut self, trouble: Option<String>) {
+        let shell = self.status.as_ref().and_then(|status| status.shell);
+        let left = self.grid.map(|_| (Instant::now(), shell));
+        self.end(trouble);
+        self.left = left;
+    }
+
     /// Its server is gone. That it slept, or why else, can be read there.
     pub fn end(&mut self, trouble: Option<String>) {
         (self.link, self.next, self.cut) = (None, None, None);
@@ -338,6 +351,22 @@ impl View {
         (self.taken, self.trouble) = (false, trouble);
         (self.printed, self.search) = (false, None);
         self.frame = Shared::default();
+    }
+
+    /// Its shell has just ended, and it's too soon to say that it sleeps. An Enter wakes it already.
+    pub fn may_be_back(&self) -> bool {
+        self.link.is_none() && self.left.is_some_and(|(left, _)| left.elapsed() < SILENCE)
+    }
+
+    /// Whether it has another shell already, which is to show where the one before did.
+    pub fn is_back(&self) -> bool {
+        let Some((_, before)) = self.left.filter(|(left, _)| left.elapsed() < BACK) else { return false };
+        if self.there.is_none() {
+            return self.link.is_some();
+        }
+        // What its machine said last may be from before.
+        let status = self.status.as_ref().filter(|status| self.is_awake() && !status.shown);
+        status.and_then(|status| status.shell).zip(before).is_some_and(|(shell, before)| shell != before)
     }
 
     /// What to say over it, when it isn't a shell to type in.
@@ -352,7 +381,7 @@ impl View {
         if self.is_owed() {
             return Some("not answering, and shows here as soon as it does".into());
         }
-        let asleep = || self.link.is_none().then(|| "asleep, Enter wakes it".into());
+        let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
         let taken = || self.taken.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(asleep)
     }
@@ -737,5 +766,40 @@ mod tests {
         assert!(view.notice().unwrap().starts_with("not answering"));
         view.note_late(&io::Error::other("it's from another version"));
         assert!(!view.is_late() && view.notice().unwrap().starts_with("asleep"));
+    }
+
+    #[test]
+    fn a_shell_that_took_the_place_of_another_shows_where_that_one_did() {
+        let (mut view, _server, _told) = open();
+        let status = |shell| Status { shell: Some(shell), ..Status::default() };
+        view.note(status(1));
+        view.end_for_now(None);
+        assert_eq!(view.left, None, "nobody saw it");
+        let (mut view, _server, _told) = open();
+        view.note(status(1));
+        view.attach(GRID);
+        view.end_for_now(None);
+        assert_eq!((view.notice(), view.may_be_back(), view.is_back()), (None, true, false), "in a moment, maybe");
+        let left = view.left;
+        view.left = left.and_then(|(left, shell)| Some((left.checked_sub(SILENCE)?, shell)));
+        assert!(view.notice().unwrap().starts_with("asleep"));
+        let (stream, _other) = UnixStream::pair().unwrap();
+        view.link_to(stream, |_| ());
+        assert!(view.is_back());
+        view.left = left.and_then(|(left, shell)| Some((left.checked_sub(BACK)?, shell)));
+        assert!(!view.is_back(), "somebody woke it, maybe to show it elsewhere");
+        view.left = left;
+        view.detach();
+        assert!(!view.is_back(), "its user went elsewhere");
+
+        view.link = None;
+        view.left = left;
+        view.there = Some(There { host: "studio".into(), awake: true });
+        view.note(status(1));
+        assert!(!view.is_back(), "that's from before it ended");
+        view.note(Status { shown: true, ..status(2) });
+        assert!(!view.is_back(), "another window was faster");
+        view.note(status(2));
+        assert!(view.is_back());
     }
 }

@@ -523,7 +523,7 @@ impl TerminalWindow {
     /// let nobody in.
     pub fn look_for_answer(&mut self) {
         let is_time = self.answer.take_if(|answer| *answer <= Instant::now()).is_some();
-        if !is_time || self.is_empty() || !self.view().is_owed() {
+        if !is_time || self.is_empty() {
             return;
         }
         if !self.view().is_late() {
@@ -603,7 +603,9 @@ impl TerminalWindow {
         }
         self.follow_sendings(); // one of them may be over
         self.list_in_panel(panes);
-        if stays && front == Some(self.tab().id) {
+        if stays && front == Some(self.tab().id) && self.view().is_back() {
+            self.enter(true);
+        } else if stays && front == Some(self.tab().id) {
             self.name(asked);
             self.follow(); // what it says over a window may be something else
         } else {
@@ -776,7 +778,10 @@ impl TerminalWindow {
                 self.follow();
             }
             News::Over(result) => {
-                view.end(result.err().map(|error| one_line(&error)));
+                view.end_for_now(result.err().map(|error| one_line(&error)));
+                if shows {
+                    self.answer = Some(Instant::now() + SILENCE); // it's asleep, if there's no other by then
+                }
                 self.name(false);
                 self.follow();
             }
@@ -1031,7 +1036,7 @@ impl TerminalWindow {
             if pressed {
                 self.press_in_bar(event);
             }
-        } else if self.view().notice().is_some() {
+        } else if self.view().notice().is_some() || self.view().may_be_back() {
             if pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::Enter) {
                 self.enter(true);
             }

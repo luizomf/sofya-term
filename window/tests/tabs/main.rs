@@ -13,6 +13,7 @@ mod going;
 mod leaves;
 mod matrix;
 mod refused;
+mod respawn;
 
 use std::{
     env,

@@ -25,6 +25,8 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
     renamew, rename-window [-t WINDOW] NAME   an empty one goes back to what runs there
     swapw, swap-window  [-s WINDOW] [-t WINDOW]   they change places, and you stay in the one where you are
     sleep-window        [-t WINDOW]           its shell ends, and it stays in the list
+    respawnw, respawn-window [-k] [-t WINDOW]   a new shell in the same window, if nothing runs there or with -k;
+                                              also respawnp, respawn-pane
     killw, kill-window  [-t WINDOW]           also killp, kill-pane
     kill-session        [-t SESSION]
 

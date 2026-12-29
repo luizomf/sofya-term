@@ -316,6 +316,19 @@ impl List {
         })
     }
 
+    /// Whether nothing would be lost with the shell of a pane, which sleeps, or waits for its user. Who asks may be what runs there: then
+    /// `own`, its process group, counts for nothing.
+    #[must_use]
+    pub fn is_at_rest(&self, number: u32, own: Option<u32>) -> bool {
+        let Some(shell) = self.process(number).and_then(sofya_kernel::child) else { return true };
+        let own = own.map_or_default(sofya_kernel::members);
+        let beside = sofya_kernel::beside(shell);
+        if !beside.iter().any(|process| *process != shell && own.contains(process)) {
+            return self.waits(number);
+        }
+        is_shell(shell) && beside.iter().all(|process| *process == shell || own.contains(process))
+    }
+
     /// Whether a shell that marks its commands is in the middle of one. The marks say nothing of what it left in the
     /// background, nor of what it does before each prompt, so they're never enough to say that it waits. It's asked last:
     /// its server knows of an Enter before the shell does.

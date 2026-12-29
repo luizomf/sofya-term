@@ -12,6 +12,7 @@ mod keys;
 mod options;
 mod orders;
 mod relay;
+mod respawn;
 mod talk;
 
 use std::{
@@ -31,6 +32,7 @@ use options::Given;
 pub use orders::{Answer, Beginning, Order, Ordered, cover};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
+use respawn::respawn_window;
 use sofya_panes::text::quote;
 use sofya_panes::{
     List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
@@ -116,7 +118,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 21] = [
+const COMMANDS: [(&str, &str, Command); 23] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -129,6 +131,8 @@ const COMMANDS: [(&str, &str, Command); 21] = [
     ("kill-window", "killw", kill_window),
     ("kill-pane", "killp", kill_window),
     ("sleep-window", "", sleep_window),
+    ("respawn-window", "respawnw", respawn_window),
+    ("respawn-pane", "respawnp", respawn_window),
     ("attach-session", "attach", attach),
     ("switch-client", "switchc", attach),
     ("has-session", "has", has_session),
@@ -141,7 +145,7 @@ const COMMANDS: [(&str, &str, Command); 21] = [
 ];
 
 /// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
-const OTHERS: [(&[&str], &str); 8] = [
+const OTHERS: [(&[&str], &str); 7] = [
     (&["wait-for"], "nobody has to signal here: wait-window waits until a window is done, and says how that went"),
     (&["split-window", "splitw"], "there are no splits here: new-window opens another window"),
     (
@@ -153,7 +157,6 @@ const OTHERS: [(&[&str], &str); 8] = [
         "there are no buffers here: type takes a text of any size from its input, as in: sofya type -t %17 < FILE",
     ),
     (&["pipe-pane", "pipep"], "capture-pane -S - says all that a window printed"),
-    (&["respawn-pane", "respawnp", "respawn-window", "respawnw"], "sleep-window ends a shell, and type wakes one"),
     (&["kill-server"], "each window has a server of its own: kill-window or kill-session"),
     (&["resize-pane", "resizep", "resize-window", "resizew"], "a window has the size of the tab that shows it"),
 ];
@@ -295,8 +298,8 @@ const FROM_AFAR: &str = "this shows a window on the screen of this machine, and 
 /// One that ends a shell is not guessed from its beginning, unless it says which: `sl` is a slip away from `ls`.
 fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Result<(), Failure> {
     let [long, _] = whole;
-    let ends = long == "sleep-window" || long.starts_with("kill-");
-    if !ends || whole.iter().any(|whole| name == *whole) || parse(long, arguments, "", "t")?.has('t') {
+    let ends = long == "sleep-window" || ["kill-", "respawn-"].iter().any(|ends| long.starts_with(ends));
+    if !ends || whole.iter().any(|whole| name == *whole) || parse(long, arguments, "k", "t")?.has('t') {
         return Ok(());
     }
     let name = name.display();

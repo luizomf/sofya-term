@@ -20,6 +20,7 @@ use std::{
 mod empty;
 mod far;
 mod hung;
+mod respawn;
 
 use sofya_panes::{List, Pane};
 
@@ -438,6 +439,7 @@ fn a_number_or_a_slip_ends_no_window_but_the_one_that_it_says() {
         (&["kill-s"], "kill-session"),
         (&["kill-w"], "kill-window"),
         (&["kill-p"], "kill-pane"),
+        (&["respawn-w"], "respawn-window"),
     ] {
         refused(line, 2, wanted);
     }
