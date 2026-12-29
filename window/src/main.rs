@@ -17,6 +17,7 @@ mod fit;
 #[cfg(test)]
 mod folder;
 mod font;
+mod glide;
 mod glyphs;
 mod icons;
 mod keys;

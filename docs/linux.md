@@ -1,7 +1,8 @@
 # Sofya on Linux
 
 The same app, with the same sessions, panel and commands. It takes a desktop on Wayland and a GPU with Vulkan. It was tried on
-Fedora with KDE; GNOME and the others should do, and nobody has looked.
+Fedora with KDE. On GNOME nobody has worked in it yet: a drop, the middle button, a notification, a link, a touchpad, quitting and what comes
+back after a logout were tried there once. The others should do.
 
 ## Install
 
@@ -52,7 +53,8 @@ These work too, as in Ghostty:
 | Control, and Control click | on a link, show where it goes, and open it |
 
 The middle button of the mouse pastes what was selected last, in any program, and what you select here is for it in the others. The clipboard stays
-as it is. A program that takes the whole screen, as vim, may have its own use for that button, so there it takes Shift.
+as it is. In a program that takes the whole screen, as vim or less, it takes Shift: it may have a use of its own for that button. One that
+takes the mouse and not the whole screen, as fzf with a height, gets the click and the text.
 
 A file dragged into the window is typed as its path, and a text as it is. In a tab of another machine that sends
 [the file](using.md#in-a-tab-of-another-machine) first, and so does Control Shift V with the file or the picture that you copied. Control V sends a picture
@@ -68,7 +70,7 @@ Closing the last window ends the app too, and what runs goes on, but only quitti
 Starting it again while it runs opens a tab.
 
 A click on a notification brings the window to the front with the right tab, and so does starting it again. For that the desktop has to give its word
-(`xdg-activation`), as KDE does; without it, the right tab is there when you go to the window. The browser comes to the front the same way when you
+(`xdg-activation`), as KDE and GNOME do; without it, the right tab is there when you go to the window. The browser comes to the front the same way when you
 click on a link here.
 
 ## Fonts
@@ -78,9 +80,8 @@ Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains
 
 ## What is missing
 
+- The middle button in vim or less without Shift: only the server knows whether a program has the mouse, and it has no way to tell the window yet.
 - Where a window was isn't remembered, only its size. A desktop puts a window back only if it's asked before the window first shows
   (`xdg-session-management`), and the library for windows shows it at once. KDE can do it by itself: More Actions, Configure Special Window Settings in the menu of the
   title bar, and there Position, Remember.
-- Two fingers on a touchpad scroll, and it stops when they leave: nothing goes on by itself, as it does on a Mac.
-- Many characters that are all new, as a first screen of Chinese, take a third of a second: here one thread at a time reads the fonts.
 - X11, for good.

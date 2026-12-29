@@ -5,6 +5,7 @@
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
 mod calls;
+mod glide;
 mod output;
 mod pages;
 mod panel;
@@ -43,6 +44,7 @@ use crate::{
     coming::Coming,
     create,
     far::{self, Load},
+    glide::Glide,
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -173,6 +175,7 @@ pub struct TerminalWindow {
     pace: Option<LineWriter<File>>,
     /// The part of a column and of a line the wheel has moved so far.
     wheel: [f32; 2],
+    glide: Glide,
     /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
     /// The buttons that went down in the tab that shows.
@@ -275,6 +278,7 @@ impl TerminalWindow {
             composing: String::new(),
             pace: None,
             wheel: [0.0; 2],
+            glide: Glide::default(),
             pointer: [0; 2],
             held: vec![],
             address: None,
@@ -479,6 +483,7 @@ impl TerminalWindow {
 
     /// Leaves what shows as if the window had lost the keyboard and the mouse.
     fn let_go(&mut self) {
+        self.glide.stop();
         self.leave_bar();
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
@@ -955,7 +960,7 @@ impl TerminalWindow {
                 self.show_bar();
                 self.window.request_redraw();
             }
-            WindowEvent::MouseWheel { delta, .. } => self.scroll(delta),
+            WindowEvent::MouseWheel { delta, phase, .. } => self.scroll_by_hand(delta, phase),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 self.leave_rows();
                 let [left, top] = self.origin().map(f64::from);
@@ -980,6 +985,7 @@ impl TerminalWindow {
 
     /// A button went down, wherever it is.
     fn begin_click(&mut self, in_panel: bool) {
+        self.glide.stop();
         self.wait_for_key(false);
         if !in_panel {
             self.leave_panel();
@@ -1006,6 +1012,7 @@ impl TerminalWindow {
         if pressed {
             self.end_remark(true);
         }
+        self.glide.stop();
         if !self.is_in_bar() {
             let key = event.key_without_modifiers();
             let press = Press {
@@ -1521,6 +1528,7 @@ impl TerminalWindow {
             .chain(self.retry)
             .chain(self.answer)
             .chain(self.remark.as_ref().map(|(_, until)| *until))
+            .chain(self.glide.due())
             .chain(self.panel.due())
             .chain(self.sendings.due())
             .min()

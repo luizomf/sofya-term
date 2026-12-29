@@ -90,6 +90,9 @@ pub const fn desktop_ends() -> bool {
     false
 }
 
+/// Whether what a touchpad scrolls has to go on by itself. A Mac sees to that.
+pub const GLIDES: bool = false;
+
 /// Whether the middle button of the mouse pastes what was selected last. No Mac has that.
 pub const PASTES_SELECTED: bool = false;
 

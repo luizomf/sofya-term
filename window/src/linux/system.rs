@@ -190,6 +190,9 @@ pub fn copy(text: &str) -> bool {
     DESKTOP.get().map(|desktop| desktop.keep(Place::Clipboard, text)).is_some()
 }
 
+/// Whether what a touchpad scrolls has to go on by itself.
+pub const GLIDES: bool = true;
+
 /// Whether the middle button of the mouse pastes what was selected last, in any program.
 pub const PASTES_SELECTED: bool = true;
 
