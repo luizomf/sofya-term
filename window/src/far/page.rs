@@ -185,6 +185,8 @@ fn free() -> Option<u16> {
 
 /// Both addresses, or the only one on a machine that has no IPv6. None if another has either, or the system keeps it for itself.
 fn take(port: u16) -> Option<Vec<TcpListener>> {
+    // Or a program that starts meanwhile has the port too, and answers there after this let go of it.
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let mut doors = vec![TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?];
     match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
         Ok(other) => doors.push(other),
