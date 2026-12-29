@@ -690,13 +690,19 @@ fn a_shell_has_one_prompt_after_the_width_changes() {
     for (line, wanted) in [(long.as_str(), vec![format!("% {long}")]), (going_on, vec![])] {
         talk.see_prompt();
         window.ask(&Request::Text(if line == going_on { line.replace('\n', "\r") } else { line.into() }));
+        home.wait_to_see(pane, line.lines().last().unwrap());
         thread::sleep(Duration::from_millis(500));
         let before = talk.capture(Part::Rows([None, None]));
         for cols in [146, 102, 146, 90, 102] {
             window.ask(&Request::Resize(size(cols)));
             thread::sleep(Duration::from_millis(400));
         }
-        let after = talk.capture(Part::Rows([None, None]));
+        // One too many stays, and one that isn't there yet is on its way.
+        let (end, mut after) = (Instant::now() + PATIENCE, talk.capture(Part::Rows([None, None])));
+        while after != before && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+            after = talk.capture(Part::Rows([None, None]));
+        }
         assert_eq!(after, before);
         assert!(wanted.iter().all(|line| after.contains(line)), "{after}");
         assert!(after.contains("% seq 1 5\n1\n2\n3\n4\n5\n%"), "{after}");
