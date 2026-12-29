@@ -308,23 +308,35 @@ fn whoever_taps_enter_while_the_shell_opens_runs_nothing() {
     let place = Place::new("taps");
     place.converse(&mut place.go(), "claude");
     place.sleep();
-    let slow = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nlate() { zselect -t 50 }\nprecmd_functions+=(late)\n";
+    let slow = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\n\
+                late() { while [[ ! -e go ]] zselect -t 5 }\nprecmd_functions+=(late)\n";
     fs::write(place.home.folder.join(".zshrc"), slow).unwrap();
     place.wake(None);
     let mut hand = place.home.talk(place.pane);
     hand.attach(SIZE);
-    let mut tap = |times| {
-        for _ in 0..times {
-            hand.ask(&Request::Key(enter()));
-            thread::sleep(Duration::from_millis(100));
-        }
+    // Until the server did what it says, by what it answers to who asks something else after it.
+    let mut other = place.home.talk(place.pane);
+    let mut tap = || {
+        hand.ask(&Request::Key(enter()));
+        thread::sleep(Duration::from_millis(50));
+        other.capture(Part::Rows([None, None]));
     };
-    tap(3);
+    (0..3).for_each(|_| tap());
+    let mut last = Instant::now();
+    fs::write(place.home.folder.join("go"), "").unwrap();
     place.see("--resume");
-    tap(8);
+    for _ in 0..8 {
+        let before = Instant::now();
+        tap();
+        // On a machine that holds this up for so long it's an Enter as any other. `Talk::is_too_soon` is tested with no clock.
+        if last.elapsed() >= Duration::from_millis(400) {
+            return;
+        }
+        last = before;
+    }
     place.offered();
     assert_eq!(place.started().len(), 1);
-    tap(1);
+    tap();
     place.until("one that is for it does nothing", |place| place.started().len() == 2);
 }
 

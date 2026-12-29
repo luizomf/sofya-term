@@ -849,6 +849,7 @@ impl<'a> Session<'a> {
                 .chain(self.watched.wait())
                 .chain(self.kept.wait())
                 .chain(self.talk.wait())
+                .chain(self.wait_to_offer())
                 .chain(tick)
                 .chain(progress)
                 .chain(picture)
@@ -1174,7 +1175,7 @@ impl<'a> Session<'a> {
         }
         let types = types(key);
         if types && who == Giver::Window {
-            if gives(key, &bytes) && self.is_too_soon() {
+            if gives(key, &bytes) && self.talk.is_too_soon(Instant::now()) {
                 return Ok(());
             }
             self.touch_offer(&bytes);

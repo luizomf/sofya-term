@@ -12,6 +12,8 @@ use sofya_panes::{Agent, Conversation};
 /// For a shell that doesn't say how a command ended: as long as a Mac that's turned off may take from one program to the
 /// next.
 const GRACE: Duration = Duration::from_secs(3);
+/// Nobody has read the line so soon: an Enter is one more of somebody who taps it while the shell opens.
+const TO_READ: Duration = Duration::from_millis(400);
 
 /// The line that goes on with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +85,16 @@ impl Talk {
         }
     }
 
+    /// Whether an Enter by hand comes too soon after the line to be for it. One after another, none of them is.
+    pub fn is_too_soon(&mut self, now: Instant) -> bool {
+        let since = |shown| now.saturating_duration_since(shown);
+        let is_so = self.offer == Offer::Shown && self.shown.is_some_and(|shown| since(shown) < TO_READ);
+        if is_so {
+            self.shown = Some(now);
+        }
+        is_so
+    }
+
     /// Whether there was one, and its process isn't there any more.
     fn is_gone(&self) -> bool {
         self.agent.as_ref().is_some_and(|(process, _)| test_kill_process(*process).is_err())
@@ -91,4 +103,23 @@ impl Talk {
 
 const fn number(process: Pid) -> u32 {
     process.as_raw_nonzero().get().unsigned_abs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_enter_is_for_the_line_once_it_was_there_for_a_moment_with_none_before() {
+        let shown = Instant::now();
+        let mut talk = Talk { offer: Offer::Shown, shown: Some(shown), ..Talk::default() };
+        let mut last = shown;
+        for _ in 0..8 {
+            last += Duration::from_millis(399);
+            assert!(talk.is_too_soon(last), "somebody taps it");
+        }
+        assert!(!talk.is_too_soon(last + TO_READ));
+        let mut none = Talk { shown: Some(shown), ..Talk::default() };
+        assert!(!none.is_too_soon(shown), "there's no line");
+    }
 }

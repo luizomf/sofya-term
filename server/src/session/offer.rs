@@ -11,13 +11,14 @@ use crate::{Outcome, conversation::Offer, turn::Runs};
 
 /// Control U, which every shell that edits its line takes for "none of this".
 const ERASE: &[u8] = b"\x15";
-/// Nobody has read the line so soon: an Enter is one more of somebody who taps it while the shell opens.
-const TO_READ: Duration = Duration::from_millis(400);
+/// How long the shell has to be still before the line. One that has just read an early Enter seems to be at its prompt until it does
+/// what that says, and would show the line twice.
+const STILL: Duration = Duration::from_millis(50);
 
 impl Session<'_> {
     /// Types it once the shell reads, if it's still due.
     pub(super) fn offer(&mut self) -> Outcome<()> {
-        if self.talk.offer != Offer::Due || !self.reads_a_line() {
+        if self.talk.offer != Offer::Due || self.printed.elapsed() < STILL || !self.reads_a_line() {
             return Ok(());
         }
         let Some(line) = self.talk.conversation.as_ref().and_then(Conversation::line) else {
@@ -29,6 +30,12 @@ impl Session<'_> {
         self.write_text(&line, Giver::Command)?;
         (self.talk.offer, self.talk.shown) = (Offer::Shown, Some(Instant::now()));
         Ok(())
+    }
+
+    /// How long until it's time to look whether the shell reads.
+    pub(super) fn wait_to_offer(&self) -> Option<Duration> {
+        let left = STILL.saturating_sub(self.printed.elapsed());
+        (self.talk.offer == Offer::Due && !left.is_zero()).then_some(left)
     }
 
     /// Whether the shell itself is at its prompt, and reads each key. What's typed before that shows twice.
@@ -53,15 +60,6 @@ impl Session<'_> {
     /// An Enter before the line is there says nothing of it: it's the second of who woke the window with the first.
     fn is_hasty(&self, bytes: &[u8]) -> bool {
         self.talk.offer == Offer::Due && self.line == Line::None && bytes == b"\r"
-    }
-
-    /// Whether an Enter by hand comes too soon after the line to be for it. One after another, none of them is.
-    pub(super) fn is_too_soon(&mut self) -> bool {
-        let is_so = self.talk.offer == Offer::Shown && self.talk.shown.is_some_and(|shown| shown.elapsed() < TO_READ);
-        if is_so {
-            self.talk.shown = Some(Instant::now());
-        }
-        is_so
     }
 
     /// Somebody sent a line by hand, or let go of one, but for a hasty Enter.
