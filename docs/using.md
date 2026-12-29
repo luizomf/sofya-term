@@ -100,6 +100,8 @@ machine. If there's none, it takes you to one of this machine where you never we
 of this session first. With nothing awake you stay. When the last window of a session ends, its tab goes back to the last
 one of the same machine that no other tab shows. One that never had another session closes instead, unless it's the only tab.
 You go to the last one that is awake then too, if a tab of this window of the app has it, and so you do when you close a tab.
+For the windows of [another machine](#other-machines) that's where you were in this app: what you did there from somewhere else only
+picks the window to begin with when you go to that machine.
 
 Going to a session by its name shows the last window you were in that is awake, and `L` goes to the last of any other
 session. One that you put to sleep wakes when you go to that window, or when there's no other to go to.

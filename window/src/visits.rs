@@ -21,9 +21,9 @@ pub struct Visits {
 }
 
 impl Visits {
-    /// Somebody is in this window now.
-    pub fn add(&mut self, pane: u32) {
-        self.waiting.push((pane, SystemTime::now()));
+    /// Somebody is in this window, since `at`.
+    pub fn add(&mut self, pane: u32, at: SystemTime) {
+        self.waiting.push((pane, at));
         self.due = Some(Instant::now());
     }
 
@@ -72,7 +72,7 @@ mod tests {
             panes.into_iter().filter(|pane| pane.visited > 0).map(|pane| pane.number).collect::<Vec<_>>()
         };
         let mut go = |pane, list: &List| {
-            visits.add(pane);
+            visits.add(pane, SystemTime::now());
             visits.write(list).unwrap();
             visits.due()
         };

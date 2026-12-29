@@ -31,7 +31,7 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `panes/renaming` | a session that is getting another name, and its panes: they have it from then on, though each file says it a little later. It goes when they all do |
 | `list.lock` | held by whoever changes the list, one at a time. A server that finds it taken goes on, and tries again a second later. It says how many names were given: who reads the list takes no turn, and reads it again if that changed |
 | `next` | the number for the next pane |
-| `machines.json` | the other machines that a tab shows: how to get there, and the windows that each had the last time |
+| `machines.json` | the other machines that a tab shows: how to get there, the windows that each had the last time, and when somebody was in each, in this app |
 | `ssh/` | the sockets of the connections to them, while the app runs |
 | `machine` | who this machine is, a number drawn once: whoever comes by another name or address finds the same one |
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
@@ -129,7 +129,9 @@ may say, so one that is known is reached by its own way: the one that it has, or
 the name of another, or through another machine, is not asked any further, and whoever went there goes to the machine by its own way instead (`place`, in `far.rs`, and
 `Follower::arrive`): or one that somebody took over would say that it's another, by itself or by a machine of its own, and have its tabs.
 
-What a machine says is taken at a pace and within a size (`Pace`, `MOST_LIST`), and written down a few times a second at most, less often the more it is.
+What a machine says is taken at a pace and within a size (`Pace`, `MOST_LIST`), and written down a few times a second at most, less often the more it is. The order in
+which its user was in its windows is kept by the app (`Machine::visits`), by one clock for all the machines (`Shells::now`): what the machine says of that only
+picks among its own windows, for who goes there (`Far::last`).
 
 What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
 program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.

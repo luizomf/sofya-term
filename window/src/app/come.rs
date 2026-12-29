@@ -85,7 +85,10 @@ impl App {
                 && (is_same || !taken.contains(&pane.session))
         };
         let there = || panes.iter().filter(is_free);
-        let last = last(there()).or_else(|| there().next()).map(|pane| pane.number);
+        let last = match machine {
+            Some(machine) => self.list.last_of(machine, |pane| is_free(&pane)),
+            None => last(there()).or_else(|| there().next()).map(|pane| pane.number),
+        };
         let Some(there) = machine else {
             return match sofya_cli::receive(self.list.here(), &asker.token, last.is_none()) {
                 Ok(pane) => self.turn(events, pane.or(last), &asker),

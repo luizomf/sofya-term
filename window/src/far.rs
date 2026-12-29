@@ -138,6 +138,9 @@ struct Machine {
     /// The others by which its user got to it, from here.
     ways: Vec<Vec<Hop>>,
     windows: BTreeMap<u32, Window>,
+    /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
+    /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
+    visits: BTreeMap<u32, u64>,
     /// How long what it said of each window was, in bytes.
     #[serde(skip)]
     sizes: BTreeMap<u32, usize>,
@@ -287,6 +290,22 @@ impl Far {
         }
     }
 
+    /// When somebody in this app was last in a window of another machine: the newest of them, or 0.
+    pub fn last_visit(&self) -> u64 {
+        self.machines().iter().flat_map(|machine| machine.visits.values()).copied().max().unwrap_or(0)
+    }
+
+    /// Somebody is in this window now, which is `at` by the clock of here.
+    pub fn note_visit(&self, pane: u32, at: u64) {
+        let Some(slot) = machine_of(pane) else { return };
+        let noted = self.with(slot, |machine| {
+            machine.windows.contains_key(&number(pane)).then(|| machine.visits.insert(number(pane), at)).is_some()
+        });
+        if noted == Some(true) {
+            self.unsaved.store(true, Relaxed);
+        }
+    }
+
     /// Takes the windows that have a tab here, and those that are `covered`, and tells each machine of its own: nobody there is to
     /// end one that has.
     pub fn tell_tabs(&self, windows: &HashSet<u32>, covered: &HashSet<u32>) {
@@ -376,9 +395,11 @@ impl Far {
         }
     }
 
-    /// The last window where somebody was, on this machine. None if it has none.
-    pub fn last(&self, slot: u32) -> Option<u32> {
-        let panes = self.with(slot, |machine| machine.panes().collect::<Vec<_>>())?;
+    /// The last window where somebody was on this machine, out of those that are `free`, or else the first of them. None if
+    /// it has none. This is for who goes to that machine, and it's by what the machine says, which knows of those who came
+    /// from elsewhere: it picks among its own windows.
+    pub fn last(&self, slot: u32, free: impl Fn(&Pane) -> bool) -> Option<u32> {
+        let panes = self.with(slot, |machine| machine.panes_as_said().filter(|pane| free(pane)).collect::<Vec<_>>())?;
         sofya_panes::last(&panes).or_else(|| panes.first()).map(|pane| pane.number)
     }
 
@@ -468,7 +489,7 @@ impl Far {
         Ok(there)
     }
 
-    /// Writes down what's known of them, for the next time. It's only what shows while there's no way there.
+    /// Writes down what's known of them, for the next time: what shows while there's no way there, and where its user was.
     /// No more of it than `MOST_WRITTEN` in a second: returns when to ask again, if what `changed` waits until then.
     fn save(&self, changed: bool) -> Option<Instant> {
         if changed {
@@ -613,7 +634,16 @@ impl Machine {
         self.reach.nudge.is_some() && self.reach.orders.is_some()
     }
 
+    /// Its windows as the app knows them, each with when somebody was there, in this app.
     fn panes(&self) -> impl Iterator<Item = Pane> {
+        self.panes_as_said().map(|pane| {
+            let visited = self.visits.get(&number(pane.number)).copied().unwrap_or(0);
+            Pane { visited, ..pane }
+        })
+    }
+
+    /// The same, with when somebody was there by what the machine says.
+    fn panes_as_said(&self) -> impl Iterator<Item = Pane> {
         self.windows.values().map(|window| {
             let name = |name: &str| format!("{name}{MARK}{}", self.slot);
             let pane = &window.pane;
@@ -692,6 +722,7 @@ impl Machine {
         let stays = |number: &u32| !weighed.gone.contains(number);
         self.windows.retain(|number, _| stays(number));
         self.sizes.retain(|number, _| stays(number));
+        self.visits.retain(|number, _| stays(number));
         self.details.retain(|number, _| stays(number));
         self.last_words.retain(|number, _| stays(number));
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
@@ -711,6 +742,10 @@ impl Machine {
             used = used - before.unwrap_or(0) + size;
             self.sizes.insert(window.number, *size);
             self.store(window.clone());
+        }
+        if is_first {
+            // Nobody was in one that it has no more.
+            self.visits.retain(|number, _| self.windows.contains_key(number));
         }
         changed
     }
@@ -938,6 +973,37 @@ mod tests {
         }
         assert_eq!(machine.words.len(), MOST_WORDS);
         assert!(machine.words.iter().all(|(_, text)| text.len() <= LONGEST_WORD && text.starts_with('é')));
+    }
+
+    /// A machine said when somebody was in each of its windows, and the app went back to the last of all the machines by that.
+    #[test]
+    fn where_somebody_was_last_is_what_this_app_saw_and_not_what_a_machine_says() {
+        let folder = Folder::new();
+        let far = Far::new(&List::at(&folder).unwrap(), |_| ()).unwrap();
+        far.machines().push(Machine { slot: 3, is_used: true, ..Machine::default() });
+        let visited = || far.panes().iter().map(|pane| (number(pane.number), pane.visited)).collect::<Vec<_>>();
+        let all = [window(1, u64::MAX, "/"), window(2, 5, "/"), window(4, 0, "/")];
+        far.with(3, |machine| machine.hear(&news(&all, &[]), true));
+        assert_eq!(visited(), [(1, 0), (2, 0), (4, 0)], "nobody was there, in this app");
+        assert_eq!(far.last_visit(), 0);
+        far.note_visit(Far::pane(3, 2), 70);
+        far.note_visit(Far::pane(3, 9), 80);
+        far.note_visit(Far::pane(2, 1), 80);
+        assert_eq!(visited(), [(1, 0), (2, 70), (4, 0)], "nor in a window that it doesn't have");
+        far.with(3, |machine| machine.hear(&news(&[window(2, 9, "/")], &[]), false));
+        assert_eq!((visited(), far.last_visit()), (vec![(1, 0), (2, 70), (4, 0)], 70));
+        // Whoever goes to that machine picks among its windows, and it knows who else was there.
+        assert_eq!(far.last(3, |_| true), Some(Far::pane(3, 1)));
+        assert_eq!(far.last(3, |pane| number(pane.number) > 2), Some(Far::pane(3, 4)), "nobody ever was in that one");
+
+        far.save(true);
+        let again = Far::new(&List::at(&folder).unwrap(), |_| ()).unwrap();
+        assert_eq!(again.last_visit(), 70, "the next app knows it too");
+        far.with(3, |machine| machine.hear(&news(&[], &[2]), false));
+        far.note_visit(Far::pane(3, 4), 90);
+        far.with(3, |machine| machine.hear(&news(&all[..2], &[]), true));
+        assert_eq!(visited(), [(1, 0), (2, 0)], "one that went, and came back, is another");
+        assert_eq!(far.last_visit(), 0, "and one that isn't there any more is nowhere to go back to");
     }
 
     #[test]

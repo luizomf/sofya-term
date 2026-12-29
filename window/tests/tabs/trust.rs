@@ -231,6 +231,25 @@ fn a_machine_that_is_known_comes_by_its_own_way_when_somebody_gets_to_it_through
     assert_eq!(app.place(), first.home(), "at the prompt of the ssh");
 }
 
+/// A machine that was taken over says that somebody was in its window at the end of time. Before, whoever left a window of
+/// any machine was in that one next.
+#[test]
+fn a_machine_that_says_that_somebody_was_there_last_is_not_where_one_goes_back_to() {
+    let (mut app, machines, here, _) = begin("last", &["cave"]);
+    machines[0].say_only(&[], &[]);
+    app.type_in("--host cave");
+    let home = App::there(1, "home");
+    app.until_tabs("a tab there", &[&here, &home]);
+    until("which shows it", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    app.press("18 1", "command");
+    app.until("in the first", &[&here, &home], 1);
+    app.open_tab();
+    app.until_panes("one more, between both", &[1, 2, far(1, 1)]);
+    app.until_the_shell_answers();
+    app.close_tab();
+    app.until("closed, and it's where one was before", &[&here, &home], 1);
+}
+
 /// It says more than any machine would, for its list and for the window that a tab shows. Before, the app did nothing else, for as
 /// long as that came. Now each waits its turn, and whoever sends it waits with it.
 #[test]

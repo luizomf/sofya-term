@@ -5,8 +5,11 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sofya_cli::{Hop, Order};
@@ -30,6 +33,8 @@ pub struct Shells {
     /// How each shell of this machine that somebody follows is, as its server said last.
     said: Arc<Mutex<HashMap<u32, Status>>>,
     visits: Arc<Mutex<Visits>>,
+    /// When somebody last went to a window in this app, of any machine, in milliseconds since 1970.
+    visited: Arc<AtomicU64>,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -38,7 +43,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl From<List> for Shells {
     fn from(here: List) -> Self {
-        Self { here, far: None, said: Arc::default(), visits: Arc::default() }
+        Self { here, far: None, said: Arc::default(), visits: Arc::default(), visited: Arc::default() }
     }
 }
 
@@ -46,7 +51,18 @@ impl Shells {
     pub fn new(here: List, tell: impl Fn(Told) + Send + Sync + 'static) -> Self {
         let far = Far::new(&here, tell);
         let far = far.inspect_err(|error| eprintln!("no other machine can be shown: {error}")).ok();
-        Self { far, ..here.into() }
+        let visited = here.read().into_iter().flatten().map(|pane| pane.visited);
+        let visited = visited.chain(far.as_ref().map(Far::last_visit)).max().unwrap_or(0);
+        Self { far, visited: Arc::new(visited.into()), ..here.into() }
+    }
+
+    /// When somebody goes to a window now, in milliseconds since 1970: later than any time before, for the windows of every
+    /// machine, though the clock went back.
+    fn now(&self) -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
+        let now = u64::try_from(now).unwrap_or(u64::MAX);
+        let before = self.visited.try_update(Relaxed, Relaxed, |last| Some(now.max(last.saturating_add(1))));
+        now.max(before.unwrap_or(0).saturating_add(1))
     }
 
     /// Those of this machine.
@@ -104,8 +120,9 @@ impl Shells {
         self.far.as_ref()?.way(pane)
     }
 
-    pub fn last_of(&self, machine: u32) -> Option<u32> {
-        self.far.as_ref()?.last(machine)
+    /// See `Far::last`.
+    pub fn last_of(&self, machine: u32, free: impl Fn(&Pane) -> bool) -> Option<u32> {
+        self.far.as_ref()?.last(machine, free)
     }
 
     /// See `List::cover`.
@@ -159,15 +176,16 @@ impl Shells {
     }
 
     /// Notes that somebody is in this one now, as soon as nobody else changes the list. With no way to its machine nobody is.
+    /// Another machine hears of it too, for who goes there from elsewhere, and when that was is kept here: see `Far::note_visit`.
     pub fn visit(&self, pane: u32) {
         if self.known(pane).is_some_and(|known| known.trouble.is_some()) {
             return;
         }
         match self.order(pane, Order::Visit) {
-            Some(Ok(())) => {}
+            Some(Ok(())) => self.far.iter().for_each(|far| far.note_visit(pane, self.now())),
             Some(Err(error)) => eprintln!("that somebody was in %{pane} is not written down: {error}"),
             None => {
-                lock(&self.visits).add(pane);
+                lock(&self.visits).add(pane, UNIX_EPOCH + Duration::from_millis(self.now()));
                 self.write_visits();
             }
         }
