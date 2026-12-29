@@ -100,6 +100,10 @@ sleep wakes when you go to that window, or when the whole session sleeps.
 
 In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
 
+*Not answering*, over a window, says that the server that keeps its shell hangs. Nothing else waits for it: the other windows
+and tabs go on. What you type there gets to the shell once it answers, or goes nowhere if the window is only to show then,
+which it does by itself. Control B `&` gives up on it, as it ends any other.
+
 With tmux, mosh, screen or zellij in front, Control B goes to that program. With ssh it goes to the other side while
 something there has the whole screen, as a tmux does, and an editor too; at a prompt it's for the windows here. For any
 other program, and for a tmux at the other side that was told not to take the whole screen, press it twice to send one.

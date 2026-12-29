@@ -202,7 +202,8 @@ impl Tab {
     pub fn listen(&mut self, list: &Shells, tell: impl Fn(AppEvent) + Clone + Send + 'static) {
         for view in &mut self.views {
             let tell = tell.clone();
-            if let Err(error) = view.find(list, move |id, news| tell(AppEvent::Link(id, news))) {
+            let found = view.find(list, move |id, news| tell(AppEvent::Link(id, news)));
+            if let Err(error) = found.or_else(|error| if view.is_late() { Ok(()) } else { Err(error) }) {
                 eprintln!("%{} can't be heard: {error}", view.pane.number);
             }
         }

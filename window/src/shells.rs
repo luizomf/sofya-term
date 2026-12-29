@@ -2,7 +2,7 @@
 //! What the app does to one it does here, by its number, and this knows which machine is to do it.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -15,6 +15,7 @@ use sofya_wire::{Details, Status, VERSIONS};
 
 use crate::{
     Outcome,
+    calls::{self, Heard},
     far::{self, Courier, Far, Known, Load, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     sessions::folder_in_sight,
@@ -26,6 +27,8 @@ pub struct Shells {
     here: List,
     /// None for who only shows what's here.
     far: Option<Far>,
+    /// How each shell of this machine that somebody follows is, as its server said last.
+    said: Arc<Mutex<HashMap<u32, Status>>>,
     visits: Arc<Mutex<Visits>>,
 }
 
@@ -35,7 +38,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl From<List> for Shells {
     fn from(here: List) -> Self {
-        Self { here, far: None, visits: Arc::default() }
+        Self { here, far: None, said: Arc::default(), visits: Arc::default() }
     }
 }
 
@@ -231,7 +234,22 @@ impl Shells {
         machine_of(pane.number).is_none().then(|| self.here.folder_of(pane)).flatten()
     }
 
-    /// How a shell here is, if it says so in time. For one of another machine see `known`.
+    /// Has a thread hear of this one, which is here: see `calls::follow`.
+    pub fn follow(&self, pane: u32, tell: impl Fn(Option<Heard>) + Send + 'static) -> io::Result<bool> {
+        let said = Arc::clone(&self.said);
+        let keep = move |status| match status {
+            Some(status) => drop(lock(&said).insert(pane, status)),
+            None => drop(lock(&said).remove(&pane)),
+        };
+        calls::follow(&self.here, pane, keep, tell)
+    }
+
+    /// How a shell is, as it said last. None while nobody knows. This asks nobody.
+    pub fn status(&self, pane: u32) -> Option<Status> {
+        if machine_of(pane).is_some() { self.known(pane)?.status } else { lock(&self.said).get(&pane).cloned() }
+    }
+
+    /// How a shell here is, if it says so in time.
     pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
         machine_of(pane).is_none().then(|| self.here.status_within(pane, patience)).flatten()
     }
@@ -241,9 +259,10 @@ impl Shells {
         machine_of(pane).is_none() && self.here.is_new(pane)
     }
 
-    /// Has a server for this one. On another machine that's for the way to it.
+    /// Has a server for this one. On another machine that's for the way to it. It fails at once if there's one that lets nobody
+    /// in.
     pub fn start(&self, pane: &Pane) -> Outcome<()> {
-        if machine_of(pane.number).is_none() {
+        if machine_of(pane.number).is_none() && self.here.knock(pane.number)?.is_none() {
             self.here.start(pane, Start { command: pane.runs(), ..Start::default() })?;
         }
         Ok(())

@@ -26,7 +26,7 @@ const SETTLED: Duration = Duration::from_millis(1500);
 
 impl App {
     /// What its user was told, a line for each time.
-    fn called(&self) -> Vec<String> {
+    pub(super) fn called(&self) -> Vec<String> {
         let said = fs::read_to_string(self.folder.join("called")).unwrap_or_default();
         said.lines().map(ToOwned::to_owned).collect()
     }
@@ -38,7 +38,7 @@ impl App {
     }
 
     /// Has an agent run in the tab that shows. Returns the file where it writes what it's done with.
-    fn begin_agent(&mut self) -> PathBuf {
+    pub(super) fn begin_agent(&mut self) -> PathBuf {
         self.begin_agent_by(|app, line| app.say(&format!("text {line}")))
     }
 

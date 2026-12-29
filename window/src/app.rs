@@ -793,6 +793,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::rest);
             self.windows.iter_mut().for_each(TerminalWindow::retry);
+            self.windows.iter_mut().for_each(TerminalWindow::look_for_answer);
             self.list.write_visits();
             self.windows.iter_mut().for_each(TerminalWindow::settle);
             self.windows.iter_mut().for_each(TerminalWindow::follow_sendings);

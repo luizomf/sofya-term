@@ -2,17 +2,17 @@
 //! in its windows, and shows what there is to say. When to call is in `../calls.rs`, and when the screen is free for it in
 //! `../notice.rs`.
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
 use sofya_panes::{Pane, index, is_plain};
 
 use super::{App, TerminalWindow};
 use crate::{
-    calls::{self, Heard},
+    calls::Heard,
     far::{self, machine_of},
     notice::{self, Notice, Room},
     tab::{AppEvent, one_line},
-    view::{MOMENT, View},
+    view::View,
 };
 
 impl App {
@@ -35,12 +35,13 @@ impl App {
             let proxy = self.proxy.clone();
             // It fails when the app is leaving, and nobody is left to call.
             let tell = move |heard| drop(proxy.send_event(AppEvent::Agent(number, heard)));
-            match calls::follow(self.list.here(), number, tell) {
+            match self.list.follow(number, tell) {
                 Ok(true) => {
                     self.followed.insert(number);
                     self.calls.meet(number, visited > 0, Instant::now());
                 }
                 Ok(false) => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {} // the next time, if it answers by then
                 Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
             }
         }
@@ -100,14 +101,13 @@ impl App {
         let panes = self.list.read().unwrap_or_default();
         let pane = panes.iter().find(|one| one.number == pane)?;
         let mut view = View::new(pane.clone());
-        let known = self.list.known(pane.number);
-        let status = known.as_ref().and_then(|known| known.status.clone());
-        if let Some(status) = status.or_else(|| self.list.status_within(pane.number, MOMENT)) {
+        if let Some(status) = self.list.status(pane.number) {
             view.note(status);
         }
         let named = || format!("{}:{} · {}", far::name(&pane.session), index(&panes, pane), view.label());
         let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
-        let place = known.map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
+        let place =
+            self.list.known(pane.number).map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
     }

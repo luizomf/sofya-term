@@ -61,7 +61,7 @@ use crate::{
     system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
     theme::mix,
-    view::{NAME, View},
+    view::{NAME, SILENCE, View},
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
@@ -115,6 +115,8 @@ pub struct TerminalWindow {
     calm: Option<Instant>,
     /// When to try again to show the last change, and how many times in a row it couldn't be.
     retry: Option<Instant>,
+    /// When to see whether the server of the window that shows has answered.
+    answer: Option<Instant>,
     refused: u32,
     /// The last change is at least on a sheet.
     painted: bool,
@@ -231,6 +233,7 @@ impl TerminalWindow {
             canvas,
             calm: None,
             retry: None,
+            answer: None,
             refused: 0,
             painted: false,
             look: CursorLook::Hidden,
@@ -486,11 +489,24 @@ impl TerminalWindow {
         self.held.clear();
         self.name(true); // it may have another row of tabs, and so another room
         self.fit();
-        let (list, tell, grid, focused) = (self.list.clone(), teller(&self.proxy), self.grid, self.is_focused());
-        let view = self.view_mut();
         if wakes {
-            view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
+            let (list, tell) = (self.list.clone(), teller(&self.proxy));
+            self.view_mut().wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         }
+        self.begin_to_show();
+        self.wheel = [0.0; 2];
+        self.last_key = Instant::now(); // so that the cursor shows at once
+        self.touched = self.last_key;
+        self.stale = true;
+        self.point_out(None);
+        self.follow();
+        self.name(true);
+    }
+
+    /// Has the server of the window that shows show it here, if there's a link to it.
+    fn begin_to_show(&mut self) {
+        let (list, grid, focused) = (self.list.clone(), self.grid, self.is_focused());
+        let view = self.view_mut();
         view.attach(grid);
         view.learn(&list);
         if view.is_awake() {
@@ -500,13 +516,28 @@ impl TerminalWindow {
             list.visit(view.pane.number);
         }
         view.rang &= !focused;
-        self.wheel = [0.0; 2];
-        self.last_key = Instant::now(); // so that the cursor shows at once
-        self.touched = self.last_key;
-        self.stale = true;
-        self.point_out(None);
+        self.answer = self.view().is_owed().then(|| Instant::now() + SILENCE);
+    }
+
+    /// Says that the server of the window that shows doesn't answer, if it's time and that's so, and goes on trying if it
+    /// let nobody in.
+    pub fn look_for_answer(&mut self) {
+        let is_time = self.answer.take_if(|answer| *answer <= Instant::now()).is_some();
+        if !is_time || self.is_empty() || !self.view().is_owed() {
+            return;
+        }
+        if !self.view().is_late() {
+            return self.show_notice();
+        }
+        let (list, tell) = (self.list.clone(), teller(&self.proxy));
+        let view = self.view_mut();
+        let found = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)));
+        if let Err(error) = found.or_else(|error| if view.is_late() { Ok(()) } else { Err(error) }) {
+            view.end(Some(one_line(&error.to_string())));
+        }
+        self.begin_to_show();
+        self.name(false);
         self.follow();
-        self.name(true);
     }
 
     /// Shows the names, each where it belongs. `asked` tells whether its user did what changed them.
@@ -1228,7 +1259,7 @@ impl TerminalWindow {
     /// Why there's nothing to type in, or else what's on its way there.
     fn show_notice(&mut self) {
         let view = self.view();
-        let notice = view.notice().or_else(|| self.sendings.note(view.pane.number));
+        let notice = view.notice().or_else(|| self.sendings.note(view.pane.number)).or_else(|| view.silence());
         self.chrome.show_notice(notice);
     }
 
@@ -1448,6 +1479,7 @@ impl TerminalWindow {
             .chain(self.calm)
             .chain(self.chrome.due())
             .chain(self.retry)
+            .chain(self.answer)
             .chain(self.panel.due())
             .chain(self.sendings.due())
             .min()

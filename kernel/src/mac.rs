@@ -11,6 +11,7 @@ use std::{
     },
     path::{Path, PathBuf},
     ptr,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// The PID of a child of a process that still runs, or None if it has none.
@@ -43,6 +44,14 @@ fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
     }
     // SAFETY: all of it was written, and it's numbers, for which any bits will do.
     Some(unsafe { about.assume_init() })
+}
+
+/// When a process of this user began.
+#[must_use]
+pub fn began(pid: u32) -> Option<SystemTime> {
+    let about = about(pid)?;
+    let since = Duration::from_secs(about.pbi_start_tvsec) + Duration::from_micros(about.pbi_start_tvusec);
+    UNIX_EPOCH.checked_add(since)
 }
 
 /// The processes that have the same terminal as this one, which is one of them.

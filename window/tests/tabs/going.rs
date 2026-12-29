@@ -1,11 +1,35 @@
-//! What it costs to go to a window: nothing while somebody else has the list, and it's written down where somebody was.
+//! What it costs to go to a window: nothing while its server hangs or while somebody else has the list, and it's written
+//! down where somebody was.
 
 use std::{
+    io::ErrorKind,
     sync::mpsc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rustix::process::{Pid, Signal, kill_process};
+
 use super::{far::until, *};
+
+/// Far more than a busy machine takes, and less than anyone waits for a server.
+const AT_ONCE: Duration = Duration::from_secs(2);
+
+/// A server that hangs, until this goes.
+struct Frozen(Pid);
+
+impl Frozen {
+    fn new(app: &App, pane: u32) -> Self {
+        let server = app.list.process(pane).and_then(|process| Pid::from_raw(process.try_into().unwrap())).unwrap();
+        kill_process(server, Signal::STOP).unwrap();
+        Self(server)
+    }
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        let _ = kill_process(self.0, Signal::CONT); // it may be gone
+    }
+}
 
 impl App {
     /// The longest that the app kept anyone waiting, in this time.
@@ -21,6 +45,73 @@ impl App {
         }
         longest
     }
+
+    /// A session with nothing around it, and another that has no tab any more, whose window is the second. Returns the name of
+    /// the first.
+    fn leave_a_garden(&mut self) -> String {
+        let first = sofya_panes::name_after(Some(&self.folder));
+        self.until("it opens", &[&first], 1);
+        self.until_the_shell_answers();
+        self.type_in("new -s garden");
+        self.until("another session", &["garden"], 2);
+        self.until_the_shell_answers();
+        self.type_in("attach -t %1");
+        self.until("back in the first", &[&first], 1);
+        self.until_the_shell_answers();
+        first
+    }
+
+    fn go_to_the_garden(&mut self) {
+        self.call_panel();
+        self.say("text garden");
+        until("it goes there", || self.panes() == [2], || format!("{:?}", self.panes()));
+    }
+}
+
+#[test]
+fn a_server_that_lets_nobody_in_holds_nothing_and_shows_once_it_does() {
+    let mut app = App::open("hangs");
+    app.leave_a_garden();
+    let frozen = Frozen::new(&app, 2);
+    // As many as the system keeps for it.
+    let end = Instant::now() + PATIENCE;
+    while let Ok(Some(_)) = app.list.knock(2) {
+        assert!(Instant::now() < end, "it takes them all");
+    }
+    app.call_panel();
+    app.say("text garden");
+    let longest = app.longest_wait(Duration::from_secs(4));
+    assert!(longest < AT_ONCE, "the app was held for {longest:?}");
+    assert_eq!(app.panes(), [2]);
+    assert_eq!(app.list.knock(2).unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert_eq!(app.list.process(2), Some(frozen.0.as_raw_nonzero().get().cast_unsigned()), "it's awake");
+
+    app.open_tab();
+    app.until_the_shell_answers();
+    app.press("18 1", "command");
+    app.until_panes("the others are as they were", &[2, 3]);
+    drop(frozen);
+    let garden = app.tabs();
+    app.until("it's let in, by itself", &garden.iter().map(String::as_str).collect::<Vec<_>>(), 2);
+    app.until_the_shell_answers();
+}
+
+#[test]
+fn what_is_typed_in_a_window_that_hangs_waits_for_it() {
+    let mut app = App::open("types");
+    app.leave_a_garden();
+    let frozen = Frozen::new(&app, 2);
+    app.go_to_the_garden();
+    let longest = app.longest_wait(AT_ONCE); // by then it says that nobody answers
+    assert!(longest < AT_ONCE, "the app was held for {longest:?}");
+    let typed = app.folder.join("typed");
+    app.say(&format!("text : > {}", typed.display()));
+    app.say("prefix 37 L"); // which is still for Sofya
+    until("back in the first", || app.panes() == [1], || format!("{:?}", app.panes()));
+    app.until_the_shell_answers();
+    assert!(!typed.exists());
+    drop(frozen);
+    until("it's done there", || typed.exists(), String::new);
 }
 
 /// Whoever has the list is slow on a busy machine, and a user goes on to another window faster than that.
@@ -53,4 +144,22 @@ fn a_window_that_somebody_went_through_while_the_list_was_taken_was_visited_all_
     until("where they are now", || visited()[1] >= began, || format!("{:?}", visited()));
     let [through, now] = visited();
     assert!(began <= through && through < now, "{through}, and {now}, since {began}");
+}
+
+/// Its server hangs as the call comes: the same words wait for their turn.
+#[test]
+fn a_call_knows_what_runs_in_a_window_without_asking_its_server() {
+    let mut app = App::open("asks");
+    let first = app.leave_a_garden();
+    let log = app.begin_agent();
+    app.say("text ask gone");
+    app.go_to_the_garden();
+    fs::write(log.with_extension("gone"), "").unwrap();
+    until("it needs them", || app.called().len() == 1, || format!("{:?}", app.called()));
+    app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
+    until("and again", || fs::read_to_string(&log).unwrap().ends_with("ask now\n"), String::new);
+    let _frozen = Frozen::new(&app, 1);
+    until("it calls again", || app.called().len() == 2, || format!("{:?}", app.called()));
+    let call = format!("1|bash · {first}||Needs you: tea?");
+    assert_eq!(app.called(), [&*call, &call]);
 }

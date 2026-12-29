@@ -11,7 +11,7 @@ pub use linux::{
 };
 #[cfg(target_os = "macos")]
 pub use mac::{
-    Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,
+    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, program, takes_keys, write_before,
 };
 
 use std::{

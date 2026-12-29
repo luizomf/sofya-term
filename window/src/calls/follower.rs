@@ -8,7 +8,7 @@ use std::{
 };
 
 use sofya_panes::List;
-use sofya_wire::{COMMANDS, Details, Inbox, Notice, Reply, Request, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, Notice, Reply, Request, Status, pack};
 
 /// What comes of a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,8 +26,14 @@ impl Heard {
 }
 
 /// Has a thread hear of this one until its server is gone, which is a None. False if nobody is there, or if it's from
-/// before anyone could ask.
-pub fn follow(list: &List, pane: u32, tell: impl Fn(Option<Heard>) + Send + 'static) -> io::Result<bool> {
+/// before anyone could ask. `keep` gets how the shell is, each time that changes, on that thread and before `tell` gets what
+/// comes after it.
+pub fn follow(
+    list: &List,
+    pane: u32,
+    keep: impl Fn(Option<Status>) + Send + 'static,
+    tell: impl Fn(Option<Heard>) + Send + 'static,
+) -> io::Result<bool> {
     let Some(version) = list.version(pane).filter(|version| *version >= COMMANDS) else { return Ok(false) };
     let Some(mut server) = list.knock(pane)? else { return Ok(false) };
     let mut hello = vec![];
@@ -36,18 +42,20 @@ pub fn follow(list: &List, pane: u32, tell: impl Fn(Option<Heard>) + Send + 'sta
     pack(&Request::Follow, &mut hello)?;
     server.write_all(&hello)?;
     thread::Builder::new().name("call".into()).spawn(move || {
-        if let Err(error) = hear(&mut server, &tell) {
+        if let Err(error) = hear(&mut server, &keep, &tell) {
             eprintln!("%{pane} can't be followed: {error}");
         }
+        keep(None);
         tell(None);
     })?;
     Ok(true)
 }
 
-fn hear(server: &mut UnixStream, tell: &impl Fn(Option<Heard>)) -> io::Result<()> {
+fn hear(server: &mut UnixStream, keep: &impl Fn(Option<Status>), tell: &impl Fn(Option<Heard>)) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
+            Some(Reply::Status(status)) => keep(Some(*status)),
             Some(Reply::Details(details)) => tell(Some(Heard::Does(*details))),
             Some(Reply::Bell) => tell(Some(Heard::Word(String::new()))),
             Some(Reply::Notice(notice)) => tell(Some(Heard::notice(notice))),

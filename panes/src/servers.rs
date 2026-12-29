@@ -95,20 +95,64 @@ impl Started {
 }
 
 impl List {
-    /// A connection to the server of a pane. None when it's asleep.
+    /// A connection to the server of a pane. None when it's asleep, and `WouldBlock` when its server is there and lets nobody
+    /// in: it hangs, and as many as the system keeps for it knocked before. This never waits.
+    ///
+    /// # Errors
+    /// That one, and when nobody can tell.
     pub fn knock(&self, pane: u32) -> io::Result<Option<UnixStream>> {
-        match UnixStream::connect(self.place(pane).socket) {
+        match self.reach(pane) {
             Ok(stream) => Ok(Some(stream)),
             Err(error) if [ErrorKind::NotFound, ErrorKind::ConnectionRefused].contains(&error.kind()) => Ok(None),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                Err(io::Error::new(ErrorKind::WouldBlock, format!("the server of %{pane} doesn't answer")))
+            }
             Err(error) => Err(error),
         }
     }
 
-    /// The process of a server that answers: one that left leaves its number, which may be another program's
+    /// `UnixStream::connect` would wait for as long as the server hangs.
+    #[cfg(target_os = "linux")]
+    fn reach(&self, pane: u32) -> io::Result<UnixStream> {
+        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+        let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
+        let stream = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+        net::connect(&stream, &SocketAddrUnix::new(self.place(pane).socket)?)?;
+        let stream = UnixStream::from(stream);
+        stream.set_nonblocking(false)?;
+        Ok(stream)
+    }
+
+    /// A Mac never waits, and refuses it as if nobody was there.
+    #[cfg(target_os = "macos")]
+    fn reach(&self, pane: u32) -> io::Result<UnixStream> {
+        let hangs = |error: &io::Error| error.kind() == ErrorKind::ConnectionRefused && self.is_held(pane);
+        let reached = UnixStream::connect(self.place(pane).socket);
+        reached.map_err(|error| if hangs(&error) { ErrorKind::WouldBlock.into() } else { error })
+    }
+
+    /// Whether the process that said last that it's the server of this pane is still there. Another that got its number
+    /// began after it said so.
+    #[cfg(target_os = "macos")]
+    fn is_held(&self, pane: u32) -> bool {
+        let said = fs::metadata(self.place(pane).lock).and_then(|lock| lock.modified());
+        let began = self.said(pane).0.and_then(sofya_kernel::began);
+        began.zip(said.ok()).is_some_and(|(began, said)| began <= said)
+    }
+
+    /// Whether it has a server, even if that answers nobody.
+    fn has_server(&self, pane: u32) -> io::Result<bool> {
+        match self.knock(pane) {
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(true),
+            knocked => knocked.map(|stream| stream.is_some()),
+        }
+    }
+
+    /// The process of a server that is there: one that left leaves its number, which may be another program's
     /// by now. To try its lock would tell too, and make one that is just starting give up.
     #[must_use]
     pub fn process(&self, pane: u32) -> Option<u32> {
-        self.knock(pane).ok().flatten().and_then(|_| self.said(pane).0)
+        self.has_server(pane).unwrap_or_default().then(|| self.said(pane).0).flatten()
     }
 
     /// Of a process that is there: which one, and the versions of the messages that it speaks, as it wrote them
@@ -213,9 +257,14 @@ impl List {
         let mut helped = true;
         let mut server = self.spawn(program, pane, how, helped)?;
         loop {
-            if let Some(stream) = self.knock(pane.number)? {
-                server.let_go();
-                return Ok(stream);
+            match self.knock(pane.number) {
+                Ok(Some(stream)) => {
+                    server.let_go();
+                    return Ok(stream);
+                }
+                Ok(None) => {}
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {} // it may only be about to listen
+                Err(error) => return Err(error),
             }
             let left = server.left()?;
             let failed = left.is_some_and(|status| !status.success());
@@ -237,7 +286,7 @@ impl List {
                 return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
             }
             thread::sleep(MOMENT);
-            if left.is_some() && self.knock(pane.number)?.is_none() {
+            if left.is_some() && !self.has_server(pane.number)? {
                 // It gave way to another, which has yet to answer or was on its way out.
                 server = self.spawn(program, pane, how, helped)?;
             }
@@ -336,7 +385,7 @@ impl List {
         let process = process.ok_or_else(|| io::Error::other("a server has a strange number"))?;
         let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
         let end = Instant::now() + PATIENCE;
-        while self.knock(number)?.is_some() {
+        while self.has_server(number)? {
             if Instant::now() > end {
                 return Err(io::Error::other(format!("%{number} doesn't want to end")));
             }
@@ -348,7 +397,7 @@ impl List {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::net::UnixListener;
+    use std::os::unix::{net::UnixListener, process::ExitStatusExt};
 
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
 
@@ -389,6 +438,51 @@ mod tests {
         fs::remove_file(&place.socket).unwrap();
         let _listener = UnixListener::bind(&place.socket).unwrap();
         assert_eq!(list.process(1), Some(123));
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_lets_nobody_in_is_there_until_its_process_is_gone() {
+        let list = list("hangs");
+        let place = list.place(1);
+        let mut server = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let waits = server.stdin.take();
+        fs::write(&place.lock, format!("{} 1 1", server.id())).unwrap();
+        let listener = UnixListener::bind(&place.socket).unwrap();
+        let end = Instant::now() + PATIENCE;
+        let refused = loop {
+            // Those that wait already have to be as many as the system keeps.
+            match list.knock(1) {
+                Err(error) => break error,
+                Ok(stream) => assert!(stream.is_some() && Instant::now() < end, "it's there, and hangs"),
+            }
+        };
+        assert_eq!((refused.kind(), list.process(1)), (ErrorKind::WouldBlock, Some(server.id())));
+        let ended = thread::scope(|scope| {
+            let ended = scope.spawn(move || {
+                let ended = server.wait();
+                drop(listener); // as it does when it leaves
+                ended
+            });
+            list.kill(1).unwrap();
+            drop(waits); // or it would go on, in no list
+            ended.join().unwrap().unwrap()
+        });
+        assert_eq!(ended.signal(), Some(Signal::TERM.as_raw()));
+        assert!(list.knock(1).unwrap().is_none() && list.process(1).is_none());
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+
+    /// A kill would end it.
+    #[test]
+    fn a_program_that_got_the_number_of_a_server_is_none() {
+        let list = list("number");
+        let place = list.place(1);
+        abandon(&place.socket);
+        fs::write(&place.lock, format!("{} 1 1", std::process::id())).unwrap();
+        let before = std::time::SystemTime::now() - Duration::from_hours(1);
+        fs::File::options().write(true).open(&place.lock).unwrap().set_modified(before).unwrap();
+        assert!(list.knock(1).unwrap().is_none() && list.process(1).is_none());
         fs::remove_dir_all(list.state()).unwrap();
     }
 }

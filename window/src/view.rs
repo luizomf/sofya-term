@@ -2,13 +2,15 @@
 //! awake.
 
 use std::{
-    env, mem,
+    env,
+    error::Error,
+    io, mem,
     path::{Path, PathBuf},
     sync::{
         MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sofya_panes::{Pane, readable};
@@ -78,6 +80,10 @@ pub struct View {
     /// The one that it's attached with, while it shows.
     grid: Option<Size>,
     status: Option<Status>,
+    /// Its server had its time to say that, and didn't.
+    is_mute: bool,
+    /// Since when its server owes it a frame, or a way in. None for one on another machine, where the way takes its time.
+    owed: Option<Instant>,
     /// Its server has only just started, with no command: until that says what runs there it's a shell.
     begins: bool,
     /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
@@ -108,7 +114,9 @@ pub struct View {
 
 /// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
 /// milliseconds.
-pub const MOMENT: Duration = Duration::from_millis(100);
+const MOMENT: Duration = Duration::from_millis(100);
+/// How long a server may owe something before its user has to know. A program that draws may have it keep a frame for a second.
+pub const SILENCE: Duration = Duration::from_millis(1500);
 /// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
 const CUTS: u32 = 3;
 
@@ -122,6 +130,8 @@ impl View {
             next: None,
             grid: None,
             status: None,
+            is_mute: false,
+            owed: None,
             begins: false,
             alternate: None,
             taken: false,
@@ -166,7 +176,10 @@ impl View {
     /// Takes up a link to its server, if it's awake and has none. Shows nothing yet. On another machine only what somebody
     /// goes to has one, and the machine says how the others are.
     pub fn find(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
-        if machine_of(self.pane.number).is_none() { self.open(list, false, tell) } else { self.follow(list, tell) }
+        if machine_of(self.pane.number).is_some() {
+            return self.follow(list, tell);
+        }
+        self.open(list, false, tell).inspect_err(|error| self.note_late(&**error))
     }
 
     fn open(&mut self, list: &Shells, goes: bool, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
@@ -176,7 +189,10 @@ impl View {
         }
         let (id, frame) = (COUNT.fetch_add(1, Ordering::Relaxed), Shared::default());
         let link = list.link(self.pane.number, goes, &frame, move |news| tell(id, news))?;
-        let Some(link) = link else { return Ok(()) };
+        let Some(link) = link else {
+            self.owed = None; // it sleeps
+            return Ok(());
+        };
         // The frame from before was of another shell, or of another link's pictures.
         if self.cut.take().is_some() {
             self.next = Some(frame);
@@ -184,7 +200,7 @@ impl View {
             (self.frame, self.next) = (frame, None);
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
-        self.hears = false;
+        (self.hears, self.is_mute) = (false, false);
         self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
         Ok(())
     }
@@ -227,8 +243,25 @@ impl View {
             self.cut = Some(known.and_then(|known| known.trouble).unwrap_or_default());
             list.hurry(self.pane.number);
         } else {
-            self.trouble = Some(one_line(&error.to_string()));
+            self.note_late(&*error);
+            self.trouble = (!self.is_late()).then(|| one_line(&error.to_string()));
         }
+    }
+
+    /// Its server is there and lets nobody in, if that's why this failed.
+    fn note_late(&mut self, error: &(dyn Error + 'static)) {
+        let is_so = error.downcast_ref().is_some_and(|error: &io::Error| error.kind() == io::ErrorKind::WouldBlock);
+        self.owed = is_so.then(|| self.owed.unwrap_or_else(Instant::now));
+    }
+
+    /// Whether its server is there and lets nobody in, or did until now.
+    pub const fn is_late(&self) -> bool {
+        self.grid.is_none() && self.owed.is_some()
+    }
+
+    /// Whether it waits for its server to say something.
+    pub const fn is_owed(&self) -> bool {
+        self.owed.is_some()
     }
 
     /// The way to its machine is gone. What it showed stays, and what's typed meanwhile goes nowhere.
@@ -239,22 +272,23 @@ impl View {
 
     /// The first frame of a link takes the place of what showed until then.
     pub fn renew(&mut self) {
-        self.cuts = 0;
+        (self.cuts, self.owed) = (0, None);
         if let Some(next) = self.next.take() {
             self.frame = next;
         }
     }
 
-    /// Asks its server how the shell is, if that's not known yet, for who shows it: what was typed meanwhile comes
-    /// next, and Control B may be for a tmux there.
+    /// Finds how the shell is, if this doesn't know yet, for who shows it: what was typed meanwhile comes next, and Control B
+    /// may be for a tmux there. When nobody has heard of it its server is asked, once.
     pub fn learn(&mut self, list: &Shells) {
-        if self.link.is_some()
-            && self.status.is_none()
-            && let Some(status) = self.there.as_ref().map_or_else(
-                || list.status_within(self.pane.number, MOMENT),
-                |_| list.known(self.pane.number).and_then(|known| known.status),
-            )
-        {
+        if self.link.is_none() || self.status.is_some() {
+            return;
+        }
+        let pane = self.pane.number;
+        let ask = || (!self.is_mute).then(|| list.status_within(pane, MOMENT)).flatten();
+        let status = list.status(pane).or_else(ask);
+        self.is_mute = status.is_none();
+        if let Some(status) = status {
             self.note(status);
         }
     }
@@ -268,12 +302,14 @@ impl View {
         };
         link.attach(grid);
         (self.grid, self.taken, self.printed) = (Some(grid), false, false);
+        self.owed = self.there.is_none().then(Instant::now);
         if let Some(search) = &self.search {
             link.send(&Request::Search(search.text().into())); // the server forgot it
         }
     }
 
     pub fn detach(&mut self) {
+        self.owed = None;
         if self.grid.take().is_some() {
             self.send(&Request::Detach);
         }
@@ -289,7 +325,7 @@ impl View {
 
     /// Another window has it now.
     pub const fn lose(&mut self) {
-        (self.grid, self.taken) = (None, true);
+        (self.grid, self.taken, self.owed) = (None, true, None);
     }
 
     /// Its server is gone. That it slept, or why else, can be read there.
@@ -298,7 +334,7 @@ impl View {
         if let Some(there) = &mut self.there {
             there.awake = false;
         }
-        (self.grid, self.status) = (None, None);
+        (self.grid, self.status, self.owed) = (None, None, None);
         (self.taken, self.trouble) = (false, trouble);
         (self.printed, self.search) = (false, None);
         self.frame = Shared::default();
@@ -313,9 +349,18 @@ impl View {
         if self.grid.is_some() {
             return None;
         }
+        if self.is_owed() {
+            return Some("not answering, and shows here as soon as it does".into());
+        }
         let asleep = || self.link.is_none().then(|| "asleep, Enter wakes it".into());
         let taken = || self.taken.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(asleep)
+    }
+
+    /// What to say while its server owes a frame for too long. What's typed goes there all the same.
+    pub fn silence(&self) -> Option<String> {
+        let is_long = self.grid.is_some() && self.owed.is_some_and(|since| since.elapsed() >= SILENCE);
+        is_long.then(|| "not answering, and gets what you type once it does".into())
     }
 
     /// What it shows is from before another window took it, or from before the way to it was gone.
@@ -422,7 +467,7 @@ impl View {
             text: self.label(),
             printed: self.printed,
             rang: self.rang,
-            asleep: !self.is_awake(),
+            asleep: !self.is_awake() && !self.is_owed(),
         }
     }
 
@@ -464,9 +509,14 @@ fn last_name(folder: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::net::UnixStream, sync::mpsc};
+    use std::{
+        fs,
+        os::unix::net::{UnixListener, UnixStream},
+        sync::mpsc,
+    };
 
-    use sofya_wire::{Inbox, Reply, Screen, pack};
+    use sofya_panes::List;
+    use sofya_wire::{Inbox, Reply, Screen, VERSIONS, pack};
 
     use super::*;
 
@@ -534,7 +584,7 @@ mod tests {
         for (title, shown) in [("vim\n", Some("vim")), ("", None)] {
             let mut bytes = vec![];
             pack(&Reply::Screen(Box::new(Screen { title: title.into(), ..Screen::default() })), &mut bytes).unwrap();
-            std::io::Write::write_all(&mut server, &bytes).unwrap();
+            io::Write::write_all(&mut server, &bytes).unwrap();
             assert_eq!(told.recv().unwrap(), News::NewFrame);
             assert!(view.takes_title());
             assert_eq!(view.own_title(), shown);
@@ -621,6 +671,53 @@ mod tests {
         assert!(!view.seeks_pictures_there(), "nobody knows");
     }
 
+    /// The way to a server that listens and never answers, with as much of a list as it takes.
+    fn hang(name: &str) -> (Shells, UnixListener) {
+        let list = List::at(&env::temp_dir().join(format!("sofya-{name}-{}", std::process::id()))).unwrap();
+        let place = list.place(1);
+        let listener = UnixListener::bind(&place.socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        fs::write(place.lock, format!("1 {} {}", VERSIONS.start(), VERSIONS.end())).unwrap();
+        (list.into(), listener)
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_is_asked_once_how_its_shell_is() {
+        let (list, listener) = hang("mute");
+        let mut view = View::new(Pane { number: 1, ..Pane::default() });
+        view.wake(&list, |_, _| ());
+        let knocks = || std::iter::from_fn(|| listener.accept().ok()).count();
+        assert!(view.is_awake() && knocks() > 0);
+        for asked in [1, 0, 0] {
+            view.attach(GRID);
+            view.learn(&list);
+            assert_eq!(knocks(), asked);
+            view.detach();
+        }
+        fs::remove_dir_all(list.here().state()).unwrap();
+    }
+
+    #[test]
+    fn whoever_waits_for_a_server_that_hangs_knows_it_and_goes_on_typing() {
+        let (mut view, mut server, told) = open();
+        view.attach(GRID);
+        assert_eq!((view.notice(), view.silence()), (None, None), "it may only be slow");
+        view.owed = Instant::now().checked_sub(SILENCE);
+        assert_eq!(view.notice(), None, "what's typed gets there");
+        assert!(view.silence().unwrap().starts_with("not answering"));
+        let mut bytes = vec![];
+        pack(&Reply::Screen(Box::default()), &mut bytes).unwrap();
+        io::Write::write_all(&mut server, &bytes).unwrap();
+        assert_eq!(told.recv().unwrap(), News::NewFrame);
+        view.renew();
+        assert_eq!(view.silence(), None);
+
+        view.attach(GRID);
+        view.owed = Instant::now().checked_sub(SILENCE);
+        view.detach();
+        assert!(!view.is_owed(), "nobody waits for it");
+    }
+
     #[test]
     fn whoever_cannot_type_reads_why() {
         let (mut view, _server, _told) = open();
@@ -634,5 +731,11 @@ mod tests {
         assert!(view.notice().unwrap().starts_with("asleep"));
         view.end(Some("vim didn't start".into()));
         assert_eq!(view.notice().unwrap(), "vim didn't start");
+        view.end(None);
+        view.note_late(&io::Error::from(io::ErrorKind::WouldBlock));
+        assert!(view.is_late() && !view.target().asleep);
+        assert!(view.notice().unwrap().starts_with("not answering"));
+        view.note_late(&io::Error::other("it's from another version"));
+        assert!(!view.is_late() && view.notice().unwrap().starts_with("asleep"));
     }
 }
