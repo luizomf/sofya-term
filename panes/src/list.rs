@@ -254,6 +254,9 @@ impl List {
             // A session got another name meanwhile, from beginning to end, and only some of these have it.
             renamed = now;
         }
+        // Names come faster than this reads, on a busy machine, so the next one waits. When somebody else has the turn for too long,
+        // this is as good as it gets.
+        let _turn = self.lock();
         self.read_once()
     }
 
