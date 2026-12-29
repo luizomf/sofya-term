@@ -8,7 +8,7 @@ use std::{
     ops::RangeInclusive,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -251,7 +251,10 @@ impl List {
         // Out of the app it has no name or reasons to show in a request for permission.
         let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
         let command = |folder: Option<&Path>| {
-            let mut server = Command::new(program);
+            #[cfg(target_os = "linux")]
+            let mut server = crate::scope::command(program);
+            #[cfg(not(target_os = "linux"))]
+            let mut server = std::process::Command::new(program);
             server.args(responsible.then_some("--responsible")).arg("--pane").arg(pane.number.to_string());
             if let Some([cols, rows]) = how.size {
                 server.arg("--size").arg(format!("{cols}x{rows}"));

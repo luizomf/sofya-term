@@ -43,7 +43,7 @@ pub const USAGE: &str = include_str!("usage.txt");
 const SIZE: [u16; 2] = [80, 24];
 /// All that a new shell gets from whoever types the command: an agent has variables that aren't for others,
 /// and a program started by one would take itself for a part of it.
-const VARIABLES: [&str; 9] = [
+const VARIABLES: [&str; 12] = [
     "HOME",
     "USER",
     "LOGNAME",
@@ -52,10 +52,15 @@ const VARIABLES: [&str; 9] = [
     "TMPDIR",
     AGENT,
     "XDG_RUNTIME_DIR", // where Linux has what the user's own services answer to
+    "DBUS_SESSION_BUS_ADDRESS",
+    "WAYLAND_DISPLAY",
+    SCREEN,
     "SOFYA_STATE_DIR",
 ];
 /// The keys for ssh. One that came with an ssh leaves with it.
 const AGENT: &str = "SSH_AUTH_SOCK";
+/// Where X11 shows windows, which an ssh may bring too.
+const SCREEN: &str = "DISPLAY";
 /// The system's own. A shell adds the user's.
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
@@ -537,7 +542,7 @@ fn command_line(words: &[OsString]) -> Vec<OsString> {
 }
 
 fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {
-    let lasts = |name: &&&str| **name != AGENT || !is_from_afar();
+    let lasts = |name: &&&str| ![AGENT, SCREEN].contains(name) || !is_from_afar();
     let kept = VARIABLES.iter().filter(lasts).filter_map(|name| Some((OsString::from(name), env::var_os(name)?)));
     let mut environment: Vec<_> = kept.chain([("PATH".into(), PATH.into())]).collect();
     for pair in given.all('e') {

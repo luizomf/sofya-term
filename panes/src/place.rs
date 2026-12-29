@@ -27,8 +27,10 @@ static DIRECTORY: LazyLock<&str> = LazyLock::new(|| {
 /// Quitting ends every shell there is, so a copy that somebody tries has shells of its own, and can't
 /// end those of the app in use, nor show them.
 fn directory(program: &Path) -> &'static str {
-    let installed = program.ancestors().any(|folder| folder.ends_with("Applications"));
-    if installed || !cfg!(target_os = "macos") { INSTALLED } else { "sofya-dev" }
+    let is_in = |name: &str| program.ancestors().any(|folder| folder.ends_with(name));
+    // A Mac has one place for apps. Elsewhere there are many, and what Cargo built is in one that's none of them.
+    let installed = if cfg!(target_os = "macos") { is_in("Applications") } else { !is_in("target") };
+    if installed { INSTALLED } else { "sofya-dev" }
 }
 
 /// Where all that Sofya writes down is.
@@ -124,6 +126,17 @@ mod tests {
         }
         for copy in ["/src/target/Sofya.app/Contents/MacOS/sofya", "/src/target/release/sofya-server"] {
             assert_eq!(directory(Path::new(copy)), "sofya-dev");
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn only_what_cargo_built_has_shells_of_its_own() {
+        for program in ["/usr/bin/sofya", "/home/me/.local/bin/sofya", "/home/linuxbrew/.linuxbrew/bin/sofya-server"] {
+            assert_eq!(directory(Path::new(program)), "sofya", "{program}");
+        }
+        for copy in ["/src/target/release/sofya", "/src/target/debug/sofya-server"] {
+            assert_eq!(directory(Path::new(copy)), "sofya-dev", "{copy}");
         }
     }
 }

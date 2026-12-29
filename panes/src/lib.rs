@@ -14,6 +14,8 @@ mod machine;
 mod names;
 mod place;
 mod plain;
+#[cfg(target_os = "linux")]
+mod scope;
 mod servers;
 mod tabs;
 mod target;

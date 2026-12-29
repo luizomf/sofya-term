@@ -129,6 +129,28 @@ fn names(panes: &[Pane]) -> Vec<String> {
     panes.iter().map(|pane| format!("{}:{}", pane.session, pane.label())).collect()
 }
 
+/// As a timer or a queue does it: systemd ends whatever its service left when it's over.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_window_that_a_service_opens_outlives_it() {
+    let service = |line: &mut Command| {
+        let mut run = Command::new("systemd-run");
+        run.args(["--user", "--quiet", "--wait", "--collect"]);
+        for (name, value) in line.get_envs().filter_map(|(name, value)| Some((name, value?))) {
+            run.arg("--setenv").arg([name, value].join("=".as_ref()));
+        }
+        run.arg(line.get_program()).args(line.get_args());
+        run.output().is_ok_and(|done| done.status.success())
+    };
+    if !service(&mut Command::new("true")) {
+        return; // nobody runs services here, as in a container
+    }
+    let home = Home::new("service");
+    assert!(service(&mut home.command(None, &["new", "-d", "-s", "job", "sleep 60"])));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(home.run(&["ls"]), Ok("job: 1 window, 1 awake".into()));
+}
+
 #[test]
 fn windows_made_with_no_command_only_sleep_in_the_list() {
     let home = Home::new("sleep");
