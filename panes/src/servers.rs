@@ -373,19 +373,31 @@ impl List {
     /// Ends the shell of a pane, if it's awake, and takes it off the list.
     pub fn kill(&self, number: u32) -> io::Result<()> {
         // In this order: a pane that sleeps can still be found, and a shell that's on no list can't.
-        if let Some(process) = self.process(number) {
-            self.end(number, process)?;
-        }
+        let end = Instant::now() + PATIENCE;
+        // Somebody may wake it meanwhile. One that has only begun answers nobody yet, but it has the lock already, and
+        // while that's held here none begins.
+        let _lock = loop {
+            if let Some(process) = self.process(number) {
+                self.end(number, process)?;
+            } else if let Some(lock) = self.idle(number)? {
+                break lock;
+            }
+            if Instant::now() > end {
+                return Err(io::Error::other(format!("%{number} doesn't want to end")));
+            }
+            thread::sleep(MOMENT / 5);
+        };
         self.remove(number)
     }
 
     /// The shell hears that its terminal is gone. Returns when the server is, too, so that another can start.
-    pub(crate) fn end(&self, number: u32, process: u32) -> io::Result<()> {
-        let process = process.try_into().ok().and_then(Pid::from_raw);
+    pub(crate) fn end(&self, number: u32, server: u32) -> io::Result<()> {
+        let process = server.try_into().ok().and_then(Pid::from_raw);
         let process = process.ok_or_else(|| io::Error::other("a server has a strange number"))?;
         let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
         let end = Instant::now() + PATIENCE;
-        while self.has_server(number)? {
+        // Somebody may wake it right then, and the one that answers is another.
+        while self.has_server(number)? && self.said(number).0.is_none_or(|said| said == server) {
             if Instant::now() > end {
                 return Err(io::Error::other(format!("%{number} doesn't want to end")));
             }
@@ -483,6 +495,49 @@ mod tests {
         let before = std::time::SystemTime::now() - Duration::from_hours(1);
         fs::File::options().write(true).open(&place.lock).unwrap().set_modified(before).unwrap();
         assert!(list.knock(1).unwrap().is_none() && list.process(1).is_none());
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+
+    #[test]
+    fn a_kill_ends_whoever_wakes_it_meanwhile_too() {
+        let list = list("woken");
+        let place = list.place(1);
+        fs::write(&place.file, "{}").unwrap();
+        let [mut first, mut second] = [(); 2].map(|()| Command::new("/bin/sleep").arg("20").spawn().unwrap());
+        let number = second.id();
+        fs::write(&place.lock, format!("{} 1 1", first.id())).unwrap();
+        let listener = UnixListener::bind(&place.socket).unwrap();
+        let ended = thread::scope(|scope| {
+            let servers = scope.spawn(|| {
+                let first = first.wait().unwrap();
+                let lock = list.idle(1).unwrap().unwrap(); // the next one is there, and not ready yet
+                drop(listener);
+                fs::remove_file(&place.socket).unwrap();
+                thread::sleep(Duration::from_millis(200));
+                fs::write(&place.lock, format!("{number} 1 1")).unwrap();
+                let listener = UnixListener::bind(&place.socket).unwrap();
+                let second = second.wait().unwrap();
+                drop((listener, lock));
+                [first, second].map(|ended| ended.signal())
+            });
+            list.kill(1).unwrap();
+            assert!(!list.has(1) && list.process(1).is_none());
+            servers.join().unwrap()
+        });
+        assert_eq!(ended, [Some(Signal::TERM.as_raw()); 2], "or its shell would go on, in no list");
+        fs::remove_dir_all(list.state()).unwrap();
+    }
+
+    #[test]
+    fn one_that_ended_is_gone_though_another_took_its_place() {
+        let list = list("replaced");
+        let place = list.place(1);
+        let mut server = Command::new("/bin/sleep").arg("100").spawn().unwrap();
+        fs::write(&place.lock, "1 1 1").unwrap();
+        let another = UnixListener::bind(&place.socket).unwrap();
+        thread::spawn(move || another.incoming().for_each(drop)); // or it's full in a moment, and refuses
+        list.end(1, server.id()).unwrap();
+        assert!(!server.wait().unwrap().success(), "it was told to");
         fs::remove_dir_all(list.state()).unwrap();
     }
 }
