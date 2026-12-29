@@ -441,25 +441,24 @@ impl Follower {
             let unsaved = self.far.save(false);
             let until = late.unwrap_or(beat).min(beat);
             match session.next(&self.nudged, Some(unsaved.map_or(until, |unsaved| unsaved.min(until)))) {
-                Next::News(news) => {
+                Next::News(mut news) => {
                     let was_unsure = late.take().is_some();
-                    let weighed = weigh(&news);
+                    let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
                     let take = |machine: &mut Machine| {
-                        machine.reach.asked.retain(|id| news.answers.iter().all(|answer| answer.id != *id));
-                        machine.owed.retain(|id, _| news.answers.iter().all(|answer| answer.id != *id));
+                        let answers = machine.take_answers(answers);
                         // It was only followed to hear what to close, and has.
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
-                        machine.take(&news, &weighed, false)
+                        (machine.take(&news, &weighed, false), answers)
                     };
                     // None once it has let go of the machine, here or elsewhere.
-                    let changed = self.change(slot, take)?;
+                    let (changed, answers) = self.change(slot, take)?;
                     self.far.save(changed);
                     if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
                         (self.far.tell)(Told::Listed);
                     }
-                    for answer in news.answers.into_iter().filter(|answer| answer.id != NOBODY) {
+                    for answer in answers.into_iter().filter(|answer| answer.id != NOBODY) {
                         (self.far.tell)(Told::Answered(answer));
                     }
                     pace.wait();

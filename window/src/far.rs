@@ -672,6 +672,13 @@ impl Machine {
         }
     }
 
+    /// Takes its answers to what was asked of it, and returns those. It may answer anything, and what another machine was
+    /// asked is for that one to answer.
+    fn take_answers(&mut self, answers: Vec<Answer>) -> Vec<Answer> {
+        self.owed.retain(|id, _| answers.iter().all(|answer| answer.id != *id));
+        answers.into_iter().filter(|answer| self.reach.asked.remove(&answer.id)).collect()
+    }
+
     /// Takes what it says, which was `weighed`. True if it's worth writing down.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
         let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
@@ -931,6 +938,23 @@ mod tests {
         }
         assert_eq!(machine.words.len(), MOST_WORDS);
         assert!(machine.words.iter().all(|(_, text)| text.len() <= LONGEST_WORD && text.starts_with('é')));
+    }
+
+    #[test]
+    fn a_machine_answers_what_it_was_asked_and_nothing_else() {
+        let mut machine = Machine::default();
+        machine.reach.asked = BTreeSet::from([5, 6]);
+        machine.owed.insert(6, Order::Close(1));
+        let answers = |ids: &[u64]| ids.iter().map(|id| Answer { id: *id, ..Answer::default() }).collect::<Vec<_>>();
+        let ids = |answers: Vec<Answer>| answers.iter().map(|answer| answer.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(machine.take_answers(answers(&[1, 6, 7, 6, NOBODY]))),
+            [6],
+            "the others were asked of another machine"
+        );
+        assert!(machine.owed.is_empty());
+        assert_eq!(ids(machine.take_answers(answers(&[5, 6]))), [5], "and each has one answer");
+        assert!(machine.reach.asked.is_empty());
     }
 
     #[test]
