@@ -793,7 +793,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::rest);
             self.windows.iter_mut().for_each(TerminalWindow::retry);
-            self.windows.iter_mut().for_each(TerminalWindow::note_visit);
+            self.list.write_visits();
             self.windows.iter_mut().for_each(TerminalWindow::settle);
             self.windows.iter_mut().for_each(TerminalWindow::follow_sendings);
             self.windows.iter_mut().for_each(TerminalWindow::catch_up_panel);
@@ -804,7 +804,8 @@ impl ApplicationHandler<AppEvent> for App {
         self.save();
         self.look_after_agents();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
-        let next: Option<Instant> = windows.chain(self.calls.due()).chain(self.board.due(Instant::now())).min();
+        let next: Option<Instant> =
+            windows.chain(self.list.visits_due()).chain(self.calls.due()).chain(self.board.due(Instant::now())).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

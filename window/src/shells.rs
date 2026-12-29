@@ -5,7 +5,8 @@ use std::{
     collections::{BTreeSet, HashSet},
     io,
     path::PathBuf,
-    time::Duration,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use sofya_cli::{Hop, Order};
@@ -17,6 +18,7 @@ use crate::{
     far::{self, Courier, Far, Known, Load, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     sessions::folder_in_sight,
+    visits::Visits,
 };
 
 #[derive(Clone)]
@@ -24,11 +26,16 @@ pub struct Shells {
     here: List,
     /// None for who only shows what's here.
     far: Option<Far>,
+    visits: Arc<Mutex<Visits>>,
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl From<List> for Shells {
     fn from(here: List) -> Self {
-        Self { here, far: None }
+        Self { here, far: None, visits: Arc::default() }
     }
 }
 
@@ -36,7 +43,7 @@ impl Shells {
     pub fn new(here: List, tell: impl Fn(Told) + Send + Sync + 'static) -> Self {
         let far = Far::new(&here, tell);
         let far = far.inspect_err(|error| eprintln!("no other machine can be shown: {error}")).ok();
-        Self { here, far }
+        Self { far, ..here.into() }
     }
 
     /// Those of this machine.
@@ -143,13 +150,32 @@ impl Shells {
         machine_of(pane).is_none() && self.here.is_damaged(pane)
     }
 
-    /// Notes that somebody is in this one now. With no way to its machine nobody is.
-    pub fn visit(&self, pane: u32) -> io::Result<()> {
+    /// Notes that somebody is in this one now, as soon as nobody else changes the list. With no way to its machine nobody is.
+    pub fn visit(&self, pane: u32) {
         if self.known(pane).is_some_and(|known| known.trouble.is_some()) {
-            return Ok(());
+            return;
         }
-        let Some(sent) = self.order(pane, Order::Visit) else { return self.here.visit(pane).map(drop) };
-        sent
+        match self.order(pane, Order::Visit) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => eprintln!("that somebody was in %{pane} is not written down: {error}"),
+            None => {
+                lock(&self.visits).add(pane);
+                self.write_visits();
+            }
+        }
+    }
+
+    /// Writes down where somebody was, if that waits and it's time.
+    pub fn write_visits(&self) {
+        let written = lock(&self.visits).write(&self.here);
+        if let Err(error) = written {
+            eprintln!("where somebody was is not written down: {error}");
+        }
+    }
+
+    /// When to do that.
+    pub fn visits_due(&self) -> Option<Instant> {
+        lock(&self.visits).due()
     }
 
     pub fn name_window(&self, pane: u32, name: &str) -> io::Result<bool> {

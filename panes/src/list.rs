@@ -460,12 +460,24 @@ impl List {
 
     /// Notes that somebody is in this one now.
     pub fn visit(&self, number: u32) -> io::Result<bool> {
+        self.note_visits(&[(number, SystemTime::now())])
+    }
+
+    /// Notes that somebody was in each of these then, in the order that they went there. What others wrote down of later stays
+    /// later. False if one of them isn't there any more.
+    pub fn note_visits(&self, visits: &[(u32, SystemTime)]) -> io::Result<bool> {
         self.change(|panes| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-            // The clock may have gone back, and this is later than the others all the same.
-            let last = panes.iter().map(|pane| pane.visited).max().unwrap_or(0);
-            let now = u64::try_from(now).unwrap_or(u64::MAX).max(last.saturating_add(1));
-            panes.iter_mut().find(|pane| pane.number == number).map(|pane| pane.visited = now).is_some()
+            let (now, mut before, mut all) = (since_1970(SystemTime::now()), 0, true);
+            for (number, at) in visits {
+                let (at, last) = (since_1970(*at), panes.iter().map(|pane| pane.visited).max().unwrap_or(0));
+                // The clock may have gone back, and this is later than the others all the same.
+                let at = if last > now || last == at { last.saturating_add(1) } else { at };
+                let at = at.max(before);
+                before = at.saturating_add(1);
+                let pane = panes.iter_mut().find(|pane| pane.number == *number);
+                all &= pane.map(|pane| pane.visited = pane.visited.max(at)).is_some();
+            }
+            all
         })
     }
 
@@ -560,6 +572,12 @@ impl List {
     fn write(&self, pane: &Pane) -> io::Result<()> {
         replace(&self.place(pane.number).file, &serde_json::to_vec_pretty(pane)?)
     }
+}
+
+/// In milliseconds.
+fn since_1970(time: SystemTime) -> u64 {
+    let time = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn sort(panes: &mut [Pane]) {

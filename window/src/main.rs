@@ -53,6 +53,7 @@ mod tmux;
 #[cfg_attr(target_os = "linux", path = "linux/typeface.rs")]
 mod typeface;
 mod view;
+mod visits;
 mod window;
 mod writer;
 
