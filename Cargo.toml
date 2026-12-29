@@ -14,6 +14,10 @@ publish = false
 block2 = "0.6.2"
 compact_str = { version = "0.10.0", features = ["serde"] }
 libc = "0.2.192"
+# Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
+# A newer one may bring other code: its deps/libghostty-vt-third-party.json says what is linked, and the
+# notice of each is in licenses.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "png", "vendored"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] }

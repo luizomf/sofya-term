@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
 mod again;
+mod attach;
 mod bring;
 mod calls;
 mod come;

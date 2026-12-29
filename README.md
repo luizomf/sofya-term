@@ -46,6 +46,9 @@ already know.
 machine you're on. Drop a file on the tab and it goes there. `Cmd`+click on its `localhost:5173` and the page opens here. If the
 network drops, what runs there goes on. All it takes is your `ssh` key: if a Linux machine has no Sofya, the app offers to put it there.
 
+**Any terminal shows your windows.** From a phone, or somebody else's machine, `ssh` home and type `sofya a`: the window opens
+[right there](docs/using.md#in-any-other-terminal), as with `tmux attach`.
+
 **Claude Code comes back.** After a restart, go to its window: the command that resumes the conversation is already typed.
 
 ![Claude Code in a tab of another machine, asking whether it may edit a file](docs/pictures/agent.webp)

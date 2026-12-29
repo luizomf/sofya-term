@@ -3,6 +3,7 @@
 //!
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
+mod attach;
 mod bring;
 mod come;
 mod drive;
@@ -33,10 +34,12 @@ pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
 use options::Given;
+use orders::begin;
 pub use orders::{Answer, Beginning, Order, Ordered, cover};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
 use respawn::respawn_window;
+use rustix::{process::getpgrp, termios::tcgetpgrp};
 use sofya_panes::text::quote;
 use sofya_panes::{
     Damage, List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session,
@@ -221,14 +224,14 @@ pub fn is_command(name: &OsStr) -> bool {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let (mut is_new, mut is_of_keys, mut help) = (false, false, String::from("sofya --help"));
+    let (mut is_beside, mut is_of_keys, mut help) = (false, false, String::from("sofya --help"));
     let here = |(whole, short, command): &(&str, &str, Command)| {
         help = format!("sofya {whole} --help");
         if arguments.first().is_some_and(|first| help::asks(first)) {
             io::stdout().write_all(help::about(whole).as_bytes())?;
             return Ok(None);
         }
-        (is_new, is_of_keys) = (whole.starts_with("new-"), *whole == "list-keys");
+        (is_beside, is_of_keys) = (*whole == "new-window", *whole == "list-keys");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
         // Only a person changes what a tab shows: a script has no terminal to type in.
@@ -247,31 +250,123 @@ pub fn run(words: &[OsString]) -> Outcome {
     match done {
         Ok(None) if is_of_keys => Outcome::Keys,
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
-        Ok(Some((pane, _))) if is_from_afar() => match called(Some(pane)) {
-            // It's there all the same.
-            None if is_new => Outcome::Over(ExitCode::SUCCESS),
-            how => how.unwrap_or_else(refused),
+        Ok(Some((pane, from))) => match Place::of(is_from_afar(), is_somebody_elses(), is_beside) {
+            Place::App => Outcome::Show { pane, from },
+            Place::Caller => call(Some(pane)).unwrap_or_else(|said| {
+                // It's there all the same.
+                if is_beside || !has_terminal() { Outcome::Over(ExitCode::SUCCESS) } else { show_here(pane, &said) }
+            }),
+            Place::Here => show_here_unless(|| Outcome::Show { pane, from }, |said| show_here(pane, said)),
         },
-        Ok(Some((pane, from))) => Outcome::Show { pane, from },
-        Err(Failure::Usage(why)) => {
+        Err(failure) => fail(failure, &help),
+    }
+}
+
+/// Where what a command has to show is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// In the app of this machine.
+    App,
+    /// In the window of Sofya at the other end of an ssh, and in this terminal if it's in no such window.
+    Caller,
+    /// In this terminal, which is somebody else's.
+    Here,
+}
+
+impl Place {
+    /// For what was typed in a terminal that's `somebody_elses`, or not. `is_beside` is for a window that opens in a session, which
+    /// tmux shows only to whoever is there.
+    const fn of(from_afar: bool, somebody_elses: bool, is_beside: bool) -> Self {
+        match (from_afar, somebody_elses && !is_beside) {
+            (true, _) => Self::Caller,
+            (false, true) => Self::Here,
+            (false, false) => Self::App,
+        }
+    }
+}
+
+/// Shows it in the terminal where this was typed, which is no window of Sofya, until its user leaves it. `said` is what came from
+/// there already.
+fn show_here(pane: u32, said: &[u8]) -> Outcome {
+    let done = List::open().map_err(Failure::from).and_then(|list| attach::show(&list, pane, said));
+    done.map_or_else(|failure| fail(failure, "sofya --help"), |()| Outcome::Over(ExitCode::SUCCESS))
+}
+
+/// What `sofya` alone does for whoever came by ssh, or has no app here.
+///
+/// The window of theirs that shows this terminal goes on with this machine, and any other terminal shows the last window where
+/// they were, or a first one.
+#[must_use]
+pub fn go_to_last() -> Outcome {
+    if is_from_afar() {
+        return call(None).unwrap_or_else(|said| show_last(&said));
+    }
+    let nowhere = || fail(Failure::Other("this is a window of Sofya already".into()), "sofya --help");
+    show_here_unless(nowhere, show_last)
+}
+
+/// Nothing is drawn inside of a window of Sofya: then it's this. A program there may have lost the variable that says where it is.
+fn show_here_unless(in_a_window: impl FnOnce() -> Outcome, show: impl FnOnce(&[u8]) -> Outcome) -> Outcome {
+    match come::is_window() {
+        Ok((true, _)) => in_a_window(),
+        Ok((false, said)) => show(&said),
+        Err(failure) => fail(failure, "sofya --help"),
+    }
+}
+
+fn show_last(said: &[u8]) -> Outcome {
+    let find = || {
+        let list = List::open()?;
+        let panes = list.read_all()?;
+        let Some(name) = last_session(&panes, None) else {
+            return Ok(begin(&list, &Beginning { folder: env::current_dir().ok(), ..Beginning::default() })?);
+        };
+        let found = entry(&panes, name, |pane| list.is_awake(pane));
+        found.map(|pane| pane.number).ok_or_else(|| Failure::Other("there are no sessions".into()))
+    };
+    find().map_or_else(|failure| fail(failure, "sofya --help"), |pane| show_here(pane, said))
+}
+
+/// Whether somebody types and reads here. What runs in the background of a shell may do neither.
+fn has_terminal() -> bool {
+    let is_in_front = || tcgetpgrp(io::stdin()).is_ok_and(|front| front == getpgrp());
+    io::stdin().is_terminal() && io::stdout().is_terminal() && is_in_front()
+}
+
+/// Whether somebody types and reads here, and this is no window of any Sofya, not even by a tmux: the app shows what's asked for
+/// in those.
+fn is_somebody_elses() -> bool {
+    has_terminal() && env::var_os("SOFYA_PANE").is_none()
+}
+
+/// Whether somebody typed this in a terminal of this machine that's no window of Sofya.
+#[must_use]
+pub fn is_in_another_terminal() -> bool {
+    is_somebody_elses() && !is_from_afar()
+}
+
+/// Says what went wrong.
+fn fail(failure: Failure, help: &str) -> Outcome {
+    match failure {
+        Failure::Usage(why) => {
             eprintln!("sofya: {why}; {help} says how");
             Outcome::Over(ExitCode::from(2))
         }
-        Err(Failure::Other(why)) => {
+        Failure::Other(why) => {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::FAILURE)
         }
-        Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
-        Err(Failure::Silent) => Outcome::Over(ExitCode::from(CUT)),
-        Err(Failure::Held(why)) => {
+        Failure::Unheard => Outcome::Over(ExitCode::FAILURE),
+        Failure::Silent => Outcome::Over(ExitCode::from(CUT)),
+        Failure::Held(why) => {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::from(HELD))
         }
-        Err(Failure::Unread(why)) => {
+        Failure::Unread(why) => {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::from(LATE))
         }
-        Err(Failure::Late) => {
+        Failure::Late => {
             eprintln!("sofya: the time is up");
             Outcome::Over(ExitCode::from(LATE))
         }
@@ -288,7 +383,7 @@ pub fn typed_in() -> Option<u32> {
 /// Whether `sofya` alone is for the window at the other end of an ssh.
 #[must_use]
 pub fn is_called_from_afar() -> bool {
-    is_from_afar() && io::stdin().is_terminal() && io::stdout().is_terminal()
+    is_from_afar() && has_terminal()
 }
 
 /// Whether these words after `sofya` ask for the last window where somebody was, whichever that is, and for nothing else.
@@ -305,24 +400,19 @@ pub fn goes_to_last(words: &[&str]) -> bool {
 /// Sofya.
 #[must_use]
 pub fn called(pane: Option<u32>) -> Option<Outcome> {
+    call(pane).ok()
+}
+
+/// The same, with what the terminal said if it's no window of Sofya.
+fn call(pane: Option<u32>) -> Result<Outcome, Vec<u8>> {
     match List::open().map_err(Failure::from).and_then(|list| come::come(&list, pane)) {
-        Ok(true) => return Some(Outcome::Over(ExitCode::SUCCESS)),
-        Ok(false) => return None,
+        Ok(come::Called::Came) => return Ok(Outcome::Over(ExitCode::SUCCESS)),
+        Ok(come::Called::Nobody(said)) => return Err(said),
         Err(Failure::Other(why)) => eprintln!("sofya: {why}"),
         Err(_) => {} // Control C
     }
-    Some(Outcome::Over(ExitCode::FAILURE))
+    Ok(Outcome::Over(ExitCode::FAILURE))
 }
-
-/// Says what to do in any other terminal.
-#[must_use]
-pub fn refused() -> Outcome {
-    eprintln!("sofya: {FROM_AFAR}");
-    Outcome::Over(ExitCode::FAILURE)
-}
-
-const FROM_AFAR: &str = "this shows a window on the screen of this machine, and you came by ssh: see it there, or use it from yours \
-                         with sofya --host HOST";
 
 /// One that ends a shell is not guessed from its beginning, unless it says which: `sl` is a slip away from `ls`.
 fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Result<(), Failure> {
@@ -401,12 +491,16 @@ fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
     // Inside tmux it's the one where the server of that tmux began, which may be another by now.
     let own = env::var("SOFYA_PANE").ok().filter(|_| env::var_os("TMUX").is_none());
     let own = own.ok_or_else(|| unsaid(panes, "this isn't typed in a window of Sofya: say which one with -t"))?;
-    // Another list has another window with that number.
-    let same = |other| Path::new(&other).canonicalize().ok() == list.state().canonicalize().ok();
-    if !env::var_os("SOFYA_LIST").is_some_and(same) {
+    if !is_inside(list) {
         return Err(unsaid(panes, "this is typed in a window of another copy of Sofya: say which one with -t"));
     }
     Ok(find(panes, &own)?)
+}
+
+/// Whether this runs in a window of this list, even if by a tmux. Another list has another window with the same number.
+fn is_inside(list: &List) -> bool {
+    let same = |other| Path::new(&other).canonicalize().ok() == list.state().canonicalize().ok();
+    env::var_os("SOFYA_LIST").is_some_and(same)
 }
 
 /// Somebody has to say which window it is, and no `-t` can while `ls` shows none.
@@ -688,7 +782,7 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
     if is_from_afar() && !is_called_from_afar() {
-        return Err(FROM_AFAR.to_owned().into());
+        return Err("this shows a window in a terminal, and there's none here: ssh -t gives one".to_owned().into());
     }
     if own.is_some() && !io::stdin().is_terminal() {
         let why = "this shows a window to a person, and nobody typed it: -t alone is enough for any other command";
@@ -697,17 +791,21 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let session = if let Some(target) = given.text('t').map_err(Failure::Usage)? {
         only_session(target, own.is_some())
     } else {
-        let others =
-            || panes.iter().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
         let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
-        // Not a tab that nobody made a session of, unless there's nothing else.
-        let named = || others().filter(|pane| !is_plain(&panes, &pane.session));
-        let found = last(named()).or_else(|| named().next()).or_else(|| last(others())).or_else(|| others().next());
-        Some(found.ok_or_else(none)?.session.as_str())
+        Some(last_session(&panes, own).ok_or_else(none)?)
     };
     let entry = session.and_then(|name| entry(&panes, name, |pane| list.is_awake(pane)));
     let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;
     check_read(pane).map(|()| Some(pane.number))
+}
+
+/// The one that somebody was in last, but for their `own`. Not a tab that nobody made a session of, unless there's nothing else.
+fn last_session<'a>(panes: &'a [Pane], own: Option<&str>) -> Option<&'a str> {
+    let others =
+        || panes.iter().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
+    let named = || others().filter(|pane| !is_plain(panes, &pane.session));
+    let found = last(named()).or_else(|| named().next()).or_else(|| last(others())).or_else(|| others().next());
+    found.map(|pane| pane.session.as_str())
 }
 
 fn has_session(list: &List, arguments: &[OsString]) -> Done {
@@ -747,6 +845,25 @@ fn display_message(list: &List, arguments: &[OsString]) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_shows_where_its_user_is() {
+        for (from_afar, somebody_elses, is_beside, wanted) in [
+            (false, false, false, Place::App),  // typed in a window of Sofya, or by a script
+            (false, false, true, Place::App),   // the same
+            (false, true, false, Place::Here),  // Terminal.app
+            (false, true, true, Place::App),    // a new window has its place among those of its session
+            (true, true, false, Place::Caller), // an ssh from anywhere
+            (true, false, false, Place::Caller),
+            (true, true, true, Place::Caller),
+        ] {
+            assert_eq!(
+                Place::of(from_afar, somebody_elses, is_beside),
+                wanted,
+                "{from_afar} {somebody_elses} {is_beside}"
+            );
+        }
+    }
 
     #[test]
     fn a_command_goes_to_the_shell_as_it_was_given() {

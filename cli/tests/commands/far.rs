@@ -288,9 +288,9 @@ fn a_command_ends_there_as_it_would_here() {
     let (code_alone, why) = far.run("nowhere", &[]).unwrap_err();
     assert!(code_alone == 1 && why.contains("nowhere"), "a tab is for an app, and there's none: {why}");
     assert_eq!(far.run("nowhere", &["ls"]).unwrap_err().0, 255, "as ssh says that there's no way there");
-    // It takes the machine's own screen, which whoever is here doesn't see.
+    // It takes a terminal, and an ssh that runs a command has none.
     let (code, why) = code(&["attach", "-t", "codes"]);
-    assert!(code == 1 && why.contains("--host"), "{why}");
+    assert!(code == 1 && why.contains("ssh -t"), "{why}");
     far.run("bash", &["kill-session", "-t", "codes"]).unwrap();
     far.run("bash", &["kill-session", "-t", "codes-late"]).unwrap();
 }

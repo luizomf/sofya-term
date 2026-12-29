@@ -57,7 +57,7 @@ A doc says what somebody does with it; an edge case goes in the test or the comm
 | `server` | the shell, the emulator, and how keys are written for programs |
 | `window` | letters, theme, keyboard, mouse and GPU |
 | `panes` | the list of windows, awake or asleep, and how one wakes, sleeps and ends |
-| `cli` | the commands: `sofya ls`, `sofya new-window` and the others |
+| `cli` | the commands: `sofya ls`, `sofya new-window` and the others. In `attach/`, the window that `sofya attach` draws in any terminal |
 | `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify`, `wayland` | the calls to the system that need unsafe code, which the others forbid. `wayland` is for Linux alone, and all the others but `kernel` for a Mac |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that

@@ -524,6 +524,11 @@ impl View {
         self.taken || self.cut.is_some()
     }
 
+    /// Another window has it, such as `sofya attach` in some terminal: what's typed in its shell isn't typed here.
+    pub fn is_elsewhere(&self) -> bool {
+        self.taken || self.grid.is_none() && self.status.as_ref().is_some_and(|status| status.shown)
+    }
+
     /// Hears how the shell is.
     pub fn note(&mut self, status: Status) {
         if self.grid.is_none() {
@@ -938,6 +943,23 @@ mod tests {
             assert_eq!(view.silence(), None, "{:?} says it all", view.notice());
         }
         assert_eq!(view.notice().unwrap(), "reconnecting to studio");
+    }
+
+    #[test]
+    fn what_another_window_shows_is_not_typed_here() {
+        let (mut view, _server, _told) = open();
+        let status = |shown| Status { shown, ..Status::default() };
+        view.attach(GRID);
+        view.note(status(true));
+        assert!(!view.is_elsewhere(), "it's this one that shows it");
+        view.lose();
+        assert!(view.is_elsewhere());
+        view.attach(GRID);
+        view.detach();
+        view.note(status(false));
+        assert!(!view.is_elsewhere(), "nobody does, and the tab is where it goes");
+        view.note(status(true));
+        assert!(view.is_elsewhere(), "somebody took it while the tab was behind another");
     }
 
     #[test]

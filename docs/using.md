@@ -16,6 +16,7 @@ With agents:
 
 Further:
 
+- [In any other terminal](#in-any-other-terminal): your windows on a phone, or on somebody else's machine
 - [Other machines](#other-machines): their windows, files, clipboard and `localhost`
 - [What programs see](#what-programs-see): images, notifications, tmux
 - [When something looks wrong](#when-something-looks-wrong)
@@ -382,6 +383,40 @@ What a command types goes to the shell's history, as anything else. Begin it wit
 - `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.
 
 What all of this lets a program do is in [Permissions](permissions.md#typing-in-other-windows).
+
+## In any other terminal
+
+From a phone, somebody else's machine, Terminal.app or a Linux with no desktop, `ssh` home if you aren't there, and type:
+
+```sh
+sofya                    # after an ssh: the last window you were in, or a new one
+sofya a -t notes         # that session, a window (notes:2) or an id (%17)
+sofya new -s notes       # a new session
+```
+
+The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
+
+| After `Ctrl+B` | |
+| --- | --- |
+| `c` | a new window in this session |
+| `n`, `p`, `l`, `1` to `9` | the next, the previous, the last one you were in, that one |
+| `w`, `s` | list the windows of this session, or all the sessions |
+| `L` | the last session |
+| `<`, `>` | move the window along its session |
+| `x`, `&` | put it to sleep, end it. `y` says yes |
+| `PageUp` | look at what scrolled away. `q`, `Esc` or typing goes back to the end |
+| `Ctrl+B` | send one to the program |
+| `?` | these keys |
+
+**A window shows in one place at a time,** since it has one size. The last to come has it. The other says *open in another window*, and Enter
+there brings it back. When a window ends or sleeps, you go to the last one you were in that is awake, or else back to your shell.
+
+**What you select with the mouse** goes to the clipboard of the machine where you sit, if the terminal takes it (OSC 52). Ghostty, kitty,
+WezTerm and Windows Terminal do, and iTerm2 once its settings allow it. Terminal.app doesn't: hold `Fn` there, and select as if nothing had
+taken the mouse. In iTerm2 it's `Option`, and elsewhere `Shift`.
+
+Images don't show. In an `ssh` in a tab of Sofya, the tab becomes [one of that machine](#other-machines) instead. An agent that types
+`sofya attach` sees nothing, since nobody typed it.
 
 ## Other machines
 

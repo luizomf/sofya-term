@@ -608,8 +608,8 @@ impl App {
                 self.bring(events, pane, Spot { from: Some(from), new_tab: false }, arrival)
             }
             Ask::Door => Ok(()),
-            Ask::Has(pane) if self.tabs().any(|tab| tab.has(pane)) => Ok(()),
-            Ask::Has(_) => Err("no tab here has it".into()),
+            Ask::Has(pane) if self.tabs().any(|tab| tab.is_here(pane)) => Ok(()),
+            Ask::Has(_) => Err("no tab here has it, or another window shows it now".into()),
         };
         caller.answer(&done); // it's for them to say what went wrong
         self.settle(events, Ok(()));

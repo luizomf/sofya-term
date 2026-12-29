@@ -6,7 +6,7 @@ use std::{
     process::ExitCode,
 };
 
-use sofya_cli::{Outcome, USAGE, called, is_called_from_afar, is_command, refused, run};
+use sofya_cli::{Outcome, USAGE, called, go_to_last, is_called_from_afar, is_command, is_in_another_terminal, run};
 use sofya_wire::name_and_version;
 
 fn main() -> ExitCode {
@@ -16,8 +16,8 @@ fn main() -> ExitCode {
         Some("--help" | "-h") => return print(USAGE),
         _ => {}
     }
-    let outcome = if arguments.is_empty() && is_called_from_afar() {
-        called(None).unwrap_or_else(refused)
+    let outcome = if arguments.is_empty() && (is_called_from_afar() || is_in_another_terminal()) {
+        go_to_last()
     } else if arguments.first().is_some_and(|first| is_command(first)) {
         run(&arguments)
     } else {

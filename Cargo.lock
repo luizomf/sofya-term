@@ -2284,6 +2284,9 @@ dependencies = [
 name = "sofya-cli"
 version = "0.1.0"
 dependencies = [
+ "compact_str",
+ "libghostty-vt",
+ "pty-process",
  "rustix 1.1.7",
  "serde",
  "serde_json",

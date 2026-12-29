@@ -48,6 +48,7 @@ two files in `tools/linux`, and name both `io.github.luizomf.sofya-term`.
 A server needs no package. Type `sofya` at the end of an `ssh`, and [the app puts it there](using.md#other-machines). It was tried on Debian 12 and
 13, Ubuntu 22.04 and 24.04, Fedora and Alpine, on ARM and on an emulated x86-64. To build it there instead: `cargo build --release -p sofya-cli -p
 sofya-server`, and `sofya-cli` goes in `~/.local/bin` with the name `sofya`, beside `sofya-server`.
+Those two also show your windows [in any terminal](using.md#in-any-other-terminal), by `ssh` or at the console.
 
 Its shells stay when you log out. If an administrator had the system end them (`KillUserProcesses=yes` in `logind.conf`), run
 `loginctl enable-linger` once, before the first window.

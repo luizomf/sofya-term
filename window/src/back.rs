@@ -3,7 +3,8 @@
 
 use std::collections::HashSet;
 
-use sofya_panes::{Pane, entry, last};
+pub use sofya_panes::back::{before, last_awake};
+use sofya_panes::{Pane, back::after, entry};
 
 use crate::{far::machine_of, saved::Spot};
 
@@ -12,29 +13,9 @@ pub fn sessions_of(panes: &[Pane], shown: &HashSet<u32>) -> HashSet<String> {
     panes.iter().filter(|pane| shown.contains(&pane.number)).map(|pane| pane.session.clone()).collect()
 }
 
-/// The last window where somebody was that is `awake`, out of those that are `free`.
-pub fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<&Pane> {
-    let mut left: Vec<_> = panes.iter().filter(|pane| free(pane)).collect();
-    // The last one is nearly always awake, and to ask costs a call.
-    while let Some(pane) = last(left.iter().copied()) {
-        if awake(pane.number) {
-            return Some(pane);
-        }
-        left.retain(|other| other.number != pane.number);
-    }
-    None
-}
-
-/// After this one went to sleep: to where somebody was last, whichever tab or machine has it. If that's nowhere, to one where
-/// nobody was yet, such as what a command opened out of sight: of this session, or else of this machine.
+/// After this one went to sleep: to where somebody was last, whichever tab or machine has it, or else to one of this machine.
 pub fn after_sleep(panes: &[Pane], slept: &Pane, awake: impl Fn(u32) -> bool) -> Option<u32> {
-    let new = |free: &dyn Fn(&Pane) -> bool| {
-        panes.iter().find(|pane| pane.visited == 0 && pane.number != slept.number && free(pane) && awake(pane.number))
-    };
-    last_awake(panes, |pane| pane.number != slept.number, &awake)
-        .or_else(|| new(&|pane| pane.session == slept.session))
-        .or_else(|| new(&|pane| machine_of(pane.number) == machine_of(slept.number)))
-        .map(|pane| pane.number)
+    after(panes, slept, |pane| machine_of(pane.number) == machine_of(slept.number), awake)
 }
 
 /// After the last window of a session ended. With none awake, back to the session before this one, asleep.
@@ -47,14 +28,6 @@ pub fn after_end<'a>(
     let free = |pane: &Pane| !taken.contains(&pane.session);
     last_awake(panes, free, &awake)
         .or_else(|| entry(panes, &before?.find(panes)?.session, awake).filter(|pane| free(pane)))
-}
-
-/// Where somebody was before this session, whichever tab or machine has it: the first other one in the panel. One that
-/// sleeps wakes by this only when they all do.
-pub fn before(panes: &[Pane], session: &str, awake: impl Fn(u32) -> bool) -> Option<u32> {
-    let is_other = |pane: &Pane| pane.session != session;
-    let next = last_awake(panes, is_other, awake).or_else(|| last(panes.iter().filter(|pane| is_other(pane))));
-    next.map(|pane| pane.number)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ sends keys. There is one server for each shell, it outlives its window, and no p
 - [From the shell to the screen](#from-the-shell-to-the-screen)
 - [When a window is done](#when-a-window-is-done), and whom to call
 - [Another machine](#another-machine)
+- [In any other terminal](#in-any-other-terminal)
 - [Each system](#each-system)
 
 ## Why it's made this way
@@ -38,7 +39,7 @@ know. The price is code that stays for old servers.
 | --- | --- |
 | `wire` | what the two programs say to each other: requests in, frames out |
 | `panes` | the list of windows, awake or asleep, and how one starts and ends |
-| `cli` | the commands, such as `sofya ls` |
+| `cli` | the commands, such as `sofya ls`, and the window that `sofya attach` draws in any terminal |
 | `server` | `sofya-server`: the PTY, the emulator, and how keys are written for the program |
 | `window` | `sofya`: fonts, theme, keyboard and GPU |
 | `responsible` | makes the server the one that macOS asks about |
@@ -160,6 +161,19 @@ forward` would do it with one command, but that port outlives the tab, and Sofya
 
 On a Mac, what an `ssh` starts belongs to that login, where the keychain is closed. So a command that came by one has `launchd` start the server in
 the login on the screen. If macOS holds it for 2 seconds with a question, the command starts another by itself.
+
+## In any other terminal
+
+For the server `sofya attach` is one more window, by the same messages (`cli/src/attach.rs`). It gets frames, so no byte that a program wrote
+reaches that terminal: `draw.rs` keeps what the terminal shows, cell by cell, and writes only what changes. Terminals don't agree on how wide
+some characters are. After one of those it says where it is again and writes the rest of the row, so that a mistake stays in its cell.
+
+- One thread sleeps in `poll`, and never waits for the terminal. After every 2 kB it asks the terminal to say when it got there, and the third
+  frame waits for that. So a flood leaves little on its way, and `Ctrl+C` is seen soon on a slow link.
+- It asks what the terminal is and can do, and believes that before `TERM`.
+- However it ends, the terminal gets back what it had (`terminal.rs`). For `kill -9` a small shell script waits at the other end of a pipe.
+- Its tests put a terminal made of the same emulator at the other end of a PTY, and compare each cell with what the server sends to a
+  window. One does the same steps with `tmux attach`.
 
 ## Each system
 

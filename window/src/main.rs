@@ -90,14 +90,14 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
     let outcome = if arguments.is_empty() && sofya_cli::is_called_from_afar() {
-        Some(sofya_cli::called(None).unwrap_or_else(sofya_cli::refused))
+        Some(sofya_cli::go_to_last())
     } else {
         arguments.first().filter(|first| sofya_cli::is_command(first)).map(|_| sofya_cli::run(&arguments))
     };
     let show = match outcome {
         Some(sofya_cli::Outcome::Over(code)) => return code,
         Some(sofya_cli::Outcome::Show { pane, from }) => {
-            // Typed in a window that shows on another machine: it's the one to go there.
+            // Typed in a window that shows on another machine, or by `sofya attach` in another terminal: it's the one to go there.
             if from.is_some_and(is_elsewhere)
                 && let Some(sofya_cli::Outcome::Over(code)) = sofya_cli::called(Some(pane))
             {
@@ -112,7 +112,9 @@ fn main() -> ExitCode {
         Some(sofya_cli::Outcome::Visit(hop)) => {
             if sofya_cli::typed_in().is_some_and(is_elsewhere) {
                 let host = hop.host();
-                eprintln!("sofya: this window shows on another machine: go to {host} with ssh, and type sofya there");
+                eprintln!(
+                    "sofya: this window shows somewhere else, and not in the app here: go to {host} with ssh, and type sofya there"
+                );
                 return ExitCode::FAILURE;
             }
             Some(Wanted::Machine(hop))
@@ -130,7 +132,7 @@ fn main() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Whether no app here shows this pane, though somebody typed something in it.
+/// Whether no app here shows this pane, though somebody typed something in it: on another machine, or in another terminal.
 fn is_elsewhere(pane: u32) -> bool {
     List::open().is_ok_and(|list| door::ask(&door(&list), &Ask::Has(pane)) != Some(Ok(())))
 }

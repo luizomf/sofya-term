@@ -16,13 +16,13 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    termios::{OptionalActions, Termios, isatty, tcgetattr, tcsetattr},
+    termios::{OptionalActions, Termios, tcgetattr, tcsetattr},
 };
 use serde::{Deserialize, Serialize};
 use sofya_panes::{List, chance, make_private, replace, text};
 
 use crate::{
-    Failure,
+    Failure, has_terminal,
     orders::{Beginning, begin},
 };
 
@@ -51,14 +51,42 @@ fn folder(list: &List) -> PathBuf {
     list.state().join("asked")
 }
 
-/// Has the window that shows this terminal go on with this machine. False if it's no window of Sofya.
-pub fn come(list: &List, pane: Option<u32>) -> Result<bool, Failure> {
-    if !isatty(io::stdin()) || !isatty(io::stdout()) {
-        return Ok(false);
+/// What came of a call to the window that shows this terminal.
+pub enum Called {
+    /// It goes on with this machine.
+    Came,
+    /// It's no window of Sofya. With what came from the terminal meanwhile, its answers and whatever somebody typed.
+    Nobody(Vec<u8>),
+}
+
+/// Whether this terminal is a window of Sofya, as it says itself, whatever the variables say. With what came from it meanwhile.
+pub fn is_window() -> Result<(bool, Vec<u8>), Failure> {
+    let mut terminal = Raw::new()?;
+    let said = terminal.ask_who()?;
+    if said.contains(&CONTROL_C) {
+        return Err(Failure::Unheard);
     }
-    let terminal = Raw::new()?;
-    if !terminal.is_sofya()? {
-        return Ok(false);
+    terminal.keeps = true;
+    Ok((is_name_in(&said), said))
+}
+
+fn is_name_in(said: &[u8]) -> bool {
+    said.windows(NAME.len()).any(|bytes| bytes == NAME)
+}
+
+/// Has the window that shows this terminal go on with this machine.
+pub fn come(list: &List, pane: Option<u32>) -> Result<Called, Failure> {
+    if !has_terminal() {
+        return Ok(Called::Nobody(vec![]));
+    }
+    let mut terminal = Raw::new()?;
+    let said = terminal.ask_who()?;
+    if said.contains(&CONTROL_C) {
+        return Err(Failure::Unheard);
+    }
+    if !is_name_in(&said) {
+        terminal.keeps = true;
+        return Ok(Called::Nobody(said));
     }
     let folder = folder(list);
     make_private(&folder)?;
@@ -84,7 +112,7 @@ pub fn come(list: &List, pane: Option<u32>) -> Result<bool, Failure> {
         }
     }
     if fs::remove_file(&file).is_err() {
-        return Ok(true); // the window took it
+        return Ok(Called::Came); // the window took it
     }
     let why = "the window didn't come. It goes by an ssh of its own, which can ask nobody for a password, and only to the machine \
                that the ssh in front of it goes to. Where that window is, sofya --host HOST says what's wrong";
@@ -127,7 +155,11 @@ fn say(bytes: &[u8]) -> io::Result<()> {
 }
 
 /// The terminal, that gives each key as it comes and shows none, until this goes.
-struct Raw(Termios);
+struct Raw {
+    before: Termios,
+    /// What was typed and not read yet is for whoever has the terminal next.
+    keeps: bool,
+}
 
 impl Raw {
     fn new() -> io::Result<Self> {
@@ -135,7 +167,7 @@ impl Raw {
         let mut raw = before.clone();
         raw.make_raw();
         tcsetattr(io::stdin(), OptionalActions::Drain, &raw)?;
-        Ok(Self(before))
+        Ok(Self { before, keeps: false })
     }
 
     /// What was typed or answered within this time.
@@ -157,14 +189,15 @@ impl Raw {
         Ok(bytes.get(..read).unwrap_or_default().into())
     }
 
-    fn is_sofya(&self) -> io::Result<bool> {
+    /// All that came until it had answered, or said nothing for too long.
+    fn ask_who(&self) -> io::Result<Vec<u8>> {
         say(QUESTION)?;
         let end = Instant::now() + PATIENCE;
         let mut said = vec![];
         while Instant::now() < end {
             said.extend(self.read(MOMENT)?);
             if said.contains(&CONTROL_C) {
-                return Ok(false);
+                break;
             }
             // As in `ESC [ ? 62 ; 22 c`.
             let answer = said.windows(3).position(|bytes| bytes == b"\x1b[?").and_then(|at| said.get(at..));
@@ -172,7 +205,7 @@ impl Raw {
                 break;
             }
         }
-        Ok(said.windows(NAME.len()).any(|bytes| bytes == NAME))
+        Ok(said)
     }
 }
 
@@ -181,6 +214,7 @@ const NAME: &[u8] = b"(sofya ";
 
 impl Drop for Raw {
     fn drop(&mut self) {
-        let _ = tcsetattr(io::stdin(), OptionalActions::Flush, &self.0); // the terminal is gone
+        let how = if self.keeps { OptionalActions::Now } else { OptionalActions::Flush };
+        let _ = tcsetattr(io::stdin(), how, &self.before); // the terminal is gone
     }
 }

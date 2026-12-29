@@ -88,7 +88,10 @@ fn sofya_in_an_ssh_makes_its_tab_one_of_that_machine_and_its_prompt_is_there_on_
     app.say(&format!("text {SOFYA} --host cave 2> {}", said.display()));
     let read = || fs::read_to_string(&said).unwrap_or_default();
     until("its app, if it has one, isn't here", || read().ends_with('\n'), read);
-    assert_eq!(read(), "sofya: this window shows on another machine: go to cave with ssh, and type sofya there\n");
+    assert_eq!(
+        read(),
+        "sofya: this window shows somewhere else, and not in the app here: go to cave with ssh, and type sofya there\n"
+    );
     app.type_in("attach -t deep");
     app.until_tabs("and back in the other", &[&deep]);
     let _ = home;

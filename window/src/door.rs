@@ -43,7 +43,7 @@ pub enum Ask {
     Go { pane: u32, from: u32 },
     /// Shows a machine, by what an ssh needs to get there: see `Hop`.
     Visit(Vec<OsString>),
-    /// Whether a tab here shows this pane: all is well if one does.
+    /// Whether a tab here has this pane, and no other window shows it: all is well then.
     Has(u32),
 }
 

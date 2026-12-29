@@ -9,6 +9,7 @@ runs as you can already do almost anything as you, and a terminal makes that eas
 - [Less safe than in Ghostty](#less-safe-than-in-ghostty)
 - [Sofya on another machine](#sofya-on-another-machine), [tabs](#a-tab-of-another-machine),
   [clipboard](#what-another-machine-copies), [files](#files-for-another-machine) and [pages](#pages-of-another-machine) of another machine
+- [In a terminal that isn't Sofya's](#in-a-terminal-that-isnt-sofyas)
 - [Images](#images), [a file for zsh](#a-file-for-zsh), [who records the screen](#who-records-the-screen)
 - [On Linux](#on-linux)
 
@@ -121,6 +122,12 @@ before by the same `ssh`.
 
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
 any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell.
+
+## In a terminal that isn't Sofya's
+
+[`sofya attach`](using.md#in-any-other-terminal) asks that terminal to put in its clipboard what you select, and what a program in the window
+copies. A program can set its title and ring its bell too. Nothing else that it prints gets out of the window. The terminal, and whoever has that
+machine, sees all that you see and type, as with any `ssh`.
 
 ## Files for another machine
 

@@ -6,6 +6,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 mod pty;
+mod signals;
 
 pub use apart::{accept, alone, connect, output, pair, start};
 #[cfg(target_os = "linux")]
@@ -19,6 +20,7 @@ pub use mac::{
     terminal, write_before,
 };
 pub use pty::open_pty;
+pub use signals::{Signal, Signals};
 
 use std::{
     fs::{self, File},

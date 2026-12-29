@@ -7,6 +7,7 @@
 // The server changes the list too, and a panic there takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+pub mod back;
 mod conversation;
 pub mod files;
 mod list;

@@ -230,6 +230,11 @@ impl Tab {
         self.views.iter().any(|view| view.pane.number == pane)
     }
 
+    /// Whether whoever types there does it here.
+    pub fn is_here(&self, pane: u32) -> bool {
+        self.views.iter().any(|view| view.pane.number == pane && !view.is_elsewhere())
+    }
+
     pub fn rang(&self) -> bool {
         self.views.iter().any(|view| view.rang)
     }

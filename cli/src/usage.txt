@@ -20,7 +20,9 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
     new, new-session    [-dP] [-F FORMAT] [-s SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
     neww, new-window    [-dP] [-F FORMAT] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
     attach, attach-session [-t WINDOW]        shows it; alone, the last session you were in; also switchc, switch-client
-                                              (a tab that is only a terminal comes after any session)
+                                              (a tab that is only a terminal comes after any session).
+                                              A terminal that isn't Sofya's shows the window itself, as tmux does:
+                                              Control B d leaves it, and Control B ? has the other keys
     rename, rename-session [-t SESSION] NAME
     renamew, rename-window [-t WINDOW] NAME   an empty one goes back to what runs there
     swapw, swap-window  [-s WINDOW] [-t WINDOW]   they change places, and you stay in the one where you are
