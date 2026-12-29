@@ -4,12 +4,13 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    env,
     sync::{Mutex, PoisonError},
 };
 
 use cairo::{Antialias, FontOptions, Format, HintMetrics, HintStyle, ImageSurface};
 use pango::{
-    AttrFontFeatures, AttrList, FontDescription, FontMask, GlyphString, SCALE, Weight,
+    AttrFontFeatures, AttrList, FontDescription, FontMask, GlyphString, Language, SCALE, Weight,
     prelude::{FontExt as _, FontFaceExt as _, FontFamilyExt as _, FontMapExt as _},
 };
 
@@ -61,7 +62,17 @@ fn fonts() -> pango::Context {
         pangocairo::functions::context_set_font_options(&context, Some(&options));
     }
     context.set_round_glyph_positions(false);
+    let locale =
+        ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().find_map(|name| env::var(name).ok().filter(|it| !it.is_empty()));
+    context.set_language(Some(&Language::from_string(language(locale.as_deref().unwrap_or_default()))));
     context
+}
+
+/// Of this locale. Pango asks the C library, which knows none in a program that never told it to look, and with none any
+/// font will do for a script: Korean came in the parts of its letters.
+fn language(locale: &str) -> &str {
+    let language = locale.split(['.', '@']).next().unwrap_or_default();
+    if ["", "C", "POSIX"].contains(&language) { "en" } else { language }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +148,12 @@ impl Characters {
     }
 }
 
+/// This family, and after it what the desktop has for `monospace`. What a font lacks comes from the ones after it, and the
+/// system's order for one that it knows nothing of doesn't begin with those that keep to a grid.
+fn followed(family: &str) -> String {
+    format!("{family},monospace")
+}
+
 /// None when it's not installed: the system answers with another one.
 pub fn find(family: &str, size: f64) -> Option<Typeface> {
     let is_it = |found: &pango::FontFamily| found.name().eq_ignore_ascii_case(family);
@@ -144,7 +161,7 @@ pub fn find(family: &str, size: f64) -> Option<Typeface> {
         return None;
     }
     let mut description = FontDescription::new();
-    description.set_family(family);
+    description.set_family(&followed(family));
     Typeface::load(description, size)
 }
 
@@ -180,7 +197,9 @@ pub fn styled(base: &Typeface, bold: bool, italic: bool) -> Option<Typeface> {
         number(found.weight()).abs_diff(number(wanted))
     };
     let real = faces.iter().filter(|face| !face.is_synthesized()).map(pango::prelude::FontFaceExt::describe);
-    Typeface::load(real.filter(is_it).min_by_key(far)?, size(base))
+    let mut found = real.filter(is_it).min_by_key(far)?;
+    found.set_family(&followed(&family));
+    Typeface::load(found, size(base))
 }
 
 /// The same with another size, in pixels.
@@ -472,5 +491,16 @@ impl Canvas {
 fn done(drawn: Result<(), cairo::Error>) {
     if let Err(error) = drawn {
         eprintln!("a letter isn't whole: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locale_has_a_language_and_no_locale_is_english() {
+        let said = ["pt_BR.UTF-8", "sr_RS@latin", "ko", "C.UTF-8", "POSIX", ""].map(language);
+        assert_eq!(said, ["pt_BR", "sr_RS", "ko", "en", "en", "en"]);
     }
 }

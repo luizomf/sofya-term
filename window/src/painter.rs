@@ -808,10 +808,16 @@ mod tests {
         let height = painter.glyphs.height();
         let crowded = rows(&mut painter, &characters);
         assert!(painter.glyphs.height() > height, "they don't fit at first");
+        // Some fonts have letters a pixel taller than their cell, which show in the line beside theirs.
+        let edge = 2 * usize::from(painter.glyphs.metrics().cell[0]) * 80 * 4;
+        let inside = |row: &[u8]| row[edge..row.len() - edge].to_vec();
         for (row, alone) in crowded.iter().zip(characters.chunks(40)) {
             painter.glyphs = Glyphs::new(48.0);
             assert!(row.iter().any(|&level| level > 0 && level < 255), "there are letters in it");
-            assert!(*row == rows(&mut painter, alone)[0], "{alone:?} look the same with the others and without");
+            assert!(
+                inside(row) == inside(&rows(&mut painter, alone)[0]),
+                "{alone:?} look the same with the others and without"
+            );
         }
     }
 

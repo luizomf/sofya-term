@@ -415,6 +415,32 @@ mod tests {
         assert!(left >= 0 && right <= 2 * cell && right - left > cell * 3 / 2, "from {left} to {right}");
     }
 
+    /// Whatever draws one by its parts has a glyph for each.
+    #[test]
+    fn a_korean_syllable_is_one_letter() {
+        let font = font();
+        for text in ["한", "국", "어"] {
+            let (runs, _) = font.find(text, Style { room: Room::Wide, ..PLAIN });
+            assert_eq!(runs.iter().map(|run| run.glyphs.len()).sum::<usize>(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_apple_is_red_and_the_sea_is_blue() {
+        let font = font();
+        let sum = |text| {
+            let image = font.draw(text, Style { room: Room::Wide, ..PLAIN });
+            let pixels = image.pixels.as_chunks::<4>().0.iter();
+            pixels.fold([0_u32; 3], |[r, g, b], pixel| {
+                let [red, green, blue, _] = pixel.map(u32::from);
+                [r + red, g + green, b + blue]
+            })
+        };
+        let [[red, _, less], [little, _, blue]] = ["🍎", "🌊"].map(sum);
+        assert!(red > less * 3 / 2, "an apple with {red} of red and {less} of blue");
+        assert!(blue > little * 3 / 2, "a wave with {blue} of blue and {little} of red");
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn a_character_comes_from_the_font_that_ghostty_takes_it_from() {

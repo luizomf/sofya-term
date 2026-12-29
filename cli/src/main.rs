@@ -28,7 +28,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Outcome::Visit(hop) => {
-            eprintln!("sofya: this machine has no app to show {}: that takes a Mac", hop.host());
+            eprintln!("sofya: this machine has no app to show {}", hop.host());
             ExitCode::FAILURE
         }
     }
