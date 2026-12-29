@@ -155,6 +155,16 @@ impl Talk {
         }
     }
 
+    /// Waits for the prompt. A command is over before there's one, and what is typed in between the terminal shows by itself,
+    /// in front of it.
+    fn see_prompt(&mut self) {
+        let end = Instant::now() + PATIENCE;
+        while !self.capture(Part::Rows([None, None])).trim_end().ends_with("\n%") {
+            assert!(Instant::now() < end, "there's no prompt");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn capture(&mut self, part: Part) -> String {
         self.ask(&Request::Capture(Capture { part, joined: true, colored: false }));
         match self.hear() {
@@ -664,6 +674,7 @@ fn a_shell_has_one_prompt_after_the_width_changes() {
     let long = format!("print {}", "x".repeat(114));
     let going_on = "for each in 1 2; do\nprint this";
     for (line, wanted) in [(long.as_str(), vec![format!("% {long}")]), (going_on, vec![])] {
+        talk.see_prompt();
         window.ask(&Request::Text(if line == going_on { line.replace('\n', "\r") } else { line.into() }));
         thread::sleep(Duration::from_millis(500));
         let before = talk.capture(Part::Rows([None, None]));
@@ -676,6 +687,5 @@ fn a_shell_has_one_prompt_after_the_width_changes() {
         assert!(wanted.iter().all(|line| after.contains(line)), "{after}");
         assert!(after.contains("% seq 1 5\n1\n2\n3\n4\n5\n%"), "{after}");
         window.ask(&Request::Key(Key { ctrl: true, code: "KeyC".into(), plain: Some('c'), text: None, ..enter() }));
-        thread::sleep(Duration::from_millis(200));
     }
 }
