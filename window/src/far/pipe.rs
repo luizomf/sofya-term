@@ -18,7 +18,7 @@ use std::{
 
 use rustix::net::sockopt::set_socket_send_buffer_size;
 use sofya_cli::{BEAT, Greeting, hear};
-use sofya_wire::{Inbox, Request, pack, shared};
+use sofya_wire::{COMMANDS, Inbox, Request, pack, shared};
 
 use super::There;
 
@@ -34,6 +34,7 @@ enum Kind {
     Pixels,
     Clipboard,
     Selected,
+    Output,
     Risky,
     Asks,
     Other,
@@ -58,9 +59,9 @@ const KINDS: [Kind; 21] = [
     // What the commands hear.
     Kind::None,
     Kind::None,
+    Kind::Output, // Failed
     Kind::None,
-    Kind::None,
-    Kind::None,
+    Kind::Output, // Captured
     Kind::None,
     Kind::Asks,
     Kind::Other, // Scrolled
@@ -145,6 +146,7 @@ struct Guard {
     copies: u32,
     pastes: u32,
     selected: u32,
+    outputs: u32,
     /// Of pictures, in bytes, since the last screen.
     pixels: usize,
 }
@@ -157,6 +159,7 @@ impl Guard {
             Request::Copy => self.copies += 1,
             Request::Paste(_) => self.pastes += 1,
             Request::Selected => self.selected += 1,
+            Request::Capture(_) => self.outputs += 1,
             _ => {}
         }
     }
@@ -183,6 +186,7 @@ impl Guard {
             Some(Kind::Clipboard) => asked(&mut self.copies) || self.is_shown,
             Some(Kind::Risky) => asked(&mut self.pastes),
             Some(Kind::Selected) => asked(&mut self.selected),
+            Some(Kind::Output) => asked(&mut self.outputs),
             Some(Kind::Other) => true,
             Some(Kind::Asks) => self.is_shown,
             Some(Kind::None) | None => false, // the app has no use for the rest
@@ -197,6 +201,7 @@ fn send(mut app: &UnixStream, to: &Mutex<UnixStream>, guard: &Mutex<Guard>, vers
         match inbox.take()? {
             // `Seen` has to come before the first screen is asked for.
             Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen])?,
+            Some(Request::Capture(_)) if version < COMMANDS => {} // it would hang up
             Some(request) => {
                 guard.lock().unwrap_or_else(PoisonError::into_inner).note(&request);
                 write(to, &[request])?;
@@ -272,7 +277,7 @@ pub fn last_words(child: &mut Child) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Colors, Notice, Reply, Screen, Scrolled, Size};
+    use sofya_wire::{Capture, Colors, Notice, Part, Reply, Screen, Scrolled, Size};
 
     use super::*;
 
@@ -308,6 +313,12 @@ mod tests {
         }
         assert!(takes(guard, &risky) && takes(guard, &selected));
         assert!(!takes(guard, &risky) && !takes(guard, &selected), "once is enough");
+        let outputs = [Reply::Captured { text: "a".into(), is_cut: false }, Reply::Failed("a".into())];
+        for output in &outputs {
+            assert!(!takes(guard, output), "nor for this");
+            guard.note(&Request::Capture(Capture { part: Part::Output, joined: true, colored: false }));
+            assert!(takes(guard, output) && !takes(guard, output));
+        }
         let colors = Colors { foreground: [0; 3], background: [0; 3], cursor: [0; 3], palette: [[0; 3]; 16] };
         let size = Size { cols: 1, rows: 1, cell: [1, 1] };
         guard.note(&Request::Attach { size, colors: Box::new(colors) });

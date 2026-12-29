@@ -5,6 +5,7 @@
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
 mod calls;
+mod output;
 mod panel;
 mod sending;
 
@@ -165,6 +166,8 @@ pub struct TerminalWindow {
     /// What programs have to say to its user. The same.
     notices: Vec<notice::Notice>,
     signs: HashMap<u32, Sign>,
+    /// What it says for a moment, and until when.
+    remark: Option<(String, Instant)>,
     composing: String,
     pace: Option<LineWriter<File>>,
     /// The part of a column and of a line the wheel has moved so far.
@@ -265,6 +268,7 @@ impl TerminalWindow {
             left: vec![],
             notices: vec![],
             signs: HashMap::new(),
+            remark: None,
             composing: String::new(),
             pace: None,
             wheel: [0.0; 2],
@@ -810,6 +814,7 @@ impl TerminalWindow {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
+            News::Output(output) => self.take_output(&output, shows),
             // The last is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
@@ -991,6 +996,9 @@ impl TerminalWindow {
 
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
+        if pressed {
+            self.end_remark(true);
+        }
         if !self.is_in_bar() {
             let key = event.key_without_modifiers();
             let press = Press {
@@ -1108,6 +1116,7 @@ impl TerminalWindow {
             Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
             Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),
             Shortcut::Copy => self.send(&Request::Copy),
+            Shortcut::CopyOutput => self.copy_output(),
             Shortcut::Paste => self.paste(),
             Shortcut::Search => {
                 self.naming = None;
@@ -1270,6 +1279,7 @@ impl TerminalWindow {
     fn show_notice(&mut self) {
         let view = self.view();
         let notice = view.notice().or_else(|| self.sendings.note(view.pane.number)).or_else(|| view.silence());
+        let notice = notice.or_else(|| self.remark.as_ref().map(|(words, _)| words.clone()));
         self.chrome.show_notice(notice);
     }
 
@@ -1490,6 +1500,7 @@ impl TerminalWindow {
             .chain(self.chrome.due())
             .chain(self.retry)
             .chain(self.answer)
+            .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.panel.due())
             .chain(self.sendings.due())
             .min()

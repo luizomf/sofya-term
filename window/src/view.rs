@@ -14,7 +14,7 @@ use std::{
 };
 
 use sofya_panes::{Pane, readable};
-use sofya_wire::{Frame, Request, Size, Status};
+use sofya_wire::{COMMANDS, Frame, Request, Size, Status};
 
 use crate::{
     Outcome,
@@ -438,6 +438,11 @@ impl View {
         let programs = self.status.as_ref().map_or_default(|status| status.programs.as_slice());
         let (it, others): (Vec<_>, Vec<_>) = programs.iter().partition(takes);
         self.there.is_some() && !it.is_empty() && others.into_iter().all(is_beside)
+    }
+
+    /// Whether its server knows what the commands ask for.
+    pub fn knows_commands(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| link.version >= COMMANDS)
     }
 
     /// Asks its server for an answer, since the way there may be gone with nobody to say so. Until it comes `way` is shut.

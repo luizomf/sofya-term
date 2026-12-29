@@ -31,6 +31,8 @@ pub enum News {
     Taken,
     /// Text for the clipboard.
     Copied(String),
+    /// What the last command printed, and whether its beginning is lost, or why there's none.
+    Output(Result<(String, bool), String>),
     /// Text that waits for its user to say whether to paste it.
     Risky(String),
     /// The same, once they said yes, where the app doesn't stop for the answer.
@@ -57,6 +59,8 @@ pub enum News {
 pub struct Link {
     stream: UnixStream,
     writer: Writer,
+    /// The one to speak to its server.
+    pub version: u32,
 }
 
 impl Link {
@@ -68,7 +72,7 @@ impl Link {
         tell: impl Fn(News) + Send + 'static,
     ) -> Outcome<Self> {
         let writer = Writer::new(stream.try_clone()?)?;
-        let link = Self { stream, writer };
+        let link = Self { stream, writer, version };
         link.send(&Request::Hello(version));
         link.send(&Request::Watch);
         let (stream, frame) = (link.stream.try_clone()?, Arc::clone(frame));
@@ -120,6 +124,8 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             Some(Reply::Alternate(alternate)) => tell(News::Alternate(alternate)),
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Selected(text)) => tell(News::Selected(text)),
+            Some(Reply::Captured { text, is_cut }) => tell(News::Output(Ok((text, is_cut)))),
+            Some(Reply::Failed(why)) => tell(News::Output(Err(why))), // this asks for nothing else that does
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
@@ -132,9 +138,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             | Some(
                 Reply::Typed(_)
                 | Reply::Held
-                | Reply::Failed(_)
                 | Reply::Waited { .. }
-                | Reply::Captured { .. }
                 | Reply::Details(_)
                 | Reply::Reported { .. },
             ) => {}

@@ -20,6 +20,7 @@ use std::{
 mod empty;
 mod far;
 mod hung;
+mod output;
 mod respawn;
 
 use sofya_panes::{List, Pane};

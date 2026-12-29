@@ -578,6 +578,8 @@ struct Session<'a> {
     /// Where the last Enter was.
     given: Option<TrackedGridRef<'static>>,
     output: Printed,
+    /// The same, of the command before that one.
+    before: Printed,
     /// The line that somebody has begun in the window that shows this.
     line: Line,
     draft: Draft,
@@ -684,6 +686,7 @@ impl<'a> Session<'a> {
             printed_at: SystemTime::now(),
             given: None,
             output: Printed::default(),
+            before: Printed::default(),
             line: Line::None,
             draft: Draft::default(),
             has_text: false,
@@ -1141,7 +1144,7 @@ impl<'a> Session<'a> {
             }
             Request::Type(typing) => client.errand = Some(Errand::Type(typing, Instant::now())),
             Request::Wait(until) => client.errand = Some(Errand::Wait(until, Instant::now())),
-            Request::Capture(wanted) => client.tell(&self.capture(&wanted)?)?,
+            Request::Capture(wanted) => client.tell(&self.capture(&wanted, client)?)?,
             Request::Follow => client.follows = true,
         }
         Ok(())

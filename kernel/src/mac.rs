@@ -7,7 +7,7 @@ use std::{
     mem::MaybeUninit,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::{ffi::OsStringExt, fs::OpenOptionsExt},
+        unix::{ffi::OsStringExt, fs::OpenOptionsExt, net::UnixStream},
     },
     path::{Path, PathBuf},
     ptr,
@@ -104,6 +104,18 @@ pub fn members(group: u32) -> Vec<u32> {
     unsafe { libc::proc_listpgrppids(group, found.as_mut_ptr().cast(), room) };
     // As in `child`, those it didn't fill are 0.
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
+}
+
+/// The process at the other end of a socket of this machine, as it was when it connected.
+#[must_use]
+pub fn peer(stream: &UnixStream) -> Option<u32> {
+    let mut peer: libc::pid_t = 0;
+    let mut size = libc::socklen_t::try_from(size_of_val(&peer)).ok()?;
+    let to = (&raw mut peer).cast();
+    // SAFETY: the socket is open, and there's room for the number, of the size that it's told.
+    let failed =
+        unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, to, &raw mut size) };
+    if failed == 0 { peer.try_into().ok().filter(|peer| *peer != 0) } else { None }
 }
 
 /// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it

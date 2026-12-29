@@ -10,6 +10,7 @@ use std::{
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::OpenOptionsExt,
+            net::UnixStream,
         },
     },
     path::{Path, PathBuf},
@@ -84,6 +85,18 @@ pub fn takes_keys(pid: u32) -> bool {
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
     processes().into_iter().filter(|process| stat(*process).is_some_and(|stat| stat.group == group)).collect()
+}
+
+/// The process at the other end of a socket of this machine, as it was when it connected.
+#[must_use]
+pub fn peer(stream: &UnixStream) -> Option<u32> {
+    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut size = libc::socklen_t::try_from(size_of_val(&peer)).ok()?;
+    let to = (&raw mut peer).cast();
+    // SAFETY: the socket is open, and there's room for the three numbers, of the size that it's told.
+    let failed =
+        unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, to, &raw mut size) };
+    if failed == 0 { peer.pid.try_into().ok().filter(|peer| *peer != 0) } else { None }
 }
 
 /// The arguments (`argv`) that a process of this user was started with, its own name first.

@@ -192,6 +192,7 @@ ssh, `type --enter` types nothing and says so, and there's `--text`, for somethi
 - `type --enter` doesn't type while a command runs, which would get it: `wait-window` first.
 - An agent that leaves a server running in the background never says that it's done. A `--timeout` is the way out.
 - An `exec zsh` starts one that marks nothing, and the window is silent from then on. Opening another is the way back.
+- Typed in the window that it's about, `sofya capture-pane --output` gives what the command before it printed.
 - What `--output` gives has each line whole, however narrow the window. When its beginning is lost, since a window keeps the last
   10,000 lines, it says so in its errors. It ends with a `%` when the command printed no line break at its end: that's zsh's.
 
@@ -346,6 +347,7 @@ These are the keys of a Mac. [On Linux](linux.md#keys) Control and Shift stand f
 | | |
 | --- | --- |
 | Command C, Command V | copy, paste |
+| Shift Command C | copy [what the last command printed](#what-the-last-command-printed) |
 | Command A | select everything, with what scrolled away, or what you typed in a search or a name |
 | Command K | empty the screen, and forget what scrolled away |
 | Command F | look for something, on the screen and in what scrolled away |
@@ -385,6 +387,13 @@ The Option key on the left is Alt for programs.
 A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
 as Neovim does. Not through tmux, which would make an Alt of it, and spoil the line at a prompt. Command P,
 Shift Command P and Shift Command S never get there: they're the panel's.
+
+### What the last command printed
+
+Shift Command C copies all of it, with nothing selected and however far it scrolled away, and the window says for a moment how many
+lines that is. While the command still runs it's what it printed so far. The clipboard stays as it was when there's nothing to copy, and
+the window says why: the command printed nothing, a program has the whole screen, or nothing marks where a command begins, as in
+bash and in an ssh. zsh and fish do. `sofya capture-pane --output` prints the same, for a file or another program.
 
 ## Tabs and the title bar
 

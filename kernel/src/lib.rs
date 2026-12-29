@@ -7,11 +7,12 @@ mod mac;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Changes, Notices, arguments, beside, child, cwd, foreground, members, program, takes_keys, write_before,
+    Changes, Notices, arguments, beside, child, cwd, foreground, members, peer, program, takes_keys, write_before,
 };
 #[cfg(target_os = "macos")]
 pub use mac::{
-    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, program, takes_keys, write_before,
+    Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys,
+    write_before,
 };
 
 use std::{
@@ -67,7 +68,7 @@ fn takes_keys_from(terminal: &File) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process::Command, sync::mpsc, thread, time::Duration};
+    use std::{env, os::unix::net::UnixStream, process::Command, sync::mpsc, thread, time::Duration};
 
     use super::*;
 
@@ -124,6 +125,12 @@ mod tests {
         sleep.wait().unwrap();
         assert_eq!((cwd(sleep.id()), program(sleep.id()), foreground(sleep.id())), (None, None, None), "it's gone");
         fs::remove_dir(&place).unwrap();
+    }
+
+    #[test]
+    fn a_socket_tells_which_process_is_at_the_other_end() {
+        let (one, _other) = UnixStream::pair().unwrap();
+        assert_eq!(peer(&one), Some(std::process::id()));
     }
 
     #[test]

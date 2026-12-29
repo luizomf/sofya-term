@@ -12,6 +12,7 @@ mod files;
 mod going;
 mod leaves;
 mod matrix;
+mod output;
 mod refused;
 mod respawn;
 

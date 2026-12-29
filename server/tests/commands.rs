@@ -22,6 +22,8 @@ use sofya_wire::{
 
 #[path = "commands/drafts.rs"]
 mod drafts;
+#[path = "commands/outputs.rs"]
+mod outputs;
 #[path = "commands/reports.rs"]
 mod reports;
 

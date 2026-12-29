@@ -19,7 +19,7 @@ use sofya_wire::{COMING, Capture, Details, How, Key, Part, Reply, Step, Stop, Ty
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
-    client::Errand,
+    client::{Client, Errand},
     draft::{self, Draft, Shown},
     keys::gives,
     outgoing::Given,
@@ -114,7 +114,8 @@ impl Session<'_> {
         match mark {
             Mark::Output => {
                 self.given = words::mark(&self.terminal)?;
-                self.output = Printed { from: words::mark(&self.terminal)?, to: None };
+                let output = Printed { from: words::mark(&self.terminal)?, to: None };
+                self.before = mem::replace(&mut self.output, output);
             }
             Mark::End(_) => {
                 self.expands = false; // until it says so again
@@ -184,11 +185,15 @@ impl Session<'_> {
         tty.is_ok_and(|tty| ioctl_fionread(&tty).is_ok_and(|unread| unread > 0))
     }
 
+    /// Whether what runs gets each line whole, as those that have no prompt of their own do.
+    fn gives_lines(&self) -> bool {
+        tcgetattr(&self.pty).is_ok_and(|tty| tty.local_modes.contains(LocalModes::ICANON))
+    }
+
     /// Somebody types by hand.
     pub(super) fn begin_line(&mut self) {
         // To ask at each letter is only worth it while the shell isn't the one that reads.
-        let cooked = || tcgetattr(&self.pty).is_ok_and(|tty| tty.local_modes.contains(LocalModes::ICANON));
-        self.line = if self.turn.edits() || cooked() { Line::Begun } else { Line::Taken };
+        self.line = if self.turn.edits() || self.gives_lines() { Line::Begun } else { Line::Taken };
     }
 
     /// Somebody typed by hand, and perhaps a `\` at the end.
@@ -443,14 +448,35 @@ impl Session<'_> {
         }
     }
 
-    pub(super) fn capture(&self, wanted: &Capture) -> Outcome<Reply> {
-        Ok(match words::capture(&self.terminal, wanted, &self.output)? {
+    pub(super) fn capture(&self, wanted: &Capture, client: &Client) -> Outcome<Reply> {
+        let found = words::capture(&self.terminal, wanted, &self.output)?;
+        let is_empty = found.as_ref().is_some_and(|(text, _)| text.is_empty());
+        // Typed here, it's the last command by itself, and whoever typed it means the one before.
+        if wanted.part == Part::Output && is_empty && self.output.to.is_none() && self.is_in_front(client) {
+            return Ok(match words::capture(&self.terminal, wanted, &self.before)? {
+                Some((text, is_cut)) => Reply::Captured { text, is_cut },
+                None => Reply::Failed("no command printed anything here before this one".into()),
+            });
+        }
+        // An ssh, or a shell inside: to this one all that was done there is what a command printed, and nobody at its prompt means that.
+        let is_going = found.is_some() && self.output.to.is_none();
+        if wanted.part == Part::Output && client.attached.is_some() && is_going && !self.gives_lines() {
+            return Ok(Reply::Failed("what runs there doesn't mark where an output begins".into()));
+        }
+        Ok(match found {
             Some((text, is_cut)) => Reply::Captured { text, is_cut },
             None if self.terminal.active_screen()? == Screen::Alternate && wanted.part == Part::Output => {
                 Reply::Failed("a program has the whole screen, and not a command's output".into())
             }
             None => Reply::Failed("the shell there didn't mark where a command's output begins".into()),
         })
+    }
+
+    /// Whether whoever asks is the program in front here, or a part of it.
+    fn is_in_front(&self, client: &Client) -> bool {
+        let front = tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok());
+        let front = front.map_or_default(sofya_kernel::members);
+        sofya_kernel::peer(&client.stream).is_some_and(|peer| front.contains(&peer))
     }
 
     /// Tells those who follow how it is, if that changed, and not faster than they need.

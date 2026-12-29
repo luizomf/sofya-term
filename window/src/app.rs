@@ -799,6 +799,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::rest);
             self.windows.iter_mut().for_each(TerminalWindow::retry);
             self.windows.iter_mut().for_each(TerminalWindow::look_for_answer);
+            self.windows.iter_mut().for_each(|window| window.end_remark(false));
             self.list.write_visits();
             self.windows.iter_mut().for_each(TerminalWindow::settle);
             self.windows.iter_mut().for_each(TerminalWindow::follow_sendings);

@@ -17,6 +17,8 @@ pub const HINTS: [&str; 3] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
+    /// What the last command printed.
+    CopyOutput,
     Paste,
     SelectAll,
     /// Empties the screen and what scrolled away.
@@ -74,7 +76,7 @@ pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut>
 /// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the
 /// panel come and go.
 const fn may_repeat(shortcut: Shortcut) -> bool {
-    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll | Shortcut::Panel | Shortcut::Pin)
+    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll | Shortcut::Panel | Shortcut::Pin | Shortcut::CopyOutput)
 }
 
 /// What a letter with Command does when there's no window to take it.
@@ -96,6 +98,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("t") if command && modifiers.shift_key() => Shortcut::Reopen,
         // S as in sidebar.
         Logical::Character("s" | "p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
+        Logical::Character("c") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::CopyOutput,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
@@ -382,6 +385,7 @@ mod tests {
         let find = |key: &str, modifiers| find_shortcut(&Logical::Character(key.into()), modifiers);
         let command = ModifiersState::SUPER;
         assert_eq!(find("c", command), Some(Shortcut::Copy));
+        assert_eq!(find("c", command | ModifiersState::SHIFT), Some(Shortcut::CopyOutput));
         assert_eq!(find("c", ModifiersState::CONTROL), None, "which interrupts");
         assert_eq!(find("c", ModifiersState::ALT), None);
         assert_eq!(find("=", command | ModifiersState::SHIFT), Some(Shortcut::Bigger), "typed as a +");
@@ -433,7 +437,7 @@ mod tests {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }
         for (key, shortcut) in
-            [("w", Shortcut::End), ("t", Shortcut::Reopen), ("d", Shortcut::Bar), ("h", Shortcut::PreviousTab)]
+            [("w", Shortcut::End), ("t", Shortcut::Reopen), ("c", Shortcut::CopyOutput), ("h", Shortcut::PreviousTab)]
         {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
