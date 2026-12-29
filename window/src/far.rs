@@ -411,6 +411,12 @@ impl Far {
         Ok(id)
     }
 
+    /// The number of the order to close this window that its machine has yet to answer, if there's one. Until then nobody knows if
+    /// it's still there.
+    pub fn closing(&self, pane: u32) -> Option<u64> {
+        self.with(machine_of(pane)?, |machine| machine.closing(number(pane)))?
+    }
+
     /// Changes what's known of a window before its machine says so, for what somebody is looking at.
     pub fn note(&self, pane: u32, change: impl FnOnce(&mut Pane)) {
         if let Some(slot) = machine_of(pane) {
@@ -754,6 +760,12 @@ impl Machine {
     /// Whether somebody is to follow it: a tab has a window of it, or is about to, or it has yet to hear what to close.
     fn is_followed(&self) -> bool {
         self.is_used || !self.owed.is_empty()
+    }
+
+    /// See `Far::closing`. One that it was never told, as there's no way to it, is no reason to wait.
+    fn closing(&self, window: u32) -> Option<u64> {
+        let closes = |order: &Order| matches!(order, Order::Close(number) | Order::LetGo(number) if *number == window);
+        self.owed.iter().find(|(id, order)| closes(order) && self.reach.asked.contains(id)).map(|(id, _)| *id)
     }
 
     /// Tells it that somebody is here.
@@ -1185,6 +1197,16 @@ mod tests {
         assert!(machine.owed.is_empty());
         assert_eq!(ids(machine.take_answers(answers(&[5, 6]))), [5], "and each has one answer");
         assert!(machine.reach.asked.is_empty());
+    }
+
+    #[test]
+    fn a_window_is_closing_until_its_machine_says_how_that_went() {
+        let mut machine = Machine::default();
+        machine.owed.extend([(5, Order::Close(1)), (6, Order::LetGo(2)), (7, Order::Close(3))]);
+        machine.reach.asked = BTreeSet::from([4, 5, 6]);
+        assert_eq!([1, 2, 3, 4].map(|window| machine.closing(window)), [Some(5), Some(6), None, None]);
+        machine.take_answers(vec![Answer { id: 5, ..Answer::default() }]);
+        assert_eq!(machine.closing(1), None);
     }
 
     #[test]

@@ -86,6 +86,11 @@ impl Shells {
         self.far()?.order(pane, order(far::number(pane)))
     }
 
+    /// See `Far::closing`.
+    pub fn closing(&self, pane: u32) -> Option<u64> {
+        self.far.as_ref()?.closing(pane)
+    }
+
     /// Whether a tab was of a machine at the end of this way before.
     pub fn went(&self, way: &[Hop]) -> bool {
         self.far.as_ref().is_some_and(|far| far.went(way))

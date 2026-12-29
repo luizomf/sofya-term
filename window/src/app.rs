@@ -477,10 +477,10 @@ impl App {
     /// speak for the one that does.
     fn tell_tabs(&self) {
         if self.keeper.is_some() {
-            // Those that it found and was not asked to show, too.
+            // Those that it found and was not asked to show, too, and those on their way back.
             let found = self.saved.windows.iter().flat_map(|window| &window.tabs).flat_map(SavedTab::panes);
             let through = self.tabs().flat_map(|tab| tab.through.iter().copied());
-            self.list.tell_tabs(&self.had().chain(found).collect(), &through.collect());
+            self.list.tell_tabs(&self.had().chain(found).chain(self.coming_back()).collect(), &through.collect());
         }
     }
 
@@ -582,6 +582,9 @@ impl App {
     fn reopen(&mut self, events: &ActiveEventLoop, mut closed: Closed) -> Outcome<bool> {
         let machines = closed.window.tabs.iter().filter_map(|tab| machine_of(tab.pane));
         machines.for_each(|machine| self.list.expect(machine, true));
+        if self.has_to_wait_for_its_end(&closed) {
+            return Ok(true);
+        }
         let mut panes = self.list.read()?;
         let taken = self.sessions();
         // It may have another name by now, or another window in front.

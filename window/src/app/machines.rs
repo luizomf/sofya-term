@@ -78,6 +78,28 @@ impl App {
         true
     }
 
+    /// The same for one whose machine is still closing what the tab left: it's in the list until that's done, and a tab with it
+    /// would go as soon as it came. The machine hears that it has a tab again, and ends it no more if it's not too late.
+    pub(super) fn has_to_wait_for_its_end(&mut self, closed: &Closed) -> bool {
+        let mut tabs = closed.window.tabs.iter();
+        let Some((tab, id)) = tabs.find_map(|tab| Some(tab.pane).zip(self.list.closing(tab.pane))) else {
+            return false;
+        };
+        let then = Then::Reopen(closed.clone());
+        self.waiting.insert(id, Wait { machine: machine_of(tab), then, caller: None });
+        self.stale = true;
+        true
+    }
+
+    /// The windows of what is about to come back.
+    pub(super) fn coming_back(&self) -> impl Iterator<Item = u32> {
+        let tabs = self.waiting.values().flat_map(|wait| match &wait.then {
+            Then::Reopen(closed) => closed.window.tabs.as_slice(),
+            _ => &[],
+        });
+        tabs.flat_map(SavedTab::panes)
+    }
+
     /// Begins another shell for one that ended when its tab was closed, in its folder. The tab comes back with that one.
     pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str) -> Outcome<()> {
         let folder = (!folder.is_empty()).then(|| folder.into());
@@ -159,6 +181,8 @@ impl App {
                         give_up(&why);
                         Ok(())
                     }
+                    // The way to it is gone, and it comes back with what was known.
+                    Some(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
                     Some(wrong) => {
                         if let Then::Replace { closed, .. } = wait.then {
                             self.keep_closed(closed); // for another try
