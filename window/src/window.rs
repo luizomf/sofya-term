@@ -4,7 +4,9 @@
 //! hundreds of megabytes ready for an app that keeps drawing, and gives them back about a
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
+mod calls;
 mod panel;
+mod sending;
 
 use std::{
     collections::HashMap,
@@ -14,13 +16,11 @@ use std::{
     ops::RangeInclusive,
     path::Path,
     slice,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use calls::is_by_hand;
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
 use winit::{
@@ -53,7 +53,7 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
-    sending::{self, Sendings, Way},
+    sending::Sendings,
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
@@ -336,113 +336,6 @@ impl TerminalWindow {
             self.note_enter(&request);
             self.send(&request);
             self.show_notice(); // what went wrong before was read
-        }
-    }
-
-    /// Pastes these, which may have to go to another machine first: nothing there could open a file of this one.
-    fn give_pieces(&mut self, pieces: Vec<Piece>) {
-        match sending::loads(&pieces).filter(|_| far::machine_of(self.view().pane.number).is_some()) {
-            Some(loads) => self.send_there(pieces, loads),
-            None => self.give(Request::Paste(system::typed(&pieces))),
-        }
-    }
-
-    /// Has the machine of the window that shows get these, and pastes there where they are once it has them.
-    fn send_there(&mut self, pieces: Vec<Piece>, loads: Vec<Load>) {
-        static COUNT: AtomicU64 = AtomicU64::new(1);
-        let view = self.view();
-        if view.notice().is_some() {
-            return; // as for what's typed
-        }
-        let (pane, host) = (view.pane.number, view.host().unwrap_or_default());
-        let (id, tell) = (COUNT.fetch_add(1, Ordering::Relaxed), teller(&self.proxy));
-        let names = [sending::name(&loads), host.to_owned()];
-        if self.coming.takes(pane) {
-            self.sendings.refuse(pane, &names, "the new window isn't there yet");
-        } else {
-            match self.list.send_files(pane, loads, move |how| tell(AppEvent::Sent(id, how))) {
-                Ok(courier) => self.sendings.begin(id, pane, names, pieces, courier),
-                Err(why) => self.sendings.refuse(pane, &names, &why.to_string()),
-            }
-        }
-        self.show_notice();
-    }
-
-    /// Whether what has this number is on its way from here.
-    pub fn waits_for(&self, id: u64) -> bool {
-        self.sendings.has(id)
-    }
-
-    /// It's there, or it won't be.
-    pub fn take_sent(&mut self, id: u64, how: Result<Vec<String>, String>) {
-        self.sendings.end(id, how);
-        self.follow_sendings();
-    }
-
-    fn view_of(&mut self, pane: u32) -> Option<&mut View> {
-        self.tabs.iter_mut().flat_map(|tab| &mut tab.views).find(|view| view.pane.number == pane)
-    }
-
-    /// Does what's due for what is on its way: gives windows what they waited for, and shows how much has gone.
-    pub fn follow_sendings(&mut self) {
-        if self.sendings.is_empty() {
-            return;
-        }
-        for pane in self.sendings.look() {
-            if let Some(view) = self.view_of(pane) {
-                view.ask();
-            }
-        }
-        let views: Vec<_> = self.tabs.iter().flat_map(|tab| &tab.views).collect();
-        let free = self
-            .sendings
-            .go_on(|pane| views.iter().find(|view| view.pane.number == pane).map_or(Way::Gone, |view| view.way()));
-        for (view, requests) in free.iter().filter_map(|(pane, requests)| {
-            views.iter().find(|view| view.pane.number == *pane).map(|view| (view, requests))
-        }) {
-            for request in requests {
-                view.send(request);
-                if keys::is_enter(request) {
-                    self.given.push(view.pane.number); // it's theirs, though it waited
-                }
-            }
-        }
-        self.show_notice();
-    }
-
-    /// What comes of an Enter is for whoever pressed it: see `calls.rs`.
-    fn note_enter(&mut self, request: &Request) {
-        if keys::is_enter(request) {
-            self.given.push(self.view().pane.number);
-        }
-    }
-
-    pub fn take_given(&mut self) -> Vec<u32> {
-        mem::take(&mut self.given)
-    }
-
-    pub fn take_notices(&mut self) -> Vec<notice::Notice> {
-        mem::take(&mut self.notices)
-    }
-
-    pub fn take_left(&mut self) -> Vec<u32> {
-        mem::take(&mut self.left)
-    }
-
-    fn note_leaving(&mut self) {
-        self.left.extend(self.eyes().map(|(pane, _)| pane));
-    }
-
-    /// The window that somebody has in front of them, and when they last did something here. None if they're elsewhere.
-    pub fn eyes(&self) -> Option<(u32, Instant)> {
-        (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.view().pane.number, self.touched))
-    }
-
-    /// Shows what agents do, in the windows where there's something to say of that.
-    pub fn show_signs(&mut self, signs: &HashMap<u32, Sign>) {
-        if self.signs != *signs && !self.is_empty() {
-            self.signs.clone_from(signs);
-            self.name(false);
         }
     }
 
@@ -946,41 +839,6 @@ impl TerminalWindow {
             self.insert_in_bar(&system::typed(&pieces));
         } else {
             self.take_dropped(pieces);
-        }
-    }
-
-    /// Whether this key is for what goes to another machine: Control V, where a program there would look for a picture in the
-    /// clipboard of that machine, and Escape, as long as there's something to give up on. Control C gives up on all of it, and
-    /// goes there as always.
-    fn is_for_sending(&mut self, event: &KeyEvent) -> bool {
-        let (pane, modifiers) = (self.view().pane.number, self.modifiers);
-        if modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
-            let gave_up = self.sendings.give_up(pane);
-            self.follow_sendings();
-            return gave_up;
-        }
-        if modifiers != ModifiersState::CONTROL {
-            return false;
-        }
-        match event.key_without_modifiers().as_ref() {
-            Key::Character("c") => {
-                self.sendings.forget(pane);
-                false
-            }
-            Key::Character("v") if self.view().seeks_pictures_there() => {
-                let pieces = system::copied();
-                // A file that is no picture may come with one of its icon.
-                let picture = || sending::loads(&pieces).is_none().then(system::copied_picture).flatten();
-                if let Some(loads) = sending::pictures(&pieces) {
-                    self.send_there(pieces, loads);
-                } else if let Some(picture) = picture() {
-                    self.send_there(vec![], vec![Load::Picture(picture)]);
-                } else {
-                    return false; // it says itself that there's none
-                }
-                true
-            }
-            _ => false,
         }
     }
 
@@ -1643,19 +1501,6 @@ fn teller(proxy: &EventLoopProxy<AppEvent>) -> impl Fn(AppEvent) + Clone + Send 
     move |told| {
         let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
     }
-}
-
-/// Whether somebody is there, to do this.
-const fn is_by_hand(event: &WindowEvent) -> bool {
-    matches!(
-        event,
-        WindowEvent::KeyboardInput { is_synthetic: false, .. }
-            | WindowEvent::Ime(Ime::Commit(_) | Ime::Preedit(..))
-            | WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::CursorMoved { .. }
-            | WindowEvent::Focused(true)
-    )
 }
 
 /// Never zero, which nothing can be painted on.

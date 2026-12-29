@@ -1,5 +1,6 @@
 //! The windows, all in one process: a Mac gives each process an icon in the Dock.
 
+mod calls;
 mod come;
 mod machines;
 
@@ -16,7 +17,7 @@ use machines::{Then, Wait};
 use rustix::process::{Pid, getppid};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
-use sofya_panes::{List, Pane, index, is_plain};
+use sofya_panes::{List, Pane};
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -27,14 +28,14 @@ use winit::{
 use crate::{
     Outcome, back,
     build::Build,
-    calls::{self, Calls, Heard},
+    calls::Calls,
     door::{self, Ask, Caller, door},
     far::{self, machine_of},
     keys::{Shortcut, without_window},
     leftover::Leftovers,
     link::News,
     memory,
-    notice::{self, Board, Notice, Room},
+    notice::Board,
     painter::Gpu,
     quit::{Fate, before_quitting, end_leftovers, end_same},
     report,
@@ -43,8 +44,7 @@ use crate::{
     settings,
     shells::Shells,
     system,
-    tab::{AppEvent, Tab, one_line},
-    view::{MOMENT, View},
+    tab::{AppEvent, Tab},
     window::TerminalWindow,
 };
 
@@ -421,102 +421,6 @@ impl App {
         self.follow_agents(&panes);
         self.follow_list(&panes, asked);
         Ok(())
-    }
-
-    /// Hears what the program in each window that is awake does, with a tab or without one.
-    fn follow_agents(&mut self, panes: &[Pane]) {
-        for (pane, details) in self.list.details() {
-            let was_there = || panes.iter().any(|one| one.number == pane && one.visited > 0);
-            if details.is_some() {
-                self.calls.meet(pane, was_there(), Instant::now());
-            }
-            self.hear_agent(pane, details.map(Heard::Does));
-        }
-        for (pane, word) in self.list.take_words() {
-            self.hear_agent(pane, Some(Heard::Word(word)));
-        }
-        for &Pane { number, visited, .. } in panes.iter().filter(|pane| machine_of(pane.number).is_none()) {
-            if self.followed.contains(&number) {
-                continue;
-            }
-            let proxy = self.proxy.clone();
-            // It fails when the app is leaving, and nobody is left to call.
-            let tell = move |heard| drop(proxy.send_event(AppEvent::Agent(number, heard)));
-            match calls::follow(self.list.here(), number, tell) {
-                Ok(true) => {
-                    self.followed.insert(number);
-                    self.calls.meet(number, visited > 0, Instant::now());
-                }
-                Ok(false) => {}
-                Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
-            }
-        }
-    }
-
-    fn hear_agent(&mut self, pane: u32, heard: Option<Heard>) {
-        match heard {
-            Some(heard) => self.calls.hear(pane, heard, Instant::now()),
-            None => self.calls.forget(pane),
-        }
-    }
-
-    /// Takes what its user did in the windows: what they gave to an agent, and what they had in front of them.
-    fn note_hands(&mut self) {
-        for window in &mut self.windows {
-            for pane in window.take_left() {
-                self.calls.see(pane, Instant::now());
-                self.board.see(pane, Instant::now());
-            }
-            for pane in window.take_given() {
-                self.calls.give(pane, Instant::now());
-            }
-        }
-    }
-
-    /// Calls its user for the agents that ended or need them, where nobody looks, and marks those.
-    fn look_after_agents(&mut self) {
-        self.note_hands();
-        let now = Instant::now();
-        let eyes: HashMap<_, _> = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
-        for (pane, touched) in &eyes {
-            self.board.see(*pane, *touched);
-        }
-        let said: Vec<_> = self.windows.iter_mut().flat_map(TerminalWindow::take_notices).collect();
-        let calls = self.calls.look(&eyes, now);
-        let calls: Vec<_> = calls.into_iter().filter_map(|(pane, what)| self.call(pane, &what)).collect();
-        for notice in said.into_iter().chain(calls) {
-            self.board.add(notice, now);
-            self.show_notice(now);
-        }
-        self.show_notice(now); // one that waited
-        let signs = self.calls.signs();
-        self.windows.iter_mut().for_each(|window| window.show_signs(&signs));
-    }
-
-    /// Shows what there is to show, if the screen is its user's alone.
-    fn show_notice(&mut self, now: Instant) {
-        let Some((notice, loud)) = self.board.take(Room::now, now) else { return };
-        notice::show(&notice, loud);
-        if notice.calls {
-            self.windows.first().into_iter().for_each(TerminalWindow::jump);
-        }
-    }
-
-    /// What to tell its user of an agent there. The window may have no tab, and then nothing here knows what it's called.
-    fn call(&self, pane: u32, what: &str) -> Option<Notice> {
-        let panes = self.list.read().unwrap_or_default();
-        let pane = panes.iter().find(|one| one.number == pane)?;
-        let mut view = View::new(pane.clone());
-        let known = self.list.known(pane.number);
-        let status = known.as_ref().and_then(|known| known.status.clone());
-        if let Some(status) = status.or_else(|| self.list.status_within(pane.number, MOMENT)) {
-            view.note(status);
-        }
-        let named = || format!("{}:{} · {}", far::name(&pane.session), index(&panes, pane), view.label());
-        let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
-        let place = known.map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
-        let subtitle = view.own_title().unwrap_or_default().into();
-        Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
     }
 
     /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells

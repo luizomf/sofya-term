@@ -74,6 +74,9 @@ The app outlives its windows: `app.rs` has them all, and grants the `Wish` that 
 `sofya` that somebody types, and `build.rs` knows when a new build took the place of the one that runs. `calls.rs` decides when an agent is
 reason to call the user, with no window and no clock.
 
+What a feature does to the window around it goes in `window/<feature>.rs`, and to the app in `app/<feature>.rs`, each in an `impl` of
+its own. `window.rs` and `app.rs` keep what all the features share.
+
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.
 
