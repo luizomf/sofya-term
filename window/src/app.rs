@@ -17,7 +17,6 @@ use rustix::process::{Pid, getppid};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
 use sofya_panes::{List, Pane, index, is_plain};
-use sofya_wire::Details;
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -28,13 +27,13 @@ use winit::{
 use crate::{
     Outcome, back,
     build::Build,
-    calls::{self, Calls},
+    calls::{self, Calls, Heard},
     door::{self, Ask, Caller, door},
     far::{self, machine_of},
     keys::{Shortcut, without_window},
     leftover::Leftovers,
     link::News,
-    memory,
+    memory, notice,
     painter::Gpu,
     quit::{Fate, before_quitting, end_leftovers, end_same},
     report,
@@ -51,9 +50,6 @@ use crate::{
 /// After the list changed, for what else is about to: many windows may end at once, and a server makes its
 /// socket a moment before it answers there.
 const TOGETHER: Duration = Duration::from_millis(20);
-
-/// A Mac that nobody touched for so long makes no sound: its user is asleep, or in another room.
-const EMPTY_ROOM: Duration = Duration::from_mins(30);
 
 /// A window of this machine, whichever.
 const HERE: u32 = 0;
@@ -427,34 +423,54 @@ impl App {
     /// Hears what the program in each window that is awake does, with a tab or without one.
     fn follow_agents(&mut self, panes: &[Pane]) {
         for (pane, details) in self.list.details() {
-            self.hear_agent(pane, details);
+            let was_there = || panes.iter().any(|one| one.number == pane && one.visited > 0);
+            if details.is_some() {
+                self.calls.meet(pane, was_there(), Instant::now());
+            }
+            self.hear_agent(pane, details.map(Heard::Does));
         }
-        for number in panes.iter().map(|pane| pane.number).filter(|pane| machine_of(*pane).is_none()) {
+        for (pane, word) in self.list.take_words() {
+            self.hear_agent(pane, Some(Heard::Word(word)));
+        }
+        for &Pane { number, visited, .. } in panes.iter().filter(|pane| machine_of(pane.number).is_none()) {
             if self.followed.contains(&number) {
                 continue;
             }
             let proxy = self.proxy.clone();
             // It fails when the app is leaving, and nobody is left to call.
-            let tell = move |details| drop(proxy.send_event(AppEvent::Does(number, details)));
+            let tell = move |heard| drop(proxy.send_event(AppEvent::Agent(number, heard)));
             match calls::follow(self.list.here(), number, tell) {
-                Ok(true) => drop(self.followed.insert(number)),
+                Ok(true) => {
+                    self.followed.insert(number);
+                    self.calls.meet(number, visited > 0, Instant::now());
+                }
                 Ok(false) => {}
                 Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
             }
         }
     }
 
-    fn hear_agent(&mut self, pane: u32, details: Option<Details>) {
-        match details {
-            Some(details) => self.calls.hear(pane, details, Instant::now()),
+    fn hear_agent(&mut self, pane: u32, heard: Option<Heard>) {
+        match heard {
+            Some(heard) => self.calls.hear(pane, heard, Instant::now()),
             None => self.calls.forget(pane),
         }
     }
 
-    /// Whether this link is of a window whose program says how it is, and has said it.
-    fn is_of_agent(&self, link: u64) -> bool {
-        let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
-        view.is_some_and(|view| self.calls.speaks_for(view.pane.number))
+    /// Has `calls.rs` hear what an agent rings and notifies for. Gives back what's of any other program.
+    fn take_word(&mut self, link: u64, news: News) -> Option<News> {
+        let word = match &news {
+            News::Bell => Heard::Word(String::new()),
+            News::Notice(notice) => Heard::notice(notice.clone()),
+            _ => return Some(news),
+        };
+        let pane = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link))?.pane.number;
+        if self.calls.takes_words(pane) {
+            self.hear_agent(pane, Some(word));
+            return None;
+        }
+        self.calls.let_through(pane);
+        Some(news)
     }
 
     /// Takes what its user did in the windows: what they gave to an agent, and what they had in front of them.
@@ -494,9 +510,9 @@ impl App {
         let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
         let place = known.map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
         let title = view.own_title().unwrap_or_default();
-        let loud = system::untouched() < EMPTY_ROOM;
-        system::notify(&pane.number.to_string(), &place, title, &one_line(what), loud);
-        self.windows.first().into_iter().for_each(TerminalWindow::jump);
+        if notice::show(pane.number, &place, title, &one_line(what)) {
+            self.windows.first().into_iter().for_each(TerminalWindow::jump);
+        }
     }
 
     /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells
@@ -789,11 +805,9 @@ impl ApplicationHandler<AppEvent> for App {
                 let went = from.map_or(Ok(()), |from| self.come(events, from, token, ssh.as_deref()));
                 self.settle(events, went);
             }
-            // It's told in another way, or not at all.
-            AppEvent::Link(link, News::Bell | News::Notice(_)) if self.is_of_agent(link) => {}
             AppEvent::Link(link, news) => {
                 let over = matches!(news, News::Over(_));
-                let mut news = Some(news);
+                let mut news = self.take_word(link, news);
                 for window in &mut self.windows {
                     let Some(said) = news.take() else { break };
                     news = window.hear(link, said);
@@ -805,8 +819,8 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Far(told) => self.hear_far(events, told),
-            AppEvent::Does(pane, Some(details)) => self.hear_agent(pane, Some(details)),
-            AppEvent::Does(pane, None) => {
+            AppEvent::Agent(pane, Some(heard)) => self.hear_agent(pane, Some(heard)),
+            AppEvent::Agent(pane, None) => {
                 self.followed.remove(&pane);
                 self.hear_agent(pane, None);
                 let followed = self.refresh(false); // it may have another server by now

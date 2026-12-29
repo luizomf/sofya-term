@@ -8,15 +8,31 @@ use std::{
 };
 
 use sofya_panes::List;
-use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, Notice, Reply, Request, pack};
+
+/// What comes of a window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Does(Details),
+    /// Its program rang, or notified, with these words if it gave any. While somebody has it in front of them, that comes
+    /// only to the link that shows it.
+    Word(String),
+}
+
+impl Heard {
+    pub fn notice(Notice { title, body }: Notice) -> Self {
+        Self::Word(if body.is_empty() { title } else { body })
+    }
+}
 
 /// Has a thread hear of this one until its server is gone, which is a None. False if nobody is there, or if it's from
 /// before anyone could ask.
-pub fn follow(list: &List, pane: u32, tell: impl Fn(Option<Details>) + Send + 'static) -> io::Result<bool> {
+pub fn follow(list: &List, pane: u32, tell: impl Fn(Option<Heard>) + Send + 'static) -> io::Result<bool> {
     let Some(version) = list.version(pane).filter(|version| *version >= COMMANDS) else { return Ok(false) };
     let Some(mut server) = list.knock(pane)? else { return Ok(false) };
     let mut hello = vec![];
     pack(&Request::Hello(version), &mut hello)?;
+    pack(&Request::Watch, &mut hello)?;
     pack(&Request::Follow, &mut hello)?;
     server.write_all(&hello)?;
     thread::Builder::new().name("call".into()).spawn(move || {
@@ -28,11 +44,13 @@ pub fn follow(list: &List, pane: u32, tell: impl Fn(Option<Details>) + Send + 's
     Ok(true)
 }
 
-fn hear(server: &mut UnixStream, tell: &impl Fn(Option<Details>)) -> io::Result<()> {
+fn hear(server: &mut UnixStream, tell: &impl Fn(Option<Heard>)) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
-            Some(Reply::Details(details)) => tell(Some(*details)),
+            Some(Reply::Details(details)) => tell(Some(Heard::Does(*details))),
+            Some(Reply::Bell) => tell(Some(Heard::Word(String::new()))),
+            Some(Reply::Notice(notice)) => tell(Some(Heard::notice(notice))),
             None if !inbox.fill(server)? => return Ok(()),
             Some(_) | None => {}
         }

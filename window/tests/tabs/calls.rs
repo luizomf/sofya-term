@@ -3,16 +3,17 @@
 use super::{far::far, *};
 
 /// Says how it is as an agent does, and when it stops it also rings and notifies, a little later. `ask gone` waits until
-/// somebody lets it go on, by that name.
+/// somebody lets it go on, by that name. After a `tell` something that it left goes on.
 const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
 echo > "$1"
 while read -r line; do
   say 'state=working'
-  until [ "${line#* }" = now ] || [ -e "$1.${line#* }" ]; do sleep 0.05; done
+  until [ "${line##* }" = now ] || [ -e "$1.${line##* }" ]; do sleep 0.05; done
   case $line in
-    ask*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
+    *'ask '*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
+    *'tell '*) printf '\033]777;notify;Agent;Answered\a' ;;
     *) say 'state=done' ;;
   esac
   echo "$line" >> "$1"
@@ -38,12 +39,33 @@ impl App {
 
     /// Has an agent run in the tab that shows. Returns the file where it writes what it's done with.
     fn begin_agent(&mut self) -> PathBuf {
+        self.begin_agent_by(|app, line| app.say(&format!("text {line}")))
+    }
+
+    fn begin_agent_by(&mut self, give: impl FnOnce(&mut Self, &str)) -> PathBuf {
         let (agent, log) = (self.folder.join("agent"), self.folder.join("log"));
         fs::write(&agent, AGENT).unwrap();
-        self.say(&format!("text /bin/sh {} {}", agent.display(), log.display()));
+        give(self, &format!("/bin/sh {} {}", agent.display(), log.display()));
         far::until("the agent is there", || log.exists(), String::new);
         thread::sleep(SETTLED);
         log
+    }
+}
+
+impl App {
+    /// Until the agent of the window that shows, on another machine, does what it's told: what's typed before there's a way is
+    /// lost.
+    fn type_there(&mut self, log: &Path) {
+        far::until(
+            "it's typed there",
+            || {
+                self.say("text go now");
+                thread::sleep(Duration::from_millis(500));
+                fs::read_to_string(log).is_ok_and(|log| log.contains("go now"))
+            },
+            String::new,
+        );
+        thread::sleep(SETTLED);
     }
 }
 
@@ -81,25 +103,26 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let call = format!("1|bash · {first}||Needs you: tea?");
     app.until_called("it needs them", &[&call]);
 
-    // By a command, as another agent does: an answer, and long after their Enter, something of its own.
+    // By a command, as another agent does: an answer, and long after their Enter, something of its own. What comes of that
+    // would call nobody, but its question is for them.
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "go now"]);
     until_logged(&log, "go now");
     thread::sleep(4 * SETTLED);
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "ask now"]);
     until_logged(&log, "ask now");
     thread::sleep(LONG_ENOUGH);
-    assert_eq!(app.called().len(), 1, "that's for whoever typed it");
+    assert_eq!(app.called(), [&*call, &call], "nobody else can answer");
 
     app.say("answer 1");
     app.until("a click goes there, in the same tab", &[&first], 1);
-    app.say("text go now"); // the answer to that question, which isn't theirs
+    app.say("text go now");
     thread::sleep(SETTLED);
     app.say("text ask later");
     app.open_tab();
     app.until("in another tab", &[&first, &format!("{first}-2")], 3);
     app.until_the_shell_answers();
     let_go(&log, "later");
-    far::until("again", || app.called().len() == 2, || format!("{:?}", app.called()));
+    far::until("again", || app.called().len() == 3, || format!("{:?}", app.called()));
 
     // What isn't an agent speaks for itself.
     let oven = log.with_extension("oven");
@@ -108,8 +131,65 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.press("18 1", "command");
     app.until("they went away again", &[&first, &format!("{first}-2")], 1);
     let_go(&log, "oven");
-    far::until("the oven", || app.called().len() == 3, || format!("{:?}", app.called()));
-    assert!(app.called()[2].starts_with("3|Oven|") && app.called()[2].ends_with("|Ready"), "{:?}", app.called());
+    far::until("the oven", || app.called().len() == 4, || format!("{:?}", app.called()));
+    assert!(app.called()[3].starts_with("3|Oven|") && app.called()[3].ends_with("|Ready"), "{:?}", app.called());
+
+    app.say("text go now");
+    thread::sleep(SETTLED);
+    app.say("text ask film");
+    app.press("19 2", "command");
+    app.until("to the other one", &[&first, &format!("{first}-2")], 3);
+    fs::write(app.folder.join("watched"), "").unwrap();
+    thread::sleep(Duration::from_secs(5)); // the same words, any sooner, wait for their turn
+    let_go(&log, "film");
+    until_logged(&log, "ask film");
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.called().len(), 4, "it would be in the recording");
+    fs::remove_file(app.folder.join("watched")).unwrap();
+
+    // One that nobody but commands ever gave anything.
+    let (agent, theirs) = (app.folder.join("agent"), app.folder.join("theirs"));
+    app.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), theirs.to_str().unwrap()]);
+    far::until("it's there", || theirs.exists(), String::new);
+    app.run(&["type", "-t", "work", "--enter", "--no-wait", "ask now"]);
+    until_logged(&theirs, "ask now");
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.called().len(), 4, "that's for whoever typed it");
+}
+
+/// Here and on another machine, both in windows that somebody left.
+#[test]
+#[ignore = "an answer calls only a minute after what was asked"]
+fn an_answer_calls_though_something_of_it_still_runs() {
+    let (mut near, _machines) = App::with_machines("word", &[]);
+    let first = sofya_panes::name_after(Some(&near.folder));
+    near.until("it opens", &[&first], 1);
+    near.until_the_shell_answers();
+    let there = near.begin_agent_by(|app, line| app.run(&["type", "-t", "%1", "--enter", "--no-wait", line]));
+    let mut app = near.beside("wordy");
+    let own = sofya_panes::name_after(Some(&app.folder));
+    app.until("the other opens", &[&own], 1);
+    app.until_the_shell_answers();
+    let here = app.begin_agent();
+    app.say("text tell gone");
+    app.open_tab();
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("it goes there", &[&own, &format!("{own}-2"), &App::there(1, &first)]);
+    app.type_there(&there);
+    // With a file: the Enter waits until that is there, and is as much theirs when it goes.
+    app.say(&format!("copy-file {}", here.display()));
+    app.press("9 v", "command");
+    app.say("text  tell gone");
+    app.press("19 2", "command");
+    app.until_the_shell_answers();
+    thread::sleep(Duration::from_secs(62));
+    let_go(&here, "gone");
+    app.until_called("here", &[&format!("1|bash · {own}||Answered")]);
+    let_go(&there, "gone");
+    far::until("there", || app.called().len() == 2, || format!("{:?}", app.called()));
+    assert_eq!(app.called()[1], format!("{}|bash · {first} · box||Answered", far(1, 1)));
+    assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
 /// Both know of the window, and each has a tab of it.
@@ -119,25 +199,15 @@ fn only_the_app_where_they_typed_calls() {
     let first = sofya_panes::name_after(Some(&near.folder));
     near.until("it opens", &[&first], 1);
     near.until_the_shell_answers();
-    let log = near.begin_agent();
-    thread::sleep(4 * SETTLED); // or what comes next would be what that Enter began
+    // Not by hand, or what comes next would be what that Enter began.
+    let log = near.begin_agent_by(|app, line| app.run(&["type", "-t", "%1", "--enter", "--no-wait", line]));
     let mut other = near.beside("caller");
     let own = sofya_panes::name_after(Some(&other.folder));
     other.until("the other opens", &[&own], 1);
     other.until_the_shell_answers();
     other.type_in("--host box");
     other.until_tabs("it goes there", &[&own, &App::there(1, &first)]);
-    // What's typed before there's a way is lost.
-    far::until(
-        "it's typed there",
-        || {
-            other.say("text go now");
-            thread::sleep(Duration::from_millis(500));
-            fs::read_to_string(&log).is_ok_and(|log| log.contains("go now"))
-        },
-        String::new,
-    );
-    thread::sleep(SETTLED);
+    other.type_there(&log);
     other.say("text ask gone");
     other.press("18 1", "command");
     other.until_the_shell_answers(); // so they went away

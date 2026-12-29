@@ -1,43 +1,45 @@
-//! When to call its user, who is elsewhere: an agent that they gave something to is done with it, or needs them. It knows
+//! When to call its user, who is elsewhere: an agent that they gave something to has an answer, or needs them. It knows
 //! no window, no server and no clock.
 //!
-//! An agent is a program that says how it is (OSC 7501), so a build is none. What it does is for its user if the last
-//! Enter came from the keyboard, by this app. What a command types never passes by here, so another agent that gives it
-//! something is no reason to call, and of two apps that show a window only the one where its user typed calls.
+//! An agent is a program that says how it is (OSC 7501), so a build is none. It's its user's once an Enter from the
+//! keyboard, by this app, gave it something. What a command types never passes by here, so an agent that only others give
+//! something to is no reason to call, and of two apps that show a window only the one where its user typed calls.
 //!
-//! An end is told once. Whoever was there since then has seen it, and hears nothing.
+//! An Enter is worth one call, for the first end that comes after it. What the agent then goes on with by itself, as when
+//! something that it had left running is done, only has a mark. A question always calls: nobody else can answer it.
+//!
+//! An agent that left something running says that it works until all of that is done, though its answer is there. So a
+//! bell or a notification of one that works is taken for an end too.
 
 mod follower;
 
 use std::{
     collections::HashMap,
-    mem,
     time::{Duration, Instant},
 };
 
-pub use follower::follow;
+pub use follower::{Heard, follow};
 use sofya_wire::{Activity, Details, Stop};
 
 use crate::limiter::Limiter;
 
-/// A chat goes on faster than this, and its user is still around. A question calls however soon it comes.
-const QUICK: Duration = Duration::from_secs(60);
+/// After an Enter, for its user to see the end by themselves: a chat goes on faster than this. A question doesn't wait.
+/// And what a rest is over for later than this has nothing to do with that Enter.
+const CHAT: Duration = Duration::from_mins(1);
 /// How long whoever has the window in front of them may leave it alone, from when it stopped. A person who reads moves
 /// something by then, and one who went away, or to another machine, doesn't.
-const READING: Duration = Duration::from_secs(120);
-/// Whoever does something this soon after it stopped, such as going to another window, was already doing it.
-const GLANCE: Duration = Duration::from_secs(1);
-/// What begins this long after an Enter wasn't begun by it. An agent may take a while to start.
-const START: Duration = Duration::from_secs(5);
-/// A key that answers nothing has the server take the question for answered, for 5 seconds. After that it's the same one.
-const UNANSWERED: Duration = Duration::from_secs(6);
+const READING: Duration = Duration::from_mins(2);
+/// What happens within this of something else didn't come of it. Whoever leaves as it ends was already leaving, an end
+/// right after an Enter that came while it worked is of what it did before, and an agent that rings may be about to say
+/// that it's done.
+const MOMENT: Duration = Duration::from_secs(1);
 
 /// What there is to say of a window, the most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
     /// It waits for its user.
     Needs,
-    /// It stopped, and nobody has seen it yet.
+    /// It has an answer, or stopped, and nobody has seen it yet.
     Ended,
     Works,
 }
@@ -48,41 +50,61 @@ impl Sign {
     }
 }
 
-/// What its user knows of how it stopped.
+/// For whom it does what it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum News {
-    /// All of it, or it's none of theirs.
-    Seen,
-    /// It has just stopped, and they may be looking. If they aren't, it may be worth a call.
-    Fresh { calls: bool },
-    /// Nobody was there.
-    Missed,
+enum Owner {
+    /// The user of this app, who gave it something since it began.
+    User,
+    Others,
+    /// It was there before this app, so what it says to its user by itself is all that anyone knows.
+    Unknown,
+}
+
+/// An end that nobody has seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Unseen {
+    since: Instant,
+    /// When to call for it. None if that's done, or if it's only worth a mark.
+    call: Option<Instant>,
+    /// Nobody had the window in front of them.
+    alone: bool,
 }
 
 struct Agent {
     /// The program there says how it is.
     reports: bool,
+    owner: Owner,
     /// How it stopped. None while it goes on.
     stop: Option<Stop>,
     /// Since when it goes on, or doesn't.
     since: Instant,
-    /// How it had stopped before it went on, if that wasn't by an Enter.
-    before: Option<Stop>,
-    /// The last Enter of its user, if what it does or did is what they asked for.
-    given: Option<Instant>,
-    news: News,
+    /// When it last began to work.
+    began: Instant,
+    /// The last Enter of its user, until an end comes of it.
+    enter: Option<Instant>,
+    /// What it said last while it worked.
+    word: String,
+    /// Its user got what it said by itself, for as long as nobody knows whose it is.
+    has_told: bool,
+    unseen: Option<Unseen>,
+    /// When to look again, though nothing happens.
+    due: Option<Instant>,
     limiter: Limiter,
 }
 
 impl Agent {
-    fn new(now: Instant) -> Self {
+    fn new(owner: Owner, now: Instant) -> Self {
         Self {
             reports: false,
+            owner,
             stop: None,
             since: now,
-            before: None,
-            given: None,
-            news: News::Seen,
+            began: now,
+            enter: None,
+            word: String::new(),
+            has_told: false,
+            unseen: None,
+            due: None,
             limiter: Limiter::default(),
         }
     }
@@ -91,70 +113,167 @@ impl Agent {
         matches!(self.stop, Some(Stop::Blocked { .. }))
     }
 
+    fn give(&mut self, now: Instant) {
+        // In a question of an agent that works for somebody else it's only an answer.
+        if self.is_blocked() && self.owner == Owner::Others {
+            return;
+        }
+        (self.enter, self.unseen) = (Some(now), None);
+        if self.reports {
+            self.owner = Owner::User;
+        }
+    }
+
     fn hear(&mut self, Details { at_prompt, activity }: Details, now: Instant) {
-        let is_told = activity != Activity::Untold;
-        let stop = match activity {
-            Activity::Stopped(stop) => Some(stop),
-            Activity::Untold => Some(Stop::Idle),
-            Activity::Working => None,
+        let (stop, is_told) = match activity {
+            Activity::Stopped(stop) => (Some(stop), true),
+            Activity::Untold => (Some(Stop::Idle), false),
+            Activity::Working => (None, true),
         };
         let died = self.reports && self.stop.is_none() && matches!(stop, Some(Stop::Ended(_)));
-        self.reports = match &stop {
+        let reports = match &stop {
             _ if at_prompt == Some(true) => false,
             Some(Stop::Ended(_) | Stop::Gone) => false,
             Some(_) => is_told,
             None => self.reports,
         };
-        if stop == self.stop {
-            return;
+        let begins = reports && !self.reports;
+        self.reports = reports;
+        if stop != self.stop {
+            self.change(stop, now);
+            // Unless its user has just told it to leave.
+            if died && self.enter.is_none_or(|enter| enter + CHAT <= now) {
+                self.end(now);
+            }
         }
-        let rested = now.saturating_duration_since(self.since);
-        // After a rest, what goes on is for whoever has just asked for it. After a question it's what it was.
+        if begins && self.stop == Some(Stop::Idle) {
+            self.enter = self.enter.map(|_| now); // it began by that one, however long it took
+        }
+        if !reports && (self.stop.is_some() || self.owner == Owner::User) {
+            self.owner = Owner::Others; // whoever comes next is another
+        }
+    }
+
+    fn change(&mut self, stop: Option<Stop>, now: Instant) {
+        // What goes on after a rest is for whoever has just asked for it. After a question it's what it was.
         if self.stop.is_some() && !self.is_blocked() {
-            self.given = self.given.filter(|given| now.saturating_duration_since(*given) <= START);
+            self.enter = self.enter.filter(|enter| *enter + MOMENT >= self.since && now <= *enter + CHAT);
+            if self.enter.is_none() && self.owner == Owner::Unknown {
+                self.owner = Owner::Others;
+            }
         }
-        let is_same = rested < UNANSWERED && matches!(stop, Some(Stop::Blocked { .. })) && stop == self.before;
-        let entered = self.given.is_some_and(|given| given > self.since);
-        self.before = mem::replace(&mut self.stop, stop).filter(|_| !entered);
-        (self.since, self.news) = (now, News::Seen);
-        let is_long = self.given.is_some_and(|given| now.saturating_duration_since(given) >= QUICK);
-        let calls = match self.stop {
-            Some(Stop::Blocked { .. }) => !is_same,
-            Some(Stop::Done(_) | Stop::Error(_)) => is_long,
-            Some(Stop::Ended(_)) if died => is_long,
-            Some(Stop::Ended(_) | Stop::Gone) => return self.given = None,
-            Some(Stop::Idle) | None => return,
+        if self.reports && self.enter.is_some() && stop != Some(Stop::Idle) {
+            self.owner = Owner::User;
+        }
+        if self.is_blocked() {
+            self.unseen = None; // somebody answered
+        }
+        (self.stop, self.since) = (stop, now);
+        match &self.stop {
+            None => return self.began = now,
+            Some(Stop::Blocked { .. }) if self.owner == Owner::User => self.miss(Some(now), now),
+            Some(Stop::Done(_) | Stop::Error(_)) => self.end(now),
+            Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => self.unseen = None,
+            Some(Stop::Blocked { .. }) => {}
+        }
+        self.word.clear();
+    }
+
+    /// It rang, or notified, with these words if it gave any.
+    fn speak(&mut self, word: String, now: Instant) {
+        let is_unknown = self.owner == Owner::Unknown;
+        if self.stop.is_some() && !(is_unknown && (self.is_blocked() || !self.has_told)) {
+            return; // that's known
+        }
+        if !word.is_empty() {
+            self.word = word;
+        }
+        self.has_told = true;
+        if is_unknown { self.miss(Some(now), now) } else { self.end(now) }
+    }
+
+    /// The first after an Enter is worth a call.
+    fn end(&mut self, now: Instant) {
+        if self.owner == Owner::User {
+            let enter = self.enter.take_if(|enter| *enter <= self.began || *enter + MOMENT < now);
+            self.miss(enter.map(|enter| now.max(enter + CHAT)), now);
+        }
+    }
+
+    /// Nobody has seen this one yet. A call that's still to come isn't forgotten because of one that needs none.
+    fn miss(&mut self, call: Option<Instant>, now: Instant) {
+        self.unseen = match self.unseen {
+            Some(before) if call.is_none() => Some(before),
+            before => {
+                let first = before.and_then(|before| before.call).into_iter().chain(call).min();
+                Some(Unseen { since: now, call: first, alone: false })
+            }
         };
-        if self.given.is_some() {
-            self.news = News::Fresh { calls };
-        }
     }
 
     /// Whether to call its user now, who has it in front of them since `touched` if they do.
     fn look(&mut self, touched: Option<Instant>, now: Instant) -> bool {
-        if touched.is_some_and(|touched| touched > self.since + GLANCE) {
-            self.news = News::Seen;
+        self.due = None;
+        if let Some(touched) = touched {
+            self.see(touched);
         }
-        let News::Fresh { calls } = self.news else { return false };
-        if touched.is_some() && now < self.since + READING {
+        let Some(unseen) = &mut self.unseen else { return false };
+        unseen.alone |= touched.is_none() || now >= unseen.since + READING;
+        let Some(call) = unseen.call else { return false };
+        let least = match touched {
+            Some(_) => READING,
+            None if self.stop.is_none() => MOMENT,
+            None => Duration::ZERO,
+        };
+        let call = call.max(unseen.since + least);
+        if now < call {
+            self.due = Some(call);
             return false;
         }
-        self.news = News::Missed;
-        calls && self.limiter.may_say(&said(self.stop.as_ref()), now)
+        let calls = self.limiter.may_say(&self.said(), now);
+        if calls {
+            self.unseen = self.unseen.map(|unseen| Unseen { call: None, ..unseen });
+        } else {
+            self.due = Some(now + MOMENT); // it only waits: this one is another
+        }
+        calls
     }
 
-    /// When there may be something to do, if nothing happens before.
-    fn due(&self) -> Option<Instant> {
-        matches!(self.news, News::Fresh { .. }).then(|| self.since + READING)
+    /// Its user was there at this time.
+    fn see(&mut self, then: Instant) {
+        self.unseen = self.unseen.filter(|unseen| then <= unseen.since + MOMENT);
     }
 
     const fn sign(&self) -> Option<Sign> {
-        match self.stop {
-            Some(Stop::Blocked { .. }) if self.given.is_some() => Some(Sign::Needs),
-            Some(_) if matches!(self.news, News::Missed) => Some(Sign::Ended),
-            None if self.reports && self.given.is_some() => Some(Sign::Works),
+        match (&self.stop, self.unseen) {
+            (Some(Stop::Blocked { .. }), _) if matches!(self.owner, Owner::User) => Some(Sign::Needs),
+            (_, Some(Unseen { alone: true, .. })) => Some(Sign::Ended),
+            (None, _) if self.reports && matches!(self.owner, Owner::User) => Some(Sign::Works),
             _ => None,
         }
+    }
+
+    /// In a few words, the program's own after them.
+    fn said(&self) -> String {
+        let (what, why) = match &self.stop {
+            None if self.word.is_empty() => return "Answered, and something of it still runs".into(),
+            None => return self.word.clone(),
+            Some(Stop::Blocked { kind, why }) if why.is_empty() => {
+                return match kind.as_str() {
+                    "permission" => "Needs your permission",
+                    "question" => "Asks you something",
+                    "auth" => "Needs you to sign in",
+                    _ => "Needs you",
+                }
+                .into();
+            }
+            Some(Stop::Blocked { why, .. }) => ("Needs you", why.as_str()),
+            Some(Stop::Error(why)) => ("Failed", why.as_str()),
+            Some(Stop::Ended(code)) => return format!("Ended in the middle of it, with {code}"),
+            Some(Stop::Done(why)) => ("Done", why.as_str()),
+            Some(Stop::Idle | Stop::Gone) => return String::new(),
+        };
+        if why.is_empty() { what.into() } else { format!("{what}: {why}") }
     }
 }
 
@@ -163,22 +282,40 @@ impl Agent {
 pub struct Calls(HashMap<u32, Agent>);
 
 impl Calls {
-    /// Its user pressed Enter there. In a question of an agent that works for somebody else that's only an answer.
+    /// There's a window here from now on, for this app. If somebody `was_there` before, what goes on in it may be theirs.
+    pub fn meet(&mut self, pane: u32, was_there: bool, now: Instant) {
+        let owner = if was_there { Owner::Unknown } else { Owner::Others };
+        self.0.entry(pane).or_insert_with(|| Agent::new(owner, now));
+    }
+
+    fn agent(&mut self, pane: u32, now: Instant) -> &mut Agent {
+        self.0.entry(pane).or_insert_with(|| Agent::new(Owner::Others, now))
+    }
+
+    /// Its user pressed Enter there.
     pub fn give(&mut self, pane: u32, now: Instant) {
-        let agent = self.0.entry(pane).or_insert_with(|| Agent::new(now));
-        if agent.given.is_some() || !agent.is_blocked() {
-            agent.given = Some(now);
+        self.agent(pane, now).give(now);
+    }
+
+    pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
+        match heard {
+            Heard::Does(details) => self.agent(pane, now).hear(details, now),
+            Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
+            Heard::Word(_) => {}
         }
     }
 
-    pub fn hear(&mut self, pane: u32, details: Details, now: Instant) {
-        self.0.entry(pane).or_insert_with(|| Agent::new(now)).hear(details, now);
+    /// What this window rang or notified went to its user as that of any program.
+    pub fn let_through(&mut self, pane: u32) {
+        if let Some(agent) = self.0.get_mut(&pane) {
+            agent.has_told = true;
+        }
     }
 
     /// Its user was there until now.
     pub fn see(&mut self, pane: u32, now: Instant) {
-        if let Some(agent) = self.0.get_mut(&pane).filter(|agent| now > agent.since + GLANCE) {
-            agent.news = News::Seen;
+        if let Some(agent) = self.0.get_mut(&pane) {
+            agent.see(now);
         }
     }
 
@@ -190,46 +327,26 @@ impl Calls {
     /// Which ones to call for now, with what there is to say. `eyes` are the windows that somebody has in front of them, and
     /// when they last did something there.
     pub fn look(&mut self, eyes: &HashMap<u32, Instant>, now: Instant) -> Vec<(u32, String)> {
-        let calls = self.0.iter_mut().filter_map(|(pane, agent)| {
-            agent.look(eyes.get(pane).copied(), now).then(|| (*pane, said(agent.stop.as_ref())))
-        });
+        let calls = self
+            .0
+            .iter_mut()
+            .filter_map(|(pane, agent)| agent.look(eyes.get(pane).copied(), now).then(|| (*pane, agent.said())));
         calls.collect()
     }
 
     pub fn due(&self) -> Option<Instant> {
-        self.0.values().filter_map(Agent::due).min()
+        self.0.values().filter_map(|agent| agent.due).min()
     }
 
     pub fn signs(&self) -> HashMap<u32, Sign> {
         self.0.iter().filter_map(|(pane, agent)| Some((*pane, agent.sign()?))).collect()
     }
 
-    /// Whether a bell or a notification of the program there says nothing that a call doesn't, or is for whoever gave it
-    /// something to do: agents ring and notify when they stop too, some of them a minute later.
-    pub fn speaks_for(&self, pane: u32) -> bool {
-        self.0.get(&pane).is_some_and(|agent| agent.reports && !(agent.given.is_some() && agent.stop.is_none()))
+    /// Whether bells and notifications of this window are for `hear`. Those of an agent that rests, with nothing that came of
+    /// it, may be of something else: it may have left, where no shell says so.
+    pub fn takes_words(&self, pane: u32) -> bool {
+        self.0.get(&pane).is_some_and(|agent| agent.reports && agent.stop != Some(Stop::Idle))
     }
-}
-
-/// In a few words, the program's own after them.
-fn said(stop: Option<&Stop>) -> String {
-    let (what, why) = match stop {
-        Some(Stop::Blocked { kind, why }) if why.is_empty() => {
-            return match kind.as_str() {
-                "permission" => "Needs your permission",
-                "question" => "Asks you something",
-                "auth" => "Needs you to sign in",
-                _ => "Needs you",
-            }
-            .into();
-        }
-        Some(Stop::Blocked { why, .. }) => ("Needs you", why.as_str()),
-        Some(Stop::Error(why)) => ("Failed", why.as_str()),
-        Some(Stop::Ended(code)) => return format!("Ended in the middle of it, with {code}"),
-        Some(Stop::Done(why)) => ("Done", why.as_str()),
-        Some(Stop::Idle | Stop::Gone) | None => return String::new(),
-    };
-    if why.is_empty() { what.into() } else { format!("{what}: {why}") }
 }
 
 #[cfg(test)]
@@ -257,6 +374,14 @@ mod tests {
             stage
         }
 
+        /// An app that begins, with a window that was there before it.
+        fn again(was_there: bool) -> Self {
+            let now = Instant::now();
+            let mut calls = Calls::default();
+            calls.meet(PANE, was_there, now);
+            Self { calls, start: now, now, eyes: HashMap::new(), heard: vec![] }
+        }
+
         fn wait(&mut self, seconds: u64) -> &mut Self {
             for _ in 0..seconds {
                 self.now += Duration::from_secs(1);
@@ -270,7 +395,7 @@ mod tests {
         }
 
         fn hear(&mut self, at_prompt: Option<bool>, activity: Activity) -> &mut Self {
-            self.calls.hear(PANE, Details { at_prompt, activity }, self.now);
+            self.calls.hear(PANE, Heard::Does(Details { at_prompt, activity }), self.now);
             self.look();
             self
         }
@@ -283,6 +408,13 @@ mod tests {
             self.hear(Some(false), Activity::Working)
         }
 
+        /// It rings, or notifies.
+        fn speaks(&mut self, word: &str) -> &mut Self {
+            self.calls.hear(PANE, Heard::Word(word.into()), self.now);
+            self.look();
+            self
+        }
+
         fn give(&mut self) -> &mut Self {
             self.calls.give(PANE, self.now);
             self.works()
@@ -290,7 +422,7 @@ mod tests {
 
         /// Somebody goes there, or does something there.
         fn touch(&mut self) -> &mut Self {
-            self.now += GLANCE + Duration::from_millis(1);
+            self.now += MOMENT + Duration::from_millis(1);
             self.eyes = HashMap::from([(PANE, self.now)]);
             self.look();
             self
@@ -310,7 +442,7 @@ mod tests {
         }
 
         fn heard(&mut self) -> Vec<String> {
-            mem::take(&mut self.heard)
+            std::mem::take(&mut self.heard)
         }
     }
 
@@ -323,6 +455,7 @@ mod tests {
     }
 
     const NOBODY: [&str; 0] = [];
+    const STILL: &str = "Answered, and something of it still runs";
 
     #[test]
     fn it_calls_once_when_what_its_user_gave_is_done() {
@@ -352,10 +485,25 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_a_quick_one_is_marked_and_calls_nobody() {
+    fn a_quick_end_is_marked_and_calls_a_minute_after_the_enter_if_nobody_came() {
         let mut stage = Stage::new();
-        stage.give().wait(59).says(done()).wait(600);
+        stage.give().wait(20).says(done()).wait(39);
         assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        assert_eq!(stage.calls.due(), Some(stage.now + Duration::from_secs(1)));
+        stage.wait(1);
+        assert_eq!(stage.heard(), ["Done"]);
+        stage.give().wait(20).says(done()).touch().leave().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        // The minute is from the answer to a question too, and nothing is lost by it.
+        stage.give().wait(300).says(asks()).touch().give().leave().wait(45).says(done()).heard();
+        assert_eq!(stage.wait(14).heard(), NOBODY);
+        assert_eq!(stage.wait(1).heard(), ["Done"]);
+        // However quick it was, and unlike the end of what it did when they pressed Enter.
+        stage.give();
+        stage.now += Duration::from_millis(500);
+        assert_eq!(stage.says(done()).wait(60).heard(), ["Done"]);
+        stage.give().wait(100).give().says(done()).works().wait(100).says(done());
+        assert_eq!(stage.heard(), ["Done"]);
     }
 
     #[test]
@@ -367,7 +515,7 @@ mod tests {
         assert_eq!(stage.sign(), None);
         stage.hear(Some(true), Activity::Stopped(Stop::Ended(1))).wait(600);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        assert!(!stage.calls.speaks_for(PANE), "what it has to say itself still comes");
+        assert!(!stage.calls.takes_words(PANE), "what it has to say itself still comes");
         // Nor does one that says nothing of itself, such as an ssh.
         stage.calls.give(PANE, stage.now);
         stage.hear(None, Activity::Untold).wait(600);
@@ -375,30 +523,70 @@ mod tests {
     }
 
     #[test]
-    fn what_another_agent_gave_it_calls_nobody() {
+    fn an_agent_that_only_others_give_something_to_calls_nobody() {
         let mut stage = Stage::new();
-        stage.works().wait(300).says(asks()).wait(300);
+        stage.works().wait(300).speaks("").wait(9).says(asks()).wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
         // An answer by hand doesn't make it one's own.
         stage.touch().give().leave().wait(300).says(done()).wait(300);
         assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        // Nor does what one gave it before.
-        stage.give().wait(300).says(done());
+        stage.works().wait(300).says(asks());
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        // Nor does what one gave to a shell that says nothing of itself, long before the agent.
+        let mut stage = Stage::new();
+        stage.hear(None, Activity::Untold).wait(9);
+        stage.calls.give(PANE, stage.now);
+        stage.wait(61).works().wait(9).says(done()).works().wait(300).says(asks()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+    }
+
+    /// As when it wakes because something that it had left is done, or a command types in it.
+    #[test]
+    fn what_goes_on_by_itself_after_an_answer_has_a_mark_and_calls_only_to_ask() {
+        let mut stage = Stage::new();
+        stage.give().wait(300).says(done()).touch().leave().heard();
+        stage.works().wait(300).says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        stage.works().wait(300).says(asks());
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Needs you: run it".into()], Some(Sign::Needs)));
+        stage.works().wait(300).says(done());
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        // Nor is it for a command of the agent's own, which it says nothing of.
+        stage.touch().give().leave().wait(15).says(Stop::Idle).wait(6).works().wait(300).says(done()).wait(60);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+    }
+
+    /// It says that it works until all that it left running is done, and rings at the end of each turn.
+    #[test]
+    fn an_answer_calls_though_something_still_runs() {
+        let mut stage = Stage::new();
+        stage.give().wait(120).speaks("");
+        assert_eq!(stage.heard(), NOBODY, "it may be about to say that it's done");
+        stage.wait(1);
+        assert_eq!((stage.heard(), stage.sign()), (vec![STILL.into()], Some(Sign::Ended)));
+        // Two of what it left are done, one after the other, and it says something of each.
+        stage.wait(300).speaks("").wait(300).speaks("").says(done()).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        // It rings as it's done, and that's one end.
+        stage.give().wait(120).speaks("").says(done()).wait(300);
         assert_eq!(stage.heard(), ["Done"]);
-        stage.works().wait(300).says(done()).works().wait(300).says(asks());
-        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        stage.give().says(Stop::Idle).wait(6).works().wait(300).says(done());
-        assert_eq!(stage.heard(), NOBODY, "one that was stopped by hand");
-        // One that nobody saw end was theirs, and what comes next isn't.
-        stage.give().wait(9).says(done()).wait(9).works().wait(300).says(done()).says(asks());
-        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        // Nor what one gave to a shell that says nothing of itself, or to the agent, as a command of its own.
-        for activity in [Activity::Untold, Activity::Stopped(Stop::Idle)] {
-            stage.hear(None, activity).wait(9);
-            stage.calls.give(PANE, stage.now);
-            stage.wait(6).says(done()).works().wait(300).says(done()).wait(300);
-            assert_eq!((stage.heard(), stage.sign()), (vec![], None));
-        }
+        // Its question, with the others still at work.
+        stage.touch().leave().works().wait(300).says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"]);
+    }
+
+    #[test]
+    fn a_quick_answer_with_work_still_going_on_calls_by_the_same_minute() {
+        let mut stage = Stage::new();
+        stage.give().wait(20).speaks("on it").wait(39);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
+        assert_eq!(stage.wait(1).heard(), ["on it"]);
+        stage.speaks("all built").wait(300);
+        assert_eq!(stage.heard(), NOBODY);
+        stage.give().wait(20).speaks("on it").touch();
+        assert_eq!(stage.sign(), Some(Sign::Works), "seen, and it goes on");
+        stage.leave().wait(300).speaks("all built").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], Some(Sign::Ended)));
     }
 
     #[test]
@@ -441,12 +629,43 @@ mod tests {
 
     #[test]
     fn an_agent_that_starts_with_something_to_do_works_for_whoever_typed_that() {
-        let mut stage = Stage::new();
-        stage.hear(Some(true), Activity::Stopped(Stop::Ended(0))).give();
-        stage.wait(1).says(Stop::Idle).wait(1).works().wait(100).says(done());
-        assert_eq!(stage.heard(), ["Done"]);
-        stage.hear(None, Activity::Untold).wait(300).give().wait(100).says(done());
-        assert_eq!(stage.heard(), ["Done"], "in a shell that says nothing of itself");
+        for slow in [1, 30] {
+            let mut stage = Stage::new();
+            stage.hear(Some(true), Activity::Stopped(Stop::Ended(0))).give();
+            stage.wait(slow).says(Stop::Idle).wait(1).works().wait(100).says(done());
+            assert_eq!(stage.heard(), ["Done"], "{slow}");
+            stage.hear(None, Activity::Untold).wait(300).give().wait(100).says(done());
+            assert_eq!(stage.heard(), ["Done"], "in a shell that says nothing of itself");
+        }
+    }
+
+    /// Nothing tells whose it is what goes on by then, but for what the agent says to its user.
+    #[test]
+    fn after_a_restart_the_agent_speaks_for_itself() {
+        for (stop, said) in [(done(), "Done"), (asks(), "Needs you: run it")] {
+            let mut stage = Stage::again(true);
+            stage.works().wait(300).says(stop.clone()).wait(60);
+            assert_eq!((stage.heard(), stage.calls.takes_words(PANE)), (vec![], true));
+            assert_eq!(stage.speaks("It waits for you").wait(300).heard(), [said]);
+            if stop == done() {
+                assert_eq!(stage.speaks("It still does").wait(300).heard(), NOBODY);
+            }
+            stage.touch().give().leave().wait(300).says(done()).wait(60).speaks("It waits for you").wait(300);
+            assert_eq!(stage.heard(), ["Done"], "and from their next Enter on it's as always");
+            // One where nobody ever was is of whoever began it.
+            let mut stage = Stage::again(false);
+            stage.works().wait(300).says(stop).wait(60).speaks("It waits for you").wait(300);
+            assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        }
+        // By then it may have said so already.
+        let mut stage = Stage::again(true);
+        stage.works().wait(300).calls.let_through(PANE);
+        stage.says(done()).wait(60).speaks("It waits for you").wait(300);
+        assert_eq!(stage.heard(), NOBODY);
+        // What it begins after that has another owner.
+        let mut stage = Stage::again(true);
+        stage.works().says(done()).wait(9).works().wait(300).says(done()).speaks("It waits for you").wait(300);
+        assert_eq!(stage.heard(), NOBODY);
     }
 
     #[test]
@@ -461,27 +680,33 @@ mod tests {
     }
 
     #[test]
-    fn what_the_agent_says_by_itself_when_it_stops_is_the_same_news() {
+    fn what_the_agent_says_after_it_stopped_is_the_same_news() {
         let mut stage = Stage::new();
-        assert!(stage.calls.speaks_for(PANE), "nobody gave it anything");
-        stage.give();
-        assert!(!stage.calls.speaks_for(PANE), "something that it wants to say on the way");
-        stage.says(asks());
-        assert!(stage.calls.speaks_for(PANE));
-        stage.works().wait(100).says(done());
-        assert!(stage.calls.speaks_for(PANE));
-        stage.works();
-        assert!(stage.calls.speaks_for(PANE), "that's for another");
-        assert!(!stage.calls.speaks_for(PANE + 1));
+        assert!(!stage.calls.takes_words(PANE), "it may have left an ssh, and that's the bell of a build");
+        stage.give().wait(100).says(done()).wait(60).speaks("It waits for you").wait(300);
+        assert_eq!(stage.heard(), ["Done"]);
+        assert!(stage.calls.takes_words(PANE) && !stage.calls.takes_words(PANE + 1));
+        stage.give().says(asks()).wait(6).speaks("It needs you").wait(300);
+        assert_eq!(stage.heard(), ["Needs you: run it"]);
     }
 
     #[test]
-    fn a_question_that_a_key_did_not_answer_is_no_other_one() {
+    fn a_question_does_not_wait_for_the_minute_of_an_end_before_it() {
         let mut stage = Stage::new();
-        stage.give().says(asks()).touch().works().leave().wait(5).says(asks()).wait(300);
-        assert_eq!((stage.heard().len(), stage.sign()), (1, Some(Sign::Needs)));
-        stage.touch().give().leave().wait(2).says(asks());
-        assert_eq!(stage.heard().len(), 1, "and one that comes after an answer is another, whatever it says");
+        stage.give().wait(5).says(done()).wait(9).works().says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"]);
+        stage.wait(300);
+        assert_eq!(stage.heard(), NOBODY, "and that was all of it");
+    }
+
+    #[test]
+    fn the_next_question_is_another_whatever_it_says() {
+        let mut stage = Stage::new();
+        stage.give().wait(9).says(asks()).wait(100).works().wait(3).says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"; 2]);
+        stage.works().wait(2).says(asks());
+        assert_eq!(stage.heard(), NOBODY, "so soon");
+        assert_eq!(stage.wait(5).heard(), ["Needs you: run it"]);
     }
 
     #[test]

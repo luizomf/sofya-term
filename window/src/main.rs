@@ -26,6 +26,7 @@ mod limiter;
 mod link;
 mod memory;
 mod naming;
+mod notice;
 mod open;
 mod painter;
 mod panel;

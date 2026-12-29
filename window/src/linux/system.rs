@@ -171,6 +171,16 @@ pub fn open(target: Target) -> io::Result<ExitStatus> {
     }
 }
 
+/// Whether a program takes the screen. No desktop has a way to ask that for all of them.
+pub const fn is_screen_watched() -> bool {
+    false
+}
+
+/// Whether a program listens to a microphone. The same.
+pub const fn is_heard() -> bool {
+    false
+}
+
 /// Says what went wrong to who opened the app from a menu: nobody reads what is printed there.
 pub fn show_error(error: &str) {
     if !io::stderr().is_terminal() {

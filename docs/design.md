@@ -137,7 +137,8 @@ prompt.
 **Whom to call for** is the app's to decide, in `window/src/calls.rs`, which knows no window and no clock either. A server says what its program does
 (`Request::Follow`), and the app follows every window that is awake, with a tab or without one: those here by a connection of their own, and those of
 another machine by its `sofya relay`. Whether that was for the user of this app is something that only the app knows, since an Enter pressed in
-it is theirs and what a command types never passes by there. So the servers have nothing to agree on, and no two apps call for the same thing. That's
+it is theirs and what a command types never passes by there. So the servers have nothing to agree on, and no two apps call for the same thing. An agent with something in the background
+says that it works for as long as that does, so what it rings and notifies meanwhile, which servers pass on to whoever watches, tells that it answered. That's
 kept in memory alone: after a restart nobody is called for what came before.
 
 Whatever goes to the program leaves by one queue, `outgoing.rs`, each text whole. That's why two that type at once never mix,

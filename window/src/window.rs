@@ -44,6 +44,7 @@ use crate::{
     link::News,
     memory,
     naming::{Fared, Naming},
+    notice,
     open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     panel::Panel,
@@ -911,7 +912,7 @@ impl TerminalWindow {
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
-        system::notify(&view.pane.number.to_string(), title, own, &body, true);
+        notice::show(view.pane.number, title, own, &body);
     }
 
     /// What was dragged into the window is for whoever has the keyboard.

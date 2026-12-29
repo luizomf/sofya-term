@@ -453,6 +453,8 @@ impl Turn {
         match &self.stop {
             Some(_) if self.is_in_doubt(now) => Activity::Working,
             Some(stop) => Activity::Stopped(stop.clone()),
+            // Until the program says that it's answered: a key may have done nothing.
+            None if let Some((question, _)) = &self.answered => Activity::Stopped(question.clone()),
             None if self.will_end() => Activity::Working,
             None => Activity::Untold,
         }
@@ -514,6 +516,26 @@ fn summary(reports: &[Report]) -> Option<Record> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever follows would take it for another, and call its user again for the same question.
+    #[test]
+    fn a_question_stays_until_its_program_says_that_it_was_answered() {
+        let now = Instant::now();
+        let mut turn = Turn::new(Runs::Command, now);
+        let report = |record| Report { id: String::new(), record, message: "tea?".into() };
+        turn.report(report(Record::Blocked("question".into())), now);
+        let question = turn.activity(now);
+        assert!(matches!(question, Activity::Stopped(Stop::Blocked { .. })));
+        assert!(turn.choose(now));
+        for seconds in [0, 4, 6] {
+            let now = now + Duration::from_secs(seconds);
+            turn.look_again(now);
+            assert_eq!(turn.activity(now), question, "after {seconds} s");
+        }
+        turn.choose(now);
+        turn.report(report(Record::Working), now);
+        assert_eq!(turn.activity(now), Activity::Working);
+    }
 
     fn after(milliseconds: u64) -> Duration {
         Duration::from_millis(milliseconds)

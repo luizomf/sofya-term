@@ -297,7 +297,7 @@ the list twice. A search shows a row for each window that it finds.
 
 A tab that is only a terminal is there by what runs in it, with its folder. Blue is the window where you are. The marks
 are in a column at the left: 🔔 a window that rang, ✚ one that printed something since you were there, and `Z` what
-sleeps. Those of [an agent](#when-an-agent-needs-you) that you gave something to are ● it needs you, ✓ it ended and you
+sleeps. Those of [an agent](#when-an-agent-needs-you) that you gave something to are ● it needs you, ✓ it answered and you
 haven't been there since, and … it works. A window has one mark, that of what you have most to do about. Below the line it's said once, before the name of the session; a click on it goes to the window there that you
 used last. Looking wakes nothing, and only the window where you go wakes.
 
@@ -426,33 +426,57 @@ nothing.
 
 ## When an agent needs you
 
-Give something to an agent such as Claude Code, and go do something else. When it asks you something or ends its turn, Sofya
+Give something to an agent such as Claude Code, and go do something else. When it has an answer or asks you something, Sofya
 calls: macOS shows a notification with a sound, the panel marks the window, and its tab, if it has one, gets a 🔔. A click on the
 notification goes there. It's the same for a window of [another machine](#other-machines) that has a tab here, and for one with no
 tab.
 
-It calls once for each thing, and only for what's yours:
+An agent is yours once you gave it something with an Enter of your own, in this app. Each Enter is worth one call:
 
 | | |
 | --- | --- |
-| It asks something: a permission, a question, to sign in | calls at once |
-| It ended its turn, or failed, a minute or more after your last Enter there | calls at once |
-| The same, sooner than that | only the marks |
-| You have that window in front of you | nothing, unless you touch neither the keyboard nor the mouse there for two minutes after it stopped: then you're somewhere else, and it calls |
-| Something that a command typed there, as another agent does with `sofya type`, or began with `sofya new-window` | nothing: it's for whoever typed it |
+| It asks something: a permission, a question, to sign in | calls at once, whatever it was doing |
+| It answered, or failed, a minute or more after your last Enter there | calls at once |
+| The same, sooner than that | the marks, and it calls when the minute is over, if you haven't been there |
+| It answered, and something that it began still runs | the same two, [once it says so](#an-answer-with-work-still-going-on) |
+| It goes on by itself after that, as when a part of it is done, or a command typed something there, and ends again | only the marks |
+| You have that window in front of you | nothing, unless you touch neither the keyboard nor the mouse there for two minutes: then you're somewhere else, and it calls |
+| An agent that only commands gave something to, as another agent does with `sofya type` or `sofya new-window` | nothing, not even for a question: it's for whoever typed it |
 | A build, or any other program that doesn't say how it is | nothing: it can ring by itself, as in `just test; printf '\a'` |
 | You stopped it with Escape | nothing |
 
-What's yours is what began with an Enter of your own, in this app. So with the same window in a tab on two Macs, the one where you
-typed calls. A Mac that nobody touched for half an hour shows the notification without a sound. The rest is for macOS to
-decide: a Focus, such as Sleep, keeps Sofya quiet, and System Settings, Notifications has its sound.
+With the same window in a tab on two Macs, the one where you typed calls.
 
-An agent says how it is with OSC 7501. Claude Code does it by itself, and since it also notifies a while after it stops, Sofya leaves that one out: you
-have heard. Some things to know:
+**No sound** comes while a program listens to a microphone, as in a recording or a call, nor on a Mac that nobody touched for half an hour. While
+the screen is recorded or shared, by any app, there's no notification at all, only the marks. This goes for
+[what programs notify](#notifications-and-progress) too. A recording of the screen and of what the Mac plays, with no microphone, counts only as
+long as macOS tells of it, [which it doesn't promise](permissions.md#who-records-the-screen). On Linux nothing tells of any of this, and it's for the desktop to keep quiet. The rest is for macOS to decide: a Focus, such as Sleep, keeps
+Sofya quiet, and System Settings, Notifications has its sound.
 
-- An agent isn't done while something that it began still runs in the background, and calls when all of it has ended. With a server
-  that stays up it never says that it's done, though it still calls to ask.
-- An app that you quit forgets what was yours, until your next Enter there.
+### An answer with work still going on
+
+An agent says how it is with OSC 7501. Claude Code does it by itself, but while a subagent or a command that it left in the background still runs
+it only says that it works, though it has answered you. It has a hook for the end of each turn, and one line there tells Sofya. In
+`~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$SOFYA_PANE\" ] || echo '{\"terminalSequence\":\"\\u001b]777;notify;Claude Code;Answered, and still at work\\u0007\"}'" }] }]
+  }
+}
+```
+
+It says so each time, and Sofya decides whether that's worth a call. Any agent can do the same: a bell or a notification (OSC 9 or 777) of one
+that works is taken for an answer. Without the hook, Claude Code tells of an answer a minute late when only commands still run, and when subagents do
+it calls once they are all done.
+
+Some things to know:
+
+- What an agent notifies after it stopped is otherwise left out: you have heard.
+- An agent whose window ends in the middle of its work, or whose machine does, calls nobody: most of the time that was you.
+- An app that starts, as after an update, doesn't know for whom the agents that it finds at work do that. Until your next Enter there it calls
+  when they notify by themselves, which Claude Code does a few seconds after a question and a minute after an answer.
 - A window from before Sofya had [commands for scripts](#scripts-and-agents) says nothing until it sleeps and wakes, and another machine needs a
   Sofya that knows of this too.
 

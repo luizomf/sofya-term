@@ -46,6 +46,10 @@ shell reads. tmux is the same. What it means:
   `authorized_keys`.
 - Another user of the Mac can't: only you can enter that folder.
 
+**What says that it's an agent may not be one.** Any output can have the codes by which an agent says how it is (OSC 7501), a file that you `cat` or what a `curl` brings
+included. After an Enter of yours it can then have Sofya [call you](using.md#when-an-agent-needs-you) with a text of its choice, as it already could with a notification. A
+click there only goes to that window.
+
 What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a
 command that failed look as one that did well: don't let `ended 0` decide something that matters about a program that you don't trust.
 
@@ -73,6 +77,12 @@ What you paste or drop into a tab of another machine [goes there](using.md#in-a-
 - It also says where the file landed, and that text is pasted there, with no code that would do more than a paste.
 - Sofya itself reads the file, so macOS may ask whether it can enter the folder where that is, such as Desktop.
 - Whoever is root there, or logs in as you, can read the file for as long as it's there, which is a week.
+
+## Who records the screen
+
+To make no noise in a recording, Sofya asks macOS whether some program takes the screen and whether one listens to a microphone. It hears yes or no,
+takes neither, and needs no permission. macOS has no public way to ask the first, so Sofya uses a private one,
+and goes on without it if it's ever gone.
 
 ## What stays on the disk
 

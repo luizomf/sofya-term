@@ -17,6 +17,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Write as _},
+    mem,
     os::unix::{ffi::OsStrExt as _, net::UnixStream},
     path::{Path, PathBuf},
     process::{self, ChildStdin, Command},
@@ -111,6 +112,11 @@ struct Machine {
     /// What each does, which may have a question in it that's nobody else's: it isn't written down.
     #[serde(skip)]
     details: BTreeMap<u32, Details>,
+    /// What programs there had to say, until the app takes it, and the number of the last of each.
+    #[serde(skip)]
+    words: Vec<(u32, String)>,
+    #[serde(skip)]
+    last_words: BTreeMap<u32, u64>,
     /// Some tab has a window of it.
     #[serde(skip)]
     is_used: bool,
@@ -203,6 +209,11 @@ impl Far {
     /// What the windows of those that have a tab do, as each machine said last. None for one that sleeps.
     pub fn details(&self) -> Vec<(u32, Option<Details>)> {
         self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::all_details).collect()
+    }
+
+    /// What programs in those windows had to say to their user since the last time.
+    pub fn take_words(&self) -> Vec<(u32, String)> {
+        self.machines().iter_mut().flat_map(|machine| mem::take(&mut machine.words)).collect()
     }
 
     /// Has these be followed, and no others. What's known of the others stays, for a tab that comes back.
@@ -449,6 +460,7 @@ impl Machine {
         if is_first {
             self.windows.clear();
             self.details.clear();
+            self.last_words.clear();
         }
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
         // this machine.
@@ -459,6 +471,11 @@ impl Machine {
                 Some(details) => self.details.insert(window.number, details),
                 None => self.details.remove(&window.number),
             };
+            if let Some(word) = window.word.take()
+                && self.last_words.insert(window.number, word.number) != Some(word.number)
+            {
+                self.words.push((Far::pane(self.slot, window.number), word.text));
+            }
             (window.number, window)
         }));
         self.windows.retain(|number, _| !news.gone.contains(number));

@@ -32,7 +32,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
-use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, Notice, Reply, Request, Status, pack};
 
 use crate::{
     Done, Failure,
@@ -56,6 +56,8 @@ const SILENCE: Duration = Duration::from_secs(30);
 pub const BEAT: Duration = Duration::from_secs(10);
 /// What a shell may print before it runs a command, in bytes, for whoever waits for the first line.
 const LONGEST_NOISE: usize = 1 << 20;
+/// Of what a program notifies, in characters. No notification shows more.
+const LONGEST_WORD: usize = 256;
 
 /// The first line of `sofya relay WINDOW`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +91,18 @@ pub struct Window {
     /// The same.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub details: Option<Details>,
+    /// What its program had to say last, to a user who may be elsewhere. Not while a window shows it, which hears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<Word>,
+}
+
+/// A bell, or a notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Word {
+    /// How many came, up to this one, since this relay began.
+    pub number: u64,
+    /// Empty for a bell.
+    pub text: String,
 }
 
 /// None for what a newer build may say.
@@ -236,6 +250,8 @@ enum Event {
     Listed,
     Status(u32, Box<Status>),
     Details(u32, Box<Details>),
+    /// It rang, or notified with this.
+    Word(u32, String),
     /// Its server is gone.
     Over(u32),
     Answered(Answer),
@@ -263,6 +279,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
     let mut details: HashMap<u32, Details> = HashMap::new();
+    let mut words: HashMap<u32, Word> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
     let mut stale = true;
@@ -286,7 +303,14 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         let left = until.saturating_duration_since(Instant::now());
         let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
         if !waits {
-            let window = |pane: &Pane| window(pane, awake.get(&pane.number), details.get(&pane.number));
+            let window = |pane: &Pane| Window {
+                number: pane.number,
+                pane: pane.clone(),
+                awake: awake.contains_key(&pane.number),
+                status: awake.get(&pane.number).cloned().flatten(),
+                details: details.get(&pane.number).cloned(),
+                word: words.get(&pane.number).cloned(),
+            };
             let now = panes.iter().map(|pane| (pane.number, window(pane))).collect();
             let news = News { answers: mem::take(&mut answers), ..compare(machine, said.as_ref(), &now) };
             if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
@@ -306,9 +330,14 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 Event::Listed => stale = true,
                 Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
                 Event::Details(number, news) => drop(details.insert(number, *news)),
+                Event::Word(number, text) => {
+                    let before = words.get(&number).map_or(0, |word| word.number);
+                    words.insert(number, Word { number: before + 1, text });
+                }
                 Event::Over(number) => {
                     awake.remove(&number);
                     details.remove(&number);
+                    words.remove(&number);
                     stale = true;
                 }
                 // The system may tell of what it did only later, and the answer would come first.
@@ -319,16 +348,6 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 Event::Left => return Err(Failure::Unheard),
             }
         }
-    }
-}
-
-fn window(pane: &Pane, awake: Option<&Option<WindowStatus>>, details: Option<&Details>) -> Window {
-    Window {
-        number: pane.number,
-        pane: pane.clone(),
-        awake: awake.is_some(),
-        status: awake.cloned().flatten(),
-        details: details.cloned(),
     }
 }
 
@@ -396,6 +415,11 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
             match inbox.take() {
                 Ok(Some(Reply::Status(status))) => drop(tell.send(Event::Status(pane, status))),
                 Ok(Some(Reply::Details(details))) => drop(tell.send(Event::Details(pane, details))),
+                Ok(Some(Reply::Bell)) => drop(tell.send(Event::Word(pane, String::new()))),
+                Ok(Some(Reply::Notice(Notice { title, body }))) => {
+                    let text = if body.is_empty() { title } else { body };
+                    drop(tell.send(Event::Word(pane, text.chars().take(LONGEST_WORD).collect())));
+                }
                 Ok(Some(_)) => {}
                 Ok(None) => hears = inbox.fill(&mut server).unwrap_or(false),
                 Err(_) => hears = false,
@@ -428,8 +452,14 @@ mod tests {
             rang: true,
         };
         let pane = Pane { session: "notes".into(), folder: Some("/a".into()), ..Pane::default() };
-        let window =
-            Window { number: 17, pane: Pane { number: 0, ..pane }, awake: true, status: Some(status), details: None };
+        let window = Window {
+            number: 17,
+            pane: Pane { number: 0, ..pane },
+            awake: true,
+            status: Some(status),
+            details: None,
+            word: None,
+        };
         let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], answers: vec![] };
         let line = concat!(
             r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
@@ -446,6 +476,10 @@ mod tests {
         let said =
             r#","details":{"at_prompt":false,"activity":{"Stopped":{"Blocked":{"kind":"question","why":"tea?"}}}}}],"#;
         let line = line.replace("}],", said);
+        assert_eq!(serde_json::to_string(&news).unwrap(), line);
+        assert_eq!(serde_json::from_str::<News>(&line).unwrap(), news);
+        news.windows[0].word = Some(Word { number: 2, text: "ready".into() });
+        let line = line.replace("}],", r#","word":{"number":2,"text":"ready"}}],"#);
         assert_eq!(serde_json::to_string(&news).unwrap(), line);
         assert_eq!(serde_json::from_str::<News>(&line).unwrap(), news);
         news.windows[0].details = None;

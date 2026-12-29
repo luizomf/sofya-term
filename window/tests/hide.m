@@ -90,6 +90,12 @@ static void put_file(NSPasteboard *board, NSString *path) {
 @implementation Drag
 @end
 
+// With a file `watched` somebody records the screen: this one is found before the one of macOS.
+bool CGSIsScreenWatcherPresent(void) {
+    NSString *watched = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"watched"];
+    return access(watched.fileSystemRepresentation, F_OK) == 0;
+}
+
 // Stands for the notifications of macOS, which would ask somebody whether it may, and for a click on one.
 @interface Center : NSObject
 @property(weak) id<UNUserNotificationCenterDelegate> delegate;

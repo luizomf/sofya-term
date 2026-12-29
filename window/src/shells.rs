@@ -109,6 +109,11 @@ impl Shells {
         self.far.as_ref().map_or_default(Far::details)
     }
 
+    /// What programs there had to say: see `Far::take_words`.
+    pub fn take_words(&self) -> Vec<(u32, String)> {
+        self.far.as_ref().map_or_default(Far::take_words)
+    }
+
     pub fn read(&self) -> io::Result<Vec<Pane>> {
         self.here.read().map(|panes| self.with_far(panes))
     }
