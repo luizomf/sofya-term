@@ -1,7 +1,7 @@
 // Stands for ssh, by its name, where a machine is a folder: `$FAR/box` is the one that `box` names, with a `home` and a
 // `state`. With a line it runs that there, and with none a shell, in a terminal of its own, as ssh does. While there's a
 // `cut` in the folder of the machine there's no way to it, and what was open ends as when a network goes. While there's a `slow`,
-// a file goes there and no further than its first bytes. Tests of the app put it before the real one: see tabs/far.rs.
+// a file goes there and no further than its first bytes. While there's a `denied`, it lets nobody in, and writes a line in `asked` for each who tried. Tests of the app put it before the real one: see tabs/far.rs.
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +67,13 @@ int main(int count, char **words) {
     if (at >= count) return 255;
     snprintf(far, sizeof far, "%s/%s", getenv("FAR"), words[at]);
     if (access(far, F_OK)) return fprintf(stderr, "ssh: Could not resolve hostname %s\n", words[at]), 255;
+    if (has("denied")) {
+        char asked[1100];
+        snprintf(asked, sizeof asked, "%s/asked", far);
+        FILE *count = fopen(asked, "a");
+        if (count) fputs("\n", count), fclose(count);
+        return fprintf(stderr, "me@%s: Permission denied (publickey).\n", words[at]), 255;
+    }
     if (is_cut()) return fprintf(stderr, "ssh: connect to host %s port 22: Network is unreachable\n", words[at]), 255;
     const char *line = at + 1 < count ? words[at + 1] : NULL;
     // Of the far end: where what's typed goes, and where what it prints comes from.
@@ -101,7 +108,7 @@ int main(int count, char **words) {
     // Enough for the line before a file, and not for the smallest of the tests.
     int has_files = line && strstr(line, "--files"), first = 40;
     for (int types = 1;;) {
-        if (is_cut()) return leave(line ? 0 : child, "Connection closed by remote host");
+        if (is_cut() || has("denied")) return leave(line ? 0 : child, "Connection closed by remote host");
         fd_set ready;
         FD_ZERO(&ready);
         int is_slow = has_files && has("slow");

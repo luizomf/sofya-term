@@ -122,6 +122,17 @@ impl Machine {
         if slow { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
     }
 
+    /// It lets nobody in, or does again. What's open ends, as it does once its key is no more.
+    pub(super) fn deny(&self, denies: bool) {
+        let file = self.folder.join("denied");
+        if denies { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
+    }
+
+    /// How many it refused.
+    pub(super) fn asked(&self) -> usize {
+        fs::read(self.folder.join("asked")).map_or(0, |asked| asked.len())
+    }
+
     pub(super) fn cut(&self) {
         fs::write(self.folder.join("cut"), "").unwrap();
     }

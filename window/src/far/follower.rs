@@ -24,6 +24,18 @@ use super::{
 /// How long to wait before each try, and from then on the last.
 const WAITS: [Duration; 4] =
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+/// The same after a machine said no, to a key or to the one that it has: whoever counts those bans the address that
+/// goes on asking, as fail2ban does at the fifth in ten minutes.
+const WAITS_REFUSED: [Duration; 5] = [
+    Duration::from_mins(5),
+    Duration::from_mins(10),
+    Duration::from_mins(20),
+    Duration::from_mins(30),
+    Duration::from_hours(1),
+];
+/// How long after a try that was refused its user may ask for another, with Enter in a tab of it, by how many they asked
+/// for in a row. Whoever presses it every few seconds with the wrong key gets four refusals in ten minutes, and not five.
+const FLOORS: [Duration; 3] = [Duration::ZERO, Duration::from_mins(1), Duration::from_mins(5)];
 /// How long a machine has to answer when the way to it may be gone.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long it has for what it was told before nobody used it any more.
@@ -50,6 +62,45 @@ pub fn visit(far: Far, way: Vec<Hop>, visit: u64) {
     });
     if let Err(error) = went {
         tell(Told::Arrived(visit, Err(error.to_string())));
+    }
+}
+
+/// The one for this try, and the last of them from then on.
+fn at(waits: &[Duration], tries: usize) -> Duration {
+    waits.get(tries).or_else(|| waits.last()).copied().unwrap_or_default()
+}
+
+/// Whether ssh got there and was told no, by its last words. To ask again changes nothing until somebody does something
+/// about it, and counts against the address that asks.
+fn is_refusal(said: &str) -> bool {
+    const REFUSALS: [&str; 3] =
+        ["Permission denied", "Host key verification failed", "Too many authentication failures"];
+    REFUSALS.iter().any(|refusal| said.contains(refusal))
+}
+
+/// Waits for the next try at a machine that said no. Somebody who asks for one sooner, with Enter in a tab of it, gets it once `floor` is over
+/// since the last, and then it's `Nudged`.
+fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred {
+    let began = Instant::now();
+    // What was asked for before it said no was for the try that it refused.
+    loop {
+        match stirs(None, nudged, Some(began)) {
+            Stirred::Nudged => {}
+            Stirred::Left => return Stirred::Left,
+            Stirred::From | Stirred::Late => break,
+        }
+    }
+    match stirs(None, nudged, Some(began + wait)) {
+        Stirred::Nudged => {}
+        other => return other,
+    }
+    // Whatever else they ask for until then is the same wish.
+    loop {
+        match stirs(None, nudged, Some(began + floor.min(wait))) {
+            Stirred::Nudged => {}
+            Stirred::Left => return Stirred::Left,
+            Stirred::From | Stirred::Late => return Stirred::Nudged,
+        }
     }
 }
 
@@ -255,7 +306,7 @@ impl Follower {
 
     /// Until nobody uses it.
     fn follow(self, slot: u32, mut arrived: Option<(Session, Box<News>, u64)>) {
-        let mut tries = 0;
+        let (mut tries, mut refusals, mut asked) = (0, 0_usize, 0);
         loop {
             let went = match arrived.take() {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
@@ -265,7 +316,7 @@ impl Follower {
                 Ok(None) => return,
                 Err(said) => said,
                 Ok(Some((mut session, news, visit))) => {
-                    tries = 0;
+                    (tries, refusals, asked) = (0, 0, 0);
                     self.begin(slot, &mut session, &news);
                     if let Some(visit) = visit {
                         (self.far.tell)(Told::Arrived(visit, Ok(Some(slot))));
@@ -273,6 +324,13 @@ impl Follower {
                     let Some(said) = self.listen(slot, &mut session) else { return session.leave() };
                     said
                 }
+            };
+            refusals = if is_refusal(&said) { refusals + 1 } else { 0 };
+            let refused = refusals.checked_sub(1).map(|times| at(&WAITS_REFUSED, times));
+            // The way out first: a tab has room for little more.
+            let said = match refused {
+                Some(wait) => format!("Enter asks again, or wait {} min · {said}", wait.as_secs() / 60),
+                None => said,
             };
             let lost = self.change(slot, |machine| {
                 (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
@@ -284,12 +342,16 @@ impl Follower {
                 let wrong = Some(format!("the way to {host} was cut before it answered"));
                 (self.far.tell)(Told::Answered(Answer { id, wrong, ..Answer::default() }));
             }
-            let wait = WAITS.get(tries).or(WAITS.last()).copied().unwrap_or_default();
             // Those that wait for the same network come to it each at its time.
-            match stirs(None, &self.nudged, Some(Instant::now() + wait)) {
+            let rested = match refused {
+                Some(wait) => rest_refused(&self.nudged, wait, at(&FLOORS, asked)),
+                None => stirs(None, &self.nudged, Some(Instant::now() + at(&WAITS, tries))),
+            };
+            match rested {
                 Stirred::Left => return,
-                Stirred::Nudged => tries = 0,
-                Stirred::From | Stirred::Late => tries += 1,
+                // Only a try that somebody asked for after a no counts as theirs.
+                Stirred::Nudged => (tries, asked) = (0, if refused.is_some() { asked + 1 } else { 0 }),
+                Stirred::From | Stirred::Late => (tries, asked) = (tries + 1, 0),
             }
         }
     }
@@ -357,7 +419,7 @@ impl Follower {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
+    use std::{io::Write as _, process::Command};
 
     use super::*;
 
@@ -372,5 +434,55 @@ mod tests {
         assert!(matches!(session.next(&nudged, None), Next::News(news) if news.gone == [7]));
         assert!(matches!(session.next(&nudged, None), Next::Over));
         assert!(session.line.len() <= LONGEST);
+    }
+
+    #[test]
+    fn a_machine_that_says_no_is_not_one_that_is_away() {
+        for said in [
+            "me@box: Permission denied (publickey,password).",
+            "Host key verification failed.",
+            "Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures",
+        ] {
+            assert!(is_refusal(said), "{said}");
+        }
+        for said in [
+            "",
+            "Could not resolve hostname box: nodename nor servname provided, or not known",
+            "connect to host box port 22: Connection refused",
+            "connect to host box port 22: Operation timed out",
+            "Connection closed by remote host",
+        ] {
+            assert!(!is_refusal(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn whoever_asks_a_machine_that_said_no_waits_for_the_floor_and_asks_once() {
+        let (nudge, nudged) = pair().unwrap();
+        let wait = Duration::from_millis(400);
+        let began = Instant::now();
+        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Late), "nobody asked");
+        assert!(began.elapsed() >= wait);
+        (&nudge).write_all(b".").unwrap();
+        let began = Instant::now();
+        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Late), "that was before it said no");
+        assert!(began.elapsed() >= wait);
+        let ask = |after: Duration| {
+            let mut nudge = nudge.try_clone().unwrap();
+            thread::spawn(move || {
+                thread::sleep(after);
+                nudge.write_all(b"..").unwrap();
+            })
+        };
+        let (began, asking) = (Instant::now(), ask(wait / 10));
+        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Nudged));
+        assert!(began.elapsed() < wait / 2, "at once");
+        asking.join().unwrap();
+        let (began, asking) = (Instant::now(), ask(wait / 10));
+        assert!(matches!(rest_refused(&nudged, wait, wait / 2), Stirred::Nudged));
+        assert!(began.elapsed() >= wait / 2 && began.elapsed() < wait, "no sooner than the floor");
+        asking.join().unwrap();
+        drop(nudge);
+        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Left));
     }
 }

@@ -256,6 +256,8 @@ When the network goes, the tab keeps what it showed, dimmed, and says that it's 
 comes back by itself, with everything still running there.
 
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
+- A machine that refuses the key, or that is another one by now, is asked again after 5 minutes and then less often, up to an hour: one that
+  counts refused logins would ban your address. The tab says what `ssh` said, and Enter there asks at once.
 - One connection serves all the tabs of a machine, and ends when the last of them is closed.
 - A window may have a tab in the app of each of two Macs. Whoever goes there has it, and Enter brings it back to the other. A terminal
   that nobody named ends when the last of these tabs is closed.
