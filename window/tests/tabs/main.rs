@@ -83,6 +83,13 @@ fn let_go_of_clipboards(state: &Path) {
     let _ = sofya_kernel::output(&mut let_go); // it's only untidy
 }
 
+/// Each ends with the app, however that ended, or it would stay for as long as the machine that it went to.
+fn until_its_ssh_are_over(state: &Path) {
+    let theirs = format!("ControlPath={}/", state.display());
+    let left = || sofya_kernel::output(Command::new("pgrep").args(["-lf", &theirs])).unwrap().stdout;
+    far::until("an ssh stays", || left().is_empty(), || String::from_utf8_lossy(&left()).into_owned());
+}
+
 struct App {
     folder: PathBuf,
     list: List,
@@ -467,6 +474,9 @@ impl Drop for App {
             let _ = self.list.sleep(pane.number);
         }
         let _ = fs::remove_dir_all(&self.folder);
+        if !thread::panicking() {
+            until_its_ssh_are_over(&self.folder); // the last: what is here ends though this fails
+        }
     }
 }
 

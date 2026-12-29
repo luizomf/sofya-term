@@ -144,13 +144,15 @@ int main(int count, char **words) {
     signal(SIGPIPE, SIG_IGN);
     // Enough for the line before a file, and not for the smallest of the tests.
     int has_files = line && strstr(line, "--files"), first = 40;
-    for (int types = 1;;) {
+    for (int types = 1, hears = 1;;) {
+        // It said all that it had to, and may still listen.
+        if (!hears && waitpid(child, &status, WNOHANG) == child) return code(status);
         if (is_cut() || has("denied")) return leave(line ? 0 : child, "Connection closed by remote host");
         fd_set ready;
         FD_ZERO(&ready);
         int is_slow = has_files && has("slow");
         if (types && !(is_slow && !first)) FD_SET(0, &ready);
-        FD_SET(from, &ready);
+        if (hears) FD_SET(from, &ready);
         struct timeval moment = {0, 5000};
         if (select(from + 1, &ready, NULL, NULL, &moment) <= 0) continue;
         char bytes[65536];
@@ -168,9 +170,10 @@ int main(int count, char **words) {
         }
         if (FD_ISSET(from, &ready)) {
             ssize_t size = read(from, bytes, sizeof bytes);
-            if (size <= 0) break;
+            if (size <= 0 && !line) break;
+            hears = size > 0;
             // Whoever read it has left, and the other end hears of it by its pipe.
-            if (!send_all(1, bytes, size)) return leave(line ? 0 : child, "");
+            if (hears && !send_all(1, bytes, size)) return leave(line ? 0 : child, "");
         }
     }
     waitpid(child, &status, 0);
