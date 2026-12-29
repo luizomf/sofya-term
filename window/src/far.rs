@@ -48,7 +48,7 @@ const SHIFT: u32 = 20;
 /// of one of this machine.
 const SLOTS: u32 = 1 << (u32::BITS - SHIFT);
 /// How many windows of a machine are known here, and how long what it says of one may be, in bytes.
-const MOST_WINDOWS: usize = 1 << 12;
+const MOST_WINDOWS: usize = 1 << 10;
 const LONGEST_WINDOW: usize = 1 << 16;
 /// How long what it says of all of them may be, in bytes: that much is kept, drawn and written down for each machine. A window
 /// takes some 250 of them, and one with an agent that asks something a few times that.

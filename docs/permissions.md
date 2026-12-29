@@ -107,7 +107,7 @@ tab typed the command, on a line that you sent to that ssh a moment ago, or when
   with when you go to that machine, and nothing else. When you leave a window you're in the last one where Sofya saw you, on any machine, by
   the clock of here.
 - **A machine is heard at a pace,** which no machine of yours gets near: 500 messages a second for a window, not counting the pieces of a picture, 20 lines
-  a second for its list, 4096 windows with 1 MB for all that it says of them, and 64 KB for a title or a notice. What's known of the machines is written down at 64 KB a second at
+  a second for its list, 1024 windows with 1 MB for all that it says of them, and 64 KB for a title or a notice. What's known of the machines is written down at 64 KB a second at
   most. One that sends more waits, and the app goes on. An answer counts only from the machine that was asked.
 - What such a tab shows is what that machine sent, cell by cell, and not what a program printed here. Sofya keeps of it only what a screen can
   have: a size that a window has, a short text in each cell, a picture with the room that its size says and 512 MB for all of them. A machine that
