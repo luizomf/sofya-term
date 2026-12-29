@@ -1,6 +1,7 @@
 //! The other machines whose windows have a tab here. Each has an ssh that follows its list, by `sofya relay --orders`,
 //! and does there what's asked for here. The way to a shell of it is another one, in `far/pipe.rs`, and both go by one
-//! connection. So does what's pasted or dropped into one of its tabs, in `far/courier.rs`.
+//! connection. So does what's pasted or dropped into one of its tabs, in `far/courier.rs`, and a page that it has for itself,
+//! in `far/page.rs`.
 //!
 //! The app goes on knowing its windows by a number and its sessions by a name, so those of a machine get some that nothing
 //! here has: the number has that of the machine above `SHIFT`, and the name ends in it, after a mark that no name can
@@ -10,6 +11,7 @@
 
 mod courier;
 mod follower;
+mod page;
 mod pipe;
 
 use std::{
@@ -25,6 +27,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
+    thread,
 };
 
 use serde::{Deserialize, Serialize};
@@ -32,8 +35,10 @@ use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Status};
 
-use crate::Outcome;
+use crate::{Outcome, open::open};
 pub use courier::{Courier, Load};
+pub use page::Page;
+use page::{Port, Shared};
 pub use pipe::{Pipe, Verdict};
 
 /// Where the number of the machine begins. No list gets to a million windows.
@@ -155,6 +160,8 @@ struct Reach {
     nudge: Option<UnixStream>,
     /// The socket of the connection, for the others to go by.
     socket: Option<PathBuf>,
+    /// The ports of this machine that go by it to pages there, each by the place of its page.
+    pages: BTreeMap<String, Port>,
 }
 
 /// The machines, for all the windows of the app.
@@ -165,6 +172,8 @@ pub struct Far {
     machines: Arc<Mutex<Vec<Machine>>>,
     /// Held by whoever writes them down: each machine has a thread that does.
     writes: Arc<Mutex<()>>,
+    /// Held by a click on a page until it opens: of two on the same page, the second goes by the port of the first.
+    clicks: Arc<Mutex<()>>,
     tell: Tell,
 }
 
@@ -178,7 +187,7 @@ impl Far {
             machine.is_used = true; // until the tabs say otherwise
         }
         let (machines, writes) = (Arc::new(Mutex::new(machines)), Arc::default());
-        Ok(Self { state, here: list.machine()?, machines, writes, tell: Arc::new(tell) })
+        Ok(Self { state, here: list.machine()?, machines, writes, clicks: Arc::default(), tell: Arc::new(tell) })
     }
 
     fn machines(&self) -> MutexGuard<'_, Vec<Machine>> {
@@ -230,6 +239,9 @@ impl Far {
             let is_shown = slots.contains(&machine.slot);
             machine.is_expected &= !is_shown;
             machine.is_used = is_shown || machine.is_expected;
+            if !machine.is_used {
+                machine.reach.pages.clear(); // though it may be followed for much longer, until it answers
+            }
             if !machine.is_followed() {
                 machine.reach = Reach::default();
             } else if machine.reach.nudge.is_none() {
@@ -352,6 +364,50 @@ impl Far {
     ) -> Outcome<Courier> {
         let there = self.sofya(pane, &["relay".into(), "--files".into()])?;
         Ok(courier::send(there, loads, tell)?)
+    }
+
+    /// Opens a page that the machine of this window has for itself. `tell` hears on another thread why it couldn't be, if so.
+    pub fn open_page(&self, pane: u32, wanted: Page, tell: impl FnOnce(String) + Send + 'static) -> Outcome<()> {
+        let slot = machine_of(pane).ok_or("that window is here")?;
+        let shared = self.with(slot, |machine| {
+            if machine.reach.orders.is_none() {
+                return Err("there's no way there right now".into());
+            }
+            // The connection of here ends at the first machine, and `localhost` would be that one.
+            if let [first, _, ..] = machine.way.as_slice() {
+                return Err(format!("the way there goes through {}", first.host()));
+            }
+            let socket = machine.reach.socket.clone().ok_or("nothing else can go by the connection to it")?;
+            Ok(Shared::new(socket, machine.host()))
+        });
+        let (far, shared) = (self.clone(), shared.ok_or("nobody knows that machine")??);
+        let look = move || match far.reach_page(slot, &shared, &wanted) {
+            Ok(address) => open(&address),
+            Err(why) => tell(why),
+        };
+        thread::Builder::new().name("click".into()).spawn(look)?;
+        Ok(())
+    }
+
+    /// Where this page is here, once somebody serves it there.
+    fn reach_page(&self, slot: u32, shared: &Shared, wanted: &Page) -> Result<String, String> {
+        let _turn = self.clicks.lock().unwrap_or_else(PoisonError::into_inner);
+        if !shared.serves(wanted)? {
+            return Err("nothing answers there".into());
+        }
+        let known = |machine: &mut Machine| machine.reach.pages.get(&wanted.there()).map(|port| port.number);
+        if let Some(number) = self.with(slot, known).flatten() {
+            return Ok(wanted.here(number));
+        }
+        let port = Port::open(shared.clone(), wanted).ok_or("no port of this machine is free")?;
+        let number = port.number;
+        // The last tab may be closed by now, or the connection another. Then nobody would let go of it.
+        let keep = |machine: &mut Machine| {
+            let is_same = machine.is_used && machine.reach.socket.as_ref() == Some(&shared.socket);
+            is_same.then(|| machine.reach.pages.insert(wanted.there(), port)).is_some()
+        };
+        let is_kept = self.with(slot, keep).unwrap_or(false);
+        if is_kept { Ok(wanted.here(number)) } else { Err("the way there was cut".into()) }
     }
 
     /// What runs `sofya` with these words on the machine of this window, by the connection that there is.
@@ -524,8 +580,6 @@ fn sweep(folder: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
-
     use super::*;
     use crate::folder::Folder;
 

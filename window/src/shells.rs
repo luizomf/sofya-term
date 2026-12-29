@@ -16,7 +16,7 @@ use sofya_wire::{Status, VERSIONS};
 use crate::{
     Outcome,
     calls::{self, Heard},
-    far::{self, Courier, Does, Far, Known, Load, Pipe, Told, Verdict, machine_of},
+    far::{self, Courier, Does, Far, Known, Load, Page, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     sessions::folder_in_sight,
     visits::Visits,
@@ -311,6 +311,11 @@ impl Shells {
         tell: impl FnOnce(Result<Vec<String>, String>) + Send + 'static,
     ) -> Outcome<Courier> {
         self.far()?.send(pane, loads, tell)
+    }
+
+    /// See `Far::open_page`.
+    pub fn open_page(&self, pane: u32, wanted: Page, tell: impl FnOnce(String) + Send + 'static) -> Outcome<()> {
+        self.far()?.open_page(pane, wanted, tell)
     }
 
     /// Wants to know at once if there's a way to the machine of this one.

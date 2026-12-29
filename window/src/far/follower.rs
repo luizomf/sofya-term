@@ -338,6 +338,7 @@ impl Follower {
             };
             let lost = self.change(slot, |machine| {
                 (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
+                machine.reach.pages.clear();
                 (machine.host(), mem::take(&mut machine.reach.asked))
             });
             (self.far.tell)(Told::Listed);

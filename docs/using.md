@@ -254,7 +254,8 @@ sofya --host studio type -t %17 < notes.txt
 sofya --host studio wait-window -t %17                # Control C gives it up there too
 ```
 
-It goes by the `ssh` that you have, with the names, the keys and the rest of your `~/.ssh/config`, and opens no port. What
+It goes by the `ssh` that you have, with the names, the keys and the rest of your `~/.ssh/config`, and opens no port, unless you
+[click on a page of that machine](#a-page-that-another-machine-has-for-itself). What
 you type arrives as you typed it, quotes and line breaks included, and it prints and leaves there as it would here. 127
 says that there's no `sofya` on that machine. 255 is ssh's own code, for when it doesn't get there or the network is gone for 15
 seconds: nobody knows then whether the command ran, and trying again may do it twice. Look first, with `ls` or `capture-pane`.
@@ -377,7 +378,7 @@ those after Control B, as they are on the machine where you type it; so says the
 | Command ← →, Option ← → | to the ends of the line, a word at a time |
 | Command Backspace | delete to the start of the line |
 | Command | on a link, show where it goes, at the bottom |
-| Command click | open the address under the mouse; a file is only shown in its folder |
+| Command click | open the address under the mouse, `localhost` being [the machine of the tab](#a-page-that-another-machine-has-for-itself); a file is only shown in its folder |
 | Shift | select in a program that has the mouse |
 | click on a tab or on a window in its row, or drag it | show it, move it along the row |
 | Shift click | bring the nearer end of what is selected here; the other stays |
@@ -485,6 +486,25 @@ With Command down, a link shows where it goes, and a click opens it. Links whose
 (`example.com/page`) and end as few files do: `docs.rs/x` doesn't. Only sites (`http`, `https`), email
 addresses (`mailto`) and files open, and a file is only shown in its folder. A link of any other kind does
 nothing.
+
+### A page that another machine has for itself
+
+What you work on in [a tab of another machine](#other-machines) often has a page that only that machine sees, as `http://localhost:5173`. Command
+click on its address there, and it opens in the browser here. There's nothing to set up, and no `ssh -L` to type: Sofya
+brings that port here by the ssh that the tab has.
+
+- `localhost`, `127.0.0.1`, `[::1]` and `0.0.0.0` are that machine, with `http` or `https`, any port, and what comes after it.
+- The page has the same port here. If something here has that one, or it's below 1024, it gets another, and the address in the browser says which.
+- It ends when the last tab of that machine is closed, when Sofya ends, and when the network drops. Once the tab is back, click again.
+- When it can't be, the tab says why, until you type there, and no page of this machine opens in its place. *Nothing answers there* also comes from a
+  machine whose ssh server lets no port through (`AllowTcpForwarding no`).
+- A machine that you got to by an `ssh` typed in another one can't show its pages here: the ssh from here ends at the first. With `ProxyJump` in your
+  `~/.ssh/config`, `sofya --host` goes there directly, and then it can.
+- Only the port that you click on comes. A page that asks another one for its data, as `localhost:3000`, finds what's there on this machine: click on an
+  address with that port too.
+- In an `ssh` that you typed in that tab, `localhost` is still the machine of the tab, and in a tab of here it's this one. Type `sofya` at its prompt first.
+
+What this lets that machine do is in [Permissions](permissions.md#pages-of-another-machine).
 
 ## Claude Code, where you left it
 

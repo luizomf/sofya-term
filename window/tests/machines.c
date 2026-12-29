@@ -1,7 +1,10 @@
 // Stands for ssh, by its name, where a machine is a folder: `$FAR/box` is the one that `box` names, with a `home` and a
 // `state`. With a line it runs that there, and with none a shell, in a terminal of its own, as ssh does. While there's a
 // `cut` in the folder of the machine there's no way to it, and what was open ends as when a network goes. While there's a `slow`,
-// a file goes there and no further than its first bytes. While there's a `denied`, it lets nobody in, and writes a line in `asked` for each who tried. Tests of the app put it before the real one: see tabs/far.rs.
+// a file goes there and no further than its first bytes. While there's a `denied`, it lets nobody in, and writes a line in `asked` for each who tried.
+// All of them have the ports of this one: with `-W` it goes to one, or says that nobody has it, as ssh does. Tests of the app put it before the
+// real one: see tabs/far.rs.
+#include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,12 +59,45 @@ static int leave(pid_t child, const char *said) {
     return 255;
 }
 
+// To `localhost:80`, as by a connection that others share.
+static int visit(char *place) {
+    char *port = strrchr(place, ':'), bytes[65536];
+    *port++ = 0;
+    struct addrinfo wanted = {.ai_socktype = SOCK_STREAM}, *found = NULL;
+    getaddrinfo(place, port, &wanted, &found);
+    int to = -1;
+    for (; found && to < 0; found = found->ai_next) {
+        to = socket(found->ai_family, SOCK_STREAM, 0);
+        if (connect(to, found->ai_addr, found->ai_addrlen)) close(to), to = -1;
+    }
+    if (to < 0) return fprintf(stderr, "Stdio forwarding request failed: Session open refused by peer\n"), 255;
+    fprintf(stderr, "debug1: mux_client_request_stdio_fwd: master session id: 3\n");
+    for (int speaks = 1;;) {
+        fd_set ready;
+        FD_ZERO(&ready);
+        if (speaks) FD_SET(0, &ready);
+        FD_SET(to, &ready);
+        if (select(to + 1, &ready, NULL, NULL, NULL) <= 0) return 255;
+        if (FD_ISSET(0, &ready)) {
+            ssize_t size = read(0, bytes, sizeof bytes);
+            if (size <= 0) shutdown(to, SHUT_WR), speaks = 0;
+            else if (!send_all(to, bytes, size)) return 255;
+        }
+        if (FD_ISSET(to, &ready)) {
+            ssize_t size = read(to, bytes, sizeof bytes);
+            if (size <= 0 || !send_all(1, bytes, size)) return 0;
+        }
+    }
+}
+
 static int code(int status) { return WIFEXITED(status) ? WEXITSTATUS(status) : 255; }
 
 int main(int count, char **words) {
     int at = 1;
+    char *place = NULL;
     for (; at < count && words[at][0] == '-'; at++) {
         if (!strcmp(words[at], "--")) { at++; break; }
+        if (!strcmp(words[at], "-W")) place = words[at + 1];
         if (strchr("BbcDEeFIiJLlmOopQRSWw", words[at][1]) && !words[at][2]) at++;
     }
     if (at >= count) return 255;
@@ -75,6 +111,7 @@ int main(int count, char **words) {
         return fprintf(stderr, "me@%s: Permission denied (publickey).\n", words[at]), 255;
     }
     if (is_cut()) return fprintf(stderr, "ssh: connect to host %s port 22: Network is unreachable\n", words[at]), 255;
+    if (place) return visit(place);
     const char *line = at + 1 < count ? words[at + 1] : NULL;
     // Of the far end: where what's typed goes, and where what it prints comes from.
     int status = 0, to = -1, from = -1, in[2], out[2];

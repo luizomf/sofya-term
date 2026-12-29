@@ -6,6 +6,7 @@
 
 mod calls;
 mod output;
+mod pages;
 mod panel;
 mod sending;
 
@@ -46,7 +47,6 @@ use crate::{
     memory,
     naming::{Fared, Naming},
     notice,
-    open::open,
     painter::{CursorLook, Gpu, Painter, Scene},
     panel::Panel,
     prefix::{Command, Prefix, Press, Step},
@@ -1309,8 +1309,8 @@ impl TerminalWindow {
             self.type_in_bar(false);
         }
         if button == Button::Left {
-            if let Some(link) = self.address.as_ref().filter(|_| pressed) {
-                open(&link.address);
+            if let Some(link) = self.address.clone().filter(|_| pressed) {
+                self.open_address(&link.address);
                 self.opening = true;
                 return;
             }

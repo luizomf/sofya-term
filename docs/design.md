@@ -97,6 +97,13 @@ programs use:
   typed meanwhile waits in `sending.rs`, and the path is a paste like any other. When a file fails, the way to the shell may be gone too with nobody to say so, so
   what waited goes only after the server has answered something.
 
+A page that a machine has for itself opens here by that connection too (`far/page.rs`). Sofya listens on a port of this machine, and each time that the
+browser comes in, an ssh of its own takes it to the port there (`ssh -W`). `ssh -O forward` would do it with one command, but the port is then of the
+first ssh, which outlives the tab, and Sofya if it crashes, for as long as the browser has a page open. What's Sofya's needs nobody to end it: `Reach::pages`
+has the ports, and goes with the connection.
+Two things have to be asked first. Whether somebody listens there, by a `-W` that says so before the browser opens. And whether somebody has the port here, by
+a look at both addresses of `localhost`: a Mac gives them to who asks, though another program listens on every address.
+
 A server that starts for a window has no shell until the window says its size. If none is there after 5 seconds, as when a link is cut right at
 the beginning, the server leaves and the pane is asleep again.
 

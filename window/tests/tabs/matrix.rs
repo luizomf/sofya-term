@@ -3,7 +3,7 @@
 //! `just test-far` prepares all that.
 
 use std::{
-    io::{Read as _, Write as _},
+    io::{self, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     os::unix::fs::PermissionsExt as _,
     sync::{Arc, Mutex},
@@ -456,4 +456,186 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
         seen += 1;
         assert_eq!(on("bash", "grep -o seen got | wc -l"), seen.to_string(), "what was typed before the cut");
     }
+}
+
+/// What comes of asking for this, by each of the addresses that `localhost` has. None if nobody is there.
+fn page(address: &str) -> [Option<String>; 2] {
+    let (port, path) = address.strip_prefix("http://localhost:").unwrap().split_once('/').unwrap();
+    ["127.0.0.1", "[::1]"].map(|here| {
+        let mut to = TcpStream::connect(format!("{here}:{port}")).ok()?;
+        write!(to, "GET /{path} HTTP/1.0\r\n\r\n").ok()?;
+        let mut said = String::new();
+        to.read_to_string(&mut said).ok()?;
+        said.split_once("\r\n\r\n").map(|(_, page)| page.to_owned())
+    })
+}
+
+/// Whether the other side lets go of this in time.
+fn is_over(held: &mut TcpStream) -> bool {
+    held.set_read_timeout(Some(PATIENCE)).unwrap();
+    match io::copy(held, &mut io::sink()) {
+        Ok(_) => true, // whatever was on its way
+        Err(error) => error.kind() == io::ErrorKind::ConnectionReset,
+    }
+}
+
+/// A page of `bash` that is open here, in a tab beside the one of this machine. Its server hangs up only once its visitor has, as those that keep a connection.
+struct Served {
+    app: App,
+    here: String,
+    port: u16,
+    address: String,
+    /// What a browser has that keeps its connections.
+    held: TcpStream,
+    _way: Way,
+}
+
+/// Has what follows that list there stop, or go on. The brackets are for the shell that runs this, which has it in its line too.
+const RELAY: &str = "pgrep -f '[s]ofya relay --orders' | xargs kill -";
+
+fn serve(name: &str) -> Served {
+    let (mut app, way) = open(name);
+    let here = app.names().remove(0);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let address = format!("http://localhost:{port}/a");
+    app.go(false, "bash", "bash");
+    app.until_names("there", &[&here, "home@1"]);
+    app.heard("bash", "true");
+    on("bash", &format!("nohup nc -lk -s 127.0.0.1 -p {port} -e cat >/dev/null 2>&1 &"));
+    until("it's served", || on("bash", &format!("nc -z 127.0.0.1 {port} && echo yes")) == "yes", String::new);
+    assert_eq!(app.open_by_click(&address), address);
+    let mut held = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    held.write_all(b"a").unwrap();
+    thread::sleep(Duration::from_millis(500)); // it gets there
+    Served { app, here, port, address, held, _way: way }
+}
+
+impl Served {
+    fn is_open(&self) -> bool {
+        ["127.0.0.1", "[::1]"].iter().any(|here| TcpStream::connect(format!("{here}:{}", self.port)).is_ok())
+    }
+
+    /// With no app any more, nor an ssh of its.
+    fn until_nothing_is_left(&mut self, soon: Duration) {
+        let began = Instant::now();
+        until("the port is let go of", || !self.is_open(), String::new);
+        assert!(began.elapsed() < soon, "after {:?}", began.elapsed());
+        assert!(is_over(&mut self.held));
+        let socket = format!("ControlPath={}", self.app.folder.display());
+        let left = || {
+            let all = Command::new("/bin/ps").args(["-axo", "pid,command"]).output().unwrap().stdout;
+            let all = String::from_utf8_lossy(&all).into_owned();
+            all.lines().filter(|line| line.contains(&socket)).map(ToOwned::to_owned).collect::<Vec<_>>()
+        };
+        until("no ssh of its is left here", || left().is_empty(), || left().join("\n"));
+        until("nor what it ran there", || running("bash", "[s]ofya relay") == 0, || on("bash", "ps -o user,args"));
+        on("bash", "pkill nc");
+    }
+}
+
+const SOON: Duration = Duration::from_secs(2);
+
+/// It's followed for as long as it doesn't answer to what it was told to close.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_page_ends_with_the_last_tab_of_its_machine_though_that_one_never_answers() {
+    let mut served = serve("m-last");
+    on("bash", &format!("{RELAY}STOP"));
+    served.app.close_tab();
+    served.app.until_names("only this machine", &[&served.here.clone()]);
+    let began = Instant::now();
+    until("the port is let go of", || !served.is_open(), String::new);
+    assert!(began.elapsed() < SOON && is_over(&mut served.held));
+    on("bash", &format!("{RELAY}CONT"));
+    until("it did what it was told", || there("bash") == (vec![], 0), || format!("{:?}", there("bash")));
+    served.app.quit();
+    served.until_nothing_is_left(SOON);
+}
+
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_page_ends_with_an_app_that_crashes() {
+    let mut served = serve("m-crash");
+    served.app.process.kill().unwrap();
+    served.app.process.wait().unwrap();
+    served.until_nothing_is_left(SOON);
+}
+
+/// The machine says nothing of whether somebody serves the other one.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_page_ends_with_an_app_that_quits_while_another_is_on_its_way() {
+    let mut served = serve("m-click");
+    served.app.say(&format!("text clear; yes '{}' | head -20; sleep 1000", served.address.replace("/a", "/b")));
+    thread::sleep(Duration::from_secs(1));
+    served.app.say("point 60 150");
+    thread::sleep(Duration::from_millis(500));
+    let sshd = "p=$(pgrep -f '[s]ofya relay --orders' | head -1); until grep -q '^Name:.*sshd' /proc/$p/status; do \
+                p=$(awk '/^PPid/ {print $2}' /proc/$p/status); done; kill -";
+    assert_eq!(on("bash", &format!("{sshd}STOP $p; echo $?")), "0");
+    served.app.say("click 60 150 command");
+    thread::sleep(Duration::from_millis(500));
+    let began = Instant::now();
+    served.app.quit();
+    println!("it quits in {:.1?}", began.elapsed());
+    until("the port is let go of", || !served.is_open(), String::new);
+    // Its ssh waits for that one, and knows after 15 seconds that it's gone.
+    served.until_nothing_is_left(SOON);
+    on("bash", "pkill -CONT -u bash sshd");
+}
+
+/// With a server that listens only to its own machine, as those that people work with do.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
+    let there = || ["there"; 2].map(|page| Some(page.to_owned()));
+    let (mut app, way) = open("m-page");
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let address = format!("http://localhost:{port}/a?b=1");
+    app.go(true, "bash", "bash");
+    app.until_names("there", &["home@1"]);
+    app.heard("bash", "true");
+
+    let began = Instant::now();
+    app.click_on(&address, |_| began.elapsed() > Duration::from_secs(4));
+    assert_eq!(app.opened(), [""; 0], "nobody serves it yet");
+    assert_eq!(page(&address), [None, None]);
+    on("bash", &format!("mkdir -p www; printf there > www/a; busybox-extras httpd -p 127.0.0.1:{port} -h www"));
+    assert_eq!(app.open_by_click(&address), address, "the same port, as nobody has it here");
+    assert_eq!(page(&address), there());
+
+    way.cut(Cut::Closed);
+    until("the port is let go of", || page(&address) == [None, None], || format!("{:?}", page(&address)));
+    way.mend();
+    app.heard("bash", "true");
+    // Something else took it meanwhile.
+    let mine = TcpListener::bind("0.0.0.0:0").unwrap();
+    let taken = mine.local_addr().unwrap().port();
+    on("bash", &format!("busybox-extras httpd -p 127.0.0.1:{taken} -h www"));
+    assert_eq!(app.open_by_click(&address), address, "by the new connection");
+    let other = app.open_by_click(&format!("http://localhost:{taken}/a"));
+    assert_ne!(other, format!("http://localhost:{taken}/a"));
+    assert_eq!((page(&address), page(&other)), (there(), there()));
+    assert_eq!(app.open_by_click(&format!("http://localhost:{taken}/a")), other, "by the port that it has");
+
+    // From the third machine, whose connection ends at the second: that one has a page there, and it's not the one that was asked for.
+    app.go(true, "zsh", "zsh");
+    app.until_names("the third", &["home@2"]);
+    app.heard("zsh", "true");
+    let _ = fs::remove_file(app.folder.join("opened"));
+    let began = Instant::now();
+    app.click_on(&address, |_| began.elapsed() > Duration::from_secs(4));
+    assert_eq!(app.opened(), [""; 0]);
+    app.back();
+    app.until_names("one step back", &["home@1"]);
+    app.heard("zsh", "true"); // by the ssh that is still in front, in a tab of the second
+    assert_eq!(app.open_by_click(&address), address);
+
+    // A page that is still open holds nothing.
+    let mut held = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    app.quit();
+    until("no port is left", || page(&address) == [None, None] && page(&other) == [None, None], String::new);
+    assert!(is_over(&mut held));
+    until("no ssh is left there", || running("bash", "[s]ofya relay") == 0, || on("bash", "ps -o user,args"));
+    on("bash", "pkill httpd");
 }

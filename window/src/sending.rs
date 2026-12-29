@@ -138,6 +138,12 @@ impl Sendings {
         self.wrong = Some((pane, said(what, host, why)));
     }
 
+    /// The same, for what never was to go there, with all that there's to say of it. None if nothing is wrong by now.
+    pub fn complain(&mut self, pane: u32, why: Option<String>) {
+        self.wrong.take_if(|(wrong, _)| *wrong == pane);
+        self.wrong = why.map(|why| (pane, why)).or_else(|| self.wrong.take());
+    }
+
     /// Keeps what's typed for this window, if something is on its way there. Gives it back if nothing is.
     pub fn hold(&mut self, pane: u32, request: Request) -> Option<Request> {
         if let Some(last) = self.all.iter_mut().rfind(|sending| sending.pane == pane) {
@@ -404,6 +410,21 @@ mod tests {
             pass(sendings, BREATH);
         }
         all
+    }
+
+    #[test]
+    fn what_went_wrong_shows_over_its_window_until_somebody_types_there() {
+        let mut sendings = Sendings::default();
+        sendings.complain(1, Some("nothing answers there".into()));
+        assert_eq!((sendings.note(1).as_deref(), sendings.note(2)), (Some("nothing answers there"), None));
+        sendings.complain(2, None);
+        assert_eq!(sendings.hold(2, text("a")), Some(text("a")));
+        assert!(sendings.note(1).is_some(), "that was another window");
+        sendings.hold(1, text("a"));
+        assert_eq!(sendings.note(1), None);
+        sendings.complain(1, Some("a".into()));
+        sendings.complain(1, None);
+        assert_eq!(sendings.note(1), None, "it's being tried again");
     }
 
     #[test]

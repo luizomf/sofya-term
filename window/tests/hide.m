@@ -6,12 +6,15 @@
 // `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
 // `copied` has a file of that name say what text is in it.
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
+// `point 100 18` holds Command over that place, and `click 100 18 command` clicks there with it down. What the app would open in another one
+// goes to a file, `opened`, a line for each, and nothing opens.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
+#import <spawn.h>
 
 static void replace(Class class, SEL name, id block) {
     Method method = class_getInstanceMethod(class, name);
@@ -45,12 +48,12 @@ static int place(unichar letter) {
     return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : letter == 'm' ? 46 : letter == '.' ? 47 : 0;
 }
 
-static void click(NSView *view, double x, double y) {
+static void click(NSView *view, double x, double y, NSEventModifierFlags modifiers, BOOL moves_only) {
     NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
     NSEvent * (^event)(NSEventType) = ^(NSEventType type) {
         return [NSEvent mouseEventWithType:type
                                   location:at
-                             modifierFlags:0
+                             modifierFlags:modifiers
                                  timestamp:0
                               windowNumber:0
                                    context:nil
@@ -59,6 +62,7 @@ static void click(NSView *view, double x, double y) {
                                   pressure:1];
     };
     [view mouseMoved:event(NSEventTypeMouseMoved)];
+    if (moves_only) return;
     [view mouseDown:event(NSEventTypeLeftMouseDown)];
     [view mouseUp:event(NSEventTypeLeftMouseUp)];
 }
@@ -131,6 +135,23 @@ static Center *center(void) {
     return own = own ?: [Center new];
 }
 
+// Stands for `/usr/bin/open`, which would show a page or a folder to whoever is there.
+static int run(pid_t *pid, const char *path, const posix_spawn_file_actions_t *files, const posix_spawnattr_t *how,
+    char *const words[], char *const environment[]) {
+    if (!strcmp(path, "/usr/bin/open")) {
+        NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"opened"];
+        FILE *opened = fopen(file.fileSystemRepresentation, "a");
+        for (int word = 1; words[word]; word++) fprintf(opened, "%s%c", words[word], words[word + 1] ? ' ' : '\n');
+        fclose(opened);
+        path = "/usr/bin/true";
+    }
+    return posix_spawnp(pid, path, files, how, words, environment);
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct {
+    const void *mine, *theirs;
+} instead = {run, posix_spawnp};
+
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
@@ -146,7 +167,9 @@ static BOOL type(NSString *line) {
                 press(view, letter, letter, place([line characterAtIndex:at]), 0);
             }
         } else if ([words[0] isEqual:@"click"]) {
-            click(view, words[1].doubleValue, words[2].doubleValue);
+            click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
+        } else if ([words[0] isEqual:@"point"]) {
+            click(view, words[1].doubleValue, words[2].doubleValue, NSEventModifierFlagCommand, YES);
         } else if ([words[0] isEqual:@"wheel"]) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {

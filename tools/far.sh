@@ -28,7 +28,7 @@ back=$((20000 + RANDOM % 20000))
 docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "$(tools/linux.sh target):/target:ro" -e KEY="$(<"$folder/key.pub")" \
   -e PRIVATE="$(<"$folder/key")" -e BACK="$back" -e ME="$(id -un)" --add-host=host.docker.internal:host-gateway \
   alpine:3 sh -euc '
-    apk add -q --no-cache bash fish openssh-client openssh-server zsh
+    apk add -q --no-cache bash busybox-extras fish openssh-client openssh-server zsh
     ssh-keygen -q -A
     for shell in bash fish zsh; do
       adduser -D -s "$(command -v $shell)" $shell
@@ -48,7 +48,7 @@ docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "$(tools/linux.sh ta
       touch $home/.zshrc
       chown -R $shell $home
     done
-    exec /usr/sbin/sshd -D -e -o MaxStartups=100 -o PasswordAuthentication=no' >/dev/null
+    exec /usr/sbin/sshd -D -e -o MaxStartups=100 -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null
 port=$(docker port "$box" 22/tcp | sed -n '1s/.*://p')
 cat > "$folder/config" <<CONFIG
 Host bash bash-too fish zsh

@@ -1,0 +1,80 @@
+//! A page that a machine has for itself, clicked in a tab of that machine: it opens in the browser of this one, by the ssh of the tab.
+
+use std::{
+    io::Read as _,
+    net::{TcpListener, TcpStream},
+};
+
+use super::{far::until, *};
+
+impl App {
+    /// What the app gave to another one to open.
+    pub(super) fn opened(&self) -> Vec<String> {
+        let opened = fs::read_to_string(self.folder.join("opened")).unwrap_or_default();
+        opened.lines().map(ToOwned::to_owned).collect()
+    }
+
+    /// Prints this all over the tab that shows, and clicks on it with Command down until something `happens`.
+    pub(super) fn click_on(&mut self, address: &str, happens: impl Fn(&Self) -> bool) {
+        self.say(&format!("text clear; yes '{address}' | head -20; sleep 1000"));
+        let end = Instant::now() + PATIENCE;
+        while !happens(self) {
+            assert!(Instant::now() < end, "{address} doesn't open: {:?}", self.opened());
+            self.say("point 60 150");
+            thread::sleep(Duration::from_millis(300)); // it asks what's there
+            self.say("click 60 150 command");
+            thread::sleep(Duration::from_millis(700));
+        }
+        self.press("8 c", "control");
+    }
+
+    /// The first address that opens by such a click.
+    pub(super) fn open_by_click(&mut self, address: &str) -> String {
+        let _ = fs::remove_file(self.folder.join("opened"));
+        self.click_on(address, |app| !app.opened().is_empty());
+        self.opened().remove(0)
+    }
+}
+
+#[test]
+fn a_page_of_another_machine_opens_by_a_port_of_this_one_and_one_of_here_as_it_is() {
+    let (mut app, machines) = App::with_machines("page", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let address = format!("http://localhost:{port}/a?b=1");
+    assert_eq!(app.open_by_click(&address), address, "a tab of here");
+
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), machines[0].home());
+    // Whoever has the port there has it here too, so this machine gives another.
+    let opened = app.open_by_click(&address);
+    let given: u16 = opened.strip_prefix("http://localhost:").unwrap().strip_suffix("/a?b=1").unwrap().parse().unwrap();
+    assert_ne!(given, port);
+    assert_eq!(app.open_by_click(&address), opened, "by the port that it has");
+    server.set_nonblocking(true).unwrap();
+    while server.accept().is_ok() {} // those that only looked
+    server.set_nonblocking(false).unwrap();
+    let mut browser = TcpStream::connect(("127.0.0.1", given)).unwrap();
+    browser.set_read_timeout(Some(PATIENCE)).unwrap();
+    server.accept().unwrap().0.write_all(b"there").unwrap();
+    let mut said = String::new();
+    browser.read_to_string(&mut said).unwrap();
+    assert_eq!(said, "there");
+    assert_eq!(app.open_by_click("https://example.com/a"), "https://example.com/a", "that's no page of the machine");
+
+    // An address of that machine never opens as one of this one.
+    drop(server);
+    fs::remove_file(app.folder.join("opened")).unwrap();
+    let began = Instant::now();
+    app.click_on(&address, |_| began.elapsed() > Duration::from_secs(4));
+    assert_eq!(app.opened(), [""; 0]);
+
+    app.close_tab();
+    app.until_tabs("only this machine", &[&here]);
+    let is_open = || TcpStream::connect(("127.0.0.1", given)).is_ok();
+    until("the port is let go of", || !is_open(), String::new);
+}

@@ -15,6 +15,7 @@ mod going;
 mod leaves;
 mod matrix;
 mod output;
+mod pages;
 mod refused;
 mod respawn;
 

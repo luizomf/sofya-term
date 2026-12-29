@@ -51,6 +51,8 @@ pub enum AppEvent {
     Dropped(WindowId, Vec<Piece>),
     /// What was on its way to another machine with this number is there, at these paths, or why it isn't.
     Sent(u64, Result<Vec<String>, String>),
+    /// A page of the machine of this pane didn't open, for this reason.
+    Unopened(u32, String),
     /// Its user said yes to what ends a pane, whose server was this process then, or its shell on another machine, where the app doesn't stop for the answer.
     Sure { pane: u32, process: Option<u32>, fate: Fate },
 }

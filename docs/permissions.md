@@ -38,7 +38,8 @@ shell reads. tmux is the same. What it means:
   of commands that it may run without asking, `sofya type`, `sofya send-keys` and `sofya new-window` are as good as any
   command. `sofya wait-window`, `list-windows` and `capture-pane` only look, though a screen may show a secret.
 - **A sandbox has to keep `~/.local/state/sofya` out.** A program that reaches the sockets there is outside of it.
-- **`sofya --host` opens no door.** It's your ssh that gets into the other machine, or doesn't, and Sofya listens on no port.
+- **`sofya --host` opens no door.** It's your ssh that gets into the other machine, or doesn't, and Sofya listens on no port, but for
+  [the pages that you click on](#pages-of-another-machine).
   Whoever gets in there as you could already type in the windows there.
 - **On a Mac, a window that a command by ssh opens or wakes belongs to the login on the screen.** `launchd` starts it there, so
   what runs in it finds the keychain of that login open and has the permissions that you gave Sofya there, which the ssh itself doesn't. The same
@@ -88,6 +89,27 @@ What you paste or drop into a tab of another machine [goes there](using.md#in-a-
 - It also says where the file landed, and that text is pasted there, with no code that would do more than a paste.
 - Sofya itself reads the file, so macOS may ask whether it can enter the folder where that is, such as Desktop.
 - Whoever is root there, or logs in as you, can read the file for as long as it's there, which is a week.
+
+## Pages of another machine
+
+A Command click on `http://localhost:5173` in a tab of another machine [opens the page of that one](using.md#a-page-that-another-machine-has-for-itself).
+Only your click does it, one port at a time, and that machine has no way to ask for it. It's what `ssh -L 5173:localhost:5173` does, and means the same:
+
+- **The port is open to this machine alone,** never to the network. But all that runs here can use it, whoever
+  runs it, and so can a site that you visit, as with any server on `localhost`. Sofya has the port, and not the ssh, which may go on for longer: it's closed
+  with the last tab of that machine, and with Sofya, though it's killed.
+- **To the browser it's `localhost`, as your own pages are.** Browsers keep cookies by the name and not by the port, so that machine gets those that
+  pages of `localhost` here have left, and can change them: sign in to something there, and you may be signed out of the same thing here. What a page
+  stores is by name and port, and stays after the port is gone: a later server of yours on the same one finds it, a service worker
+  included.
+- **To your own servers too.** Many that people develop with let any page of `localhost` read what they have, on whichever port it is, as
+  [Vite does](https://vite.dev/config/server-options#server-cors) unless it's told otherwise. So while a page of that machine is open, it may read the source that such a server has here. Don't click
+  in a tab of a machine that you don't trust.
+- **What you click on is what somebody printed there,** and it may open any page of that machine, with any words after its address. Hold Command to read it first.
+  Written as `localhost`, `127.0.0.1`, `[::1]` or `0.0.0.0` it never gets to a page of this machine: without a way there, nothing opens. Any other
+  spelling, as `127.1` or `a.localhost`, is an address like all others, and the browser opens it as one of here.
+- **What has a port here keeps it.** A Mac would give it to Sofya though a program listens on it, on every address, and what you or others open here would go to that machine. So Sofya
+  looks first, and takes another. A server that you begin on the same port later may not hear what's for `localhost` until the tab is closed.
 
 ## Who records the screen
 

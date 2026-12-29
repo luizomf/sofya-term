@@ -770,6 +770,9 @@ impl ApplicationHandler<AppEvent> for App {
                     window.take_sent(id, how);
                 }
             }
+            AppEvent::Unopened(pane, why) => {
+                self.windows.iter_mut().for_each(|window| window.take_unopened(pane, &why));
+            }
             AppEvent::Sure { pane, process, fate } if machine_of(pane).is_some() => {
                 let is_same = self.shell_there(pane) == process;
                 let ended = if is_same { self.end_there_now(pane, fate) } else { Ok(()) };
