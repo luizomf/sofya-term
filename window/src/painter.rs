@@ -206,8 +206,10 @@ impl Painter {
             ..wgpu::RenderPassDescriptor::default()
         });
         let mut drawn = 0;
+        let all = self.quads.len();
         let mut draw = |pass: &mut wgpu::RenderPass<'_>, until: usize| {
-            let until = u32::try_from(until).unwrap_or(u32::MAX);
+            // A frame that never fit leaves fewer rectangles than the layers of the one before it count on.
+            let until = u32::try_from(until.min(all)).unwrap_or(u32::MAX).max(drawn);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bindings, &[]);
             pass.set_vertex_buffer(0, quads.slice(..));
@@ -883,6 +885,26 @@ mod tests {
                 origin: [0, 0],
             };
             painter.shot([100, 50], scene, [&[]; 2]).expect("a picture");
+        }
+    }
+
+    /// The second never fits where characters are kept, and the picture has the painter draw in layers.
+    #[test]
+    fn a_cell_with_no_end_after_a_picture_is_drawn_anyhow() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let placement =
+            Placement { picture: 1, layer: Layer::BelowText, at: [0, 0], size: [1, 1], from: [[0, 0], [1, 1]] };
+        let mut frame = Frame::default();
+        frame.collect(1, [1, 1], &[255; 4]);
+        let line =
+            Line { row: 0, selected: None, overlines: vec![], cells: vec![cell("a", Some([1; 3])), cell("b", None)] };
+        frame.apply(Screen { cols: 2, rows: 1, lines: vec![line], placements: vec![placement], ..Screen::default() });
+        let marks = [Mark { at: [0, 0], size: [1, 1], color: [200, 100, 50], image: None }];
+        for text in ["a".to_owned(), "a".repeat(5000), "\u{1f468}".repeat(2000)] {
+            frame.cells[0].text = text.into();
+            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+            let pixels = painter.shot([100, 50], scene, [&marks, &[]]).expect("a picture");
+            assert_eq!(pixels[..3], [200, 100, 50], "what is over the cells is still there");
         }
     }
 

@@ -175,7 +175,10 @@ impl Glyphs {
             Key::Underline(kind) => self.font.underline(*kind),
             Key::Other(Same(image)) => Image::clone(image),
         };
-        let width = if colored { 4 * size[0] } else { size[0] };
+        let width = if colored { size[0].saturating_mul(4) } else { size[0] };
+        // One that is larger than all the room there can ever be is drawn as nothing, or nothing else would be drawn after it.
+        let fits = u32::from(width.saturating_add(3)) <= ATLAS && u32::from(size[1]) <= TALLEST;
+        let (size, width, pixels) = if fits { (size, width, pixels) } else { ([0, 0], 0, vec![]) };
         let glyph = Glyph { at: self.reserve([width, size[1]]).ok_or(Pause::Full)?, size, offset, colored };
         uploads.push(Upload { glyph, pixels });
         self.known.insert(key, glyph);

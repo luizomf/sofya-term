@@ -46,6 +46,9 @@ const SHIFT: u32 = 20;
 /// One more than the last number that a machine may have: above it, the number of a window would be that of another machine's, or
 /// of one of this machine.
 const SLOTS: u32 = 1 << (u32::BITS - SHIFT);
+/// How many windows of a machine are known here, and how long what it says of one may be, in bytes.
+const MOST_WINDOWS: usize = 1 << 12;
+const LONGEST_WINDOW: usize = 1 << 16;
 /// How many other ways to a machine are kept, the last ones that its user took.
 const MOST_WAYS: usize = 8;
 /// Before the number of the machine, in the name of a session.
@@ -613,9 +616,20 @@ impl Machine {
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
         // this machine.
         // Nor a number that would be one of another machine here.
-        let fine = |window: &&Window| window.number < 1 << SHIFT && check_session(&window.pane.session).is_ok();
-        let fine = news.windows.iter().filter(fine);
-        self.windows.extend(fine.cloned().map(|mut window| {
+        // Nor more than a list has, or longer: all of it is kept, written down and drawn.
+        let fits = |window: &Window| serde_json::to_vec(window).is_ok_and(|all| all.len() <= LONGEST_WINDOW);
+        let fine = |window: &&Window| {
+            window.number < 1 << SHIFT && check_session(&window.pane.session).is_ok() && fits(window)
+        };
+        let mut room = MOST_WINDOWS.saturating_sub(self.windows.len());
+        let fine = news.windows.iter().filter(fine).filter(|window| {
+            let is_new = !self.windows.contains_key(&window.number);
+            let has_room = !is_new || room > 0;
+            room -= usize::from(is_new && room > 0);
+            has_room
+        });
+        let fine: Vec<_> = fine.cloned().collect();
+        self.windows.extend(fine.into_iter().map(|mut window| {
             window.pane.name = readable(&window.pane.name);
             let reports = window.reports.take();
             match window.details.take() {
@@ -712,6 +726,17 @@ mod tests {
             machine.all_details().map(|(pane, _)| pane).collect::<Vec<_>>()
         });
         assert_eq!(numbers, Some(vec![Far::pane(3, 7)]), "the other would be a window of the machine 4");
+
+        let long = window(8).replace(r#""name":"""#, &format!(r#""name":"{}""#, "a".repeat(LONGEST_WINDOW)));
+        let many: Vec<_> = (0..2 * MOST_WINDOWS).map(|number| window(u32::try_from(number).unwrap())).collect();
+        let news = format!(r#"{{"machine":"c","windows":[{long},{}],"gone":[]}}"#, many.join(","));
+        let news: News = serde_json::from_str(&news).unwrap();
+        let known = far.with(3, |machine| {
+            machine.take(&news, true);
+            machine.take(&news, false);
+            (machine.windows.len(), machine.windows.contains_key(&8))
+        });
+        assert_eq!(known, Some((MOST_WINDOWS, true)), "the first of them, and the short one with that number");
     }
 
     /// Or the next app would find nothing in the file, and have no tab of any of them.

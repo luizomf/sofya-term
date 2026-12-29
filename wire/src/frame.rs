@@ -1,6 +1,9 @@
 //! A screen at one moment, as plain data.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
@@ -148,8 +151,14 @@ fn whole(size: [u32; 2]) -> Option<usize> {
     bytes.filter(|bytes| *bytes <= LARGEST)
 }
 
-/// Of a screen.
-const MOST_CELLS: usize = 1 << 22;
+/// Of a screen: a thousand columns and as many rows.
+const MOST_CELLS: usize = 1 << 20;
+/// Of the text of a cell, in bytes. A character with all that may go over and around it has far less.
+const LONGEST_TEXT: usize = 128;
+/// Of a screen, and of those that wait for one.
+const MOST_PICTURES: usize = 1 << 12;
+/// Of what a search found, in sight.
+const MOST_SPANS: usize = 1 << 16;
 
 /// An image, with four bytes for each pixel: red, green, blue and how opaque it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -185,6 +194,28 @@ pub struct Line {
     pub cells: Vec<Cell>,
 }
 
+/// Cuts a text that no cell has room for.
+fn shorten(text: &mut CompactString) {
+    if text.len() > LONGEST_TEXT {
+        let end = (0..=LONGEST_TEXT).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
+        text.truncate(end);
+    }
+}
+
+/// The lines over a row as a server makes them: each after the one before, and inside the row. Any other would be drawn over and
+/// over.
+fn apart(mut overlines: Vec<[u16; 2]>, width: usize) -> Vec<[u16; 2]> {
+    let mut free = 0;
+    overlines.retain(|[first, last]| {
+        let fits = usize::from(*first) >= free && first <= last && usize::from(*last) < width;
+        if fits {
+            free = usize::from(*last) + 1;
+        }
+        fits
+    });
+    overlines
+}
+
 /// The window's copy of the screen, as those that came leave it.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -217,9 +248,17 @@ impl Frame {
 
     /// Takes in the next one. The server sends every line of a screen whose size changed. A picture that
     /// it doesn't show is forgotten: the server knows that, and sends it again if it comes back.
-    pub fn apply(&mut self, screen: Screen) {
+    ///
+    /// A server of another machine may be anybody's by now, and what it sends is drawn as it is. So only what a screen can have
+    /// is kept: who draws it counts on that, and would stop for good on the rest, with all the tabs.
+    pub fn apply(&mut self, mut screen: Screen) {
         if usize::from(screen.cols) * usize::from(screen.rows) > MOST_CELLS {
-            return; // no window has so many, and it may come from another machine
+            return; // no window has so many
+        }
+        screen.placements.truncate(MOST_PICTURES);
+        if let Some(matches) = &mut screen.matches {
+            matches.spans.retain(|span| span.row < screen.rows);
+            matches.spans.truncate(MOST_SPANS);
         }
         let width = usize::from(screen.cols);
         self.cols = screen.cols;
@@ -233,14 +272,16 @@ impl Frame {
                 && let Some(selected) = self.selected.get_mut(usize::from(line.row))
                 && let Some(overlines) = self.overlines.get_mut(usize::from(line.row))
             {
-                for (old, new) in cells.iter_mut().zip(line.cells) {
+                for (old, mut new) in cells.iter_mut().zip(line.cells) {
+                    shorten(&mut new.text);
                     *old = new;
                 }
                 *selected = line.selected;
-                *overlines = line.overlines;
+                *overlines = apart(line.overlines, width);
             }
         }
-        self.pictures.retain(|picture, _| screen.placements.iter().any(|placement| placement.picture == *picture));
+        let shown: HashSet<_> = screen.placements.iter().map(|placement| placement.picture).collect();
+        self.pictures.retain(|picture, _| shown.contains(picture));
         (self.background, self.foreground) = (screen.background, screen.foreground);
         (self.cursor, self.caret) = (screen.cursor, screen.caret);
         (self.title, self.progress) = (screen.title, screen.progress);
@@ -252,6 +293,9 @@ impl Frame {
     /// may send anything: a picture gets no more than its size says, and those that wait for a screen no more than `MOST` together.
     pub fn collect(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) {
         if !self.pictures.contains_key(&picture) {
+            if self.pictures.len() >= MOST_PICTURES {
+                return;
+            }
             let held: usize = self.pictures.values().map(|known| known.pixels.capacity()).sum();
             let Some(room) = whole(size).filter(|room| held.saturating_add(*room) <= MOST) else { return };
             // All the room at once. One that grows leaves behind a freed block of each size, and macOS
@@ -346,6 +390,41 @@ mod tests {
         }
         let held: usize = frame.pictures.values().map(|picture| picture.pixels.capacity()).sum();
         assert!(held <= MOST && frame.pictures.len() == MOST / (4 * 4096 * 4096), "{held}");
+    }
+
+    #[test]
+    fn a_screen_keeps_only_what_a_screen_can_have() {
+        let placement =
+            |picture| Placement { picture, layer: Layer::Back, at: [0, 0], size: [1, 1], from: [[0, 0], [1, 1]] };
+        let span = |row| Span { row, cols: [0, 1], current: false };
+        let mut cells = line(0, "abcd").cells;
+        cells[0].text = "é".repeat(LONGEST_TEXT).into();
+        let mut frame = Frame::default();
+        for picture in 0..100_000 {
+            frame.collect(picture, [1, 1], &[]);
+        }
+        assert_eq!(frame.pictures.len(), MOST_PICTURES);
+        frame.apply(Screen {
+            cols: 4,
+            rows: 1,
+            lines: vec![Line {
+                row: 0,
+                selected: None,
+                overlines: [vec![[0, 1], [1, 2], [3, 2], [3, 3], [2, 9]], vec![[0, 3]; 100_000]].concat(),
+                cells,
+            }],
+            placements: (0..100_000).map(placement).collect(),
+            matches: Some(Matches { spans: [vec![span(9)], vec![span(0); 100_000]].concat(), ..Matches::default() }),
+            ..Screen::default()
+        });
+        assert_eq!(frame.overlines, [[[0, 1], [3, 3]]], "each cell has one line over it at most");
+        assert_eq!(frame.cells[0].text, "é".repeat(LONGEST_TEXT / 2));
+        assert_eq!((frame.placements.len(), frame.pictures.len()), (MOST_PICTURES, MOST_PICTURES));
+        let spans = frame.matches.take().unwrap().spans;
+        assert!(spans.len() == MOST_SPANS && spans.iter().all(|span| span.row == 0));
+        frame.cells.clear();
+        frame.apply(Screen { cols: 1025, rows: 1024, ..Screen::default() });
+        assert!(frame.cells.is_empty(), "no window is so large");
     }
 
     #[test]

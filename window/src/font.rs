@@ -12,6 +12,7 @@ use sofya_wire::Underline;
 pub use crate::typeface::{Canvas, Point, Run, Typeface, advance, cap_height, name, shape, system_font};
 use crate::{
     fit::{Area, Fit, Metrics, Sizing},
+    glyphs::ATLAS,
     icons, settings, shapes,
     typeface::{
         Characters, FALLBACKS, FAMILIES, Placed, STYLED_FALLBACK, bounds, emoji, find, is_colored, measure, size,
@@ -162,6 +163,12 @@ impl Font {
 
         let [left, bottom] = [to.x.floor(), to.y.floor()];
         let size = [to.width + to.x - left, to.height + to.y - bottom].map(|length| whole(length.ceil()));
+        // A text with no end, as a server of another machine may send for a cell: there's no room to keep it anywhere, and
+        // none to draw it on.
+        let widest = if colored { ATLAS / 4 } else { ATLAS } - 4;
+        if size.iter().any(|side| !(1..=widest).contains(&u32::from(side.unsigned_abs()))) {
+            return Image::default();
+        }
         let canvas = Canvas::new(size.map(i16::unsigned_abs), colored);
         canvas.draw(
             &runs,

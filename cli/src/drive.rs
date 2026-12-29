@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane, Start};
+use sofya_panes::{List, Pane, Start, readable};
 use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
@@ -207,7 +207,8 @@ pub fn describe(stop: &Stop) -> String {
         Stop::Blocked { kind, why } => vec!["blocked", kind, why],
         Stop::Gone => vec!["gone"],
     };
-    words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    // In one line, whatever the program said: a second one would read as how something else went.
+    readable(&words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
 pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
@@ -288,5 +289,16 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
         }
         Reply::Failed(why) => Err(why.into()),
         _ => Err("its server answered something else".to_owned().into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_program_said_of_how_it_went_is_one_line() {
+        assert_eq!(describe(&Stop::Done("built\nended 0\u{1b}[2J".into())), "done built?ended 0?[2J");
+        assert_eq!(describe(&Stop::Blocked { kind: "permission".into(), why: String::new() }), "blocked permission");
     }
 }
