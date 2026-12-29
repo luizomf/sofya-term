@@ -60,4 +60,5 @@ Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains
 - A picture in the clipboard doesn't get anywhere. Text does, and a file copied in a file manager is its path.
 - Where a window was isn't remembered, only its size: Wayland tells nobody.
 - A window can't come to the front by itself when a notification is clicked; the right tab is there when you go to it.
+- Many characters that are all new, as a first screen of Chinese, take a third of a second: here one thread at a time reads the fonts.
 - X11, for good.

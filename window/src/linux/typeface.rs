@@ -5,6 +5,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     env,
+    rc::Rc,
     sync::{Mutex, PoisonError},
 };
 
@@ -33,6 +34,7 @@ const FACE: char = '😀';
 const OWN: &str = "sans";
 /// Digits that are all as wide as each other.
 const DIGITS: &str = "tnum";
+const MOST_KNOWN: usize = 200;
 /// Pango has some numbers of its own for a glyph that isn't there, or that shows nothing.
 const EMPTY: u32 = 0x0fff_ffff;
 const UNKNOWN: u32 = 0x1000_0000;
@@ -40,6 +42,8 @@ const UNKNOWN: u32 = 0x1000_0000;
 thread_local! {
     /// Pango knows its fonts by thread.
     static FONTS: pango::Context = fonts();
+    /// What Pango chose so far.
+    static KNOWN: RefCell<HashMap<pango::Font, Typeface>> = RefCell::default();
     /// Whether a font has colors, by name.
     static COLORED: RefCell<HashMap<String, bool>> = RefCell::default();
 }
@@ -93,6 +97,8 @@ pub struct Typeface {
     font: pango::Font,
     /// What finds it again. A size there is in units of Pango's.
     description: FontDescription,
+    /// See `name`.
+    name: Rc<str>,
     digits: bool,
 }
 
@@ -101,11 +107,23 @@ impl Typeface {
     fn load(mut description: FontDescription, size: f64) -> Option<Self> {
         description.set_absolute_size(size * f64::from(SCALE));
         let font = FONTS.with(|fonts| alone(|| fonts.load_font(&description)))?;
-        Some(Self { font, description, digits: false })
+        Some(Self { name: named(&font), font, description, digits: false })
     }
 
+    /// Of one that Pango chose. It gives the same one each time, and to describe it takes longer than to set a word in it.
     fn of(font: pango::Font) -> Self {
-        Self { description: font.describe_with_absolute_size(), font, digits: false }
+        let describe = |font: &pango::Font| Self {
+            description: font.describe_with_absolute_size(),
+            name: named(font),
+            font: font.clone(),
+            digits: false,
+        };
+        KNOWN.with_borrow_mut(|known| {
+            if known.len() > MOST_KNOWN {
+                known.clear(); // each size has its own, and those of before are of no use
+            }
+            known.entry(font).or_insert_with_key(describe).clone()
+        })
     }
 
     fn family(&self) -> String {
@@ -214,9 +232,13 @@ pub fn size(font: &Typeface) -> f64 {
 
 /// It tells a font from all others, but for the size.
 pub fn name(font: &Typeface) -> String {
-    let mut description = font.font.describe();
+    font.name.as_ref().into()
+}
+
+fn named(font: &pango::Font) -> Rc<str> {
+    let mut description = font.describe();
     description.unset_fields(FontMask::SIZE | FontMask::VARIATIONS); // a font may have a cut for each size
-    description.to_string()
+    description.to_string().into()
 }
 
 pub fn x_height(font: &Typeface) -> f64 {

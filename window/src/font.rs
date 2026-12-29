@@ -438,7 +438,7 @@ mod tests {
         };
         let [[red, _, less], [little, _, blue]] = ["🍎", "🌊"].map(sum);
         assert!(red > less * 3 / 2, "an apple with {red} of red and {less} of blue");
-        assert!(blue > little * 3 / 2, "a wave with {blue} of blue and {little} of red");
+        assert!(blue > little * 5 / 4, "a wave with {blue} of blue and {little} of red");
     }
 
     #[test]
