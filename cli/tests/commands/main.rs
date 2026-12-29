@@ -150,7 +150,7 @@ fn as_a_job(kind: &[&str], line: &Command) -> bool {
         run.arg("--setenv").arg(one.join("=".as_ref()));
     }
     run.arg(line.get_program()).args(line.get_args());
-    run.output().is_ok_and(|done| done.status.success())
+    sofya_kernel::output(&mut run).is_ok_and(|done| done.status.success())
 }
 
 /// As a timer or a queue does it: systemd ends whatever its service left when it's over.
@@ -878,8 +878,8 @@ fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
     ];
     for (output, stdout) in outputs {
         let mut waits = home.command(None, &["wait-window", "-t", "a", "--timeout", "0.5"]);
-        let code = waits.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null()).status().unwrap().code();
-        assert_eq!(code, Some(124), "{output}");
+        let mut waits = sofya_kernel::start(waits.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null())).unwrap();
+        assert_eq!(waits.wait().unwrap().code(), Some(124), "{output}");
     }
 }
 

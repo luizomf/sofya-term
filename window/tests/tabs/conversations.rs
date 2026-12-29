@@ -13,7 +13,9 @@ use super::{
 /// The program that stands for the agent, which writes down how often it began.
 fn agent(home: &Path) -> PathBuf {
     let claude = home.join("claude");
+    let turn = sofya_kernel::alone();
     fs::write(&claude, include_str!("../../../server/tests/commands/claude.sh")).unwrap();
+    drop(turn);
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
     claude
 }

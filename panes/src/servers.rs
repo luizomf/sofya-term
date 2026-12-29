@@ -354,7 +354,7 @@ impl List {
         {
             return Ok(Started::There { job, since: Instant::now() });
         }
-        let spawn = |folder: Option<&Path>| command(folder).stderr(log.try_clone()?).spawn();
+        let spawn = |folder: Option<&Path>| sofya_kernel::start(command(folder).stderr(log.try_clone()?));
         // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
         let server = spawn(pane.folder.as_deref()).or_else(|_| spawn(env::home_dir().as_deref()));
         if apart && server.is_err() {

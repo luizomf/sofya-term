@@ -343,7 +343,9 @@ mod tests {
             let folder = env::temp_dir().join(format!("sofya-page-{name}-{}", process::id()));
             fs::create_dir_all(&folder).unwrap();
             let program = folder.join("ssh");
+            let turn = sofya_kernel::alone();
             fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            drop(turn);
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
             let shared = Shared { program: program.into(), socket: folder.join("socket"), host: "studio".into() };
             Self { folder, shared }

@@ -48,8 +48,10 @@ impl Far {
         let folder = folder.canonicalize().unwrap();
         let sofya = PathBuf::from(env!("CARGO_BIN_EXE_sofya-cli"));
         // And no links: macOS asks before a login's program may be in a folder like Desktop, where the source may be.
+        let turn = sofya_kernel::alone();
         fs::copy(sofya.with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
         fs::copy(sofya, bin.join("sofya")).unwrap();
+        drop(turn);
         fs::write(folder.join(".zshrc"), "").unwrap(); // or zsh asks for one
         let list = List::at(&folder.join("state")).unwrap();
         let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/commands");
@@ -564,7 +566,7 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     let far = Far::new("silent");
     far.run("bash", &["new", "-d", "-s", "silent", "n=0; while read -r w; do n=$((n+1)); echo \"$w $n\"; done"])
         .unwrap();
-    let port = far.prepare(Command::new(far.bin.join("ssh"))).args(["-G", "bash"]).output().unwrap().stdout;
+    let port = finish(far.prepare(Command::new(far.bin.join("ssh"))).args(["-G", "bash"])).stdout;
     let port: u16 = port.lines().find_map(|line| line.unwrap().strip_prefix("port ")?.parse().ok()).unwrap();
     let silent = Arc::new(AtomicBool::new(false));
     let middle = forward(port, Arc::clone(&silent));
@@ -572,7 +574,9 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     let bin = far.near.folder.join("bin");
     fs::create_dir(&bin).unwrap();
     let script = format!("#!/bin/sh\nexec '{}/ssh' -o Port={middle} \"$@\"\n", far.bin.display());
+    let turn = sofya_kernel::alone();
     fs::write(bin.join("ssh"), script).unwrap();
+    drop(turn);
     fs::set_permissions(bin.join("ssh"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let mut relay = far.command("bash", &["relay", "silent"]);
     let path = [bin.into_os_string(), env::var_os("PATH").unwrap()].join(std::ffi::OsStr::new(":"));

@@ -28,7 +28,9 @@ impl Machine {
     fn take_over(&self, script: &str) {
         let file = self.home().join(".local/bin/sofya");
         fs::remove_file(&file).unwrap();
+        let turn = sofya_kernel::alone();
         fs::write(&file, format!("#!/bin/sh\nREAL={SOFYA}\n{script}\n")).unwrap();
+        drop(turn);
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
     }
 

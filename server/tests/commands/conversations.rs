@@ -27,7 +27,9 @@ impl Place {
         let home = Home::new(&format!("talk-{name}"));
         fs::create_dir(home.folder.join("bin")).unwrap();
         let claude = home.folder.join("bin/claude");
+        let turn = sofya_kernel::alone();
         fs::write(&claude, CLAUDE).unwrap();
+        drop(turn);
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
         // Some systems begin with a `PATH` of their own in a login shell.
         let path = "PATH=$HOME/bin:$PATH\n";

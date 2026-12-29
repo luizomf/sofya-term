@@ -16,6 +16,7 @@ use std::{
 /// No program starts by `start` until this goes, and none is half way there with a copy of what's open.
 ///
 /// It's for as long as it takes to make a socket or a pipe, or to close one that nobody may find open after that, and no longer.
+/// To write a program that runs next, too: Linux runs none that somebody has open for writing.
 pub fn alone() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
@@ -49,7 +50,13 @@ pub fn pair() -> io::Result<(UnixStream, UnixStream)> {
 
 #[cfg(test)]
 mod tests {
-    use std::{io::Read as _, thread, time::Duration};
+    use std::{
+        env, fs,
+        io::Read as _,
+        os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
+        thread,
+        time::Duration,
+    };
 
     use super::*;
 
@@ -75,5 +82,35 @@ mod tests {
             sleep.wait().unwrap();
         }
         assert!(heard);
+    }
+
+    /// On Linux, without the turn, some of these can't run: the file is busy.
+    #[test]
+    fn what_was_just_written_runs_though_others_start_meanwhile() {
+        let path = env::temp_dir().join(format!("sofya-written-{}", std::process::id()));
+        let starts = thread::spawn(|| {
+            for _ in 0..100 {
+                let mut slow = Command::new("/bin/echo");
+                // SAFETY: a child may sleep before it becomes the program.
+                unsafe {
+                    slow.pre_exec(|| {
+                        thread::sleep(Duration::from_millis(5));
+                        Ok(())
+                    });
+                }
+                output(&mut slow).unwrap();
+            }
+        });
+        let mut ran = Ok(());
+        while ran.is_ok() && !starts.is_finished() {
+            let turn = alone();
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            drop(turn);
+            ran = Command::new(&path).output().map(drop); // as a program of others does, which knows of no turn
+        }
+        starts.join().unwrap();
+        fs::remove_file(&path).unwrap();
+        ran.unwrap();
     }
 }

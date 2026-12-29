@@ -233,7 +233,9 @@ fn a_server_that_the_login_holds_is_ended_and_one_starts_without_it() {
         "#!/bin/sh\nmkdir '{folder}/held' 2>/dev/null && echo $$ > '{folder}/held/process' && exec sleep 100\nexec '{}' \"$@\"\n",
         env!("CARGO_BIN_EXE_sofya-server")
     );
+    let turn = sofya_kernel::alone();
     fs::write(&server, script).unwrap();
+    drop(turn);
     fs::set_permissions(&server, fs::Permissions::from_mode(0o700)).unwrap();
     let pane = home.open_with(&server, &["/bin/sh", "-c", "echo once >> runs; echo ready; sleep 100"], true);
     home.wait_to_see(pane, "ready");
