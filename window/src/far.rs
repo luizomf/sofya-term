@@ -585,12 +585,18 @@ enum Place {
 fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<Place, String> {
     let Some(known) = machines.iter().position(|machine| machine.id == id) else {
         // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
-        machines.retain(|machine| !machine.has(way) || machine.is_used || machine.is_expected);
+        // Its other names are those of whoever is there now. Or it would say next, by one of them, that it's a machine that
+        // is known, and that would be a name that nobody had.
+        let is_over = |machine: &mut Machine| machine.has(way) && !machine.is_used && !machine.is_expected;
+        let names = |gone: Machine| [vec![gone.way], gone.ways].concat();
+        let mut ways: Vec<_> = machines.extract_if(.., is_over).flat_map(names).collect();
+        ways.retain(|other| other != way && !other.is_empty());
+        ways.truncate(MOST_WAYS);
         let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
         if slot >= SLOTS {
             return Err("this app knows of too many machines already".into());
         }
-        machines.push(Machine { slot, id: id.into(), ..Machine::default() });
+        machines.push(Machine { slot, id: id.into(), ways, ..Machine::default() });
         return Ok(Place::Own(machines.len() - 1));
     };
     let machine = &machines[known];
@@ -908,6 +914,23 @@ mod tests {
             assert_eq!(arrive(&mut machines, &way(&format!("name-{known}")), "a"), Ok(1));
         }
         assert_eq!(machines[0].ways.len(), MOST_WAYS);
+    }
+
+    /// It said by one of its names that it was a new machine, which no tab had, and was forgotten with all of them. By another
+    /// of them, which nobody had then, it said that it was one that is known.
+    #[test]
+    fn a_machine_that_says_that_it_is_new_keeps_its_names_and_is_none_of_the_others_by_them() {
+        let mut machines = vec![];
+        assert_eq!(arrive(&mut machines, &way("box"), "box"), Ok(1));
+        assert_eq!(arrive(&mut machines, &way("cave"), "cave"), Ok(2));
+        assert_eq!(arrive(&mut machines, &way("cave.local"), "cave"), Ok(2));
+        assert_eq!(arrive(&mut machines, &way("cave"), "new"), Ok(2), "nobody has a tab of the one that it was");
+        assert_eq!((machines.len(), &machines[1].way, &machines[1].ways), (2, &way("cave"), &vec![way("cave.local")]));
+        assert_eq!(arrive(&mut machines, &way("cave.local"), "box"), Err(1));
+        assert_eq!(arrive(&mut machines, &way("cave"), "box"), Err(1));
+        assert_eq!(machines[0].way, way("box"));
+        assert_eq!(arrive(&mut machines, &way("cave.local"), "newer"), Ok(2));
+        assert_eq!((&machines[1].way, &machines[1].ways), (&way("cave.local"), &vec![way("cave")]));
     }
 
     #[test]
