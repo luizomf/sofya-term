@@ -47,8 +47,14 @@ pub fn close_inherited() {
     }
 }
 
-/// Whether a terminal gives each key as it comes, and leaves it to the program to show it.
+/// Whether a terminal gives each key as it comes, and leaves it to the program to show it, and that program has read
+/// all that came. If nobody can tell how much it has yet to read, it isn't so.
 fn takes_keys_from(terminal: &File) -> bool {
+    let mut unread: libc::c_int = 0;
+    // SAFETY: the file is open, and it writes one number where there's room for it.
+    if unsafe { libc::ioctl(terminal.as_raw_fd(), libc::FIONREAD, &raw mut unread) } == -1 || unread > 0 {
+        return false;
+    }
     let mut modes = MaybeUninit::<libc::termios>::uninit();
     // SAFETY: the file is open, and there's room for what it writes.
     if unsafe { libc::tcgetattr(terminal.as_raw_fd(), modes.as_mut_ptr()) } == -1 {
@@ -64,6 +70,45 @@ mod tests {
     use std::{env, process::Command, sync::mpsc, thread, time::Duration};
 
     use super::*;
+
+    /// As a shell at its prompt has it, with a line pasted that it has yet to read.
+    #[test]
+    fn a_terminal_takes_keys_once_they_come_one_by_one_and_all_that_came_is_read() {
+        use std::{io::Read as _, io::Write as _, os::fd::FromRawFd as _, ptr};
+
+        let (mut controller, mut terminal) = (0, 0);
+        // SAFETY: it writes the two numbers, and takes nothing else.
+        let opened = unsafe {
+            libc::openpty(&raw mut controller, &raw mut terminal, ptr::null_mut(), ptr::null_mut(), ptr::null_mut())
+        };
+        assert_eq!(opened, 0);
+        // SAFETY: it's open, and nothing else has it.
+        let mut controller = unsafe { File::from_raw_fd(controller) };
+        // SAFETY: the same.
+        let mut terminal = unsafe { File::from_raw_fd(terminal) };
+        assert!(!takes_keys_from(&terminal), "it gives whole lines");
+        let mut modes = MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: the file is open, and there's room for what it writes.
+        assert_eq!(unsafe { libc::tcgetattr(terminal.as_raw_fd(), modes.as_mut_ptr()) }, 0);
+        // SAFETY: it didn't fail, so all of it was written.
+        let mut modes = unsafe { modes.assume_init() };
+        // SAFETY: it only changes what's here.
+        unsafe { libc::cfmakeraw(&raw mut modes) };
+        // SAFETY: the file is open, and it only reads what's here.
+        assert_eq!(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSANOW, &raw const modes) }, 0);
+        assert!(takes_keys_from(&terminal));
+        controller.write_all(b"ls\r").unwrap();
+        for _ in 0..500 {
+            if !takes_keys_from(&terminal) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!takes_keys_from(&terminal), "nobody read it yet");
+        let mut read = [0; 3];
+        terminal.read_exact(&mut read).unwrap();
+        assert!(takes_keys_from(&terminal));
+    }
 
     #[test]
     fn a_child_is_found_where_it_is() {

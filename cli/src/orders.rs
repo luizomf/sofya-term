@@ -9,7 +9,6 @@ use std::{
     io::{self, BufRead},
     path::PathBuf,
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -17,11 +16,6 @@ use serde_json::Value;
 use sofya_panes::{List, Pane, free_session, name_after, text};
 
 use crate::come::receive;
-
-/// Between two looks at a shell that has yet to come to its first prompt.
-const AGAIN: Duration = Duration::from_millis(50);
-/// How long whoever showed a window may take to leave it, and a shell to come to its first prompt.
-const SLOWEST: Duration = Duration::from_secs(10);
 
 /// By the number of a window, whatever its session is called by then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,27 +187,9 @@ pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// One that has only begun is busy until its first prompt, and one that no window came to see has no shell at all: its
-/// server leaves by itself, and then there's nothing to lose, unless one that sleeps isn't to go. And whoever showed it leaves by
-/// a connection of its own, which may be slow. All of that is over as soon as it has a tab again, in any app.
+/// See `List::close`: nobody here gives up before that does.
 fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
-    let late = Instant::now() + SLOWEST;
-    let is_shown = || list.status_within(number, AGAIN).is_some_and(|status| status.shown);
-    let (mut had_shell, mut was_new, mut waits) = (!asleep_too, false, true);
-    while list.may_end(number)? {
-        // One that had a shell and sleeps by now was put to sleep by somebody.
-        let is_over = if had_shell { list.end_plain(number)? } else { list.close_plain(number)? };
-        let waited = waits;
-        had_shell |= list.process(number).and_then(sofya_kernel::child).is_some();
-        was_new |= !had_shell || list.is_new(number); // a busy machine takes its time to the first prompt
-        waits = Instant::now() < late && (was_new || is_shown());
-        // What it waited for may be over since the last try.
-        if is_over || !(waits || waited) {
-            break;
-        }
-        thread::sleep(AGAIN);
-    }
-    Ok(())
+    list.close(number, asleep_too, || false).map(drop)
 }
 
 pub fn begin(list: &List, Beginning { folder, like, beside }: &Beginning) -> io::Result<u32> {

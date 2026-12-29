@@ -9,7 +9,10 @@ use std::{
     mem,
     path::Path,
     process::Command,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     thread,
 };
 
@@ -35,6 +38,15 @@ struct Server {
 /// down may be older, and the server of a tab that isn't in front hears that nobody shows it.
 static LEFTOVERS: Mutex<Vec<Server>> = Mutex::new(vec![]);
 
+/// Whether its user quits the app, and was asked what there was to ask.
+static QUITS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the app leaves because its user quit it: its shells sleep by then, or stay because they said so, and nothing is
+/// left to wait for.
+pub fn is_quitting() -> bool {
+    QUITS.load(Relaxed)
+}
+
 /// All that run, of whatever version.
 fn servers(list: &List) -> Outcome<Vec<Server>> {
     let panes = list.read()?;
@@ -47,8 +59,11 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
             let is_in = |tab: &SavedTab| tab.is_of(pane) || tab.session == pane.session || tab.has_behind(pane);
             let has_tab = tabs.iter().any(is_in) || list.has_tab(pane.number)?;
             let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
-            // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits.
-            let is_leftover = (!has_tab || pane.covered) && list.is_idle_plain(pane.number);
+            // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits. One that a tab
+            // of this app came by goes with the others, and its ssh is no question. That of another machine's app is
+            // theirs: it has a tab, and something runs in it.
+            let is_way = pane.covered && tabs.iter().any(|tab| tab.has_behind(pane));
+            let is_leftover = (!has_tab || is_way) && list.is_idle_plain(pane.number);
             found.push(Server { pane: pane.number, process, seen, is_leftover });
         }
     }
@@ -60,13 +75,18 @@ const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 
 /// What to ask before the app quits. With nothing to ask its shells end, and it may.
 pub fn before_quitting() -> Option<Question> {
+    QUITS.store(true, Relaxed);
     let asked = List::open().map_err(Into::into).and_then(|list| servers(&list)).and_then(|found| {
         let (leftovers, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|server| server.is_leftover);
         let Some((question, details)) = what_to_ask(&found, &what_runs(&found)) else {
             leave(leftovers);
             return end_all(&found).map(|()| None);
         };
-        let ask: Question = Box::new(move || may_quit(&question, &details, &found, leftovers));
+        let ask: Question = Box::new(move || {
+            let quits = may_quit(&question, &details, &found, leftovers);
+            QUITS.store(quits, Relaxed);
+            quits
+        });
         Ok(Some(ask))
     });
     asked.unwrap_or_else(|error| {

@@ -36,6 +36,9 @@ const WAITS_REFUSED: [Duration; 5] = [
 /// How long after a try that was refused its user may ask for another, with Enter in a tab of it, by how many they asked
 /// for in a row. Whoever presses it every few seconds with the wrong key gets four refusals in ten minutes, and not five.
 const FLOORS: [Duration; 3] = [Duration::ZERO, Duration::from_mins(1), Duration::from_mins(5)];
+/// For how long to look for a way to a machine since no tab has it any more, only to tell it what to close. After that
+/// its shells stay, as they do when the app leaves meanwhile.
+const LONGEST_OWED: Duration = Duration::from_mins(10);
 /// How long a machine has to answer when the way to it may be gone.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long it has for what it was told before nobody used it any more.
@@ -307,6 +310,7 @@ impl Follower {
     /// Until nobody uses it.
     fn follow(self, slot: u32, mut arrived: Option<(Session, Box<News>, u64)>) {
         let (mut tries, mut refusals, mut asked) = (0, 0_usize, 0);
+        let mut unused: Option<Instant> = None;
         loop {
             let went = match arrived.take() {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
@@ -341,6 +345,15 @@ impl Follower {
             for (host, id) in lost.iter().flat_map(|(host, asked)| asked.iter().map(move |id| (host, *id))) {
                 let wrong = Some(format!("the way to {host} was cut before it answered"));
                 (self.far.tell)(Told::Answered(Answer { id, wrong, ..Answer::default() }));
+            }
+            // Nobody sees that it's looked for, so not for ever.
+            match self.change(slot, |machine| machine.is_used) {
+                Some(false) if unused.get_or_insert_with(Instant::now).elapsed() > LONGEST_OWED => {
+                    self.change(slot, |machine| (machine.owed.clear(), machine.reach = Reach::default()));
+                    return;
+                }
+                Some(false) => {}
+                _ => unused = None,
             }
             // Those that wait for the same network come to it each at its time.
             let rested = match refused {
@@ -387,8 +400,14 @@ impl Follower {
                     let was_unsure = late.take().is_some();
                     let take = |machine: &mut Machine| {
                         machine.reach.asked.retain(|id| news.answers.iter().all(|answer| answer.id != *id));
+                        machine.owed.retain(|id, _| news.answers.iter().all(|answer| answer.id != *id));
+                        // It was only followed to hear what to close, and has.
+                        if !machine.is_followed() {
+                            machine.reach = Reach::default();
+                        }
                         machine.take(&news, false)
                     };
+                    // None once it has let go of the machine, here or elsewhere.
                     if self.change(slot, take)? {
                         self.far.save();
                     }

@@ -76,8 +76,10 @@ Closing a tab ends nothing that runs: its windows go on, out of sight, and the p
 just a terminal, with its shell at the prompt, ends with it, and leaves no window behind; Shift Command T brings it back
 with a new shell in the same folder. The same happens to the terminal that a tab was before it showed a session, once the
 tab is closed, and not before. Something in the background keeps it too, whoever runs it (`sudo`), and so does a shell that is
-busy with a loop or a `read` of its own, one that an `exec zsh` began, and one where [a command](#scripts-and-agents) typed something or waited. If
-Sofya can't tell what a shell is doing, it goes on. Sleeping ends the shell and keeps the window in its place, with
+busy with a loop or a `read` of its own, one that an `exec zsh` began, one where [a command](#scripts-and-agents) typed something or waited, and
+one with a line that it has yet to read. If Sofya can't tell what a shell is doing, it goes on. A tab that is closed in its first 3 seconds
+ends once its shell gets to the prompt in that time, since nobody can tell what it runs first from what you typed: a command typed
+there that ends by then goes with the tab, and what it printed too. Sleeping ends the shell and keeps the window in its place, with
 its name and folder, and going there opens a new shell. Ending takes the window off the list, and nothing brings
 it back. The last two ask first if something runs, but not when they're typed as commands.
 
@@ -259,6 +261,8 @@ comes back by itself, with everything still running there.
 - A machine that refuses the key, or that is another one by now, is asked again after 5 minutes and then less often, up to an hour: one that
   counts refused logins would ban your address. The tab says what `ssh` said, and Enter there asks at once.
 - One connection serves all the tabs of a machine, and ends when the last of them is closed.
+- A tab that is closed while there's no way to its machine ends there once there's one again, if that's within ten minutes
+  of the last tab of that machine and Sofya is still open. After that its shell stays there, and `sofya --host` finds it.
 - A window may have a tab in the app of each of two Macs. Whoever goes there has it, and Enter brings it back to the other. A terminal
   that nobody named ends when the last of these tabs is closed.
 - `sofya --host` with a name of the machine where you are does nothing, whichever name that is.

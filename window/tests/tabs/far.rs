@@ -89,6 +89,18 @@ impl Machine {
         Self { folder: folder.into(), list: List::at(&state).unwrap() }
     }
 
+    /// The app of this machine, with whatever it finds there. Nobody sees it, and it ends with whoever has this.
+    pub(super) fn open_app(&self) -> Beside {
+        let mut sofya = Command::new(SOFYA);
+        let (home, far) = (self.folder.join("home"), self.folder.parent().unwrap().to_owned());
+        let path =
+            env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
+        sofya.current_dir(&home).env("SOFYA_STATE_DIR", self.folder.join("state")).env("SHELL", "/bin/sh");
+        sofya.env("HOME", &home).env("FAR", far).env("PATH", path.unwrap());
+        sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
+        Beside(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped()).spawn().unwrap())
+    }
+
     pub(super) fn numbers(&self) -> Vec<u32> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
@@ -139,6 +151,24 @@ impl Machine {
 
     pub(super) fn mend(&self) {
         fs::remove_file(self.folder.join("cut")).unwrap();
+    }
+}
+
+/// The app of a machine that is no folder of its own here.
+pub struct Beside(Child);
+
+impl Beside {
+    /// As its user does, with whatever it had to end.
+    pub(super) fn quit(&mut self) {
+        writeln!(self.0.stdin.as_mut().unwrap(), "quit").unwrap();
+        until("it left", || self.0.try_wait().unwrap().is_some(), String::new);
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 

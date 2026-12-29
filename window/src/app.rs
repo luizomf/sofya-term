@@ -37,7 +37,7 @@ use crate::{
     memory,
     notice::Board,
     painter::Gpu,
-    quit::{Fate, before_quitting, end_leftovers, end_same},
+    quit::{Fate, before_quitting, end_leftovers, end_same, is_quitting},
     report,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
     sessions::{Named, SpawnRequest, begin},
@@ -269,6 +269,8 @@ impl App {
             // What goes on elsewhere goes on without a tab too.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             self.saved = Saved::begin(Saved::read(self.list.here()), &panes, awake);
+            // What this app said that it has, the last time, may be more than it has now, and that would keep them.
+            self.tell_tabs();
             self.leftovers.sweep(&self.list, &panes, &self.saved);
         }
         Ok(())
@@ -816,7 +818,13 @@ impl ApplicationHandler<AppEvent> for App {
     /// Command Q, a shutdown, and the last window if it goes with it.
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
-        self.leftovers.wait();
+        // Whoever quits was asked about a shell that a closed tab left on its way to its first prompt, as about the others, and
+        // may open the app again at once. With the last window nobody was, and nobody sees the wait.
+        if is_quitting() {
+            self.leftovers.hurry();
+        } else {
+            self.leftovers.wait();
+        }
         end_leftovers(self.list.here(), &self.leftovers.panes());
     }
 

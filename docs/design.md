@@ -45,7 +45,8 @@ Control B `x` all end in the same place. Only three things delete a file from th
 asked for it, and the app, when no tab has a pane any more that is **plain**. That's one whose file says in `automatic` that Sofya
 chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. No
 command may have used it either (`kept`): who typed there from another window, waited for it or opened it out of sight counts on its number, and may
-have yet to read what came of it. No other app may have a tab with it, in front or not, open or closed (`tabs/`). It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
+have yet to read what came of it. No app may have a tab with it, in front or not, open or closed (`tabs/`), nor behind what it shows: the window where an ssh went on to another machine (`covered`) is in the list of the app
+whose tab came by it, and ends by itself only when that ssh is over. It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
 an `automatic`. Whoever gives it a name at that moment waits for the list, and finds it gone or as it was. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
@@ -87,7 +88,8 @@ programs use:
 - `sofya relay` prints the list as a line of JSON, with how each window is, and one more line with what changed each time that something does.
 - `sofya relay --orders` also does what comes in, a line of JSON each: begin a window, name one, close it. A command of its own by ssh would take
   a few times longer. The app also says there which windows it has a tab with, each time that this changes and by each new way, before what
-  to close: a server knows who shows its window, and nothing of a tab that is behind another, or that waits for the network.
+  to close: a server knows who shows its window, and nothing of a tab that is behind another, or that waits for the network. What it has to close is its to decide,
+  by `List::close`, as for a tab of its own app. The app keeps each of those orders until it's answered, and says them again by the next way if the first was cut.
 
 - `sofya relay --files` takes files from its input, each after a line of JSON with its name and its size, and says where each is once it's whole. The
   app sends so what is pasted or dropped into a tab of that machine (`far/courier.rs`), by one more ssh on the same connection. It's no message

@@ -8,7 +8,7 @@ use super::{
 
 impl App {
     /// An ssh by hand, in the shell that has the keyboard, until the shell at its end answers.
-    fn ssh(&mut self, name: &str, home: &Path) {
+    pub(super) fn ssh(&mut self, name: &str, home: &Path) {
         let machines = self.folder.join("far");
         self.say(&format!("text FAR={0} {0}/bin/ssh {name}", machines.display()));
         assert_eq!(self.place(), home);

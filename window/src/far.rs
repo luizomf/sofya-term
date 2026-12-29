@@ -129,6 +129,10 @@ struct Machine {
     /// Those that are out of sight there, while the tab that came by them is somewhere else.
     #[serde(skip)]
     covered: BTreeSet<u32>,
+    /// What it was told to close, or has yet to be, by the number of each order, until it answers: a way that was cut may
+    /// have taken the order with it, and with no way there was nobody to tell. It's said again by each new way.
+    #[serde(skip)]
+    owed: BTreeMap<u64, Order>,
     #[serde(skip)]
     reach: Reach,
 }
@@ -216,13 +220,14 @@ impl Far {
         self.machines().iter_mut().flat_map(|machine| mem::take(&mut machine.words)).collect()
     }
 
-    /// Has these be followed, and no others. What's known of the others stays, for a tab that comes back.
+    /// Has these be followed, and no others, but for one that has yet to hear what to close: that one is followed until it
+    /// answers, or for as long as `follower.rs` looks for a way. What's known of the others stays, for a tab that comes back.
     pub fn keep(&self, slots: &HashSet<u32>) {
         for machine in self.machines().iter_mut() {
             let is_shown = slots.contains(&machine.slot);
             machine.is_expected &= !is_shown;
             machine.is_used = is_shown || machine.is_expected;
-            if !machine.is_used {
+            if !machine.is_followed() {
                 machine.reach = Reach::default();
             } else if machine.reach.nudge.is_none() {
                 follower::keep(self.clone(), machine);
@@ -239,6 +244,8 @@ impl Far {
             };
             let tabs = Some(its(windows));
             machine.covered = its(covered);
+            // One that has a tab again isn't to close any more, whatever its machine heard of that.
+            machine.owed.retain(|_, order| !matches!(order, Order::Close(pane) | Order::LetGo(pane) if windows.contains(&Self::pane(machine.slot, *pane))));
             if machine.tabs != tabs {
                 machine.tabs = tabs;
                 machine.say_tabs(&self.here);
@@ -280,16 +287,24 @@ impl Far {
         }
     }
 
-    /// Has the machine of this window do something. Its answer has the number that this returns.
+    /// Has the machine of this window do something. Its answer has the number that this returns. What a closed tab leaves to
+    /// end there is no error with no way: the machine hears of it once there's one.
     pub fn order(&self, pane: u32, order: Order) -> Outcome<u64> {
         let slot = machine_of(pane).ok_or("that window is here")?;
         let id = next();
         let sent = self.with(slot, |machine| {
             let host = machine.host();
             let away = || format!("there's no way to {host} right now");
-            let to = machine.reach.orders.as_mut().ok_or_else(away)?;
-            say(to, id, order).map_err(|_| away())?; // the one who follows it is about to find out
-            machine.reach.asked.insert(id);
+            let waits = matches!(order, Order::Close(_) | Order::LetGo(_));
+            if waits {
+                machine.owed.insert(id, order.clone());
+            }
+            let Some(to) = machine.reach.orders.as_mut() else { return if waits { Ok(()) } else { Err(away()) } };
+            // The one who follows it is about to find out.
+            match say(to, id, order) {
+                Err(_) if !waits => return Err(away()),
+                _ => drop(machine.reach.asked.insert(id)),
+            }
             Ok::<_, String>(())
         });
         sent.ok_or("nobody knows that machine")??;
@@ -430,14 +445,23 @@ impl Machine {
         }
     }
 
-    /// Says what the one before this way knew, which let go of it.
+    /// Says what the one before this way knew, which let go of it, and after that what it has yet to close.
     fn say_all(&mut self, here: &str) {
         self.say_tabs(here);
         if let Some(to) = &mut self.reach.orders {
             for number in &self.covered {
                 let _ = say(to, NOBODY, Order::Cover(*number, true)); // the same
             }
+            for (id, order) in &self.owed {
+                let _ = say(to, *id, order.clone()); // the same
+                self.reach.asked.insert(*id);
+            }
         }
+    }
+
+    /// Whether somebody is to follow it: a tab has a window of it, or is about to, or it has yet to hear what to close.
+    fn is_followed(&self) -> bool {
+        self.is_used || !self.owed.is_empty()
     }
 
     /// Tells it that somebody is here.
