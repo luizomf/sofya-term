@@ -23,6 +23,11 @@ so nothing you try ends or shows the shells of the app you use.
 
 It runs on a Mac and on Linux, and `just check` on one doesn't compile what is for the other.
 
+Many copies can check at once, each in a worktree of its own: they share no port, no folder and no build, and
+need no lock. With 16 cores, eight take a third longer than one. A test that fails only then found something: see what really
+happened before it waits any longer. In a new worktree on a Mac, `cp -cRp <another one>/target .` first saves most of the first
+build and of its disk. Never point two at one target: the tests run the server that is beside them.
+
 `just check` is there to help you. It's as strict as we could make it because a machine can point
 at the file and line the moment something looks doubtful, and you keep your attention for the
 design. Run it often, and read what it says as a colleague's note: it's usually right about the
