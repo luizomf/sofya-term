@@ -102,12 +102,15 @@ pub enum Verdict {
 }
 
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Turn {
     /// How many Enters there were.
     pub number: u64,
     pub runs: Runs,
     stage: Stage,
     reports: Vec<Report>,
+    /// The last command had some as it ended.
+    reported: bool,
     stop: Option<Stop>,
     /// Since when it goes, or doesn't.
     pub since: Instant,
@@ -145,6 +148,7 @@ impl Turn {
             runs,
             stage: Stage::Unmarked,
             reports: vec![],
+            reported: false,
             stop: None,
             since: now,
             entered: now,
@@ -232,6 +236,7 @@ impl Turn {
                 // An empty line has no beginning, nor has one that somebody let go of, and no command had typed that.
                 self.has_text &= self.stage != Stage::Prompt || self.hasty;
                 self.stage = Stage::Over;
+                self.reported = !self.reports.is_empty();
                 self.reports.clear(); // who said it isn't in front any more
                 self.halt(code.map_or(Stop::Idle, Stop::Ended), now);
             }
@@ -493,6 +498,12 @@ impl Turn {
             }
         }
         Verdict::Stopped(stop.clone())
+    }
+
+    /// Whether a program says how it is. One that ended does until its end is sure, or it would seem that it took back what it
+    /// said and something else goes on.
+    pub fn is_told(&self, now: Instant) -> bool {
+        !self.reports.is_empty() || self.reported && self.stop.is_some() && self.is_in_doubt(now)
     }
 
     pub fn reports(&self) -> &[Report] {

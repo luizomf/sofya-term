@@ -78,6 +78,9 @@ struct Unseen {
 struct Agent {
     /// The program there says how it is.
     reports: bool,
+    /// Since when it doesn't any more, though for all that its server knows something goes on: it left an ssh, or it's between
+    /// two screens, and then it soon speaks again.
+    left: Option<Instant>,
     owner: Owner,
     /// How it stopped. None while it goes on.
     stop: Option<Stop>,
@@ -103,6 +106,7 @@ impl Agent {
     fn new(owner: Owner, now: Instant) -> Self {
         Self {
             reports: false,
+            left: None,
             owner,
             stop: None,
             since: now,
@@ -117,13 +121,18 @@ impl Agent {
         }
     }
 
+    /// Whether a program there says how it is by now.
+    const fn tells(&self) -> bool {
+        self.reports && self.left.is_none()
+    }
+
     const fn is_blocked(&self) -> bool {
         matches!(self.stop, Some(Stop::Blocked { .. }))
     }
 
     fn give(&mut self, now: Instant) {
         // In a question of an agent that works for somebody else it's only an answer.
-        if self.is_blocked() && self.owner == Owner::Others {
+        if self.is_blocked() && self.left.is_none() && self.owner == Owner::Others {
             return;
         }
         (self.enter, self.answered, self.unseen) = (Some(now), None, None);
@@ -132,21 +141,32 @@ impl Agent {
         }
     }
 
-    fn hear(&mut self, Details { at_prompt, activity }: Details, now: Instant) {
+    /// `says` tells whether a program there says how it is. None if its server doesn't tell.
+    fn hear(&mut self, Details { at_prompt, activity }: Details, says: Option<bool>, now: Instant) {
+        if self.reports && says == Some(false) && activity == Activity::Working {
+            return self.leave(now);
+        }
+        let left = self.left.take();
         let (stop, is_told) = match activity {
             Activity::Stopped(stop) => (Some(stop), true),
             Activity::Untold => (Some(Stop::Idle), false),
             Activity::Working => (None, true),
         };
-        let died = self.reports && self.stop.is_none() && matches!(stop, Some(Stop::Ended(_)));
+        let is_there = left.is_none_or(|left| now <= left + LAG); // it may take a moment to be sure that it ended
+        let died = self.reports && is_there && self.stop.is_none() && matches!(stop, Some(Stop::Ended(_)));
         let reports = match &stop {
             _ if at_prompt == Some(true) => false,
             Some(Stop::Ended(_) | Stop::Gone) => false,
             Some(_) => is_told,
             None => self.reports,
         };
-        let begins = reports && !self.reports;
+        let is_another = left.is_some_and(|left| self.enter.is_some_and(|enter| enter > left));
+        let begins = reports && (!self.reports || is_another);
         self.reports = reports;
+        // What it was asked, or asked, was over when it fell silent. So what it says now is new, though it's the same.
+        if let Some(left) = left.filter(|_| self.is_blocked() || self.enter.is_some_and(|enter| enter >= self.since)) {
+            self.change(None, left);
+        }
         if stop != self.stop {
             self.change(stop, now);
             // Unless its user has just told it to leave.
@@ -159,6 +179,15 @@ impl Agent {
         }
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
             self.owner = Owner::Others; // whoever comes next is another
+        }
+    }
+
+    /// What it said last stands, but for a question: nobody asks that any more, and one that comes back with it calls again.
+    /// However long it's silent it stays whose it was, until an Enter of its user begins something else.
+    fn leave(&mut self, now: Instant) {
+        self.left = self.left.or(Some(now));
+        if self.is_blocked() {
+            self.unseen = None;
         }
     }
 
@@ -258,10 +287,11 @@ impl Agent {
     }
 
     const fn sign(&self) -> Option<Sign> {
+        let is_theirs = self.tells() && matches!(self.owner, Owner::User);
         match (&self.stop, self.unseen) {
-            (Some(Stop::Blocked { .. }), _) if matches!(self.owner, Owner::User) => Some(Sign::Needs),
+            (Some(Stop::Blocked { .. }), _) if is_theirs => Some(Sign::Needs),
             (_, Some(Unseen { alone: true, .. })) => Some(Sign::Ended),
-            (None, _) if self.reports && matches!(self.owner, Owner::User) => Some(Sign::Works),
+            (None, _) if is_theirs => Some(Sign::Works),
             _ => None,
         }
     }
@@ -269,6 +299,7 @@ impl Agent {
     /// In a few words, the program's own after them.
     fn said(&self) -> String {
         let (what, why) = match &self.stop {
+            None if self.word.is_empty() && self.left.is_some() => return "Answered".into(),
             None if self.word.is_empty() => return "Answered, and something of it still runs".into(),
             None => return self.word.clone(),
             Some(Stop::Blocked { kind, why }) if why.is_empty() => {
@@ -312,7 +343,7 @@ impl Calls {
 
     pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
         match heard {
-            Heard::Does(details) => self.agent(pane, now).hear(details, now),
+            Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
         }
@@ -370,7 +401,7 @@ impl Calls {
     /// Whether bells and notifications of this window are for `hear`. Those of an agent that rests, with nothing that came of
     /// it, may be of something else: it may have left, where no shell says so.
     fn takes_words(&self, pane: u32) -> bool {
-        self.0.get(&pane).is_some_and(|agent| agent.reports && agent.stop != Some(Stop::Idle))
+        self.0.get(&pane).is_some_and(|agent| agent.tells() && agent.stop != Some(Stop::Idle))
     }
 }
 
@@ -420,9 +451,23 @@ mod tests {
         }
 
         fn hear(&mut self, at_prompt: Option<bool>, activity: Activity) -> &mut Self {
-            self.calls.hear(PANE, Heard::Does(Details { at_prompt, activity }), self.now);
+            self.told(at_prompt, activity, None)
+        }
+
+        /// The same, by a server that says whether a program there reports.
+        fn told(&mut self, at_prompt: Option<bool>, activity: Activity, reports: Option<bool>) -> &mut Self {
+            self.calls.hear(PANE, Heard::Does(Details { at_prompt, activity }, reports), self.now);
             self.look();
             self
+        }
+
+        /// The agent takes back all that it said, where no shell says what goes on, as in an ssh.
+        fn clears(&mut self) -> &mut Self {
+            self.told(None, Activity::Working, Some(false))
+        }
+
+        fn works_again(&mut self) -> &mut Self {
+            self.told(None, Activity::Working, Some(true))
         }
 
         fn says(&mut self, stop: Stop) -> &mut Self {
@@ -754,6 +799,75 @@ mod tests {
         assert!(stage.calls.takes_words(PANE) && !stage.calls.takes_words(PANE + 1));
         stage.give().says(asks()).wait(6).speaks("It needs you").wait(300);
         assert_eq!(stage.heard(), ["Needs you: run it"]);
+    }
+
+    #[test]
+    fn an_agent_that_left_an_ssh_works_no_more_and_the_bells_there_are_of_something_else() {
+        let mut stage = Stage::new();
+        stage.touch().give().wait(100).says(done()).touch();
+        stage.calls.give(PANE, stage.now); // that it leaves
+        assert_eq!(stage.works_again().sign(), Some(Sign::Works));
+        assert_eq!(stage.clears().sign(), None);
+        // A build, which may take long.
+        stage.calls.give(PANE, stage.now);
+        assert_eq!(stage.leave().wait(300).sign(), None);
+        assert_eq!(stage.calls.take(Some(PANE), News::Bell, stage.now), Some(News::Bell), "as that of any program");
+        stage.speaks("built").wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+        // The ssh ends by itself, and no agent does with it.
+        stage.told(Some(false), Activity::Stopped(Stop::Ended(255)), Some(false)).wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec![], None));
+    }
+
+    #[test]
+    fn what_an_agent_said_before_it_left_still_calls_but_for_a_question() {
+        let mut stage = Stage::new();
+        stage.give().wait(20).says(Stop::Done("built".into())).wait(1).clears().clears().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Done: built".into()], Some(Sign::Ended)));
+        stage.works_again().give().wait(20).speaks("").clears().wait(300);
+        assert_eq!(stage.heard(), ["Answered"], "and nothing of it still runs");
+        stage.works_again().give().says(asks()).clears().wait(300);
+        assert_eq!((stage.heard(), stage.sign()), (vec!["Needs you: run it".into()], None));
+    }
+
+    #[test]
+    fn between_two_screens_an_agent_stays_its_users() {
+        for gap in [0, 5, 10, 300] {
+            let mut stage = Stage::new();
+            stage.give().wait(100).clears().wait(gap).works_again();
+            assert_eq!(stage.sign(), Some(Sign::Works), "{gap}");
+            assert_eq!(stage.wait(100).says(done()).heard(), ["Done"], "{gap}");
+        }
+        // The same words as before, for another thing: it fell silent before anybody heard that it was at work.
+        let mut stage = Stage::new();
+        stage.give().wait(100).says(done()).wait(300).touch().heard();
+        stage.calls.give(PANE, stage.now);
+        assert_eq!(stage.leave().clears().wait(300).says(done()).heard(), ["Done"]);
+        for gap in [0, 5, 300] {
+            let mut stage = Stage::new();
+            stage.give().wait(100).says(asks()).wait(9).clears().wait(gap).says(asks());
+            let said = (stage.heard(), stage.sign());
+            assert_eq!(said, (vec!["Needs you: run it".into(); 2], Some(Sign::Needs)), "{gap}");
+        }
+        // Before there was a call for the first, since its user was there.
+        let mut stage = Stage::new();
+        stage.touch().give().wait(9).says(asks()).clears().leave().wait(20).says(asks());
+        assert_eq!(stage.heard(), ["Needs you: run it"]);
+        // It ends right after it took that back, as with an error of its own.
+        let mut stage = Stage::new();
+        stage.give().wait(100).clears().told(Some(false), Activity::Stopped(Stop::Ended(1)), Some(false));
+        assert_eq!(stage.heard(), ["Ended in the middle of it, with 1"]);
+    }
+
+    #[test]
+    fn the_next_agent_in_that_ssh_is_of_whoever_began_it() {
+        let mut stage = Stage::new();
+        stage.give().wait(100).clears().wait(300).give().works_again().wait(100).says(done());
+        assert_eq!(stage.heard(), ["Done"], "its user");
+        // Its user's too after one that asked something of somebody else, and left.
+        let mut stage = Stage::new();
+        stage.says(asks()).clears().wait(300).give().works_again().wait(100).says(done());
+        assert_eq!(stage.heard(), ["Done"]);
     }
 
     #[test]

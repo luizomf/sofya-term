@@ -220,9 +220,13 @@ command keeps it out, if yours has `HIST_IGNORE_SPACE`.
 
 `display-message -p -t %17 '#{pane_status}'` prints how the window is now, `working` or one of the above, and `-F` does the same in
 the commands that list and open. The names are tmux's: `session_name`, `session_windows`, `session_attached`, `window_id`,
-`window_index`, `window_name`, `window_active`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
+`window_index`, `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_current_command`,
 `pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. A window that nobody named has the name of
 what runs there, which changes: `-t` takes its `%17`. The short `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and conditions don't.
+
+`window_activity` is when something was last printed there, in seconds since 1970, so `$(($(date +%s) - $(sofya display -p -t %17 '#{window_activity}')))`
+says for how long a worker has been silent. It's only to look at: silence may be a pause, and no wait goes by it. It's empty for a window that
+sleeps, and for one from before Sofya had it.
 
 A window opened by a Sofya from before these commands doesn't know them until it sleeps and wakes. What all of this lets a
 program do is in [Permissions](permissions.md#typing-in-other-windows).
@@ -366,7 +370,10 @@ These are the keys of a Mac. [On Linux](linux.md#keys) Control and Shift stand f
 | Option, dragging | select a block |
 | Shift ← → ↑ ↓, Page Up, Page Down, Home, End | move the end of what is selected |
 
-The mouse selects, or goes to the program that asks for it, and the wheel goes through what scrolled away.
+The mouse selects, or goes to the program that asks for it, and the wheel goes through what scrolled away. Away from the end
+there's a short blue mark at the right edge, which also tells how far you are: what comes next shows below, out of sight. It covers no
+letter, takes no click, and goes when you're at the end again, by any key that types or by Command End. A window from before Sofya had it
+shows none until it sleeps and wakes.
 The Option key on the left is Alt for programs.
 
 A key with Command that does nothing here goes to the program, if it speaks the Kitty keyboard protocol
@@ -496,6 +503,9 @@ it calls once they are all done.
 Some things to know:
 
 - What an agent notifies after it stopped is otherwise left out: you have heard.
+- An agent that you leave in an ssh takes back what it said, as Claude Code does, and from then on it works no more, and a bell there is that
+  of any program. One that's killed there says nothing, and seems to work until the ssh ends. So does any that leaves, in a window from
+  before Sofya knew of this, until that sleeps and wakes.
 - An agent whose window ends in the middle of its work, or whose machine does, calls nobody: most of the time that was you.
 - An app that starts, as after an update, doesn't know for whom the agents that it finds at work do that. Until your next Enter there it calls
   when they notify by themselves, which Claude Code does a few seconds after a question and a minute after an answer.

@@ -10,7 +10,8 @@ use std::{
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
 use sofya_wire::{
-    ALTERNATE, COMMANDS, Details, Inbox, Reply, Request, Screen, Status, Typing, UNSEEN, Until, VERSIONS, pack,
+    ALTERNATE, COMMANDS, Details, Inbox, REPORTED, Reply, Request, SCROLLED, Screen, Scrolled, Status, Typing, UNSEEN,
+    Until, VERSIONS, pack,
 };
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
@@ -56,7 +57,10 @@ pub struct Client {
     early: Option<Request>,
     /// It hears the details.
     pub follows: bool,
-    details: Option<Details>,
+    /// The last that it heard of those, and whether a program there reports, if it hears that.
+    details: Option<(Details, bool)>,
+    /// The same, of where the screen is.
+    scrolled: Scrolled,
     /// The last that it heard of the alternate screen.
     alternate: Option<bool>,
     /// The version that it speaks, once it said so.
@@ -87,6 +91,7 @@ impl Client {
             early: None,
             follows: false,
             details: None,
+            scrolled: Scrolled::default(),
             alternate: None,
             version: None,
             unseen: None,
@@ -196,14 +201,27 @@ impl Client {
         self.version.is_some_and(|spoken| spoken >= version)
     }
 
-    /// More of how it is, for one that follows, if that changed.
-    pub fn inform_of_details(&mut self, details: &Details) {
+    /// Where the next screen is, unless it knows, or comes from a build that knew nothing of this.
+    pub fn inform_of_scroll(&mut self, scrolled: Scrolled) {
+        if self.speaks(SCROLLED) && self.scrolled != scrolled {
+            self.scrolled = scrolled;
+            let _ = self.tell(&Reply::Scrolled(scrolled)); // if it's gone, the next `poll` says so
+        }
+    }
+
+    /// More of how it is, and whether a program there `reports`, for one that follows, if that changed. With it goes when
+    /// something was last `printed`.
+    pub fn inform_of_details(&mut self, details: &Details, reports: bool, printed: u64) {
         if !self.follows || !self.speaks(COMMANDS) || !self.outbox.is_empty() {
             return;
         }
-        if self.details.as_ref() != Some(details) {
-            self.details = Some(details.clone());
-            let _ = self.tell(&Reply::Details(Box::new(details.clone()))); // if it's gone, the next `poll` says so
+        let hears = self.speaks(REPORTED);
+        let news = (details.clone(), reports && hears);
+        if self.details.as_ref() != Some(&news) {
+            self.details = Some(news);
+            let details = Box::new(details.clone());
+            let news = if hears { Reply::Reported { details, reports, printed } } else { Reply::Details(details) };
+            let _ = self.tell(&news); // if it's gone, the next `poll` says so
         }
     }
 

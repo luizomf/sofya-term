@@ -42,7 +42,7 @@ enum Kind {
 }
 
 /// What the first byte of a message says that it is, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 19] = [
+const KINDS: [Kind; 21] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -63,6 +63,8 @@ const KINDS: [Kind; 19] = [
     Kind::None,
     Kind::None,
     Kind::Asks,
+    Kind::Other, // Scrolled
+    Kind::None,  // Reported, for the commands too
 ];
 const SCREEN: u8 = 1;
 /// What a shell says for a program that isn't there.
@@ -270,7 +272,7 @@ pub fn last_words(child: &mut Child) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Colors, Notice, Reply, Screen, Size};
+    use sofya_wire::{Colors, Notice, Reply, Screen, Scrolled, Size};
 
     use super::*;
 
@@ -278,6 +280,20 @@ mod tests {
         let mut message = vec![];
         pack(reply, &mut message).unwrap();
         guard.takes(&message[4..]).unwrap()
+    }
+
+    /// Or a new one works in the tabs of this machine alone, and nothing says why.
+    #[test]
+    fn each_message_that_there_is_was_thought_of_here() {
+        let is_one = |number: usize| {
+            let mut bytes = [&64_u32.to_le_bytes()[..], &[0; 64]].concat(); // zeros are something to any of them
+            bytes[4] = number.try_into().unwrap();
+            let mut inbox = Inbox::default();
+            inbox.fill(&mut bytes.as_slice()).unwrap();
+            inbox.take::<Reply>().is_ok()
+        };
+        assert!((0..KINDS.len()).all(is_one));
+        assert!(!is_one(KINDS.len()), "whether the app gets the new one from another machine is for KINDS to say");
     }
 
     #[test]
@@ -302,9 +318,15 @@ mod tests {
         assert!(takes(guard, &clipboard), "its user went somewhere else meanwhile");
         assert!(!takes(guard, &Reply::Held), "that's for a command");
         let notice = Reply::Notice(Notice { title: "a".into(), body: "b".into() });
-        for reply in
-            [Reply::Refused("a".into()), Reply::Taken, Reply::Link(None), Reply::Bell, notice, Reply::Alternate(true)]
-        {
+        for reply in [
+            Reply::Refused("a".into()),
+            Reply::Taken,
+            Reply::Link(None),
+            Reply::Bell,
+            notice,
+            Reply::Alternate(true),
+            Reply::Scrolled(Scrolled::default()),
+        ] {
             assert!(takes(guard, &reply), "{reply:?}");
         }
 

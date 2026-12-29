@@ -91,6 +91,9 @@ pub enum Told {
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
+/// What a window does, and whether its program says so by itself, if its server tells that.
+pub type Does = (Details, Option<bool>);
+
 /// How a window is, as its machine said last.
 #[derive(Clone, Debug, Default)]
 pub struct Known {
@@ -111,7 +114,7 @@ struct Machine {
     windows: BTreeMap<u32, Window>,
     /// What each does, which may have a question in it that's nobody else's: it isn't written down.
     #[serde(skip)]
-    details: BTreeMap<u32, Details>,
+    details: BTreeMap<u32, Does>,
     /// What programs there had to say, until the app takes it, and the number of the last of each.
     #[serde(skip)]
     words: Vec<(u32, String)>,
@@ -211,7 +214,7 @@ impl Far {
     }
 
     /// What the windows of those that have a tab do, as each machine said last. None for one that sleeps.
-    pub fn details(&self) -> Vec<(u32, Option<Details>)> {
+    pub fn details(&self) -> Vec<(u32, Option<Does>)> {
         self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::all_details).collect()
     }
 
@@ -432,7 +435,7 @@ impl Machine {
     }
 
     /// Not those that are awake and have yet to say it.
-    fn all_details(&self) -> impl Iterator<Item = (u32, Option<Details>)> {
+    fn all_details(&self) -> impl Iterator<Item = (u32, Option<Does>)> {
         self.windows.values().filter_map(|window| {
             let details = self.details.get(&window.number).cloned();
             (details.is_some() || !window.awake).then(|| (Far::pane(self.slot, window.number), details))
@@ -491,8 +494,9 @@ impl Machine {
         let fine = news.windows.iter().filter(|window| check_session(&window.pane.session).is_ok());
         self.windows.extend(fine.cloned().map(|mut window| {
             window.pane.name = readable(&window.pane.name);
+            let reports = window.reports.take();
             match window.details.take() {
-                Some(details) => self.details.insert(window.number, details),
+                Some(details) => self.details.insert(window.number, (details, reports)),
                 None => self.details.remove(&window.number),
             };
             if let Some(word) = window.word.take()

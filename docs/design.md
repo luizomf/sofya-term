@@ -153,7 +153,8 @@ and why the server knows which Enter was whose.
 
 A frame carries only the rows that changed, and one is made only when the window took the last: a slow
 window skips frames, and never holds the shell. An image is sent once, before the first frame that
-shows it, and forgotten by the window with the first that doesn't. The window sends its colors when it attaches, since
+shows it, and forgotten by the window with the first that doesn't. How much there is above and below a
+frame comes just before it, when that's another number than the last. The window sends its colors when it attaches, since
 programs ask for them.
 
 A shell keeps the server it was born with, so a new build has to go on with the servers of older

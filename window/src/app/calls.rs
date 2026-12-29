@@ -23,7 +23,7 @@ impl App {
             if details.is_some() {
                 self.calls.meet(pane, was_there(), Instant::now());
             }
-            self.hear_agent(pane, details.map(Heard::Does));
+            self.hear_agent(pane, details.map(|(details, reports)| Heard::Does(details, reports)));
         }
         for (pane, word) in self.list.take_words() {
             self.hear_agent(pane, Some(Heard::Word(word)));

@@ -17,7 +17,7 @@ use rustix::{
     fs::{FlockOperation, flock},
     process::{Pid, Signal, kill_process},
 };
-use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
 use crate::{List, Pane, own_program};
 
@@ -205,7 +205,17 @@ impl List {
     pub(crate) fn details_within(&self, pane: u32, patience: Duration) -> Option<Details> {
         self.version(pane).filter(|version| *version >= COMMANDS)?;
         self.ask(pane, &Request::Follow, patience, |reply| match reply {
-            Reply::Details(details) => Some(*details),
+            Reply::Details(details) | Reply::Reported { details, .. } => Some(*details),
+            _ => None,
+        })
+    }
+
+    /// When something was last printed there, in milliseconds since 1970. None as in `details`.
+    #[must_use]
+    pub fn printed(&self, pane: u32) -> Option<u64> {
+        self.version(pane).filter(|version| *version >= REPORTED)?;
+        self.ask(pane, &Request::Follow, PATIENCE, |reply| match reply {
+            Reply::Reported { printed, .. } => Some(printed),
             _ => None,
         })
     }

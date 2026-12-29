@@ -4,7 +4,7 @@ use std::{
     fs::File,
     mem,
     os::unix::fs::OpenOptionsExt,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use libghostty_vt::{mode::Mode, screen::Screen};
@@ -466,7 +466,10 @@ impl Session<'_> {
         }
         self.next_details = now + PACE;
         let details = Details { at_prompt: self.turn.waits_by_marks(now), activity: self.turn.activity(now) };
-        self.clients.iter_mut().for_each(|client| client.inform_of_details(&details));
+        let reports = self.turn.is_told(now);
+        let printed = self.printed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let printed = u64::try_from(printed).unwrap_or(u64::MAX);
+        self.clients.iter_mut().for_each(|client| client.inform_of_details(&details, reports, printed));
     }
 
     /// What was on its way goes nowhere: the program that it was for ended.

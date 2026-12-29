@@ -27,6 +27,8 @@ use sofya_wire::{
 
 #[path = "session/killed.rs"]
 mod killed;
+#[path = "session/scrolled.rs"]
+mod scrolled;
 
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -187,6 +189,7 @@ impl Window {
                 Some(Reply::Screen(screen)) => self.frame.apply(*screen),
                 Some(Reply::Pixels { picture, size, pixels }) => self.frame.collect(picture, size, &pixels),
                 Some(Reply::Clipboard(text)) => self.clipboard = Some(text),
+                Some(Reply::Scrolled(scrolled)) => self.frame.scrolled = scrolled,
                 other => panic!("{wanted:?} never came, but {other:?}; the screen says:\n{}", self.frame.text()),
             }
         }

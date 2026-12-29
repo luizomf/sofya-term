@@ -110,6 +110,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
     loop {
         match inbox.take()? {
             Some(Reply::Pixels { picture, size, pixels }) => look(frame).collect(picture, size, &pixels),
+            Some(Reply::Scrolled(scrolled)) => look(frame).scrolled = scrolled,
             Some(Reply::Screen(screen)) => {
                 look(frame).apply(*screen);
                 tell(News::NewFrame);
@@ -134,7 +135,8 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
                 | Reply::Failed(_)
                 | Reply::Waited { .. }
                 | Reply::Captured { .. }
-                | Reply::Details(_),
+                | Reply::Details(_)
+                | Reply::Reported { .. },
             ) => {}
         }
     }

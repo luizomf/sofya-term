@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use sofya_wire::{
     Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, How, Key, Layer, Line, Link, Look, Matches,
-    Notice, Part, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Seek, Shape, Size, Span, State, Status,
-    Step, Stop, Typing, Underline, Until, pack,
+    Notice, Part, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Scrolled, Seek, Shape, Size, Span,
+    State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
 /// Whoever changes one of these leaves behind the shells that run. Something new goes in a version of its
@@ -51,6 +51,19 @@ fn what_version_4_added_keeps_its_bytes() {
         pack(&Reply::Asks { token: "a1".into(), ssh }, &mut bytes).unwrap();
     }
     assert_eq!(bytes, include_bytes!("version4.bin"));
+}
+
+#[test]
+fn what_version_5_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for scrolled in [Scrolled { above: 0, below: 300 }, Scrolled { above: 70_000, below: 0 }] {
+        pack(&Reply::Scrolled(scrolled), &mut bytes).unwrap();
+    }
+    for reports in [false, true] {
+        let details = Details { at_prompt: Some(false), activity: Activity::Working };
+        pack(&Reply::Reported { details: Box::new(details), reports, printed: 1_800_000_000_000 }, &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version5.bin"));
 }
 
 fn requests_of_commands() -> Vec<Request> {

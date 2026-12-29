@@ -85,6 +85,14 @@ pub struct Screen {
     pub parsing: Duration,
 }
 
+/// How many rows there are out of sight, on each side of a screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scrolled {
+    pub above: u32,
+    /// At the end, where what's printed next shows, there are none.
+    pub below: u32,
+}
+
 /// A picture on the screen, or a part of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
@@ -185,6 +193,8 @@ pub struct Frame {
     pub placements: Vec<Placement>,
     pub matches: Option<Matches>,
     pub too_many: bool,
+    /// Nothing for as long as the server doesn't tell, as one from before `SCROLLED`.
+    pub scrolled: Scrolled,
     /// For each row, the first and the last columns of each line above its cells.
     pub overlines: Vec<Vec<[u16; 2]>>,
     /// Those that it shows, and pieces of those that the next one will.

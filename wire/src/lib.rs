@@ -16,8 +16,8 @@ use std::{ffi::OsString, ops::RangeInclusive};
 use serde::{Deserialize, Serialize};
 
 pub use frame::{
-    Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Shape, Span, State,
-    Underline,
+    Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Scrolled, Shape, Span,
+    State, Underline,
 };
 pub use post::{Inbox, pack};
 pub use turn::{Activity, Capture, Details, How, Part, Step, Stop, Typing, Until};
@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, How, Part, Step, Stop, Typing, Until}
 ///
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 1..=4;
+pub const VERSIONS: RangeInclusive<u32> = 1..=5;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;
@@ -40,6 +40,12 @@ pub const COMMANDS: u32 = 3;
 
 /// The first version with `Reply::Asks`.
 pub const COMING: u32 = 4;
+
+/// The first version with `Reply::Scrolled`.
+pub const SCROLLED: u32 = 5;
+
+/// The first version with `Reply::Reported`.
+pub const REPORTED: u32 = 5;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -185,6 +191,18 @@ pub enum Reply {
         token: String,
         /// What the ssh in front was started with, its own name first. None if there's none.
         ssh: Option<Vec<OsString>>,
+    },
+    /// Where the next screen is, in all that there is to see. It comes to a window that speaks `SCROLLED`, when that's another
+    /// place than the last. Until the first there's nothing out of sight.
+    Scrolled(Scrolled),
+    /// The `Details`, and whether a program there says how it is by itself (OSC 7501). To one that speaks `REPORTED` it comes
+    /// in the place of each `Reply::Details`, and also when only that changed.
+    Reported {
+        details: Box<Details>,
+        reports: bool,
+        /// When something was last printed there, or when it began: in milliseconds since 1970. Nothing is said for this alone,
+        /// so it's only for who has just asked.
+        printed: u64,
     },
 }
 

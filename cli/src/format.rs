@@ -19,7 +19,7 @@ struct Window<'a> {
 /// What each name says. A number for tmux's 0 and 1.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 16] = [
+const VALUES: [(&str, Value); 17] = [
     ("session_name", |window| window.pane.session.clone()),
     ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
     ("session_attached", |window| {
@@ -37,6 +37,9 @@ const VALUES: [(&str, Value); 16] = [
         }
     }),
     ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
+    ("window_activity", |window| {
+        window.list.printed(window.pane.number).map_or_default(|printed| (printed / 1000).to_string())
+    }),
     ("window_asleep", |window| flag(window.status.is_none())),
     ("pane_id", |window| format!("%{}", window.pane.number)),
     ("pane_index", |_| "1".into()),
@@ -153,7 +156,10 @@ mod tests {
         let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]));
         assert_eq!(say("#{pane_id}").unwrap(), "%9");
         assert_eq!(say("#S:#I #D ##é").unwrap(), "notes:2 %9 #é");
-        assert_eq!(say("#{window_asleep}#{session_attached}[#{pane_status}]#{pane_current_path}").unwrap(), "10[]/usr");
+        assert_eq!(
+            say("#{window_asleep}#{session_attached}[#{pane_status}#{window_activity}]#{pane_current_path}").unwrap(),
+            "10[]/usr"
+        );
         assert_eq!(say("#{window_name}\t.").unwrap().lines().count(), 1);
         for wrong in ["#{?window_active,a,b}", "#{pane_colour}", "#", "#{pane_id", "#[bold]", "#é"] {
             assert!(say(wrong).is_err(), "{wrong}");

@@ -4,7 +4,7 @@
 
 use std::{mem, sync::Arc, time::Instant};
 
-use sofya_wire::{Colors, Progress, Rgb, State};
+use sofya_wire::{Colors, Progress, Rgb, Scrolled, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
     event::{ElementState, MouseButton, WindowEvent},
@@ -21,6 +21,7 @@ use crate::{
     strip::{self, Strip},
     system::{self, Grip, Piece},
     theme::mix,
+    window::origin,
 };
 
 /// How far from the top the mouse makes the handle show, in logical pixels.
@@ -34,6 +35,11 @@ const STEP: i16 = 7;
 const DROP: i16 = 3;
 /// How thick the line is that shows the progress of a program.
 const LINE: u16 = 2;
+/// Of the mark that says that there's more below, in logical pixels: how thin it is, how far from the edge, and how short
+/// it may be.
+const THIN: f32 = 3.0;
+const ASIDE: f32 = 2.0;
+const SHORTEST: f32 = 28.0;
 /// How far the mouse may slip in a click on the handle, before it moves the window.
 const SLIP: f64 = 3.0;
 /// The box that says why there's nothing to type in: around its text, and how high, in logical pixels.
@@ -109,6 +115,8 @@ pub struct Chrome {
     wanted: Wanted,
     /// Of the program in front.
     progress: Option<Progress>,
+    /// Of the terminal.
+    scrolled: Scrolled,
     /// What its bar says, if it's open.
     search: Option<Shown>,
     /// Where the link under the mouse goes, and whether that's shown at the top.
@@ -156,6 +164,7 @@ impl Chrome {
             notice: None,
             wanted: Wanted::Shown,
             progress: None,
+            scrolled: Scrolled::default(),
             search: None,
             address: None,
             look: None,
@@ -290,6 +299,21 @@ impl Chrome {
             self.progress = progress;
             self.drawn = None; // whoever says so paints too
         }
+    }
+
+    /// At the end each line that's printed brings another, and nothing to draw.
+    pub fn show_scrolled(&mut self, scrolled: Scrolled) {
+        let before = self.thumb();
+        self.scrolled = scrolled;
+        if self.thumb() != before {
+            self.drawn = None; // whoever says so paints too
+        }
+    }
+
+    fn thumb(&self) -> Option<Mark> {
+        let [last, height] = self.floor;
+        let bottom = if self.has_strip() { last } else { last + height };
+        thumb(self.scrolled, [bottom, height], &Row { width: self.width(), ..self.row() })
     }
 
     pub fn show_search(&mut self, search: Option<Shown>) {
@@ -496,6 +520,7 @@ impl Chrome {
                 self.strip_look = Some(look);
             }
             marks.extend(self.progress.map(|progress| line(progress, &row)));
+            marks.extend(self.thumb());
             // Without the row nobody would see its bell.
             let calls = self.wanted == Wanted::Hidden && self.rows.shown().tabs.iter().any(|tab| tab.rang);
             if handle || calls {
@@ -615,6 +640,24 @@ fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
     Mark { at: [0, row::height(row.tabs, row.scale)], size, color, image: None }
 }
 
+/// Where the screen is in all that there is to see, at the right of the last column, where no letter goes. It's there only
+/// while that isn't the end, and nothing comes of a click on it. The terminal ends at `bottom`, and its lines are so high.
+fn thumb(Scrolled { above, below }: Scrolled, [bottom, line]: [i32; 2], row: &Row) -> Option<Mark> {
+    let [_, top] = origin(row.tabs, row.scale).map(i64::from);
+    let whole = |length: f32| i64::from(row::whole(length * row.scale));
+    let (track, above, below) = (i64::from(bottom) - top, i64::from(above), i64::from(below));
+    let rows = track / i64::from(line).max(1);
+    let length = (track * rows / (above + rows + below).max(1)).max(whole(SHORTEST)).min(track);
+    let at = [i64::from(row.width) - whole(ASIDE + THIN), top + (track - length) * above / (above + below).max(1)];
+    let Colors { palette: [_, _, _, _, blue, ..], .. } = settings::now().theme.colors;
+    (below > 0).then(|| Mark {
+        at: at.map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
+        size: [whole(THIN), length].map(|length| u16::try_from(length).unwrap_or(0)),
+        color: blue,
+        image: None,
+    })
+}
+
 /// A box with this text, in the middle of the terminal, which is between these two.
 fn announce(text: &str, [top, bottom]: [i32; 2], row: &Row, look: &mut Look) -> Vec<Mark> {
     let [padding, height] = [PADDING, TALL].map(|length| i32::from(row::whole(length * row.scale)));
@@ -662,6 +705,26 @@ mod tests {
         assert_eq!(mark(State::Going, Some(255), 1).size, [1000, 4]);
         assert_eq!(mark(State::Paused, Some(25), 2).at, [0, row::height(2, 2.0)]);
         assert_ne!(mark(State::Failed, None, 1).color, mark(State::Going, None, 1).color);
+    }
+
+    #[test]
+    fn a_screen_that_is_not_at_the_end_has_a_mark_beside_its_letters() {
+        let row = |tabs| Row { tabs, width: 1920, scale: 2.0 };
+        let mark = |above, below, tabs| thumb(Scrolled { above, below }, [1240, 32], &row(tabs)).unwrap();
+        for tabs in [1, 2] {
+            let [left, top] = origin(tabs, 2.0);
+            for (above, below) in [(0, 1), (1, 1), (0, 30_000), (15_000, 15_000), (30_000, 1), (u32::MAX, u32::MAX)] {
+                let Mark { at: [x, y], size: [width, height], .. } = mark(above, below, tabs);
+                assert!(x >= 1920 - left && x + width.cast_signed() < 1920, "{x} is under a letter, or out of sight");
+                assert!(y >= top && y + height.cast_signed() <= 1240 && height >= 56, "{y}, and {height} high");
+            }
+        }
+        let far = [(0, 90), (30, 60), (89, 1)].map(|(above, below)| mark(above, below, 1).at[1]);
+        assert!(far[0] == 16 && far.is_sorted_by(|one, next| one < next), "{far:?}");
+        assert!(mark(0, 40, 1).size[1] > mark(0, 400, 1).size[1], "the more there is, the shorter");
+        let one_line = thumb(Scrolled { above: 5, below: 5 }, [48, 32], &row(1)).unwrap();
+        assert_eq!((one_line.at[1], one_line.size[1]), (16, 32), "all that there is, in a window with one line");
+        assert_eq!(thumb(Scrolled { above: 90, below: 0 }, [1240, 32], &row(1)), None, "at the end there's none");
     }
 
     #[test]

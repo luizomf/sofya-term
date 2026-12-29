@@ -14,7 +14,7 @@ use std::{
     process::{Command, Output, Stdio},
     sync::{Mutex, PoisonError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 mod empty;
@@ -588,6 +588,9 @@ fn an_agent_uses_another_window() {
     assert_eq!(mine(&["type", "-t", "%2", "--enter", "echo hello; false"]), good("ended 1"));
     assert_eq!(mine(&["capture-pane", "-t", "%2", "--output"]), good("hello"));
     assert_eq!(mine(&["display", "-p", "-t", "%2", "#{pane_status}"]), good("ended 1"));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let printed: u64 = mine(&["display", "-p", "-t", "%2", "#{window_activity}"]).1.parse().unwrap();
+    assert!((now - 20..=now).contains(&printed), "{printed}, and now it's {now}");
 
     assert_eq!(mine(&["type", "-t", "%2", "--enter", "--no-wait", "cat > got"]), good(""));
     let (code, said) = mine(&["wait-window", "-t", "%2", "--timeout", "0.2"]);

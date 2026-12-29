@@ -11,12 +11,12 @@ use std::{
 
 use sofya_cli::{Hop, Order};
 use sofya_panes::{List, Pane, Start, check_session, free_session, name_after};
-use sofya_wire::{Details, Status, VERSIONS};
+use sofya_wire::{Status, VERSIONS};
 
 use crate::{
     Outcome,
     calls::{self, Heard},
-    far::{self, Courier, Far, Known, Load, Pipe, Told, Verdict, machine_of},
+    far::{self, Courier, Does, Far, Known, Load, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     sessions::folder_in_sight,
     visits::Visits,
@@ -115,7 +115,7 @@ impl Shells {
     }
 
     /// What the windows of the other machines do: see `Far::details`.
-    pub fn details(&self) -> Vec<(u32, Option<Details>)> {
+    pub fn details(&self) -> Vec<(u32, Option<Does>)> {
         self.far.as_ref().map_or_default(Far::details)
     }
 

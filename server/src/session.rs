@@ -21,7 +21,7 @@ use std::{
     },
     path::Path,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use libghostty_vt::{
@@ -53,7 +53,7 @@ use rustix::{
     termios::{tcgetpgrp, ttyname},
 };
 use sofya_panes::own_program;
-use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State, Status};
+use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status};
 
 use crate::{
     Outcome,
@@ -573,6 +573,8 @@ struct Session<'a> {
     turn: Turn,
     /// When something was last printed.
     printed: Instant,
+    /// The same, for people: the other clock stands still while a computer sleeps. Nothing is decided by it.
+    printed_at: SystemTime,
     /// Where the last Enter was.
     given: Option<TrackedGridRef<'static>>,
     output: Printed,
@@ -679,6 +681,7 @@ impl<'a> Session<'a> {
             waits_since: None,
             turn: Turn::new(runs, now),
             printed: now,
+            printed_at: SystemTime::now(),
             given: None,
             output: Printed::default(),
             line: Line::None,
@@ -895,7 +898,7 @@ impl<'a> Session<'a> {
                     }
                     self.bring_title_back()?;
                     last = Instant::now();
-                    self.printed = last;
+                    (self.printed, self.printed_at) = (last, SystemTime::now());
                     self.parsing += last - arrived;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
@@ -1256,11 +1259,16 @@ impl<'a> Session<'a> {
     fn typed(&mut self) -> Outcome<()> {
         self.front(); // it has yet to run what this tells it to, and may be gone by the next look
         self.watched.hurry();
-        let bar = self.terminal.scrollbar()?;
-        self.stale |= bar.offset + bar.len < bar.total || self.terminal.selection()?.is_some();
+        self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
         self.terminal.set_selection(None)?;
         Ok(())
+    }
+
+    fn scrolled(&self) -> Outcome<Scrolled> {
+        let bar = self.terminal.scrollbar()?;
+        let rows = |count: u64| u32::try_from(count).unwrap_or(u32::MAX);
+        Ok(Scrolled { above: rows(bar.offset), below: rows(bar.total.saturating_sub(bar.offset + bar.len)) })
     }
 
     /// Scrolls while a selection is held past the edge.
@@ -1423,6 +1431,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let matches = self.matches();
+        let scrolled = self.scrolled()?;
         let Some(window) = self.clients.iter_mut().find(|client| client.ready()) else { return Ok(()) };
         let GridChanges { mut screen, images } = self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
         screen.parsing = mem::take(&mut self.parsing);
@@ -1437,6 +1446,7 @@ impl<'a> Session<'a> {
         });
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
         screen.progress = effects.progress.map(|(progress, _)| progress);
+        window.inform_of_scroll(scrolled); // before the screen, to be painted with it
         // If it's gone, the next `poll` says so.
         let _ = window.show(screen);
         // With the frame, and so never faster than the window takes them.

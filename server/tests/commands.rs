@@ -22,6 +22,8 @@ use sofya_wire::{
 
 #[path = "commands/drafts.rs"]
 mod drafts;
+#[path = "commands/reports.rs"]
+mod reports;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
@@ -181,7 +183,7 @@ impl Talk {
         let end = Instant::now() + PATIENCE;
         loop {
             match self.hear() {
-                Reply::Details(details) if done(&details) => return *details,
+                Reply::Details(details) | Reply::Reported { details, .. } if done(&details) => return *details,
                 other => assert!(Instant::now() < end, "it never came to {wanted}: {other:?}"),
             }
         }

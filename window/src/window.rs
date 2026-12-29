@@ -22,7 +22,7 @@ use std::{
 
 use calls::is_by_hand;
 use sofya_panes::Pane;
-use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
+use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
@@ -1248,8 +1248,13 @@ impl TerminalWindow {
 
     /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
-        let progress = self.view().frame().progress;
+        let view = self.view();
+        let (progress, scrolled) = {
+            let frame = view.frame();
+            (frame.progress, if view.is_past() { Scrolled::default() } else { frame.scrolled })
+        };
         self.chrome.show_progress(progress);
+        self.chrome.show_scrolled(scrolled);
         self.show_notice();
         self.show_bar();
         self.seek_address(); // what's under the mouse may be something else now
