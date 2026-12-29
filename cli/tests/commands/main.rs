@@ -611,7 +611,8 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
             assert!(code == 1 && said.contains("rest of a line"), "{line}: {code} {said}");
             assert!(mine("echo next").1.contains("rest of a line"), "it would be a part of that");
             home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
-            assert_eq!(mine("echo next"), (0, "ended 0".into()));
+            // Until the shell has heard it, which takes a moment on a busy machine, nothing is typed.
+            home.until("a prompt again", || mine("echo next") == (0, "ended 0".into()));
             assert_eq!(output(), "next");
         }
         // Whoever goes on with it line by line may.
