@@ -22,6 +22,7 @@ use crate::{
     still::Target,
     system::Piece,
     view::View,
+    window::{Found as Fetched, Place, Use},
 };
 
 /// In characters: no screen shows more of a title.
@@ -54,6 +55,8 @@ pub enum AppEvent {
     Far(Told),
     /// The user dragged these into the window.
     Dropped(WindowId, Vec<Piece>),
+    /// What another program copied or selected, for this place in the window, from one that took its time.
+    Fetched(WindowId, Place, Use, Fetched),
     /// What was on its way to another machine with this number is there, at these paths, or why it isn't.
     Sent(u64, Result<Vec<String>, String>),
     /// A page of the machine of this pane didn't open, for this reason.

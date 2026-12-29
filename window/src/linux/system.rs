@@ -20,8 +20,12 @@ use std::{
     io::{self, IsTerminal as _},
     path::PathBuf,
     process::{Command, ExitStatus, Stdio},
-    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
+    sync::{
+        Arc, LazyLock, Mutex, OnceLock, PoisonError,
+        mpsc::{SendError, sync_channel},
+    },
     thread,
+    time::Duration,
 };
 
 use sofya_panes::replace;
@@ -59,6 +63,9 @@ pub type Question = Box<dyn FnOnce() -> bool + Send>;
 
 /// As long as the app runs.
 static DESKTOP: OnceLock<Desktop> = OnceLock::new();
+
+/// Nobody notices that a window stands still for so long.
+const SOON: Duration = Duration::from_millis(50);
 
 /// What the desktop calls the word that a window may come to the front, for the program that it starts.
 const WORD: &str = "XDG_ACTIVATION_TOKEN";
@@ -102,6 +109,7 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'stati
         take_drop(match dropped {
             Dropped::Addresses(list) => listed(&list),
             Dropped::Text(text) => vec![Piece::Text(text)],
+            Dropped::Nothing => vec![],
         });
     };
     if let Some(desktop) = DESKTOP.get() {
@@ -222,6 +230,21 @@ pub fn answer<T>(question: impl FnOnce() -> T + Send + 'static, tell: impl FnOnc
     thread::spawn(move || tell(question()));
 }
 
+/// Finds this out. It takes no time as a rule, and then that's the answer, before whatever its user does next. Where another program
+/// takes its time it's told later, and the windows go on.
+pub fn soon<T: Send + 'static>(
+    question: impl FnOnce() -> T + Send + 'static,
+    tell: impl FnOnce(T) + Send + 'static,
+) -> Option<T> {
+    let (give, come) = sync_channel(0); // with no room in it, what nobody takes comes back
+    thread::spawn(move || {
+        if let Err(SendError(answer)) = give.send(question()) {
+            tell(answer);
+        }
+    });
+    come.recv_timeout(SOON).ok()
+}
+
 /// A desktop opens another one. That one finds this one's door, and has it open a tab.
 pub fn when_opened_again(_: impl Fn() + Send + Sync + 'static) -> bool {
     false
@@ -318,4 +341,24 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
         }
     });
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn what_takes_its_time_is_told_later_and_once() {
+        let (tell, told) = channel();
+        let tell = move |answer| tell.send(answer).unwrap();
+        assert_eq!(soon(|| 1, tell.clone()), Some(1));
+        let slow = || {
+            thread::sleep(SOON * 4);
+            2
+        };
+        assert_eq!(soon(slow, tell), None);
+        assert_eq!(told.iter().collect::<Vec<_>>(), [2]);
+    }
 }

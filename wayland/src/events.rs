@@ -1,7 +1,6 @@
 //! What the desktop says, by a thread of its own.
 
 use std::{
-    collections::HashMap,
     mem,
     os::fd::OwnedFd,
     sync::{
@@ -61,8 +60,7 @@ pub struct Known {
     pub front: Option<WlSurface>,
     pub clipboard: Option<WlDataOffer>,
     pub selected: Option<ZwpPrimarySelectionOfferV1>,
-    /// By where in memory the surface of each window is.
-    pub takers: HashMap<usize, Taker>,
+    pub takers: Vec<(WlSurface, Taker)>,
     /// What is being dragged over one of them, in the kind that it takes.
     drag: Option<(WlDataOffer, &'static str, Taker)>,
 }
@@ -189,7 +187,8 @@ impl Dispatch<WlDataDevice, ()> for Events {
                 }
             }
             wl_data_device::Event::Enter { serial, surface, id: Some(offer), .. } => {
-                let taker = known.takers.get(&surface.id().as_ptr().addr()).cloned();
+                let taker =
+                    known.takers.iter().find(|(window, _)| *window == surface).map(|(_, taker)| Arc::clone(taker));
                 let kinds = [ADDRESSES, TEXT[0], TEXT[1], TEXT[2]];
                 let kind =
                     offer.data::<Offered>().and_then(|offered| offered.first_of(&kinds)).filter(|_| taker.is_some());
@@ -240,10 +239,12 @@ impl Events {
             offer.destroy();
             let _ = connection.flush();
             let text = with_our_ends(String::from_utf8_lossy(&came.unwrap_or_default()).into_owned());
-            if !text.is_empty() {
-                let dropped = if kind == ADDRESSES { Dropped::Addresses(text) } else { Dropped::Text(text) };
-                taker.lock().unwrap_or_else(PoisonError::into_inner)(dropped);
-            }
+            let dropped = match kind {
+                _ if text.is_empty() => Dropped::Nothing,
+                ADDRESSES => Dropped::Addresses(text),
+                _ => Dropped::Text(text),
+            };
+            taker.lock().unwrap_or_else(PoisonError::into_inner)(dropped);
         };
         if let Err(error) = thread::Builder::new().name("drop".into()).spawn(take) {
             eprintln!("what was dragged here is lost: {error}");

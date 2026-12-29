@@ -80,6 +80,12 @@ pub fn answer<T>(question: impl FnOnce() -> T, tell: impl FnOnce(T)) {
     tell(question());
 }
 
+/// The same, where it may take longer than a window can stand still. Nothing does that is asked here.
+#[expect(clippy::unnecessary_wraps, reason = "elsewhere the answer may come later")]
+pub fn soon<T>(question: impl FnOnce() -> T, _: impl FnOnce(T)) -> Option<T> {
+    Some(question())
+}
+
 /// Whether a program takes the screen, and whether one listens to a microphone.
 pub fn recorded() -> [bool; 2] {
     [sofya_app::is_screen_watched(), sofya_app::is_heard()]

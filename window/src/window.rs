@@ -9,9 +9,11 @@ mod glide;
 mod output;
 mod pages;
 mod panel;
+mod pasting;
 mod selected;
 mod sending;
 
+pub use pasting::{Found, Place, Use};
 use std::{
     collections::HashMap,
     fs::File,
@@ -42,8 +44,7 @@ use crate::{
     calls::Sign,
     chrome::{Chrome, Touch},
     coming::Coming,
-    create,
-    far::{self, Load},
+    create, far,
     glide::Glide,
     keys::{self, Shortcut, Side},
     link::News,
@@ -854,27 +855,13 @@ impl TerminalWindow {
 
     /// What was dragged into the window is for whoever has the keyboard.
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
-        if self.panel.is_typing() {
+        if pieces.is_empty() {
+            self.remark("what you dropped here didn't come".into());
+        } else if self.panel.is_typing() {
             self.panel.insert(&system::typed(&pieces));
             self.show_panel();
         } else {
             self.give_pieces(pieces);
-        }
-    }
-
-    /// The same, for what's in the clipboard. A picture alone is of use only to another machine: here whoever wants it
-    /// reads the same clipboard.
-    fn paste(&mut self) {
-        let pieces = system::copied();
-        if pieces.is_empty() {
-            let is_there = self.is_in_terminal() && far::machine_of(self.view().pane.number).is_some();
-            if let Some(picture) = is_there.then(system::copied_picture).flatten() {
-                self.send_there(vec![], vec![Load::Picture(picture)]);
-            }
-        } else if self.is_in_bar() {
-            self.insert_in_bar(&system::typed(&pieces));
-        } else {
-            self.take_dropped(pieces);
         }
     }
 

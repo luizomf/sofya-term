@@ -4,7 +4,7 @@
 use sofya_wire::{Action, Button, Key, Request};
 
 use super::TerminalWindow;
-use crate::system::{self, Piece};
+use crate::system;
 
 impl TerminalWindow {
     /// Something may have just been selected. The answer comes only if it was.
@@ -48,13 +48,8 @@ impl TerminalWindow {
             self.ask_for_selected();
         }
         let is_ours = self.modifiers.shift_key() || self.view().alternate != Some(true);
-        if button == Button::Middle
-            && pressed
-            && is_ours
-            && self.view().notice().is_none()
-            && let Some(text) = system::selected()
-        {
-            self.give_pieces(vec![Piece::Text(text)]);
+        if button == Button::Middle && pressed && is_ours && self.view().notice().is_none() && system::PASTES_SELECTED {
+            self.paste_selected();
         }
     }
 }

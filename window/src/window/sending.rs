@@ -112,17 +112,7 @@ impl TerminalWindow {
                 false
             }
             Key::Character("v") if self.view().seeks_pictures_there() => {
-                let pieces = system::copied();
-                // A file that is no picture may come with one of its icon.
-                let picture = || sending::loads(&pieces).is_none().then(system::copied_picture).flatten();
-                if let Some(loads) = sending::pictures(&pieces) {
-                    self.send_there(pieces, loads);
-                } else if let Some(picture) = picture() {
-                    self.send_there(vec![], vec![Load::Picture(picture)]);
-                } else {
-                    return false; // it says itself that there's none
-                }
-                true
+                self.send_picture(keys::translate(event, modifiers, self.option)) // it says itself when there's none
             }
             _ => false,
         }

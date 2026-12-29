@@ -9,9 +9,8 @@ mod events;
 mod pipe;
 
 use std::{
-    collections::HashMap,
     fmt,
-    io::{self, PipeReader},
+    io::{self, ErrorKind, PipeReader},
     mem,
     os::fd::{AsFd as _, BorrowedFd},
     path::Path,
@@ -22,9 +21,10 @@ use std::{
 
 use events::{Events, Known, Offered, Waiting};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use rustix::event::{PollFd, PollFlags, poll};
 use wayland_client::{
-    Connection, Proxy, QueueHandle,
-    backend::{Backend, ObjectId},
+    Connection, DispatchError, EventQueue, Proxy, QueueHandle,
+    backend::{Backend, ObjectId, WaylandError},
     globals::registry_queue_init,
     protocol::{
         wl_data_device::WlDataDevice, wl_data_device_manager::WlDataDeviceManager, wl_seat::WlSeat,
@@ -74,6 +74,8 @@ pub enum Dropped {
     /// As in a `text/uri-list`.
     Addresses(String),
     Text(String),
+    /// The program where it was didn't give it.
+    Nothing,
 }
 
 pub struct Desktop {
@@ -87,8 +89,21 @@ pub struct Desktop {
     activation: Option<XdgActivationV1>,
     /// Of KDE alone.
     palettes: Option<OrgKdeKwinServerDecorationPaletteManager>,
-    /// The colors of each bar, by where its surface is in memory. They last as long as these do.
-    bars: Mutex<HashMap<usize, OrgKdeKwinServerDecorationPalette>>,
+    /// The colors of the bar of each window. They last as long as these do.
+    bars: Mutex<Vec<(WlSurface, OrgKdeKwinServerDecorationPalette)>>,
+}
+
+/// Until the desktop is gone. It may be slow to read what the windows say, and then there's no room for more.
+fn listen<T>(events: &mut EventQueue<T>, heard: &mut T) {
+    loop {
+        match events.blocking_dispatch(heard) {
+            Err(DispatchError::Backend(WaylandError::Io(error))) if error.kind() == ErrorKind::WouldBlock => {
+                let _ = poll(&mut [PollFd::new(events, PollFlags::OUT)], None); // whatever comes of it, the next try tells
+            }
+            Err(_) => return,
+            Ok(_) => {}
+        }
+    }
 }
 
 fn look(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
@@ -126,12 +141,12 @@ impl Desktop {
         let palettes = globals.bind(&queue, 1..=1, ()).ok();
         let known = Arc::default();
         let mut heard = Events { connection: connection.clone(), known: Arc::clone(&known) };
-        let listen = move || {
-            while events.blocking_dispatch(&mut heard).is_ok() {}
+        let hear = move || {
+            listen(&mut events, &mut heard);
             // The desktop is gone, and the windows find that by themselves.
             mem::forget((heard, events, display));
         };
-        thread::Builder::new().name("wayland".into()).spawn(listen).ok()?;
+        thread::Builder::new().name("wayland".into()).spawn(hear).ok()?;
         let (data, bars) = ((manager, device), Mutex::default());
         Some(Self { connection, queue, known, seat, data, selected, activation, palettes, bars })
     }
@@ -207,8 +222,10 @@ impl Desktop {
 
     /// From now on `take` gets what is dragged into this window, on a thread of its own.
     pub fn take_drops(&self, window: &impl HasWindowHandle, take: impl Fn(Dropped) + Send + 'static) {
-        if let Some(surface) = surface(window) {
-            look(&self.known).takers.insert(surface.addr(), Arc::new(Mutex::new(take)));
+        if let Some(surface) = self.surface(window) {
+            let mut known = look(&self.known);
+            known.takers.retain(|(surface, _)| surface.is_alive()); // some windows may be gone
+            known.takers.push((surface, Arc::new(Mutex::new(take))));
         }
     }
 
@@ -251,10 +268,10 @@ impl Desktop {
         let mut bars = self.bars.lock().unwrap_or_else(PoisonError::into_inner);
         let bar = palettes.create(&surface, &self.queue, ());
         bar.set_palette(scheme.to_string_lossy().into_owned());
-        // A window that is gone may have been in the same place.
-        if let Some(before) = bars.insert(surface.id().as_ptr().addr(), bar) {
-            before.release();
-        }
+        // Those that it had before go, and those of windows that are gone.
+        let left = bars.extract_if(.., |(other, _)| *other == surface || !other.is_alive());
+        left.for_each(|(_, before)| before.release());
+        bars.push((surface, bar));
         drop(bars);
         self.send();
     }
@@ -298,6 +315,13 @@ impl fmt::Debug for Desktop {
 
 #[cfg(test)]
 mod tests {
+    use std::{io::Write as _, os::unix::net::UnixStream, sync::mpsc::Sender};
+
+    use wayland_client::{
+        Dispatch,
+        protocol::wl_callback::{self, WlCallback},
+    };
+
     use super::*;
 
     #[test]
@@ -305,5 +329,39 @@ mod tests {
         for text in ["a\r\nb\r\n", "a\rb\r", "a\nb\n"] {
             assert_eq!(with_our_ends(text.into()), "a\nb\n", "{text:?}");
         }
+    }
+
+    /// Hears when one of its requests is done.
+    struct Heard(Sender<()>);
+
+    impl Dispatch<WlCallback, ()> for Heard {
+        fn event(
+            this: &mut Self,
+            _: &WlCallback,
+            _: wl_callback::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            this.0.send(()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_desktop_that_was_slow_to_read_is_heard_again() {
+        let (ours, mut desktop) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(ours).unwrap();
+        let mut events = connection.new_event_queue::<Heard>();
+        while connection.flush().is_ok() {
+            connection.display().sync(&events.handle(), ());
+        }
+        let (tell, told) = channel();
+        thread::spawn(move || listen(&mut events, &mut Heard(tell)));
+        thread::sleep(Duration::from_millis(100));
+        // It reads all of that, and says that the first is done: object 2, event 0, 12 bytes in all.
+        desktop.write_all(&[2, 12 << 16, 0].map(u32::to_ne_bytes).concat()).unwrap();
+        let reads = thread::spawn(move || io::copy(&mut desktop, &mut io::sink()));
+        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(()));
+        drop((connection, reads)); // both ends go with the test
     }
 }

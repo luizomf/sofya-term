@@ -787,6 +787,11 @@ impl ApplicationHandler<AppEvent> for App {
                     window.take_dropped(pieces);
                 }
             }
+            AppEvent::Fetched(id, place, what, found) => {
+                if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
+                    window.take_fetched(place, what, found);
+                }
+            }
             // None has it if nobody waits for it any more.
             AppEvent::Sent(id, how) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.waits_for(id)) {

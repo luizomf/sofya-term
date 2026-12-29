@@ -29,6 +29,8 @@ ROOT = Path(__file__).parents[2]
 PROGRAMS = ROOT / "target/debug"
 APP = "io.github.luizomf.sofya-term"
 PATIENCE = 10.0
+# After so long the app waits no more for what another program copied: a list of files, and then a text or a picture.
+GIVES_UP = 3.2
 FAKE_INPUT = "org_kde_kwin_fake_input"
 # The numbers of things in what is said on Wayland, and how long the beginning of each word is.
 DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
@@ -432,7 +434,8 @@ def copy(desk: Desk) -> None:
     os.kill(hangs.pid, signal.SIGSTOP)
     desk.hands.shortcut("v")
     desk.hands.type("echo goes on\n")
-    desk.until("one that hangs doesn't hold the window", lambda: "\ngoes on" in desk.screen(pane))
+    desk.until("one that hangs doesn't hold the window", lambda: "\ngoes on" in desk.screen(pane), 0.7)
+    time.sleep(GIVES_UP)
     os.kill(hangs.pid, signal.SIGCONT)
     subprocess.run(["wl-copy", "echo after that"], env=desk.env, check=True)
     desk.hands.shortcut("v")
@@ -464,6 +467,14 @@ def select(desk: Desk) -> None:
     hands.press(SHIFT, LEFTWARDS)
     desk.until("and after a key makes it shorter", lambda: said() and whole.startswith(said()) and said() != whole)
     desk.until("and the clipboard stays as it was", lambda: desk.read() == "from the clipboard")
+    hangs = desk.run("wl-copy", "--primary", "--foreground", "from one that hangs")
+    desk.until("another has something selected", lambda: said() == "from one that hangs")
+    os.kill(hangs.pid, signal.SIGSTOP)
+    hands.click(*at, MIDDLE)
+    hands.type("echo no wait\n")
+    desk.until("a click doesn't wait for one that hangs", lambda: "\nno wait" in desk.screen(pane), 0.7)
+    time.sleep(GIVES_UP)
+    os.kill(hangs.pid, signal.SIGCONT)
     subprocess.run(["wl-copy", "--primary", "pasted"], env=desk.env, check=True)
     desk.sofya("type", "-t", pane, "--enter", "--no-wait", WITH_MOUSE)
     desk.until("a program that has the mouse", lambda: "$" not in desk.screen(pane))
@@ -617,6 +628,7 @@ def send_there(desk: Desk) -> None:
     desk.hands.shortcut("v")
     desk.hands.type("\ngoes on\n")
     desk.until("one that doesn't come holds nobody", lambda: "goes on" in screen())
+    time.sleep(GIVES_UP)
     os.kill(hangs.pid, signal.SIGCONT)
     desk.hands.press(CONTROL, KEYS["c"])
     desk.hands.type("exit\n")
