@@ -475,11 +475,11 @@ fn a_lone_escape_in_a_program_holds_nobody() {
     assert!(matches!(talk.write(quick), Reply::Typed(_)));
 }
 
-/// It reads the text and never the Enter, which was to go after it.
+/// It reads a letter and never the rest, which the Enter waits for.
 #[test]
 fn who_types_in_a_program_that_ends_meanwhile_is_told() {
     let home = Home::new("leaves");
-    let pane = home.open(&["/bin/sh", "-c", "stty raw -echo; echo ready; head -c 1 > /dev/null; exit 3"]);
+    let pane = home.open(&["/bin/sh", "-c", "stty raw -echo; echo ready; dd bs=1 count=1 > /dev/null 2>&1; exit 3"]);
     let mut talk = home.talk(pane);
     talk.ask(&Request::Wait(Until::Text("ready".into())));
     talk.hear();
