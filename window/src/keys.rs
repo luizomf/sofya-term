@@ -251,8 +251,8 @@ fn describe(
         is_down(physical, [left, right].map(PhysicalKey::Code), modifiers.contains(modifier), action)
     };
     let typed = text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control)).map(ToOwned::to_owned);
-    // Option is spent once it chose what was typed: a π, or the [ of a German keyboard.
-    let spent = typed.as_deref().is_some_and(|text| option == Side::Right || !text.is_ascii());
+    // Option is spent once it chose what was typed: a π, or the [ of a German keyboard. Alt elsewhere chooses nothing.
+    let spent = typed.as_deref().is_some_and(|text| option == Side::Right || MAC && !text.is_ascii());
     // The character before Ctrl turned it into a control code.
     let text = typed.or_else(|| plain.filter(|_| modifiers.control_key()).map(String::from));
     Key {
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn option_is_alt_unless_it_typed_a_symbol() {
         assert!(letter("b", KeyCode::KeyB, "b", ModifiersState::ALT).alt);
-        assert!(!letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).alt);
+        assert_eq!(letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).alt, !MAC, "a keyboard that has it, elsewhere");
     }
 
     /// Which of these are on the keys varies: a German keyboard has [ on the 5, with Option.

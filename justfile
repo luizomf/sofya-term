@@ -2,12 +2,15 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# What isn't macOS's builds elsewhere too. The tests of the others are programs that only a Mac has something for.
+crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
+
 # What a push needs. Each line stands alone: run the one that failed until it passes.
 check: format lint python shell spelling dependencies test history
 
 # What can be fixed by itself
 fix:
-    cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets --locked
+    cargo clippy --fix --allow-dirty --allow-staged {{ crates }} --all-targets --locked
     cargo fmt
     ruff check --quiet --fix-only .
     ruff format --quiet .
@@ -20,8 +23,8 @@ format:
 # Without the advice to turn a lint off, which CLAUDE.md has a better answer to.
 [private]
 lint:
-    @cargo clippy --quiet --workspace --all-targets --locked -- -D warnings 2>&1 | sed '/= help: to override/d; /= help: for further/d'
-    @RUSTDOCFLAGS="-D warnings" cargo doc --quiet --workspace --no-deps --document-private-items --locked
+    @cargo clippy --quiet {{ crates }} --all-targets --locked -- -D warnings 2>&1 | sed '/= help: to override/d; /= help: for further/d'
+    @RUSTDOCFLAGS="-D warnings" cargo doc --quiet {{ crates }} --no-deps --document-private-items --locked
 
 [private]
 python:
@@ -50,7 +53,7 @@ dependencies:
 
 [private]
 test:
-    @cargo test --quiet --workspace --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
+    @cargo test --quiet {{ crates }} --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
 
 # Whoever gets the repository gets every commit of it: no secrets, no paths of someone's home.
 [private]
@@ -61,11 +64,20 @@ history:
 # The slow tests: a window's worth of new characters in every frame, and 200 MB of output. What
 # `responsible` ignores are steps of its test, which alone would wait for someone to give permission.
 test-slow:
-    cargo test --release --workspace --exclude sofya-responsible --locked -- --ignored --nocapture
+    cargo test --release {{ crates }} --exclude sofya-responsible --locked -- --ignored --nocapture
 
 # target/Sofya.app, to open from the Dock
 app:
     tools/bundle.sh
+
+# target/rpm/sofya-term-VERSION.rpm, on a Linux that has rpmbuild
+rpm:
+    tools/rpm.sh
+
+# The app itself on Linux, on a desktop that nobody sees: it takes KWin, kdialog, wl-clipboard, and D-Bus for Python
+test-desktop:
+    cargo build --quiet --locked -p sofya -p sofya-cli -p sofya-server
+    /usr/bin/python3 window/tests/desktop.py
 
 # What works without a window, tested on Linux in Docker
 test-linux:
