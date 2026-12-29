@@ -197,6 +197,8 @@ pub fn send(
                 Trouble::Here(name, why) => with_name(&name, why),
                 Trouble::Elsewhere => "that's another machine now".into(),
                 Trouble::Full => "the disk there would be nearly full".into(),
+                // Its last words may never end: what it started can hold on to them after it's gone.
+                Trouble::There if given_up.load(Relaxed) => "nobody waits for it".into(),
                 Trouble::There => why(&mut child),
             });
             let _ = thread::Builder::new().name("last words".into()).spawn(move || child.wait()); // nobody waits for that
