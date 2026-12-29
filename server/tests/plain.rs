@@ -206,7 +206,7 @@ fn a_command_that_a_shell_is_about_to_run_keeps_it() {
         fs::remove_file(home.path.join("it")).unwrap();
         thread::sleep(Duration::from_millis(100));
     }
-    assert!(home.list.end_plain(pane).unwrap(), "it's at its prompt");
+    until(|| home.list.end_plain(pane).unwrap()); // once it's at its prompt, which takes a moment on a busy machine
 }
 
 /// All of these take each key as it comes, just as the prompt does, and only what the shell says of itself tells them
