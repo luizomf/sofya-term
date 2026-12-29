@@ -1,14 +1,22 @@
 //! What systemd does to one program of a unit it does to all of them. A service that ends takes along whatever it
 //! started, as a window that a job opened, and one program that takes all the memory ends every shell that is in the same
 //! scope as it, as those of an app that the desktop started. So what is anywhere under the user's own systemd starts each server in
-//! a scope of its own, which goes on when one of its programs is killed. What an ssh starts needs none: it stays there when
-//! the login ends, unless logind was told to end that too.
+//! a scope of its own, which goes on when one of its programs is killed. What an ssh starts stays there when the login ends, unless
+//! logind was told to end that too (`KillUserProcesses`). Then what goes on is only what the user's own systemd has, if that
+//! goes on itself: for a user who lingers.
 
-use std::{fs, path::Path, process::Command};
+use std::{env, fs, path::Path, process::Command};
+
+/// Where logind has a file for each user who lingers.
+const LINGERS: &str = "/var/lib/systemd/linger";
 
 /// Whether a server needs one here.
 pub fn is_needed() -> bool {
-    fs::read_to_string("/proc/self/cgroup").is_ok_and(|group| is_of_user(&group))
+    fs::read_to_string("/proc/self/cgroup").is_ok_and(|group| is_of_user(&group) || is_of_login(&group) && lingers())
+}
+
+fn lingers() -> bool {
+    env::var_os("USER").is_some_and(|user| !user.is_empty() && Path::new(LINGERS).join(user).exists())
 }
 
 /// Runs this program in a scope of its own. It fails where nobody makes one, as with no way to the user's bus.
@@ -26,6 +34,11 @@ fn is_of_user(group: &str) -> bool {
     group.contains("/user@")
 }
 
+/// Whether it belongs to a login, and ends with it if logind says so.
+fn is_of_login(group: &str) -> bool {
+    group.contains("/session-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,15 +46,15 @@ mod tests {
     #[test]
     fn whatever_the_users_own_systemd_has_leaves_for_a_scope_of_its_own() {
         let user = "0::/user.slice/user-1000.slice";
-        for (group, leaves) in [
-            (format!("{user}/user@1000.service/app.slice/job.service\n"), true),
-            (format!("{user}/user@1000.service/app.slice/app-sofya-12.scope\n"), true),
-            (format!("{user}/session-9.scope\n"), false),
-            ("0::/system.slice/cron.service\n".into(), false),
-            ("0::/\n".into(), false), // a container
-            (String::new(), false),
+        for (group, leaves, if_they_linger) in [
+            (format!("{user}/user@1000.service/app.slice/job.service\n"), true, false),
+            (format!("{user}/user@1000.service/app.slice/app-sofya-12.scope\n"), true, false),
+            (format!("{user}/session-9.scope\n"), false, true),
+            ("0::/system.slice/cron.service\n".into(), false, false),
+            ("0::/\n".into(), false, false), // a container
+            (String::new(), false, false),
         ] {
-            assert_eq!(is_of_user(&group), leaves, "{group}");
+            assert_eq!((is_of_user(&group), is_of_login(&group)), (leaves, if_they_linger), "{group}");
         }
     }
 }
