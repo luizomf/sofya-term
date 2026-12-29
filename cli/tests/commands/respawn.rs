@@ -68,7 +68,7 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     let types = |line: &str| home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", line]);
     let script = home.folder.join("again");
     fs::write(&script, format!("{sofya} respawn-window")).unwrap();
-    for line in [format!("{sofya} respawn-window"), format!("sh {}", script.display())] {
+    for line in [format!("{sofya} respawn-window"), format!("zsh -f {}", script.display())] {
         let before = home.list.process(1);
         types(&line);
         home.until_another(before);
@@ -79,6 +79,14 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     let said = home.folder.join("said");
     types(&format!("sleep 100 & {sofya} respawn-window 2> {}", said.display()));
     home.until("why not", || home.file("said").contains("something runs in %1"));
+    // Nor from inside a program, as an editor with a text that nobody saved.
+    fs::write(&said, "").unwrap();
+    home.with_zsh(&["type", "-t", "%1", "--enter", "kill %1; wait"]);
+    types(&format!("awk 'BEGIN {{ system(\"{sofya} respawn-window 2> {}\"); getline }}'", said.display()));
+    home.until("why not from there", || home.file("said").contains("something runs in %1"));
+    assert_eq!(home.list.process(1), before);
+    home.with_zsh(&["send-keys", "-t", "%1", "C-c"]);
+    home.with_zsh(&["wait-window", "-t", "%1"]);
     types(&format!("{sofya} respawn-window -k"));
     home.until_another(before);
 }

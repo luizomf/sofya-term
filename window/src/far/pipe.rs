@@ -17,10 +17,12 @@ use std::{
 };
 
 use rustix::net::sockopt::set_socket_send_buffer_size;
+use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
-use sofya_wire::{COMMANDS, Inbox, Request, pack, shared};
+use sofya_wire::{Inbox, OUTPUTS, Reply, Request, pack, shared};
 
 use super::There;
+use crate::link::OLDER;
 
 /// For a whole screen at once, in bytes, as the server has.
 const ROOM: usize = 1 << 18;
@@ -116,23 +118,24 @@ fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result
         let why = if machine == id { "the Sofya there is of another version" } else { "that's another machine now" };
         return Ok(Verdict::Refused(format!("{host}: {why}")));
     };
-    let (to, guard) = (Mutex::new(near.try_clone()?), Mutex::default());
+    // Both ways may have something to say to the app.
+    let (to, out, guard) = (Mutex::new(near.try_clone()?), Mutex::new(app.try_clone()?), Mutex::default());
     app.set_read_timeout(Some(BEAT))?;
     thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = send(app, &to, &guard, version); // it fails when the other side is gone, which the other way tells
+            let _ = send(app, [&to, &out], &guard, version); // it fails when the other side is gone, which the other way tells
             let _ = near.shutdown(Shutdown::Write);
         });
-        let _ = receive(&near, app, &to, &guard); // the same, or the app has closed it
+        let _ = receive(&near, [&to, &out], &guard); // the same, or the app has closed it
         let _ = app.shutdown(Shutdown::Both);
     });
-    drop((near, to));
+    drop((near, to, out));
     Ok(verdict(&mut child, host))
 }
 
-fn write(to: &Mutex<UnixStream>, requests: &[Request]) -> io::Result<()> {
+fn write(to: &Mutex<UnixStream>, messages: &[impl Serialize]) -> io::Result<()> {
     let mut bytes = vec![];
-    requests.iter().try_for_each(|request| pack(request, &mut bytes))?;
+    messages.iter().try_for_each(|message| pack(message, &mut bytes))?;
     to.lock().unwrap_or_else(PoisonError::into_inner).write_all(&bytes)
 }
 
@@ -194,14 +197,19 @@ impl Guard {
     }
 }
 
-/// Until the app has no more to say.
-fn send(mut app: &UnixStream, to: &Mutex<UnixStream>, guard: &Mutex<Guard>, version: u32) -> io::Result<()> {
+/// Until the app has no more to say. What its server is too old for gets its answer here, by `out`.
+fn send(
+    mut app: &UnixStream,
+    [to, out]: [&Mutex<UnixStream>; 2],
+    guard: &Mutex<Guard>,
+    version: u32,
+) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
             // `Seen` has to come before the first screen is asked for.
             Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen])?,
-            Some(Request::Capture(_)) if version < COMMANDS => {} // it would hang up
+            Some(Request::Capture(_)) if version < OUTPUTS => write(out, &[Reply::Failed(OLDER.into())])?,
             Some(request) => {
                 guard.lock().unwrap_or_else(PoisonError::into_inner).note(&request);
                 write(to, &[request])?;
@@ -218,12 +226,7 @@ fn send(mut app: &UnixStream, to: &Mutex<UnixStream>, guard: &Mutex<Guard>, vers
 }
 
 /// Until the server hangs up, or the way to it is gone. The messages pass as they are.
-fn receive(
-    mut near: &UnixStream,
-    mut app: &UnixStream,
-    to: &Mutex<UnixStream>,
-    guard: &Mutex<Guard>,
-) -> io::Result<()> {
+fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mutex<Guard>) -> io::Result<()> {
     let mut message = vec![];
     loop {
         let mut header = [0; 4];
@@ -238,7 +241,7 @@ fn receive(
         near.read_exact(&mut message[header.len()..])?;
         let body = &message[header.len()..];
         if guard.lock().unwrap_or_else(PoisonError::into_inner).takes(body)? {
-            app.write_all(&message)?;
+            out.lock().unwrap_or_else(PoisonError::into_inner).write_all(&message)?;
         }
         if body.first() == Some(&SCREEN) {
             write(to, &[Request::Seen])?;
@@ -277,7 +280,7 @@ pub fn last_words(child: &mut Child) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sofya_wire::{Capture, Colors, Notice, Part, Reply, Screen, Scrolled, Size};
+    use sofya_wire::{Capture, Colors, Notice, Part, Screen, Scrolled, Size};
 
     use super::*;
 
@@ -299,6 +302,23 @@ mod tests {
         };
         assert!((0..KINDS.len()).all(is_one));
         assert!(!is_one(KINDS.len()), "whether the app gets the new one from another machine is for KINDS to say");
+    }
+
+    #[test]
+    fn a_machine_that_is_too_old_for_a_question_is_not_asked_and_the_app_hears_why() {
+        let ((mut app, near), (mut far, to)) = (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
+        let ask = Request::Capture(Capture { part: Part::Output, joined: true, colored: false });
+        write(&Mutex::new(app.try_clone().unwrap()), &[Request::Hello(OUTPUTS), ask]).unwrap();
+        app.shutdown(Shutdown::Write).unwrap();
+        let (to, out) = (Mutex::new(to), Mutex::new(near.try_clone().unwrap()));
+        send(&near, [&to, &out], &Mutex::default(), OUTPUTS - 1).unwrap();
+        drop((to, out, near));
+        let (mut asked, mut heard) = (Inbox::default(), Inbox::default());
+        while asked.fill(&mut far).unwrap() {}
+        while heard.fill(&mut app).unwrap() {}
+        let asked: Vec<Request> = std::iter::from_fn(|| asked.take().unwrap()).collect();
+        assert_eq!(asked, [Request::Hello(OUTPUTS - 1), Request::Seen]);
+        assert_eq!(heard.take().unwrap(), Some(Reply::Failed(OLDER.into())));
     }
 
     #[test]

@@ -440,9 +440,13 @@ mod tests {
         ] {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }
-        for (key, shortcut) in
-            [("w", Shortcut::End), ("t", Shortcut::Reopen), ("c", Shortcut::CopyOutput), ("h", Shortcut::PreviousTab)]
-        {
+        for (key, shortcut) in [
+            ("w", Shortcut::End),
+            ("t", Shortcut::Reopen),
+            ("d", Shortcut::Bar),
+            ("c", Shortcut::CopyOutput),
+            ("h", Shortcut::PreviousTab),
+        ] {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
         assert_eq!((find("3", ALT), find("9", ALT)), (Some(Shortcut::Tab(2)), Some(Shortcut::Tab(usize::MAX))));

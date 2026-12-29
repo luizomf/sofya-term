@@ -317,11 +317,18 @@ impl List {
     }
 
     /// Whether nothing would be lost with the shell of a pane, which sleeps, or waits for its user. Who asks may be what runs there: then
-    /// `own`, its process group, counts for nothing.
+    /// this program and the shells of `own`, its process group, count for nothing. Anything else in it does, as the editor where
+    /// somebody typed that.
     #[must_use]
     pub fn is_at_rest(&self, number: u32, own: Option<u32>) -> bool {
         let Some(shell) = self.process(number).and_then(sofya_kernel::child) else { return true };
-        let own = own.map_or_default(sofya_kernel::members);
+        let name = |process| sofya_kernel::program(process)?.file_name().map(OsStr::to_owned);
+        let this = name(std::process::id());
+        let is_nothing = |process: &u32| {
+            name(*process).is_some_and(|name| Some(&name) == this.as_ref() || SHELLS.iter().any(|shell| name == *shell))
+        };
+        let mut own = own.map_or_default(sofya_kernel::members);
+        own.retain(is_nothing);
         let beside = sofya_kernel::beside(shell);
         if !beside.iter().any(|process| *process != shell && own.contains(process)) {
             return self.waits(number);

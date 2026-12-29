@@ -47,6 +47,9 @@ pub const SCROLLED: u32 = 5;
 /// The first version with `Reply::Reported`.
 pub const REPORTED: u32 = 5;
 
+/// The first version whose server refuses `Part::Output` to a window when it would be all that was done in an ssh.
+pub const OUTPUTS: u32 = 5;
+
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {

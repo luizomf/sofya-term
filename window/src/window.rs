@@ -808,13 +808,18 @@ impl TerminalWindow {
                 view.search_for(&text);
                 self.show_bar();
             }
-            News::Found(link) if shows => self.point_out(link),
+            News::Found(link) if view.hears_of_link() && shows => self.point_out(link),
+            // What a program copies nobody asked for.
             News::Copied(text) => {
-                if !system::copy(&text) {
+                let asked = view.owes_selected.take();
+                if (asked.is_none() || output::waits(asked, shows)) && !system::copy(&text) {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }
-            News::Output(output) => self.take_output(&output, shows),
+            News::Output(output) => {
+                let since = view.owes_output.take();
+                self.take_output(&output, since, shows);
+            }
             // The last is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
@@ -1119,7 +1124,7 @@ impl TerminalWindow {
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),
             Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
             Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),
-            Shortcut::Copy => self.send(&Request::Copy),
+            Shortcut::Copy => self.view_mut().ask_selected(),
             Shortcut::CopyOutput => self.copy_output(),
             Shortcut::Paste => self.paste(),
             Shortcut::Search => {

@@ -1,6 +1,6 @@
 //! The key that copies what the last command printed. The clipboard is one of the test's own: see hide.m.
 
-use super::{far::until, *};
+use super::{far::until, going::Frozen, *};
 
 impl App {
     /// Has a file print what a shell that marks its commands does around one that prints this, of one line: more
@@ -60,4 +60,33 @@ fn a_key_copies_it_from_another_machine_too() {
     assert_eq!(app.place(), machines[0].home());
     app.print_marked("two", "alpha beta\n");
     app.until_copied("all of it", "alpha beta");
+}
+
+/// Whoever has gone elsewhere may have copied something there by the time that a slow server answers.
+#[test]
+fn what_was_to_be_copied_is_not_once_its_user_went_to_another_tab() {
+    let mut app = App::open("late");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.open_tab();
+    app.until("two", &[&first, &format!("{first}-2")], 2);
+    app.print_marked("late", "late\n");
+    app.press("0 a", "command");
+    app.say("copy before");
+    let frozen = Frozen::new(&app, 2);
+    for held in ["command", "shift+command"] {
+        app.press("8 c", held);
+    }
+    app.press("18 1", "command");
+    app.until_panes("both are there", &[1, 2]);
+    until("in the first", || app.shown() == Some(1), String::new);
+    drop(frozen);
+    thread::sleep(Duration::from_millis(500));
+    app.press("8 c", "command"); // nothing is selected here
+    let file = app.write_down("kept");
+    app.press("9 v", "command");
+    app.say("text ");
+    until("what was there is", || fs::read_to_string(&file).unwrap().contains('\n'), String::new);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "before\n");
 }

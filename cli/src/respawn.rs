@@ -16,8 +16,8 @@ use sofya_panes::{List, own_program};
 
 use crate::{Done, Failure, SIZE, check_alone, drive::start, parse_with, unreadable, window};
 
-/// For the one that finishes the job.
-const APART: &str = "apart";
+/// For the one that finishes the job, with the process group of who asked.
+const APART: &str = "apart=";
 /// How long a shell may be busy with what its user has it run before each prompt, as to give the window a title.
 const HOOKS: Duration = Duration::from_secs(1);
 /// Between two looks at it.
@@ -31,9 +31,11 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
     if pane.damage.is_some() {
         return Err(unreadable(pane.number));
     }
-    if given.has_word(APART) {
+    if let Some(own) = given.word("apart").map_err(Failure::Usage)? {
         setsid().map_err(io::Error::from)?;
-        return renew(list, pane.number).map(|()| None).map_err(|failure| {
+        // Now, and not when it was asked: something may have begun since then.
+        let rests = if given.has('k') { Ok(()) } else { wait_for_rest(list, pane.number, own.parse().ok()) };
+        return rests.and_then(|()| renew(list, pane.number)).map(|()| None).map_err(|failure| {
             if let Failure::Other(why) = &failure {
                 // The terminal may be gone by now, with whoever would read it there.
                 let _ = writeln!(io::stderr(), "sofya: {why}");
@@ -41,18 +43,23 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
             Failure::Unheard
         });
     }
-    let own = u32::try_from(getpgrp().as_raw_nonzero().get()).ok();
+    let mut another = Command::new(own_program()?);
+    let own = getpgrp().as_raw_nonzero();
+    another.args(["respawn-window", &format!("--apart={own}"), "-t", &format!("%{}", pane.number)]);
+    another.args(given.has('k').then_some("-k"));
+    let done = another.stdin(Stdio::null()).stdout(Stdio::null()).status()?;
+    if done.success() { Ok(None) } else { Err(Failure::Unheard) }
+}
+
+fn wait_for_rest(list: &List, number: u32, own: Option<u32>) -> Result<(), Failure> {
     let late = Instant::now() + HOOKS;
-    while !given.has('k') && !list.is_at_rest(pane.number, own) {
+    while !list.is_at_rest(number, own) {
         if Instant::now() > late {
-            return Err(format!("something runs in %{}: -k ends it, and what else is there", pane.number).into());
+            return Err(format!("something runs in %{number}: -k ends it, and what else is there").into());
         }
         thread::sleep(AGAIN);
     }
-    let mut another = Command::new(own_program()?);
-    another.args(["respawn-window", "--apart", "-t", &format!("%{}", pane.number)]);
-    let done = another.stdin(Stdio::null()).stdout(Stdio::null()).status()?;
-    if done.success() { Ok(None) } else { Err(Failure::Unheard) }
+    Ok(())
 }
 
 fn renew(list: &List, number: u32) -> Result<(), Failure> {

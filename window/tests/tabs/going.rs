@@ -15,10 +15,10 @@ use super::{far::until, *};
 const AT_ONCE: Duration = Duration::from_secs(2);
 
 /// A server that hangs, until this goes.
-struct Frozen(Pid);
+pub struct Frozen(Pid);
 
 impl Frozen {
-    fn new(app: &App, pane: u32) -> Self {
+    pub fn new(app: &App, pane: u32) -> Self {
         let server = app.list.process(pane).and_then(|process| Pid::from_raw(process.try_into().unwrap())).unwrap();
         kill_process(server, Signal::STOP).unwrap();
         Self(server)

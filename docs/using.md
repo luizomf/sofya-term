@@ -128,7 +128,7 @@ A program that opens one from a window here, with no terminal to type in, shows 
 `sofya respawn-window` ends the shell of a window and begins another there: the window keeps its number, its name, its folder and its
 tab. A shell that no longer does what it should is one reason, and a new version of Sofya is the other: what keeps a shell and its
 screen is a program that began with it, so a window that was open when you updated goes on with the old one until then. It refuses when
-something runs there, in the background too, and `-k` ends that. What the window showed is gone, and what scrolled away with it.
+something runs there, in the background too, and `-k` ends that. What the window showed is gone, what scrolled away with it, and a line that you typed and didn't send.
 
 With its last window closed the app stays in the Dock. A click there is the same as opening it, or the new build
 if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a

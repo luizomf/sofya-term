@@ -2,6 +2,7 @@
 //! awake.
 
 use std::{
+    cell::Cell,
     env,
     error::Error,
     io, mem,
@@ -14,7 +15,7 @@ use std::{
 };
 
 use sofya_panes::{Pane, readable};
-use sofya_wire::{COMMANDS, Frame, Request, Size, Status};
+use sofya_wire::{Frame, OUTPUTS, Request, Size, Status};
 
 use crate::{
     Outcome,
@@ -99,6 +100,12 @@ pub struct View {
     cuts: u32,
     /// The server heard what was said by this link, up to when `ask` last asked.
     pub hears: bool,
+    /// Since when it owes what was selected, and what the last command printed, to who wants to copy it.
+    pub owes_selected: Option<Instant>,
+    /// How many answers about links are on their way, and which of them, from 1, comes right after what was selected.
+    finds: Cell<usize>,
+    after_selected: usize,
+    pub owes_output: Option<Instant>,
     /// None if it's here.
     there: Option<There>,
     /// Why there's no link, when it isn't that it sleeps.
@@ -121,6 +128,8 @@ const MOMENT: Duration = Duration::from_millis(100);
 pub const SILENCE: Duration = Duration::from_millis(1500);
 /// How long one whose shell ended has to get another, to go on as if nothing had happened: past this somebody woke it.
 const BACK: Duration = Duration::from_secs(5);
+/// There's no link that far, and the answer says so.
+const NO_LINK: Request = Request::Find([u16::MAX; 2]);
 /// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
 const CUTS: u32 = 3;
 
@@ -143,6 +152,10 @@ impl View {
             cut: None,
             cuts: 0,
             hears: false,
+            owes_selected: None,
+            finds: Cell::new(0),
+            after_selected: 0,
+            owes_output: None,
             there: None,
             trouble: None,
             said: String::new(),
@@ -174,6 +187,7 @@ impl View {
 
     pub fn send(&self, request: &Request) {
         if let Some(link) = &self.link {
+            self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_))));
             link.send(request);
         }
     }
@@ -206,6 +220,8 @@ impl View {
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
         (self.hears, self.is_mute) = (false, false);
+        (self.owes_selected, self.owes_output, self.after_selected) = (None, None, 0);
+        self.finds.set(0);
         self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
         Ok(())
     }
@@ -382,7 +398,9 @@ impl View {
             return Some("not answering, and shows here as soon as it does".into());
         }
         let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
-        let taken = || self.taken.then(|| "open in another window, Enter brings it back".into());
+        // Its shell may be another since it was taken, as after a respawn there.
+        let is_elsewhere = self.taken || self.link.is_some();
+        let taken = || is_elsewhere.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(asleep)
     }
 
@@ -440,15 +458,34 @@ impl View {
         self.there.is_some() && !it.is_empty() && others.into_iter().all(is_beside)
     }
 
-    /// Whether its server knows what the commands ask for.
-    pub fn knows_commands(&self) -> bool {
-        self.link.as_ref().is_some_and(|link| link.version >= COMMANDS)
+    /// Whether its server tells an output from all that was done in an ssh. On another machine the way there knows.
+    pub fn knows_outputs(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| link.version >= OUTPUTS)
     }
 
     /// Asks its server for an answer, since the way there may be gone with nobody to say so. Until it comes `way` is shut.
     pub fn ask(&mut self) {
         self.hears = false;
-        self.send(&Request::Find([u16::MAX; 2])); // there's no link that far, and the answer says so
+        self.send(&NO_LINK);
+    }
+
+    /// Asks for what is selected. If nothing is, no answer comes but the one to what is asked after it.
+    pub fn ask_selected(&mut self) {
+        self.owes_selected = Some(Instant::now());
+        self.send(&Request::Copy);
+        self.send(&NO_LINK);
+        self.after_selected = self.finds.get();
+    }
+
+    /// Hears an answer about a link. False if it's the one that `ask_selected` wanted, which says nothing of the mouse.
+    pub fn hears_of_link(&mut self) -> bool {
+        self.finds.update(|finds| finds.saturating_sub(1));
+        let is_ours = self.after_selected == 1;
+        self.after_selected = self.after_selected.saturating_sub(1);
+        if is_ours {
+            self.owes_selected = None; // nothing was selected
+        }
+        !is_ours
     }
 
     /// Whether what's typed gets to the program there.
@@ -614,7 +651,7 @@ mod tests {
     #[test]
     fn a_program_gives_its_title_in_a_frame_or_out_of_sight() {
         let (mut view, mut server, told) = open();
-        assert_eq!(view.own_title(), None);
+        assert_eq!((view.own_title(), view.knows_outputs()), (None, false), "a server of the first version");
         for (title, shown) in [("vim\n", Some("vim")), ("", None)] {
             let mut bytes = vec![];
             pack(&Reply::Screen(Box::new(Screen { title: title.into(), ..Screen::default() })), &mut bytes).unwrap();
@@ -774,12 +811,26 @@ mod tests {
     }
 
     #[test]
+    fn what_was_selected_is_owed_until_the_answer_after_it() {
+        let (mut view, _server, _told) = open();
+        view.send(&Request::Find([1, 1])); // the mouse is over something
+        view.ask_selected();
+        view.send(&Request::Find([2, 1]));
+        assert!(view.hears_of_link() && view.owes_selected.is_some(), "that was asked before");
+        assert!(!view.hears_of_link() && view.owes_selected.is_none(), "nothing was selected");
+        assert!(view.hears_of_link());
+    }
+
+    #[test]
     fn a_shell_that_took_the_place_of_another_shows_where_that_one_did() {
         let (mut view, _server, _told) = open();
         let status = |shell| Status { shell: Some(shell), ..Status::default() };
         view.note(status(1));
         view.end_for_now(None);
         assert_eq!(view.left, None, "nobody saw it");
+        let (stream, _other) = UnixStream::pair().unwrap();
+        view.link_to(stream, |_| ());
+        assert!(!view.is_back() && view.notice().unwrap().starts_with("open in another window"), "as before");
         let (mut view, _server, _told) = open();
         view.note(status(1));
         view.attach(GRID);
@@ -791,6 +842,7 @@ mod tests {
         let (stream, _other) = UnixStream::pair().unwrap();
         view.link_to(stream, |_| ());
         assert!(view.is_back());
+        assert!(view.notice().unwrap().starts_with("open in another window"), "until it shows here");
         view.left = left.and_then(|(left, shell)| Some((left.checked_sub(BACK)?, shell)));
         assert!(!view.is_back(), "somebody woke it, maybe to show it elsewhere");
         view.left = left;

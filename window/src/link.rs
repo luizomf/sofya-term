@@ -20,6 +20,9 @@ pub fn look(frame: &Shared) -> MutexGuard<'_, Frame> {
     frame.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Why what the last command printed can't be told.
+pub const OLDER: &str = "this window is from an older Sofya, until sofya respawn-window";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     NewFrame,
@@ -135,13 +138,8 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             None if !inbox.fill(&mut stream)? => return Ok(()),
             // Those are for the commands, which ask for them.
             None
-            | Some(
-                Reply::Typed(_)
-                | Reply::Held
-                | Reply::Waited { .. }
-                | Reply::Details(_)
-                | Reply::Reported { .. },
-            ) => {}
+            | Some(Reply::Typed(_) | Reply::Held | Reply::Waited { .. } | Reply::Details(_) | Reply::Reported { .. }) =>
+                {}
         }
     }
 }
