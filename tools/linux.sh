@@ -28,9 +28,16 @@ git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! 
     zig=0.17.0
     apk add -q --no-cache bash curl fish git imagemagick linux-headers musl-dev procps python3 tmux vim xz zsh
     [ -x /target/zig-$zig/zig ] || {
+      # It builds what runs on the machines of others: the archive is the one that its site had when this was written, or none.
+      case $(uname -m) in
+        x86_64) sum=1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026 ;;
+        aarch64) sum=9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8 ;;
+      esac
+      curl -sSfL -o /tmp/zig.tar.xz "https://ziglang.org/download/$zig/zig-$(uname -m)-linux-$zig.tar.xz"
+      echo "$sum  /tmp/zig.tar.xz" | sha256sum -c - > /dev/null
       mkdir -p /target/zig-$zig
-      curl -sSfL "https://ziglang.org/download/$zig/zig-$(uname -m)-linux-$zig.tar.xz" |
-        tar xJ --strip-components=1 -C /target/zig-$zig
+      tar xJf /tmp/zig.tar.xz --strip-components=1 -C /target/zig-$zig
+      rm /tmp/zig.tar.xz
     }
     mkdir /src
     tar -xmf - -C /src # dated now, since cargo goes by dates: a rebase during a build would leave it with what was built before
