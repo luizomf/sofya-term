@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Sofya
+GenericName=Terminal
+Comment=A terminal that stays when its window closes
+Exec=sofya
+Icon=io.github.luizomf.sofya-term
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;
+StartupNotify=false
+StartupWMClass=io.github.luizomf.sofya-term
+Actions=new;
+
+[Desktop Action new]
+Name=New Tab
+Exec=sofya

@@ -666,6 +666,10 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let keys = [if shown.field.typing { (new_tab, "new tab") } else { (search, "search") }, (pins, pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
     for (key, what) in keys.into_iter().rev() {
+        let wide = look.small.width(what) + look.small.width(key) + look.far(KEY);
+        if right - wide < f64::from(left) + look.far(EDGE) {
+            break; // where they're words, a small window has no room for them all
+        }
         for (text, gap) in [(what, KEY), (key, KEYS)] {
             let start = right - look.small.width(text);
             marks.extend(look.small.start(text, [start, right + 1.0], baseline, tint(DIM)));
