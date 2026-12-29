@@ -2,6 +2,7 @@
 
 mod calls;
 mod come;
+mod leaving;
 mod machines;
 
 use std::{
@@ -111,6 +112,7 @@ pub enum Wish {
     },
     /// To read the settings again.
     Reload,
+    Quit,
 }
 
 /// Whether to go on with no window, as apps do on a Mac. What someone started by hand, in a
@@ -145,6 +147,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         calls: Calls::default(),
         board: Board::default(),
         followed: HashSet::new(),
+        asks: false,
     };
     events.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
@@ -190,6 +193,8 @@ struct App {
     board: Board,
     /// The panes of this machine that tell of it.
     followed: HashSet<u32>,
+    /// Whether to quit is being asked.
+    asks: bool,
 }
 
 impl App {
@@ -765,6 +770,8 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Opened if self.windows.is_empty() => self.wake(events),
             AppEvent::Opened => {}
             AppEvent::Pressed(shortcut) => self.obey(events, &shortcut),
+            AppEvent::Leaves(yes) => self.leave_if(events, yes),
+            AppEvent::Looked(room) => self.show_notice(room),
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front by itself, but not the right window.
             AppEvent::Called(pane) => {
@@ -831,7 +838,7 @@ impl ApplicationHandler<AppEvent> for App {
         self.look_after_agents();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> =
-            windows.chain(self.list.visits_due()).chain(self.calls.due()).chain(self.board.due(Instant::now())).min();
+            windows.chain(self.list.visits_due()).chain(self.calls.due()).chain(self.board.due()).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -849,6 +856,9 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if event == WindowEvent::CloseRequested && system::desktop_ends() {
+            return events.exit(); // nobody closed it, and it's there the next time
+        }
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
             self.used = Some(id);
@@ -935,6 +945,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, opened);
             }
             Some(Wish::Reload) => self.reload(),
+            Some(Wish::Quit) => self.quit(events),
             Some(Wish::Reopen) => {
                 let opened = self.undo_close(events);
                 self.settle(events, opened);

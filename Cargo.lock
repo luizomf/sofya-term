@@ -2357,6 +2357,7 @@ dependencies = [
  "rustix 1.1.7",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-plasma",
 ]
 
 [[package]]

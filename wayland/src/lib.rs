@@ -9,10 +9,12 @@ mod events;
 mod pipe;
 
 use std::{
+    collections::HashMap,
     fmt,
     io::{self, PipeReader},
     mem,
     os::fd::{AsFd as _, BorrowedFd},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::channel},
     thread,
     time::Duration,
@@ -35,6 +37,11 @@ use wayland_protocols::{
         zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
     },
     xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1,
+};
+
+use wayland_protocols_plasma::server_decoration_palette::client::{
+    org_kde_kwin_server_decoration_palette::OrgKdeKwinServerDecorationPalette,
+    org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager,
 };
 
 /// How long the program that has something may take to give it. The window that asks stands still meanwhile.
@@ -78,6 +85,10 @@ pub struct Desktop {
     /// Not every desktop has the next two.
     selected: Option<(ZwpPrimarySelectionDeviceManagerV1, ZwpPrimarySelectionDeviceV1)>,
     activation: Option<XdgActivationV1>,
+    /// Of KDE alone.
+    palettes: Option<OrgKdeKwinServerDecorationPaletteManager>,
+    /// The colors of each bar, by where its surface is in memory. They last as long as these do.
+    bars: Mutex<HashMap<usize, OrgKdeKwinServerDecorationPalette>>,
 }
 
 fn look(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
@@ -112,6 +123,7 @@ impl Desktop {
             (manager, device)
         });
         let activation = globals.bind(&queue, 1..=1, ()).ok();
+        let palettes = globals.bind(&queue, 1..=1, ()).ok();
         let known = Arc::default();
         let mut heard = Events { connection: connection.clone(), known: Arc::clone(&known) };
         let listen = move || {
@@ -120,7 +132,8 @@ impl Desktop {
             mem::forget((heard, events, display));
         };
         thread::Builder::new().name("wayland".into()).spawn(listen).ok()?;
-        Some(Self { connection, queue, known, seat, data: (manager, device), selected, activation })
+        let (data, bars) = ((manager, device), Mutex::default());
+        Some(Self { connection, queue, known, seat, data, selected, activation, palettes, bars })
     }
 
     /// None if there's nothing there, or no text, or if whoever has it doesn't give it.
@@ -223,6 +236,20 @@ impl Desktop {
             asked.set_surface(front);
             asked.commit();
         }
+    }
+
+    /// Has the title bar that the desktop draws take the colors of this file, which is one of KDE's color schemes.
+    pub fn color_bar(&self, window: &impl HasWindowHandle, scheme: &Path) {
+        let Some((palettes, surface)) = self.palettes.as_ref().zip(self.surface(window)) else { return };
+        let mut bars = self.bars.lock().unwrap_or_else(PoisonError::into_inner);
+        let bar = palettes.create(&surface, &self.queue, ());
+        bar.set_palette(scheme.to_string_lossy().into_owned());
+        // A window that is gone may have been in the same place.
+        if let Some(before) = bars.insert(surface.id().as_ptr().addr(), bar) {
+            before.release();
+        }
+        drop(bars);
+        self.send();
     }
 
     fn surface(&self, window: &impl HasWindowHandle) -> Option<WlSurface> {

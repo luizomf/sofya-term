@@ -70,8 +70,12 @@ A desktop on Wayland asks nothing in the name of Sofya, and no program sees the 
   read it, as it can the clipboard, so don't select a password that you wouldn't copy.
 - What the middle button pastes, and a text that you drag in, came from another program, and Sofya asks first where it would ask for any other
   paste. It takes at most 16 MB of text, and waits a second for it.
+- To know that somebody records the screen or listens to a microphone, Sofya reads what PipeWire carries, by its `pw-dump`, and only
+  when there's a notification to show. That lists each program with sound or video; Sofya looks for these two and keeps nothing.
 - A program that opens an address for you gets the desktop's word that it may come to the front, once. The word that Sofya was started with goes to its
   own window, and no shell sees it.
+- When a window closes, Sofya asks KDE whether you're logging out. It hears yes or no.
+- The colors for KDE's title bar are in `~/.local/state/sofya/bar`, and the size of the letters in `font.json` beside it.
 
 ## A file for zsh
 
@@ -121,7 +125,7 @@ Only your click does it, one port at a time, and that machine has no way to ask 
 
 To make no noise in a recording, Sofya asks macOS whether some program takes the screen and whether one listens to a microphone. It hears yes or no,
 takes neither, and needs no permission. macOS has no public way to ask the first, so Sofya uses a private one,
-and goes on without it if it's ever gone.
+and goes on without it if it's ever gone. On Linux it goes [another way](#on-linux).
 
 ## What stays on the disk
 

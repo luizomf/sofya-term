@@ -17,9 +17,7 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-pub use sofya_app::{
-    Question, ask, ask_first, is_heard, is_screen_watched, untouched, watch_keys, when_it_wakes, when_opened_again,
-};
+pub use sofya_app::{Question, ask, ask_first, untouched, watch_keys, when_it_wakes, when_opened_again};
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
 pub use sofya_notify::{notify, when_clicked};
@@ -76,6 +74,21 @@ pub fn raise(window: &Window) {
 
 /// A Mac brings the app that runs to the front by itself.
 pub const fn note_start(_: &mut Vec<(OsString, OsString)>) {}
+
+/// Finds this out, and tells the answer.
+pub fn answer<T>(question: impl FnOnce() -> T, tell: impl FnOnce(T)) {
+    tell(question());
+}
+
+/// Whether a program takes the screen, and whether one listens to a microphone.
+pub fn recorded() -> [bool; 2] {
+    [sofya_app::is_screen_watched(), sofya_app::is_heard()]
+}
+
+/// Whether windows close because the desktop does. A Mac asks the app instead: see `ask_first`.
+pub const fn desktop_ends() -> bool {
+    false
+}
 
 /// Whether the middle button of the mouse pastes what was selected last. No Mac has that.
 pub const PASTES_SELECTED: bool = false;

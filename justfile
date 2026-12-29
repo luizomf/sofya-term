@@ -74,7 +74,7 @@ app:
 rpm:
     tools/rpm.sh
 
-# The app itself on Linux, on a desktop that nobody sees: it takes KWin, kdialog, wl-clipboard, and D-Bus and GTK 4 for Python
+# The app itself on Linux, on a desktop that nobody sees: it takes KDE's KWin, ksmserver and kdialog, wl-clipboard, and D-Bus and GTK 4 for Python
 test-desktop:
     cargo build --quiet --locked -p sofya -p sofya-cli -p sofya-server
     /usr/bin/python3 window/tests/desktop.py

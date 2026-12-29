@@ -579,7 +579,7 @@ With the same window in a tab on two Macs, the one where you typed calls.
 the screen is recorded or shared, by any app, nothing shows but the marks, and when that's over the newest of what came meanwhile does, if you
 haven't seen it. After three hours of that it shows, without a sound. This goes for
 [what programs notify](#notifications-and-progress) too. Sofya knows of the screen only as
-long as macOS tells of it, [which it doesn't promise](permissions.md#who-records-the-screen). On Linux nothing tells of any of this, and it's for the desktop to keep quiet. The rest is for macOS to decide: a Focus, such as Sleep, keeps
+long as macOS tells of it, [which it doesn't promise](permissions.md#who-records-the-screen). On Linux it knows of both [by PipeWire](permissions.md#on-linux), and with no `pw-dump` there it's for the desktop to keep quiet. The rest is for macOS to decide: a Focus, such as Sleep, keeps
 Sofya quiet, and System Settings, Notifications has its sound.
 
 ### An answer with work still going on

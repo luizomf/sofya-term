@@ -41,6 +41,11 @@ use wayland_protocols::{
     },
 };
 
+use wayland_protocols_plasma::server_decoration_palette::client::{
+    org_kde_kwin_server_decoration_palette::OrgKdeKwinServerDecorationPalette,
+    org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager,
+};
+
 use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, with_our_ends};
 
 type Taker = Arc<Mutex<dyn Fn(Dropped) + Send>>;
@@ -116,6 +121,8 @@ impl Dispatch<WlCallback, Sender<()>> for Events {
 delegate_noop!(Events: WlDataDeviceManager);
 delegate_noop!(Events: ZwpPrimarySelectionDeviceManagerV1);
 delegate_noop!(Events: XdgActivationV1);
+delegate_noop!(Events: OrgKdeKwinServerDecorationPaletteManager);
+delegate_noop!(Events: OrgKdeKwinServerDecorationPalette);
 
 impl Dispatch<WlSeat, ()> for Events {
     fn event(

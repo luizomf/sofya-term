@@ -14,6 +14,7 @@ use crate::{
     far::{self, Told, machine_of},
     keys::Shortcut,
     link::News,
+    notice::Room,
     panel::Found,
     quit::Fate,
     saved::{SavedTab, Spot},
@@ -39,6 +40,10 @@ pub enum AppEvent {
     Opened,
     /// With no window to take the key.
     Pressed(Shortcut),
+    /// Whether the app may quit, as its user answered.
+    Leaves(bool),
+    /// Somebody looked whether the screen is its user's alone.
+    Looked(Room),
     /// The user clicked on what a program in this pane had to say.
     Called(String),
     /// By another `sofya`, which waits for the answer.

@@ -22,10 +22,14 @@ const NOTICES: [&str; 3] =
     ["org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"];
 const FILES: [&str; 3] =
     ["org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1"];
+/// Of KDE: it knows when its user is on their way out.
+const SESSION: [&str; 3] = ["org.kde.ksmserver", "/KSMServer", "org.kde.KSMServerInterface"];
 const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// In milliseconds: nobody waits for these, and one that hangs would keep a thread.
 const PATIENCE: i32 = 5000;
+/// The same for `SESSION`, which every window that closes waits for.
+const HURRY: i32 = 1000;
 /// What a click on a notification does, by the name that the desktop gives it.
 const CLICK: &str = "default";
 const CLICKED: &str = "ActionInvoked";
@@ -52,8 +56,11 @@ fn call(
     method: &str,
     with: &Variant,
 ) -> Result<Variant, Error> {
-    let (flags, nobody) = (DBusCallFlags::NONE, Cancellable::NONE);
-    bus.call_sync(Some(name), path, interface, method, Some(with), None, flags, PATIENCE, nobody)
+    // The bus may start the others for this, as many desktops have it do with what shows notifications.
+    let (flags, patience) =
+        if name == SESSION[0] { (DBusCallFlags::NO_AUTO_START, HURRY) } else { (DBusCallFlags::NONE, PATIENCE) };
+    let nobody = Cancellable::NONE;
+    bus.call_sync(Some(name), path, interface, method, Some(with), None, flags, patience, nobody)
 }
 
 /// Shows a notification, in place of what the same one sent before, and without a sound unless it's `loud`. A desktop
@@ -121,6 +128,12 @@ pub fn untouched() -> Duration {
     let since = ask("IdleSinceHint").and_then(|since| since.get()).map(Duration::from_micros);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
     now.zip(since).map_or(Duration::ZERO, |(now, since)| now.saturating_sub(since))
+}
+
+/// Whether windows close because the desktop does: at a logout KDE closes each, as if its user had. Others only leave.
+pub fn desktop_ends() -> bool {
+    let ask = || call(&connect(BusType::Session).ok()?, SESSION, "isShuttingDown", &().to_variant()).ok();
+    ask().and_then(|answer| answer.get()) == Some((true,))
 }
 
 /// Sets a handler for when this machine wakes: `tell` hears of it each time.

@@ -9,6 +9,10 @@ mod desktop;
 mod grip;
 #[path = "pieces.rs"]
 mod pieces;
+#[path = "recorded.rs"]
+mod recorded;
+#[path = "scheme.rs"]
+mod scheme;
 
 use std::{
     ffi::OsString,
@@ -31,16 +35,17 @@ use winit::{
         },
         wayland::{EventLoopBuilderExtWayland as _, WindowAttributesExtWayland as _},
     },
-    window::{ActivationToken, Window, WindowAttributes},
+    window::{ActivationToken, Theme, Window, WindowAttributes},
 };
 
 pub use canvas::{Canvas, FORMAT, Fate};
-pub use desktop::{notify, untouched, when_clicked, when_it_wakes};
+pub use desktop::{desktop_ends, notify, untouched, when_clicked, when_it_wakes};
 pub use grip::Grip;
 pub use pieces::{Piece, typed};
 use pieces::{listed, pieces};
+pub use recorded::recorded;
 
-use crate::{Outcome, open::Target, painter::Gpu, tab::AppEvent};
+use crate::{Outcome, open::Target, painter::Gpu, settings, tab::AppEvent};
 
 /// What to call this machine.
 pub const MACHINE: &str = "this computer";
@@ -50,7 +55,7 @@ pub const BAR: bool = true;
 const APP: &str = "io.github.luizomf.sofya-term";
 
 /// A question to ask before the app quits. The answer is whether it may.
-pub type Question = Box<dyn FnOnce() -> bool>;
+pub type Question = Box<dyn FnOnce() -> bool + Send>;
 
 /// As long as the app runs.
 static DESKTOP: OnceLock<Desktop> = OnceLock::new();
@@ -102,6 +107,7 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'stati
     if let Some(desktop) = DESKTOP.get() {
         desktop.take_drops(window, take);
     }
+    dress(window);
 }
 
 /// Brings it to the front, if the desktop lets it: when its user clicked on a notification, or opened the app again, and
@@ -118,8 +124,18 @@ pub fn note_start(environment: &mut Vec<(OsString, OsString)>) {
     note_word(words.filter(|(name, _)| name == WORD).last().and_then(|(_, word)| word.into_string().ok()));
 }
 
-/// The desktop has its own colors for the bar.
-pub const fn dress(_: &Window) {}
+/// Has the bar take the colors that the settings have by now. Where the desktop draws none, as GNOME's, winit does, and has
+/// a light one and a dark one.
+pub fn dress(window: &Window) {
+    let (state, settings) = (sofya_panes::state(), settings::now());
+    let colors = &settings.theme.colors;
+    window.set_theme(Some(if scheme::is_light(colors) { Theme::Light } else { Theme::Dark }));
+    let scheme = state.and_then(|state| scheme::keep(&state, colors));
+    match scheme {
+        Ok(scheme) => DESKTOP.get().into_iter().for_each(|desktop| desktop.color_bar(window, &scheme)),
+        Err(error) => eprintln!("the title bar keeps the colors of the desktop: {error}"),
+    }
+}
 
 /// Has an input method forget what it was composing.
 pub fn stop_composing(window: &Window) {
@@ -189,9 +205,14 @@ pub fn select(text: &str) {
     }
 }
 
-/// Nothing quits the app here but the last of its windows, which leaves the shells.
+/// No desktop asks: it only closes the windows. See `desktop_ends`.
 pub fn ask_first(_: fn() -> Option<Question>) -> bool {
     true
+}
+
+/// Finds this out, and tells the answer. The windows go on meanwhile, or the desktop would take them for a program that hangs.
+pub fn answer<T>(question: impl FnOnce() -> T + Send + 'static, tell: impl FnOnce(T) + Send + 'static) {
+    thread::spawn(move || tell(question()));
 }
 
 /// A desktop opens another one. That one finds this one's door, and has it open a tab.
@@ -234,16 +255,6 @@ pub fn open(target: Target) -> io::Result<ExitStatus> {
             Err(error) => Err(io::Error::other(error.message().to_owned())),
         },
     }
-}
-
-/// Whether a program takes the screen. No desktop has a way to ask that for all of them.
-pub const fn is_screen_watched() -> bool {
-    false
-}
-
-/// Whether a program listens to a microphone. The same.
-pub const fn is_heard() -> bool {
-    false
 }
 
 /// Says what went wrong to who opened the app from a menu: nobody reads what is printed there.

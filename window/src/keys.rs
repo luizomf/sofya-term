@@ -63,6 +63,8 @@ pub enum Shortcut {
     CloseAll,
     /// The shell of the tab, which closes with it.
     End,
+    /// The app, with all its windows, which are there the next time. A Mac has this in a menu, and nobody here hears of it.
+    Quit,
     /// Types this, as other terminals on a Mac do: shells know it, and not the key.
     Type(&'static str),
 }
@@ -80,7 +82,10 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 /// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the
 /// panel come and go.
 const fn may_repeat(shortcut: Shortcut) -> bool {
-    !matches!(shortcut, Shortcut::End | Shortcut::CloseAll | Shortcut::Panel | Shortcut::Pin | Shortcut::CopyOutput)
+    !matches!(
+        shortcut,
+        Shortcut::End | Shortcut::CloseAll | Shortcut::Quit | Shortcut::Panel | Shortcut::Pin | Shortcut::CopyOutput
+    )
 }
 
 /// What a letter with Command does when there's no window to take it.
@@ -192,6 +197,7 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character("-"), CONTROL) => Shortcut::Smaller,
         (Logical::Character("0"), CONTROL) => Shortcut::OwnSize,
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
+        (Logical::Character("q"), BOTH) => Shortcut::Quit,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
             return find_shortcut(key, ModifiersState::SUPER);
         }
@@ -437,6 +443,7 @@ mod tests {
             ("f", Shortcut::Search),
             ("=", Shortcut::Bigger),
             (",", Shortcut::Reload),
+            ("q", Shortcut::Quit),
         ] {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -34,17 +35,25 @@ DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
 # As the kernel numbers them.
 LEFT, MIDDLE = 0x110, 0x112
-ESCAPE, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS = 1, 28, 29, 42, 56, 87, 105
-KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ".": 52, "/": 53}
+ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS = 1, 15, 28, 29, 42, 56, 87, 105
+KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
 # Where a Brazilian keyboard has these.
 TILDE, ACUTE, CEDILLA = 40, 26, 39
 # Of the title bar that KDE draws: how high it is, and how far its buttons are from its right.
 BAR, CROSS, FULL = 46, 19, 49
-# A bus that starts no program by itself: KDE's would crash here, one after the other.
-BUS = """<busconfig><type>session</type><listen>unix:path={}/bus</listen><auth>EXTERNAL</auth><policy context="default">
+NOTICES, NOTICES_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
+# A bus that starts only who shows notifications, once somebody sends one, as many desktops do. KDE's programs would
+# crash here, one after the other.
+BUS = """<busconfig><type>session</type><listen>unix:path={0}/bus</listen><auth>EXTERNAL</auth>
+<servicedir>{0}/services</servicedir><policy context="default">
 <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""
+# Says that somebody records the screen, and takes its time for that.
+RECORDING = """#!/bin/sh
+sleep 0.8
+echo '[{"info": {"state": "running", "props": {"media.class": "Stream/Output/Video"}}}]'
+"""
 # Stands for another machine: a folder is its state, and what would go there by ssh runs here.
 SSH = r"""#!/bin/sh
 for line; do :; done
@@ -161,6 +170,11 @@ class Desk:
         self.env["PATH"] = f"{home}/bin:{self.env['PATH']}"
         address = f"unix:path={home}/bus"
         (home / "bus.xml").write_text(BUS.format(home))
+        self.said, self.word, self.told = home / "said", home / "word", home / "told"
+        self.said.touch()
+        (home / "services").mkdir()
+        shows = f"{sys.executable} {__file__} notices {self.said} {self.word} {self.told}"
+        (home / f"services/{NOTICES}.service").write_text(f"[D-BUS Service]\nName={NOTICES}\nExec={shows}\n")
         self.run("dbus-daemon", "--nofork", f"--config-file={home}/bus.xml")
         self.env["DBUS_SESSION_BUS_ADDRESS"] = address
         self.until("a bus", (home / "bus").exists)
@@ -171,9 +185,6 @@ class Desk:
         self.bus = dbus_bus.BusConnection(address)
         self.until("KWin on the bus", lambda: self.bus.name_has_owner("org.kde.KWin"))
         self.hands = Hands(home / "desk")
-        self.said, self.word = home / "said", home / "word"
-        self.run(sys.executable, __file__, "notices", str(self.said), str(self.word))
-        self.until("somebody who shows notifications", self.said.exists)
         if scale != 1:
             subprocess.run(["kscreen-doctor", f"output.1.scale.{scale}"], env=self.env, check=True, capture_output=True)
 
@@ -190,14 +201,20 @@ class Desk:
         self.processes.insert(0, process)
         return process
 
+    def start(self) -> subprocess.Popen[bytes]:
+        self.running = self.run(str(self.app))
+        self.until("a window", self.windows)
+        return self.running
+
     def close(self) -> None:
         for process in self.processes:
             process.terminate()
+            process.send_signal(signal.SIGCONT)  # one that was made to hang hears nothing until then
         for process in self.processes:
             process.wait()
 
-    def until(self, what: str, done: Callable[[], object]) -> None:
-        end = time.monotonic() + PATIENCE
+    def until(self, what: str, done: Callable[[], object], patience: float = PATIENCE) -> None:
+        end = time.monotonic() + patience
         while not done():
             if time.monotonic() > end:
                 sys.exit(f"it never came to this: {what}\n{(self.home / 'log').read_text()[-3000:]}")
@@ -226,6 +243,13 @@ class Desk:
         scripts = self.ask("/Scripting", "org.kde.kwin.Scripting")
         scripts.loadScript(str(file))
         scripts.start()
+
+    def scheme(self) -> str:
+        """The file that the colors of the title bar come from."""
+        window = "workspace.windowList().find(w => `${w.resourceClass}`.includes('sofya'))"
+        self.script(f"callDBus('{NOTICES}', '{NOTICES_PATH}', '{NOTICES}', 'Tell', `${{{window}.colorScheme}}`)")
+        time.sleep(0.1)
+        return self.told.read_text() if self.told.exists() else ""
 
     def come_back(self) -> None:
         """Gives the keyboard to the app, which a box had."""
@@ -342,6 +366,10 @@ def ask_first(desk: Desk) -> None:
 
 
 def call(desk: Desk) -> None:
+    if desk.bus.name_has_owner(NOTICES):  # a box may have had it start
+        buses = dbus.Interface(desk.bus.get_object("org.freedesktop.DBus", "/"), "org.freedesktop.DBus")
+        os.kill(buses.GetConnectionUnixProcessID(NOTICES), signal.SIGTERM)
+    desk.until("nobody shows notifications yet", lambda: not desk.bus.name_has_owner(NOTICES))
     line = r"sleep 1; printf '\033]777;notify;Built;<b>all</b> & well\007'"
     desk.sofya("type", "-t", "%1", "--enter", "--no-wait", "--anyway", line)
     desk.hands.shortcut("t")
@@ -355,6 +383,42 @@ def call(desk: Desk) -> None:
     desk.until("Alt and 2 is the second tab", lambda: shows() == ["0", "1"])
 
 
+def record(desk: Desk) -> None:
+    """While the screen is recorded nothing shows there, and the windows wait for nobody who looks whether it is."""
+    pane, recorder = desk.panes("pane_id")[-1], desk.home / "bin/pw-dump"
+    recorder.write_text(RECORDING)
+    recorder.chmod(0o700)
+    desk.sofya("type", "-t", "%1", "--enter", "--no-wait", "--anyway", r"printf '\033]9;Private\007'")
+    time.sleep(1)
+    desk.hands.type("echo meanwhile\n")
+    desk.until("what is typed doesn't wait", lambda: "\nmeanwhile" in desk.screen(pane), 1)
+    time.sleep(1)
+    desk.until("nothing shows in a recording", lambda: "Private" not in desk.said.read_text())
+    recorder.unlink()
+    desk.until("and it does once that is over", lambda: "Private" in desk.said.read_text())
+    desk.until("where a click leads", lambda: desk.sofya("ls", "-F", "#{session_attached}").split() == ["1", "0"])
+    desk.hands.press(ALT, KEYS["2"])
+
+
+def dress(desk: Desk) -> None:
+    """The title bar has the colors of the theme, also of another one, and keeps them."""
+    settings = desk.home / "config/sofya"
+    desk.until("the title bar has our colors", lambda: desk.scheme().startswith(f"{desk.home}/state/bar/"))
+    before = desk.scheme()
+    theme = json.loads((ROOT / "docs/settings.md").read_text().split("```json")[2].split("```")[0])
+    theme["colors"]["background"] = "#123456"
+    settings.mkdir()
+    (settings / "theme.json").write_text(json.dumps(theme))
+    (settings / "settings.json").write_text('{"theme": "theme.json"}')
+    for what in ("those of another theme once the settings are read again", "and they stay when nothing changed"):
+        desk.hands.press(CONTROL, SHIFT, KEYS[","])
+        time.sleep(0.5)
+        desk.until(what, lambda: "/bar/123456-" in desk.scheme())
+    (settings / "settings.json").unlink()
+    desk.hands.press(CONTROL, SHIFT, KEYS[","])
+    desk.until("and those of before", lambda: desk.scheme() == before)
+
+
 def copy(desk: Desk) -> None:
     pane = desk.panes("pane_id")[-1]
     desk.until("its prompt", lambda: "$" in desk.screen(pane))
@@ -363,10 +427,8 @@ def copy(desk: Desk) -> None:
     desk.until("one line needs no question", lambda: "$ echo from outside" in desk.screen(pane))
     desk.hands.press(ENTER)
     desk.until("and runs", lambda: "\nfrom outside" in desk.screen(pane))
-    paste = ["wl-paste", "--no-newline"]
     hangs = desk.run("wl-copy", "--foreground", "from one that hangs")
-    asked = [*paste, "--list-types"]
-    desk.until("another has the clipboard", lambda: subprocess.run(asked, env=desk.env, check=False).returncode == 0)
+    desk.until("another has the clipboard", lambda: desk.read() == "from one that hangs")
     os.kill(hangs.pid, signal.SIGSTOP)
     desk.hands.shortcut("v")
     desk.hands.type("echo goes on\n")
@@ -379,8 +441,7 @@ def copy(desk: Desk) -> None:
     desk.until("and runs too", lambda: "\nafter that" in desk.screen(pane))
     desk.hands.shortcut("a")
     desk.hands.shortcut("c")
-    read = lambda: subprocess.run(paste, env=desk.env, check=False, capture_output=True, text=True).stdout  # noqa: E731
-    desk.until("others get what is copied", lambda: "\nfrom outside\n" in read())
+    desk.until("others get what is copied", lambda: "\nfrom outside\n" in desk.read())
 
 
 def select(desk: Desk) -> None:
@@ -453,11 +514,9 @@ def come_forward(desk: Desk) -> None:
     """To the front, with the keyboard, when its user wants it and is elsewhere."""
     hands, pane = desk.hands, desk.panes("pane_id")[-1]
     desk.leave()
-    desk.script(
-        "workspace.windowList().filter(w => `${w.resourceClass}`.includes('sofya'))"
-        ".forEach(w => { w.minimized = true })"
-    )
-    desk.until("the window is out of sight", lambda: desk.window()["minimized"])
+    desk.sofya("type", "-t", pane, "--enter", "--no-wait", r"sleep 1; printf '\007'")
+    hide = "workspace.windowList().filter(w => w.demandsAttention).forEach(w => { w.minimized = true })"
+    desk.until("one that rings asks for attention", lambda: desk.script(hide) or desk.window()["minimized"])
     line = r"sleep 1; printf '\033]9;Done\007'"
     desk.sofya("type", "-t", pane, "--enter", "--no-wait", line)
     desk.until("what a program says is shown", lambda: "Done" in desk.said.read_text())
@@ -570,9 +629,51 @@ def lose_bar(desk: Desk) -> None:
     time.sleep(0.5)  # and then its place, a moment later
 
 
+def quit_and_return(desk: Desk) -> None:
+    """What was open is there the next time, after its key and after a logout."""
+    app, hands = desk.running, desk.hands
+    tabs = lambda: desk.sofya("ls", "-F", "#{session_name} #{session_attached}")  # noqa: E731
+    before = tabs()
+    hands.type("cat\n")
+    desk.until("something runs", lambda: "$ cat" in desk.screen(desk.panes("pane_id")[0]))
+    for key, answer in ((ESCAPE, "stays"), (ENTER, "leaves")):
+        hands.shortcut("q")
+        desk.until("it asks before it quits", lambda: desk.windows("kdialog"))
+        time.sleep(0.7)
+        hands.press(key)
+        desk.until("the question goes", lambda: not desk.windows("kdialog"))
+        desk.until(f"and the app {answer}", lambda key=key: (app.poll() is None) == (key == ESCAPE))
+        desk.come_back()
+    app = desk.start()
+    desk.until("each tab is where it was", lambda: tabs() == before)
+    desk.until("with what runs there", lambda: "$ cat" in desk.screen(desk.panes("pane_id")[0]))
+    # The part of KDE that knows of a logout. It reaches nothing outside of here.
+    ends = desk.run("ksmserver", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no/such/bus")
+    desk.until("a desktop with a session", lambda: desk.bus.name_has_owner("org.kde.ksmserver"))
+    session = desk.bus.get_object("org.kde.ksmserver", "/KSMServer")
+    desk.until("that ends", dbus.Interface(session, "org.kde.KSMServerInterface").closeSession)
+    desk.ask("/Session", "org.kde.KWin.Session").closeWaylandWindows()
+    desk.until("closes the window", lambda: app.poll() == 0)
+    ends.terminate()
+    desk.until("and is gone", lambda: not desk.bus.name_has_owner("org.kde.ksmserver"))
+    desk.start()
+    desk.until("and it's back the next time", lambda: tabs() == before)
+    app, first = desk.running, desk.panes("pane_id")[0]
+    desk.until("and what ran goes on", lambda: "$ cat" in desk.screen(first))
+    hands.shortcut("q")
+    desk.until("it asks once more", lambda: desk.windows("kdialog"))
+    time.sleep(0.7)
+    hands.press(TAB)
+    hands.press(ENTER)
+    desk.until("and leaves with what ran", lambda: app.poll() == 0)
+    desk.until("and with every shell", lambda: set(desk.panes("window_asleep")) == {"1"})
+    desk.start()
+    desk.until("each tab is where it was", lambda: tabs() == before)
+    desk.until("with a new shell", lambda: desk.screen(first).strip() == "$")
+
+
 def walk(desk: Desk) -> None:
-    app = desk.run(str(desk.app))
-    desk.until("a window", desk.windows)
+    desk.start()
     desk.until("with the icon of the app", lambda: desk.icon() == APP)
     desk.until("with a prompt", lambda: "$" in desk.screen())
     desk.hands.type("echo hello\n")
@@ -583,6 +684,8 @@ def walk(desk: Desk) -> None:
         write_letters,
         ask_first,
         call,
+        record,
+        dress,
         copy,
         select,
         drag_in,
@@ -591,18 +694,19 @@ def walk(desk: Desk) -> None:
         start_again,
         send_there,
         lose_bar,
+        quit_and_return,
     ):
         step(desk)
     window = desk.window()
     desk.hands.click(window["x"] + window["width"] - CROSS, window["y"] + 20)
     desk.until("the cross closes it", lambda: not desk.windows())
-    desk.until("and the app leaves with its last window", lambda: app.poll() == 0)
+    desk.until("and the app leaves with its last window", lambda: desk.running.poll() == 0)
 
 
-def show_notices(said: Path, word: Path) -> None:
+def show_notices(said: Path, word: Path, told: Path) -> None:
     """Stands for the desktop's own: writes down what it's asked to show, and has somebody click on it."""
     loop, service, glib = (system_module(name) for name in ("dbus.mainloop.glib", "dbus.service", "gi.repository.GLib"))
-    name, path = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
+    name, path = NOTICES, NOTICES_PATH
     numbers = count(7)
 
     class Notices(service.Object):
@@ -624,6 +728,10 @@ def show_notices(said: Path, word: Path) -> None:
             glib.timeout_add(500, self.click, number)
             return number
 
+        @service.method(name, in_signature="s")
+        def Tell(self, what: str) -> None:  # noqa: N802
+            told.write_text(what)
+
         def click(self, number: int) -> None:
             if word.exists():
                 self.ActivationToken(number, word.read_text())
@@ -639,7 +747,6 @@ def show_notices(said: Path, word: Path) -> None:
 
     bus = dbus.SessionBus(mainloop=loop.DBusGMainLoop())
     kept = Notices(bus, path), service.BusName(name, bus)
-    said.touch()
     glib.MainLoop().run()
     del kept
 
@@ -679,7 +786,7 @@ def main() -> None:
     if sys.argv[1:2] == ["other"]:
         return show_other(Path(sys.argv[2]), Path(sys.argv[3]), [Path(file) for file in sys.argv[4:]])
     if sys.argv[1:2] == ["notices"]:
-        return show_notices(Path(sys.argv[2]), Path(sys.argv[3]))
+        return show_notices(*map(Path, sys.argv[2:5]))
     for scale in (1, 1.5):
         print(f"-- a screen of scale {scale}")
         with tempfile.TemporaryDirectory(prefix="sofya-") as home:

@@ -11,6 +11,7 @@ use crate::{
     calls::Heard,
     far::{self, machine_of},
     notice::{self, Notice, Room},
+    system,
     tab::{AppEvent, one_line},
     view::View,
 };
@@ -80,19 +81,23 @@ impl App {
         let calls: Vec<_> = calls.into_iter().filter_map(|(pane, what)| self.call(pane, &what)).collect();
         for notice in said.into_iter().chain(calls) {
             self.board.add(notice, now);
-            self.show_notice(now);
         }
-        self.show_notice(now); // one that waited
+        if self.board.sends(now) {
+            let proxy = self.proxy.clone();
+            // It fails when the app is leaving, and then nothing shows any more.
+            system::answer(Room::now, move |room| drop(proxy.send_event(AppEvent::Looked(room))));
+        }
         let signs = self.calls.signs();
         self.windows.iter_mut().for_each(|window| window.show_signs(&signs));
     }
 
     /// Shows what there is to show, if the screen is its user's alone.
-    fn show_notice(&mut self, now: Instant) {
-        let Some((notice, loud)) = self.board.take(Room::now, now) else { return };
-        notice::show(&notice, loud);
-        if notice.calls {
-            self.windows.first().into_iter().for_each(TerminalWindow::jump);
+    pub(super) fn show_notice(&mut self, room: Room) {
+        for (notice, loud) in self.board.take(room, Instant::now()) {
+            notice::show(&notice, loud);
+            if notice.calls {
+                self.windows.first().into_iter().for_each(TerminalWindow::jump);
+            }
         }
     }
 

@@ -43,7 +43,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 42] = [
+const SHORTCUTS: [(Shortcut, &str); 43] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -68,6 +68,7 @@ const SHORTCUTS: [(Shortcut, &str); 42] = [
     (Shortcut::Close, "close the tab, whose shell goes on"),
     (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
     (Shortcut::End, "end the shell of the tab"),
+    (Shortcut::Quit, "quit; the next time the windows are back with their tabs"),
     (Shortcut::Tab(0), "to that tab"),
     (Shortcut::Tab(usize::MAX), "to the last tab"),
     (Shortcut::NextTab, "to the next tab"),
