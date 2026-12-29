@@ -4,6 +4,7 @@
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
 // `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
+// `copied` has a file of that name say what text is in it.
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
@@ -159,6 +160,10 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"copy"]) {
             [clipboard() clearContents];
             [clipboard() setString:words[1] forType:NSPasteboardTypeString];
+        } else if ([words[0] isEqual:@"copied"]) {
+            NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
+            NSString *text = [clipboard() stringForType:NSPasteboardTypeString] ?: @"";
+            [text writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         } else if ([words[0] isEqual:@"copy-file"]) {
             put_file(clipboard(), [line substringFromIndex:10]);
         } else if ([words[0] isEqual:@"copy-picture"]) {

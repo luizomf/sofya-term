@@ -72,6 +72,12 @@ Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, bef
 at once, and then zsh reads your files as always. It has zsh mark where each command begins and ends, with its code
 (OSC 133), where its prompt is, when it wants the rest of a line, and whether a `!` brings back older commands. None of your files change, and what the shell starts sees nothing of it.
 
+## What another machine copies
+
+A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
+any program in a terminal may, and nothing tells you. It never hears what was there. Out of sight it can't. Look at what you paste
+into a shell.
+
 ## Files for another machine
 
 What you paste or drop into a tab of another machine [goes there](using.md#in-a-tab-of-another-machine). Only you can begin that, with

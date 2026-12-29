@@ -6,6 +6,7 @@
 mod calls;
 mod come;
 mod conversations;
+mod copied;
 mod ends;
 mod far;
 mod fence;

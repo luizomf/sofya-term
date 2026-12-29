@@ -377,6 +377,19 @@ fn more_windows_than_a_connection_takes_all_show() {
     assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), "%15");
 }
 
+/// As much as a long answer of an agent has.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn what_a_program_copies_there_is_in_the_clipboard_of_here_whole() {
+    let (mut app, _way) = open("m-copy");
+    app.go(true, "bash", "bash");
+    app.until_names("there", &["home@1"]);
+    app.heard("bash", "seq 20000 > lines");
+    app.say("text printf '\\033]52;c;%s\\007' $(base64 -w 0 lines)");
+    let lines: Vec<_> = (1..=20_000).map(|line| line.to_string()).collect();
+    app.until_clipboard_has(&(lines.join("\n") + "\n"));
+}
+
 /// By the connection of the tab, while somebody types in it.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]

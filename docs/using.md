@@ -432,7 +432,8 @@ there it waits for you. **Inside tmux the question never comes**, in Sofya or an
 tmux says that it tells pastes apart, and then types them into whatever is in the pane. Read what
 you paste into `sh` or an old ssh there.
 
-A program can write to the clipboard (OSC 52), as tmux does, and never read it.
+A program can write to the clipboard (OSC 52), as tmux does, and never read it. In a tab of another machine
+that's [the clipboard of the one where you sit](#what-you-copy-in-a-tab-of-another-machine).
 
 ### In a tab of another machine
 
@@ -462,6 +463,20 @@ Claude Code does, gets the one that you see.
   you had open there are fine as they are.
 
 An `ssh` that you typed in a tab of here is none of this: there a file is still its path on this machine. Type `sofya` at its prompt first.
+
+### What you copy in a tab of another machine
+
+It's in the clipboard of the machine where you sit, ready for Command V: what you select there, with Command C, and what a program
+there copies by the terminal (OSC 52) while its tab is the one that shows. Claude Code does that by itself, both for what you select in it and for
+`/copy`. So does tmux with what you copy in it, unless `set-clipboard` is `off`; for what a program inside of tmux copies it has to be `on`.
+
+A command that copies, such as `pbcopy` or `wl-copy`, has the clipboard of the machine where it runs, as in any ssh. So does an agent
+that copies something with one. To have that here:
+
+- Ask the agent for the text in its answer, and copy it from there.
+- At a prompt, `printf '\033]52;c;%s\007' "$(base64 < notes.txt | tr -d '\n')"` gives the terminal a file.
+- Neovim copies with such a command if it finds one, unless it's [told to use OSC 52](https://neovim.io/doc/user/provider.html#clipboard-osc52).
+  That's right in the tabs of here too. Tell it so only for copying: no program hears from Sofya what's in the clipboard.
 
 ## Links
 
