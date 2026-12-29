@@ -7,6 +7,7 @@ use sofya_wire::Rgb;
 
 use super::rows::{Entry, Group, Item, Row, Rows};
 use crate::{
+    calls::Sign,
     font::Image,
     keys::HINTS,
     label::{Cut, Labels},
@@ -83,6 +84,10 @@ const TITLE_OF_CHOSEN: f32 = 0.75;
 
 const HINT: &str = "Session, window or folder";
 const ASLEEP: &str = "Z";
+/// Of an agent: it needs its user, it ended and they have yet to see that, and it works.
+const NEEDS: &str = "●";
+const ENDED: &str = "✓";
+const WORKS: &str = "…";
 
 /// What a screen's panel is drawn with. It's kept after the panel closes, or its letters would take another place
 /// among those of the terminal each time.
@@ -352,11 +357,17 @@ fn length_in_line(entry: &Entry, all_asleep: bool, starts: bool, look: &Look) ->
     length
 }
 
-/// What goes before a window: what happened there since somebody was, or that it sleeps. When all of a line does,
-/// that's said once, before the session's name.
+/// What goes before a window: what an agent there wants, what happened since somebody was there, or that it sleeps. Of two,
+/// the one that its user has more to do about. When all of a line sleeps, that's said once, before the session's name.
 const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
-    if entry.rang {
+    if matches!(entry.sign, Some(Sign::Needs)) {
+        Some(NEEDS)
+    } else if matches!(entry.sign, Some(Sign::Ended)) {
+        Some(ENDED)
+    } else if entry.rang {
         Some("🔔")
+    } else if matches!(entry.sign, Some(Sign::Works)) {
+        Some(WORKS)
     } else if entry.printed {
         Some("✚")
     } else if !entry.awake && !all_asleep {
@@ -369,7 +380,11 @@ const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
 /// In the column of the marks that starts at `left`, halfway down by what's drawn: a sign of another font sits
 /// wherever that font likes.
 fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
-    let color = tint(if mark == ASLEEP { FAINT } else { 1.0 });
+    let color = match mark {
+        NEEDS => found(), // the only one with a color
+        ASLEEP | WORKS => tint(FAINT),
+        _ => tint(1.0),
+    };
     let baseline = look.small.baseline(y, high);
     let mut marks = look.small.center(mark, [left, left + look.far(MARK)], baseline, color);
     for drawn in &mut marks {
@@ -959,6 +974,21 @@ mod tests {
         assert_eq!(plan.find(&rows, [side + 40, line[1] + 2]), None, "a name is not to click");
     }
 
+    #[test]
+    fn a_window_has_the_mark_that_its_user_has_most_to_do_about() {
+        let entry = |sign, rang, printed| Entry { sign, rang, printed, awake: true, ..Entry::default() };
+        for (entry, mark) in [
+            (entry(Some(Sign::Needs), true, true), Some(NEEDS)),
+            (entry(Some(Sign::Ended), true, true), Some(ENDED)),
+            (entry(Some(Sign::Works), true, true), Some("🔔")),
+            (entry(Some(Sign::Works), false, true), Some(WORKS)),
+            (entry(None, false, true), Some("✚")),
+            (entry(None, false, false), None),
+        ] {
+            assert_eq!(mark_of(&entry, false), mark);
+        }
+    }
+
     /// A sign of another font is drawn with another stroke, and where that font likes. Those that the panel writes
     /// are of the system's own font, or here with why not.
     #[test]
@@ -970,11 +1000,13 @@ mod tests {
         let mut look = Look::new(2.0);
         let mut rows = rows(&[(3, true), (2, false)]);
         let mut all = vec![];
-        for (pane, rang) in [(1, true), (2, false)] {
-            let entry = Entry { pane, number: pane as usize, awake: true, rang, printed: !rang, ..Entry::default() };
+        let signs = [None, None, Some(Sign::Needs), Some(Sign::Ended), Some(Sign::Works)];
+        for (pane, sign) in (1..).zip(signs) {
+            let (rang, printed) = (pane == 1, pane == 2);
+            let entry = Entry { pane, number: pane as usize, awake: true, rang, printed, sign, ..Entry::default() };
             all.push(entry);
         }
-        all.push(Entry { pane: 3, number: 3, ..Entry::default() });
+        all.push(Entry { pane: 6, number: 6, ..Entry::default() });
         rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all }]);
         rows.sort();
         let plan = Plan::new(&rows, 1000, &look);
@@ -1007,10 +1039,10 @@ mod tests {
             let height = look.px(ROW);
             let top = frame.list[0] + look.px(PADDING[1]);
             let column = frame.area[0] + look.px(PADDING[0]);
-            for (row, sign) in ["🔔", "✚", ASLEEP].into_iter().enumerate() {
-                // Two rows on top, the line across, and the line that sleeps.
-                let line = 2 * height + look.px(BETWEEN) + look.px(ROW_ASLEEP) / 2;
-                let middle = top + [height / 2, height + height / 2, line][row];
+            for (row, sign) in (0..).zip(["🔔", "✚", NEEDS, ENDED, WORKS, ASLEEP]) {
+                // Those on top, the line across, and the line that sleeps.
+                let line = 5 * height + look.px(BETWEEN) + look.px(ROW_ASLEEP) / 2;
+                let middle = top + if row < 5 { row * height + height / 2 } else { line };
                 // Not the corners of the row that the cursor is on.
                 let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
                 let drawn = painted.iter().find(|mark| {

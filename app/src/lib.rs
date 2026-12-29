@@ -14,6 +14,7 @@ use std::{
         OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
+    time::Duration,
 };
 
 use block2::RcBlock;
@@ -26,6 +27,7 @@ use objc2_app_kit::{
     NSApplication, NSApplicationTerminateReply as Answer, NSEvent, NSEventMask, NSEventModifierFlags as Flags,
     NSWorkspace, NSWorkspaceDidWakeNotification,
 };
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
 
 pub use question::ask;
@@ -80,6 +82,14 @@ pub fn when_it_wakes(tell: impl Fn() + 'static) {
     // SAFETY: with no queue the block runs where the notice is posted, which for this one is the main thread.
     let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(woke), None, None, &tell) };
     mem::forget(observer); // for as long as the app runs
+}
+
+/// How long nobody has touched this Mac, by its keyboard, its mouse or anything else.
+#[must_use]
+pub fn untouched() -> Duration {
+    const ANY: CGEventType = CGEventType(u32::MAX);
+    let seconds = CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::CombinedSessionState, ANY);
+    Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
 
 /// Sets the handler of shortcuts for when no window has the keyboard: `take` gets the letters that come with

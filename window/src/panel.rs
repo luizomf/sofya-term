@@ -27,6 +27,7 @@ use winit::{
 };
 
 use crate::{
+    calls::Sign,
     far,
     keys::Shortcut,
     link::News,
@@ -170,7 +171,7 @@ impl Panel {
             drawn: None,
         });
         self.take(panes, tabs, list, hear);
-        self.follow(tabs, here);
+        self.follow(tabs, here, &HashMap::new());
         self.sort();
     }
 
@@ -275,7 +276,7 @@ impl Panel {
     }
 
     /// Takes how the windows are by now. Returns whether anything of it shows.
-    pub fn follow(&mut self, tabs: &[Tab], here: u32) -> bool {
+    pub fn follow(&mut self, tabs: &[Tab], here: u32, signs: &HashMap<u32, Sign>) -> bool {
         let Some(open) = &mut self.open else { return false };
         (open.followed, open.due) = (Some(Instant::now()), None);
         let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
@@ -300,6 +301,7 @@ impl Panel {
                 away: machine(pane).is_some_and(|(_, is_away)| *is_away),
                 rang: found.is_some_and(|(view, _)| view.rang),
                 printed: found.is_some_and(|(view, _)| view.printed),
+                sign: signs.get(&pane.number).copied(),
                 here: pane.number == here,
                 visited: pane.visited,
             }
@@ -926,7 +928,7 @@ mod tests {
         assert!(!stage.panel.is_time(now + Duration::from_millis(50)));
         assert_eq!(stage.panel.due(), Some(due), "and another one doesn't put it off");
         assert!(stage.panel.is_time(due));
-        stage.panel.follow(&stage.tabs, 3);
+        stage.panel.follow(&stage.tabs, 3, &HashMap::new());
         assert_eq!(stage.panel.due(), None, "nothing waits");
     }
 
@@ -1023,7 +1025,7 @@ mod tests {
         assert!(pane <= 3);
         stage.panes.retain(|pane| pane.number > 3);
         stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
-        assert!(stage.panel.follow(&[], 0));
+        assert!(stage.panel.follow(&[], 0, &HashMap::new()));
         assert_eq!(stage.panel.click(false), Wish::Nothing, "another one moved there");
         assert!(stage.panel.point(at));
         assert!(matches!(stage.panel.click(false), Wish::Go { pane: 4.., .. }));

@@ -71,7 +71,8 @@ What the window asks of the system goes by `system.rs`, and letters by `typeface
 same names in them. Something new that only a system can do gets a function in both, even if one of them does nothing.
 
 The app outlives its windows: `app.rs` has them all, and grants the `Wish` that one asks for. `door.rs` hears from a
-`sofya` that somebody types, and `build.rs` knows when a new build took the place of the one that runs.
+`sofya` that somebody types, and `build.rs` knows when a new build took the place of the one that runs. `calls.rs` decides when an agent is
+reason to call the user, with no window and no clock.
 
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.

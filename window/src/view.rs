@@ -108,7 +108,7 @@ pub struct View {
 
 /// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
 /// milliseconds.
-const MOMENT: Duration = Duration::from_millis(100);
+pub const MOMENT: Duration = Duration::from_millis(100);
 /// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
 const CUTS: u32 = 3;
 

@@ -16,7 +16,8 @@ use machines::{Then, Wait};
 use rustix::process::{Pid, getppid};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
-use sofya_panes::{List, Pane};
+use sofya_panes::{List, Pane, index, is_plain};
+use sofya_wire::Details;
 use winit::{
     application::ApplicationHandler,
     event::{StartCause, WindowEvent},
@@ -27,6 +28,7 @@ use winit::{
 use crate::{
     Outcome, back,
     build::Build,
+    calls::{self, Calls},
     door::{self, Ask, Caller, door},
     far::{self, machine_of},
     keys::{Shortcut, without_window},
@@ -41,13 +43,17 @@ use crate::{
     settings,
     shells::Shells,
     system,
-    tab::{AppEvent, Tab},
+    tab::{AppEvent, Tab, one_line},
+    view::{MOMENT, View},
     window::TerminalWindow,
 };
 
 /// After the list changed, for what else is about to: many windows may end at once, and a server makes its
 /// socket a moment before it answers there.
 const TOGETHER: Duration = Duration::from_millis(20);
+
+/// A Mac that nobody touched for so long makes no sound: its user is asleep, or in another room.
+const EMPTY_ROOM: Duration = Duration::from_mins(30);
 
 /// A window of this machine, whichever.
 const HERE: u32 = 0;
@@ -139,6 +145,8 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         stale: false,
         error: None,
         damaged: HashSet::new(),
+        calls: Calls::default(),
+        followed: HashSet::new(),
     };
     events.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
@@ -179,6 +187,10 @@ struct App {
     error: Option<Box<dyn std::error::Error>>,
     /// The panes that can't be read, and that the user was told of.
     damaged: HashSet<u32>,
+    /// What agents do for the user, in any window.
+    calls: Calls,
+    /// The panes of this machine that tell of it.
+    followed: HashSet<u32>,
 }
 
 impl App {
@@ -407,8 +419,84 @@ impl App {
     /// Takes the list as it is now.
     fn refresh(&mut self, asked: bool) -> Outcome<()> {
         let panes = self.read_list()?;
+        self.follow_agents(&panes);
         self.follow_list(&panes, asked);
         Ok(())
+    }
+
+    /// Hears what the program in each window that is awake does, with a tab or without one.
+    fn follow_agents(&mut self, panes: &[Pane]) {
+        for (pane, details) in self.list.details() {
+            self.hear_agent(pane, details);
+        }
+        for number in panes.iter().map(|pane| pane.number).filter(|pane| machine_of(*pane).is_none()) {
+            if self.followed.contains(&number) {
+                continue;
+            }
+            let proxy = self.proxy.clone();
+            // It fails when the app is leaving, and nobody is left to call.
+            let tell = move |details| drop(proxy.send_event(AppEvent::Does(number, details)));
+            match calls::follow(self.list.here(), number, tell) {
+                Ok(true) => drop(self.followed.insert(number)),
+                Ok(false) => {}
+                Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
+            }
+        }
+    }
+
+    fn hear_agent(&mut self, pane: u32, details: Option<Details>) {
+        match details {
+            Some(details) => self.calls.hear(pane, details, Instant::now()),
+            None => self.calls.forget(pane),
+        }
+    }
+
+    /// Whether this link is of a window whose program says how it is, and has said it.
+    fn is_of_agent(&self, link: u64) -> bool {
+        let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
+        view.is_some_and(|view| self.calls.speaks_for(view.pane.number))
+    }
+
+    /// Takes what its user did in the windows: what they gave to an agent, and what they had in front of them.
+    fn note_hands(&mut self) {
+        for window in &mut self.windows {
+            for pane in window.take_left() {
+                self.calls.see(pane, Instant::now());
+            }
+            for pane in window.take_given() {
+                self.calls.give(pane, Instant::now());
+            }
+        }
+    }
+
+    /// Calls its user for the agents that ended or need them, where nobody looks, and marks those.
+    fn look_after_agents(&mut self) {
+        self.note_hands();
+        let eyes = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
+        for (pane, what) in self.calls.look(&eyes, Instant::now()) {
+            self.call(pane, &what);
+        }
+        let signs = self.calls.signs();
+        self.windows.iter_mut().for_each(|window| window.show_signs(&signs));
+    }
+
+    /// Tells its user what an agent there wants. The window may have no tab, and then nothing here knows what it's called.
+    fn call(&self, pane: u32, what: &str) {
+        let panes = self.list.read().unwrap_or_default();
+        let Some(pane) = panes.iter().find(|one| one.number == pane) else { return };
+        let mut view = View::new(pane.clone());
+        let known = self.list.known(pane.number);
+        let status = known.as_ref().and_then(|known| known.status.clone());
+        if let Some(status) = status.or_else(|| self.list.status_within(pane.number, MOMENT)) {
+            view.note(status);
+        }
+        let named = || format!("{}:{} · {}", far::name(&pane.session), index(&panes, pane), view.label());
+        let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
+        let place = known.map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
+        let title = view.own_title().unwrap_or_default();
+        let loud = system::untouched() < EMPTY_ROOM;
+        system::notify(&pane.number.to_string(), &place, title, &one_line(what), loud);
+        self.windows.first().into_iter().for_each(TerminalWindow::jump);
     }
 
     /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells
@@ -688,7 +776,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.open_door();
             self.watch_list();
             self.watch_network();
-            let opened = self.begin(events);
+            let opened = self.begin(events).and_then(|()| self.refresh(false));
             self.settle(events, opened);
         }
     }
@@ -701,6 +789,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let went = from.map_or(Ok(()), |from| self.come(events, from, token, ssh.as_deref()));
                 self.settle(events, went);
             }
+            // It's told in another way, or not at all.
+            AppEvent::Link(link, News::Bell | News::Notice(_)) if self.is_of_agent(link) => {}
             AppEvent::Link(link, news) => {
                 let over = matches!(news, News::Over(_));
                 let mut news = Some(news);
@@ -715,6 +805,13 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Far(told) => self.hear_far(events, told),
+            AppEvent::Does(pane, Some(details)) => self.hear_agent(pane, Some(details)),
+            AppEvent::Does(pane, None) => {
+                self.followed.remove(&pane);
+                self.hear_agent(pane, None);
+                let followed = self.refresh(false); // it may have another server by now
+                self.settle(events, followed);
+            }
             AppEvent::Listed => {
                 let followed = self.refresh(false);
                 self.settle(events, followed);
@@ -727,8 +824,10 @@ impl ApplicationHandler<AppEvent> for App {
             // macOS brings the app to the front by itself, but not the right window.
             AppEvent::Called(pane) => {
                 self.windows.iter_mut().for_each(TerminalWindow::leave_panel);
+                let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
+                let from = used.or_else(|| self.windows.last()).map(|window| window.view().pane.number);
                 // It may have ended meanwhile, and then there's nothing to show or to say.
-                let _ = pane.parse().map(|pane| self.show(events, pane, None));
+                let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
             AppEvent::Dropped(id, pieces) => {
@@ -779,7 +878,9 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         self.save();
-        let next: Option<Instant> = self.windows.iter().filter_map(TerminalWindow::next_wake).min();
+        self.look_after_agents();
+        let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
+        let next: Option<Instant> = windows.chain(self.calls.due()).min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -798,7 +899,10 @@ impl ApplicationHandler<AppEvent> for App {
         if self.rising == Some(id) && window.raise() {
             self.rising = None;
         }
-        match window.handle(event) {
+        let wish = window.handle(event);
+        self.note_hands();
+        let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
+        match wish {
             Some(Wish::Close) => {
                 let closed = window.close();
                 self.keep_closed(closed);

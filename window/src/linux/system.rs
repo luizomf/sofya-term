@@ -32,7 +32,7 @@ use winit::{
 };
 
 pub use canvas::{Canvas, FORMAT, Fate};
-pub use desktop::{notify, when_clicked, when_it_wakes};
+pub use desktop::{notify, untouched, when_clicked, when_it_wakes};
 pub use grip::Grip;
 pub use picture::copied_picture;
 use pieces::pieces;
@@ -174,7 +174,7 @@ pub fn open(target: Target) -> io::Result<ExitStatus> {
 /// Says what went wrong to who opened the app from a menu: nobody reads what is printed there.
 pub fn show_error(error: &str) {
     if !io::stderr().is_terminal() {
-        notify("", "Sofya", "", error);
+        notify("", "Sofya", "", error, true);
     }
 }
 

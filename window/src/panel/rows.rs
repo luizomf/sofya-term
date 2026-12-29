@@ -14,6 +14,7 @@ use std::{
 };
 
 use super::find::{Match, Order, find, find_with_folder};
+use crate::calls::Sign;
 
 /// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub struct Entry {
     pub away: bool,
     pub rang: bool,
     pub printed: bool,
+    /// What an agent there does for its user.
+    pub sign: Option<Sign>,
     /// The user is in it.
     pub here: bool,
     /// As in the list: when somebody last went to it.

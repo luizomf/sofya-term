@@ -69,6 +69,7 @@ impl TerminalWindow {
         let tell = teller(&self.proxy);
         let hear = move |id, news| tell(AppEvent::Link(id, news));
         self.panel.open(how, panes, &self.tabs, self.view().pane.number, &self.list, hear);
+        self.panel.follow(&self.tabs, self.view().pane.number, &self.signs);
         self.show_panel();
     }
 
@@ -185,7 +186,9 @@ impl TerminalWindow {
 
     /// Shows in the panel how the windows are: at once if it's `now`, or else when it's time.
     pub(super) fn tell_panel(&mut self, now: bool) {
-        if (now || self.panel.is_time(Instant::now())) && self.panel.follow(&self.tabs, self.view().pane.number) {
+        if (now || self.panel.is_time(Instant::now()))
+            && self.panel.follow(&self.tabs, self.view().pane.number, &self.signs)
+        {
             self.show_panel();
         }
     }

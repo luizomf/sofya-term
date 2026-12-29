@@ -7,6 +7,7 @@
 mod panel;
 
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, LineWriter, Write},
     mem,
@@ -34,6 +35,7 @@ use winit::{
 use crate::{
     Outcome,
     app::Wish,
+    calls::Sign,
     chrome::{Chrome, Touch},
     coming::Coming,
     create,
@@ -54,7 +56,7 @@ use crate::{
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
-    still::Rows,
+    still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
     theme::mix,
@@ -155,6 +157,13 @@ pub struct TerminalWindow {
     /// While it goes back to full screen: when to see whether it did, and how often it tried.
     entering: Option<(Instant, u32)>,
     last_key: Instant,
+    /// When its user last did something in it, or went to what it shows.
+    touched: Instant,
+    /// The windows that got an Enter from its user, until the app takes them.
+    given: Vec<u32>,
+    /// Those that they had in front of them, and left. The same.
+    left: Vec<u32>,
+    signs: HashMap<u32, Sign>,
     composing: String,
     pace: Option<LineWriter<File>>,
     /// The part of a column and of a line the wheel has moved so far.
@@ -250,6 +259,10 @@ impl TerminalWindow {
             area: None,
             entering: saved.full_screen.then_some((now, 0)),
             last_key: now,
+            touched: now,
+            given: vec![],
+            left: vec![],
+            signs: HashMap::new(),
             composing: String::new(),
             pace: None,
             wheel: [0.0; 2],
@@ -316,6 +329,7 @@ impl TerminalWindow {
         if self.coming.takes(pane) {
             self.coming.hold(request);
         } else if let Some(request) = self.sendings.hold(pane, request) {
+            self.note_enter(&request);
             self.send(&request);
             self.show_notice(); // what went wrong before was read
         }
@@ -384,9 +398,58 @@ impl TerminalWindow {
         }) {
             for request in requests {
                 view.send(request);
+                if keys::is_enter(request) {
+                    self.given.push(view.pane.number); // it's theirs, though it waited
+                }
             }
         }
         self.show_notice();
+    }
+
+    /// What comes of an Enter is for whoever pressed it: see `calls.rs`.
+    fn note_enter(&mut self, request: &Request) {
+        if keys::is_enter(request) {
+            self.given.push(self.view().pane.number);
+        }
+    }
+
+    pub fn take_given(&mut self) -> Vec<u32> {
+        mem::take(&mut self.given)
+    }
+
+    pub fn take_left(&mut self) -> Vec<u32> {
+        mem::take(&mut self.left)
+    }
+
+    fn note_leaving(&mut self) {
+        self.left.extend(self.eyes().map(|(pane, _)| pane));
+    }
+
+    /// The window that somebody has in front of them, and when they last did something here. None if they're elsewhere.
+    pub fn eyes(&self) -> Option<(u32, Instant)> {
+        (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.view().pane.number, self.touched))
+    }
+
+    /// Shows what agents do, in the windows where there's something to say of that.
+    pub fn show_signs(&mut self, signs: &HashMap<u32, Sign>) {
+        if self.signs != *signs && !self.is_empty() {
+            self.signs.clone_from(signs);
+            self.name(false);
+        }
+    }
+
+    /// The window that shows needs no bell while its user is there.
+    fn clear_bell(&mut self) {
+        let focused = self.is_focused();
+        let rang = focused && mem::take(&mut self.view_mut().rang);
+        if rang || self.signs.contains_key(&self.view().pane.number) {
+            self.name(false);
+        }
+    }
+
+    /// The icon in the Dock jumps once, unless a window of ours has the keyboard.
+    pub fn jump(&self) {
+        self.window.request_user_attention(Some(UserAttentionType::Informational));
     }
 
     /// Its user asked another machine for a window, and types for it from now on.
@@ -403,6 +466,7 @@ impl TerminalWindow {
     pub fn take_typed(&mut self, typed: &[Request]) {
         self.coming.go_on(self.view().pane.number);
         for request in typed {
+            self.note_enter(request);
             self.send(request);
         }
     }
@@ -512,6 +576,7 @@ impl TerminalWindow {
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
         }
+        self.note_leaving();
         if self.is_focused() {
             self.send(&Request::Focus(false));
         }
@@ -540,6 +605,7 @@ impl TerminalWindow {
         self.note_visit();
         self.wheel = [0.0; 2];
         self.last_key = Instant::now(); // so that the cursor shows at once
+        self.touched = self.last_key;
         self.stale = true;
         self.point_out(None);
         self.follow();
@@ -564,11 +630,24 @@ impl TerminalWindow {
         let title = self.tab().label(&self.host);
         self.window.set_title(&if self.view().rang { format!("{title} 🔔") } else { title });
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
+        let here = self.eyes().map(|(pane, _)| pane);
+        let calls = |view: &View| {
+            let pane = view.pane.number;
+            Some(pane) != here && self.signs.get(&pane).is_some_and(|sign| sign.calls())
+        };
+        let tab = |tab: &Tab| {
+            let target = tab.target(&self.host);
+            Target { rang: target.rang || tab.views.iter().any(calls), ..target }
+        };
+        let window = |view: &View| {
+            let target = view.target();
+            Target { rang: target.rang || calls(view), ..target }
+        };
         let rows = Rows {
-            tabs: self.tabs.iter().map(|tab| tab.target(&self.host)).collect(),
+            tabs: self.tabs.iter().map(tab).collect(),
             tab: self.tab().id,
             session: named.map_or_default(|tab| far::name(&tab.session).into()),
-            windows: named.map_or_default(|tab| tab.views.iter().map(View::target).collect()),
+            windows: named.map_or_default(|tab| tab.views.iter().map(window).collect()),
             window: self.view().pane.number.into(),
         };
         if self.chrome.name(rows, asked) {
@@ -789,8 +868,7 @@ impl TerminalWindow {
             News::Bell if !here => {
                 view.rang = true;
                 if self.focus != Focus::New && view.limiter.may_ring(Instant::now()) {
-                    // The Dock's icon jumps once, unless another window of ours has the keyboard.
-                    self.window.request_user_attention(Some(UserAttentionType::Informational));
+                    self.jump();
                 }
                 self.name(false);
             }
@@ -833,7 +911,7 @@ impl TerminalWindow {
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
-        system::notify(&view.pane.number.to_string(), title, own, &body);
+        system::notify(&view.pane.number.to_string(), title, own, &body, true);
     }
 
     /// What was dragged into the window is for whoever has the keyboard.
@@ -898,6 +976,7 @@ impl TerminalWindow {
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
+        self.touched = if is_by_hand(&event) { Instant::now() } else { self.touched };
         let touch = self.chrome.touch(&event);
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
@@ -948,13 +1027,12 @@ impl TerminalWindow {
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    self.note_leaving();
                     self.stale = true; // where it is, too: it may crash later
                     self.wait_for_key(false);
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
-                if focused && mem::take(&mut self.view_mut().rang) {
-                    self.name(false);
-                }
+                self.clear_bell();
                 self.last_key = Instant::now();
                 self.send(&Request::Focus(focused));
                 self.window.request_redraw();
@@ -1556,6 +1634,19 @@ fn teller(proxy: &EventLoopProxy<AppEvent>) -> impl Fn(AppEvent) + Clone + Send 
     move |told| {
         let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
     }
+}
+
+/// Whether somebody is there, to do this.
+const fn is_by_hand(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::KeyboardInput { is_synthetic: false, .. }
+            | WindowEvent::Ime(Ime::Commit(_) | Ime::Preedit(..))
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::Focused(true)
+    )
 }
 
 /// Never zero, which nothing can be painted on.

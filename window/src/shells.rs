@@ -10,7 +10,7 @@ use std::{
 
 use sofya_cli::{Hop, Order};
 use sofya_panes::{List, Pane, Start, check_session, free_session, name_after};
-use sofya_wire::{Status, VERSIONS};
+use sofya_wire::{Details, Status, VERSIONS};
 
 use crate::{
     Outcome,
@@ -102,6 +102,11 @@ impl Shells {
     /// Of the machine of this one, how it is there. None if it's here.
     pub fn known(&self, pane: u32) -> Option<Known> {
         self.far.as_ref()?.known(pane)
+    }
+
+    /// What the windows of the other machines do: see `Far::details`.
+    pub fn details(&self) -> Vec<(u32, Option<Details>)> {
+        self.far.as_ref().map_or_default(Far::details)
     }
 
     pub fn read(&self) -> io::Result<Vec<Pane>> {

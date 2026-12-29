@@ -9,6 +9,7 @@
 - [Search](#search)
 - [Paste and drop](#paste-and-drop)
 - [Links](#links)
+- [When an agent needs you](#when-an-agent-needs-you), or ended its turn, in a window that you aren't looking at
 - [Notifications and progress](#notifications-and-progress)
 - [Images](#images)
 - [tmux](#tmux)
@@ -296,7 +297,8 @@ the list twice. A search shows a row for each window that it finds.
 
 A tab that is only a terminal is there by what runs in it, with its folder. Blue is the window where you are. The marks
 are in a column at the left: 🔔 a window that rang, ✚ one that printed something since you were there, and `Z` what
-sleeps. Below the line it's said once, before the name of the session; a click on it goes to the window there that you
+sleeps. Those of [an agent](#when-an-agent-needs-you) that you gave something to are ● it needs you, ✓ it ended and you
+haven't been there since, and … it works. A window has one mark, that of what you have most to do about. Below the line it's said once, before the name of the session; a click on it goes to the window there that you
 used last. Looking wakes nothing, and only the window where you go wakes.
 
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet.
@@ -421,6 +423,38 @@ With Command down, a link shows where it goes, and a click opens it. Links whose
 (`example.com/page`) and end as few files do: `docs.rs/x` doesn't. Only sites (`http`, `https`), email
 addresses (`mailto`) and files open, and a file is only shown in its folder. A link of any other kind does
 nothing.
+
+## When an agent needs you
+
+Give something to an agent such as Claude Code, and go do something else. When it asks you something or ends its turn, Sofya
+calls: macOS shows a notification with a sound, the panel marks the window, and its tab, if it has one, gets a 🔔. A click on the
+notification goes there. It's the same for a window of [another machine](#other-machines) that has a tab here, and for one with no
+tab.
+
+It calls once for each thing, and only for what's yours:
+
+| | |
+| --- | --- |
+| It asks something: a permission, a question, to sign in | calls at once |
+| It ended its turn, or failed, a minute or more after your last Enter there | calls at once |
+| The same, sooner than that | only the marks |
+| You have that window in front of you | nothing, unless you touch neither the keyboard nor the mouse there for two minutes after it stopped: then you're somewhere else, and it calls |
+| Something that a command typed there, as another agent does with `sofya type`, or began with `sofya new-window` | nothing: it's for whoever typed it |
+| A build, or any other program that doesn't say how it is | nothing: it can ring by itself, as in `just test; printf '\a'` |
+| You stopped it with Escape | nothing |
+
+What's yours is what began with an Enter of your own, in this app. So with the same window in a tab on two Macs, the one where you
+typed calls. A Mac that nobody touched for half an hour shows the notification without a sound. The rest is for macOS to
+decide: a Focus, such as Sleep, keeps Sofya quiet, and System Settings, Notifications has its sound.
+
+An agent says how it is with OSC 7501. Claude Code does it by itself, and since it also notifies a while after it stops, Sofya leaves that one out: you
+have heard. Some things to know:
+
+- An agent isn't done while something that it began still runs in the background, and calls when all of it has ended. With a server
+  that stays up it never says that it's done, though it still calls to ask.
+- An app that you quit forgets what was yours, until your next Enter there.
+- A window from before Sofya had [commands for scripts](#scripts-and-agents) says nothing until it sleeps and wakes, and another machine needs a
+  Sofya that knows of this too.
 
 ## Notifications and progress
 

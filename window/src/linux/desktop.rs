@@ -6,6 +6,7 @@ use std::{
     path::Path,
     sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use gio::{
@@ -21,6 +22,7 @@ const NOTICES: [&str; 3] =
 const FILES: [&str; 3] =
     ["org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1"];
 const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// In milliseconds: nobody waits for these, and one that hangs would keep a thread.
 const PATIENCE: i32 = 5000;
 /// What a click on a notification does, by the name that the desktop gives it.
@@ -52,23 +54,24 @@ fn call(
     bus.call_sync(Some(name), path, interface, method, Some(with), None, flags, PATIENCE, nobody)
 }
 
-/// Shows a notification, in place of what the same one sent before. A desktop with nothing for that shows none.
-pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str) {
+/// Shows a notification, in place of what the same one sent before, and without a sound unless it's `loud`. A desktop
+/// with nothing for that shows none.
+pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool) {
     let text: Vec<_> = [subtitle, body].into_iter().filter(|part| !part.is_empty()).map(plain).collect();
     let (sender, title, text) = (sender.to_owned(), title.to_owned(), text.join("\n"));
     // The desktop may be slow to answer, and the windows go on.
     thread::spawn(move || {
-        if let Err(error) = send(&sender, &title, &text) {
+        if let Err(error) = send(&sender, &title, &text, loud) {
             eprintln!("what {sender} said is not shown: {}", error.message());
         }
     });
 }
 
-fn send(sender: &str, title: &str, text: &str) -> Result<(), Error> {
+fn send(sender: &str, title: &str, text: &str, loud: bool) -> Result<(), Error> {
     let bus = connect(BusType::Session)?;
     let before = said().get(sender).copied().unwrap_or(0);
     let actions = [CLICK, "Show"];
-    let hints = HashMap::from([("desktop-entry", APP.to_variant())]);
+    let hints = HashMap::from([("desktop-entry", APP.to_variant()), ("suppress-sound", (!loud).to_variant())]);
     let with = ("Sofya", before, APP, title, text, &actions[..], hints, -1_i32).to_variant();
     let answer = call(&bus, NOTICES, "Notify", &with)?;
     if let Some((number,)) = answer.get::<(u32,)>() {
@@ -95,6 +98,23 @@ pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
             tell(sender);
         }
     });
+}
+
+/// How long nobody has touched this machine, as the desktop tells the system. No time at all if it doesn't.
+pub fn untouched() -> Duration {
+    let ask = |what: &str| {
+        let bus = connect(BusType::System).ok()?;
+        let [name, path, _] = LOGINS;
+        let own = ("org.freedesktop.login1.Session", what).to_variant();
+        let answer = call(&bus, [name, &format!("{path}/session/auto"), PROPERTIES], "Get", &own).ok()?;
+        answer.child_value(0).as_variant()
+    };
+    if ask("IdleHint").and_then(|idle| idle.get()) != Some(true) {
+        return Duration::ZERO;
+    }
+    let since = ask("IdleSinceHint").and_then(|since| since.get()).map(Duration::from_micros);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    now.zip(since).map_or(Duration::ZERO, |(now, since)| now.saturating_sub(since))
 }
 
 /// Sets a handler for when this machine wakes: `tell` hears of it each time.

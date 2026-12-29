@@ -6,6 +6,7 @@ use std::{
 };
 
 use sofya_panes::{Pane, session};
+use sofya_wire::Details;
 use winit::window::WindowId;
 
 use crate::{
@@ -30,6 +31,8 @@ const LONGEST: usize = 256;
 pub enum AppEvent {
     /// By the server at the other end of this link.
     Link(u64, News),
+    /// What the program in this pane does. None when its server is gone.
+    Does(u32, Option<Details>),
     /// Something changed in the list, or a server started or ended.
     Listed,
     /// The app was opened again, as by a click in the Dock.

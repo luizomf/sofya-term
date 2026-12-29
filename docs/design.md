@@ -134,6 +134,12 @@ whoever that one was for, the answer says that it may not be theirs. The shell a
 as the end of a report (OSC 7501) that nobody made: that it wants the rest of a line, and that a `!` means something at this
 prompt.
 
+**Whom to call for** is the app's to decide, in `window/src/calls.rs`, which knows no window and no clock either. A server says what its program does
+(`Request::Follow`), and the app follows every window that is awake, with a tab or without one: those here by a connection of their own, and those of
+another machine by its `sofya relay`. Whether that was for the user of this app is something that only the app knows, since an Enter pressed in
+it is theirs and what a command types never passes by there. So the servers have nothing to agree on, and no two apps call for the same thing. That's
+kept in memory alone: after a restart nobody is called for what came before.
+
 Whatever goes to the program leaves by one queue, `outgoing.rs`, each text whole. That's why two that type at once never mix,
 and why the server knows which Enter was whose.
 

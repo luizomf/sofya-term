@@ -5,7 +5,10 @@
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
 // `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
+// What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
+// click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
 #import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
 static void replace(Class class, SEL name, id block) {
@@ -87,6 +90,33 @@ static void put_file(NSPasteboard *board, NSString *path) {
 @implementation Drag
 @end
 
+// Stands for the notifications of macOS, which would ask somebody whether it may, and for a click on one.
+@interface Center : NSObject
+@property(weak) id<UNUserNotificationCenterDelegate> delegate;
+@property(copy) NSString *identifier;
+@end
+
+@implementation Center
+- (void)requestAuthorizationWithOptions:(UNAuthorizationOptions)options completionHandler:(void (^)(BOOL, NSError *))answer {
+    answer(YES, nil);
+}
+- (void)addNotificationRequest:(UNNotificationRequest *)request withCompletionHandler:(void (^)(NSError *))done {
+    UNNotificationContent *content = request.content;
+    NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"called"];
+    FILE *called = fopen(file.fileSystemRepresentation, "a");
+    NSArray *parts = @[request.identifier, content.title, content.subtitle, content.body];
+    fprintf(called, "%s\n", [parts componentsJoinedByString:@"|"].UTF8String);
+    fclose(called);
+}
+- (id)notification { return self; }
+- (id)request { return self; }
+@end
+
+static Center *center(void) {
+    static Center *own;
+    return own = own ?: [Center new];
+}
+
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
@@ -126,6 +156,13 @@ static BOOL type(NSString *line) {
             drag.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
             put_file(drag.draggingPasteboard, [line substringFromIndex:5]);
             [(id)view performDragOperation:(id)drag];
+        } else if ([words[0] isEqual:@"focus"]) {
+            [window.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window]];
+        } else if ([words[0] isEqual:@"answer"]) {
+            Center *click = [Center new];
+            click.identifier = words[1];
+            id<UNUserNotificationCenterDelegate> app = center().delegate;
+            [app userNotificationCenter:(id)center() didReceiveNotificationResponse:(id)click withCompletionHandler:^{}];
         } else if ([words[0] isEqual:@"quit"]) {
             dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
         } else if (![words[0] isEqual:@"prefix"]) {
@@ -165,6 +202,12 @@ __attribute__((constructor)) static void start(void) {
         [[alert messageText] writeToFile:asked atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         return access(leave.fileSystemRepresentation, F_OK) == 0 ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
     });
+    // It takes a bundle to have notifications, and here there's none.
+    replace(NSBundle.class, @selector(bundleIdentifier), ^NSString *(NSBundle *bundle) {
+        return bundle == NSBundle.mainBundle ? @"sofya.test" : bundle.infoDictionary[@"CFBundleIdentifier"];
+    });
+    Class centers = object_getClass(UNUserNotificationCenter.class);
+    replace(centers, @selector(currentNotificationCenter), ^id(id class) { return center(); });
     SEL policy = @selector(setActivationPolicy:);
     BOOL (*set)(id, SEL, NSInteger) = (void *)class_getMethodImplementation(NSApplication.class, policy);
     replace(NSApplication.class, policy, ^BOOL(id app, NSInteger wanted) {

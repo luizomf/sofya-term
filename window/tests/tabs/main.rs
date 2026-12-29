@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
+mod calls;
 mod come;
 mod far;
 mod files;
@@ -50,7 +51,10 @@ impl App {
         let hide = folder.join("hide.dylib");
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hide.m");
         let mut clang = Command::new("clang");
-        clang.args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-o"]).arg(&hide).arg(source);
+        clang
+            .args(["-dynamiclib", "-fobjc-arc", "-framework", "Cocoa", "-framework", "UserNotifications", "-o"])
+            .arg(&hide)
+            .arg(source);
         assert!(clang.status().unwrap().success());
         prepare(&folder);
         let process = Self::start(&folder);

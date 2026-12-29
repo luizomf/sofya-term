@@ -34,14 +34,15 @@ pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     }
 }
 
-/// Shows a notification, in place of what the same one sent before. The first time, macOS asks first.
-pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str) {
+/// Shows a notification, in place of what the same one sent before, with a sound if it's `loud`. The first time, macOS
+/// asks first.
+pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool) {
     let Some(center) = center() else { return };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setSubtitle(&NSString::from_str(subtitle));
     content.setBody(&NSString::from_str(body));
-    content.setSound(Some(&UNNotificationSound::defaultSound()));
+    content.setSound(loud.then(UNNotificationSound::defaultSound).as_deref());
     let sender = NSString::from_str(sender);
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&sender, &content, None);
     // It answers at once when the user already did.
@@ -103,6 +104,6 @@ mod tests {
     fn without_an_app_nothing_happens() {
         assert!(center().is_none());
         when_clicked(|_| ());
-        notify("main", "title", "", "body");
+        notify("main", "title", "", "body", true);
     }
 }

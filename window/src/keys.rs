@@ -229,6 +229,13 @@ pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> R
     }
 }
 
+/// Whether it gives something to do to whoever gets it. With another key down, it's a line break for the agents.
+pub fn is_enter(request: &Request) -> bool {
+    let Request::Key(key) = request else { return false };
+    let is_plain = !(key.shift || key.ctrl || key.alt);
+    is_plain && key.action == Action::Press && ["Enter", "NumpadEnter"].contains(&key.code.as_str())
+}
+
 /// Whether a modifier is, which has these two keys: winit tells of them first, and of it later.
 fn is_down(physical: PhysicalKey, keys: [PhysicalKey; 2], before: bool, action: Action) -> bool {
     if keys.contains(&physical) { action != Action::Release } else { before }

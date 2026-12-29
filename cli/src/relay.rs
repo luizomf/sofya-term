@@ -28,10 +28,11 @@ use std::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
-use sofya_wire::{Inbox, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
 
 use crate::{
     Done, Failure,
@@ -85,6 +86,14 @@ pub struct Window {
     pub awake: bool,
     /// None if it sleeps, or if its server doesn't say.
     pub status: Option<WindowStatus>,
+    /// The same.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    pub details: Option<Details>,
+}
+
+/// None for what a newer build may say.
+fn known<'from, D: Deserializer<'from>>(from: D) -> Result<Option<Details>, D::Error> {
+    Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
 }
 
 /// A `Status`, which may change with the version of the messages. This one doesn't.
@@ -226,6 +235,7 @@ enum Event {
     /// The list may be another.
     Listed,
     Status(u32, Box<Status>),
+    Details(u32, Box<Details>),
     /// Its server is gone.
     Over(u32),
     Answered(Answer),
@@ -252,6 +262,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
+    let mut details: HashMap<u32, Details> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
     let mut stale = true;
@@ -275,7 +286,8 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         let left = until.saturating_duration_since(Instant::now());
         let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
         if !waits {
-            let now = panes.iter().map(|pane| (pane.number, window(pane, awake.get(&pane.number)))).collect();
+            let window = |pane: &Pane| window(pane, awake.get(&pane.number), details.get(&pane.number));
+            let now = panes.iter().map(|pane| (pane.number, window(pane))).collect();
             let news = News { answers: mem::take(&mut answers), ..compare(machine, said.as_ref(), &now) };
             if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
                 say(&news, said.is_none())?;
@@ -293,8 +305,10 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             match event {
                 Event::Listed => stale = true,
                 Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
+                Event::Details(number, news) => drop(details.insert(number, *news)),
                 Event::Over(number) => {
                     awake.remove(&number);
+                    details.remove(&number);
                     stale = true;
                 }
                 // The system may tell of what it did only later, and the answer would come first.
@@ -308,8 +322,14 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     }
 }
 
-fn window(pane: &Pane, awake: Option<&Option<WindowStatus>>) -> Window {
-    Window { number: pane.number, pane: pane.clone(), awake: awake.is_some(), status: awake.cloned().flatten() }
+fn window(pane: &Pane, awake: Option<&Option<WindowStatus>>, details: Option<&Details>) -> Window {
+    Window {
+        number: pane.number,
+        pane: pane.clone(),
+        awake: awake.is_some(),
+        status: awake.cloned().flatten(),
+        details: details.cloned(),
+    }
 }
 
 /// What's another by now.
@@ -366,12 +386,16 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
         if let Some(version) = version {
             pack(&Request::Hello(version), &mut hello)?;
             pack(&Request::Watch, &mut hello)?;
+            if version >= COMMANDS {
+                pack(&Request::Follow, &mut hello)?;
+            }
         }
         let mut inbox = Inbox::default();
         let mut hears = server.write_all(&hello).is_ok();
         while hears {
             match inbox.take() {
                 Ok(Some(Reply::Status(status))) => drop(tell.send(Event::Status(pane, status))),
+                Ok(Some(Reply::Details(details))) => drop(tell.send(Event::Details(pane, details))),
                 Ok(Some(_)) => {}
                 Ok(None) => hears = inbox.fill(&mut server).unwrap_or(false),
                 Err(_) => hears = false,
@@ -384,6 +408,8 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
 
 #[cfg(test)]
 mod tests {
+    use sofya_wire::{Activity, Stop};
+
     use super::*;
 
     /// Another build may be at the other side: what's here is only added to.
@@ -402,8 +428,9 @@ mod tests {
             rang: true,
         };
         let pane = Pane { session: "notes".into(), folder: Some("/a".into()), ..Pane::default() };
-        let window = Window { number: 17, pane: Pane { number: 0, ..pane }, awake: true, status: Some(status) };
-        let news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], answers: vec![] };
+        let window =
+            Window { number: 17, pane: Pane { number: 0, ..pane }, awake: true, status: Some(status), details: None };
+        let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], answers: vec![] };
         let line = concat!(
             r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
             r#""command":[],"rerun":false,"visited":0,"size":null},"awake":true,"status":{"shell":7,"#,
@@ -413,6 +440,17 @@ mod tests {
         assert_eq!(serde_json::from_str::<News>(line).unwrap(), news);
         let newer = line.replace(r#""gone""#, r#""later":{"a":1},"gone""#);
         assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from a build that says more");
+        let blocked = Stop::Blocked { kind: "question".into(), why: "tea?".into() };
+        let details = Details { at_prompt: Some(false), activity: Activity::Stopped(blocked) };
+        news.windows[0].details = Some(details);
+        let said =
+            r#","details":{"at_prompt":false,"activity":{"Stopped":{"Blocked":{"kind":"question","why":"tea?"}}}}}],"#;
+        let line = line.replace("}],", said);
+        assert_eq!(serde_json::to_string(&news).unwrap(), line);
+        assert_eq!(serde_json::from_str::<News>(&line).unwrap(), news);
+        news.windows[0].details = None;
+        let newer = line.replace("Blocked", "Asleep");
+        assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from one that stops in other ways");
     }
 
     #[test]

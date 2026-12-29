@@ -29,7 +29,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
-use sofya_wire::Status;
+use sofya_wire::{Details, Status};
 
 use crate::Outcome;
 pub use courier::{Courier, Load};
@@ -108,6 +108,9 @@ struct Machine {
     id: String,
     way: Vec<Hop>,
     windows: BTreeMap<u32, Window>,
+    /// What each does, which may have a question in it that's nobody else's: it isn't written down.
+    #[serde(skip)]
+    details: BTreeMap<u32, Details>,
     /// Some tab has a window of it.
     #[serde(skip)]
     is_used: bool,
@@ -195,6 +198,11 @@ impl Far {
                 trouble: machine.reach.orders.is_none().then(|| machine.reach.said.clone()),
             }
         })
+    }
+
+    /// What the windows of those that have a tab do, as each machine said last. None for one that sleeps.
+    pub fn details(&self) -> Vec<(u32, Option<Details>)> {
+        self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::all_details).collect()
     }
 
     /// Has these be followed, and no others. What's known of the others stays, for a tab that comes back.
@@ -397,6 +405,14 @@ impl Machine {
         })
     }
 
+    /// Not those that are awake and have yet to say it.
+    fn all_details(&self) -> impl Iterator<Item = (u32, Option<Details>)> {
+        self.windows.values().filter_map(|window| {
+            let details = self.details.get(&window.number).cloned();
+            (details.is_some() || !window.awake).then(|| (Far::pane(self.slot, window.number), details))
+        })
+    }
+
     fn say_tabs(&mut self, here: &str) {
         if let Some((to, windows)) = self.reach.orders.as_mut().zip(self.tabs.clone()) {
             let _ = say(to, NOBODY, Order::Have { app: here.into(), windows }); // it hears it by the next way
@@ -432,15 +448,21 @@ impl Machine {
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
             self.windows.clear();
+            self.details.clear();
         }
         // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
         // this machine.
         let fine = news.windows.iter().filter(|window| check_session(&window.pane.session).is_ok());
         self.windows.extend(fine.cloned().map(|mut window| {
             window.pane.name = readable(&window.pane.name);
+            match window.details.take() {
+                Some(details) => self.details.insert(window.number, details),
+                None => self.details.remove(&window.number),
+            };
             (window.number, window)
         }));
         self.windows.retain(|number, _| !news.gone.contains(number));
+        self.details.retain(|number, _| !news.gone.contains(number));
         changed
     }
 }
