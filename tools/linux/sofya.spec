@@ -7,7 +7,7 @@ License: MIT
 URL: https://github.com/luizomf/sofya-term
 # Vulkan has no name that rpm would find in the program: it's looked for when it runs, as Wayland's is.
 Requires: vulkan-loader, libwayland-client, libwayland-egl, libxkbcommon, fontconfig
-Recommends: mesa-vulkan-drivers, xdg-utils, google-noto-color-emoji-fonts, (kdialog or zenity)
+Recommends: mesa-vulkan-drivers, xdg-utils, wl-clipboard, google-noto-color-emoji-fonts, (kdialog or zenity)
 
 %global debug_package %{nil}
 %global __brp_check_rpaths %{nil}

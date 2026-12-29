@@ -40,6 +40,12 @@ BAR, CROSS, FULL = 46, 19, 49
 # A bus that starts no program by itself: KDE's would crash here, one after the other.
 BUS = """<busconfig><type>session</type><listen>unix:path={}/bus</listen><auth>EXTERNAL</auth><policy context="default">
 <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""
+# Stands for another machine: a folder is its state, and what would go there by ssh runs here.
+SSH = r"""#!/bin/sh
+for line; do :; done
+export HOME={0} SOFYA_STATE_DIR={0}/box
+case $line in "env PATH="*) exec sh -c "$(echo "$line" | sed 's/^env PATH="[^"]*"/env PATH="$PATH"/')" ;; esac
+"""
 LAYOUT = "[Layout]\nLayoutList=br\nUse=true\n"
 
 
@@ -131,6 +137,13 @@ class Desk:
             "XDG_CURRENT_DESKTOP": "KDE",
             "XDG_RUNTIME_DIR": str(home),
         }
+        for folder in ("bin", "box"):
+            (home / folder).mkdir(mode=0o700)
+        (home / "bin/ssh").write_text(SSH.format(home))
+        (home / "bin/ssh").chmod(0o700)
+        for name, program in (("sofya", "sofya-cli"), ("sofya-server", "sofya-server")):
+            (home / "bin" / name).symlink_to(PROGRAMS / program)
+        self.env["PATH"] = f"{home}/bin:{self.env['PATH']}"
         address = f"unix:path={home}/bus"
         (home / "bus.xml").write_text(BUS.format(home))
         self.run("dbus-daemon", "--nofork", f"--config-file={home}/bus.xml")
@@ -339,6 +352,40 @@ def start_again(desk: Desk) -> None:
     desk.until("which closes as any other", lambda: len(desk.panes("pane_id")) == tabs)
 
 
+def send_there(desk: Desk) -> None:
+    """A picture in the clipboard goes to the machine of the tab."""
+    there = desk.env | {"SOFYA_STATE_DIR": str(desk.home / "box")}
+
+    def screen() -> str:
+        command = [PROGRAMS / "sofya-cli", "capture-pane", "-t", "%1"]
+        return subprocess.run(command, env=there, check=False, capture_output=True, text=True).stdout
+
+    desk.run(str(PROGRAMS / "sofya"), "--host", "box")
+    desk.until("a tab of another machine", lambda: "$" in screen())
+    desk.hands.type("cat\n")
+    desk.until("hears the keyboard", lambda: "$ cat\n" in screen())
+    picture = b"\x89PNG and the rest"
+    copy_it = ["wl-copy", "--type", "image/png"]
+    subprocess.run(copy_it, env=desk.env, check=True, input=picture)
+    desk.hands.shortcut("v")
+    came = lambda: [file.read_bytes() for file in (desk.home / "box").glob("files/*/picture.png")]  # noqa: E731
+    desk.until("a picture goes there", lambda: came() == [picture])
+    desk.until("and its path is typed", lambda: "/picture.png" in screen().replace("\n", ""))
+    (desk.home / "picture").write_bytes(picture)
+    with (desk.home / "picture").open("rb") as file:
+        hangs = subprocess.Popen([*copy_it, "--foreground"], env=desk.env, stdin=file)
+    desk.processes.insert(0, hangs)
+    time.sleep(0.5)
+    os.kill(hangs.pid, signal.SIGSTOP)
+    desk.hands.shortcut("v")
+    desk.hands.type("\ngoes on\n")
+    desk.until("one that doesn't come holds nobody", lambda: "goes on" in screen())
+    os.kill(hangs.pid, signal.SIGCONT)
+    desk.hands.press(CONTROL, KEYS["c"])
+    desk.hands.type("exit\n")
+    desk.until("and the tab goes with its shell", lambda: not screen())
+
+
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
@@ -363,7 +410,7 @@ def walk(desk: Desk) -> None:
     desk.until("with a prompt", lambda: "$" in desk.screen())
     desk.hands.type("echo hello\n")
     desk.until("hears the keyboard", lambda: "\nhello" in desk.screen())
-    for step in (shape_window, hide_flood, write_letters, ask_first, call, copy, start_again, lose_bar):
+    for step in (shape_window, hide_flood, write_letters, ask_first, call, copy, start_again, send_there, lose_bar):
         step(desk)
     window = desk.window()
     desk.hands.click(window["x"] + window["width"] - CROSS, window["y"] + 20)
@@ -418,8 +465,10 @@ def main() -> None:
             try:
                 walk(desk)
             finally:
-                for number in desk.panes("pane_id"):
-                    desk.sofya("kill-window", "-t", number)
+                for folder in ("state", "box"):
+                    desk.env["SOFYA_STATE_DIR"] = str(desk.home / folder)
+                    for number in desk.panes("pane_id"):
+                        desk.sofya("kill-window", "-t", number)
                 desk.close()
     return None
 

@@ -50,6 +50,9 @@ These work too, as in Ghostty:
 | Control Shift , | read the settings again |
 | Control, and Control click | on a link, show where it goes, and open it |
 
+In a tab of another machine, Control Shift V sends [the file or the picture](using.md#in-a-tab-of-another-machine) that you copied, and Control V a
+picture in Claude Code, as there. For a picture it takes `wl-paste`, of the package `wl-clipboard`.
+
 The window has the title bar of the desktop. Control Shift Alt D takes it away, as on a Mac: then the edges still pull, and the three dots at the
 top move the window.
 
@@ -67,7 +70,6 @@ Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains
 
 - Files and text dragged into the window: the library for windows has no such thing on Wayland yet.
 - The middle button of the mouse pastes nothing, and what you select is copied only when you say so.
-- A picture in the clipboard doesn't get anywhere. Text does, and a file copied in a file manager is its path.
 - Where a window was isn't remembered, only its size: Wayland tells nobody.
 - A window can't come to the front by itself when a notification is clicked; the right tab is there when you go to it.
 - Many characters that are all new, as a first screen of Chinese, take a third of a second: here one thread at a time reads the fonts.
