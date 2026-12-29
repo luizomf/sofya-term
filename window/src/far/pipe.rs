@@ -37,6 +37,11 @@ const MOST_MESSAGES: u32 = 500;
 /// link is a line or two, and each of them waits in the app for its turn.
 const LONGEST_NEWS: usize = 1 << 16;
 
+/// Of what an ssh says of what went wrong, in bytes.
+const LONGEST_WORDS: u64 = 1 << 20;
+/// Of its last line, as it's shown, in letters.
+const LONGEST_LINE: usize = 500;
+
 enum Kind {
     Screen,
     Pixels,
@@ -281,14 +286,15 @@ pub fn refusal(code: i32, said: &str, host: &str) -> String {
     }
 }
 
-/// The last line that it said, once it says no more.
+/// The last line that it said, once it says no more. Of one that never ends it's the last of the beginning.
 pub fn last_words(child: &mut Child) -> String {
     let mut said = vec![];
     if let Some(mut errors) = child.stderr.take() {
-        let _ = errors.read_to_end(&mut said); // what came before that counts
+        let _ = errors.by_ref().take(LONGEST_WORDS).read_to_end(&mut said); // what came before that counts
     }
     let said = String::from_utf8_lossy(&said);
-    said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default().trim_start_matches("ssh: ").into()
+    let last = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
+    last.trim_start_matches("ssh: ").chars().take(LONGEST_LINE).collect()
 }
 
 #[cfg(test)]
@@ -301,6 +307,22 @@ mod tests {
         let mut message = vec![];
         pack(reply, &mut message).unwrap();
         guard.takes(&message[4..]).unwrap()
+    }
+
+    #[test]
+    fn an_ssh_that_never_stops_saying_what_is_wrong_takes_no_more_room_than_it_may() {
+        let floods = "echo first >&2; exec yes no >&2"; // which ends once nobody reads it
+        let mut child = sofya_kernel::start(Command::new("sh").args(["-c", floods]).stderr(Stdio::piped())).unwrap();
+        assert!("no".starts_with(&last_words(&mut child)), "the last of them may be cut");
+        child.wait().unwrap();
+        let few = "echo first >&2; echo 'ssh: no way ' >&2; echo >&2";
+        let mut child = sofya_kernel::start(Command::new("sh").args(["-c", few]).stderr(Stdio::piped())).unwrap();
+        assert_eq!(last_words(&mut child), "no way");
+        child.wait().unwrap();
+        let long = "head -c 300000 /dev/zero | tr '\\0' x >&2";
+        let mut child = sofya_kernel::start(Command::new("sh").args(["-c", long]).stderr(Stdio::piped())).unwrap();
+        assert_eq!(last_words(&mut child), "x".repeat(LONGEST_LINE), "it goes in a window");
+        child.wait().unwrap();
     }
 
     /// Or a new one works in the tabs of this machine alone, and nothing says why.

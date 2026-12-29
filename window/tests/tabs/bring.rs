@@ -7,6 +7,9 @@ use super::{
     *,
 };
 
+/// What a machine has to answer, and as much again for a busy one of ours.
+const LONGEST: Duration = Duration::from_secs(60);
+
 /// With a machine that says it's a Linux one, and has none of it. What the app brings is what the tests run.
 fn open(name: &str) -> (App, Machine) {
     let (mut app, mut machines) = App::with_machines(name, &["box"]);
@@ -22,7 +25,9 @@ fn open(name: &str) -> (App, Machine) {
         ("sha256sum", "exec /usr/bin/shasum -a 256 \"$@\""),
         ("timeout", "shift; exec \"$@\""),
     ] {
+        let turn = sofya_kernel::alone();
         fs::write(bin.join(program), format!("#!/bin/sh\n{line}\n")).unwrap();
+        drop(turn);
         fs::set_permissions(bin.join(program), fs::Permissions::from_mode(0o755)).unwrap();
     }
     let there = machines.remove(0);
@@ -32,7 +37,9 @@ fn open(name: &str) -> (App, Machine) {
     for program in ["sofya", "sofya-server"] {
         fs::remove_file(programs.join(program)).unwrap();
         let real = PathBuf::from(SOFYA).with_file_name(program);
+        let turn = sofya_kernel::alone();
         fs::write(made.join(program), format!("#!/bin/sh\nexec {} \"$@\"\n", real.display())).unwrap();
+        drop(turn);
         fs::set_permissions(made.join(program), fs::Permissions::from_mode(0o755)).unwrap();
     }
     let kit = kits.join("x86_64.tar.gz");
@@ -200,4 +207,52 @@ fn a_machine_that_was_visited_and_has_none_any_more_prints_its_way_to_no_questio
     thread::sleep(Duration::from_secs(2));
     assert_eq!(app.place(), there.home());
     assert_eq!((app.panes(), app.folder.join("asked").exists(), has_it(&there)), (vec![1], false, false));
+}
+
+/// Its shell waits for something that never comes, and then no more.
+#[test]
+fn a_machine_that_never_says_what_it_is_leaves_the_next_sofya_its_question() {
+    let (mut app, there) = open("bring-hung");
+    app.ssh_to(&there);
+    let id = app.folder.join("far/bin/id");
+    let honest = fs::read_to_string(&id).unwrap();
+    let turn = sofya_kernel::alone();
+    fs::write(&id, "#!/bin/sh\nexec sleep 100\n").unwrap();
+    drop(turn);
+    app.says_yes(true);
+    app.say("text sofya");
+    thread::sleep(Duration::from_secs(1));
+    let turn = sofya_kernel::alone();
+    fs::write(&id, honest).unwrap();
+    drop(turn);
+    let (asked, end) = (app.folder.join("asked"), Instant::now() + LONGEST);
+    while !asked.exists() {
+        assert!(Instant::now() < end, "it still waits for the first one");
+        app.say("text sofya");
+        thread::sleep(Duration::from_secs(2));
+    }
+    app.until_panes("the tab is of that machine", &[far(1, 1)]);
+}
+
+#[test]
+fn whoever_goes_to_a_machine_that_never_answers_hears_of_it() {
+    let (mut app, machines) = App::with_machines("bring-silent", &["box"]);
+    let sofya = machines[0].home().join(".local/bin/sofya");
+    fs::remove_file(&sofya).unwrap();
+    let turn = sofya_kernel::alone();
+    fs::write(&sofya, "#!/bin/sh\nexec sleep 100\n").unwrap();
+    drop(turn);
+    fs::set_permissions(&sofya, fs::Permissions::from_mode(0o755)).unwrap();
+    app.until_panes("it opens", &[1]);
+    app.until_the_shell_answers();
+    let said = app.folder.join("said");
+    app.say(&format!("text {SOFYA} --host box 2> {0}.part; mv {0}.part {0}", said.display()));
+    let end = Instant::now() + LONGEST;
+    while !said.exists() {
+        assert!(Instant::now() < end, "nobody said anything");
+        thread::sleep(Duration::from_millis(200));
+    }
+    let said = fs::read_to_string(said).unwrap();
+    assert!(said.contains("took too long to answer"), "{said}");
+    assert_eq!(app.panes(), [1]);
 }

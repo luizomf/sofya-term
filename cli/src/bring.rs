@@ -1,23 +1,23 @@
 //! Puts Sofya on a machine that has none, by the ssh of its user: the server and the commands for Linux, which came with this
 //! copy of it (`tools/kits.sh`). Nothing is downloaded, neither here nor there, and what goes there is never older than what it had.
 
+mod visit;
+
 use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, BufRead as _, BufReader, Read as _, Write as _},
+    io::{self, Write as _},
     path::PathBuf,
-    process::{Child, ChildStdin, ChildStdout, Stdio},
+    process::ChildStdin,
 };
 
-use sofya_panes::{is_installed, own_program, readable, text::quote};
+use sofya_panes::{is_installed, own_program, readable};
+pub use visit::longest_wait;
+use visit::{TO_LEAVE, TO_TAKE, Visit};
 
-use crate::far::{Hop, through};
+use crate::far::Hop;
 
-/// What runs there, in any shell that has POSIX's words.
-const SCRIPT: &str = include_str!("bring.sh");
-/// Of what a shell may print before that, in bytes.
-const LONGEST_NOISE: u64 = 1 << 20;
 /// Of a name that a machine says, in letters: people read it in a question.
 const LONGEST_NAME: usize = 128;
 /// Another folder with kits, for tests.
@@ -141,18 +141,6 @@ impl std::fmt::Display for There {
 }
 
 impl There {
-    fn hear(from: &mut BufReader<ChildStdout>) -> io::Result<Option<Self>> {
-        let mut noise = from.take(LONGEST_NOISE);
-        let mut line = vec![];
-        while noise.read_until(b'\n', &mut line)? > 0 {
-            if let Some(there) = str::from_utf8(&line).ok().and_then(Self::read) {
-                return Ok(Some(there));
-            }
-            line.clear();
-        }
-        Ok(None)
-    }
-
     fn read(line: &str) -> Option<Self> {
         let words: Vec<_> = line.trim_end_matches('\n').splitn(7, ' ').collect();
         let ["sofya", system, kind, has, user, name, home] = words.as_slice() else { return None };
@@ -187,57 +175,16 @@ impl There {
     }
 }
 
-/// What happens at the end of a way. `more` and `first` are as in `ssh`.
-struct Visit {
-    child: Child,
-    to: ChildStdin,
-    there: Option<There>,
-}
-
-impl Visit {
-    fn begin(way: &[Hop], more: &[OsString], first: &[OsString]) -> Result<Self, String> {
-        // The script comes in, and not on the line: csh takes no line break between quotes. dd reads no byte more than that.
-        let line = format!("eval \"$(dd bs=1 count={} 2> /dev/null)\"", SCRIPT.len());
-        let mut runs = OsString::from("exec sh -c ");
-        runs.push(quote(line.as_ref()));
-        // A person who typed this reads what ssh says, and may have to answer.
-        let errors = if more.is_empty() { Stdio::inherit() } else { Stdio::piped() };
-        let mut ssh = through(way, more, first, runs);
-        let mut child = sofya_kernel::start(ssh.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(errors))
-            .map_err(|error| format!("ssh: {error}"))?;
-        let pipes = child.stdin.take().zip(child.stdout.take());
-        let (mut to, from) = pipes.ok_or("ssh has no pipes")?;
-        let _ = to.write_all(SCRIPT.as_bytes()); // it fails when there's no way, which ssh says
-        let there = There::hear(&mut BufReader::new(from)).map_err(|error| error.to_string())?;
-        Ok(Self { child, to, there })
-    }
-
-    /// Waits for the end, with this for it to read, and says whether that went well.
-    fn end(mut self, give: impl FnOnce(ChildStdin) -> io::Result<()>) -> Result<(), String> {
-        let given = give(self.to);
-        let mut said = String::new();
-        if let Some(mut errors) = self.child.stderr.take() {
-            let _ = errors.read_to_string(&mut said); // what came before that counts
-        }
-        let left = self.child.wait().map_err(|error| error.to_string())?;
-        given.map_err(|error| error.to_string())?;
-        if left.success() && self.there.is_some() {
-            return Ok(());
-        }
-        let last = said.lines().map(str::trim).rfind(|line| !line.is_empty()).map(readable);
-        Err(last.unwrap_or_else(|| "Sofya didn't get there".into()))
-    }
-}
-
 /// Looks at the machine at the end of this way, and changes nothing there.
 ///
 /// # Errors
 /// When there's no way, in words for the user.
 pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
     let host = way.last().map_or_default(Hop::host);
-    let visit = Visit::begin(way, more, &[])?;
-    let there = visit.there.clone();
-    let found = visit.end(|_| Ok(())).and_then(|()| there.ok_or_else(String::new));
+    let found = Visit::begin(way, more, &[]).and_then(|visit| {
+        let there = visit.there.clone();
+        visit.end(TO_LEAVE, |_| Ok(())).and_then(|()| there.ok_or_else(String::new))
+    });
     found.map_err(|why| format!("{host}: {why}"))
 }
 
@@ -262,11 +209,12 @@ const NO_KITS: &str = "this copy of Sofya came without the programs for other ma
 pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> Result<(There, bool), String> {
     let host = way.last().map_or_default(Hop::host);
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
-    let visit = Visit::begin(way, more, first)?;
+    let visit = Visit::begin(way, more, first).map_err(|why| format!("{host}: {why}"))?;
     let there = visit.there.clone();
     let takes = there.as_ref().map(|there| kits.takes(there, why)).transpose();
     let is_taken = matches!(takes, Ok(Some(true)));
-    let ended = visit.end(|to| there.as_ref().filter(|_| is_taken).map_or(Ok(()), |there| kits.send(there, to)));
+    let limit = if is_taken { TO_TAKE } else { TO_LEAVE };
+    let ended = visit.end(limit, |to| there.as_ref().filter(|_| is_taken).map_or(Ok(()), |there| kits.send(there, to)));
     let brought = takes.and(ended).and_then(|()| there.ok_or_else(String::new));
     brought.map(|there| (there, is_taken)).map_err(|why| format!("{host}: {why}"))
 }

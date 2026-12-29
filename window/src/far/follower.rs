@@ -14,7 +14,7 @@ use std::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use sofya_cli::{Answer, BEAT, Hop, News, Order, There, Why, can_bring, can_go, ssh};
+use sofya_cli::{Answer, BEAT, Hop, News, Order, There, Why, can_bring, can_go, longest_wait, ssh};
 
 use super::{
     Bare, Far, Machine, NOBODY, NoWay, Pace, Place, Reach, Told, key, next,
@@ -259,8 +259,16 @@ impl Session {
 impl Session {
     /// It ends by itself once it has done all that it was told to.
     fn leave(mut self) {
-        let late = Instant::now() + LAST_WORDS;
-        while Instant::now() < late && matches!(self.child.try_wait(), Ok(None)) {
+        self.end_by(Instant::now() + LAST_WORDS);
+    }
+
+    /// Waits for it to end, until then.
+    fn end_by(&mut self, late: Instant) {
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= late {
+                let _ = self.child.kill(); // it may have just ended
+                return;
+            }
             thread::sleep(MOMENT);
         }
     }
@@ -308,20 +316,28 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
 
 impl Follower {
     /// Gets there. What comes first is all that it has. None if nobody uses it any more.
-    fn connect(&self) -> Arrival {
+    ///
+    /// Somebody may wait for the answer, and do nothing else there until then: with a `limit` they get one.
+    fn connect(&self, limit: Option<Duration>) -> Arrival {
+        let until = limit.map(|limit| Instant::now() + limit);
         loop {
             let began = Instant::now();
             let mut session = self.start()?;
             loop {
-                match session.next(&self.nudged, None) {
+                match session.next(&self.nudged, until) {
                     Next::News(news) if self.id.as_ref().is_none_or(|id| *id == news.machine) => {
                         return Ok(Some((session, news)));
                     }
                     Next::News(_) => return Err(String::from("that's another machine now").into()),
                     // It may be calling by a network that is no more.
                     Next::Nudged if began.elapsed() > PATIENCE => break,
-                    Next::Nudged | Next::Late => {}
+                    Next::Nudged => {}
+                    Next::Late => return Err(String::from("it took too long to answer").into()),
                     Next::Over => {
+                        // It may have closed only what it had to say, and stay.
+                        if let Some(until) = until {
+                            session.end_by(until);
+                        }
                         let said = self.why(&mut session);
                         let code = session.child.wait().ok().and_then(|status| status.code());
                         return Err(Failed { said, is_bare: code == Some(NOT_FOUND) });
@@ -372,7 +388,7 @@ impl Follower {
         let mut ahead = self.go_ahead();
         let mut early = None;
         loop {
-            let (session, news) = match early.take().unwrap_or_else(|| self.connect()) {
+            let (session, news) = match early.take().unwrap_or_else(|| self.connect(Some(longest_wait(&self.way)))) {
                 Ok(Some(there)) => there,
                 Ok(None) => return,
                 Err(Failed { said, is_bare }) => {
@@ -460,7 +476,9 @@ impl Follower {
         let (far, way, id) = (self.far.clone(), machine.way.clone(), Some(machine.id.clone()));
         drop(machines);
         let follower = Self { far, way: way.clone(), nudged: self.nudged.try_clone().ok()?, id, turn: self.turn };
-        let went = thread::Builder::new().name("machine".into()).spawn(move || follower.connect());
+        let went = thread::Builder::new()
+            .name("machine".into())
+            .spawn(move || follower.connect(Some(longest_wait(&follower.way))));
         Some((way, went.ok()?))
     }
 
@@ -472,7 +490,7 @@ impl Follower {
             self.far.save(false);
             let went = match arrived.take() {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
-                None => self.connect().map(|there| there.map(|(session, news)| (session, news, None))),
+                None => self.connect(None).map(|there| there.map(|(session, news)| (session, news, None))),
             };
             let said = match went {
                 Ok(None) => return,
@@ -634,6 +652,21 @@ mod tests {
         assert!(matches!(session.next(&nudged, None), Next::News(news) if news.gone == [7]));
         assert!(matches!(session.next(&nudged, None), Next::Over));
         assert!(session.line.len() <= LONGEST);
+    }
+
+    #[test]
+    fn an_ssh_that_says_no_more_and_stays_ends_in_time() {
+        let mut stays = Command::new("sh");
+        stays.args(["-c", "exec >&-; exec sleep 60"]).stdout(Stdio::piped());
+        let mut child = sofya_kernel::start(&mut stays).unwrap();
+        let from = child.stdout.take().unwrap();
+        let mut session = Session { child, from, line: vec![], looked: 0, socket: None, key: None };
+        let (_nudge, nudged) = pair().unwrap();
+        assert!(matches!(session.next(&nudged, None), Next::Over));
+        let began = Instant::now();
+        session.end_by(began + Duration::from_millis(200));
+        assert_eq!(session.child.wait().unwrap().code(), None);
+        assert!(began.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

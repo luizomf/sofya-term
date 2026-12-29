@@ -25,7 +25,7 @@ use std::{
     process::ExitCode,
 };
 
-pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, look_at, renew};
+pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
 use drive::{capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};

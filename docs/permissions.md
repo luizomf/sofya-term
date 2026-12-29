@@ -78,7 +78,7 @@ With a yes, the app puts [two programs](using.md#other-machines) on the machine 
   Each window has a socket in `~/.local/state/sofya`, which only that user can enter: who can use it could already type in your shells.
 - **All of it or nothing.** That machine compares what came with its SHA-256, runs both programs once, and only then puts them in their place. What
   goes wrong before that, as a full disk, a home where nothing may run or a link that is cut, leaves what was there and takes away the
-  rest. A network that goes silent halfway is given up after 10 minutes. Only a machine that goes down right then may keep a folder
+  rest. A machine that doesn't say which one it is within half a minute is given up, and a network that goes silent halfway after 10 minutes. Only a machine that goes down right then may keep a folder
   `~/.local/bin/.sofya.` and six letters, which the next time takes away.
 - **That yes counts for the next ones.** A newer app replaces what an app brought, never what came another way or was changed since,
   and never with something older. Remove the programs, and the next time it asks again.
