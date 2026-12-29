@@ -107,6 +107,20 @@ impl Machine {
         self.folder.join("home").canonicalize().unwrap()
     }
 
+    /// What was sent there and is whole or not, each by its path.
+    pub(super) fn files(&self) -> Vec<PathBuf> {
+        let within = |folder: &Path| fs::read_dir(folder).into_iter().flatten().map(|file| file.unwrap().path());
+        within(&self.folder.join("state/files").canonicalize().unwrap_or_default())
+            .flat_map(|one| within(&one))
+            .collect()
+    }
+
+    /// Files stop on their way there, or go on.
+    pub(super) fn be_slow(&self, slow: bool) {
+        let file = self.folder.join("slow");
+        if slow { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
+    }
+
     pub(super) fn cut(&self) {
         fs::write(self.folder.join("cut"), "").unwrap();
     }

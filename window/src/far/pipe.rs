@@ -20,6 +20,8 @@ use rustix::net::sockopt::set_socket_send_buffer_size;
 use sofya_cli::{BEAT, Greeting, hear};
 use sofya_wire::{Inbox, Request, pack, shared};
 
+use super::There;
+
 /// For a whole screen at once, in bytes, as the server has.
 const ROOM: usize = 1 << 18;
 /// Of a message. More than this is no message.
@@ -64,7 +66,7 @@ const KINDS: [Kind; 19] = [
 ];
 const SCREEN: u8 = 1;
 /// What a shell says for a program that isn't there.
-const NOT_FOUND: i32 = 127;
+pub const NOT_FOUND: i32 = 127;
 
 /// How it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,7 +87,7 @@ pub struct Pipe {
 }
 
 /// Runs this, which is expected to get to the machine with this id.
-pub fn open(ssh: Command, id: String, host: String) -> io::Result<Pipe> {
+pub fn open(There { ssh, id, host }: There) -> io::Result<Pipe> {
     let (stream, app) = UnixStream::pair()?;
     let _ = set_socket_send_buffer_size(&app, ROOM); // or it's only slower
     let (tell, verdict) = mpsc::channel();

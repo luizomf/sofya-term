@@ -5,6 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use sofya_insert::Piece;
 use sofya_panes::{Pane, session};
 use winit::window::WindowId;
 
@@ -42,8 +43,10 @@ pub enum AppEvent {
     Folders(WindowId, Found),
     /// By another machine, or on the way to it.
     Far(Told),
-    /// The user dragged this into the window.
-    Dropped(WindowId, String),
+    /// The user dragged these into the window.
+    Dropped(WindowId, Vec<Piece>),
+    /// What was on its way to another machine with this number is there, at these paths, or why it isn't.
+    Sent(u64, Result<Vec<String>, String>),
 }
 
 /// In this app no other tab shows its session.

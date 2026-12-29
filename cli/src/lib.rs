@@ -6,6 +6,7 @@
 mod come;
 mod drive;
 mod far;
+mod files;
 mod format;
 mod keys;
 mod options;
@@ -24,6 +25,7 @@ use std::{
 pub use come::receive;
 use drive::{capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
+pub use files::{Landed, Parcel, Ready};
 use format::Format;
 use options::Given;
 pub use orders::{Answer, Beginning, Order, Ordered, cover};

@@ -54,7 +54,7 @@ impl ApplicationHandler for App {
         press(&view, ns_string!("b"), 11);
         press(&view, ns_string!("\r"), 36);
         let dropped = Rc::clone(&self.dropped);
-        assert!(sofya_insert::take_drops(&view, move |text| dropped.borrow_mut().push(text)));
+        assert!(sofya_insert::take_drops(&view, move |pieces| dropped.borrow_mut().push(sofya_insert::typed(&pieces))));
         drop_all(&view);
         self.window = Some(window);
         self.end = Some(Instant::now() + Duration::from_millis(300));

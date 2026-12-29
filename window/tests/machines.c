@@ -1,7 +1,7 @@
 // Stands for ssh, by its name, where a machine is a folder: `$FAR/box` is the one that `box` names, with a `home` and a
 // `state`. With a line it runs that there, and with none a shell, in a terminal of its own, as ssh does. While there's a
-// `cut` in the folder of the machine there's no way to it, and what was open ends as when a network goes. Tests of the
-// app put it before the real one: see tabs/far.rs.
+// `cut` in the folder of the machine there's no way to it, and what was open ends as when a network goes. While there's a `slow`,
+// a file goes there and no further than its first bytes. Tests of the app put it before the real one: see tabs/far.rs.
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,11 +17,13 @@ static char far[1024];
 static struct termios before;
 static int raw;
 
-static int is_cut(void) {
+static int has(const char *name) {
     char path[1100];
-    snprintf(path, sizeof path, "%s/cut", far);
+    snprintf(path, sizeof path, "%s/%s", far, name);
     return access(path, F_OK) == 0;
 }
+
+static int is_cut(void) { return has("cut"); }
 
 static void go(const char *line, int has_terminal) {
     static char home[1100], state[1100], place[4096], path[4200], all[1200], lang[] = "LANG=en_US.UTF-8";
@@ -96,17 +98,21 @@ int main(int count, char **words) {
         }
     }
     signal(SIGPIPE, SIG_IGN);
+    // Enough for the line before a file, and not for the smallest of the tests.
+    int has_files = line && strstr(line, "--files"), first = 40;
     for (int types = 1;;) {
         if (is_cut()) return leave(line ? 0 : child, "Connection closed by remote host");
         fd_set ready;
         FD_ZERO(&ready);
-        if (types) FD_SET(0, &ready);
+        int is_slow = has_files && has("slow");
+        if (types && !(is_slow && !first)) FD_SET(0, &ready);
         FD_SET(from, &ready);
         struct timeval moment = {0, 5000};
         if (select(from + 1, &ready, NULL, NULL, &moment) <= 0) continue;
         char bytes[65536];
         if (FD_ISSET(0, &ready)) {
-            ssize_t size = read(0, bytes, sizeof bytes);
+            ssize_t size = read(0, bytes, is_slow ? (size_t)first : sizeof bytes);
+            first -= size > 0 && size < first ? size : first;
             if (size > 0) {
                 if (!send_all(to, bytes, size) && !line) break;
             } else if (line) {

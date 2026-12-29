@@ -379,6 +379,28 @@ you paste into `sh` or an old ssh there.
 
 A program can write to the clipboard (OSC 52), as tmux does, and never read it.
 
+### In a tab of another machine
+
+Paste a screenshot, or drop a file, as you would here. In [a tab of another machine](#other-machines) the file goes there
+first, by the ssh that the tab has, and what's typed is its path over there. So an agent that takes a picture by its path, as
+Claude Code does, gets the one that you see.
+
+- `Command V` and a drop send any file, and `Command V` also the picture that you copied, as a PNG. That works in whatever runs there: at a
+  prompt you get the path.
+- `Control V` in Claude Code is the same. By itself it would look in the clipboard of the other machine. With no picture and no
+  file in yours, and in any other program, the key goes there as always. In a tmux over there only `Command V` works, since nothing says from here
+  what runs in it.
+- What you type before the file is there waits for it, so a line never goes without its picture. When it takes long, the
+  tab says how much has gone, and Escape gives up: what you had typed is at the prompt then, up to the first Enter, and nothing was sent.
+- If the network drops on the way, nothing of that file stays there, and the tab says so. Paste it again.
+- A folder stays here, and so does all that was dropped with it.
+- The files are in `~/.local/state/sofya/files` on that machine, where only you can enter, each by its own name in a folder of its own. They go
+  after a week, when a tab next comes there: copy what you want to keep.
+- That machine needs a Sofya that knows how to take them. With an older one the tab says so, and nothing is typed. The windows that
+  you had open there are fine as they are.
+
+An `ssh` that you typed in a tab of here is none of this: there a file is still its path on this machine. Type `sofya` at its prompt first.
+
 ## Links
 
 With Command down, a link shows where it goes, and a click opens it. Links whose text isn't their address

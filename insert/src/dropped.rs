@@ -3,7 +3,15 @@
 //! `NSPasteboard+Extension.swift` and `Ghostty.Shell.swift`.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
-use std::{cell::RefCell, fmt::Write as _, mem, ptr, rc::Rc, sync::OnceLock};
+use std::{
+    cell::RefCell,
+    fmt::Write as _,
+    mem,
+    path::{Path, PathBuf},
+    ptr,
+    rc::Rc,
+    sync::OnceLock,
+};
 
 use objc2::{
     ffi, msg_send,
@@ -12,22 +20,29 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{
-    NSDragOperation, NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypeString,
-    NSView,
+    NSBitmapImageFileType, NSBitmapImageRep, NSDragOperation, NSPasteboard, NSPasteboardItem, NSPasteboardType,
+    NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSView,
 };
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 
-type Tell = Rc<dyn Fn(String)>;
+/// One of the things that are dragged or pasted together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    File(PathBuf),
+    /// Any other text, or an address.
+    Text(String),
+}
+
+type Tell = Rc<dyn Fn(Vec<Piece>)>;
 
 thread_local! {
     /// Whom to tell, for each view.
     static TAKERS: RefCell<Vec<(Weak<NSView>, Tell)>> = const { RefCell::new(vec![]) };
 }
 
-/// Calls `tell` with what is dropped on `view`, which winit put in a window: the paths of files as
-/// a shell wants them, and any other text as it is. False when that can't be arranged.
+/// Calls `tell` with what is dropped on `view`, which winit put in a window. False when that can't be arranged.
 #[must_use]
-pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(String) + 'static) -> bool {
+pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(Vec<Piece>) + 'static) -> bool {
     static ADDED: OnceLock<bool> = OnceLock::new();
     if !*ADDED.get_or_init(|| add(view)) {
         return false;
@@ -41,11 +56,31 @@ pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(String) + 'static) -> b
     true
 }
 
-/// The clipboard's text, as Command V pastes it: as with what is dropped, a file is its path. With one copied
-/// in the Finder comes its name, as text, which leads nowhere.
+/// What the clipboard has for Command V. Empty when nothing in it is a file or text, as when it's a picture.
+///
+/// With a file copied in the Finder comes its name, as text, which leads nowhere: that's the file alone.
 #[must_use]
-pub fn copied() -> Option<String> {
+pub fn copied() -> Vec<Piece> {
     contents(&NSPasteboard::generalPasteboard())
+}
+
+/// The picture in the clipboard, as a PNG. None if there's none.
+#[must_use]
+pub fn copied_picture() -> Option<Vec<u8>> {
+    picture(&NSPasteboard::generalPasteboard())
+}
+
+/// What to type for these: the paths of files as a shell wants them, and any other text as it is.
+#[must_use]
+pub fn typed(pieces: &[Piece]) -> String {
+    let texts: Vec<_> = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::File(path) => escaped(path),
+            Piece::Text(text) => text.clone(),
+        })
+        .collect();
+    texts.join(" ")
 }
 
 /// Puts this text in the clipboard, in place of what was there. False when macOS doesn't take it.
@@ -99,29 +134,45 @@ extern "C-unwind" fn perform(view: &NSView, _: Sel, drag: &AnyObject) -> Bool {
         let is_this = |other: &Weak<NSView>| other.load().is_some_and(|other| ptr::eq(&raw const *other, view));
         takers.iter().find(|(other, _)| is_this(other)).map(|(_, tell)| Rc::clone(tell))
     });
-    let (Some(tell), Some(text)) = (tell, contents(&board)) else { return Bool::NO };
-    tell(text);
+    let pieces = contents(&board);
+    let Some(tell) = tell.filter(|_| !pieces.is_empty()) else { return Bool::NO };
+    tell(pieces);
     Bool::YES
 }
 
-/// None when nothing in it is a file or text, as an image can be.
-fn contents(board: &NSPasteboard) -> Option<String> {
-    let texts: Vec<_> = board.pasteboardItems()?.iter().filter_map(|item| content(&item)).collect();
-    (!texts.is_empty()).then(|| texts.join(" "))
+fn contents(board: &NSPasteboard) -> Vec<Piece> {
+    board.pasteboardItems().map_or_default(|items| items.iter().filter_map(|item| content(&item)).collect())
 }
 
-fn content(item: &NSPasteboardItem) -> Option<String> {
+/// What takes a picture by its file knows a PNG, and few know a TIFF, which is all that some apps copy.
+fn picture(board: &NSPasteboard) -> Option<Vec<u8>> {
+    // SAFETY: a constant of the system's.
+    let png = unsafe { NSPasteboardTypePNG };
+    if let Some(png) = board.dataForType(png) {
+        return Some(png.to_vec());
+    }
+    // SAFETY: as above.
+    let tiff = unsafe { NSPasteboardTypeTIFF };
+    let picture = NSBitmapImageRep::imageRepWithData(&*board.dataForType(tiff)?)?;
+    // SAFETY: it takes no properties, so none has the wrong type.
+    let png = unsafe { picture.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };
+    png.map(|png| png.to_vec())
+}
+
+fn content(item: &NSPasteboardItem) -> Option<Piece> {
     let [file, text] = types();
     // The Finder names a file by a number, and `path` finds where it is.
     let file = item.stringForType(file).and_then(|address| NSURL::URLWithString(&address));
     let path = file.filter(|address| address.isFileURL()).and_then(|address| address.path());
-    path.map(|path| escaped(&path.to_string())).or_else(|| item.stringForType(text).map(|text| text.to_string()))
+    path.map(|path| Piece::File(path.to_string().into()))
+        .or_else(|| item.stringForType(text).map(|text| Piece::Text(text.to_string())))
 }
 
 /// The path as someone would type it, a backslash before each character that means something to a
 /// shell. A path may have a line break, which could run what is on the line, and other control
 /// codes, which a paste leaves out. Then it goes in `$'…'`, where they can be written with letters.
-fn escaped(path: &str) -> String {
+fn escaped(path: &Path) -> String {
+    let path = path.to_string_lossy(); // what macOS says of a path is always text
     let mut out = String::with_capacity(path.len());
     if path.contains(char::is_control) {
         out.push_str("$'");
@@ -156,6 +207,7 @@ mod tests {
     };
 
     use objc2::runtime::ProtocolObject;
+    use objc2_foundation::NSData;
 
     use super::*;
 
@@ -178,7 +230,8 @@ mod tests {
             .collect();
         board.clearContents();
         assert!(board.writeObjects(&NSArray::from_retained_slice(&items)));
-        contents(&board)
+        let pieces = contents(&board);
+        (!pieces.is_empty()).then(|| typed(&pieces))
     }
 
     #[test]
@@ -197,15 +250,47 @@ mod tests {
         let board = NSPasteboard::pasteboardWithUniqueName();
         for text in ["one", "", "two\nlines, é and 👋"] {
             assert!(write(&board, text));
-            assert_eq!(contents(&board).as_deref(), Some(text));
+            assert_eq!(contents(&board), [Piece::Text(text.into())]);
+            assert_eq!(picture(&board), None);
         }
     }
 
     #[test]
+    fn a_picture_is_a_png_whatever_the_app_that_copied_it_knows() {
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+        // One gray pixel, which is all that a TIFF needs to say.
+        let mut tiff = b"II*\0\x08\0\0\0\x08\0".to_vec();
+        for (tag, kind, value) in [
+            (256_u16, 3_u16, 1_u32),
+            (257, 3, 1),
+            (258, 3, 8),
+            (259, 3, 1),
+            (262, 3, 1),
+            (273, 4, 110),
+            (278, 3, 1),
+            (279, 4, 1),
+        ] {
+            tiff.extend([tag.to_le_bytes(), kind.to_le_bytes()].concat());
+            tiff.extend([1_u32.to_le_bytes(), value.to_le_bytes()].concat());
+        }
+        tiff.extend([0, 0, 0, 0, 0x80]);
+        let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        // SAFETY: constants of the system's.
+        let [png, other] = unsafe { [NSPasteboardTypePNG, NSPasteboardTypeTIFF] };
+        board.clearContents();
+        assert!(board.setData_forType(Some(&NSData::with_bytes(&tiff)), other));
+        assert_eq!(contents(&board), []);
+        assert!(picture(&board).unwrap().starts_with(PNG));
+        assert!(board.setData_forType(Some(&NSData::with_bytes(b"as it came")), png));
+        assert_eq!(picture(&board).unwrap(), b"as it came");
+    }
+
+    #[test]
     fn a_plain_path_stays_as_it_is_and_the_others_get_backslashes() {
-        assert_eq!(escaped("/tmp/a-b_c.1/atenção.png"), "/tmp/a-b_c.1/atenção.png");
-        assert_eq!(escaped("/tmp/my cat's (1).png"), "/tmp/my\\ cat\\'s\\ \\(1\\).png");
-        assert_eq!(escaped("/tmp/a\nb"), "$'/tmp/a\\012b'");
+        assert_eq!(escaped(Path::new("/tmp/a-b_c.1/atenção.png")), "/tmp/a-b_c.1/atenção.png");
+        assert_eq!(escaped(Path::new("/tmp/my cat's (1).png")), "/tmp/my\\ cat\\'s\\ \\(1\\).png");
+        assert_eq!(escaped(Path::new("/tmp/a\nb")), "$'/tmp/a\\012b'");
     }
 
     #[test]
@@ -227,7 +312,7 @@ mod tests {
         ];
         for shell in ["/bin/zsh", "/bin/bash"] {
             for path in hard {
-                let line = escaped(path);
+                let line = escaped(Path::new(path));
                 assert!(!line.contains(char::is_control), "{line}");
                 let output = Command::new(shell).args(["-c", &format!("printf %s {line}")]).output();
                 let output = output.expect("a shell").stdout;

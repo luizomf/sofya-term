@@ -35,6 +35,7 @@ mod quit;
 mod row;
 mod saved;
 mod search;
+mod sending;
 mod sessions;
 mod settings;
 mod shapes;

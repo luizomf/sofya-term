@@ -19,7 +19,8 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, Signal, kill_process},
 };
-use sofya_cli::{Beginning, Greeting, News, Order, Ordered, hear};
+use sofya_cli::{Beginning, Greeting, Landed, News, Order, Ordered, Parcel, Ready, hear};
+use sofya_panes::text::quote;
 use sofya_wire::{Action, Colors, Frame, Inbox, Key, Reply, Request, Size, pack, shared};
 
 use super::*;
@@ -165,6 +166,87 @@ impl Window {
     fn cut(mut self) {
         self.ssh.kill().unwrap();
         self.ssh.wait().unwrap();
+    }
+}
+
+/// One that takes files there.
+struct Sender {
+    ssh: Child,
+    to: ChildStdin,
+    from: ChildStdout,
+}
+
+impl Sender {
+    fn new(far: &Far, host: &str) -> Self {
+        let mut relay = far.command(host, &["relay", "--files"]);
+        let mut ssh = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (to, mut from) = (ssh.stdin.take().unwrap(), ssh.stdout.take().unwrap());
+        let Ready { ready } = hear(&mut from).unwrap();
+        assert_eq!(ready.len(), 32, "which machine it is");
+        Self { ssh, to, from }
+    }
+
+    fn begin(&mut self, name: &str, size: usize, bytes: &[u8]) {
+        let mut line = serde_json::to_vec(&Parcel { name: name.into(), size: size as u64 }).unwrap();
+        line.push(b'\n');
+        self.to.write_all(&line).unwrap();
+        self.to.write_all(bytes).unwrap();
+    }
+
+    fn send(&mut self, name: &str, bytes: &[u8]) -> String {
+        self.begin(name, bytes.len(), bytes);
+        hear::<Landed>(&mut self.from).unwrap().landed
+    }
+}
+
+#[test]
+fn a_file_lands_there_whole_by_its_name_or_not_at_all() {
+    let far = Far::new("files");
+    let large: Vec<u8> =
+        (0..5_000_000_u32).flat_map(|number| number.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+    let sum = |bytes: &[u8]| {
+        let mut cksum = Command::new("cksum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        cksum.stdin.take().unwrap().write_all(bytes).unwrap();
+        said(cksum.wait_with_output().unwrap()).unwrap()
+    };
+    for host in far.hosts() {
+        let quoted = |path: &str| quote(path.as_ref()).into_string().unwrap();
+        let there = |line: &str| far.shell(host, line).split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut sender = Sender::new(&far, host);
+        let names = [&ODD.replace('/', "")[..60], "-rf", "Screenshot at 10.00.00\u{202f}AM.png", "empty", "large"];
+        let mut folder = String::new();
+        for name in names {
+            let bytes = match name {
+                "empty" => &[][..],
+                "large" => &large,
+                _ => name.as_bytes(),
+            };
+            let path = sender.send(name, bytes);
+            let (own, last) = path.rsplit_once('/').unwrap();
+            assert_eq!(last, name.replace(['\n', '\t'], "_"), "{host}");
+            assert_eq!(there(&format!("cksum < {}", quoted(&path))), sum(bytes), "{host}: {name:?}");
+            // A home may give its group to all that's in it, which is an S and lets nobody in.
+            let others = |path: &str| there(&format!("ls -ld {}", quoted(path)))[4..10].replace('S', "-");
+            assert_eq!([others(&path), others(own)], ["------"; 2], "{host}: only its user reads it");
+            own.rsplit_once('/').unwrap().0.clone_into(&mut folder);
+        }
+        drop(sender.to);
+        assert!(sender.ssh.wait().unwrap().success(), "{host}: that was all");
+
+        let count = || there(&format!("ls {}", quoted(&folder))).split(' ').count();
+        let before = count();
+        let mut sender = Sender::new(&far, host);
+        sender.begin("cut", large.len() + 1, &large);
+        far.until("it's on its way", || count() == before + 1);
+        if far.folder.is_some() {
+            drop(sender.to); // what stands for ssh is the other side too
+        } else {
+            sender.ssh.kill().unwrap();
+        }
+        far.until("nothing is left of it", || count() == before);
+        sender.ssh.wait().unwrap();
+        assert_eq!(far.run(host, &["relay", "--later"]).unwrap_err().0, 2, "what a newer one asks of this one");
+        far.shell(host, &format!("rm -rf {}", quoted(&folder)));
     }
 }
 

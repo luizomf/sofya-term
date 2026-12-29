@@ -10,8 +10,8 @@ publish.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["NSDragging", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView"] }
-objc2-foundation = { workspace = true, features = ["NSArray", "NSEnumerator", "NSRange", "NSString", "NSURL"] }
+objc2-app-kit = { workspace = true, features = ["NSBitmapImageRep", "NSDragging", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSRange", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSView", "NSWindow"] }

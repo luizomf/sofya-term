@@ -55,12 +55,24 @@ Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, bef
 at once, and then zsh reads your files as always. It has zsh mark where each command begins and ends, with its code
 (OSC 133), where its prompt is, when it wants the rest of a line, and whether a `!` brings back older commands. None of your files change, and what the shell starts sees nothing of it.
 
+## Files for another machine
+
+What you paste or drop into a tab of another machine [goes there](using.md#in-a-tab-of-another-machine). Only you can begin that, with
+`Command V`, a drop, or `Control V`, and that machine has no way to ask for a file. What it means:
+
+- **It says itself what runs there.** One that isn't honest could say Claude Code when it's an editor, and your `Control V` there would send the
+  picture or the file in your clipboard, never a text. Don't open a tab on a machine that shouldn't have what you copy.
+- It also says where the file landed, and that text is pasted there, with no code that would do more than a paste.
+- Sofya itself reads the file, so macOS may ask whether it can enter the folder where that is, such as Desktop.
+- Whoever is root there, or logs in as you, can read the file for as long as it's there, which is a week.
+
 ## What stays on the disk
 
 The name, the folder and the command of each window are in `~/.local/state/sofya`, where only you can
 enter, until the window ends. A password in the arguments of `sofya -e` is there too, and what `sofya -e`
 began with runs again when that window wakes. What `sofya new-window -e NAME=VALUE` gives a command isn't
 written down. The code that a window's command ended with stays for a day, with the number of the window and nothing else.
+What was sent here from another machine is in `files` there for a week.
 
 ## Images
 

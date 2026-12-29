@@ -14,7 +14,7 @@ use sofya_wire::{Status, VERSIONS};
 
 use crate::{
     Outcome,
-    far::{self, Far, Known, Pipe, Told, Verdict, machine_of},
+    far::{self, Courier, Far, Known, Load, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
     sessions::folder_in_sight,
 };
@@ -246,6 +246,16 @@ impl Shells {
             tell(news);
         };
         Link::open(stream, *VERSIONS.end(), frame, tell)
+    }
+
+    /// See `Far::send`.
+    pub fn send_files(
+        &self,
+        pane: u32,
+        loads: Vec<Load>,
+        tell: impl FnOnce(Result<Vec<String>, String>) + Send + 'static,
+    ) -> Outcome<Courier> {
+        self.far()?.send(pane, loads, tell)
     }
 
     /// Wants to know at once if there's a way to the machine of this one.

@@ -31,6 +31,10 @@ pub const NAME: &str = "Sofya";
 /// of it is over by the time that a server says so, and Control B is for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
 
+/// Those that take a picture from the clipboard with Control V. On Linux the file of Claude Code has only its version for a
+/// name: see `is_version`.
+const TAKES_PICTURES: &str = "claude";
+
 /// What a window has that is on another machine.
 struct There {
     /// What that one is called.
@@ -329,6 +333,17 @@ impl View {
         self.status.as_ref()?.programs.first().map(String::as_str)
     }
 
+    /// Whether what runs there is on another machine and would look for a picture in the clipboard of that one, with Control V.
+    pub fn seeks_pictures_there(&self) -> bool {
+        let takes = |program: &String| program == TAKES_PICTURES || is_version(program);
+        self.there.is_some() && self.status.as_ref().is_some_and(|status| status.programs.iter().any(takes))
+    }
+
+    /// Whether what's said to its server gets there.
+    pub const fn has_link(&self) -> bool {
+        self.link.is_some()
+    }
+
     /// The process of that.
     pub fn front(&self) -> Option<u32> {
         // The number that it has on another machine is of something else here.
@@ -395,6 +410,11 @@ impl View {
     pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
         self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
     }
+}
+
+/// As `2.1.358`.
+fn is_version(name: &str) -> bool {
+    name.contains('.') && name.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// Of a folder, as a prompt that has no room for the rest.
@@ -539,6 +559,23 @@ mod tests {
         assert!(!view.takes_control_b(), "its machine has yet to say what that ssh shows");
         view.alternate = Some(true);
         assert!(view.takes_control_b());
+    }
+
+    #[test]
+    fn control_v_is_for_a_picture_only_in_what_takes_one_on_another_machine() {
+        let (mut view, _server, _told) = open();
+        let status = |program: &str| Status { programs: vec!["sh".into(), program.into()], ..Status::default() };
+        view.note(status("claude"));
+        assert!(!view.seeks_pictures_there(), "here it finds it by itself");
+        view.there = Some(There { host: "studio".into(), awake: true });
+        for (program, takes) in
+            [("claude", true), ("2.1.358", true), ("vim", false), ("python3.14", false), ("7", false)]
+        {
+            view.note(status(program));
+            assert_eq!(view.seeks_pictures_there(), takes, "{program}");
+        }
+        view.status = None;
+        assert!(!view.seeks_pictures_there(), "nobody knows");
     }
 
     #[test]

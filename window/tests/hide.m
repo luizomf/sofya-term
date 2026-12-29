@@ -3,6 +3,7 @@
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
+// `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
@@ -71,6 +72,21 @@ static NSPasteboard *clipboard(void) {
     return own = own ?: [NSPasteboard pasteboardWithUniqueName];
 }
 
+static void put_file(NSPasteboard *board, NSString *path) {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    [item setString:[NSURL fileURLWithPath:path].absoluteString forType:NSPasteboardTypeFileURL];
+    [item setString:path.lastPathComponent forType:NSPasteboardTypeString];
+    [board clearContents];
+    [board writeObjects:@[item]];
+}
+
+// As much of a drag as the app asks about.
+@interface Drag : NSObject
+@property NSPasteboard *draggingPasteboard;
+@end
+@implementation Drag
+@end
+
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
@@ -100,6 +116,16 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"copy"]) {
             [clipboard() clearContents];
             [clipboard() setString:words[1] forType:NSPasteboardTypeString];
+        } else if ([words[0] isEqual:@"copy-file"]) {
+            put_file(clipboard(), [line substringFromIndex:10]);
+        } else if ([words[0] isEqual:@"copy-picture"]) {
+            [clipboard() clearContents];
+            [clipboard() setData:[NSData dataWithContentsOfFile:[line substringFromIndex:13]] forType:NSPasteboardTypePNG];
+        } else if ([words[0] isEqual:@"drop"]) {
+            Drag *drag = [Drag new];
+            drag.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+            put_file(drag.draggingPasteboard, [line substringFromIndex:5]);
+            [(id)view performDragOperation:(id)drag];
         } else if ([words[0] isEqual:@"quit"]) {
             dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
         } else if (![words[0] isEqual:@"prefix"]) {

@@ -13,18 +13,22 @@ use std::{
     ops::RangeInclusive,
     path::Path,
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sofya_canvas::{Canvas, FORMAT, Fate};
+use sofya_insert::Piece;
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Size};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
-    keyboard::{Key, ModifiersState, NamedKey},
+    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
     platform::{
         macos::{OptionAsAlt, WindowAttributesExtMacOS},
         modifier_supplement::KeyEventExtModifierSupplement,
@@ -37,7 +41,8 @@ use crate::{
     app::Wish,
     chrome::{Chrome, Touch, canvas, pick_emoji},
     coming::Coming,
-    create, far,
+    create,
+    far::{self, Load},
     keys::{self, Shortcut, Side},
     link::News,
     memory,
@@ -50,6 +55,7 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
+    sending::{self, Sendings},
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
@@ -135,6 +141,9 @@ pub struct TerminalWindow {
     grid: Size,
     prefix: Prefix,
     coming: Coming,
+    sendings: Sendings,
+    /// This key did something here as it went down, and no program hears that it's up.
+    spent: Option<PhysicalKey>,
     naming: Option<Naming>,
     panel: Panel,
     /// What's kept for the next time isn't how things are.
@@ -215,7 +224,7 @@ impl TerminalWindow {
         let (tell, id) = (teller(proxy), window.id());
         let mut opened = Self {
             born,
-            chrome: Chrome::new(Arc::clone(&window), move |text| tell(AppEvent::Dropped(id, text))),
+            chrome: Chrome::new(Arc::clone(&window), move |pieces| tell(AppEvent::Dropped(id, pieces))),
             window,
             canvas,
             calm: None,
@@ -234,6 +243,8 @@ impl TerminalWindow {
             grid: Size { cols: 1, rows: 1, cell: [1; 2] },
             prefix: Prefix::default(),
             coming: Coming::default(),
+            sendings: Sendings::default(),
+            spent: None,
             naming: None,
             panel: Panel::default(),
             stale: true,
@@ -304,12 +315,81 @@ impl TerminalWindow {
         self.view().send(request);
     }
 
-    /// The same, for what is typed: a window that is about to begin on another machine gets it.
+    /// The same, for what is typed: a window that is about to begin on another machine gets it, or this one does after what
+    /// is on its way there.
     fn give(&mut self, request: Request) {
-        if self.coming.takes(self.view().pane.number) {
+        let pane = self.view().pane.number;
+        if self.coming.takes(pane) {
             self.coming.hold(request);
-        } else {
+        } else if let Some(request) = self.sendings.hold(pane, request) {
             self.send(&request);
+            self.show_notice(); // what went wrong before was read
+        }
+    }
+
+    /// Pastes these, which may have to go to another machine first: nothing there could open a file of this one.
+    fn give_pieces(&mut self, pieces: Vec<Piece>) {
+        match sending::loads(&pieces).filter(|_| far::machine_of(self.view().pane.number).is_some()) {
+            Some(loads) => self.send_there(pieces, loads),
+            None => self.give(Request::Paste(sofya_insert::typed(&pieces))),
+        }
+    }
+
+    /// Has the machine of the window that shows get these, and pastes there where they are once it has them.
+    fn send_there(&mut self, pieces: Vec<Piece>, loads: Vec<Load>) {
+        static COUNT: AtomicU64 = AtomicU64::new(1);
+        let view = self.view();
+        if view.notice().is_some() {
+            return; // as for what's typed
+        }
+        let (pane, host) = (view.pane.number, view.host().unwrap_or_default());
+        let (id, tell) = (COUNT.fetch_add(1, Ordering::Relaxed), teller(&self.proxy));
+        let names = [sending::name(&loads), host.to_owned()];
+        if self.coming.takes(pane) {
+            self.sendings.refuse(pane, &names, "the new window isn't there yet");
+        } else {
+            match self.list.send_files(pane, loads, move |how| tell(AppEvent::Sent(id, how))) {
+                Ok(courier) => self.sendings.begin(id, pane, names, pieces, courier),
+                Err(why) => self.sendings.refuse(pane, &names, &why.to_string()),
+            }
+        }
+        self.show_notice();
+    }
+
+    /// Whether what has this number is on its way from here.
+    pub fn waits_for(&self, id: u64) -> bool {
+        self.sendings.pane(id).is_some()
+    }
+
+    /// It's there, or it won't be.
+    pub fn take_sent(&mut self, id: u64, how: Result<Vec<String>, String>) {
+        let Some(pane) = self.sendings.pane(id) else { return };
+        let view = self.tabs.iter().flat_map(|tab| &tab.views).find(|view| view.pane.number == pane);
+        let is_there = view.is_some_and(View::has_link);
+        let how = how.and_then(|paths| if is_there { Ok(paths) } else { Err("the way there was cut".into()) });
+        let free = self.sendings.end(id, how);
+        self.send_to(pane, &free);
+        self.show_notice();
+    }
+
+    fn send_to(&self, pane: u32, requests: &[Request]) {
+        if let Some(view) = self.tabs.iter().flat_map(|tab| &tab.views).find(|view| view.pane.number == pane) {
+            for request in requests {
+                view.send(request);
+            }
+        }
+    }
+
+    /// Does what's due for what is on its way: shows how much of it has gone, and gives up on what is for a window that no tab
+    /// has any more.
+    pub fn follow_sendings(&mut self) {
+        if self.sendings.due().is_some() {
+            let tabs = &self.tabs;
+            self.sendings.keep(|pane| tabs.iter().any(|tab| tab.has(pane)));
+            for (pane, free) in self.sendings.go_on() {
+                self.send_to(pane, &free);
+            }
+            self.show_notice();
         }
     }
 
@@ -753,18 +833,58 @@ impl TerminalWindow {
         sofya_notify::notify(&view.pane.number.to_string(), title, own, &body);
     }
 
-    pub fn paste(&mut self, text: String) {
-        self.give(Request::Paste(text));
-    }
-
     /// What was dragged into the window is for whoever has the keyboard.
-    pub fn take_dropped(&mut self, text: String) {
+    pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
         if self.panel.is_typing() {
-            self.panel.insert(&text);
+            self.panel.insert(&sofya_insert::typed(&pieces));
             self.show_panel();
         } else {
-            self.paste(text);
+            self.give_pieces(pieces);
         }
+    }
+
+    /// The same, for what's in the clipboard. A picture alone is of use only to another machine: here whoever wants it
+    /// reads the same clipboard.
+    fn paste(&mut self) {
+        let pieces = sofya_insert::copied();
+        if pieces.is_empty() {
+            let is_there = self.is_in_terminal() && far::machine_of(self.view().pane.number).is_some();
+            if let Some(picture) = is_there.then(sofya_insert::copied_picture).flatten() {
+                self.send_there(vec![], vec![Load::Picture(picture)]);
+            }
+        } else if self.is_in_bar() {
+            self.insert_in_bar(&sofya_insert::typed(&pieces));
+        } else {
+            self.take_dropped(pieces);
+        }
+    }
+
+    /// Whether this key is for what goes to another machine: Control V, where a program there would look for a picture in the
+    /// clipboard of that machine, and Escape, as long as there's something to give up on.
+    fn is_for_sending(&mut self, event: &KeyEvent) -> bool {
+        let pane = self.view().pane.number;
+        let modifiers = self.modifiers;
+        if modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) && self.sendings.takes_escape(pane)
+        {
+            let free = self.sendings.give_up(pane);
+            self.send_to(pane, &free);
+            self.show_notice();
+            return true;
+        }
+        let is_paste =
+            modifiers == ModifiersState::CONTROL && event.key_without_modifiers() == Key::Character("v".into());
+        if !is_paste || !self.view().seeks_pictures_there() {
+            return false;
+        }
+        let pieces = sofya_insert::copied();
+        if let Some(loads) = sending::loads(&pieces) {
+            self.send_there(pieces, loads);
+        } else if let Some(picture) = sofya_insert::copied_picture() {
+            self.send_there(vec![], vec![Load::Picture(picture)]);
+        } else {
+            return false; // it says itself that there's none
+        }
+        true
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
@@ -933,7 +1053,9 @@ impl TerminalWindow {
         // Those that type are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
         if let Some(shortcut) = shortcut {
-            if pressed {
+            // Held a little long, it would send the same file over and over.
+            let is_again = event.repeat && shortcut == Shortcut::Paste && self.view().host().is_some();
+            if pressed && !is_again {
                 return self.obey(shortcut);
             }
         } else if self.is_in_bar() {
@@ -944,7 +1066,12 @@ impl TerminalWindow {
             if pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::Enter) {
                 self.enter(true);
             }
+        } else if self.spent == Some(event.physical_key) && (!pressed || event.repeat) {
+            self.spent = self.spent.filter(|_| pressed);
+        } else if pressed && !event.repeat && self.is_for_sending(event) {
+            self.spent = Some(event.physical_key);
         } else {
+            self.spent.take_if(|spent| *spent == event.physical_key); // nobody said that it was up
             let request = keys::translate(event, self.modifiers, self.option);
             // Command is for the mouse too.
             if pressed && matches!(request, Request::Key(_)) {
@@ -1007,18 +1134,7 @@ impl TerminalWindow {
             Shortcut::NextTab => self.show((self.current + 1) % self.tabs.len()),
             Shortcut::PreviousTab => self.show(self.current.checked_sub(1).unwrap_or(self.tabs.len() - 1)),
             Shortcut::Copy => self.send(&Request::Copy),
-            Shortcut::Paste => {
-                if let Some(text) = sofya_insert::copied() {
-                    if self.panel.is_typing() {
-                        self.panel.insert(&text);
-                        self.show_panel();
-                    } else if self.is_in_bar() {
-                        self.insert_in_bar(&text);
-                    } else {
-                        self.paste(text);
-                    }
-                }
-            }
+            Shortcut::Paste => self.paste(),
             Shortcut::Search => {
                 self.naming = None;
                 self.view_mut().open_search();
@@ -1162,12 +1278,19 @@ impl TerminalWindow {
 
     /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
-        let (progress, notice) = (self.view().frame().progress, self.view().notice());
+        let progress = self.view().frame().progress;
         self.chrome.show_progress(progress);
-        self.chrome.show_notice(notice);
+        self.show_notice();
         self.show_bar();
         self.seek_address(); // what's under the mouse may be something else now
         self.window.request_redraw();
+    }
+
+    /// Why there's nothing to type in, or else what's on its way there.
+    fn show_notice(&mut self) {
+        let view = self.view();
+        let notice = view.notice().or_else(|| self.sendings.note(view.pane.number));
+        self.chrome.show_notice(notice);
     }
 
     fn point(&self, act: Act) {
@@ -1388,6 +1511,7 @@ impl TerminalWindow {
             .chain(self.retry)
             .chain(self.visit)
             .chain(self.panel.due())
+            .chain(self.sendings.due())
             .min()
     }
 

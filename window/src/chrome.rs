@@ -8,6 +8,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
 use objc2_foundation::{NSUserDefaults, ns_string};
 use sofya_canvas::Canvas;
+use sofya_insert::Piece;
 use sofya_wire::{Colors, Progress, Rgb, State};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
@@ -149,8 +150,8 @@ impl Chrome {
             .with_theme(Some(shade()))
     }
 
-    /// `take_drop` gets the text of what is dragged into the window.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(String) + 'static) -> Self {
+    /// `take_drop` gets what is dragged into the window.
+    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + 'static) -> Self {
         if let Some(native) = native(&window) {
             native.setBackgroundColor(Some(&background()));
             // Or the system goes on dragging it by where the bar would be: the first rows of text.

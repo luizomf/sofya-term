@@ -24,7 +24,7 @@ struct Cable {
     ends: Vec<TcpStream>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cut {
     /// Each side hears of it, and nobody gets in.
     Closed,
@@ -375,4 +375,68 @@ fn more_windows_than_a_connection_takes_all_show() {
         until("another", || app.panes().contains(&far(1, count + 1)), || format!("{:?}\n{}", app.panes(), app.shows()));
     }
     assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), "%15");
+}
+
+/// By the connection of the tab, while somebody types in it.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
+    let (mut app, way) = open("m-files");
+    let folder = app.folder.clone();
+    let [picture, large] = ["picture", "large"].map(|name| folder.join(name));
+    fs::write(&picture, b"\x89PNG\r\n\x1a\n and more").unwrap();
+    let bytes: Vec<u8> =
+        (0..25_000_000_u32).flat_map(|number| number.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+    fs::write(&large, bytes).unwrap();
+    let sum = |file: &Path| {
+        let said = Command::new("cksum").stdin(fs::File::open(file).unwrap()).output().unwrap().stdout;
+        String::from_utf8(said).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    app.go(true, "bash", "bash");
+    app.until_names("there", &["home@1"]);
+    app.heard("bash", "true");
+
+    // Its file has this name, as the one of Claude Code.
+    app.say("text cp $(command -v bash) claude; ./claude -c 'cat > got; true'");
+    until("it runs", || on("bash", "cat got | wc -c") == "0" && running("bash", "[c]laude -c") == 1, || app.shows());
+    thread::sleep(Duration::from_millis(500));
+    app.say(&format!("copy-picture {}", picture.display()));
+    for (file, act) in [(&picture, "down 9 v control".to_owned()), (&large, format!("drop {}", large.display()))] {
+        let began = Instant::now();
+        app.say(&act);
+        app.say("text  and");
+        let got = || on("bash", "tail -1 got");
+        until("the line comes after it", || got().ends_with(" and"), || format!("{}\n{}", got(), app.shows()));
+        println!("{} bytes and a line in {:.0?}", file.metadata().unwrap().len(), began.elapsed());
+        assert_eq!(on("bash", "cksum < \"$(tail -1 got | sed 's/ and$//')\" | tr -s ' '"), sum(file));
+        app.say("text next");
+    }
+    let count = || on("bash", "ls .local/state/sofya/files | wc -l");
+    assert_eq!(count(), "2");
+
+    for cut in [Cut::Closed, Cut::Silent] {
+        app.say(&format!("drop {}", large.display()));
+        until("it's on its way", || count() == "3", count);
+        way.cut(cut);
+        let began = Instant::now();
+        // After half a minute of silence nobody is there any more.
+        while count() != "2" && began.elapsed() < 2 * PATIENCE {
+            thread::sleep(Duration::from_millis(100));
+        }
+        println!("{cut:?}, and gone after {:.0?}", began.elapsed());
+        assert_eq!(count(), "2");
+        way.mend();
+        let lines = || on("bash", "grep -c back got");
+        let before = lines();
+        until(
+            "the tab is back",
+            || {
+                app.say("text back");
+                thread::sleep(Duration::from_millis(500));
+                lines() != before
+            },
+            String::new,
+        );
+        assert_eq!(on("bash", "grep -c large got"), "1", "no path of what isn't there");
+    }
 }

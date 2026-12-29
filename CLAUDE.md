@@ -59,7 +59,8 @@ session, `view.rs` to one shell, and `saved.rs` what's written down of the tabs 
 
 `window.rs` takes each event to whoever has the keyboard or the mouse, and shows what came of it: a new behaviour
 begins in the file of what behaves. `search.rs` has the bar that looks for something, from its keys to what it asks
-the server, and `naming.rs` the names typed for a session or a window. Both are tested with no window.
+the server, `naming.rs` the names typed for a session or a window, and `sending.rs` what's pasted into a tab of another machine and has
+to go there first. All are tested with no window.
 
 The panel with every session is in `panel.rs`: its keys and its mouse. In `panel/`, `rows.rs` has what it lists and
 where the cursor goes, `find.rs` the search, `folders.rs` where a session could begin, and `look.rs` where each thing

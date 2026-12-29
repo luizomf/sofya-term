@@ -732,9 +732,15 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, None));
                 self.settle(events, Ok(()));
             }
-            AppEvent::Dropped(id, text) => {
+            AppEvent::Dropped(id, pieces) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
-                    window.take_dropped(text);
+                    window.take_dropped(pieces);
+                }
+            }
+            // None has it if nobody waits for it any more.
+            AppEvent::Sent(id, how) => {
+                if let Some(window) = self.windows.iter_mut().find(|window| window.waits_for(id)) {
+                    window.take_sent(id, how);
                 }
             }
             AppEvent::Folders(id, found) => {
@@ -753,6 +759,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.windows.iter_mut().for_each(TerminalWindow::retry);
             self.windows.iter_mut().for_each(TerminalWindow::note_visit);
             self.windows.iter_mut().for_each(TerminalWindow::settle);
+            self.windows.iter_mut().for_each(TerminalWindow::follow_sendings);
             self.windows.iter_mut().for_each(TerminalWindow::catch_up_panel);
         }
     }

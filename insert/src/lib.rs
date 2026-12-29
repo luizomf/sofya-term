@@ -19,7 +19,7 @@ use objc2::{
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSNotFound, NSRange, ns_string};
 
-pub use dropped::{copied, copy, take_drops};
+pub use dropped::{Piece, copied, copied_picture, copy, take_drops, typed};
 
 type Insert = unsafe extern "C-unwind" fn(&NSView, Sel, &AnyObject, NSRange);
 

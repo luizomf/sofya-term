@@ -1,6 +1,6 @@
 //! The other machines whose windows have a tab here. Each has an ssh that follows its list, by `sofya relay --orders`,
 //! and does there what's asked for here. The way to a shell of it is another one, in `far/pipe.rs`, and both go by one
-//! connection.
+//! connection. So does what's pasted or dropped into one of its tabs, in `far/courier.rs`.
 //!
 //! The app goes on knowing its windows by a number and its sessions by a name, so those of a machine get some that nothing
 //! here has: the number has that of the machine above `SHIFT`, and the name ends in it, after a mark that no name can
@@ -8,6 +8,7 @@
 //!
 //! What each was like is written down, for when there's no way to it.
 
+mod courier;
 mod follower;
 mod pipe;
 
@@ -18,7 +19,7 @@ use std::{
     io::{self, Write as _},
     os::unix::{ffi::OsStrExt as _, net::UnixStream},
     path::{Path, PathBuf},
-    process::{self, ChildStdin},
+    process::{self, ChildStdin, Command},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -31,6 +32,7 @@ use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::Status;
 
 use crate::Outcome;
+pub use courier::{Courier, Load};
 pub use pipe::{Pipe, Verdict};
 
 /// Where the number of the machine begins. No list gets to a million windows.
@@ -66,6 +68,14 @@ pub fn machine_of_session(session: &str) -> Option<u32> {
 /// The name that a session of the machine of this window has here.
 pub fn session_like(pane: u32, name: &str) -> String {
     machine_of(pane).map_or_else(|| name.into(), |slot| format!("{name}{MARK}{slot}"))
+}
+
+/// A command that is about to run on a machine.
+struct There {
+    ssh: Command,
+    /// The machine where it's expected to get.
+    id: String,
+    host: String,
 }
 
 /// What the app hears from the machines, on other threads.
@@ -292,22 +302,34 @@ impl Far {
 
     /// Opens the way to the shell of this window, which wakes. Nobody waits for it here.
     pub fn open(&self, pane: u32) -> Outcome<Pipe> {
+        let there = self.sofya(pane, &["relay".into(), format!("%{}", number(pane)).into()])?;
+        Ok(pipe::open(there)?)
+    }
+
+    /// Sends these to the machine of this window. `tell` hears on another thread where they are there, or why they aren't.
+    pub fn send(
+        &self,
+        pane: u32,
+        loads: Vec<Load>,
+        tell: impl FnOnce(Result<Vec<String>, String>) + Send + 'static,
+    ) -> Outcome<Courier> {
+        let there = self.sofya(pane, &["relay".into(), "--files".into()])?;
+        Ok(courier::send(there, loads, tell)?)
+    }
+
+    /// What runs `sofya` with these words on the machine of this window, by the connection that there is.
+    fn sofya(&self, pane: u32, words: &[OsString]) -> Outcome<There> {
         let slot = machine_of(pane).ok_or("that window is here")?;
         let found = self.with(slot, |machine| {
             let shared = machine.reach.socket.as_deref().map_or_default(|socket| share(socket, false));
-            let words: [OsString; 2] = ["relay".into(), format!("%{}", number(pane)).into()];
-            (
-                machine.reach.orders.is_some(),
-                ssh(&machine.way, &more(), &shared, &words),
-                machine.id.clone(),
-                machine.host(),
-            )
+            let ssh = ssh(&machine.way, &more(), &shared, words);
+            (machine.reach.orders.is_some(), There { ssh, id: machine.id.clone(), host: machine.host() })
         });
-        let (is_there, ssh, id, host) = found.ok_or("nobody knows that machine")?;
+        let (is_there, there) = found.ok_or("nobody knows that machine")?;
         if !is_there {
-            return Err(format!("there's no way to {host} right now").into());
+            return Err(format!("there's no way to {} right now", there.host).into());
         }
-        Ok(pipe::open(ssh, id, host)?)
+        Ok(there)
     }
 
     /// Writes down what's known of them, for the next time. It's only what shows while there's no way there.

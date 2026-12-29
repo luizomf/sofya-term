@@ -3,7 +3,7 @@
 //! `sofya relay WINDOW` is the way to the server of one: it begins with a line that says who speaks, a `Greeting`, and from
 //! then on what comes in goes to the server and what that says comes out, byte by byte. `sofya relay` tells of
 //! all of them, a line of `News` each time that something changes, and with `--orders` it also does what its input says: see
-//! `orders.rs`.
+//! `orders.rs`. `sofya relay --files` takes files: see `files.rs`.
 //!
 //! Whoever is at the other side says something every now and then, whatever it is, as an empty line or a `Seen`: after half a minute of
 //! silence it's taken for gone.
@@ -36,6 +36,7 @@ use sofya_wire::{Inbox, Reply, Request, Status, pack};
 use crate::{
     Done, Failure,
     drive::start,
+    files,
     orders::{Answer, obey},
     parse_with,
     talk::wait,
@@ -130,7 +131,7 @@ pub fn hear<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
 }
 
 /// Begins with an empty one, or what was printed before with no line break would be a part of it.
-fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
+pub fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
     let start = if first { "\n" } else { "" };
     let line = format!("{start}{}\n", serde_json::to_string(line)?);
     let mut out = io::stdout().lock();
@@ -139,9 +140,11 @@ fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
 }
 
 pub fn relay(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse_with("relay", arguments, "", "", &["orders"])?;
+    let given = parse_with("relay", arguments, "", "", &["orders", "files"])?;
     match given.rest.as_slice() {
+        [] if given.has_word("files") => files::take(list),
         [] => {
+            files::sweep_all(list); // or the last of them would stay for good
             let (end, ended) = mpsc::channel();
             let (list, silent) = (list.clone(), given.has_word("orders").then(|| end.clone()));
             // On a thread of its own, which may be stuck saying something that goes nowhere.
@@ -186,11 +189,11 @@ fn pass(list: &List, pane: &Pane) -> Done {
 
 /// What comes in, for as long as somebody is there. When a link goes silent the sshd here may keep it for hours, and the
 /// shell would be taken for one that its user sees: whoever has something to tell them would tell nobody.
-struct Input(File);
+pub struct Input(File);
 
 impl Input {
     /// Not by `io::stdin`, which keeps some of it for later.
-    fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         Ok(Self(File::from(io::stdin().as_fd().try_clone_to_owned()?)))
     }
 }
@@ -207,7 +210,7 @@ impl Read for Input {
 
 /// Until the end of what comes. On Linux `io::copy` would do it by `splice`, which holds the lock of a pipe for as long as
 /// it waits for something to put there: the sshd that reads the pipe stops with it, and its whole connection.
-fn carry(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+pub fn carry(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
     let mut bytes = vec![0; 1 << 16];
     loop {
         match from.read(&mut bytes) {
