@@ -44,8 +44,9 @@ one session at a time. macOS calls a window what holds the tabs, and here that's
 
 A new tab is a terminal with nothing around it. It becomes a session with the second window, or as soon as you give a
 name to it or to its window. From then on a row at the bottom lists the windows, `code:1 zsh:2`, and has the name of the
-session at the right: with `docs` there, the second one is `docs:2` for every command. A window without a name says what
-runs in it. Without the second window, or with an empty name in the place of the one you gave, it's only a terminal again.
+session at the right, all in the letters of the terminal: with `docs` there, the second one is `docs:2` for every
+command. A window without a name says what runs in it. Without the second window, or with an empty name in the place of
+the one you gave, it's only a terminal again.
 Until then `sofya ls` calls it by its folder, `docs-2` if there's a `docs`, since a command has to call it something,
 and it takes another when you want that one for a session: for `sofya has-session` there's no session called so yet. A
 session that `sofya new` begins has the row from the start.

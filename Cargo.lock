@@ -2245,6 +2245,8 @@ dependencies = [
  "sofya-panes",
  "sofya-wayland",
  "sofya-wire",
+ "unicode-segmentation",
+ "unicode-width",
  "wgpu",
  "winit",
 ]

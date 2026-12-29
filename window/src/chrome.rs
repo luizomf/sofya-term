@@ -18,7 +18,7 @@ use crate::{
     search::{self, Shown},
     settings,
     still::{Rows, Still, Target},
-    strip::{self, Strip},
+    strip::{self, Lengths, Strip},
     system::{self, Grip, Piece},
     theme::mix,
     window::origin,
@@ -94,6 +94,17 @@ enum Dragged {
 /// The size of the window, its scale, and whether the handle shows.
 type Pose = (PhysicalSize<u32>, f32, bool);
 
+/// The line for the windows of the session, or where it would be: the last one of the terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Floor {
+    /// Its corner, and the size of a cell, in pixels.
+    pub at: [i32; 2],
+    pub cell: [i32; 2],
+    pub columns: i32,
+    /// Of the terminal, in pixels.
+    pub font_size: f32,
+}
+
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Chrome {
     window: Arc<Window>,
@@ -102,8 +113,7 @@ pub struct Chrome {
     rows: Still,
     /// What a click is on may be something else since the mouse was last moved, so it takes none.
     unsure: bool,
-    /// Where the last line of the terminal is, and how high.
-    floor: [i32; 2],
+    floor: Floor,
     /// Control B waits for its next key.
     waits: bool,
     /// Where the panel is, and whether it's over the terminal.
@@ -123,10 +133,10 @@ pub struct Chrome {
     address: Option<(address::Shown, bool)>,
     /// For a screen of its scale.
     look: Option<Look>,
-    /// For lines of their height.
+    /// In the font and the size of the terminal, once there's something to write with it.
     strip_look: Option<strip::Look>,
     /// How much room each window of the session takes in its row.
-    lengths: Vec<i32>,
+    lengths: Lengths,
     /// What to paint, until something changes.
     drawn: Option<(Pose, Vec<Mark>)>,
     /// The handle shows.
@@ -157,7 +167,7 @@ impl Chrome {
             bar: system::BAR,
             rows: Still::default(),
             unsure: false,
-            floor: [0; 2],
+            floor: Floor::default(),
             waits: false,
             panel: None,
             aside: 0,
@@ -169,7 +179,7 @@ impl Chrome {
             address: None,
             look: None,
             strip_look: None,
-            lengths: vec![],
+            lengths: Lengths::default(),
             drawn: None,
             near: false,
             under: Under::Terminal,
@@ -184,6 +194,7 @@ impl Chrome {
     /// Takes the colors that the settings have by now.
     pub fn dress(&mut self) {
         self.drawn = None;
+        self.strip_look = None; // the font may be another too
         self.window.set_theme(Some(shade()));
         system::dress(&self.window);
     }
@@ -217,9 +228,7 @@ impl Chrome {
         if *self.rows.shown() == before {
             return false;
         }
-        if self.rows.shown().windows != before.windows {
-            self.measure();
-        }
+        self.lengths = strip::lengths(self.rows.shown());
         self.unsure |= self.target() != target;
         let shown = self.rows.shown();
         self.dragged = self.dragged.filter(|dragged| match dragged {
@@ -242,11 +251,12 @@ impl Chrome {
         !self.rows.shown().windows.is_empty()
     }
 
-    /// Where the line for the windows of the session is, or would be, and how high.
-    pub fn set_floor(&mut self, floor: [i32; 2]) {
+    pub fn set_floor(&mut self, floor: Floor) {
         if floor != self.floor {
+            if floor.font_size.total_cmp(&self.floor.font_size).is_ne() {
+                self.strip_look = None;
+            }
             self.floor = floor;
-            self.measure();
             self.drawn = None;
         }
     }
@@ -268,14 +278,6 @@ impl Chrome {
     /// The width without the panel's part.
     fn width(&self) -> u32 {
         self.window.inner_size().width.saturating_sub(self.aside)
-    }
-
-    /// Finds how much room each window of the session takes.
-    fn measure(&mut self) {
-        let height = self.floor[1];
-        let look = self.strip_look.take().filter(|look| look.is_for(height));
-        let look = self.strip_look.insert(look.unwrap_or_else(|| strip::Look::new(height)));
-        self.lengths = look.lengths(self.rows.shown());
     }
 
     pub fn show_waiting(&mut self, waits: bool) {
@@ -311,7 +313,7 @@ impl Chrome {
     }
 
     fn thumb(&self) -> Option<Mark> {
-        let [last, height] = self.floor;
+        let ([_, last], [_, height]) = (self.floor.at, self.floor.cell);
         let bottom = if self.has_strip() { last } else { last + height };
         thumb(self.scrolled, [bottom, height], &Row { width: self.width(), ..self.row() })
     }
@@ -470,8 +472,8 @@ impl Chrome {
     }
 
     fn strip(&self) -> Strip<'_> {
-        let [top, height] = self.floor;
-        Strip { lengths: &self.lengths, width: self.width(), scale: self.scale(), top, height }
+        let Floor { at, cell, columns, .. } = self.floor;
+        Strip { lengths: &self.lengths, width: self.width(), at, cell, columns }
     }
 
     /// The tab or the window under the mouse, as what a click there is.
@@ -504,7 +506,7 @@ impl Chrome {
                 if let Some(notice) = &self.notice {
                     let top = i32::from(row::height(row.tabs, row.scale));
                     let row = Row { width: room, ..row };
-                    marks.extend(announce(notice, [top, self.floor[0]], &row, look));
+                    marks.extend(announce(notice, [top, self.floor.at[1]], &row, look));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
@@ -514,8 +516,10 @@ impl Chrome {
                     marks.extend(address::marks(address, [room, size.height], top, row.scale, look));
                 }
             }
-            // There's one from the first time that the window knew its size.
-            if let Some(mut look) = self.strip_look.take() {
+            // It takes a moment to make, and a plain terminal needs none until somebody types Control B.
+            if (self.has_strip() || self.waits) && self.floor.font_size > 0.0 {
+                let look = self.strip_look.take();
+                let mut look = look.unwrap_or_else(|| strip::Look::new(self.floor.font_size));
                 marks.extend(self.strip().marks(self.rows.shown(), self.waits, &mut look));
                 self.strip_look = Some(look);
             }

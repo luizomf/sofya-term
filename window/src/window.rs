@@ -42,7 +42,7 @@ use crate::{
     Outcome,
     app::Wish,
     calls::Sign,
-    chrome::{Chrome, Touch},
+    chrome::{Chrome, Floor, Touch},
     coming::Coming,
     create, far,
     glide::Glide,
@@ -1371,7 +1371,12 @@ impl TerminalWindow {
         if self.chrome.has_strip() {
             grid.rows = above;
         }
-        self.chrome.set_floor([i32::from(origin[1]) + i32::from(above) * height, height]);
+        self.chrome.set_floor(Floor {
+            at: [i32::from(origin[0]), i32::from(origin[1]) + i32::from(above) * height],
+            cell: cell.map(i32::from),
+            columns: grid.cols.into(),
+            font_size: self.font_size * scale,
+        });
         self.grid = grid;
         self.view_mut().fit(grid);
         self.place_caret();
