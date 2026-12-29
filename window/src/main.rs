@@ -136,7 +136,8 @@ enum Wanted {
 
 /// Shows this, or what the arguments say.
 fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
-    let is_for_a_tab = is_for_a_tab(&arguments);
+    // A Mac has one of each app, and brings it to the front. Elsewhere a menu starts another, for one more terminal.
+    let is_for_a_tab = is_for_a_tab(&arguments) || arguments.is_empty() && cfg!(target_os = "linux");
     let options = match &show {
         Some(Wanted::Pane(pane, _)) => Options { show: Some(*pane), ..Options::default() },
         Some(Wanted::Machine(hop)) => Options { visit: Some(hop.clone()), ..Options::default() },

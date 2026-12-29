@@ -16,6 +16,7 @@ shows them and sends keys. There is one server for each shell, and it outlives i
 | `app` | what macOS asks and tells an app: whether it may quit, that it was opened again |
 | `canvas` | shows in the window what the GPU painted |
 | `insert` | lets in text that no key typed: an emoji picked from a list, a file dragged into the window |
+| `clipboard` | the clipboard of a desktop on Wayland |
 
 The compiler keeps them apart: the server can't draw and the window can't parse.
 
@@ -153,6 +154,18 @@ such as ⏺, never leaves its cell. An emoji comes from the font for emoji even 
 it too, as Fira Code has 🌐 and ⚡, where Ghostty takes the one for text. And when none of the first
 fonts has a character, macOS picks one, where Ghostty takes the font with the most glyphs: they differ
 in Japanese kana, Korean, and signs such as ① and ℃.
+
+**The window on two systems.** What it asks of macOS is in `system.rs` and `typeface.rs`, and `linux/` has the same names for a
+desktop on Wayland. The rest of the window doesn't know which one it's on, but for the keys. On Linux:
+
+- Pango finds the fonts and sets the text, and Cairo draws it, by the same rules as above. Cairo hands the outlines of one thread to another when
+  both read the same font, though each has fonts of its own: some letters came out as others. So one thread at a time asks for
+  outlines, and they fill them side by side.
+- A frame goes to the compositor without waiting for the one before (`Mailbox`). To wait would hold all the windows while one is minimized.
+- The app can't stop for a question: a desktop takes a program that doesn't answer for one that hangs. So the question is a program of the
+  desktop's, and what it was about is done when its answer comes, as an event, if it's still about the same shell (`AppEvent::Sure`).
+- systemd ends what a service started when the service ends, whatever became of it since. So a server that starts from inside of one, as when
+  a timer opens a window, gets a scope of its own (`panes/src/scope.rs`).
 
 Memory on a Mac depends mostly on *when* it draws. Metal's driver keeps over 200 MB ready for
 an app that keeps drawing, and lets go about a second after it stops. Hence a cursor that

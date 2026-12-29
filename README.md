@@ -1,18 +1,19 @@
 # Sofya Term
 
-A terminal for macOS whose shells outlive their windows. Why another terminal? Uai.
+A terminal for macOS and Linux whose shells outlive their windows. Why another terminal? Uai.
 
 Close the window, or let it crash, and what was running goes on: the next window finds it as it was. Sofya is two
 programs, a server that keeps the shell and the screen, and a window that shows them. The emulator inside is
-[Ghostty's](https://lib.ghostty.org/vt/), and Metal paints the window.
+[Ghostty's](https://lib.ghostty.org/vt/), and Metal or Vulkan paints the window.
 
 ![Three tabs, and letters, icons, emoji, underlines and boxes in the first one](docs/window.png)
 
 It has tabs, search, links, images (the Kitty protocol), notifications, dead keys and input methods. You choose a font
 and a theme, and there's nothing else to set.
 
-**It's new.** This is 0.1, with one user, its author, who uses it every day. It runs on Macs only: macOS 13 is the
-oldest that the app accepts, and nobody tried one that old yet. In one way it's
+**It's new.** This is 0.1, with one user, its author, who uses it every day, on a Mac: macOS 13 is the
+oldest that the app accepts, and nobody tried one that old yet. The window on Linux is newer still: it takes a desktop on
+Wayland, was only tried in KDE's, and [some things are missing](docs/linux.md#what-is-missing). In one way it's
 [less safe than Ghostty](docs/permissions.md#less-safe-than-in-ghostty): there is no secure keyboard entry.
 
 ## Install
@@ -25,6 +26,8 @@ There is no download yet. To build it you need [Rust](https://rustup.rs), [Zig](
 just setup    # once: the tools
 just app      # target/Sofya.app
 ```
+
+On Linux see [Sofya on Linux](docs/linux.md#install), which has other keys too: Control and Shift where these say Command.
 
 Move `target/Sofya.app` to Applications and open it. [Permissions](docs/permissions.md) says what a yes means when
 macOS asks for something in the name of Sofya.
@@ -61,6 +64,7 @@ rest.
 ## More
 
 - [Using Sofya](docs/using.md): sessions, all the keys, search, images, notifications, tmux
+- [Sofya on Linux](docs/linux.md): how to build it, its keys, and what is missing
 - [Settings](docs/settings.md): the font and the theme
 - [Permissions, and what is open](docs/permissions.md)
 - [How it works](docs/design.md): the server, the window and what they say to each other

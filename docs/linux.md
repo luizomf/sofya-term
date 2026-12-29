@@ -1,0 +1,63 @@
+# Sofya on Linux
+
+The same app, with the same sessions, panel and commands. It takes a desktop on Wayland and a GPU with Vulkan. It was tried on
+Fedora with KDE; GNOME and the others should do, and nobody has looked.
+
+## Install
+
+There is no download yet. To build it on Fedora:
+
+```sh
+sudo dnf install cairo-gobject-devel gcc glib2-devel pango-devel rpm-build
+brew install just zig            # or as https://just.systems and https://ziglang.org say: it takes Zig 0.17
+just setup                       # once: the tools, by brew
+just rpm                         # target/rpm/sofya-term-VERSION.rpm
+sudo dnf install target/rpm/*.rpm
+```
+
+Rust comes from [rustup](https://rustup.rs). Elsewhere `cargo build --release -p sofya -p sofya-server` makes `sofya` and
+`sofya-server`, which go side by side in a folder of your `PATH`. The entry for the menu and the icon are in `tools/linux`, and both have to be
+called `io.github.luizomf.sofya-term`, or the desktop doesn't know whose the windows are.
+
+**A machine with no desktop** needs only the server and the commands, for [a window of another one](using.md#other-machines) to show
+its shells: `cargo build --release -p sofya-cli -p sofya-server`, and `sofya-cli` goes in `~/.local/bin` as `sofya`, with `sofya-server` beside it.
+Nothing has to run there meanwhile. A shell stays when the ssh that began it is gone, and also when a job of systemd began it.
+
+## Keys
+
+Control and Shift together stand for Command: where [the table](using.md#keys-and-mouse) says Command C, it's Control Shift C. With Alt too,
+they stand for Shift and Command: Control Shift Alt W ends a window for good, and Control Shift Alt T brings back a tab. Control B is the same.
+
+These work too, as in Ghostty:
+
+| | |
+| --- | --- |
+| Control +, Control -, Control 0 | larger letters, smaller, and back |
+| Control Tab, Control Shift → | to the next tab |
+| Control Shift Tab, Control Shift ← | to the one before |
+| Alt 1 to 8, Alt 9 | to that tab, to the last one |
+| Control Enter, F11 | full screen, and back |
+| Control Insert, Shift Insert | copy, paste |
+| Shift Page Up, Page Down, Home, End | through what scrolled away |
+| Control Shift Page Up, Page Down | to where a command began |
+| Control Shift , | read the settings again |
+| Control, and Control click | on a link, show where it goes, and open it |
+
+The window has the title bar of the desktop. Control Shift Alt D takes it away, as on a Mac: then the edges still pull, and the three dots at the
+top move the window.
+
+Nothing here quits the app: it leaves with its last window, and what runs goes on. Starting it again while it runs opens a tab.
+
+## Fonts
+
+Without one in [the settings](settings.md), it's FiraCode Nerd Font or JetBrains Mono if you have them, or else what your desktop has for
+`monospace`. Icons, as those of many prompts, need one of the [Nerd Fonts](https://www.nerdfonts.com).
+
+## What is missing
+
+- Files and text dragged into the window: the library for windows has no such thing on Wayland yet.
+- The middle button of the mouse pastes nothing, and what you select is copied only when you say so.
+- A picture in the clipboard doesn't get anywhere. Text does, and a file copied in a file manager is its path.
+- Where a window was isn't remembered, only its size: Wayland tells nobody.
+- A window can't come to the front by itself when a notification is clicked; the right tab is there when you go to it.
+- X11, for good.

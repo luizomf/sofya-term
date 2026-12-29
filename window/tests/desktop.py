@@ -315,6 +315,16 @@ def copy(desk: Desk) -> None:
     desk.until("others get what is copied", lambda: "\nfrom outside\n" in read())
 
 
+def start_again(desk: Desk) -> None:
+    """As by the menu, while it runs."""
+    tabs = len(desk.panes("pane_id"))
+    other = desk.run(str(PROGRAMS / "sofya"))
+    desk.until("a second start leaves", lambda: other.poll() == 0)
+    desk.until("with one more tab here", lambda: len(desk.panes("pane_id")) > tabs and len(desk.windows()) == 1)
+    desk.hands.type("exit\n")
+    desk.until("which closes as any other", lambda: len(desk.panes("pane_id")) == tabs)
+
+
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
@@ -339,7 +349,7 @@ def walk(desk: Desk) -> None:
     desk.until("with a prompt", lambda: "$" in desk.screen())
     desk.hands.type("echo hello\n")
     desk.until("hears the keyboard", lambda: "\nhello" in desk.screen())
-    for step in (shape_window, hide_flood, write_letters, ask_first, call, copy, lose_bar):
+    for step in (shape_window, hide_flood, write_letters, ask_first, call, copy, start_again, lose_bar):
         step(desk)
     window = desk.window()
     desk.hands.click(window["x"] + window["width"] - CROSS, window["y"] + 20)

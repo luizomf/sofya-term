@@ -18,10 +18,10 @@ just app      # builds target/Sofya.app
 just bench    # memory, CPU and speed: `just bench sofya ghostty` puts them side by side
 ```
 
-A copy outside an Applications folder has sessions of its own (`sofya-dev`, or wherever `SOFYA_STATE_DIR` says), so nothing you try
-ends or shows the shells of the app you use.
+A copy outside an Applications folder, or on Linux in `target`, has sessions of its own (`sofya-dev`, or wherever `SOFYA_STATE_DIR` says),
+so nothing you try ends or shows the shells of the app you use.
 
-It takes a Mac: Core Text draws the letters, and there is no other way yet.
+It runs on a Mac and on Linux, and `just check` on one doesn't compile what is for the other.
 
 `just check` is there to help you. It's as strict as we could make it because a machine can point
 at the file and line the moment something looks doubtful, and you keep your attention for the
@@ -48,7 +48,7 @@ A change that somebody can see or type comes with its doc in the same commit: `d
 | `window` | letters, theme, keyboard, mouse and GPU |
 | `panes` | the list of windows, awake or asleep, and how one wakes, sleeps and ends |
 | `cli` | the commands: `sofya ls`, `sofya new-window` and the others |
-| `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify` | the calls to macOS that need unsafe code, which the others forbid |
+| `responsible`, `app`, `canvas`, `insert`, `kernel`, `notify`, `clipboard` | the calls to the system that need unsafe code, which the others forbid. All but `kernel` and `clipboard` are for a Mac alone |
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
@@ -66,6 +66,9 @@ The panel with every session is in `panel.rs`: its keys and its mouse. In `panel
 where the cursor goes, `find.rs` the search, `folders.rs` where a session could begin, and `look.rs` where each thing
 is and its marks. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
 What it does to the window around it, such as taking the keyboard and some of the width, is in `window/panel.rs`.
+
+What the window asks of the system goes by `system.rs`, and letters by `typeface.rs`: these are a Mac's, and `linux/` has files with the
+same names in them. Something new that only a system can do gets a function in both, even if one of them does nothing.
 
 The app outlives its windows: `app.rs` has them all, and grants the `Wish` that one asks for. `door.rs` hears from a
 `sofya` that somebody types, and `build.rs` knows when a new build took the place of the one that runs.

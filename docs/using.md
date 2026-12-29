@@ -259,6 +259,7 @@ sees that screen from here, so a window that `--host` and a command open there d
   there, and the window begins 2 seconds later without the answer.
 - The first time that a program there wants your Documents, for instance, macOS asks on the screen of that Mac.
 - On a Linux where `KillUserProcesses=yes` (see `logind.conf`), logging out ends every window that began by ssh. Few come that way.
+  With `loginctl enable-linger` they stay.
 
 ## The panel
 
@@ -308,6 +309,8 @@ you search. In a window that's too narrow for both, it only shows while you sear
 there the next time that you open Sofya, with the keyboard in the terminal.
 
 ## Keys and mouse
+
+These are the keys of a Mac. [On Linux](linux.md#keys) Control and Shift stand for Command.
 
 | | |
 | --- | --- |

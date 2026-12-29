@@ -49,6 +49,14 @@ shell reads. tmux is the same. What it means:
 What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a
 command that failed look as one that did well: don't let `ended 0` decide something that matters about a program that you don't trust.
 
+## On Linux
+
+A desktop on Wayland asks nothing in the name of Sofya, and no program sees the keys that another one gets. What differs from a Mac:
+
+- **Whatever runs as you can type in any window,** as [above](#typing-in-other-windows).
+- A question, as before a paste that would run, is a box of `kdialog` or `zenity`. With neither, nothing is asked and it's a no.
+- A notification has what the program said, for as long as the desktop keeps it.
+
 ## A file for zsh
 
 Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, before yours: it sets `ZDOTDIR` for that, puts it back
