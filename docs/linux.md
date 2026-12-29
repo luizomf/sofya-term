@@ -6,13 +6,27 @@ back after a logout were tried there once. The others should do.
 
 ## Install
 
-There is no download yet. To build it on Fedora:
+There is no download yet. For Debian, Ubuntu and what comes from them, Docker builds the package, on any machine:
+
+```sh
+tools/debian.sh                  # target/deb/sofya-term_VERSION.deb, or just deb
+sudo apt install ./target/deb/*.deb
+```
+
+It's for the processor of the machine that builds it, and for Debian 12 and 13, and Ubuntu 22.04, 24.04, 26.04 and 26.10. `just test-deb` installs it in
+each of them, opens a window where nobody sees it, and removes it. All that was on ARM (arm64). For Intel and AMD (amd64) `cargo check` finds nothing
+wrong, and nobody has built the package or run it there. Only what is committed goes in.
+
+The driver for the GPU, of `mesa-vulkan-drivers` or of who made the GPU, is only recommended, and without one no window opens. `sudo apt remove
+sofya-term` ends no shell: end first those that you don't want, since then no command is left to do it.
+
+On Fedora:
 
 ```sh
 sudo dnf install cairo-gobject-devel gcc glib2-devel pango-devel rpm-build
 brew install just zig            # or as https://just.systems and https://ziglang.org say: it takes Zig 0.17
 just setup                       # once: the tools, by brew
-just rpm                         # target/rpm/sofya-term-VERSION.rpm
+just rpm                         # target/rpm/sofya-term-VERSION.rpm, for this Fedora and newer ones
 sudo dnf install target/rpm/*.rpm
 ```
 

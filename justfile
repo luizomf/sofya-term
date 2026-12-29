@@ -36,7 +36,7 @@ python:
 # ShellCheck doesn't read zsh, which gets its own look at the syntax.
 [private]
 shell:
-    @shellcheck --format gcc bench/*.sh tools/*.sh .githooks/*
+    @shellcheck --format gcc bench/*.sh tools/*.sh tools/linux/*.sh .githooks/*
     @for file in bench/*.zsh; do zsh -n "$file" || exit; done
 
 [private]
@@ -69,6 +69,14 @@ test-slow:
 # target/Sofya.app, to open from the Dock
 app:
     tools/bundle.sh
+
+# target/deb/sofya-term_VERSION.deb, in Docker, for each Debian and Ubuntu still in support
+deb:
+    tools/debian.sh
+
+# That one, installed, used and removed in a clean container of each of them
+test-deb:
+    tools/debian.sh test
 
 # target/rpm/sofya-term-VERSION.rpm, on a Linux that has rpmbuild
 rpm:
