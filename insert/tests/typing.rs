@@ -129,7 +129,8 @@ fn drop_all(view: &NSView) {
 }
 
 fn drop(view: &NSView, items: &[(&NSString, &NSString)], taken: bool) {
-    let board = NSPasteboard::pasteboardWithUniqueName();
+    // One called unique has the time for a name, and another process may ask for it at the same instant.
+    let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&format!("sofya-typing-{}", std::process::id())));
     board.clearContents();
     let items: Vec<_> = items
         .iter()

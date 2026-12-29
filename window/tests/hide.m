@@ -71,9 +71,15 @@ static void turn(NSView *view, double x, double y, int up) {
     CFRelease(event);
 }
 
+// One that no other process has. A `pasteboardWithUniqueName` has the time for a name, and two apps that ask at the same
+// instant get the same.
+static NSPasteboard *board(NSString *name) {
+    return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"sofya-%@-%d", name, getpid()]];
+}
+
 static NSPasteboard *clipboard(void) {
     static NSPasteboard *own;
-    return own = own ?: [NSPasteboard pasteboardWithUniqueName];
+    return own = own ?: board(@"copied");
 }
 
 static void put_file(NSPasteboard *board, NSString *path) {
@@ -160,7 +166,7 @@ static BOOL type(NSString *line) {
             [clipboard() setData:[NSData dataWithContentsOfFile:[line substringFromIndex:13]] forType:NSPasteboardTypePNG];
         } else if ([words[0] isEqual:@"drop"]) {
             Drag *drag = [Drag new];
-            drag.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+            drag.draggingPasteboard = board(@"dragged");
             put_file(drag.draggingPasteboard, [line substringFromIndex:5]);
             [(id)view performDragOperation:(id)drag];
         } else if ([words[0] isEqual:@"focus"]) {

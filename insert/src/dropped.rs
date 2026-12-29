@@ -202,8 +202,11 @@ fn escaped(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::{
-        process::Command,
-        sync::{Mutex, PoisonError},
+        process::{self, Command},
+        sync::{
+            Mutex, PoisonError,
+            atomic::{AtomicU32, Ordering},
+        },
     };
 
     use objc2::runtime::ProtocolObject;
@@ -214,10 +217,18 @@ mod tests {
     /// The app only uses clipboards on its main thread, and two threads at once make macOS fail now and then.
     static CLIPBOARDS: Mutex<()> = Mutex::new(());
 
+    /// One that no other has. A `pasteboardWithUniqueName` has the time for a name, and whoever asks for one at the same
+    /// instant, in any process, gets the same.
+    fn own_clipboard() -> Retained<NSPasteboard> {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let name = format!("sofya-insert-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        NSPasteboard::pasteboardWithName(&NSString::from_str(&name))
+    }
+
     /// A clipboard of its own, with what each item is, and the text for it.
     fn pasted(items: &[&[(&NSPasteboardType, &str)]]) -> Option<String> {
         let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
-        let board = NSPasteboard::pasteboardWithUniqueName();
+        let board = own_clipboard();
         let items: Vec<_> = items
             .iter()
             .map(|kinds| {
@@ -247,7 +258,7 @@ mod tests {
     #[test]
     fn what_is_copied_is_all_that_there_is_to_paste() {
         let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
-        let board = NSPasteboard::pasteboardWithUniqueName();
+        let board = own_clipboard();
         for text in ["one", "", "two\nlines, é and 👋"] {
             assert!(write(&board, text));
             assert_eq!(contents(&board), [Piece::Text(text.into())]);
@@ -275,7 +286,7 @@ mod tests {
         }
         tiff.extend([0, 0, 0, 0, 0x80]);
         let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
-        let board = NSPasteboard::pasteboardWithUniqueName();
+        let board = own_clipboard();
         // SAFETY: constants of the system's.
         let [png, other] = unsafe { [NSPasteboardTypePNG, NSPasteboardTypeTIFF] };
         board.clearContents();
