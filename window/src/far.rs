@@ -60,6 +60,8 @@ const LONGEST_WORD: usize = 1 << 10;
 /// what it says as often as it likes: a list of a hundred windows, some 30 KB, waits half a second for the next time, and the longest
 /// that one machine may have 16 seconds.
 const MOST_WRITTEN: u64 = 1 << 16;
+/// How long the word that a machine says for itself may be, in bytes. One that Sofya makes has 32.
+const LONGEST_ID: usize = 64;
 /// How many other ways to a machine are kept, the last ones that its user took.
 const MOST_WAYS: usize = 8;
 /// Before the number of the machine, in the name of a session.
@@ -583,6 +585,9 @@ enum Place {
 /// itself or by a machine of its own further on, and have its tabs from then on. A machine is still the one at the end of its own
 /// way then, and whoever asked goes there.
 fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<Place, String> {
+    if id.len() > LONGEST_ID {
+        return Err("what it says that it is is no word of a machine".into());
+    }
     let Some(known) = machines.iter().position(|machine| machine.id == id) else {
         // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
         // Its other names are those of whoever is there now. Or it would say next, by one of them, that it's a machine that
@@ -896,6 +901,9 @@ mod tests {
         assert_eq!(arrive(&mut machines, &way("den"), "d"), Ok(3), "a name of it, called from here");
         assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Err(3), "which it has from then on");
         assert_eq!(machines[0].way, way("studio"));
+
+        assert!(place(&mut machines, &way("attic"), &"a".repeat(LONGEST_ID + 1)).is_err(), "no machine says so much");
+        assert_eq!(machines.len(), 3);
 
         machines[1].is_used = true;
         assert_eq!(arrive(&mut machines, &way("garden"), "c"), Ok(4), "somebody set it up again, and it's a new one");
