@@ -50,6 +50,11 @@ shell reads. tmux is the same. What it means:
 included. After an Enter of yours it can then have Sofya [call you](using.md#when-an-agent-needs-you) with a text of its choice, as it already could with a notification. A
 click there only goes to that window.
 
+**Nor may what looks like Claude Code's input box be one.** Sofya knows the box [by how it looks](using.md#scripts-and-agents), in a
+program that said the name `claude-code` with those same codes. Output with both can keep `sofya type` waiting for a draft that isn't there, or
+let it type where you have a line begun. That lasts only while the program that printed it is in front, and an ssh is one program,
+whatever runs at its other end.
+
 What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a
 command that failed look as one that did well: don't let `ended 0` decide something that matters about a program that you don't trust.
 

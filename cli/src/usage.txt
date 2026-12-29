@@ -36,7 +36,7 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
 WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
 session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
 A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys).
-The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there, and 124 when the time is up.
+The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there or in a menu, and 124 when the time is up.
 With -d nothing is shown, nor when a program in a window here opens it with no terminal to type in. Without a COMMAND the window sleeps until somebody uses it.
 A COMMAND of one word goes to your shell as it is, and few variables go with it: -e adds one.
 The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.

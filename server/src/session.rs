@@ -58,6 +58,7 @@ use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Sc
 use crate::{
     Outcome,
     client::{Client, Errand},
+    draft::Draft,
     image_files::ImageFiles,
     kept::Kept,
     keys::{chooses, encode, gives, lets_go, takes_command, types},
@@ -365,7 +366,8 @@ struct Effects {
 
 enum Told {
     Mark(Mark),
-    Report(Report),
+    /// And the name of the program.
+    Report(Report, String),
     /// Of a report, by its id, and of its parts.
     Clear(String),
     /// The shell makes something else of a `!` in what is typed at this prompt.
@@ -439,7 +441,7 @@ impl OnProgramStatus for Effects {
             }
             _ => return,
         };
-        self.told.push(Told::Report(Report { id, record, message: text(status.message()) }));
+        self.told.push(Told::Report(Report { id, record, message: text(status.message()) }, text(status.app())));
     }
 }
 
@@ -576,6 +578,7 @@ struct Session<'a> {
     output: Printed,
     /// The line that somebody has begun in the window that shows this.
     line: Line,
+    draft: Draft,
     /// A command typed something that no Enter gave yet.
     has_text: bool,
     /// zsh would make something else of a `!` that is typed now.
@@ -679,6 +682,7 @@ impl<'a> Session<'a> {
             given: None,
             output: Printed::default(),
             line: Line::None,
+            draft: Draft::default(),
             has_text: false,
             expands: false,
             prompt: now,
@@ -1168,7 +1172,9 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         self.outgoing.push(&bytes);
-        let (gives, types) = (gives(key, &bytes), types(key));
+        let types = types(key);
+        let breaks = who == Giver::Window && types && self.breaks_line(key, &bytes)?;
+        let gives = !breaks && gives(key, &bytes);
         if gives {
             self.outgoing.then(Given::Enter { has_text: mem::take(&mut self.has_text) });
         } else if chooses(key) {
@@ -1185,7 +1191,7 @@ impl<'a> Session<'a> {
     /// The same characters as if each was typed.
     fn write_text(&mut self, text: &str, who: Giver) -> Outcome<()> {
         self.outgoing.push(text.as_bytes());
-        self.follow_text(text, false, who);
+        self.follow_text(text, false, who)?;
         self.typed()
     }
 
@@ -1202,22 +1208,26 @@ impl<'a> Session<'a> {
         // Now, and not with the answers of the terminal, or a key would come before it.
         let say = mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.say);
         self.outgoing.push(&say);
-        self.follow_text(text, self.terminal.mode(Mode::BRACKETED_PASTE)?, who);
+        self.follow_text(text, self.terminal.mode(Mode::BRACKETED_PASTE)?, who)?;
         self.typed()?;
         Ok(true)
     }
 
     /// Text gives something to do too, when it has a line break and goes as if it was typed.
-    fn follow_text(&mut self, text: &str, whole: bool, who: Giver) {
+    fn follow_text(&mut self, text: &str, whole: bool, who: Giver) -> Outcome<()> {
         let gives = !whole && text.contains(['\r', '\n']);
         let enter = Given::Enter { has_text: self.has_text };
         self.outgoing.then(if gives { enter } else { Given::Choice });
         self.has_text &= !gives;
+        if who == Giver::Window {
+            self.note_hand(text.ends_with('\\'))?;
+        }
         if gives && text.ends_with(['\r', '\n']) {
             self.line = Line::None;
         } else if who == Giver::Window && !text.is_empty() {
             self.begin_line();
         }
+        Ok(())
     }
 
     /// As Ghostty does: all of it at a prompt, which the shell then draws again, and otherwise what's

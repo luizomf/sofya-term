@@ -165,8 +165,8 @@ it, even if it was in a tab that is closed: `sofya kill-window -t $pane` when th
 `sofya` itself leaves with 0 for any of these: `ended 1` is a wait that went well. It leaves with 1 when it couldn't do it, when
 the window stopped without the `--text`, and when it can't be sure that this is the answer: somebody else gave the window
 something to do meanwhile, even an answer to the command that runs, or the shell ran nothing of what was typed, as when a quote
-is never closed (`send-keys C-c` lets go of that line, and nothing else is typed there before). It leaves with 2 for a wrong usage, 3 when somebody was typing there, and 124 when the
-`--timeout` is over. Without a `--timeout` it waits for as long as it takes.
+is never closed (`send-keys C-c` lets go of that line, and nothing else is typed there before). It leaves with 2 for a
+wrong usage, 3 when somebody was typing there or in a menu, and 124 when the `--timeout` is over. Without a `--timeout` it waits for as long as it takes.
 
 None of this is a guess. zsh says when each command begins and ends, with its code, since
 [Sofya asks it to](permissions.md#a-file-for-zsh), and fish does it by itself. A window that began with a command of
@@ -189,7 +189,16 @@ after the other. In a program that reads each key by itself, such as `less`, Sof
 and there it lasts until the program leaves. `--anyway` waits for nobody.
 
 Sofya doesn't look at what the keys did: at a prompt any of them begins a line, an Escape too, and one that you erased is still
-there. An Escape in a program, as to stop an agent, begins nothing.
+there. An Escape in a program, as to stop an agent, begins nothing, and an Enter after a `\` in one, or a Control J in an agent, only
+breaks the line, which is still yours.
+
+**In Claude Code what counts is its input box,** as it shows, and not the keys. A draft holds what a command would type until it's
+sent or erased, however you broke its lines or completed it, and so does one that came back, by an
+Escape or after you set it aside with Control S. The text goes in when the
+box is empty and nobody pressed a key for a second. While something else has the place of the box, such as the menu of `/model`, or
+you're in the view of a subagent, `type` waits too, and `send-keys` is how a command answers it. What a command left in the box,
+with no Enter, is for the next one to go on with. If a new version draws its box in another way, Sofya goes by the keys there, as
+in any other program.
 
 `type` pastes, so a text of many lines is one thing for a program that can tell (bracketed paste), and runs line by line in
 one that can't. Without words it takes its input: `sofya type -t %17 < notes.txt`. `send-keys` presses keys, by tmux's names.

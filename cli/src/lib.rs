@@ -244,8 +244,8 @@ pub fn run(words: &[OsString]) -> Outcome {
         Err(Failure::Silent) => Outcome::Over(ExitCode::from(CUT)),
         Err(Failure::Held) => {
             eprintln!(
-                "sofya: nothing was typed, since somebody has begun a line there. --timeout waits longer for it; if it was \
-                 only left there, send-keys C-c lets go of it, and --anyway types all the same"
+                "sofya: nothing was typed, since somebody has begun a line there, or opened a menu. --timeout waits longer for \
+                 it. Only if that's yours: send-keys C-c lets go of it, and --anyway types all the same"
             );
             Outcome::Over(ExitCode::from(HELD))
         }

@@ -20,6 +20,9 @@ use sofya_wire::{
     VERSIONS, pack,
 };
 
+#[path = "commands/drafts.rs"]
+mod drafts;
+
 const PATIENCE: Duration = Duration::from_secs(30);
 const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 /// Reports how it is as an agent does, and answers a little after it says that it's done.

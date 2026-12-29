@@ -3,6 +3,7 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod client;
+mod draft;
 mod image_files;
 mod kept;
 mod keys;

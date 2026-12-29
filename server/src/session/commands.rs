@@ -11,6 +11,7 @@ use libghostty_vt::{mode::Mode, screen::Screen};
 use rustix::{
     fs::OFlags,
     io::ioctl_fionread,
+    process::Pid,
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
 use sofya_wire::{COMING, Capture, Details, How, Key, Part, Reply, Step, Stop, Typing, Until};
@@ -19,6 +20,8 @@ use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
     client::Errand,
+    draft::{self, Draft, Shown},
+    keys::gives,
     outgoing::Given,
     turn::{Mark, Runs, Verdict},
     words::{self, Printed},
@@ -34,6 +37,9 @@ const SHOWING: Duration = Duration::from_millis(150);
 const LOOK: Duration = Duration::from_millis(4);
 /// Between searches of what was printed, for who waits for a text, and between two `Details`.
 const PACE: Duration = Duration::from_millis(100);
+/// Since the last key that somebody pressed, until what a program shows is what came of it. It's also how long they may
+/// stop to think with nothing written.
+const SETTLED: Duration = Duration::from_secs(1);
 /// A shell that shows its prompt reads what's typed once it can tell pastes apart. Some never can.
 const PROMPT: Duration = Duration::from_millis(500);
 /// All that its user has it do before each prompt.
@@ -77,7 +83,13 @@ impl Session<'_> {
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
                 }
-                Told::Report(report) => self.turn.report(report, now),
+                Told::Report(report, app) => {
+                    // One without a name is of the same program.
+                    if !app.is_empty() {
+                        self.draft.program = self.who_reports().filter(|_| app == draft::PROGRAM);
+                    }
+                    self.turn.report(report, now);
+                }
                 Told::Clear(id) => self.turn.clear(&id, now),
                 Told::Expands => self.expands = true,
                 Told::Asks(token) => self.pass_on(token),
@@ -106,6 +118,7 @@ impl Session<'_> {
             }
             Mark::End(_) => {
                 self.expands = false; // until it says so again
+                self.draft.was_seen = false;
                 if self.output.from.is_some() && self.output.to.is_none() {
                     self.output.to = words::mark(&self.terminal)?;
                 }
@@ -176,6 +189,69 @@ impl Session<'_> {
         // To ask at each letter is only worth it while the shell isn't the one that reads.
         let cooked = || tcgetattr(&self.pty).is_ok_and(|tty| tty.local_modes.contains(LocalModes::ICANON));
         self.line = if self.turn.edits() || cooked() { Line::Begun } else { Line::Taken };
+    }
+
+    /// Somebody typed by hand, and perhaps a `\` at the end.
+    pub(super) fn note_hand(&mut self, breaks: bool) -> Outcome<()> {
+        if !self.draft.was_seen && self.knows_box() {
+            self.draft.was_seen = draft::look(&self.terminal)? != Shown::Nowhere; // before a menu takes its place
+        }
+        (self.draft.by_hand, self.draft.breaks) = (Some(Instant::now()), breaks);
+        Ok(())
+    }
+
+    /// Whether this key, pressed by hand, only breaks a line that a program reads letter by letter: an Enter after a `\`,
+    /// or Control J in an agent. Elsewhere that's often an Enter, as in Python.
+    pub(super) fn breaks_line(&mut self, key: &Key, bytes: &[u8]) -> Outcome<bool> {
+        let after_backslash = self.draft.breaks;
+        self.note_hand(key.text.as_deref() == Some("\\"))?;
+        Ok(self.line == Line::Taken
+            && gives(key, bytes)
+            && (after_backslash || bytes == b"\n" && !self.turn.reports().is_empty()))
+    }
+
+    /// The process group in front, unless it's a shell whose command may have ended by now.
+    fn who_reports(&self) -> Option<Pid> {
+        let front = tcgetpgrp(&self.pty).ok();
+        front.filter(|_| self.turn.runs == Runs::Command || front != self.leader)
+    }
+
+    fn knows_box(&self) -> bool {
+        self.draft.program.is_some() && !self.turn.reports().is_empty() && self.draft.program == self.who_reports()
+    }
+
+    /// Whether somebody is in the middle of something there, and how long until it's worth another look, though nothing
+    /// happens. The keys tell, but for a program whose input box is known: then it's what that shows.
+    fn is_held(&mut self, anyway: bool, now: Instant) -> Outcome<Option<Duration>> {
+        let by_keys = (self.line != Line::None).then_some(Duration::MAX);
+        if !self.knows_box() {
+            return Ok(by_keys);
+        }
+        if let Some(typed) = self.draft.by_hand {
+            let left = SETTLED.saturating_sub(now.saturating_duration_since(typed));
+            if !left.is_zero() {
+                return Ok(Some(left));
+            }
+            if self.is_unread() {
+                return Ok(Some(PACE));
+            }
+        }
+        let shown = draft::look(&self.terminal)?;
+        self.draft.was_seen |= shown != Shown::Nowhere;
+        Ok(match shown {
+            Shown::Empty => {
+                (self.line, self.has_text) = (Line::None, false);
+                None
+            }
+            // What a command left there is for another to go on with. A draft may also come back with no key, as one that was
+            // set aside does once another message is sent.
+            Shown::Text => {
+                (by_keys.is_some() || self.draft.by_hand.is_some() || !self.has_text).then_some(Duration::MAX)
+            }
+            // `send-keys` is how a menu is answered.
+            Shown::Nowhere if self.draft.was_seen && !anyway => Some(Duration::MAX),
+            Shown::Nowhere => by_keys,
+        })
     }
 
     /// Whether this key leaves no line begun, if there was none: an Escape has a program stop.
@@ -255,13 +331,17 @@ impl Session<'_> {
         if let Some(trouble) = trouble {
             return Ok(Progress::Done(Reply::Failed(trouble)));
         }
-        if let Some(patience) = typing.patience.filter(|_| self.line != Line::None) {
+        let wait = if typing.patience.is_some() { self.is_held(typing.anyway, now)? } else { None };
+        if let (Some(patience), Some(wait)) = (typing.patience, wait) {
             let left = Duration::from_millis(patience).saturating_sub(now.saturating_duration_since(since));
             return Ok(if left.is_zero() {
                 Progress::Done(Reply::Held)
             } else {
-                Progress::Going(Errand::Type(typing, since), Some(left))
+                Progress::Going(Errand::Type(typing, since), Some(left.min(wait)))
             });
+        }
+        if typing.patience.is_some() {
+            self.draft.by_hand = None; // it was free, and what's there from now on is a command's
         }
         let who = Giver::Command;
         // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
@@ -301,6 +381,10 @@ impl Session<'_> {
     /// How long until whoever is in front may read what's typed, if not now: a shell that is starting, or between a
     /// command and its prompt, would take it for something else.
     fn wait_to_read(&mut self, now: Instant) -> Outcome<Option<Duration>> {
+        // A frame is half drawn.
+        if self.knows_box() && self.held_since.is_some_and(|since| now.saturating_duration_since(since) < SHOWING) {
+            return Ok(Some(LOOK));
+        }
         if self.turn.is_starting() {
             return Ok(Some(self.turn.next_look(now).unwrap_or(PROMPT)));
         }
@@ -388,7 +472,7 @@ impl Session<'_> {
     /// What was on its way goes nowhere: the program that it was for ended.
     pub(super) fn drop_typing(&mut self) {
         self.outgoing.clear();
-        (self.line, self.has_text) = (Line::None, false);
+        (self.line, self.has_text, self.draft) = (Line::None, false, Draft::default());
         for client in &mut self.clients {
             if matches!(client.errand, Some(Errand::Typing | Errand::Type(..))) {
                 client.answer(&Reply::Failed(TOO_LATE.into()));
