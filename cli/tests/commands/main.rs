@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod empty;
 mod far;
 
 use sofya_panes::{List, Pane};

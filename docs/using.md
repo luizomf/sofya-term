@@ -139,6 +139,9 @@ sofya send-keys -t $pane C-c
 sofya kill-window -t $pane                       # or it stays, with its shell
 ```
 
+`new-window` adds a window to the session where you type it, or to the one that `-t` names. On a machine where `sofya ls`
+shows nothing yet, begin with `sofya new-session`, which takes the same `-dP -F` and a command too.
+
 An agent that knows tmux needs only this in its instructions, `CLAUDE.md` or `AGENTS.md`:
 
 > In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya --help`.

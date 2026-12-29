@@ -358,15 +358,21 @@ fn window<'a>(list: &List, panes: &'a [Pane], given: &Given, option: char) -> Re
 fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
     // Inside tmux it's the one where the server of that tmux began, which may be another by now.
     let own = env::var("SOFYA_PANE").ok().filter(|_| env::var_os("TMUX").is_none());
-    let own =
-        own.ok_or_else(|| Failure::Usage("this isn't typed in a window of Sofya: say which one with -t".into()))?;
+    let own = own.ok_or_else(|| unsaid(panes, "this isn't typed in a window of Sofya: say which one with -t"))?;
     // Another list has another window with that number.
     let same = |other| Path::new(&other).canonicalize().ok() == list.state().canonicalize().ok();
     if !env::var_os("SOFYA_LIST").is_some_and(same) {
-        let why = "this is typed in a window of another copy of Sofya: say which one with -t";
-        return Err(Failure::Usage(why.into()));
+        return Err(unsaid(panes, "this is typed in a window of another copy of Sofya: say which one with -t"));
     }
     Ok(find(panes, &own)?)
+}
+
+/// Somebody has to say which window it is, and no `-t` can while `ls` shows none.
+fn unsaid(panes: &[Pane], why: &str) -> Failure {
+    if panes.iter().all(|pane| pane.covered) {
+        return "there's no session yet: new-session begins one".to_owned().into();
+    }
+    Failure::Usage(why.into())
 }
 
 /// Each in a line of its own, whatever a folder or a window is called.

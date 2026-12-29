@@ -13,7 +13,7 @@ use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
     Done, Failure, SIZE, environment, is_from_afar, keys::key, options::Given, own, parse, parse_with, talk::Talk,
-    window,
+    unsaid, window,
 };
 
 /// How long to wait while somebody has a line begun there.
@@ -130,10 +130,10 @@ fn milliseconds(time: Duration) -> u64 {
 /// The window that `-t` names, which has to: whoever forgets it would type where they are. And the one where this was
 /// typed, if it was in one.
 fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>), Failure> {
-    if !given.has('t') {
-        return Err(Failure::Usage(format!("{command} needs to know which window: -t %17")));
-    }
     let panes = list.read_all()?;
+    if !given.has('t') {
+        return Err(unsaid(&panes, &format!("{command} needs to know which window: -t %17")));
+    }
     let own = own(list, &panes).ok().map(|pane| pane.number);
     Ok((window(list, &panes, given, 't')?.clone(), own))
 }
