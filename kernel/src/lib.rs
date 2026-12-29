@@ -4,6 +4,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+mod pty;
 
 #[cfg(target_os = "linux")]
 pub use linux::{
@@ -15,6 +16,7 @@ pub use mac::{
     Changes, Notices, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys, terminal,
     write_before,
 };
+pub use pty::open_pty;
 
 use std::{
     fs::{self, File},

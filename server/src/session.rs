@@ -45,7 +45,7 @@ use libghostty_vt::{
     screen::Screen,
     terminal::ScrollViewport,
 };
-use pty_process::blocking::{Command, Pts, Pty, open};
+use pty_process::blocking::{Command, Pts, Pty};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
@@ -303,24 +303,10 @@ fn is_of_another(name: &OsStr) -> bool {
 
 /// One of this size, which nobody waits for.
 fn open_pty(size: Size) -> Outcome<(Pty, Pts)> {
-    let (pty, pts) = try_open_pty()?;
+    let (pty, pts) = sofya_kernel::open_pty()?;
     fcntl_setfl(&pty, fcntl_getfl(&pty)? | OFlags::NONBLOCK)?;
     pty.resize(pty_size(size))?;
     Ok((pty, pts))
-}
-
-/// On a Mac it fails when somebody else opens one at the same moment, with a code (-6) that the
-/// kernel keeps for itself and means "again".
-fn try_open_pty() -> pty_process::Result<(Pty, Pts)> {
-    let mut opened = open();
-    for _ in 0..20 {
-        if opened.is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(5));
-        opened = open();
-    }
-    opened
 }
 
 fn tty_name(pts: &Pts) -> String {

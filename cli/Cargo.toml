@@ -16,8 +16,5 @@ sofya-kernel.workspace = true
 sofya-panes.workspace = true
 sofya-wire.workspace = true
 
-[dev-dependencies]
-pty-process = "0.5.4"
-
 [lints]
 workspace = true

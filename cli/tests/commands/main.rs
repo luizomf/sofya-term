@@ -60,7 +60,7 @@ impl Home {
 
     /// What it said to a person, who has a terminal to type in, and with which code.
     fn by_hand(&self, pane: Option<u32>, line: &[&str]) -> (i32, String) {
-        let (_pty, pts) = pty_process::blocking::open().unwrap();
+        let (_pty, pts) = sofya_kernel::open_pty().unwrap();
         let typed = pts.as_fd().try_clone_to_owned().unwrap();
         let Output { status, stderr, .. } = finish(self.command(pane, line).stdin(typed));
         (status.code().unwrap(), String::from_utf8(stderr).unwrap().trim_end().to_owned())
@@ -862,7 +862,7 @@ fn a_wait_that_nobody_would_hear_the_end_of_ends() {
 fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
     let home = Home::new("outputs");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
-    let (_pty, pts) = pty_process::blocking::open().unwrap();
+    let (_pty, pts) = sofya_kernel::open_pty().unwrap();
     let (other, socket) = UnixStream::pair().unwrap();
     other.shutdown(Shutdown::Write).unwrap(); // as Bun does to the output of what it runs
     let (_other, whole) = UnixStream::pair().unwrap();

@@ -13,7 +13,7 @@ publish.workspace = true
 # A newer one may bring other code: its deps/libghostty-vt-third-party.json says what is linked, and the
 # notice of each is in licenses.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "png", "vendored"] }
-pty-process = "0.5.4"
+pty-process.workspace = true
 rustix.workspace = true
 sofya-kernel.workspace = true
 sofya-panes.workspace = true
