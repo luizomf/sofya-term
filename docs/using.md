@@ -192,9 +192,11 @@ ssh, `type --enter` types nothing and says so, and there's `--text`, for somethi
 - `type --enter` doesn't type while a command runs, which would get it: `wait-window` first.
 - An agent that leaves a server running in the background never says that it's done. A `--timeout` is the way out.
 - An `exec zsh` starts one that marks nothing, and the window is silent from then on. Opening another is the way back.
+- `sofya capture-pane -S - > FILE` saves all that a window has, on its screen and in what scrolled away. `-e` keeps the colors, and `-J`
+  has each line whole.
 - Typed in the window that it's about, `sofya capture-pane --output` gives what the command before it printed.
 - What `--output` gives has each line whole, however narrow the window. When its beginning is lost, since a window keeps the last
-  10,000 lines, it says so in its errors. It ends with a `%` when the command printed no line break at its end: that's zsh's.
+  30,000 lines, it says so in its errors. It ends with a `%` when the command printed no line break at its end: that's zsh's.
 
 **Nobody's line is mixed with yours.** While you have a line begun in a window, what a command would type there waits until you
 send it or let go of it with Control C or Control U, for 10 seconds or for the `--timeout`, and then it gives up with 3. Texts from many at once arrive whole, one

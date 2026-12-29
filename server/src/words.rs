@@ -281,6 +281,13 @@ mod tests {
     use super::*;
 
     /// On a screen of 20 columns.
+    #[test]
+    fn the_guide_says_how_many_lines_a_window_keeps() {
+        let lines = format!("{},000 lines", crate::session::SCROLLBACK_LINES / 1000);
+        let guide = include_str!("../../docs/using.md").replace("\n  ", " ");
+        assert!(guide.contains(&format!("a window keeps the last {lines}")), "it's {lines}");
+    }
+
     fn link_in(output: &str, at: [u16; 2]) -> Option<(String, [u16; 2], u16)> {
         let mut terminal = Terminal::new(20, 4).unwrap();
         terminal.vt_write(output.as_bytes());
