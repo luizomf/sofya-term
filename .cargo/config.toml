@@ -1,0 +1,3 @@
+# What cargo runs as a test goes by there, so that it can't get to the files of whoever runs it.
+[target.'cfg(target_os = "macos")']
+runner = "tools/fence.sh"
