@@ -40,12 +40,4 @@ jobs:
         run: brew install --quiet --cask font-noto-sans font-noto-sans-mono font-noto-sans-symbols font-noto-sans-symbols-2
       - run: brew install --quiet just zig
       - run: just setup
-      # A failure is one, unless it's of tests that are known to fail now and then: those get one more try, and a warning.
-      - run: |
-          just check && exit
-          failed=$(sed -n 's/ --- FAILED$//p' target/test.txt)
-          [[ -n $failed ]] || exit 1
-          unknown=$(grep -vxFf .github/unsteady.txt <<< "$failed") || [[ $? == 1 ]]
-          [[ -z $unknown ]] || { echo "::error::failed: ${unknown//$'\n'/, }"; exit 1; }
-          echo "::warning::tried once more, for what is in .github/unsteady.txt: ${failed//$'\n'/, }"
-          just check
+      - run: just check
