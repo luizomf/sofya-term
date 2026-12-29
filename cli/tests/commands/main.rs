@@ -702,13 +702,14 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
         let (code, said) = home.with_zsh(&["wait-window", "-t", &pane, "--timeout", "10"]);
         assert_eq!(code, i32::from(!verify.is_empty()), "{said}");
         home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
+        // Until the shell has heard it, which takes a moment on a busy machine, what's typed goes with the line.
+        home.until("a prompt again", || mine("echo next") == (0, "ended 0".into()));
 
         for line in ["echo \"never closed", "echo first\necho 'second"] {
             let (code, said) = mine(line);
             assert!(code == 1 && said.contains("rest of a line"), "{line}: {code} {said}");
             assert!(mine("echo next").1.contains("rest of a line"), "it would be a part of that");
             home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
-            // Until the shell has heard it, which takes a moment on a busy machine, nothing is typed.
             home.until("a prompt again", || mine("echo next") == (0, "ended 0".into()));
             assert_eq!(output(), "next");
         }
@@ -760,16 +761,17 @@ fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
             let runs = || home.with_zsh(&["display", "-p", "-t", "%1", "#{pane_current_command}"]).1;
             home.until("a command that runs", || runs() != "zsh");
             home.with_zsh(&[&["send-keys", "-t", "%1"], keys].concat());
+            fs::write(home.folder.join("go"), "").unwrap();
             wait.join().unwrap()
         })
     };
-    let (code, said) = while_it_runs("sleep 1", &["Enter"]);
+    let (code, said) = while_it_runs("sh -c 'until [ -e ~/go ]; do sleep 0.05; done'", &["Enter"]);
     assert!(code == 1 && said.contains("somebody else"), "{code} {said}");
     // The command may be who reads it, and nothing tells.
     let (code, said) = while_it_runs("head -n 1; (exit 5)", &["yes", "Enter"]);
     assert!(code == 1 && said.contains("ended 5") && said.contains("somebody else"), "{code} {said}");
     // Nor is one that an agent would type into the command that runs.
-    home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 5"]);
+    home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 60"]);
     let (code, said) = home.with_zsh(&["type", "-t", "%1", "--enter", "true"]);
     assert!(code == 1 && said.contains("still runs") && said.contains("wait-window"), "{code} {said}");
 }

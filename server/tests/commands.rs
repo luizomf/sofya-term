@@ -31,7 +31,7 @@ mod reports;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
-/// Reports how it is as an agent does, and answers a little after it says that it's done.
+/// Reports how it is as an agent does, and answers once it said that it's done.
 const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -40,7 +40,7 @@ while read -r line; do
     quit) say 'state=clear'; exit 4 ;;
     ask) say 'state=blocked:kind=permission:msg=bGV0IG1l' ;;
     hush) ;;
-    *) say 'state=working'; sleep 0.1; say 'state=done'; sleep 0.05; echo "answer to $line" ;;
+    *) say 'state=working'; sleep 0.1; printf '\033]7501;state=done\aanswer to %s\n' "$line" ;;
   esac
 done
 "#;

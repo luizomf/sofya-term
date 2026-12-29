@@ -12,7 +12,12 @@ fn a_window_that_hangs_is_awake_for_another_machine_and_says_the_rest_once_it_go
     let home = Home::new("hung");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
     let server = Pid::from_raw(home.list.process(1).unwrap().try_into().unwrap()).unwrap();
-    kill_process(server, Signal::STOP).unwrap();
+    // Not while it changes the list, or that would wait for it too.
+    let stop = |_: &mut [Pane]| {
+        kill_process(server, Signal::STOP).unwrap();
+        thread::sleep(Duration::from_millis(20)); // it may be running, and hears of it a little later
+    };
+    home.list.change(stop).unwrap();
     // As many as the system keeps for it.
     let end = Instant::now() + PATIENCE;
     while matches!(home.list.knock(1), Ok(Some(_))) && Instant::now() < end {}

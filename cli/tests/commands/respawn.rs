@@ -82,8 +82,10 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     // Nor from inside a program, as an editor with a text that nobody saved.
     fs::write(&said, "").unwrap();
     home.with_zsh(&["type", "-t", "%1", "--enter", "kill %1; wait"]);
-    types(&format!("awk 'BEGIN {{ system(\"{sofya} respawn-window 2> {}\"); getline }}'", said.display()));
-    home.until("why not from there", || home.file("said").contains("something runs in %1"));
+    types(&format!("awk 'BEGIN {{ system(\"{sofya} respawn-window 2> {}\"); print 6 * 7; getline }}'", said.display()));
+    // While it waits for the other it hears of no Control C.
+    home.until("why not from there", || home.run(&["capture-pane", "-p", "-t", "%1"]).unwrap().contains("\n42"));
+    assert!(home.file("said").contains("something runs in %1"));
     assert_eq!(home.list.process(1), before);
     home.with_zsh(&["send-keys", "-t", "%1", "C-c"]);
     home.with_zsh(&["wait-window", "-t", "%1"]);
