@@ -491,30 +491,38 @@ fn share(socket: &Path, is_first: bool) -> Vec<OsString> {
     vec!["-o".into(), who.into(), "-o".into(), path, "-o".into(), "ControlPersist=no".into()]
 }
 
-/// Where the machine that says this `id`, at the end of this way, is among those that are known, with a place for a new one.
+/// What a machine that says an id is here, at the end of a way.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    /// The one at this index, by a way of its own. A new one has a place there.
+    Own(usize),
+    /// It says that it's the one at this index, by a way that isn't that one's: whoever is at the end of its own way is.
+    Elsewhere(usize),
+}
+
+/// Where the machine that says this `id`, at the end of this way, is among those that are known.
 ///
-/// A machine is the one that says so, and one that is known may come by a way that nobody took before: another name of it, or
-/// another network. But the way that led to one machine never leads to another that is known. Or one that its user goes to, and
-/// that somebody else took over, would say that it's one of the others while that one is away, and have its tabs from then on.
-fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<usize, String> {
-    let claimed = machines.iter().position(|machine| machine.id == id);
-    let led_elsewhere = || machines.iter().any(|machine| machine.id != id && machine.has(way));
-    match claimed {
-        Some(known) if machines[known].has(way) || !led_elsewhere() => Ok(known),
-        Some(_) => {
-            Err("it says that it's a machine that this app knows by another way, and it was another one before".into())
+/// A machine is the one that says so, and that is a word that any other may say. One that is known may come by a name that
+/// nobody called before, from here: another name of it, or another network. But what's at the end of a way that goes through
+/// another machine is what that one makes of it, and the name that led to one machine doesn't lead to another that is known. Or one
+/// that its user goes to, and that somebody else took over, would say that it's one of the others while that one is away, by
+/// itself or by a machine of its own further on, and have its tabs from then on. A machine is still the one at the end of its own
+/// way then, and whoever asked goes there.
+fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<Place, String> {
+    let Some(known) = machines.iter().position(|machine| machine.id == id) else {
+        // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
+        machines.retain(|machine| !machine.has(way) || machine.is_used || machine.is_expected);
+        let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
+        if slot >= SLOTS {
+            return Err("this app knows of too many machines already".into());
         }
-        None => {
-            // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
-            machines.retain(|machine| !machine.has(way) || machine.is_used || machine.is_expected);
-            let slot = machines.iter().map(|machine| machine.slot).max().unwrap_or(0) + 1;
-            if slot >= SLOTS {
-                return Err("this app knows of too many machines already".into());
-            }
-            machines.push(Machine { slot, id: id.into(), ..Machine::default() });
-            Ok(machines.len() - 1)
-        }
-    }
+        machines.push(Machine { slot, id: id.into(), ..Machine::default() });
+        return Ok(Place::Own(machines.len() - 1));
+    };
+    let machine = &machines[known];
+    let is_of_another = || machines.iter().any(|other| other.id != id && other.has(way));
+    let is_own = machine.way == way || way.len() == 1 && (machine.has(way) || !is_of_another());
+    Ok(if is_own { Place::Own(known) } else { Place::Elsewhere(known) })
 }
 
 impl Machine {
@@ -537,12 +545,19 @@ impl Machine {
         if self.way != way {
             self.ways.retain(|other| other != way);
             let before = mem::replace(&mut self.way, way.into());
-            self.note_way(&before);
+            if !before.is_empty() {
+                self.note_way(&before);
+            }
         }
     }
 
     fn host(&self) -> String {
         self.way.last().map_or_default(Hop::host)
+    }
+
+    /// Whether somebody follows it, by a way that works.
+    const fn is_there(&self) -> bool {
+        self.reach.nudge.is_some() && self.reach.orders.is_some()
     }
 
     fn panes(&self) -> impl Iterator<Item = Pane> {
@@ -668,33 +683,63 @@ mod tests {
         vec![Hop::to(host.as_ref())]
     }
 
+    fn through(hosts: &[&str]) -> Vec<Hop> {
+        hosts.iter().map(|host| Hop::to(host.as_ref())).collect()
+    }
+
+    /// Goes there as whoever arrives does, when nobody follows the machine: its slot, or that of the machine whose own way
+    /// is the one to go by.
+    fn arrive(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<u32, u32> {
+        match place(machines, way, id).unwrap() {
+            Place::Own(at) => {
+                machines[at].go_by(way);
+                Ok(machines[at].slot)
+            }
+            Place::Elsewhere(at) => Err(machines[at].slot),
+        }
+    }
+
     #[test]
-    fn a_machine_comes_by_a_new_way_and_never_by_the_way_of_another() {
+    fn a_machine_comes_by_a_new_name_and_never_by_the_way_of_another() {
         let mut machines = vec![];
-        let arrive = |machines: &mut Vec<Machine>, host: &str, id: &str| {
-            let at = place(machines, &way(host), id)?;
-            machines[at].go_by(&way(host));
-            Ok::<_, String>(machines[at].slot)
-        };
-        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1));
-        assert_eq!(arrive(&mut machines, "garden", "b"), Ok(2));
-        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1));
-        assert_eq!(arrive(&mut machines, "studio.local", "a"), Ok(1), "another name of it");
-        assert_eq!(arrive(&mut machines, "studio", "a"), Ok(1), "and the first one again");
-        assert!(arrive(&mut machines, "garden", "a").is_err(), "the one that was b says that it's a");
-        assert!(arrive(&mut machines, "studio", "b").is_err());
-        assert_eq!(machines[0].way, way("studio"), "its tabs go where they went");
+        assert_eq!(arrive(&mut machines, &way("studio"), "a"), Ok(1));
+        assert_eq!(arrive(&mut machines, &way("garden"), "b"), Ok(2));
+        assert_eq!(arrive(&mut machines, &way("studio"), "a"), Ok(1));
+        assert_eq!(arrive(&mut machines, &way("studio.local"), "a"), Ok(1), "another name of it");
+        assert_eq!(arrive(&mut machines, &way("studio"), "a"), Ok(1), "and the first one again");
+        assert_eq!(arrive(&mut machines, &way("garden"), "a"), Err(1), "the one that was b says that it's a");
+        assert_eq!(arrive(&mut machines, &way("studio"), "b"), Err(2));
+        assert_eq!(
+            (&machines[0].way, &machines[0].ways, &machines[1].way),
+            (&way("studio"), &vec![way("studio.local")], &way("garden")),
+            "the tabs of each go where they went, and no way was learned from it"
+        );
+
+        // By a machine of its own, further on: what's there is what the one in between makes of it.
+        assert_eq!(arrive(&mut machines, &through(&["garden", "studio"]), "a"), Err(1));
+        assert_eq!(arrive(&mut machines, &through(&["garden", "mask"]), "a"), Err(1));
+        assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Ok(3), "one that nobody knew is new");
+        assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Ok(3), "and that is its own way");
+        assert_eq!(arrive(&mut machines, &through(&["studio", "den"]), "d"), Err(3));
+        assert_eq!(arrive(&mut machines, &way("den"), "d"), Ok(3), "a name of it, called from here");
+        assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Err(3), "which it has from then on");
+        assert_eq!(machines[0].way, way("studio"));
+
         machines[1].is_used = true;
-        assert_eq!(arrive(&mut machines, "garden", "c"), Ok(3), "somebody set it up again, and it's a new one");
-        assert!(arrive(&mut machines, "garden", "a").is_err(), "which is none of the others either");
-        assert_eq!(arrive(&mut machines, "garden", "b"), Ok(2), "the one from before has a tab, and is there again");
+        assert_eq!(arrive(&mut machines, &way("garden"), "c"), Ok(4), "somebody set it up again, and it's a new one");
+        assert_eq!(arrive(&mut machines, &way("garden"), "a"), Err(1), "which is none of the others either");
+        assert_eq!(
+            arrive(&mut machines, &way("garden"), "b"),
+            Ok(2),
+            "the one from before has a tab, and is there again"
+        );
         // A new one at each visit, and no tab for any of them.
         for visit in 0..2 * SLOTS {
-            assert_eq!(arrive(&mut machines, "garden", &format!("new-{visit}")), Ok(3), "{visit}");
+            assert_eq!(arrive(&mut machines, &way("garden"), &format!("new-{visit}")), Ok(4), "{visit}");
         }
-        assert_eq!(machines.len(), 3);
+        assert_eq!(machines.len(), 4);
         for known in 0..2 * MOST_WAYS {
-            arrive(&mut machines, &format!("name-{known}"), "a").unwrap();
+            assert_eq!(arrive(&mut machines, &way(&format!("name-{known}")), "a"), Ok(1));
         }
         assert_eq!(machines[0].ways.len(), MOST_WAYS);
     }
@@ -703,7 +748,7 @@ mod tests {
     fn no_machine_gets_a_number_that_names_the_windows_of_another() {
         assert_eq!((machine_of(Far::pane(SLOTS - 1, 7)), machine_of(Far::pane(SLOTS, 7))), (Some(SLOTS - 1), None));
         let mut machines = vec![Machine { slot: SLOTS - 2, id: "a".into(), ..Machine::default() }];
-        assert_eq!(place(&mut machines, &way("b"), "b").map(|at| machines[at].slot), Ok(SLOTS - 1));
+        assert_eq!(arrive(&mut machines, &way("b"), "b"), Ok(SLOTS - 1));
         assert!(place(&mut machines, &way("c"), "c").is_err());
         assert_eq!(machines.len(), 2);
 

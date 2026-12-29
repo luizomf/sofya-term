@@ -16,7 +16,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
 
 use super::{
-    Far, Machine, NOBODY, Reach, Told, next,
+    Far, Machine, NOBODY, Place, Reach, Told, next,
     pipe::{last_words, refusal},
     place, say, share, sweep,
 };
@@ -105,6 +105,12 @@ fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred
             Stirred::From | Stirred::Late => return Stirred::Nudged,
         }
     }
+}
+
+/// Why nobody goes on with a machine that says that it's the one that this app calls `host`, when that one isn't there.
+fn elsewhere(host: &str, said: &str) -> String {
+    let said = if said.is_empty() { String::new() } else { format!(": {said}") };
+    format!("it says that it's {host}, which this app goes to by a way of its own, and there's none right now{said}")
 }
 
 /// The first one never holds who writes to it.
@@ -271,43 +277,69 @@ impl Follower {
         }
     }
 
-    /// Finds out which machine it is, and follows it if it's new here or if nobody does.
+    /// Finds out which machine it is, and follows it if it's new here or if nobody does. One that only says that it's a machine
+    /// of another way isn't asked any further: this goes to that machine, by the way that it has.
     fn arrive(mut self, nudge: UnixStream, visit: u64) {
-        let tell = |how| (self.far.tell)(Told::Arrived(visit, how));
-        let (session, news) = match self.connect() {
-            Ok(Some(there)) => there,
-            Ok(None) => return,
-            Err(said) if said.is_empty() => return tell(Err("there's no way there".into())),
-            Err(said) => return tell(Err(said)),
-        };
-        if news.machine == self.far.here {
-            return tell(Ok(None));
-        }
-        let mut machines = self.far.machines();
-        let index = match place(&mut machines, &self.way, &news.machine) {
-            Ok(index) => index,
-            Err(why) => {
-                drop(machines);
-                return tell(Err(why));
+        let told = self.far.tell.clone();
+        let tell = move |how| told(Told::Arrived(visit, how));
+        let mut claimed: Option<String> = None;
+        loop {
+            let (session, news) = match self.connect() {
+                Ok(Some(there)) => there,
+                Ok(None) => return,
+                Err(said) => {
+                    return tell(Err(match claimed {
+                        Some(host) => elsewhere(&host, &said),
+                        None if said.is_empty() => "there's no way there".into(),
+                        None => said,
+                    }));
+                }
+            };
+            if news.machine == self.far.here {
+                return tell(Ok(None));
             }
-        };
-        let machine = &mut machines[index];
-        (machine.is_used, machine.is_expected) = (true, true);
-        let slot = machine.slot;
-        let is_there = machine.reach.nudge.is_some() && machine.reach.orders.is_some();
-        if is_there {
-            machine.note_way(&self.way);
-        } else {
-            // This is the way that works, whatever there was before.
-            machine.go_by(&self.way);
-            machine.reach = Reach { turn: self.turn, nudge: Some(nudge), ..Reach::default() };
+            let mut machines = self.far.machines();
+            let index = match place(&mut machines, &self.way, &news.machine) {
+                Ok(Place::Own(index)) => index,
+                Ok(Place::Elsewhere(index)) => {
+                    let machine = &mut machines[index];
+                    let (slot, host, is_there) = (machine.slot, machine.host(), machine.is_there());
+                    if is_there {
+                        (machine.is_used, machine.is_expected) = (true, true);
+                    } else if claimed.is_none() {
+                        (self.way, self.id) = (machine.way.clone(), Some(machine.id.clone()));
+                    }
+                    drop(machines);
+                    match (is_there, &claimed) {
+                        (true, _) => return tell(Ok(Some(slot))),
+                        (false, Some(_)) => return tell(Err(elsewhere(&host, ""))), // its way changed meanwhile
+                        (false, None) => claimed = Some(host),
+                    }
+                    continue;
+                }
+                Err(why) => {
+                    drop(machines);
+                    return tell(Err(why));
+                }
+            };
+            let machine = &mut machines[index];
+            (machine.is_used, machine.is_expected) = (true, true);
+            let slot = machine.slot;
+            let is_there = machine.is_there();
+            if is_there {
+                machine.note_way(&self.way);
+            } else {
+                // This is the way that works, whatever there was before.
+                machine.go_by(&self.way);
+                machine.reach = Reach { turn: self.turn, nudge: Some(nudge), ..Reach::default() };
+            }
+            drop(machines);
+            if is_there {
+                return tell(Ok(Some(slot)));
+            }
+            self.id = Some(news.machine.clone());
+            return self.follow(slot, Some((session, news, visit)));
         }
-        drop(machines);
-        if is_there {
-            return tell(Ok(Some(slot)));
-        }
-        self.id = Some(news.machine.clone());
-        self.follow(slot, Some((session, news, visit)));
     }
 
     /// Until nobody uses it.

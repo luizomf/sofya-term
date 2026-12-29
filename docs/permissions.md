@@ -95,10 +95,14 @@ tab typed the command, on a line that you sent to that ssh a moment ago, or when
   you typing `sofya`. Then, as in any tab of it, a file or a picture that you paste or drop there goes there whole, a tab that you open from it
   begins there, its sessions are in the panel, and Sofya connects to it at each start for as long as it has a tab. The tab says which machine it's
   of, by the name that you typed for it.
-- **A machine says itself which one it is,** by a word that it keeps, so that all its names and addresses are one machine. One that you went to before
-  can't say later that it's another that Sofya knows: that is refused, and the tabs of the other stay its own. A machine that you go to for the first
-  time can. The word is no secret: each machine that has a tab hears the one of the machine where the app is. While the one that it names is away,
-  its tabs would then show the new one, under the name that you typed for the new one.
+- **A machine says itself which one it is,** by a word that it keeps, so that all its names and addresses are one machine. The word is no secret: each
+  machine that has a tab hears the one of the machine where the app is. So a machine that Sofya knows is the one at the end of its own way, whoever
+  else says the word. When a name that led to another machine says it, or what's reached through another machine does, Sofya goes to the machine by
+  the way that it has, and says so if there's none right now: the tabs of that machine stay its own, and no way to it is learned from that.
+- **A name that you call from here for the first time is taken at its word,** as it may be another name of a machine that Sofya knows, or the same one
+  on another network, and it's a name of that machine from then on. If somebody took over what is at that name, and it says that it's one of your
+  machines, the tabs of that machine show it once that machine is away, under the name that you typed for it. Sofya can't tell the two apart: the
+  word of a machine is no secret.
 - What such a tab shows is what that machine sent, cell by cell, and not what a program printed here. Sofya keeps of it only what a screen can
   have: a size that a window has, a short text in each cell, a picture with the room that its size says and 512 MB for all of them. A machine that
   somebody took over can still keep the app busy with large screens. It can't run anything here, nor read anything.

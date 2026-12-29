@@ -277,6 +277,10 @@ could print the same by itself. If it came from the history, a completion, an al
 type it there and press Enter. Any of those does it from then on, by the same ssh, and `sofya --host` always does.
 [Why](permissions.md#a-tab-of-another-machine).
 
+A machine that already has tabs here by a name of its own keeps that way. Type `sofya` in an ssh that got to it through another machine, and
+the tab goes on with it by its own name, typed out each time. If there's no way to it from here but through the other, give it a name in
+`~/.ssh/config` with a `ProxyJump`, and go by `sofya --host` and that name.
+
 When the network goes, the tab keeps what it showed, dimmed, and says that it's reconnecting. What you type meanwhile is lost, and it
 comes back by itself, with everything still running there.
 
@@ -289,6 +293,9 @@ comes back by itself, with everything still running there.
 - A window may have a tab in the app of each of two Macs. Whoever goes there has it, and Enter brings it back to the other. A terminal
   that nobody named ends when the last of these tabs is closed.
 - `sofya --host` with a name of the machine where you are does nothing, whichever name that is.
+- A name that led to one machine and now leads to another that Sofya knows gets you to that other one by the name that it had, and says so
+  if there's no way by that one. To have Sofya forget the machines, quit it and delete `machines.json` in `~/.local/state/sofya`: their
+  tabs go, and what runs there stays.
 
 There it has to be in the `PATH` that an ssh has, in `~/.local/bin` or, on a Mac, in an app in one of the Applications folders. Nobody
 sees that screen from here, so a window that `--host` and a command open there doesn't come to the front, and `attach` says so instead.

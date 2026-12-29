@@ -124,8 +124,10 @@ somebody typed `sofya` a moment ago knows it (`cli/src/come.rs`), and then the t
 itself, so the app only goes when a tab went that way before, or when the keys pressed in that window typed the command (`typed.rs`). The window where the ssh runs is `covered`: it's in the
 list, and nothing shows it. On another machine that lasts for as long as the app is there to go back to it. A tab knows all those that it went through (`Tab::through`), and never the same machine twice.
 
-A machine is the one that says so, by a word in its state folder, so that every name and address of it is one machine. The way that led to one never leads
-to another that is known (`place`, in `far.rs`): or one that somebody took over would say that it's another, and have its tabs.
+A machine is the one that says so, by a word in its state folder, so that every name and address of it is one machine. But the word is one that any other
+may say, so one that is known is reached by its own way: the one that it has, or a name called from here that led to no other machine. What says the word at the end of
+the name of another, or through another machine, is not asked any further, and whoever went there goes to the machine by its own way instead (`place`, in `far.rs`, and
+`Follower::arrive`): or one that somebody took over would say that it's another, by itself or by a machine of its own, and have its tabs.
 
 What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
 program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.
