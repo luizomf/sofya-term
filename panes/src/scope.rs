@@ -25,8 +25,23 @@ pub fn command(program: &Path) -> Command {
     let mut apart = Command::new("systemd-run");
     apart.args(["--user", "--scope", "--quiet", "--collect"]);
     // A shell has no fewer programs or luck than in any other terminal.
-    apart.args(["-p", "OOMPolicy=continue", "-p", "TasksMax=infinity", "--"]).arg(program);
+    if knows_luck() {
+        apart.args(["-p", "OOMPolicy=continue"]);
+    }
+    apart.args(["-p", "TasksMax=infinity", "--"]).arg(program);
     apart
+}
+
+/// Whether this systemd takes that policy for a scope. One from before, as in Ubuntu 22.04, never ends a scope for want of memory,
+/// and makes none when it's asked for something that it doesn't know.
+fn knows_luck() -> bool {
+    let said = Command::new("systemd-run").arg("--version").output().map_or_default(|done| done.stdout);
+    version(&String::from_utf8_lossy(&said)).is_none_or(|version| version >= 252)
+}
+
+/// Of `systemd 249 (249.11-0ubuntu3)`.
+fn version(said: &str) -> Option<u32> {
+    said.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Whether the user's own systemd has it, and can make another. That of the whole system does nothing for a user.
@@ -42,6 +57,12 @@ fn is_of_login(group: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_systemd_says_its_version() {
+        let said = "systemd 249 (249.11-0ubuntu3.23)\n+PAM +AUDIT\n";
+        assert_eq!([said, "systemd 257.13\n", ""].map(version), [Some(249), None, None]);
+    }
 
     #[test]
     fn whatever_the_users_own_systemd_has_leaves_for_a_scope_of_its_own() {
