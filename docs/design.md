@@ -91,7 +91,8 @@ programs use:
 - `sofya relay --files` takes files from its input, each after a line of JSON with its name and its size, and says where each is once it's whole. The
   app sends so what is pasted or dropped into a tab of that machine (`far/courier.rs`), by one more ssh on the same connection. It's no message
   of the server's: a shell keeps the server it was born with, and would take no file until it ended, while a command is new as soon as Sofya is. What's
-  typed meanwhile waits in `sending.rs`, and the path is a paste like any other.
+  typed meanwhile waits in `sending.rs`, and the path is a paste like any other. When a file fails, the way to the shell may be gone too with nobody to say so, so
+  what waited goes only after the server has answered something.
 
 A server that starts for a window has no shell until the window says its size. If none is there after 5 seconds, as when a link is cut right at
 the beginning, the server leaves and the pane is asleep again.

@@ -181,8 +181,8 @@ impl Sender {
         let mut relay = far.command(host, &["relay", "--files"]);
         let mut ssh = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (to, mut from) = (ssh.stdin.take().unwrap(), ssh.stdout.take().unwrap());
-        let Ready { ready } = hear(&mut from).unwrap();
-        assert_eq!(ready.len(), 32, "which machine it is");
+        let Ready { ready, room } = hear(&mut from).unwrap();
+        assert!(ready.len() == 32 && room > 0, "which machine it is, and that there's room");
         Self { ssh, to, from }
     }
 

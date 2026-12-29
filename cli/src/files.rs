@@ -6,12 +6,13 @@
 
 use std::{
     fs::{self, DirBuilder, File},
-    io::{self, ErrorKind, Read},
+    io::{self, ErrorKind, Read, Write as _},
     os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
+use rustix::fs::statvfs;
 use serde::{Deserialize, Serialize};
 use sofya_panes::{List, chance, make_private};
 
@@ -25,6 +26,14 @@ const FOLDER: &str = "files";
 const WEEK: Duration = Duration::from_hours(7 * 24);
 /// What a file is called until all of it is there.
 const PART: &str = ".part";
+/// How many letters the name of a folder of ours has, all of them of a number in base 16.
+const LETTERS: usize = 12;
+/// Between the last byte of a file and its name, at most.
+const LANDING: Duration = Duration::from_mins(1);
+/// What stays free on the disk: a twentieth of it, and no more than this.
+const FREE: u64 = 5_000_000_000;
+/// While a file comes, an empty line says so as often as this: whoever sends it may have megabytes on the way.
+const BEAT: Duration = Duration::from_secs(1);
 /// Of a name, in bytes, on the systems that there are.
 const LONGEST: usize = 255;
 /// Of what's after its last dot. More than this is no ending.
@@ -35,6 +44,8 @@ const LONGEST_ENDING: usize = 16;
 pub struct Ready {
     /// See `List::machine`.
     pub ready: String,
+    /// How many bytes may come before the disk is nearly full.
+    pub room: u64,
 }
 
 /// What comes before the bytes of a file.
@@ -54,8 +65,8 @@ pub struct Landed {
 pub fn take(list: &List) -> Done {
     let folder = list.state().join(FOLDER);
     make_private(&folder)?;
-    sweep(&folder);
-    say(&Ready { ready: list.machine()? }, true)?;
+    sweep_in(&folder);
+    say(&Ready { ready: list.machine()?, room: room(&folder) }, true)?;
     let mut input = Input::new()?;
     loop {
         let parcel: Parcel = match hear(&mut input) {
@@ -63,10 +74,43 @@ pub fn take(list: &List) -> Done {
             Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
             Err(error) => return Err(silent(error)),
         };
-        let path = land(&folder, &parcel, &mut input).map_err(silent)?;
+        let path = land(&folder, &parcel, &mut Told::new(&mut input)).map_err(silent)?;
         let landed =
             path.into_os_string().into_string().map_err(|_| "its folder has a name that isn't text".to_owned())?;
         say(&Landed { landed }, false)?;
+    }
+}
+
+/// What nobody can tell is no reason to take nothing: the disk itself says when it's full.
+fn room(folder: &Path) -> u64 {
+    statvfs(folder).map_or(u64::MAX, |disk| {
+        let [free, all] = [disk.f_bavail, disk.f_blocks].map(|blocks| blocks.saturating_mul(disk.f_frsize));
+        free.saturating_sub(FREE.min(all / 20))
+    })
+}
+
+/// What comes in, and whoever sends it hears that it does.
+struct Told<'a> {
+    from: &'a mut Input,
+    last: Instant,
+}
+
+impl<'a> Told<'a> {
+    fn new(from: &'a mut Input) -> Self {
+        Self { from, last: Instant::now() }
+    }
+}
+
+impl Read for Told<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let size = self.from.read(bytes)?;
+        if self.last.elapsed() >= BEAT {
+            self.last = Instant::now();
+            let mut out = io::stdout().lock();
+            out.write_all(b"\n")?;
+            out.flush()?;
+        }
+        Ok(size)
     }
 }
 
@@ -76,7 +120,7 @@ fn silent(error: io::Error) -> Failure {
 
 /// Puts the next bytes in a file with this name, or leaves nothing if they aren't all there. It never has that name before it's whole.
 fn land(folder: &Path, Parcel { name, size }: &Parcel, from: &mut impl Read) -> io::Result<PathBuf> {
-    let own = folder.join(chance()?.get(..12).unwrap_or_default()); // it's in what its user reads
+    let own = folder.join(chance()?.get(..LETTERS).unwrap_or_default()); // it's in what its user reads
     DirBuilder::new().mode(0o700).create(&own)?;
     let (part, path) = (own.join(PART), own.join(fitting(name)));
     let landed = (|| {
@@ -110,39 +154,41 @@ fn fitting(name: &str) -> String {
     format!("{}{ending}", name.get(..room).unwrap_or_default())
 }
 
-/// Takes out what came more than a week ago. What nobody can take out stays: whoever sends a file doesn't wait for that.
-pub fn sweep(folder: &Path) {
-    let Ok(folders) = fs::read_dir(folder) else { return };
+/// Takes out what came to this machine more than a week ago. What nobody can take out stays: nobody waits for that.
+pub fn sweep(list: &List) {
+    sweep_in(&list.state().join(FOLDER));
+}
+
+/// Not if a link leads there, which somebody else made.
+fn sweep_in(folder: &Path) {
+    let is_ours = folder.symlink_metadata().is_ok_and(|about| about.is_dir());
+    let Some(folders) = is_ours.then(|| fs::read_dir(folder).ok()).flatten() else { return };
     for own in folders.flatten() {
-        // Not one that a link leads to.
-        if own.file_type().is_ok_and(|kind| kind.is_dir()) {
+        let name = own.file_name();
+        let is_number = |name: &str| {
+            name.len() == LETTERS && name.bytes().all(|letter| matches!(letter, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        if name.to_str().is_some_and(is_number) && own.file_type().is_ok_and(|kind| kind.is_dir()) {
             let _ = take_out(&own.path());
         }
     }
 }
 
-/// Only what `land` put there: a folder where somebody made another, or that has something else than files, is theirs by now.
+/// Only what `land` put there, as it left it: one file, and nobody has changed it or its folder since. In doubt it stays.
 fn take_out(own: &Path) -> io::Result<()> {
+    let mut files = fs::read_dir(own)?;
+    let (Some(file), None) = (files.next().transpose()?, files.next()) else { return Ok(()) };
+    let (about, last) = (file.metadata()?, own.symlink_metadata()?.modified()?); // of a link, its own
+    let written = about.modified()?;
+    // The folder last changed as the file got its name, right after its last byte. One that never did is from before that.
+    let is_as_it_came =
+        file.file_name() == PART || last.duration_since(written).is_ok_and(|between| between <= LANDING);
     let is_old = |changed: SystemTime| changed.elapsed().is_ok_and(|age| age > WEEK);
-    if !is_old(own.symlink_metadata()?.modified()?) {
-        return Ok(());
+    if about.is_file() && is_as_it_came && is_old(written) && is_old(last) {
+        fs::remove_file(file.path())?;
+        fs::remove_dir(own)?; // which fails if there's something else by now
     }
-    let mut files = vec![];
-    for file in fs::read_dir(own)? {
-        let file = file?;
-        let about = file.metadata()?; // of a link, its own
-        if !about.is_file() || !is_old(about.modified()?) {
-            return Ok(());
-        }
-        files.push(file.path());
-    }
-    files.iter().try_for_each(fs::remove_file)?;
-    fs::remove_dir(own)
-}
-
-/// The same, for the files that were sent to this machine.
-pub fn sweep_all(list: &List) {
-    sweep(&list.state().join(FOLDER));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -155,12 +201,12 @@ mod tests {
     #[test]
     fn what_a_line_says_stays_as_it_is() {
         let lines = [
-            serde_json::to_string(&Ready { ready: "a1".into() }),
+            serde_json::to_string(&Ready { ready: "a1".into(), room: 9 }),
             serde_json::to_string(&Parcel { name: "a b.png".into(), size: 7 }),
             serde_json::to_string(&Landed { landed: "/a/b".into() }),
         ];
         let lines = lines.map(Result::unwrap);
-        assert_eq!(lines, [r#"{"ready":"a1"}"#, r#"{"name":"a b.png","size":7}"#, r#"{"landed":"/a/b"}"#]);
+        assert_eq!(lines, [r#"{"ready":"a1","room":9}"#, r#"{"name":"a b.png","size":7}"#, r#"{"landed":"/a/b"}"#]);
     }
 
     #[test]
@@ -194,36 +240,81 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    /// A folder for one test, with a file that landed there, and how to have it be from long ago.
+    fn landed(folder: &Path, name: &str) -> PathBuf {
+        land(folder, &Parcel { name: name.into(), size: 0 }, &mut io::empty()).unwrap()
+    }
+
+    fn age(paths: &[&Path]) {
+        let old = SystemTime::now() - WEEK - Duration::from_mins(5);
+        for path in paths {
+            File::open(path).unwrap().set_modified(old).unwrap();
+        }
+    }
+
     #[test]
     fn what_came_goes_after_a_week_and_nothing_else_does() {
         let folder = env::temp_dir().join(format!("sofya-sweep-{}", process::id()));
         fs::create_dir(&folder).unwrap();
-        let land = || land(&folder, &Parcel { name: "a".into(), size: 0 }, &mut io::empty()).unwrap();
-        let old = SystemTime::now() - WEEK - Duration::from_mins(1);
-        let age = |path: &Path| File::open(path).unwrap().set_modified(old).unwrap();
         let own = |file: &Path| file.parent().unwrap().to_owned();
+        let age_all = |file: &Path| age(&[file, &own(file)]);
+        let [gone, new, edited, beside, linked, shared, other, swapped] = [(); 8].map(|()| landed(&folder, "a.png"));
+        let part = own(&landed(&folder, "b")).join(PART);
+        fs::rename(part.with_file_name("b"), &part).unwrap();
 
-        let [gone, new, edited, linked, shared] = [(); 5].map(|()| land());
+        let cropped = beside.with_file_name("a-cropped.png");
+        fs::write(&cropped, "work").unwrap();
+        age(&[&cropped]);
+        symlink(&new, own(&linked).join("link")).unwrap();
         fs::create_dir(own(&shared).join("work")).unwrap();
-        let precious = folder.join("precious");
-        fs::write(&precious, "").unwrap();
-        symlink(&precious, own(&linked).join("link")).unwrap();
-        let elsewhere = folder.with_extension("elsewhere");
-        fs::create_dir(&elsewhere).unwrap();
-        fs::write(elsewhere.join("a"), "").unwrap();
-        symlink(&elsewhere, folder.join("way")).unwrap();
-        for path in [&gone, &linked, &shared, &precious, &elsewhere.join("a")] {
-            age(path);
+        // The only one there, and of somebody who put it in the place of ours.
+        fs::remove_file(&swapped).unwrap();
+        let work = swapped.with_file_name("work");
+        fs::write(&work, "").unwrap();
+        let named = folder.join("notes");
+        fs::rename(own(&other), &named).unwrap();
+        let other = named.join("a.png");
+        for file in [&gone, &part, &beside, &linked, &shared, &other] {
+            age_all(file);
         }
-        for path in [&gone, &edited, &linked, &shared].map(|path| own(path)).iter().chain([&elsewhere]) {
-            age(path);
-        }
-        sweep(&folder);
-        assert!(!own(&gone).exists());
-        for path in [&new, &edited, &linked, &shared, &precious, &elsewhere.join("a")] {
+        age(&[&own(&edited)]);
+        let older = SystemTime::now() - 3 * WEEK;
+        File::open(&work).unwrap().set_modified(older).unwrap();
+        age(&[&own(&work)]);
+
+        sweep_in(&folder);
+        assert!(!own(&gone).exists() && !own(&part).exists());
+        for path in [&new, &edited, &beside, &cropped, &linked, &shared, &other, &work] {
             assert!(path.exists(), "{}", path.display());
         }
         fs::remove_dir_all(folder).unwrap();
-        fs::remove_dir_all(elsewhere).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_a_link_leads_to_is_of_somebody_else() {
+        let state = env::temp_dir().join(format!("sofya-links-{}", process::id()));
+        let [elsewhere, within] = ["elsewhere", "within"].map(|name| state.join(name));
+        for folder in [&state, &elsewhere, &within] {
+            fs::create_dir(folder).unwrap();
+        }
+        let file = landed(&elsewhere, "a");
+        let own = file.parent().unwrap();
+        age(&[&file, own]);
+        let link = state.join(FOLDER);
+        symlink(&elsewhere, &link).unwrap();
+        symlink(own, within.join("0123456789ab")).unwrap();
+        sweep_in(&link);
+        sweep_in(&within);
+        assert!(file.exists());
+        sweep_in(&elsewhere);
+        assert!(!own.exists(), "it was old enough");
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_disk_keeps_some_room() {
+        let room = room(&env::temp_dir());
+        assert!(room < u64::MAX);
+        assert_eq!(super::room(Path::new("/no/such/folder")), u64::MAX);
     }
 }

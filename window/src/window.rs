@@ -55,7 +55,7 @@ use crate::{
     quit::{self, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
-    sending::{self, Sendings},
+    sending::{self, Sendings, Way},
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
@@ -358,39 +358,41 @@ impl TerminalWindow {
 
     /// Whether what has this number is on its way from here.
     pub fn waits_for(&self, id: u64) -> bool {
-        self.sendings.pane(id).is_some()
+        self.sendings.has(id)
     }
 
     /// It's there, or it won't be.
     pub fn take_sent(&mut self, id: u64, how: Result<Vec<String>, String>) {
-        let Some(pane) = self.sendings.pane(id) else { return };
-        let view = self.tabs.iter().flat_map(|tab| &tab.views).find(|view| view.pane.number == pane);
-        let is_there = view.is_some_and(View::has_link);
-        let how = how.and_then(|paths| if is_there { Ok(paths) } else { Err("the way there was cut".into()) });
-        let free = self.sendings.end(id, how);
-        self.send_to(pane, &free);
-        self.show_notice();
+        self.sendings.end(id, how);
+        self.follow_sendings();
     }
 
-    fn send_to(&self, pane: u32, requests: &[Request]) {
-        if let Some(view) = self.tabs.iter().flat_map(|tab| &tab.views).find(|view| view.pane.number == pane) {
+    fn view_of(&mut self, pane: u32) -> Option<&mut View> {
+        self.tabs.iter_mut().flat_map(|tab| &mut tab.views).find(|view| view.pane.number == pane)
+    }
+
+    /// Does what's due for what is on its way: gives windows what they waited for, and shows how much has gone.
+    pub fn follow_sendings(&mut self) {
+        if self.sendings.is_empty() {
+            return;
+        }
+        for pane in self.sendings.look() {
+            if let Some(view) = self.view_of(pane) {
+                view.ask();
+            }
+        }
+        let views: Vec<_> = self.tabs.iter().flat_map(|tab| &tab.views).collect();
+        let free = self
+            .sendings
+            .go_on(|pane| views.iter().find(|view| view.pane.number == pane).map_or(Way::Gone, |view| view.way()));
+        for (view, requests) in free.iter().filter_map(|(pane, requests)| {
+            views.iter().find(|view| view.pane.number == *pane).map(|view| (view, requests))
+        }) {
             for request in requests {
                 view.send(request);
             }
         }
-    }
-
-    /// Does what's due for what is on its way: shows how much of it has gone, and gives up on what is for a window that no tab
-    /// has any more.
-    pub fn follow_sendings(&mut self) {
-        if self.sendings.due().is_some() {
-            let tabs = &self.tabs;
-            self.sendings.keep(|pane| tabs.iter().any(|tab| tab.has(pane)));
-            for (pane, free) in self.sendings.go_on() {
-                self.send_to(pane, &free);
-            }
-            self.show_notice();
-        }
+        self.show_notice();
     }
 
     /// Its user asked another machine for a window, and types for it from now on.
@@ -611,6 +613,7 @@ impl TerminalWindow {
         if self.tabs.is_empty() {
             return;
         }
+        self.follow_sendings(); // one of them may be over
         self.list_in_panel(panes);
         if stays && front == Some(self.tab().id) {
             self.name(asked);
@@ -755,6 +758,8 @@ impl TerminalWindow {
         let shows = tab == self.current && index == self.tab().front;
         let here = shows && self.is_focused();
         let view = &mut self.tabs[tab].views[index];
+        // The second only comes to who asked.
+        view.hears |= matches!(news, News::NewFrame | News::Found(_));
         match news {
             News::NewFrame => {
                 view.renew();
@@ -813,6 +818,7 @@ impl TerminalWindow {
             // The last is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
+        self.follow_sendings();
         None
     }
 
@@ -860,31 +866,38 @@ impl TerminalWindow {
     }
 
     /// Whether this key is for what goes to another machine: Control V, where a program there would look for a picture in the
-    /// clipboard of that machine, and Escape, as long as there's something to give up on.
+    /// clipboard of that machine, and Escape, as long as there's something to give up on. Control C gives up on all of it, and
+    /// goes there as always.
     fn is_for_sending(&mut self, event: &KeyEvent) -> bool {
-        let pane = self.view().pane.number;
-        let modifiers = self.modifiers;
-        if modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) && self.sendings.takes_escape(pane)
-        {
-            let free = self.sendings.give_up(pane);
-            self.send_to(pane, &free);
-            self.show_notice();
-            return true;
+        let (pane, modifiers) = (self.view().pane.number, self.modifiers);
+        if modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
+            let gave_up = self.sendings.give_up(pane);
+            self.follow_sendings();
+            return gave_up;
         }
-        let is_paste =
-            modifiers == ModifiersState::CONTROL && event.key_without_modifiers() == Key::Character("v".into());
-        if !is_paste || !self.view().seeks_pictures_there() {
+        if modifiers != ModifiersState::CONTROL {
             return false;
         }
-        let pieces = sofya_insert::copied();
-        if let Some(loads) = sending::loads(&pieces) {
-            self.send_there(pieces, loads);
-        } else if let Some(picture) = sofya_insert::copied_picture() {
-            self.send_there(vec![], vec![Load::Picture(picture)]);
-        } else {
-            return false; // it says itself that there's none
+        match event.key_without_modifiers().as_ref() {
+            Key::Character("c") => {
+                self.sendings.forget(pane);
+                false
+            }
+            Key::Character("v") if self.view().seeks_pictures_there() => {
+                let pieces = sofya_insert::copied();
+                // A file that is no picture may come with one of its icon.
+                let picture = || sending::loads(&pieces).is_none().then(sofya_insert::copied_picture).flatten();
+                if let Some(loads) = sending::pictures(&pieces) {
+                    self.send_there(pieces, loads);
+                } else if let Some(picture) = picture() {
+                    self.send_there(vec![], vec![Load::Picture(picture)]);
+                } else {
+                    return false; // it says itself that there's none
+                }
+                true
+            }
+            _ => false,
         }
-        true
     }
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {

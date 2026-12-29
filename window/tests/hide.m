@@ -37,7 +37,7 @@ static void press(NSView *view, NSString *text, NSString *plain, int code, NSEve
 static int place(unichar letter) {
     static const char keys[] = "asdfhgzxcv\0bqweryt1234";
     for (int code = 0; code < (int)sizeof keys - 1; code++) if (keys[code] == letter) return code;
-    return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : 0;
+    return letter == 'n' ? 45 : letter == 'o' ? 31 : letter == ' ' ? 49 : letter == 'm' ? 46 : letter == '.' ? 47 : 0;
 }
 
 static void click(NSView *view, double x, double y) {

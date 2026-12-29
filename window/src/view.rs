@@ -20,6 +20,7 @@ use crate::{
     limiter::Limiter,
     link::{Link, News, Shared, look},
     search::Search,
+    sending::Way,
     shells::Shells,
     still::Target,
     tab::one_line,
@@ -31,9 +32,28 @@ pub const NAME: &str = "Sofya";
 /// of it is over by the time that a server says so, and Control B is for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
 
-/// Those that take a picture from the clipboard with Control V. On Linux the file of Claude Code has only its version for a
-/// name: see `is_version`.
+/// It takes a picture from the clipboard with Control V. On Linux its file has only its version for a name: see `is_version`.
 const TAKES_PICTURES: &str = "claude";
+/// What may be in front with it and never has the keyboard: whatever started it, and what it starts. Anything else may be the
+/// editor that it opens with Control G, where Control V is for something else.
+const BESIDE_IT: [&str; 16] = [
+    "bash",
+    "bun",
+    "caffeinate",
+    "dash",
+    "deno",
+    "docker",
+    "fish",
+    "gh",
+    "git",
+    "node",
+    "rg",
+    "sh",
+    "sofya",
+    "uv",
+    "uvx",
+    "zsh",
+];
 
 /// What a window has that is on another machine.
 struct There {
@@ -69,6 +89,8 @@ pub struct View {
     cut: Option<String>,
     /// How many times that happened with nothing new to show in between.
     cuts: u32,
+    /// The server heard what was said by this link, up to when `ask` last asked.
+    pub hears: bool,
     /// None if it's here.
     there: Option<There>,
     /// Why there's no link, when it isn't that it sleeps.
@@ -105,6 +127,7 @@ impl View {
             taken: false,
             cut: None,
             cuts: 0,
+            hears: false,
             there: None,
             trouble: None,
             said: String::new(),
@@ -161,6 +184,7 @@ impl View {
             (self.frame, self.next) = (frame, None);
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
+        self.hears = false;
         self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
         Ok(())
     }
@@ -335,13 +359,26 @@ impl View {
 
     /// Whether what runs there is on another machine and would look for a picture in the clipboard of that one, with Control V.
     pub fn seeks_pictures_there(&self) -> bool {
-        let takes = |program: &String| program == TAKES_PICTURES || is_version(program);
-        self.there.is_some() && self.status.as_ref().is_some_and(|status| status.programs.iter().any(takes))
+        let takes = |program: &&String| *program == TAKES_PICTURES || is_version(program);
+        let is_beside = |program: &String| BESIDE_IT.contains(&program.as_str()) || program.starts_with("python");
+        let programs = self.status.as_ref().map_or_default(|status| status.programs.as_slice());
+        let (it, others): (Vec<_>, Vec<_>) = programs.iter().partition(takes);
+        self.there.is_some() && !it.is_empty() && others.into_iter().all(is_beside)
     }
 
-    /// Whether what's said to its server gets there.
-    pub const fn has_link(&self) -> bool {
-        self.link.is_some()
+    /// Asks its server for an answer, since the way there may be gone with nobody to say so. Until it comes `way` is shut.
+    pub fn ask(&mut self) {
+        self.hears = false;
+        self.send(&Request::Find([u16::MAX; 2])); // there's no link that far, and the answer says so
+    }
+
+    /// Whether what's typed gets to the program there.
+    pub fn way(&self) -> Way {
+        match self.link {
+            Some(_) if self.hears => Way::Open,
+            _ if self.is_awake() => Way::Shut,
+            _ => Way::Gone,
+        }
     }
 
     /// The process of that.
@@ -573,6 +610,12 @@ mod tests {
         {
             view.note(status(program));
             assert_eq!(view.seeks_pictures_there(), takes, "{program}");
+        }
+        for (other, takes) in
+            [("caffeinate", true), ("python3.14", true), ("nvim", false), ("nano", false), ("ed", false)]
+        {
+            view.note(Status { programs: vec!["claude".into(), other.into()], ..Status::default() });
+            assert_eq!(view.seeks_pictures_there(), takes, "{other}, which it opened");
         }
         view.status = None;
         assert!(!view.seeks_pictures_there(), "nobody knows");

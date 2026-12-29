@@ -144,7 +144,7 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
     match given.rest.as_slice() {
         [] if given.has_word("files") => files::take(list),
         [] => {
-            files::sweep_all(list); // or the last of them would stay for good
+            files::sweep(list); // or the last of them would stay for good
             let (end, ended) = mpsc::channel();
             let (list, silent) = (list.clone(), given.has_word("orders").then(|| end.clone()));
             // On a thread of its own, which may be stuck saying something that goes nowhere.

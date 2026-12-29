@@ -5,9 +5,12 @@ use super::{
     *,
 };
 
-/// Has a terminal as Claude Code has, and writes down all that is typed.
+/// Has a terminal as Claude Code has, and writes down all that is typed. After a `!` its editor has the keyboard, a program
+/// of the same group, until a `.`.
 const PROGRAM: &str = r#"
 #include <fcntl.h>
+#include <string.h>
+#include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 int main(int count, char **words) {
@@ -15,10 +18,21 @@ int main(int count, char **words) {
     tcgetattr(0, &raw);
     cfmakeraw(&raw);
     tcsetattr(0, TCSANOW, &raw);
-    int to = open(words[count - 1], O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    int is_editor = strstr(words[0], "editor") != NULL;
+    int to = open(words[count - 1], O_CREAT | O_APPEND | O_WRONLY | (is_editor ? 0 : O_TRUNC), 0600);
     write(1, "\x1b[?2004h", 8);
     char bytes[4096];
-    for (ssize_t size; (size = read(0, bytes, sizeof bytes)) > 0;) write(to, bytes, size);
+    for (ssize_t size; (size = read(0, bytes, sizeof bytes)) > 0;) {
+        write(to, bytes, size);
+        if (is_editor && bytes[size - 1] == '.') return 0;
+        if (!is_editor && bytes[size - 1] == '!') {
+            char editor[4096];
+            strcpy(editor, words[0]);
+            strcpy(strrchr(editor, '/') + 1, "editor");
+            if (!fork()) execl(editor, editor, words[count - 1], NULL);
+            wait(NULL);
+        }
+    }
 }
 "#;
 /// What stands for a picture: nobody here looks at it.
@@ -31,25 +45,33 @@ struct Typed {
 impl Typed {
     /// Runs a program with this name in the tab that shows.
     fn in_front(app: &mut App, name: &str) -> Self {
-        let (source, program) = (app.folder.join("program.c"), app.folder.join(name));
+        let source = app.folder.join("program.c");
         fs::write(&source, PROGRAM).unwrap();
-        assert!(Command::new("clang").arg("-o").arg(&program).arg(source).status().unwrap().success());
+        for name in [name, "editor"] {
+            let clang = Command::new("clang").arg("-o").arg(app.folder.join(name)).arg(&source).status();
+            assert!(clang.unwrap().success());
+        }
         let file = app.folder.join(format!("typed-{name}"));
         let _ = fs::remove_file(&file);
-        app.say(&format!("text {} {}", program.display(), file.display()));
+        app.say(&format!("text {} {}", app.folder.join(name).display(), file.display()));
         until("the program runs", || file.exists(), String::new);
         let typed = Self { file };
-        // It has its terminal, and the app has heard what runs there.
+        typed.until_known(app);
+        typed
+    }
+
+    /// It has its terminal, and the app has heard what runs there.
+    fn until_known(&self, app: &mut App) {
+        let before = self.now().len();
         until(
             "it's known",
             || {
                 app.say("keys d");
-                thread::sleep(Duration::from_millis(150));
-                typed.now().ends_with("ddd")
+                thread::sleep(Duration::from_millis(200));
+                self.now()[before..].ends_with("dddd")
             },
-            || typed.now(),
+            || self.now(),
         );
-        typed
     }
 
     fn now(&self) -> String {
@@ -119,8 +141,20 @@ fn a_picture_pasted_or_dropped_goes_to_the_machine_of_the_tab() {
     app.say("copy word");
     assert_eq!(program.after(|| app.press("9 v", "command"), END), "\x1b[200~word\x1b[201~");
     assert_eq!(program.after(|| app.press("9 v", "control"), "\x16"), "\x16");
-    app.say(&format!("drop {}", app.folder.display()));
-    assert_eq!(program.after(|| app.say("keys s"), "s"), "s", "a folder stays here");
+    let film = app.folder.join("film.mov");
+    fs::File::create(&film).unwrap().set_len(1_000_000_001).unwrap(); // which takes no room
+    for (what, why) in [(&app.folder.clone(), "a folder stays here"), (&film, "and so does what nobody would wait for")]
+    {
+        app.say(&format!("drop {}", what.display()));
+        assert_eq!(program.after(|| app.say("keys s"), "s"), "s", "{why}");
+    }
+    // Command V is for any file, and Control V for pictures.
+    let keys = app.folder.join("keys.txt");
+    fs::write(&keys, PICTURE).unwrap();
+    app.say(&format!("copy-file {}", keys.display()));
+    assert_eq!(program.after(|| app.press("9 v", "control"), "\x16"), "\x16");
+    assert_eq!(there.files().len(), paths.len());
+    paths.push(whole(&program.after(|| app.press("9 v", "command"), END), "keys.txt"));
     assert_eq!(there.files().len(), paths.len());
 }
 
@@ -132,6 +166,20 @@ fn control_v_is_of_a_program_that_wants_no_picture_and_here_nothing_changes() {
     assert_eq!(editor.after(|| app.press("9 v", "control"), "\x16"), "\x16");
     let path = pasted(&editor.after(|| app.press("9 v", "command"), END));
     assert_eq!(fs::read(path).unwrap(), PICTURE, "nothing else would come of this one");
+    editor.after(|| app.say("keys ."), ".");
+
+    let program = Typed::in_front(&mut app, "claude");
+    pasted(&program.after(|| app.press("9 v", "control"), END));
+    program.after(|| app.say("keys !"), "!");
+    program.until_known(&mut app);
+    assert_eq!(
+        program.after(|| app.press("9 v", "control"), "\x16"),
+        "\x16",
+        "the editor that it opened has the keyboard"
+    );
+    program.after(|| app.say("keys ."), ".");
+    program.until_known(&mut app);
+    pasted(&program.after(|| app.press("9 v", "control"), END));
 
     app.press("18 1", "command");
     app.until_the_shell_answers();
@@ -141,15 +189,16 @@ fn control_v_is_of_a_program_that_wants_no_picture_and_here_nothing_changes() {
     app.say(&format!("copy-file {}", picture.display()));
     assert_eq!(pasted(&program.after(|| app.press("9 v", "command"), END)), picture);
     assert_eq!(pasted(&program.after(|| app.say(&format!("drop {}", picture.display())), END)), picture);
-    assert_eq!(there.files().len(), 1);
+    assert_eq!(there.files().len(), 3);
 }
+
+/// The same, as text that runs nothing.
+const AS_TEXT: &str = "look\x1b[200~\nand more\x1b[201~";
 
 #[test]
 fn what_is_typed_waits_for_the_picture_and_whoever_gives_up_leaves_nothing_there() {
     let (mut app, there, picture) = open("wait");
     let program = Typed::in_front(&mut app, "claude");
-    let large = app.folder.join("large.bin");
-    fs::write(&large, vec![7; 30_000_000]).unwrap();
     app.say(&format!("copy-picture {}", picture.display()));
 
     there.be_slow(true);
@@ -167,31 +216,48 @@ fn what_is_typed_waits_for_the_picture_and_whoever_gives_up_leaves_nothing_there
     let second = second.strip_prefix("look\r").unwrap();
     assert!(pasted(first) != pasted(second) && rest == "and here\r", "{typed:?}");
 
-    for gives_up in [true, false] {
-        there.be_slow(true);
-        let before = there.files().len();
-        app.say(&format!("drop {}", large.display()));
-        app.say("text look");
-        until("it's on its way", || there.files().len() > before, || format!("{:?}", there.files()));
-        thread::sleep(Duration::from_millis(500));
-        let gone = || there.files().len() == before;
-        if gives_up {
-            assert_eq!(program.after(|| app.press("53 \u{1b}", ""), "look"), "look", "and no Enter");
-            until("nothing is left of it", gone, || format!("{:?}", there.files()));
-            there.be_slow(false);
-        } else {
-            there.cut();
-            until("nor when there's no way any more", gone, || format!("{:?}", there.files()));
-            there.be_slow(false);
-            there.mend();
-        }
-    }
-    let end = Instant::now() + PATIENCE;
-    let before = program.now().len();
-    while !program.now()[before..].contains(END) {
-        assert!(Instant::now() < end, "it never came back: {:?}", program.now());
+    there.be_slow(true);
+    let before = there.files().len();
+    let gone = || there.files().len() == before;
+    let begin = |app: &mut App| {
         app.press("9 v", "control");
-        thread::sleep(Duration::from_millis(300));
-    }
-    assert!(!program.now()[before..].contains("look"), "what was typed without a way is lost, as ever");
+        app.say("text look");
+        app.say("keys and more");
+        until("it's on its way", || there.files().len() > before, || format!("{:?}", there.files()));
+    };
+    begin(&mut app);
+    assert_eq!(program.after(|| app.press("53 \u{1b}", ""), END), AS_TEXT, "all of it, and no Enter");
+    until("nothing is left of it", gone, || format!("{:?}", there.files()));
+
+    begin(&mut app);
+    assert_eq!(program.after(|| app.press("8 c", "control"), "\x03"), "\x03", "as a terminal does");
+    until("nothing is left of it", gone, || format!("{:?}", there.files()));
+
+    // Nobody says that anything is wrong.
+    begin(&mut app);
+    let start = Instant::now();
+    assert_eq!(program.after(|| (), END), AS_TEXT);
+    assert!(start.elapsed() > Duration::from_secs(10), "{:?}", start.elapsed());
+    until("nor of this one", gone, || format!("{:?}", there.files()));
+    assert_eq!(program.after(|| app.say("keys s"), "s"), "s", "and all is as before");
+}
+
+#[test]
+fn what_was_typed_before_a_cut_comes_once_there_is_a_way() {
+    let (mut app, there, picture) = open("kept");
+    let program = Typed::in_front(&mut app, "claude");
+    app.say(&format!("copy-picture {}", picture.display()));
+    there.be_slow(true);
+    app.press("9 v", "control");
+    app.say("text look");
+    app.say("keys and more");
+    until("it's on its way", || there.files().len() == 1, || format!("{:?}", there.files()));
+    let before = program.now();
+    there.cut();
+    until("nothing is left of it", || there.files().is_empty(), || format!("{:?}", there.files()));
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(program.now(), before);
+    there.be_slow(false);
+    assert_eq!(program.after(|| there.mend(), END), AS_TEXT);
+    pasted(&program.after(|| app.press("9 v", "control"), END));
 }

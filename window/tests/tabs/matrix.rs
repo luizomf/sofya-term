@@ -396,8 +396,8 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
     app.until_names("there", &["home@1"]);
     app.heard("bash", "true");
 
-    // Its file has this name, as the one of Claude Code.
-    app.say("text cp $(command -v bash) claude; ./claude -c 'cat > got; true'");
+    // Its file has this name, as the one of Claude Code, and nothing else is in front with it.
+    app.say("text cp $(command -v bash) claude; ./claude -c 'while IFS= read -r line; do echo \"$line\"; done > got'");
     until("it runs", || on("bash", "cat got | wc -c") == "0" && running("bash", "[c]laude -c") == 1, || app.shows());
     thread::sleep(Duration::from_millis(500));
     app.say(&format!("copy-picture {}", picture.display()));
@@ -414,8 +414,10 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
     let count = || on("bash", "ls .local/state/sofya/files | wc -l");
     assert_eq!(count(), "2");
 
+    let mut seen = 0;
     for cut in [Cut::Closed, Cut::Silent] {
         app.say(&format!("drop {}", large.display()));
+        app.say("keys seen");
         until("it's on its way", || count() == "3", count);
         way.cut(cut);
         let began = Instant::now();
@@ -438,5 +440,7 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
             String::new,
         );
         assert_eq!(on("bash", "grep -c large got"), "1", "no path of what isn't there");
+        seen += 1;
+        assert_eq!(on("bash", "grep -o seen got | wc -l"), seen.to_string(), "what was typed before the cut");
     }
 }

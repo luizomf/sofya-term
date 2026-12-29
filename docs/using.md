@@ -387,16 +387,23 @@ Claude Code does, gets the one that you see.
 
 - `Command V` and a drop send any file, and `Command V` also the picture that you copied, as a PNG. That works in whatever runs there: at a
   prompt you get the path.
-- `Control V` in Claude Code is the same. By itself it would look in the clipboard of the other machine. With no picture and no
-  file in yours, and in any other program, the key goes there as always. In a tmux over there only `Command V` works, since nothing says from here
-  what runs in it.
+- `Control V` in Claude Code sends a picture, or the pictures that you copied in the Finder. By itself it would look in the clipboard of
+  the other machine. With anything else in yours, in any other program and in the editor that Claude Code opens with `Control G`, the key goes there
+  as always. If it does so where you wanted the picture, as in a tmux over there, `Command V` works.
 - What you type before the file is there waits for it, so a line never goes without its picture. When it takes long, the
-  tab says how much has gone, and Escape gives up: what you had typed is at the prompt then, up to the first Enter, and nothing was sent.
-- If the network drops on the way, nothing of that file stays there, and the tab says so. Paste it again.
-- A folder stays here, and so does all that was dropped with it.
+  tab says how much has gone. Escape gives up on it at any moment, and so does the tab after 15 seconds in which nothing moves. What you typed then
+  comes all the same, and runs nothing: from the first Enter on it's pasted as text, for you to look at. Arrows and the like, after that Enter, are left out. In a
+  program that can't tell a paste from typing, Sofya asks before it pastes those lines.
+- `Control C` gives up on it too, and on what you typed after it, as in any terminal, and then does there what it always does.
+- If the network drops on the way, the tab says that the file didn't go, and what you had typed before waits for the way to be there again. It's
+  only lost if the window there ended meanwhile, which the tab says, or if you close the tab. What you type while the tab says that it's reconnecting is lost, as always.
+- Of several files that go together, all are pasted or none is. When something goes wrong at the second, the first is already there, and stays
+  for its week.
+- What goes at once has at most 1 GB, and leaves a twentieth of the disk there free, or 5 GB of a large one. A folder stays here, and so does all that was
+  dropped with it.
 - The files are in `~/.local/state/sofya/files` on that machine, where only you can enter, each by its own name in a folder of its own. They go
-  after a week, when a tab next comes there: copy what you want to keep.
-- That machine needs a Sofya that knows how to take them. With an older one the tab says so, and nothing is typed. The windows that
+  after a week, when a tab next comes there, unless you changed one or put something beside it: then all that is in that folder stays.
+- That machine needs a Sofya that knows how to take them. With an older one the tab says so, and nothing is pasted. The windows that
   you had open there are fine as they are.
 
 An `ssh` that you typed in a tab of here is none of this: there a file is still its path on this machine. Type `sofya` at its prompt first.
