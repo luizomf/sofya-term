@@ -2,9 +2,11 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fs::{self, DirBuilder, Permissions},
     io::{self, ErrorKind},
     os::unix::{
+        ffi::OsStrExt as _,
         fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         net::UnixListener,
     },
@@ -18,11 +20,24 @@ const INSTALLED: &str = "sofya";
 /// Another directory, for tests.
 const ELSEWHERE: &str = "SOFYA_STATE_DIR";
 
-/// For this program, wherever it really is, whatever link it was started by.
-static DIRECTORY: LazyLock<&str> = LazyLock::new(|| {
-    let program = env::current_exe().and_then(|program| program.canonicalize());
-    program.map_or(INSTALLED, |program| directory(&program))
-});
+/// For this program.
+static DIRECTORY: LazyLock<&str> = LazyLock::new(|| own_program().map_or(INSTALLED, |program| directory(&program)));
+
+/// This program, wherever it really is, whatever link it was started by.
+///
+/// An update may have put another file in the place of the one that runs. Then it's that one.
+///
+/// # Errors
+/// When there's none there any more.
+pub fn own_program() -> io::Result<PathBuf> {
+    unmarked(&env::current_exe()?).canonicalize()
+}
+
+/// Linux says of a file that is gone where it was, with a mark at the end, and that's the path of nothing.
+fn unmarked(program: &Path) -> &Path {
+    let path = program.as_os_str().as_bytes().strip_suffix(b" (deleted)");
+    path.filter(|_| cfg!(target_os = "linux")).map_or(program, |path| Path::new(OsStr::from_bytes(path)))
+}
 
 /// Quitting ends every shell there is, so a copy that somebody tries has shells of its own, and can't
 /// end those of the app in use, nor show them.
@@ -126,6 +141,14 @@ mod tests {
         }
         for copy in ["/src/target/Sofya.app/Contents/MacOS/sofya", "/src/target/release/sofya-server"] {
             assert_eq!(directory(Path::new(copy)), "sofya-dev");
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_program_is_where_it_was_though_its_file_is_another() {
+        for (said, path) in [("/usr/bin/sofya (deleted)", "/usr/bin/sofya"), ("/usr/bin/sofya", "/usr/bin/sofya")] {
+            assert_eq!(unmarked(Path::new(said)), Path::new(path));
         }
     }
 

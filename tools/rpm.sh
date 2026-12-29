@@ -22,9 +22,9 @@ if grep -rqF "$HOME" "$staged"; then
   echo "the path of your home is in there: does RUSTFLAGS or a Cargo config replace the flag above?" >&2
   exit 1
 fi
-# By the commits: with the same number, dnf takes a new build for the one that is installed.
-count=$(git rev-list --count HEAD)
+# By when it was committed: with the same number, or a lower one, dnf keeps what is installed.
+when=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)
 version=$(cargo pkgid -p sofya | sed 's/.*[#@]//')
-rpmbuild -bb --quiet --define "_topdir $PWD/target/rpm" --define "_rpmdir $PWD/target/rpm" --define "version $version" --define "count $count" \
+rpmbuild -bb --quiet --define "_topdir $PWD/target/rpm" --define "_rpmdir $PWD/target/rpm" --define "version $version" --define "when $when" \
   --define "staged $staged" --define "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm" tools/linux/sofya.spec
 ls "$PWD"/target/rpm/*.rpm

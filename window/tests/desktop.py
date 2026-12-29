@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import socket
 import struct
@@ -143,6 +144,8 @@ class Desk:
         (home / "bin/ssh").chmod(0o700)
         for name, program in (("sofya", "sofya-cli"), ("sofya-server", "sofya-server")):
             (home / "bin" / name).symlink_to(PROGRAMS / program)
+        self.app = home / "installed/sofya"
+        self.install()
         self.env["PATH"] = f"{home}/bin:{self.env['PATH']}"
         address = f"unix:path={home}/bus"
         (home / "bus.xml").write_text(BUS.format(home))
@@ -161,6 +164,13 @@ class Desk:
         self.until("somebody who shows notifications", self.said.exists)
         if scale != 1:
             subprocess.run(["kscreen-doctor", f"output.1.scale.{scale}"], env=self.env, check=True, capture_output=True)
+
+    def install(self) -> None:
+        """Puts the app in its place, or another one there, as an update does: what runs goes on without its file."""
+        self.app.parent.mkdir(exist_ok=True)
+        for name in ("sofya", "sofya-server"):
+            shutil.copy2(PROGRAMS / name, self.app.parent / "new")
+            (self.app.parent / "new").replace(self.app.parent / name)
 
     def run(self, *command: str) -> subprocess.Popen[bytes]:
         with (self.home / "log").open("ab") as log:
@@ -343,9 +353,10 @@ def copy(desk: Desk) -> None:
 
 
 def start_again(desk: Desk) -> None:
-    """As by the menu, while it runs."""
+    """As by the menu, while it runs, and after an update."""
+    desk.install()
     tabs = len(desk.panes("pane_id"))
-    other = desk.run(str(PROGRAMS / "sofya"))
+    other = desk.run(str(desk.app))
     desk.until("a second start leaves", lambda: other.poll() == 0)
     desk.until("with one more tab here", lambda: len(desk.panes("pane_id")) > tabs and len(desk.windows()) == 1)
     desk.hands.type("exit\n")
@@ -405,7 +416,7 @@ def lose_bar(desk: Desk) -> None:
 
 
 def walk(desk: Desk) -> None:
-    app = desk.run(str(PROGRAMS / "sofya"))
+    app = desk.run(str(desk.app))
     desk.until("a window", desk.windows)
     desk.until("with a prompt", lambda: "$" in desk.screen())
     desk.hands.type("echo hello\n")

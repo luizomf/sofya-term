@@ -52,6 +52,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
+use sofya_panes::own_program;
 use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Size, State, Status};
 
 use crate::{
@@ -259,7 +260,7 @@ fn program(command: &[OsString], kept: &Kept) -> Command {
         program = program.env("LANG", "en_US.UTF-8");
     }
     // So that `sofya` is found when it's typed there. Whatever else has that name comes first.
-    let own = env::current_exe().ok().and_then(|own| Some(own.canonicalize().ok()?.parent()?.to_owned()));
+    let own = own_program().ok().and_then(|own| Some(own.parent()?.to_owned()));
     if let Some(path) = env::var_os("PATH").zip(own).and_then(|(path, own)| with_folder(&path, &own)) {
         program = program.env("PATH", path);
     }

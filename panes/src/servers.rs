@@ -19,7 +19,7 @@ use rustix::{
 };
 use sofya_wire::{COMMANDS, Details, Inbox, Reply, Request, Status, pack};
 
-use crate::{List, Pane};
+use crate::{List, Pane, own_program};
 
 /// How long a server may take to start, or to leave.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -203,7 +203,7 @@ impl List {
 
     /// Starts a server for a pane, unless it has one, and waits for it to answer. The program is beside this one.
     pub fn start(&self, pane: &Pane, how: Start<'_>) -> io::Result<UnixStream> {
-        let program = env::current_exe()?.canonicalize()?.with_file_name("sofya-server");
+        let program = own_program()?.with_file_name("sofya-server");
         self.start_with(&program, pane, how)
     }
 
