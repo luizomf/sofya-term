@@ -16,7 +16,7 @@ git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! 
         tar xJ --strip-components=1 -C /target/zig-$zig
     }
     mkdir /src
-    tar -xf - -C /src
+    tar -xmf - -C /src # dated now, since cargo goes by dates: a rebase during a build would leave it with what was built before
     adduser -D me # root may do what a user may not
     chown -R me /src /target /usr/local/cargo
     # The library checks itself in a debug build, and a flood of output then takes seconds.
