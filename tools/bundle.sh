@@ -35,6 +35,9 @@ SpeechRecognition turn speech into text
 END
 }
 id=io.github.luizomf.sofya-term
+# By when it was committed, as in rpm.sh. macOS takes two apps with the same number for one, and shows the icon of the first in
+# notifications.
+when=$(git log -1 --format=%ct 2> /dev/null || date +%s)
 cat > $app/Contents/Info.plist <<END
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,6 +49,7 @@ cat > $app/Contents/Info.plist <<END
   <key>CFBundleName</key><string>Sofya</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p sofya | sed 's/.*[#@]//')</string>
+  <key>CFBundleVersion</key><string>$when</string>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Luiz Otávio Miranda
 MIT License</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
