@@ -77,9 +77,9 @@ static void turn(NSView *view, double x, double y, int up) {
 }
 
 // One that no other process has. A `pasteboardWithUniqueName` has the time for a name, and two apps that ask at the same
-// instant get the same.
+// instant get the same. Whoever started this lets go of it, by the folder: see `let_go_of_clipboards`.
 static NSPasteboard *board(NSString *name) {
-    return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"sofya-%@-%d", name, getpid()]];
+    return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"sofya-%@-%s", name, getenv("SOFYA_STATE_DIR")]];
 }
 
 static NSPasteboard *clipboard(void) {

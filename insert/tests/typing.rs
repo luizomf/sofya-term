@@ -149,6 +149,9 @@ fn drop(view: &NSView, items: &[(&NSString, &NSString)], taken: bool) {
     assert_eq!(how, NSDragOperation::Copy);
     // SAFETY: and when it's dropped there.
     let took: bool = unsafe { msg_send![view, performDragOperation: &*drag] };
+    // Or macOS keeps it, and goes through all of them each time that an app ends.
+    // SAFETY: it takes nothing, and returns nothing.
+    let () = unsafe { msg_send![drag.ivars(), releaseGlobally] };
     assert_eq!(took, taken);
 }
 

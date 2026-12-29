@@ -202,6 +202,7 @@ fn escaped(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::{
+        ops::Deref,
         process::{self, Command},
         sync::{
             Mutex, PoisonError,
@@ -218,12 +219,30 @@ mod tests {
     /// The app only uses clipboards on its main thread, and two threads at once make macOS fail now and then.
     static CLIPBOARDS: Mutex<()> = Mutex::new(());
 
+    /// macOS keeps one with a name until somebody lets go of it, and goes through them all each time that any app ends.
+    struct Clipboard(Retained<NSPasteboard>);
+
+    impl Drop for Clipboard {
+        fn drop(&mut self) {
+            // SAFETY: it takes nothing, and returns nothing.
+            unsafe { msg_send![&self.0, releaseGlobally] }
+        }
+    }
+
+    impl Deref for Clipboard {
+        type Target = NSPasteboard;
+
+        fn deref(&self) -> &NSPasteboard {
+            &self.0
+        }
+    }
+
     /// One that no other has. A `pasteboardWithUniqueName` has the time for a name, and whoever asks for one at the same
     /// instant, in any process, gets the same.
-    fn own_clipboard() -> Retained<NSPasteboard> {
+    fn own_clipboard() -> Clipboard {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let name = format!("sofya-insert-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
-        NSPasteboard::pasteboardWithName(&NSString::from_str(&name))
+        Clipboard(NSPasteboard::pasteboardWithName(&NSString::from_str(&name)))
     }
 
     /// A clipboard of its own, with what each item is, and the text for it.
