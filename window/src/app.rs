@@ -414,10 +414,26 @@ impl App {
         self.show(events, shell, Some(from))
     }
 
+    /// Whoever was in a window that ended goes to where they were before it, if a tab beside it has that.
+    fn move_on(&mut self, panes: &[Pane]) {
+        let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
+        let used = used.or_else(|| self.windows.len().checked_sub(1)).map(|index| &mut self.windows[index]);
+        let Some(window) = used.filter(|window| !window.is_empty()) else { return };
+        let ended = window.view().pane.number;
+        if panes.iter().any(|pane| pane.number == ended) || self.list.is_damaged(ended) {
+            return;
+        }
+        let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.has(pane.number));
+        if let Some(next) = back::last_awake(panes, is_beside, |pane| self.list.is_awake(pane)) {
+            window.go_to(next.number);
+        }
+    }
+
     /// Takes the list as it is now.
     fn refresh(&mut self, asked: bool) -> Outcome<()> {
         let panes = self.read_list()?;
         self.follow_agents(&panes);
+        self.move_on(&panes);
         self.follow_list(&panes, asked);
         Ok(())
     }
@@ -842,7 +858,11 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match wish {
             Some(Wish::Close) => {
-                let closed = window.close();
+                let shown = window.tab().id;
+                let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.id != shown && tab.has(pane.number));
+                let panes = self.list.read().unwrap_or_default(); // without it, the tab beside this one
+                let next = back::last_awake(&panes, is_beside, |pane| self.list.is_awake(pane));
+                let closed = window.close(next.map(|pane| pane.number));
                 self.keep_closed(closed);
                 self.settle(events, Ok(()));
             }

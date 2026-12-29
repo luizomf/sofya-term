@@ -429,9 +429,10 @@ fn a_window_there_is_named_put_to_sleep_ended_and_found_again_from_here() {
 
     app.say("text exit");
     there.until_numbers("a shell that ends takes its window with it", &[2]);
-    app.until_panes("and the one that sleeps shows", &[1, far(1, 2)]);
-    app.enter();
-    there.until_awake("until somebody wakes it", &[2]);
+    app.until_panes("and its tab has the one that sleeps", &[1, far(1, 2)]);
+    until("while its user is where they were before", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+    app.press("19 2", "command");
+    there.until_awake("to go there wakes it", &[2]);
     assert_eq!(app.place(), there.home());
     app.say("text exit");
     there.until_numbers("the last", &[]);

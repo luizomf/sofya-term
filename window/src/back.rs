@@ -13,7 +13,7 @@ pub fn sessions_of(panes: &[Pane], shown: &HashSet<u32>) -> HashSet<String> {
 }
 
 /// The last window where somebody was that is `awake`, out of those that are `free`.
-fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<&Pane> {
+pub fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<&Pane> {
     let mut left: Vec<_> = panes.iter().filter(|pane| free(pane)).collect();
     // The last one is nearly always awake, and to ask costs a call.
     while let Some(pane) = last(left.iter().copied()) {

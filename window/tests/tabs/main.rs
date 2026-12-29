@@ -13,6 +13,7 @@ mod fence;
 mod files;
 mod going;
 mod leaves;
+mod leaving;
 mod matrix;
 mod output;
 mod pages;
@@ -478,7 +479,14 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("a session with a tab is there", &["a", "b"], 2);
 
     app.say("text exit");
-    app.until("a session that ends leaves its tab to the one before", &[first, "b"], 1);
+    app.until(
+        "a session that ends leaves its tab to the one before, and its user goes to where they were",
+        &[first, "b"],
+        3,
+    );
+    app.press("18 1", "command");
+    app.until("in that tab again", &[first, "b"], 1);
+    app.until_the_shell_answers();
     app.type_in("new -s c");
     app.until("one to put to sleep", &["c", "b"], 4);
     app.until_the_shell_answers();
