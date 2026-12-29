@@ -226,7 +226,7 @@ seconds: nobody knows then whether the command ran, and trying again may do it t
 
 Alone, `sofya --host studio` opens a tab that shows that machine: the window where you were last there, or a new one. From
 then on that tab is of that machine, as if you sat at it. Its new windows and the tabs that you open from it begin there, in the
-same folder, names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
+same folder, and get what you type before that machine answers; names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
 that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
 
 Or go there as you always did, with `ssh studio`, and type `sofya` at that prompt. The tab goes on with that machine, by the way that this ssh took, options and
@@ -240,6 +240,8 @@ comes back by itself, with everything still running there.
 
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
 - One connection serves all the tabs of a machine, and ends when the last of them is closed.
+- A window may have a tab in the app of each of two Macs. Whoever goes there has it, and Enter brings it back to the other. A terminal
+  that nobody named ends when the last of these tabs is closed.
 - `sofya --host` with a name of the machine where you are does nothing, whichever name that is.
 
 There it has to be in the `PATH` that an ssh has, in `~/.local/bin` or, on a Mac, in an app in one of the Applications folders. Nobody

@@ -47,7 +47,7 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
         if let Some(process) = list.process(pane.number) {
             // The terminal that a tab was before its session is a part of it.
             let is_in = |tab: &SavedTab| tab.is_of(pane) || tab.session == pane.session || tab.has_behind(pane);
-            let has_tab = tabs.iter().any(is_in);
+            let has_tab = tabs.iter().any(is_in) || list.has_tab(pane.number)?;
             let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
             // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits.
             let is_leftover = (!has_tab || pane.covered) && list.is_idle_plain(pane.number);

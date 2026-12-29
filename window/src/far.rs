@@ -12,7 +12,7 @@ mod follower;
 mod pipe;
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     ffi::OsString,
     fs,
     io::{self, Write as _},
@@ -104,6 +104,12 @@ struct Machine {
     /// A tab of it is about to come.
     #[serde(skip)]
     is_expected: bool,
+    /// Its windows that have a tab here, by their numbers there. None until the app says it.
+    #[serde(skip)]
+    tabs: Option<BTreeSet<u32>>,
+    /// Those that are out of sight there, while the tab that came by them is somewhere else.
+    #[serde(skip)]
+    covered: BTreeSet<u32>,
     #[serde(skip)]
     reach: Reach,
 }
@@ -115,6 +121,8 @@ struct Reach {
     turn: u64,
     /// Where its orders go. None while there's no way to it.
     orders: Option<ChildStdin>,
+    /// The orders that it has yet to answer.
+    asked: BTreeSet<u64>,
     /// What went wrong the last time.
     said: String,
     /// Wakes the thread that follows it, which ends when this goes. None if there's no such thread.
@@ -129,6 +137,8 @@ pub struct Far {
     state: PathBuf,
     here: String,
     machines: Arc<Mutex<Vec<Machine>>>,
+    /// Held by whoever writes them down: each machine has a thread that does.
+    writes: Arc<Mutex<()>>,
     tell: Tell,
 }
 
@@ -141,7 +151,8 @@ impl Far {
         for machine in &mut machines {
             machine.is_used = true; // until the tabs say otherwise
         }
-        Ok(Self { state, here: list.machine()?, machines: Arc::new(Mutex::new(machines)), tell: Arc::new(tell) })
+        let (machines, writes) = (Arc::new(Mutex::new(machines)), Arc::default());
+        Ok(Self { state, here: list.machine()?, machines, writes, tell: Arc::new(tell) })
     }
 
     fn machines(&self) -> MutexGuard<'_, Vec<Machine>> {
@@ -190,6 +201,22 @@ impl Far {
         }
     }
 
+    /// Takes the windows that have a tab here, and those that are `covered`, and tells each machine of its own: nobody there is to
+    /// end one that has.
+    pub fn tell_tabs(&self, windows: &HashSet<u32>, covered: &HashSet<u32>) {
+        for machine in self.machines().iter_mut() {
+            let its = |windows: &HashSet<u32>| {
+                windows.iter().filter(|pane| machine_of(**pane) == Some(machine.slot)).copied().map(number).collect()
+            };
+            let tabs = Some(its(windows));
+            machine.covered = its(covered);
+            if machine.tabs != tabs {
+                machine.tabs = tabs;
+                machine.say_tabs(&self.here);
+            }
+        }
+    }
+
     /// Lists the windows of this one, as a tab of it is about to come back, or no more, as it won't.
     pub fn expect(&self, slot: u32, is_expected: bool) {
         self.with(slot, |machine| {
@@ -232,7 +259,9 @@ impl Far {
             let host = machine.host();
             let away = || format!("there's no way to {host} right now");
             let to = machine.reach.orders.as_mut().ok_or_else(away)?;
-            say(to, id, order).map_err(|_| away()) // the one who follows it is about to find out
+            say(to, id, order).map_err(|_| away())?; // the one who follows it is about to find out
+            machine.reach.asked.insert(id);
+            Ok::<_, String>(())
         });
         sent.ok_or("nobody knows that machine")??;
         Ok(id)
@@ -283,6 +312,7 @@ impl Far {
 
     /// Writes down what's known of them, for the next time. It's only what shows while there's no way there.
     fn save(&self) {
+        let _turn = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
         let saved = serde_json::to_vec(&*self.machines()).map_err(io::Error::from);
         if let Err(error) = saved.and_then(|bytes| replace(&self.state.join(FILE), &bytes)) {
             eprintln!("what the other machines have is not written down: {error}");
@@ -299,6 +329,8 @@ impl Far {
 }
 
 const FILE: &str = "machines.json";
+/// Of whoever has no answer: nobody waits for it.
+const NOBODY: u64 = 0;
 
 fn next() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(1);
@@ -343,6 +375,22 @@ impl Machine {
         })
     }
 
+    fn say_tabs(&mut self, here: &str) {
+        if let Some((to, windows)) = self.reach.orders.as_mut().zip(self.tabs.clone()) {
+            let _ = say(to, NOBODY, Order::Have { app: here.into(), windows }); // it hears it by the next way
+        }
+    }
+
+    /// Says what the one before this way knew, which let go of it.
+    fn say_all(&mut self, here: &str) {
+        self.say_tabs(here);
+        if let Some(to) = &mut self.reach.orders {
+            for number in &self.covered {
+                let _ = say(to, NOBODY, Order::Cover(*number, true)); // the same
+            }
+        }
+    }
+
     /// Tells it that somebody is here.
     fn beat(&mut self) {
         if let Some(to) = &mut self.reach.orders {
@@ -382,5 +430,35 @@ fn sweep(folder: &Path) {
         if UnixStream::connect(&file).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) {
             let _ = fs::remove_file(file); // it's only untidy
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+    use crate::folder::Folder;
+
+    /// Or the next app would find nothing in the file, and have no tab of any of them.
+    #[test]
+    fn what_is_known_of_the_machines_is_whole_though_several_write_it_down_at_once() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let far = Far::new(&list, |_| ()).unwrap();
+        far.machines().push(Machine { slot: 1, ..Machine::default() });
+        thread::scope(|scope| {
+            for length in [1, 9000, 40, 20000] {
+                let far = &far;
+                scope.spawn(move || {
+                    for _ in 0..100 {
+                        far.with(1, |machine| machine.id = "a".repeat(length));
+                        far.save();
+                        let read = fs::read(far.state.join(FILE)).unwrap();
+                        serde_json::from_slice::<Vec<Machine>>(&read).unwrap();
+                    }
+                });
+            }
+        });
     }
 }

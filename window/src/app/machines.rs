@@ -59,6 +59,9 @@ impl App {
         let begin = |like| Order::Begin(Beginning { like: Some(like), beside, ..Beginning::default() });
         let id = self.list.ask(like, begin)?;
         self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None });
+        if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {
+            window.expect_window(id);
+        }
         Ok(())
     }
 
@@ -136,6 +139,7 @@ impl App {
             }
             Told::Answered(Answer { id, pane, wrong }) => {
                 let Some(wait) = self.waiting.remove(&id) else { return };
+                let typed = self.windows.iter_mut().find_map(|window| window.end_wait(id));
                 let machine = wait.machine;
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
                 let done = match wrong {
@@ -144,8 +148,17 @@ impl App {
                         give_up(&why);
                         Ok(())
                     }
-                    Some(wrong) => answer(wait.caller, Err(wrong.into())),
+                    Some(wrong) => {
+                        if let Then::Replace { closed, .. } = wait.then {
+                            self.keep_closed(closed); // for another try
+                        }
+                        answer(wait.caller, Err(wrong.into()))
+                    }
                 };
+                let mut windows = self.windows.iter_mut();
+                if let Some(window) = windows.find(|window| Some(window.view().pane.number) == pane) {
+                    window.take_typed(&typed.unwrap_or_default());
+                }
                 self.settle(events, done);
                 self.let_go(machine);
             }

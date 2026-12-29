@@ -11,7 +11,7 @@ use std::{
     env,
     fs::{self, DirBuilder},
     io::Write,
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicU32, Ordering},
@@ -67,6 +67,15 @@ impl App {
         sofya.env("FAR", far).env("PATH", path.unwrap());
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
         sofya.env("DYLD_INSERT_LIBRARIES", folder.join("hide.dylib")).stdin(Stdio::piped()).spawn().unwrap()
+    }
+
+    /// The app of another machine, to which the one of this one is `box`.
+    fn beside(&self, name: &str) -> Self {
+        Self::open_with(name, |folder| {
+            fs::create_dir_all(folder.join("far/bin")).unwrap();
+            fs::copy(self.folder.join("far/bin/ssh"), folder.join("far/bin/ssh")).unwrap();
+            symlink(self.folder.join("far/here"), folder.join("far/box")).unwrap();
+        })
     }
 
     /// Ends the app, and opens it again with what it had written down.

@@ -39,6 +39,7 @@ struct There {
     awake: bool,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct View {
     /// As the list says.
     pub pane: Pane,
@@ -53,6 +54,8 @@ pub struct View {
     /// The one that it's attached with, while it shows.
     grid: Option<Size>,
     status: Option<Status>,
+    /// Its server has only just started, with no command: until that says what runs there it's a shell.
+    begins: bool,
     /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
     /// can't tell.
     pub alternate: Option<bool>,
@@ -93,6 +96,7 @@ impl View {
             next: None,
             grid: None,
             status: None,
+            begins: false,
             alternate: None,
             taken: false,
             cut: None,
@@ -153,6 +157,7 @@ impl View {
             (self.frame, self.next) = (frame, None);
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
+        self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
         Ok(())
     }
 
@@ -344,12 +349,12 @@ impl View {
         self.fronts(|program| program != "ssh" || is_whole())
     }
 
-    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be. On
-    /// another machine that takes longer, and until then it's taken for a shell.
+    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be, unless it
+    /// has only just begun. On another machine that takes longer, and until then it's taken for a shell.
     fn fronts(&self, is_so: impl Fn(&str) -> bool) -> bool {
         let own = |program: &String| WITH_THEIR_OWN.contains(&program.as_str()) && is_so(program);
         let is_there = |status: &Status| status.programs.iter().any(own);
-        self.link.is_some() && self.status.as_ref().map_or_else(|| self.there.is_none(), is_there)
+        self.link.is_some() && self.status.as_ref().map_or_else(|| self.there.is_none() && !self.begins, is_there)
     }
 
     /// Where its shell is, as far as anyone knows.
@@ -520,6 +525,12 @@ mod tests {
         }
         view.end(None);
         assert!(!view.takes_control_b(), "it sleeps, and there's no other way out of it");
+
+        let (mut view, _server, _told) = open();
+        view.begins = true;
+        assert!(!view.takes_control_b(), "it's a shell, though its server is slow to say so");
+        view.note(Status { programs: vec!["tmux".into()], ..Status::default() });
+        assert!(view.takes_control_b(), "its user began one");
 
         let (mut view, _server, _told) = open();
         view.there = Some(There { host: "studio".into(), awake: true });

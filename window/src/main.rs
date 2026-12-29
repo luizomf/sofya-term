@@ -8,6 +8,7 @@ mod app;
 mod back;
 mod build;
 mod chrome;
+mod coming;
 mod door;
 mod drawing_threads;
 mod far;

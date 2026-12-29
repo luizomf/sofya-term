@@ -36,6 +36,7 @@ use crate::{
     Outcome,
     app::Wish,
     chrome::{Chrome, Touch, canvas, pick_emoji},
+    coming::Coming,
     create, far,
     keys::{self, Shortcut, Side},
     link::News,
@@ -133,6 +134,7 @@ pub struct TerminalWindow {
     /// Of the terminal, without the line for the windows of a session if they have one.
     grid: Size,
     prefix: Prefix,
+    coming: Coming,
     naming: Option<Naming>,
     panel: Panel,
     /// What's kept for the next time isn't how things are.
@@ -231,6 +233,7 @@ impl TerminalWindow {
             tabs,
             grid: Size { cols: 1, rows: 1, cell: [1; 2] },
             prefix: Prefix::default(),
+            coming: Coming::default(),
             naming: None,
             panel: Panel::default(),
             stale: true,
@@ -299,6 +302,33 @@ impl TerminalWindow {
 
     fn send(&self, request: &Request) {
         self.view().send(request);
+    }
+
+    /// The same, for what is typed: a window that is about to begin on another machine gets it.
+    fn give(&mut self, request: Request) {
+        if self.coming.takes(self.view().pane.number) {
+            self.coming.hold(request);
+        } else {
+            self.send(&request);
+        }
+    }
+
+    /// Its user asked another machine for a window, and types for it from now on.
+    pub fn expect_window(&mut self, order: u64) {
+        self.coming.expect(order, self.view().pane.number);
+    }
+
+    /// What was typed for the window of this order, if it was asked for here.
+    pub fn end_wait(&mut self, order: u64) -> Option<Vec<Request>> {
+        self.coming.end(order)
+    }
+
+    /// The window that shows is that one, and this is for it.
+    pub fn take_typed(&mut self, typed: &[Request]) {
+        self.coming.go_on(self.view().pane.number);
+        for request in typed {
+            self.send(request);
+        }
     }
 
     fn is_focused(&self) -> bool {
@@ -723,8 +753,8 @@ impl TerminalWindow {
         sofya_notify::notify(&view.pane.number.to_string(), title, own, &body);
     }
 
-    pub fn paste(&self, text: String) {
-        self.send(&Request::Paste(text));
+    pub fn paste(&mut self, text: String) {
+        self.give(Request::Paste(text));
     }
 
     /// What was dragged into the window is for whoever has the keyboard.
@@ -861,7 +891,7 @@ impl TerminalWindow {
         } else if self.is_in_bar() {
             self.insert_in_bar(&text);
         } else if self.view().notice().is_none() {
-            self.send(&Request::Text(text));
+            self.give(Request::Text(text));
         }
     }
 
@@ -878,7 +908,8 @@ impl TerminalWindow {
                 repeat: event.repeat,
             };
             let in_panel = self.panel.is_typing();
-            let step = self.prefix.press(press, !in_panel && self.view().takes_control_b());
+            let is_through = self.view().takes_control_b() && !self.coming.takes(self.view().pane.number);
+            let step = self.prefix.press(press, !in_panel && is_through);
             self.chrome.show_waiting(self.prefix.is_waiting());
             match step {
                 Step::Through => {}
@@ -920,7 +951,7 @@ impl TerminalWindow {
                 self.typed();
                 self.window.set_cursor_visible(false); // until the mouse moves
             }
-            self.send(&request);
+            self.give(request);
         }
         None
     }
@@ -1024,7 +1055,7 @@ impl TerminalWindow {
             }
             Shortcut::Type(text) => {
                 self.typed();
-                self.send(&Request::Text(text.into()));
+                self.give(Request::Text(text.into()));
             }
         }
         None

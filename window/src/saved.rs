@@ -102,6 +102,12 @@ impl SavedTab {
             || self.before.as_ref().is_some_and(|spot| spot.plain && spot.pane == pane.number)
     }
 
+    /// All the windows that it knows of.
+    pub fn panes(&self) -> impl Iterator<Item = u32> {
+        let before = self.before.iter().map(|spot| spot.pane);
+        before.chain(self.shell).chain(self.through.iter().copied()).chain([self.pane])
+    }
+
     /// Whether it's about this session.
     pub fn is_of(&self, pane: &Pane) -> bool {
         if self.folder.is_some() { self.pane == pane.number } else { self.session == pane.session }

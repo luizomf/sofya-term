@@ -4,6 +4,7 @@
 use std::{
     fs,
     io::{ErrorKind, Read as _},
+    mem,
     os::unix::net::UnixStream,
     path::PathBuf,
     process::{Child, ChildStdout, Stdio},
@@ -12,10 +13,10 @@ use std::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use sofya_cli::{BEAT, Hop, News, Order, ssh};
+use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
 
 use super::{
-    Far, Machine, Reach, Told, next,
+    Far, Machine, NOBODY, Reach, Told, next,
     pipe::{last_words, refusal},
     say, share, sweep,
 };
@@ -28,8 +29,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// How long it has for what it was told before nobody used it any more.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(50);
-/// Of whoever has no answer: nobody waits for it.
-const NOBODY: u64 = 0;
+/// Of a line, in bytes. One that never ends isn't of `sofya relay`, and would take all the memory.
+const LONGEST: usize = 1 << 23;
 
 /// Follows this one for as long as somebody uses it.
 pub fn keep(far: Far, machine: &mut Machine) {
@@ -73,8 +74,9 @@ struct Follower {
 struct Session {
     child: Child,
     from: ChildStdout,
-    /// What came, up to the next end of a line.
+    /// What came, up to the next end of a line, and how much of it is known to have none.
     line: Vec<u8>,
+    looked: usize,
     socket: Option<PathBuf>,
 }
 
@@ -93,7 +95,9 @@ enum Next {
 impl Session {
     fn next(&mut self, nudged: &UnixStream, until: Option<Instant>) -> Next {
         loop {
-            if let Some(end) = self.line.iter().position(|byte| *byte == b'\n') {
+            let end = self.line[self.looked..].iter().position(|byte| *byte == b'\n').map(|end| self.looked + end);
+            self.looked = if end.is_some() { 0 } else { self.line.len() };
+            if let Some(end) = end {
                 let line: Vec<_> = self.line.drain(..=end).collect();
                 match serde_json::from_slice(&line) {
                     Ok(news) => return Next::News(news),
@@ -109,6 +113,10 @@ impl Session {
             let mut bytes = [0; 1 << 14];
             match self.from.read(&mut bytes) {
                 Ok(0) => return Next::Over,
+                Ok(size) if self.line.len() + size > LONGEST => {
+                    let _ = self.child.kill(); // it's over already
+                    return Next::Over;
+                }
                 Ok(size) => self.line.extend(&bytes[..size]),
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return Next::Over,
@@ -198,7 +206,7 @@ impl Follower {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| format!("ssh: {error}"))?;
         let from = child.stdout.take().ok_or("ssh has no output")?;
-        Ok(Session { child, from, line: vec![], socket })
+        Ok(Session { child, from, line: vec![], looked: 0, socket })
     }
 
     fn why(&self, session: &mut Session) -> String {
@@ -266,10 +274,16 @@ impl Follower {
                     said
                 }
             };
-            self.change(slot, |machine| {
+            let lost = self.change(slot, |machine| {
                 (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
+                (machine.host(), mem::take(&mut machine.reach.asked))
             });
             (self.far.tell)(Told::Listed);
+            // Whoever waits for these would do it for ever.
+            for (host, id) in lost.iter().flat_map(|(host, asked)| asked.iter().map(move |id| (host, *id))) {
+                let wrong = Some(format!("the way to {host} was cut before it answered"));
+                (self.far.tell)(Told::Answered(Answer { id, wrong, ..Answer::default() }));
+            }
             let wait = WAITS.get(tries).or(WAITS.last()).copied().unwrap_or_default();
             // Those that wait for the same network come to it each at its time.
             match stirs(None, &self.nudged, Some(Instant::now() + wait)) {
@@ -291,6 +305,7 @@ impl Follower {
             machine.reach.orders = session.child.stdin.take();
             machine.reach.socket.clone_from(&session.socket);
             machine.reach.said.clear();
+            machine.say_all(&self.far.here);
         });
         self.far.save();
         (self.far.tell)(Told::Listed);
@@ -308,7 +323,11 @@ impl Follower {
             match session.next(&self.nudged, Some(late.unwrap_or(beat).min(beat))) {
                 Next::News(news) => {
                     let was_unsure = late.take().is_some();
-                    if self.change(slot, |machine| machine.take(&news, false))? {
+                    let take = |machine: &mut Machine| {
+                        machine.reach.asked.retain(|id| news.answers.iter().all(|answer| answer.id != *id));
+                        machine.take(&news, false)
+                    };
+                    if self.change(slot, take)? {
                         self.far.save();
                     }
                     if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
@@ -333,5 +352,25 @@ impl Follower {
                 Next::Left => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn a_line_comes_whole_and_one_that_never_ends_ends_the_way() {
+        let news = r#"{"machine":"a","windows":[],"gone":[7]}"#;
+        let line = format!("printf 'Welcome\\n{{'; sleep 0.1; printf '%s\\n' '{}'; yes | tr -d '\\n'", &news[1..]);
+        let mut child = Command::new("sh").arg("-c").arg(line).stdout(Stdio::piped()).spawn().unwrap();
+        let from = child.stdout.take().unwrap();
+        let mut session = Session { child, from, line: vec![], looked: 0, socket: None };
+        let (_nudge, nudged) = pair().unwrap();
+        assert!(matches!(session.next(&nudged, None), Next::News(news) if news.gone == [7]));
+        assert!(matches!(session.next(&nudged, None), Next::Over));
+        assert!(session.line.len() <= LONGEST);
     }
 }

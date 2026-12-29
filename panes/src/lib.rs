@@ -15,6 +15,7 @@ mod names;
 mod place;
 mod plain;
 mod servers;
+mod tabs;
 mod target;
 pub mod text;
 

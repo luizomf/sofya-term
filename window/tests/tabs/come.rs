@@ -194,6 +194,14 @@ fn a_third_machine_is_reached_through_the_second_and_each_way_back_is_one_step()
     assert_eq!(app.place(), third.home());
     let covered = || there.list.read().unwrap().iter().map(|pane| pane.covered).collect::<Vec<_>>();
     until("the one on the way is out of sight there", || covered() == [true], || format!("{:?}", covered()));
+    let saved = || fs::read_to_string(app.folder.join("windows.json")).unwrap();
+    until("the way is written down", || saved().contains(&format!("{}\n", far(1, 1))), saved);
+    app.process.kill().unwrap();
+    app.process.wait().unwrap();
+    until("whoever is there sees it once the app is gone", || covered() == [false], || format!("{:?}", covered()));
+    app.process = App::start(&app.folder);
+    until("and not when it's back", || covered() == [true], || format!("{:?}", covered()));
+    assert_eq!(app.place(), third.home());
     for (what, tabs, home) in [("the second", App::there(1, "home"), third.home()), ("the first", here, there.home())] {
         app.press("11 b", "control");
         app.press("2 d", "");

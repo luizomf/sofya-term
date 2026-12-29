@@ -4,6 +4,7 @@
 //! As with the news, what's here is only added to.
 
 use std::{
+    collections::BTreeSet,
     env,
     io::{self, BufRead},
     path::PathBuf,
@@ -40,6 +41,13 @@ pub enum Order {
     End(u32),
     /// The tab that showed it was closed. It ends if nobody would miss it: see `List::close_plain`.
     Close(u32),
+    /// The same for one that the tab only had before. One that sleeps stays: its user may want it later.
+    LetGo(u32),
+    /// All the windows here that have a tab in the app of this machine: see `List::note_tabs`. It comes before what to close.
+    Have {
+        app: String,
+        windows: BTreeSet<u32>,
+    },
     /// A new window, which sleeps until somebody shows it. Its number is in the answer.
     Begin(Beginning),
     /// Somebody typed `sofya` in an ssh, and this is the window with it: see `come.rs`. The answer has the window that they want, if
@@ -48,7 +56,8 @@ pub enum Order {
         token: String,
         begins: bool,
     },
-    /// That ssh went from a window of this one, which is out of sight until its user is back: see `List::cover`.
+    /// That ssh went from a window of this one, which is out of sight until its user is back, or whoever says so leaves: see
+    /// `List::cover`.
     Cover(u32, bool),
 }
 
@@ -86,6 +95,7 @@ pub struct Answer {
 /// Does what comes in, until nothing more does, and tells how each went. Empty lines are to say that somebody is there.
 pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + Send + 'static)) -> io::Result<()> {
     let mut endings: Vec<JoinHandle<()>> = vec![];
+    let mut covered = BTreeSet::new();
     let mut ended = Ok(());
     for line in from.lines() {
         let line = match line {
@@ -104,16 +114,29 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
         match serde_json::from_value(order) {
             Err(_) => tell(answer(Err(io::Error::other("the Sofya there is older, and doesn't know how to do that")))),
             // It takes its time, and nobody waits for it.
-            Ok(Order::Close(number)) => {
+            Ok(order @ (Order::Close(_) | Order::LetGo(_))) => {
                 let (list, tell) = (list.clone(), tell.clone());
-                endings.push(thread::spawn(move || tell(answer(close(&list, number).map(|()| None)))));
+                endings.push(thread::spawn(move || tell(answer(follow(&list, order)))));
             }
-            Ok(order) => tell(answer(follow(list, order))),
+            Ok(order) => {
+                match order {
+                    Order::Cover(number, true) => drop(covered.insert(number)),
+                    Order::Cover(number, false) => drop(covered.remove(&number)),
+                    _ => {}
+                }
+                tell(answer(follow(list, order)));
+            }
         }
     }
     // The last thing that an app says as it leaves is what to close.
     for ending in endings {
         let _ = ending.join(); // one that panicked said so
+    }
+    // Whoever goes back to these is gone, and nobody else could see them. After a silence it may be here again by another way.
+    if ended.is_ok() {
+        for number in covered {
+            list.cover(number, false)?;
+        }
     }
     ended
 }
@@ -128,7 +151,9 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::MoveAfter(number, left) => drop(list.move_after(number, &left)?),
         Order::Sleep(number) => drop(list.sleep(number)?),
         Order::End(number) => list.kill(number)?,
-        Order::Close(number) => close(list, number)?,
+        Order::Close(number) => close(list, number, true)?,
+        Order::LetGo(number) => close(list, number, false)?,
+        Order::Have { app, windows } => list.note_tabs(&app, &windows)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
         Order::Come { token, begins } => return receive(list, &token, begins),
         Order::Cover(number, is_covered) => cover(list, number, is_covered)?,
@@ -169,13 +194,13 @@ pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
 }
 
 /// One that has only begun is busy until its first prompt, and one that no window came to see has no shell at all: its
-/// server leaves by itself, and then there's nothing to lose. And whoever showed it leaves by a connection of its own, which may
-/// be slow.
-fn close(list: &List, number: u32) -> io::Result<()> {
+/// server leaves by itself, and then there's nothing to lose, unless one that sleeps isn't to go. And whoever showed it leaves by
+/// a connection of its own, which may be slow. All of that is over as soon as it has a tab again, in any app.
+fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
     let late = Instant::now() + SLOWEST;
     let is_shown = || list.status_within(number, AGAIN).is_some_and(|status| status.shown);
-    let (mut had_shell, mut was_new, mut waits) = (false, false, true);
-    while list.may_go(number)? {
+    let (mut had_shell, mut was_new, mut waits) = (!asleep_too, false, true);
+    while list.may_end(number)? {
         // One that had a shell and sleeps by now was put to sleep by somebody.
         let is_over = if had_shell { list.end_plain(number)? } else { list.close_plain(number)? };
         let waited = waits;
@@ -224,6 +249,8 @@ mod tests {
             (Order::Sleep(1), r#"{"Sleep":1}"#),
             (Order::End(1), r#"{"End":1}"#),
             (Order::Close(1), r#"{"Close":1}"#),
+            (Order::LetGo(1), r#"{"LetGo":1}"#),
+            (Order::Have { app: "a1".into(), windows: [2, 1].into() }, r#"{"Have":{"app":"a1","windows":[1,2]}}"#),
             (
                 Order::Begin(Beginning { folder: None, like: Some(1), beside: true }),
                 r#"{"Begin":{"folder":null,"like":1,"beside":true}}"#,

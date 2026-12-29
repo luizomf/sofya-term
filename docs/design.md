@@ -36,6 +36,7 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
 | `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
 | `windows.json` | the app's: its windows, their tabs, the session that each had before and the terminal that it was, and those that were closed |
+| `tabs/` | which windows of this machine have a tab, a file for each app that says so: the one of here, and those of other machines, each by the `machine` that it's on |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
 A pane whose server isn't there is **asleep**, and nothing has to say so: a crash, a restart of the Mac and
@@ -43,7 +44,7 @@ Control B `x` all end in the same place. Only three things delete a file from th
 asked for it, and the app, when no tab has a pane any more that is **plain**. That's one whose file says in `automatic` that Sofya
 chose the name of its session, which is still that one, with no name of its own, no command and no other pane in the session. No
 command may have used it either (`kept`): who typed there from another window, waited for it or opened it out of sight counts on its number, and may
-have yet to read what came of it. It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
+have yet to read what came of it. No other app may have a tab with it, in front or not, open or closed (`tabs/`). It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
 an `automatic`. Whoever gives it a name at that moment waits for the list, and finds it gone or as it was. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
@@ -84,7 +85,8 @@ programs use:
   far away as it does to one here. It ends with the server, or with the ssh, and the shell goes on.
 - `sofya relay` prints the list as a line of JSON, with how each window is, and one more line with what changed each time that something does.
 - `sofya relay --orders` also does what comes in, a line of JSON each: begin a window, name one, close it. A command of its own by ssh would take
-  a few times longer.
+  a few times longer. The app also says there which windows it has a tab with, each time that this changes and by each new way, before what
+  to close: a server knows who shows its window, and nothing of a tab that is behind another, or that waits for the network.
 
 A server that starts for a window has no shell until the window says its size. If none is there after 5 seconds, as when a link is cut right at
 the beginning, the server leaves and the pane is asleep again.
@@ -103,7 +105,7 @@ in it is written down nowhere. By hand, `sofya relay` leaves after thirty second
 `sofya` at the end of an ssh asks the window to come, by a word in an escape sequence, which any file may have in it too. So the sequence names no machine: the server of
 the window says which ssh it has in front (`Reply::Asks`), the app goes there by the same way, and asks that machine for whom the word is. Only the one where
 somebody typed `sofya` a moment ago knows it (`cli/src/come.rs`), and then the tab is of that machine. The window where the ssh runs is `covered`: it's in the
-list, and nothing shows it. A tab knows all those that it went through (`Tab::through`), and never the same machine twice.
+list, and nothing shows it. On another machine that lasts for as long as the app is there to go back to it. A tab knows all those that it went through (`Tab::through`), and never the same machine twice.
 
 What comes from a server of another machine passes by a guard, `far/pipe.rs`: that machine may be somebody else's, and gets no more here than a
 program that prints in a plain ssh. Text for the clipboard is taken only from a shell that shows, or when a copy was asked for, and so on.

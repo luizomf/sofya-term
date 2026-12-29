@@ -93,15 +93,15 @@ impl List {
         Ok(())
     }
 
-    /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user and no
-    /// window of an app shows it. False if it's not so, or if nobody can tell: then it's there, awake or not.
+    /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user, no app has a tab
+    /// with it, and none shows it. False if it's not so, or if nobody can tell: then it's there, awake or not.
     ///
     /// It may take a second, when whoever showed it has just left.
     ///
     /// # Errors
     /// When the list can't be read or changed. It's there then, too.
     pub fn end_plain(&self, number: u32) -> io::Result<bool> {
-        if !self.may_go(number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
+        if !self.may_end(number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
             return Ok(false);
         }
         thread::sleep(PAUSE);
@@ -109,7 +109,7 @@ impl List {
         self.keep_folder(number, process)?; // if this program ends half way it's asleep, and still in the list
         // Whoever gives it a name now waits, and then finds that it went, or that it's as it was.
         let turn = self.lock()?;
-        if !self.may_go(number)? || self.process(number) != Some(process) || !self.is_idle(number) {
+        if !self.may_end(number)? || self.process(number) != Some(process) || !self.is_idle(number) {
             return Ok(false);
         }
         self.end(number, process)?;
@@ -137,7 +137,7 @@ impl List {
         began.is_ok_and(|began| began.elapsed().is_ok_and(|age| age < TO_START))
     }
 
-    /// Whether `end_plain` would end this one now, as far as anyone can tell without waiting.
+    /// Whether `end_plain` would end this one now, with no tab, as far as anyone can tell without waiting.
     #[must_use]
     pub fn is_idle_plain(&self, number: u32) -> bool {
         self.may_go(number).unwrap_or_default() && self.is_idle(number)
@@ -183,12 +183,17 @@ impl List {
         self.is_covered(number).unwrap_or_default() || self.waits(number)
     }
 
-    /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
-    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
+    /// Whether this one could go, and is in no tab of any app. One that is covered is only what a tab goes back to.
     ///
     /// # Errors
-    /// When the list can't be read.
-    pub fn may_go(&self, number: u32) -> io::Result<bool> {
+    /// When the list can't be read, or what has a tab.
+    pub fn may_end(&self, number: u32) -> io::Result<bool> {
+        Ok(self.may_go(number)? && (self.is_covered(number)? || !self.has_tab(number)?))
+    }
+
+    /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
+    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it.
+    fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
         Ok(panes.iter().all(|pane| pane.damage.is_none())
@@ -201,7 +206,7 @@ impl List {
     /// Takes one that sleeps off the list, if it still may go. Somebody may have given it a name meanwhile, or
     /// another window, or be waking it.
     fn drop_in_turn(&self, number: u32, turn: &Turn) -> io::Result<bool> {
-        if !self.may_go(number)? {
+        if !self.may_end(number)? {
             return Ok(false);
         }
         // A server has this for as long as it's there. One that starts now gives up, and the next finds no pane.

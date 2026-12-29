@@ -1,8 +1,6 @@
 //! Tabs of other machines. Here a machine is a folder, and a program stands for ssh: see machines.c. `just test-far` has
 //! real ones.
 
-use std::os::unix::fs::symlink;
-
 use super::*;
 
 /// The windows of a machine come after this in the list of the app.
@@ -124,6 +122,179 @@ impl Drop for Machine {
             let _ = self.list.kill(pane);
         }
     }
+}
+
+/// Both Macs have the app, and a window of one has a tab in each. It goes when the last of these does, whichever that is, and
+/// it matters to nobody which of them shows it.
+#[test]
+fn a_window_with_a_tab_in_two_apps_ends_with_the_last_of_them() {
+    let (mut near, _machines) = App::with_machines("two", &[]);
+    let first = sofya_panes::name_after(Some(&near.folder));
+    near.until("it opens", &[&first], 1);
+    near.until_the_shell_answers();
+    let mut other = near.beside("too");
+    let own = sofya_panes::name_after(Some(&other.folder));
+    other.until("the other opens", &[&own], 1);
+    other.until_the_shell_answers();
+
+    for (pane, closes_there) in [(2, true), (3, false)] {
+        near.open_tab();
+        near.until_panes("a second tab", &[1, pane.into()]);
+        near.until("where somebody is", &near.tabs().iter().map(String::as_str).collect::<Vec<_>>(), pane);
+        near.until_the_shell_answers();
+        let server = near.list.process(pane);
+        other.type_in("--host box");
+        other.until_panes("it's the last where somebody was", &[1, far(1, pane.into())]);
+        assert_eq!(other.place(), near.folder);
+        // Neither shows it, and one of them has only just opened again.
+        near.press("18 1", "command");
+        near.until_the_shell_answers();
+        near.open_again();
+        near.until_the_shell_answers();
+        other.press("18 1", "command");
+        other.until_the_shell_answers();
+        let closes = if closes_there { &mut other } else { &mut near };
+        closes.press("19 2", "command");
+        closes.place();
+        closes.close_tab();
+        closes.until_panes("one of them closed it", &[1]);
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(near.list.process(pane), server, "it has a tab in the other: {closes_there}");
+        let last = if closes_there { &mut near } else { &mut other };
+        last.press("19 2", "command");
+        last.place();
+        last.close_tab();
+        near.until_list("and so did the other", &[1]);
+    }
+}
+
+/// Its shell is busy with what it does first, and the machine waits for its prompt to end it.
+#[test]
+fn a_far_tab_that_comes_back_at_once_has_the_same_shell() {
+    let (mut app, machines) = App::with_machines("undo", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    let home = App::there(1, "home");
+    app.until_tabs("a tab there", &[&here, &home]);
+    app.keep_busy_for("2");
+    app.close_tab();
+    app.until_tabs("closed", &[&here]);
+    let server = there.list.process(1);
+    app.reopen_tab();
+    app.until_tabs("back", &[&here, &home]);
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    thread::sleep(Duration::from_secs(4));
+    assert_eq!((there.numbers(), there.list.process(1)), (vec![1], server), "out of sight, and with a tab");
+}
+
+#[test]
+fn a_machine_hears_of_a_tab_that_closed_while_there_was_no_way_to_it() {
+    let (mut app, machines) = App::with_machines("late", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    let home = App::there(1, "home");
+    app.until_tabs("a tab there", &[&here, &home]);
+    assert_eq!(app.place(), there.home());
+    app.open_tab();
+    app.until_tabs("two", &[&here, &home, &App::there(1, "home-2")]);
+    let has = |pane| there.list.has_tab(pane).unwrap();
+    until("it knows of both", || has(1) && has(2), String::new);
+    there.cut();
+    thread::sleep(Duration::from_millis(300));
+    app.close_tab();
+    app.until_tabs("one", &[&here, &home]);
+    there.mend();
+    until("it's one there too", || has(1) && !has(2), String::new);
+}
+
+#[test]
+fn a_far_window_put_to_sleep_stays_though_its_tab_went_on_and_closed() {
+    let (mut app, machines) = App::with_machines("nap", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), there.home());
+    app.type_in("new -s garden");
+    app.until_tabs("a session in it", &[&here, &App::there(1, "garden")]);
+    assert_eq!(app.place(), there.home());
+    app.type_in("sleep-window -t %1");
+    there.until_awake("it sleeps", &[2]);
+    app.close_tab();
+    app.until_tabs("closed", &[&here]);
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(there.numbers(), [1, 2], "its user may want it later");
+}
+
+#[test]
+fn what_is_typed_before_another_machine_answers_is_for_the_new_window() {
+    let (mut app, machines) = App::with_machines("fast", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    let home = App::there(1, "home");
+    app.until_tabs("a tab there", &[&here, &home]);
+    assert_eq!(app.place(), there.home());
+    let first = app.write_down("first");
+    app.open_tab();
+    app.say("text echo $SOFYA_PANE > tab");
+    let said = |name: &str| fs::read_to_string(there.home().join(name)).unwrap_or_default();
+    until("in the new tab", || said("tab") == "%2\n", || fs::read_to_string(&first).unwrap());
+    app.say("prefix 8 c");
+    app.say("text echo $SOFYA_PANE > one");
+    app.say("prefix 8 c");
+    app.say("text echo $SOFYA_PANE > two");
+    until("in each new window", || said("one") == "%3\n" && said("two") == "%4\n", || said("one") + &said("two"));
+    assert_eq!(fs::read_to_string(first).unwrap(), "", "and not in the one before");
+}
+
+/// What the machine was told is lost with the link, and so is its answer.
+#[test]
+fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
+    let (mut app, machines) = App::with_machines("lost", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), there.home());
+    let relay = below(app.process.id()).into_iter().find(|process| {
+        let words = sofya_kernel::arguments(*process).unwrap_or_default();
+        words.first().is_some_and(|word| word.to_string_lossy().ends_with("sofya"))
+            && words.contains(&"--orders".into())
+    });
+    let relay = relay.unwrap().to_string();
+    let signal = |name: &str| assert!(Command::new("kill").args([name, &relay]).status().unwrap().success());
+    signal("-STOP");
+    app.open_tab();
+    app.close_tab();
+    app.until_tabs("one closed", &[&here]);
+    app.close_tab();
+    thread::sleep(Duration::from_millis(500));
+    assert!(app.process.try_wait().unwrap().is_none(), "a window may be about to come");
+    there.cut();
+    thread::sleep(Duration::from_millis(500));
+    signal("-KILL"); // here it has the errors of the ssh too, which would wait for it
+    app.until_it_left();
+}
+
+/// All that this process began, and what those did.
+fn below(process: u32) -> Vec<u32> {
+    let found = Command::new("pgrep").arg("-P").arg(process.to_string()).output().unwrap().stdout;
+    let children = String::from_utf8(found).unwrap().lines().map(|line| line.parse().unwrap()).collect::<Vec<u32>>();
+    children.into_iter().flat_map(|child| std::iter::once(child).chain(below(child))).collect()
 }
 
 /// The first window of each has the same number and the same name of session, and nothing done to one reaches the other.
@@ -258,6 +429,7 @@ fn whoever_goes_to_the_machine_where_they_are_goes_nowhere_and_no_way_is_an_erro
     app.open_tab();
     app.until_panes("a tab in front of it", &[2, 3]);
     let tabs = app.tabs();
+    app.until("where somebody is", &[&tabs[0], &tabs[1]], 3); // that's written down a moment later
     app.until_the_shell_answers();
     let said = app.folder.join("same");
     app.say(&format!("text {SOFYA} --host here && : > {}", said.display()));

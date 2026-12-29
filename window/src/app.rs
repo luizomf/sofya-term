@@ -420,18 +420,35 @@ impl App {
         }
         if stale {
             self.uncover();
+            self.tell_tabs();
             let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
             self.leftovers.follow(&self.list, tabs);
             self.leave_ways();
             // After that, which may have something for them to do.
-            let had = self.tabs().flat_map(|tab| tab.views.iter().map(|view| view.pane.number).chain(tab.behind()));
-            self.list.keep(&had.filter_map(machine_of).collect());
+            let waiting = self.waiting.values().filter_map(|wait| wait.machine);
+            self.list.keep(&self.had().filter_map(machine_of).chain(waiting).collect());
         }
         let Some(keeper) = self.keeper.as_mut().filter(|_| stale) else { return };
         let mut saved = self.saved.clone();
         saved.windows.extend(self.windows.iter().map(TerminalWindow::saved));
         if let Err(error) = keeper.save(&saved) {
             eprintln!("where the tabs are is not written down: {error}");
+        }
+    }
+
+    /// The windows that the tabs have, in front or not, and those that they can go back to.
+    fn had(&self) -> impl Iterator<Item = u32> {
+        self.tabs().flat_map(|tab| tab.views.iter().map(|view| view.pane.number).chain(tab.behind()))
+    }
+
+    /// Says which windows have a tab, before anything ends. An app that keeps nothing for the next time says nothing: it would
+    /// speak for the one that does.
+    fn tell_tabs(&self) {
+        if self.keeper.is_some() {
+            // Those that it found and was not asked to show, too.
+            let found = self.saved.windows.iter().flat_map(|window| &window.tabs).flat_map(SavedTab::panes);
+            let through = self.tabs().flat_map(|tab| tab.through.iter().copied());
+            self.list.tell_tabs(&self.had().chain(found).collect(), &through.collect());
         }
     }
 

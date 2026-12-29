@@ -1,7 +1,12 @@
 //! All the shells that the app shows: those of the list of this machine, and those of the other machines that have a tab.
 //! What the app does to one it does here, by its number, and this knows which machine is to do it.
 
-use std::{collections::HashSet, io, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    io,
+    path::PathBuf,
+    time::Duration,
+};
 
 use sofya_cli::{Hop, Order};
 use sofya_panes::{List, Pane, Start, check_session, free_session, name_after};
@@ -58,6 +63,15 @@ impl Shells {
     /// Goes to a machine: see `Far::visit`.
     pub fn visit_machine(&self, way: Vec<Hop>) -> Outcome<u64> {
         Ok(self.far()?.visit(way))
+    }
+
+    /// Has each machine, this one too, know which of its windows have a tab, so that nobody ends one, and which are `covered`.
+    pub fn tell_tabs(&self, windows: &HashSet<u32>, covered: &HashSet<u32>) {
+        let here: BTreeSet<_> = windows.iter().copied().filter(|pane| machine_of(*pane).is_none()).collect();
+        if let Err(error) = self.here.machine().and_then(|machine| self.here.note_tabs(&machine, &here)) {
+            eprintln!("which windows have a tab is not written down: {error}");
+        }
+        self.far.iter().for_each(|far| far.tell_tabs(windows, covered));
     }
 
     /// Only these of the other machines are used.
@@ -186,6 +200,11 @@ impl Shells {
         machine_of(pane).is_none().then(|| self.here.status_within(pane, patience)).flatten()
     }
 
+    /// See `List::is_new`. Nobody knows that of one on another machine.
+    pub fn is_new(&self, pane: u32) -> bool {
+        machine_of(pane).is_none() && self.here.is_new(pane)
+    }
+
     /// Has a server for this one. On another machine that's for the way to it.
     pub fn start(&self, pane: &Pane) -> Outcome<()> {
         if machine_of(pane.number).is_none() {
@@ -243,7 +262,8 @@ impl Shells {
         self.order(pane, Order::Close).map_or_else(|| self.here.close_plain(pane), |sent| sent.map(|()| true))
     }
 
+    /// See `List::end_plain`. The same.
     pub fn end_plain(&self, pane: u32) -> io::Result<bool> {
-        self.order(pane, Order::Close).map_or_else(|| self.here.end_plain(pane), |sent| sent.map(|()| true))
+        self.order(pane, Order::LetGo).map_or_else(|| self.here.end_plain(pane), |sent| sent.map(|()| true))
     }
 }
