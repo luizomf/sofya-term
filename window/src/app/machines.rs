@@ -196,7 +196,7 @@ impl App {
         let last = self.last_shown(machine).map_or_else(
             || match machine {
                 Some(machine) => Ok(self.list.last_of(machine, |_| true)),
-                None => Ok::<_, io::Error>(sofya_panes::last(&self.list.here().read()?).map(|pane| pane.number)),
+                None => Ok::<_, io::Error>(sofya_panes::last(&self.list.read_here()?).map(|pane| pane.number)),
             },
             |shown| Ok(Some(shown)),
         )?;

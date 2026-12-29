@@ -147,12 +147,23 @@ impl Shells {
     }
 
     pub fn read(&self) -> io::Result<Vec<Pane>> {
-        self.here.read().map(|panes| self.with_far(panes))
+        self.read_here().map(|panes| self.with_far(panes))
+    }
+
+    /// Those of this machine, and where somebody was in them though the list has yet to say so.
+    pub fn read_here(&self) -> io::Result<Vec<Pane>> {
+        let visits = lock(&self.visits).clone(); // before, or they may be written down between the two
+        let mut panes = self.here.read()?;
+        visits.tell(&mut panes);
+        Ok(panes)
     }
 
     /// See `List::read_all`.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
-        self.here.read_all().map(|panes| self.with_far(panes))
+        let visits = lock(&self.visits).clone(); // as in `read_here`
+        let mut panes = self.here.read_all()?;
+        visits.tell(&mut panes);
+        Ok(self.with_far(panes))
     }
 
     fn with_far(&self, mut panes: Vec<Pane>) -> Vec<Pane> {

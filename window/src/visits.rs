@@ -4,15 +4,15 @@
 use std::{
     io::{self, ErrorKind},
     mem,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use sofya_panes::List;
+use sofya_panes::{List, Pane};
 
 /// How long until the list may be free again.
 const LATER: Duration = Duration::from_millis(100);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Visits {
     /// In the order that they went there.
     waiting: Vec<(u32, SystemTime)>,
@@ -45,6 +45,15 @@ impl Visits {
         }
     }
 
+    /// Has these know of what waits, for whoever goes to where somebody was last: the list may be busy for long.
+    pub fn tell(&self, panes: &mut [Pane]) {
+        for (number, at) in &self.waiting {
+            let at = at.duration_since(UNIX_EPOCH).map_or(0, |at| at.as_millis());
+            let at = u64::try_from(at).unwrap_or(u64::MAX);
+            panes.iter_mut().filter(|pane| pane.number == *number).for_each(|pane| pane.visited = pane.visited.max(at));
+        }
+    }
+
     pub const fn due(&self) -> Option<Instant> {
         self.due
     }
@@ -53,8 +62,6 @@ impl Visits {
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process, thread};
-
-    use sofya_panes::Pane;
 
     use super::*;
 
@@ -78,6 +85,9 @@ mod tests {
         };
         let taken = list.change(|_| [go(1, &list), go(2, &list)]).unwrap();
         assert!(taken.iter().all(Option::is_some) && in_order(&list).is_empty(), "somebody has the list");
+        let mut panes = list.read().unwrap();
+        visits.tell(&mut panes);
+        assert_eq!(sofya_panes::last(&panes).map(|pane| pane.number), Some(2), "who asks knows of them");
         thread::sleep(Duration::from_millis(5));
         list.visit(3).unwrap(); // by another program, before these can be written down
         thread::sleep(LATER);
