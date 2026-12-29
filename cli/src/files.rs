@@ -13,6 +13,8 @@ use std::{
 };
 
 use rustix::fs::statvfs;
+#[cfg(target_os = "linux")]
+use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
 use serde::{Deserialize, Serialize};
 use sofya_panes::{List, chance, make_private};
 
@@ -30,6 +32,8 @@ const PART: &str = ".part";
 const LETTERS: usize = 12;
 /// Between the last byte of a file and its name, at most.
 const LANDING: Duration = Duration::from_mins(1);
+/// Between a folder and the file that's made for it, at most. It takes less than a millisecond.
+const BIRTH: Duration = Duration::from_secs(1);
 /// What stays free on the disk: a twentieth of it, and no more than this.
 const FREE: u64 = 5_000_000_000;
 /// While a file comes, an empty line says so as often as this: whoever sends it may have megabytes on the way.
@@ -44,8 +48,13 @@ const LONGEST_ENDING: usize = 16;
 pub struct Ready {
     /// See `List::machine`.
     pub ready: String,
-    /// How many bytes may come before the disk is nearly full.
+    /// How many bytes may come before the disk is nearly full. Whoever doesn't say takes what there is.
+    #[serde(default = "no_end")]
     pub room: u64,
+}
+
+const fn no_end() -> u64 {
+    u64::MAX
 }
 
 /// What comes before the bytes of a file.
@@ -174,17 +183,36 @@ fn sweep_in(folder: &Path) {
     }
 }
 
+/// When this was made, since 1970. Of a link, its own.
+#[cfg(not(target_os = "linux"))]
+fn born(path: &Path) -> io::Result<Duration> {
+    path.symlink_metadata()?.created()?.duration_since(SystemTime::UNIX_EPOCH).map_err(io::Error::other)
+}
+
+/// The same. The standard library doesn't say it where it goes with musl, as our programs do.
+#[cfg(target_os = "linux")]
+fn born(path: &Path) -> io::Result<Duration> {
+    let about = statx(CWD, path, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::BTIME)?;
+    if about.stx_mask & StatxFlags::BTIME.bits() == 0 {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    let seconds = u64::try_from(about.stx_btime.tv_sec).map_err(io::Error::other)?;
+    Ok(Duration::new(seconds, about.stx_btime.tv_nsec))
+}
+
 /// Only what `land` put there, as it left it: one file, and nobody has changed it or its folder since. In doubt it stays.
 fn take_out(own: &Path) -> io::Result<()> {
     let mut files = fs::read_dir(own)?;
     let (Some(file), None) = (files.next().transpose()?, files.next()) else { return Ok(()) };
-    let (about, last) = (file.metadata()?, own.symlink_metadata()?.modified()?); // of a link, its own
-    let written = about.modified()?;
+    let (about, folder) = (file.metadata()?, own.symlink_metadata()?); // of a link, its own
+    let (written, last) = (about.modified()?, folder.modified()?);
+    // One that was saved over ours is another file, by the same name. A disk that doesn't know when they were made keeps them.
+    let was_born_with_it = born(&file.path())?.checked_sub(born(own)?).is_some_and(|between| between <= BIRTH);
     // The folder last changed as the file got its name, right after its last byte. One that never did is from before that.
     let is_as_it_came =
         file.file_name() == PART || last.duration_since(written).is_ok_and(|between| between <= LANDING);
     let is_old = |changed: SystemTime| changed.elapsed().is_ok_and(|age| age > WEEK);
-    if about.is_file() && is_as_it_came && is_old(written) && is_old(last) {
+    if about.is_file() && was_born_with_it && is_as_it_came && is_old(written) && is_old(last) {
         fs::remove_file(file.path())?;
         fs::remove_dir(own)?; // which fails if there's something else by now
     }
@@ -193,7 +221,10 @@ fn take_out(own: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, os::unix::fs::symlink, process};
+    use std::{env, os::unix::fs::symlink, process, thread};
+
+    #[cfg(target_os = "macos")]
+    use std::{fs::FileTimes, os::darwin::fs::FileTimesExt as _};
 
     use super::*;
 
@@ -206,6 +237,8 @@ mod tests {
             serde_json::to_string(&Landed { landed: "/a/b".into() }),
         ];
         let lines = lines.map(Result::unwrap);
+        let short: Ready = serde_json::from_str(r#"{"ready":"a1"}"#).unwrap();
+        assert_eq!(short, Ready { ready: "a1".into(), room: u64::MAX });
         assert_eq!(lines, [r#"{"ready":"a1","room":9}"#, r#"{"name":"a b.png","size":7}"#, r#"{"landed":"/a/b"}"#]);
     }
 
@@ -248,7 +281,13 @@ mod tests {
     fn age(paths: &[&Path]) {
         let old = SystemTime::now() - WEEK - Duration::from_mins(5);
         for path in paths {
-            File::open(path).unwrap().set_modified(old).unwrap();
+            let file = File::open(path).unwrap();
+            #[cfg(target_os = "macos")]
+            let born = file.metadata().unwrap().created().unwrap();
+            file.set_modified(old).unwrap();
+            // A Mac has nothing born after it changed, and forgets when it was.
+            #[cfg(target_os = "macos")]
+            file.set_times(FileTimes::new().set_created(born)).unwrap();
         }
     }
 
@@ -278,13 +317,20 @@ mod tests {
             age_all(file);
         }
         age(&[&own(&edited)]);
+        // As an editor saves: another file, that gets the name of the first.
+        let saved = landed(&folder, "a.png");
+        thread::sleep(BIRTH + Duration::from_millis(200));
+        let new_one = saved.with_file_name("a.png.tmp");
+        fs::write(&new_one, "work").unwrap();
+        fs::rename(&new_one, &saved).unwrap();
+        age_all(&saved);
         let older = SystemTime::now() - 3 * WEEK;
         File::open(&work).unwrap().set_modified(older).unwrap();
         age(&[&own(&work)]);
 
         sweep_in(&folder);
         assert!(!own(&gone).exists() && !own(&part).exists());
-        for path in [&new, &edited, &beside, &cropped, &linked, &shared, &other, &work] {
+        for path in [&new, &edited, &beside, &cropped, &linked, &shared, &other, &work, &saved] {
             assert!(path.exists(), "{}", path.display());
         }
         fs::remove_dir_all(folder).unwrap();

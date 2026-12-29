@@ -93,6 +93,8 @@ struct Gone {
     all: AtomicU64,
     /// Each time that something went or came.
     stirs: AtomicU64,
+    /// It's known how it went, and whoever waits is about to hear.
+    is_over: AtomicBool,
 }
 
 /// What the other side says.
@@ -124,6 +126,16 @@ impl Courier {
     /// `sending.rs`.
     pub fn stirs(&self) -> u64 {
         self.gone.stirs.load(Relaxed)
+    }
+
+    /// Whether how it went is on its way to the app, which may have been busy with something else since.
+    pub fn is_over(&self) -> bool {
+        self.gone.is_over.load(Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn finish(&self) {
+        self.gone.is_over.store(true, Relaxed);
     }
 
     #[cfg(test)]
@@ -190,6 +202,7 @@ pub fn send(
             let _ = thread::Builder::new().name("last words".into()).spawn(move || child.wait()); // nobody waits for that
             sent
         })();
+        gone.is_over.store(true, Relaxed);
         tell(sent);
     })?;
     Ok(courier)

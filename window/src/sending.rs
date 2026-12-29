@@ -191,7 +191,7 @@ impl Sendings {
                 let now = courier.stirs();
                 if now != *stirs {
                     (*stirs, *last) = (now, Instant::now());
-                } else if last.elapsed() >= SILENCE {
+                } else if last.elapsed() >= SILENCE && !courier.is_over() {
                     self.fail(at, Some(&format!("nothing moved for {} seconds", SILENCE.as_secs())));
                 }
             }
@@ -335,10 +335,12 @@ const fn is_press(request: &Request) -> bool {
     !matches!(request, Request::Key(Key { action: Action::Release, .. }))
 }
 
+/// Whether a shell may run a line with it. Control J, M and O do too.
 fn is_enter(request: &Request) -> bool {
     match request {
-        Request::Key(Key { code, action, .. }) => {
-            *action != Action::Release && ["Enter", "NumpadEnter"].contains(&code.as_str())
+        Request::Key(Key { action: Action::Release, .. }) => false,
+        Request::Key(Key { code, ctrl, plain, .. }) => {
+            ["Enter", "NumpadEnter"].contains(&code.as_str()) || *ctrl && matches!(plain, Some('j' | 'm' | 'o'))
         }
         Request::Text(text) => text.contains(['\r', '\n']),
         _ => false,
@@ -452,6 +454,14 @@ mod tests {
         sendings.end(0, at("/a"));
         let all = [&[paste("/a")][..], &line, &as_text, &[paste("/c"), paste("\n")]].concat();
         assert_eq!(later(&mut sendings, 1), all);
+        for letter in ['j', 'm', 'o', 'k'] {
+            let (action, shift, ctrl, alt) = (Action::Press, false, true, false);
+            let code = format!("Key{}", letter.to_ascii_uppercase());
+            let key = Request::Key(Key { code, action, shift, ctrl, alt, plain: Some(letter), text: None });
+            let kept =
+                if letter == 'k' { vec![text("a"), key.clone(), text("b")] } else { vec![text("a"), paste("\nb")] };
+            assert_eq!(unsent(vec![text("a"), key, text("b")]), kept, "Control {letter}");
+        }
         assert_eq!(unsent(vec![text("a\nb"), text("\u{1b}b"), key("ArrowLeft", "")]), [paste("a\nb")]);
     }
 
@@ -494,6 +504,16 @@ mod tests {
         assert!(!sendings.has(0) && !sendings.has(1));
         assert_eq!(sendings.note(1).unwrap(), "a.png didn't go to studio: nothing moved for 15 seconds");
         assert_eq!(later(&mut sendings, 1), [text("a"), text("a")]);
+
+        // The app was busy, as with a question, and has yet to hear that it's there.
+        let mut sendings = sending(&[1], &[enter()]);
+        if let Stage::OnItsWay { courier, .. } = &sendings.all[0].stage {
+            courier.finish();
+        }
+        pass(&mut sendings, SILENCE);
+        sendings.look();
+        sendings.end(0, at("/a"));
+        assert_eq!(later(&mut sendings, 1), [paste("/a"), enter()]);
 
         let mut sendings = sending(&[1, 1, 2], &[text("a")]);
         assert!(sendings.give_up(1), "at once");
