@@ -437,7 +437,13 @@ impl Canvas {
     fn put(&self, font: &pango::Font, glyph: u16, Point { x, y }: Point) {
         let mut one = GlyphString::new();
         one.set_size(1);
-        one.glyph_info_mut()[0].set_glyph(glyph.into());
+        let info = &mut one.glyph_info_mut()[0];
+        info.set_glyph(glyph.into());
+        // Pango leaves in there what the memory had before, and the letter would go that far away.
+        let geometry = info.geometry_mut();
+        geometry.set_x_offset(0);
+        geometry.set_y_offset(0);
+        geometry.set_width(0);
         self.context.translate(x, y);
         self.context.scale(1.0, -1.0); // letters go down from their top
         if self.colored {
@@ -527,5 +533,19 @@ mod tests {
     fn a_locale_has_a_language_and_no_locale_is_english() {
         let said = ["pt_BR.UTF-8", "sr_RS@latin", "ko", "C.UTF-8", "POSIX", ""].map(language);
         assert_eq!(said, ["pt_BR", "sr_RS", "ko", "en", "en", "en"]);
+    }
+
+    /// Now and then a letter was missing, and only when something else had just let go of its memory.
+    #[test]
+    fn a_letter_is_there_whatever_its_memory_had_before() {
+        let font = find("monospace", 26.0).or_else(|| Typeface::load(FontDescription::from_string("monospace"), 26.0));
+        let runs = shape("H", &font.unwrap());
+        let placed = Placed { at: [8.0, 8.0], scale: [1.0; 2], from: [0.0; 2], slant: 0.0, outline: None };
+        for _ in 0..50 {
+            let canvas = Canvas::new([64, 64], false);
+            drop((1..=8).flat_map(|words| (0..8).map(move |_| vec![0x55_u8; words * 8])).collect::<Vec<_>>());
+            canvas.draw(&runs, &placed);
+            assert!(canvas.pixels().iter().any(|pixel| *pixel > 0), "it went somewhere else");
+        }
     }
 }
