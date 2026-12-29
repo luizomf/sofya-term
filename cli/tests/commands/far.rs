@@ -325,7 +325,8 @@ fn a_window_here_shows_a_shell_that_is_there_and_goes_on_without_it() {
         // Each at its time: a shell may drop what was typed ahead of the next one.
         first.type_in("exec env PS1='re''ady> ' sh\r");
         first.see("\nready>");
-        first.type_in("n=0; while read -r w; do n=$((n+1)); echo \"$w number $n\"; done\r");
+        first.type_in("n=0; echo now; while read -r w; do n=$((n+1)); echo \"$w number $n\"; done\r");
+        first.see("\nnow");
         first.type_in("line\r");
         first.see("line number 1");
         first.cut();

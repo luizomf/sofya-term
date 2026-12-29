@@ -207,7 +207,8 @@ fn a_program_outlives_the_window_and_the_next_one_finds_the_screen_as_it_was() {
     first.type_in("PS1='$ '; clear; echo \"Olá 👋\"\r");
     first.wait(|screen| screen.starts_with("Olá 👋\n$"), "the greeting, and a prompt after it");
     // It answers only if it's the same one, still there.
-    first.type_in("n=0; while read -r word; do n=$((n+1)); echo \"$word number $n\"; done\r");
+    first.type_in("n=0; echo now; while read -r word; do n=$((n+1)); echo \"$word number $n\"; done\r");
+    first.see("\nnow"); // a shell may drop what is typed ahead of the next one
     first.type_in("line\r");
     first.see("line number 1");
     let before = first.frame.text();
@@ -496,7 +497,8 @@ fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it
         let mut window = server.window();
         window.see("$");
         window.type_in(&format!("sleep 0.3; {end}\r"));
-        window.see("$ sleep"); // or it would leave with the window, before it was typed
+        // Or it would leave with the window, before it was typed. A long prompt has it in two lines.
+        window.wait(|screen| screen.replace('\n', "").contains("$ sleep"), "what was typed");
         drop(window);
         server.process.wait().unwrap();
         assert_eq!(server.place.file.exists(), kept, "{end}");
