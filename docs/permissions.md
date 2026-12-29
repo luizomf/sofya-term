@@ -99,12 +99,16 @@ tab typed the command, on a line that you sent to that ssh a moment ago, or when
   machine that has a tab hears the one of the machine where the app is. So a machine that Sofya knows is the one at the end of its own way, whoever
   else says the word. When a name that led to another machine says it, or what's reached through another machine does, Sofya goes to the machine by
   the way that it has, and says so if there's none right now: the tabs of that machine stay its own, and no way to it is learned from that.
-- **A name that you call from here for the first time is taken at its word,** as it may be another name of a machine that Sofya knows, or the same one
-  on another network, and it's a name of that machine from then on. If somebody took over what is at that name, and it says that it's one of your
-  machines, the tabs of that machine show it once that machine is away, under the name that you typed for it. Sofya can't tell the two apart: the
-  word of a machine is no secret. Another spelling of a name is a name called for the first time too, as `me@cave` or `-p 22 cave` for `cave`.
-  And a machine that says the word of another before Sofya ever went to that one is that machine here: while it has a tab, going to the true
-  one by its name shows the first, under the name of the first.
+- **A name that you call from here for the first time is the machine that has its word and its key.** ssh knows each machine by a key that no
+  other machine has, and tells Sofya which one it took. With the word of a machine that Sofya knows and the same key, it's that machine, by another
+  name or on another network. With that word and another key it's a new machine, with tabs of its own, whatever it says. If the key is of
+  another kind, which ssh may take from the same machine by another name, Sofya goes to the machine that it knows by its own way instead. So is the true one, when
+  another said its word before Sofya ever went there. Nothing is refused, and a name that a machine already has goes on being a name of it,
+  with the key that it has now. Another spelling of a name is a name called for the first time too, as `me@cave` or `-p 22 cave` for `cave`.
+- **Where ssh doesn't tell the key, such a name is taken at its word:** with an OpenSSH older than 8.5, where your `~/.ssh/config` has a
+  `KnownHostsCommand` of its own for that host, which Sofya leaves alone, for a machine that Sofya only ever reached through another, and for one that it knew before it kept keys, until it goes
+  there again by a name that it has. Then if somebody took over what is at that name, and it says that it's one of your machines, the tabs of
+  that machine show it once that machine is away, under the name that you typed for it.
 - **Where you go back to is where you were in this app.** A machine says when somebody was in each of its windows, and that picks the one to begin
   with when you go to that machine, and nothing else. When you leave a window you're in the last one where Sofya saw you, on any machine, by
   the clock of here.

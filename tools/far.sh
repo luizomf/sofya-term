@@ -25,7 +25,7 @@ back=$((20000 + RANDOM % 20000))
 /usr/sbin/sshd -f /dev/null -h "$folder/host" -p "$back" -o ListenAddress=127.0.0.1 -o PidFile="$folder/pid" \
   -o AuthorizedKeysFile="$folder/key.pub" -o StrictModes=no -o UsePAM=no -o PasswordAuthentication=no \
   -o KbdInteractiveAuthentication=no -o ForceCommand="$folder/enter" -E "$folder/sshd.log"
-docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "$(tools/linux.sh target):/target:ro" -e KEY="$(<"$folder/key.pub")" \
+docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -p 127.0.0.1::2222 -v "$(tools/linux.sh target):/target:ro" -e KEY="$(<"$folder/key.pub")" \
   -e PRIVATE="$(<"$folder/key")" -e BACK="$back" -e ME="$(id -un)" --add-host=host.docker.internal:host-gateway \
   alpine:3 sh -euc '
     apk add -q --no-cache bash busybox-extras fish openssh-client openssh-server zsh
@@ -48,10 +48,18 @@ docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "$(tools/linux.sh ta
       touch $home/.zshrc
       chown -R $shell $home
     done
+    # The same machine by another key, as one that says the word of another would be.
+    ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/second
+    /usr/sbin/sshd -p 2222 -f /dev/null -o HostKey=/etc/ssh/second -o PidFile=none -o PasswordAuthentication=no
     exec /usr/sbin/sshd -D -e -o MaxStartups=100 -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null
 port=$(docker port "$box" 22/tcp | sed -n '1s/.*://p')
+second=$(docker port "$box" 2222/tcp | sed -n '1s/.*://p')
 cat > "$folder/config" <<CONFIG
-Host bash bash-too fish zsh
+Host bash-second
+  Port $second
+  User bash
+  HostKeyAlias second
+Host bash bash-too bash-second fish zsh
   HostName 127.0.0.1
   Port $port
   IdentityFile $folder/key

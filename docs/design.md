@@ -33,6 +33,7 @@ used again. A **session** is only a name that panes share, and a tab shows one o
 | `next` | the number for the next pane |
 | `machines.json` | the other machines that a tab shows: how to get there, the windows that each had the last time, and when somebody was in each, in this app |
 | `ssh/` | the sockets of the connections to them, while the app runs |
+| `keys/` | the key that ssh took from each of them, a file for each connection while it's made |
 | `machine` | who this machine is, a number drawn once: whoever comes by another name or address finds the same one |
 | `ended/17` | the code that a pane's command ended with, for whoever asks after it's gone. A day later, the next one to end takes it away |
 | `zsh/.zshenv` | the file that has zsh mark its commands, the same for every pane |
@@ -128,6 +129,7 @@ A machine is the one that says so, by a word in its state folder, so that every 
 may say, so one that is known is reached by its own way: the one that it has, or a name called from here that led to no other machine. What says the word at the end of
 the name of another, or through another machine, is not asked any further, and whoever went there goes to the machine by its own way instead (`place`, in `far.rs`, and
 `Follower::arrive`): or one that somebody took over would say that it's another, by itself or by a machine of its own, and have its tabs.
+A name that nobody called is the machine that has the word and the key that ssh took from it (`far/key.rs`), and a new one if it has the word and another key.
 
 What a machine says is taken at a pace and within a size (`Pace`, `MOST_LIST`), and written down a few times a second at most, less often the more it is. The order in
 which its user was in its windows is kept by the app (`Machine::visits`), by one clock for all the machines (`Shells::now`): what the machine says of that only

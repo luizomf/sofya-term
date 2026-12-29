@@ -11,6 +11,7 @@
 
 mod courier;
 mod follower;
+mod key;
 mod page;
 mod pipe;
 
@@ -140,6 +141,8 @@ struct Machine {
     way: Vec<Hop>,
     /// The others by which its user got to it, from here.
     ways: Vec<Vec<Hop>>,
+    /// The key that ssh took from it the last time, with its kind, where ssh tells: see `key.rs`.
+    key: Option<String>,
     windows: BTreeMap<u32, Window>,
     /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
     /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
@@ -213,6 +216,7 @@ impl Far {
     /// With those that were written down. Nobody goes to any of them yet.
     pub fn new(list: &List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
         let state = list.state().to_owned();
+        let _ = fs::remove_dir_all(state.join("keys")); // of an app that crashed, if there's one
         let read = fs::read(state.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let read: Vec<Value> = read.unwrap_or_default();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
@@ -546,6 +550,13 @@ impl Far {
         size
     }
 
+    /// Where the ssh of a new connection writes the key of the machine. None if there's no place for it.
+    fn key_file(&self) -> Option<PathBuf> {
+        let folder = self.state.join("keys");
+        make_private(&folder).ok()?;
+        Some(folder.join(format!("{}-{}", process::id(), next())))
+    }
+
     /// Where a new connection has its socket. None if there's no place for one: each ssh has its own then.
     fn socket(&self) -> Option<PathBuf> {
         let folder = self.state.join("ssh");
@@ -601,11 +612,39 @@ enum Place {
 /// that its user goes to, and that somebody else took over, would say that it's one of the others while that one is away, by
 /// itself or by a machine of its own further on, and have its tabs from then on. A machine is still the one at the end of its own
 /// way then, and whoever asked goes there.
-fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<Place, String> {
+///
+/// Where ssh tells the `key` of what's at a name, that settles a name that nobody called before: the machine that has the word and
+/// that key, whatever its name or its network. With the word and another key it's a new machine, with tabs of its own, though
+/// it says the word of one that is known, and so is the true one that comes after another said its word.
+fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) -> Result<Place, String> {
     if id.len() > LONGEST_ID {
         return Err("what it says that it is is no word of a machine".into());
     }
-    let Some(known) = machines.iter().position(|machine| machine.id == id) else {
+    let is_new_name = way.len() == 1 && !machines.iter().any(|machine| machine.has(way));
+    let find = |fits: &dyn Fn(&Machine) -> bool| machines.iter().position(|machine| machine.id == id && fits(machine));
+    let known = if let Some(known) = find(&|machine| machine.has(way)) {
+        Some(known)
+    } else if let Some(key) = key.filter(|_| is_new_name) {
+        // Of a name that nobody called, with its key: the one that has that key, or one whose key nobody knows. ssh may take a
+        // key of another kind from the same machine, by another name: then the one that is known says who it is, by its own way.
+        let kind = |key: &str| key.split(' ').next().map(ToOwned::to_owned);
+        let is_other_kind = |machine: &Machine| machine.key.as_deref().is_some_and(|other| kind(other) != kind(key));
+        let same =
+            find(&|machine| machine.key.as_deref() == Some(key)).or_else(|| find(&|machine| machine.key.is_none()));
+        match (same, find(&is_other_kind)) {
+            (None, Some(other)) => return Ok(Place::Elsewhere(other)),
+            (same, _) => same,
+        }
+    } else {
+        // Through another machine, or by the name of another, where ssh tells no key of the machine itself. With more than
+        // one that says the word, it's the one that has the name that the last ssh goes to.
+        let is_named = |machine: &Machine| machine.way.last().map(Hop::host) == way.last().map(Hop::host);
+        match machines.iter().filter(|machine| machine.id == id).count() {
+            many if many < 2 || is_new_name => find(&|_| true),
+            _ => Some(find(&is_named).ok_or("more than one machine says that, and none of them by that name")?),
+        }
+    };
+    let Some(known) = known else {
         // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
         // Its other names are those of whoever is there now. Or it would say next, by one of them, that it's a machine that
         // is known, and that would be a name that nobody had.
@@ -622,7 +661,7 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<Place, St
         return Ok(Place::Own(machines.len() - 1));
     };
     let machine = &machines[known];
-    let is_of_another = || machines.iter().any(|other| other.id != id && other.has(way));
+    let is_of_another = || machines.iter().enumerate().any(|(at, other)| at != known && other.has(way));
     let is_own = machine.way == way || way.len() == 1 && (machine.has(way) || !is_of_another());
     Ok(if is_own { Place::Own(known) } else { Place::Elsewhere(known) })
 }
@@ -884,7 +923,7 @@ mod tests {
     /// Goes there as whoever arrives does, when nobody follows the machine: its slot, or that of the machine whose own way
     /// is the one to go by.
     fn arrive(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<u32, u32> {
-        match place(machines, way, id).unwrap() {
+        match place(machines, way, id, None).unwrap() {
             Place::Own(at) => {
                 machines[at].go_by(way);
                 Ok(machines[at].slot)
@@ -919,7 +958,10 @@ mod tests {
         assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Err(3), "which it has from then on");
         assert_eq!(machines[0].way, way("studio"));
 
-        assert!(place(&mut machines, &way("attic"), &"a".repeat(LONGEST_ID + 1)).is_err(), "no machine says so much");
+        assert!(
+            place(&mut machines, &way("attic"), &"a".repeat(LONGEST_ID + 1), None).is_err(),
+            "no machine says so much"
+        );
         assert_eq!(machines.len(), 3);
 
         machines[1].is_used = true;
@@ -982,12 +1024,62 @@ mod tests {
         assert_eq!(third.last_visit(), 7, "only once: nobody was in those any more");
     }
 
+    /// A name that nobody called before was taken at its word, with the tabs of the machine that it said it was.
+    #[test]
+    fn a_new_name_is_the_machine_that_has_its_word_and_its_key_and_a_new_one_with_another_key() {
+        let mut machines = vec![];
+        let mut arrive = |host: &str, id: &str, key: Option<&str>| {
+            let Ok(Place::Own(at)) = place(&mut machines, &way(host), id, key) else { return Err(()) };
+            machines[at].go_by(&way(host));
+            machines[at].key = key.map(Into::into).or_else(|| machines[at].key.take()); // as whoever follows it does
+            Ok((machines[at].slot, machines[at].key.clone()))
+        };
+        let key = |key: &str| Some(key.to_owned());
+        assert_eq!(arrive("box", "a", Some("ed k1")), Ok((1, key("ed k1"))));
+        assert_eq!(arrive("box.local", "a", Some("ed k1")), Ok((1, key("ed k1"))), "another name, or another network");
+        assert_eq!(
+            arrive("cave", "a", Some("ed k2")),
+            Ok((2, key("ed k2"))),
+            "it says the word, and it's another machine"
+        );
+        assert_eq!(arrive("cave", "a", Some("ed k2")), Ok((2, key("ed k2"))), "which has tabs of its own from then on");
+        assert_eq!(
+            arrive("box", "a", Some("ed k3")),
+            Ok((1, key("ed k3"))),
+            "a name that it has: it has another key now"
+        );
+        assert_eq!(arrive("box.local", "a", Some("ed k1")), Ok((1, key("ed k1"))));
+        assert_eq!(arrive("box", "a", None), Ok((1, key("ed k1"))), "ssh didn't tell");
+        assert_eq!(arrive("den", "a", None), Ok((1, key("ed k1"))), "then a new name is taken at its word, as before");
+        // One that says the word of a machine before anybody went to that one.
+        assert_eq!(arrive("mask", "b", Some("ed k4")), Ok((3, key("ed k4"))));
+        assert_eq!(arrive("true", "b", Some("ed k5")), Ok((4, key("ed k5"))), "the true one is none of that");
+        assert_eq!(
+            arrive("mask", "a", Some("ed k4")),
+            Err(()),
+            "and a name that led to a machine is still no way to another"
+        );
+        // Another kind of key may be of the same machine: the one that is known says so, by its own way.
+        assert_eq!(arrive("other", "b", Some("rsa k9")), Err(()));
+        // Nobody knew the key of a machine from before.
+        assert_eq!(arrive("old", "c", None), Ok((5, None)));
+        assert_eq!(arrive("old.local", "c", Some("ed k6")), Ok((5, key("ed k6"))));
+        // Two say the same word, and somebody gets to one of them through another machine.
+        let mut by = |hosts: &[&str]| {
+            place(&mut machines, &through(hosts), "b", None).map(|found| match found {
+                Place::Own(at) | Place::Elsewhere(at) => machines[at].slot,
+            })
+        };
+        assert_eq!((by(&["box", "true"]), by(&["box", "mask"])), (Ok(4), Ok(3)), "the one of that name");
+        assert!(by(&["box", "third"]).is_err(), "nobody knows which");
+    }
+
     #[test]
     fn no_machine_gets_a_number_that_names_the_windows_of_another() {
         assert_eq!((machine_of(Far::pane(SLOTS - 1, 7)), machine_of(Far::pane(SLOTS, 7))), (Some(SLOTS - 1), None));
         let mut machines = vec![Machine { slot: SLOTS - 2, id: "a".into(), ..Machine::default() }];
         assert_eq!(arrive(&mut machines, &way("b"), "b"), Ok(SLOTS - 1));
-        assert!(place(&mut machines, &way("c"), "c").is_err());
+        assert!(place(&mut machines, &way("c"), "c", None).is_err());
         assert_eq!(machines.len(), 2);
 
         let folder = Folder::new();

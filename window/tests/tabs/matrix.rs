@@ -137,7 +137,7 @@ fn open(name: &str) -> (App, Way) {
         let ssh = bin.join("ssh");
         // The way back isn't cut.
         let line = format!(
-            "#!/bin/sh\ncase \" $* \" in *' here '*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *' here '* | *' bash-second '*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
             real().display()
         );
         fs::write(&ssh, line).unwrap();
@@ -277,6 +277,12 @@ fn from_here_to_here_and_from_there_to_there_goes_around_nothing() {
     app.go(false, "bash", "bash");
     until("a tab there", || app.panes().contains(&far(1, 1)), || format!("{:?}", app.panes()));
     app.heard("bash", "true");
+    // What ssh knows the machine by, which no other has, is written down with it.
+    let file = app.folder.join("machines.json");
+    let known =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap_or_default()).unwrap_or_default() };
+    let key = known()[0]["key"].as_str().unwrap_or_default().to_owned();
+    assert!(key.starts_with("ssh-") || key.starts_with("ecdsa-"), "{:?}", known());
     app.say("text sofya new -s one");
     until("a session", || app.panes().contains(&far(1, 2)), || format!("{:?}", app.panes()));
     app.heard("bash", "true");
@@ -285,6 +291,11 @@ fn from_here_to_here_and_from_there_to_there_goes_around_nothing() {
     until("the other one", || app.panes().contains(&far(1, 1)), || format!("{:?}", app.panes()));
     assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), "%1");
     assert_eq!((app.panes().len(), there("bash")), (tabs, (vec!["home".into(), "one".into()], 2)));
+    // By a name that nobody called, from here: the same word and the same key.
+    app.run(&["--host", "bash-too"]);
+    let names = || known()[0]["ways"].to_string();
+    until("that's a name of it", || names() == r#"[[["bash-too"]]]"#, names);
+    assert_eq!((known().as_array().map(Vec::len), known()[0]["key"].as_str()), (Some(1), Some(&*key)), "one machine");
 }
 
 #[test]
@@ -640,4 +651,29 @@ fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
     assert!(is_over(&mut held));
     until("no ssh is left there", || running("bash", "[s]ofya relay") == 0, || on("bash", "ps -o user,args"));
     on("bash", "pkill httpd");
+}
+
+/// It says the word of a machine that has a tab, at a name that nobody called, and ssh took another key from it. Before, it was
+/// that machine, and had its tabs once that one was away.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_new_name_with_the_word_of_a_machine_and_another_key_is_a_machine_of_its_own() {
+    let (mut app, _way) = open("m-key");
+    app.go(false, "bash", "bash");
+    until("a tab there", || app.panes().contains(&far(1, 1)), || format!("{:?}", app.panes()));
+    app.heard("bash", "true");
+    app.run(&["--host", "bash-second"]);
+    until(
+        "a tab of another machine",
+        || app.panes().iter().any(|pane| pane >> 20 == 2),
+        || format!("{:?}", app.panes()),
+    );
+    let saved = fs::read(app.folder.join("machines.json")).unwrap();
+    let known: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let of = |at: usize, what: &str| known[at][what].to_string();
+    assert_eq!(
+        (of(0, "id"), of(0, "way"), of(1, "way")),
+        (of(1, "id"), r#"[["bash"]]"#.into(), r#"[["bash-second"]]"#.into())
+    );
+    assert!(of(0, "key") != of(1, "key") && of(1, "key").starts_with("\"ssh-ed25519 "), "{known}");
 }

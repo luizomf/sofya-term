@@ -2,6 +2,7 @@
 //! when there isn't.
 
 use std::{
+    ffi::OsString,
     fs,
     io::{ErrorKind, Read as _},
     mem,
@@ -16,7 +17,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
 
 use super::{
-    Far, Machine, NOBODY, Pace, Place, Reach, Told, next,
+    Far, Machine, NOBODY, Pace, Place, Reach, Told, key, next,
     pipe::{last_words, refusal},
     place, say, share, sweep, weigh,
 };
@@ -144,6 +145,8 @@ struct Session {
     line: Vec<u8>,
     looked: usize,
     socket: Option<PathBuf>,
+    /// Where ssh writes the key of the machine, if it was asked to.
+    key: Option<PathBuf>,
 }
 
 /// What may come next.
@@ -206,8 +209,9 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.child.kill(); // it may be over
         let _ = self.child.wait();
-        if let Some(socket) = &self.socket {
-            let _ = fs::remove_file(socket); // ssh does it too, when nobody kills it
+        // ssh removes the first too, when nobody kills it, and the second may never have been.
+        for file in self.socket.iter().chain(&self.key) {
+            let _ = fs::remove_file(file);
         }
     }
 }
@@ -264,15 +268,25 @@ impl Follower {
 
     fn start(&self) -> Result<Session, String> {
         let socket = self.far.socket();
-        let first = socket.as_deref().map_or_default(|socket| {
+        let mut first = socket.as_deref().map_or_default(|socket| {
             socket.parent().into_iter().for_each(sweep);
             share(socket, true)
         });
-        let mut command = ssh(&self.way, &super::more(), &first, &["relay".into(), "--orders".into()]);
+        // Of the machine itself: one that is reached through another has the key that the other says.
+        let [hop] = self.way.as_slice() else { return self.run(&first, socket, None) };
+        let key = self.far.key_file();
+        let asks = key.as_deref().and_then(|file| key::ask(hop, file));
+        let key = key.filter(|_| asks.is_some());
+        first.extend(asks.unwrap_or_default());
+        self.run(&first, socket, key)
+    }
+
+    fn run(&self, first: &[OsString], socket: Option<PathBuf>, key: Option<PathBuf>) -> Result<Session, String> {
+        let mut command = ssh(&self.way, &super::more(), first, &["relay".into(), "--orders".into()]);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| format!("ssh: {error}"))?;
         let from = child.stdout.take().ok_or("ssh has no output")?;
-        Ok(Session { child, from, line: vec![], looked: 0, socket })
+        Ok(Session { child, from, line: vec![], looked: 0, socket, key })
     }
 
     fn why(&self, session: &mut Session) -> String {
@@ -306,8 +320,10 @@ impl Follower {
             if news.machine == self.far.here {
                 return tell(Ok(None));
             }
+            // It said who it is, so ssh took its key.
+            let key = session.key.as_deref().and_then(key::read);
             let mut machines = self.far.machines();
-            let index = match place(&mut machines, &self.way, &news.machine) {
+            let index = match place(&mut machines, &self.way, &news.machine, key.as_deref()) {
                 Ok(Place::Own(index)) => index,
                 Ok(Place::Elsewhere(index)) => {
                     let machine = &mut machines[index];
@@ -444,7 +460,9 @@ impl Follower {
 
     fn begin(&self, slot: u32, session: &mut Session, news: &News) {
         let weighed = weigh(news);
+        let key = session.key.as_deref().and_then(key::read);
         self.change(slot, |machine| {
+            machine.key = key.or_else(|| machine.key.take());
             machine.take(news, &weighed, true);
             machine.reach.orders = session.child.stdin.take();
             machine.reach.socket.clone_from(&session.socket);
@@ -522,7 +540,7 @@ mod tests {
         let line = format!("printf 'Welcome\\n{{'; sleep 0.1; printf '%s\\n' '{}'; yes | tr -d '\\n'", &news[1..]);
         let mut child = Command::new("sh").arg("-c").arg(line).stdout(Stdio::piped()).spawn().unwrap();
         let from = child.stdout.take().unwrap();
-        let mut session = Session { child, from, line: vec![], looked: 0, socket: None };
+        let mut session = Session { child, from, line: vec![], looked: 0, socket: None, key: None };
         let (_nudge, nudged) = pair().unwrap();
         assert!(matches!(session.next(&nudged, None), Next::News(news) if news.gone == [7]));
         assert!(matches!(session.next(&nudged, None), Next::Over));
