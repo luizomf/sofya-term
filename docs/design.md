@@ -182,7 +182,7 @@ desktop on Wayland. The rest of the window doesn't know which one it's on, but f
 
 - Pango finds the fonts and sets the text, and Cairo draws it, by the same rules as above. Cairo hands the outlines of one thread to another when
   both read the same font, though each has fonts of its own: some letters came out as others. So one thread at a time asks for
-  outlines, and they fill them side by side.
+  outlines, and only one draws: more spent their time waiting for each other.
 - A frame goes to the compositor without waiting for the one before (`Mailbox`). To wait would hold all the windows while one is minimized.
 - The app can't stop for a question: a desktop takes a program that doesn't answer for one that hangs. So the question is a program of the
   desktop's, and what it was about is done when its answer comes, as an event, if it's still about the same shell (`AppEvent::Sure`).

@@ -42,6 +42,8 @@ pub const STYLED_FALLBACK: &str = "JetBrains Mono";
 /// where Ghostty finds ⏺, ⎿ and ℹ on a Mac with no more fonts than it came with.
 pub const FALLBACKS: [&str; 3] = ["JuliaMono", "Menlo", "STIX Two Math"];
 const EMOJI: &str = "Apple Color Emoji";
+/// How many threads draw, if there are cores for so many.
+pub const AT_ONCE: usize = 8;
 
 /// Glyphs of one font, each with its place on the line.
 pub struct Run {

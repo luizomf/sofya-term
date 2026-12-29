@@ -32,6 +32,9 @@ const EMOJI: [&str; 2] = ["Noto Color Emoji", "emoji"];
 const FACE: char = '😀';
 /// The name of the system's own font: for Pango `system-ui` is another one than for the other programs of a desktop.
 const OWN: &str = "sans";
+/// How many threads draw. More would only wait for each other, as `alone` has them do: a thousand new characters took seven
+/// of them ten times as long.
+pub const AT_ONCE: usize = 1;
 /// Digits that are all as wide as each other.
 const DIGITS: &str = "tnum";
 const MOST_KNOWN: usize = 200;
