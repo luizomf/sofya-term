@@ -25,7 +25,7 @@ back=$((20000 + RANDOM % 20000))
 /usr/sbin/sshd -f /dev/null -h "$folder/host" -p "$back" -o ListenAddress=127.0.0.1 -o PidFile="$folder/pid" \
   -o AuthorizedKeysFile="$folder/key.pub" -o StrictModes=no -o UsePAM=no -o PasswordAuthentication=no \
   -o KbdInteractiveAuthentication=no -o ForceCommand="$folder/enter" -E "$folder/sshd.log"
-docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "${SOFYA_TARGET:-sofya-target}:/target:ro" -e KEY="$(<"$folder/key.pub")" \
+docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -v "$(tools/linux.sh target):/target:ro" -e KEY="$(<"$folder/key.pub")" \
   -e PRIVATE="$(<"$folder/key")" -e BACK="$back" -e ME="$(id -un)" --add-host=host.docker.internal:host-gateway \
   alpine:3 sh -euc '
     apk add -q --no-cache bash fish openssh-client openssh-server zsh
