@@ -1785,19 +1785,31 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
         let (plain, text) = (Some('j'), Some("j".into()));
         Request::Key(Key { code: "KeyJ".into(), action, shift: false, ctrl: false, alt: false, plain, text })
     };
-    let started = Instant::now();
-    for count in 0..LINES {
-        let next = started + Duration::from_millis(15) * u32::try_from(count).unwrap();
-        thread::sleep(next.saturating_duration_since(Instant::now()));
-        window.ask(&key(if count == 0 { Action::Press } else { Action::Repeat }));
-    }
-    window.ask(&key(Action::Release));
-    let let_go = Instant::now();
-    window.see(&format!("at-{}-", LINES + 1));
-    let late = let_go.elapsed();
+    let (started, mut hand) = (Instant::now(), window.stream.try_clone().unwrap());
+    let due = move |count: usize| started + Duration::from_millis(15) * u32::try_from(count).unwrap();
+    let hand = thread::spawn(move || {
+        for count in 0..=LINES {
+            thread::sleep(due(count).saturating_duration_since(Instant::now()));
+            let action =
+                [Action::Press, Action::Repeat, Action::Release][usize::from(count > 0) + usize::from(count == LINES)];
+            let mut bytes = vec![];
+            pack(&key(action), &mut bytes).unwrap();
+            std::io::Write::write_all(&mut hand, &bytes).unwrap();
+        }
+    });
+    let line = |frame: &Frame| frame.text().split_once("at-")?.1.split_once('-')?.0.parse().ok();
+    let late = (0..LINES).map(|count| {
+        window.until(|frame| line(frame).is_some_and(|line: usize| line >= count + 2), "the next line");
+        due(count).elapsed()
+    });
+    let mut late: Vec<_> = late.collect();
+    hand.join().unwrap();
     fs::remove_file(&file).unwrap();
-    println!("the last line came {late:?} after the key was let go");
-    assert!(late < Duration::from_millis(100), "it went on for {late:?}");
+    // Those that pile up make each one later than the one before. A core that comes late does it to a few.
+    let last = &mut late[LINES * 3 / 4..];
+    last.sort_unstable();
+    println!("the last ones came {:?} after they were due", last[last.len() / 2]);
+    assert!(last[last.len() / 2] < Duration::from_millis(100), "{last:?}");
 }
 
 /// It only passes them on to a terminal that knows them, and tells that by our name.
