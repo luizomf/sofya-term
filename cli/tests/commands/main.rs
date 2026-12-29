@@ -19,6 +19,7 @@ use std::{
 
 mod empty;
 mod far;
+mod hung;
 
 use sofya_panes::{List, Pane};
 

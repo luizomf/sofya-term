@@ -13,7 +13,7 @@
 //! what makes no sense is skipped.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     fs::File,
     io::{self, BufReader, ErrorKind, Read, Write},
@@ -48,6 +48,8 @@ use crate::{
 const TOGETHER: Duration = Duration::from_millis(30);
 /// How long to wait for the servers just found to say how they are. They take a few milliseconds.
 const MOMENT: Duration = Duration::from_millis(200);
+/// Between two looks at a server that hangs.
+const AGAIN: Duration = Duration::from_secs(1);
 /// The least between two lines, for a program that never stops changing its title.
 const PACE: Duration = Duration::from_millis(100);
 /// How long the other side may say nothing before it's taken for gone. A window says something every `BEAT`.
@@ -278,6 +280,8 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
+    // Those whose server is there and lets nobody in.
+    let mut hung = HashSet::new();
     let mut details: HashMap<u32, Details> = HashMap::new();
     let mut words: HashMap<u32, Word> = HashMap::new();
     let mut panes = vec![];
@@ -289,13 +293,19 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         if mem::take(&mut stale) {
             panes = list.read_all()?;
             panes.retain(|pane| pane.damage.is_none()); // nobody can show it, here or there
+            hung.clear();
             for number in panes.iter().map(|pane| pane.number) {
-                if !awake.contains_key(&number)
-                    && let Ok(Some(server)) = list.knock(number)
-                {
-                    follow(number, server, list.version(number), tell.clone());
-                    awake.insert(number, None);
-                    late = Instant::now() + MOMENT;
+                if awake.contains_key(&number) {
+                    continue;
+                }
+                match list.knock(number) {
+                    Ok(Some(server)) => {
+                        follow(number, server, list.version(number), tell.clone());
+                        awake.insert(number, None);
+                        late = Instant::now() + MOMENT;
+                    }
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => drop(hung.insert(number)),
+                    _ => {}
                 }
             }
         }
@@ -306,7 +316,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             let window = |pane: &Pane| Window {
                 number: pane.number,
                 pane: pane.clone(),
-                awake: awake.contains_key(&pane.number),
+                awake: awake.contains_key(&pane.number) || hung.contains(&pane.number),
                 status: awake.get(&pane.number).cloned().flatten(),
                 details: details.get(&pane.number).cloned(),
                 word: words.get(&pane.number).cloned(),
@@ -319,9 +329,16 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             }
             said = Some(now);
         }
-        let event = if waits { told.recv_timeout(left) } else { told.recv().map_err(Into::into) };
+        let event = match waits {
+            true => told.recv_timeout(left),
+            false if hung.is_empty() => told.recv().map_err(Into::into),
+            false => told.recv_timeout(AGAIN),
+        };
         let first = match event {
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                stale = !waits; // nobody tells when one that hangs goes on
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => return Err(Failure::Unheard),
             Ok(event) => event,
         };
