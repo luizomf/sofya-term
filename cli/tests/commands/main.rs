@@ -102,6 +102,14 @@ impl Home {
         (status.code().unwrap(), said.trim_end().to_owned())
     }
 
+    /// Somebody goes to these, one after the other. Nobody goes to three in a millisecond, whose order may be lost.
+    fn visit(&self, panes: &[u32]) {
+        for pane in panes {
+            self.list.visit(*pane).unwrap();
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+
     fn panes(&self) -> Vec<Pane> {
         self.list.read().unwrap()
     }
@@ -339,9 +347,7 @@ fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     for session in ["b", "c"] {
         home.run(&["new", "-d", "-s", session]).unwrap();
     }
-    for pane in [4, 3, 2, 1] {
-        home.list.visit(pane).unwrap();
-    }
+    home.visit(&[4, 3, 2, 1]);
     for (pane, line, wanted) in [
         (None, &["a"][..], 1),
         (Some(1), &["a"], 3),
@@ -395,9 +401,7 @@ fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
     for session in ["z", "0"] {
         home.run(&["new", "-d", "-s", session, "sleep 60"]).unwrap();
     }
-    for pane in [3, 2, 4, 1] {
-        home.list.visit(pane).unwrap();
-    }
+    home.visit(&[3, 2, 4, 1]);
     let goes = |line: &[&str], wanted| {
         let (_, said) = home.by_hand(Some(1), line);
         assert!(said.starts_with(&format!("sofya: %{wanted} is there")), "{line:?}: {said}");
