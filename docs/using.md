@@ -75,6 +75,9 @@ Where the key begins with Control B, let go of it and then press the other.
 | bring back the last that was closed | Shift Command T | `sofya attach -t notes` |
 | quit | Command Q | |
 
+There are no splits yet, which in tmux are Control B `%` and `"`: Command N opens another window of the app, to put
+beside this one.
+
 Closing a tab ends nothing that runs: its windows go on, out of sight, and the panel has them. Only a tab that is still
 just a terminal, with its shell at the prompt, ends with it, and leaves no window behind; Shift Command T brings it back
 with a new shell in the same folder. The same happens to the terminal that a tab was before it showed a session, once the

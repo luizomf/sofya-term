@@ -41,6 +41,8 @@ pub enum Step {
     Taken,
     /// After Control B it means nothing.
     Unknown,
+    /// It splits a window in tmux, and here nothing does yet.
+    Split,
     Do(Command),
 }
 
@@ -106,7 +108,12 @@ impl Prefix {
         self.held.push(physical);
         // Who presses these wants no key after all.
         let gives_up = matches!(key, Key::Named(NamedKey::Escape)) || modifiers.control_key();
-        find(press).map_or(if gives_up { Step::Taken } else { Step::Unknown }, Step::Do)
+        let nothing = match press.text {
+            _ if gives_up => Step::Taken,
+            Some("%" | "\"") => Step::Split,
+            _ => Step::Unknown,
+        };
+        find(press).map_or(nothing, Step::Do)
     }
 }
 
@@ -220,6 +227,9 @@ mod tests {
             (KeyCode::KeyQ, "q", "q", NONE, Step::Unknown),
             (KeyCode::Digit0, "0", "0", NONE, Step::Unknown),
             (KeyCode::KeyC, "c", "C", ModifiersState::SHIFT, Step::Unknown),
+            (KeyCode::Digit5, "5", "%", ModifiersState::SHIFT, Step::Split),
+            (KeyCode::Quote, "'", "\"", ModifiersState::SHIFT, Step::Split),
+            (KeyCode::Digit5, "5", "5", CONTROL, Step::Taken),
             (KeyCode::KeyC, "c", "\u{3}", CONTROL, Step::Taken), // whoever gives up has nothing to read
             (KeyCode::KeyN, "n", "\u{e}", CONTROL, Step::Taken),
         ] {
