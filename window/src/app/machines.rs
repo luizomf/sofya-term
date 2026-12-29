@@ -3,17 +3,18 @@
 
 use std::{cmp::Reverse, io};
 
-use sofya_cli::{Answer, Beginning, Hop, Order};
+use sofya_cli::{Answer, Beginning, Hop, Order, can_bring};
 use sofya_panes::SHELLS;
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
     App, Area, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, TerminalWindow, begin,
     come::{Asker, give_up},
+    offer::may_offer,
 };
 use crate::{
     door::Caller,
-    far::{self, Far, Told, machine_of},
+    far::{self, Far, NoWay, Told, machine_of},
     quit::may_end,
     tab::{AppEvent, Tab},
     view::View,
@@ -175,11 +176,22 @@ impl App {
                 let done = match how {
                     Ok(machine) => self.arrive(events, machine, wait),
                     Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
-                    Err(why) if matches!(wait.then, Then::Come(_)) => {
-                        give_up(&why);
+                    Err(NoWay { bare: Some(bare), .. }) if may_offer(&wait) => {
+                        self.offer(*bare, wait);
                         Ok(())
                     }
-                    Err(why) => answer(wait.caller, Err(why.into())),
+                    Err(NoWay { said, .. }) => match &wait.then {
+                        // The shell said that already.
+                        Then::Come(asker) if asker.to_nobody().is_some() && !can_bring() => Ok(()),
+                        Then::Come(asker) if asker.to_nobody().is_some() => {
+                            Err(format!("This tab stays where it is. {said}").into())
+                        }
+                        Then::Come(_) => {
+                            give_up(&said);
+                            Ok(())
+                        }
+                        _ => answer(wait.caller, Err(said.into())),
+                    },
                 };
                 if comes_back {
                     self.open_if_nothing_comes(events);
@@ -315,7 +327,7 @@ impl App {
 }
 
 /// Whoever asked at the door reads what went wrong there, and nobody else has to.
-fn answer(caller: Option<Caller>, done: Outcome<()>) -> Outcome<()> {
+pub(super) fn answer(caller: Option<Caller>, done: Outcome<()>) -> Outcome<()> {
     let Some(caller) = caller else { return done };
     caller.answer(&done);
     Ok(())

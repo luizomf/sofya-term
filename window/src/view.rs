@@ -22,6 +22,7 @@ use crate::{
     far::machine_of,
     limiter::Limiter,
     link::{Link, News, Shared, look},
+    missing::{Missing, missing, refusals},
     search::Search,
     sending::Way,
     shells::Shells,
@@ -122,6 +123,8 @@ pub struct View {
     pub search: Option<Search>,
     /// What its user typed here.
     typed: Typed,
+    /// How many lines in sight said that there's no `sofya` when they typed it, until the shell answers.
+    refusals: Option<usize>,
 }
 
 /// The process that has the keyboard in this window, by what its server said. None on another machine.
@@ -173,13 +176,16 @@ impl View {
             limiter: Limiter::default(),
             search: None,
             typed: Typed::default(),
+            refusals: None,
         }
     }
 
     /// Takes note of what its user types here, before it goes to the program.
     pub fn note_typed(&mut self, request: &Request) {
         let (status, pane) = (self.status.as_ref(), self.pane.number);
-        self.typed.note(request, Instant::now(), || front_of(status, pane));
+        if self.typed.note(request, Instant::now(), || front_of(status, pane)) {
+            self.refusals = Some(refusals(&look(&self.frame)));
+        }
     }
 
     /// Whether they have just typed `sofya` here, and sent that line: see `typed.rs`.
@@ -210,6 +216,17 @@ impl View {
             self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_))));
             link.send(request);
         }
+    }
+
+    /// Whether they typed `sofya` in an ssh, and the shell there has just said that it knows of none: once for each time. Only an ssh of this machine says where it goes.
+    pub fn misses_sofya(&mut self) -> Option<Missing> {
+        let before = self.refusals?;
+        if self.there.is_some() || self.program() != Some("ssh") || self.alternate == Some(true) {
+            return None;
+        }
+        let missing = missing(&look(&self.frame), before)?;
+        self.refusals = None;
+        self.was_asked().then_some(missing)
     }
 
     /// Takes up a link to its server, if it's awake and has none. Shows nothing yet. On another machine only what somebody

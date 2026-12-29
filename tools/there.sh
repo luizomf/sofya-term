@@ -1,0 +1,153 @@
+#!/bin/bash
+# Puts the kits on what people have on a server, by a real ssh to containers that go away with this, as root and as somebody else: it
+# has to run there, go on when the ssh is over, and go away with the line that `install` says. Where it can't go nothing may be
+# left. `just test-kits` has kits.sh make them first; `tools/there.sh debian:13/amd64` is for one system alone.
+# Docker runs the other processor by an emulator, which may take: docker run --rm --privileged tonistiigi/binfmt --install amd64
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# -eq 0 ]]; then
+  native=$(docker version -f '{{.Server.Arch}}')
+  set -- {debian:12,debian:13,ubuntu:22.04,ubuntu:24.04}/{arm64,amd64} {fedora:45,alpine:3}/"$native" # emulated, their sshd lets nobody in
+fi
+cargo build --quiet --locked -p sofya-cli
+folder=$(mktemp -d)
+box=sofya-there-$$
+clean() {
+  docker rm -f $box $box-closed > /dev/null 2>&1 || true
+  rm -rf "$folder"
+}
+trap clean EXIT
+ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
+# The settings of whoever runs this, and the machines that they know, stay out of it.
+on() { /usr/bin/ssh -F "$folder/config" "$@"; }
+# The ssh that sofya finds. A slow one goes no further than the middle.
+cat > "$folder/ssh" <<END
+#!/bin/bash
+[[ -e "$folder/is-slow" ]] || exec /usr/bin/ssh -F "$folder/config" "\$@"
+/usr/bin/ssh -F "$folder/config" "\$@" < <(exec 2> /dev/null perl -e '
+  while (\$sent < 1e6 && (\$size = sysread STDIN, \$bytes, 65536)) { \$sent += \$size; syswrite STDOUT, \$bytes }
+  sleep 1 while -e "$folder/is-slow"')
+END
+chmod +x "$folder/ssh"
+export PATH=$folder:$PATH SOFYA_STATE_DIR=$folder/state SOFYA_KITS=$PWD/target/kits
+mkdir -m 700 "$SOFYA_STATE_DIR"
+sofya() { target/debug/sofya-cli --host "$@" < /dev/null; }
+fail() { echo "$system, $user: $*" >&2; exit 1; }
+# Everything in the home there, but what an ssh leaves by itself.
+home() { on "$1" 'cd && find . ! -name .bash_history ! -name .ash_history' | sort; }
+until_it() {
+  for _ in {1..150}; do
+    if "$@" 2> /dev/null; then return; fi
+    sleep 0.2
+  done
+  fail "it never came to this: $*"
+}
+
+# Users for whom it can't work, each for a reason. The kit has 2.3 MB, and what's in it 5.4.
+full=(full1 full3 full6)
+make() {
+  # shellcheck disable=SC2016 # that's for the container
+  docker build --quiet --platform "linux/${1#*/}" --build-arg SYSTEM="${1%/*}" --build-arg KEY="$(< "$folder/key.pub")" -t "$box" - <<'END' > /dev/null
+ARG SYSTEM
+FROM $SYSTEM
+ARG KEY
+RUN if command -v apt-get; then apt-get update && apt-get install -y --no-install-recommends openssh-server; \
+  elif command -v dnf; then dnf -y install openssh-server tar gzip findutils; \
+  else apk add openssh-server; adduser() { command adduser -D "$1"; }; useradd() { shift 3; command adduser -D "$1"; }; fi; \
+  ssh-keygen -A && mkdir -p /run/sshd /keys && echo "$KEY" > /keys/all && \
+  for user in me closed noexec full1 full3 full6; do \
+    useradd -m -s /bin/sh $user && { usermod -p '*' $user 2> /dev/null || sed -i "s/^$user:!/$user:*/" /etc/shadow; }; \
+  done; \
+  chown root /home/closed && chmod 755 /home/closed
+CMD ["/usr/sbin/sshd", "-D", "-e", "-o", "AuthorizedKeysFile=/keys/all", "-o", "PermitRootLogin=yes", "-o", "MaxStartups=100"]
+END
+}
+begin() {
+  local name=$1 port
+  shift
+  docker run -d --rm --init --platform "linux/${system#*/}" --name "$name" -p 127.0.0.1::22 "$@" "$box" > /dev/null
+  port=$(docker port "$name" 22/tcp | sed -n '1s/.*://p')
+  printf '%s\n' "Host *" "HostName 127.0.0.1" "Port $port" "IdentityFile $folder/key" "IdentitiesOnly yes" "IdentityAgent none" \
+    "UserKnownHostsFile $folder/known" "StrictHostKeyChecking accept-new" "LogLevel ERROR" "ConnectTimeout 5" > "$folder/config"
+  for one in root me closed noexec "${full[@]}"; do printf 'Host %s\nUser %s\n' "$one" "$one"; done >> "$folder/config"
+  until_it on root true
+}
+
+# Whatever is wrong there, it says why, and all is as it was.
+refuses() {
+  local before said
+  before=$(home "$user")
+  if said=$(sofya "$user" install 2>&1); then fail "it went there: $said"; fi
+  grep -q "$1" <<< "$said" || fail "it said: $said"
+  [[ $(home "$user") == "$before" ]] || fail "it left something: $(home "$user")"
+  echo "  $user: $said"
+}
+
+works() {
+  local before said pane own
+  before=$(home "$user" | grep -vx './\.local\(/bin\|/share\|/state\)\{0,1\}')
+  said=$(sofya "$user" install)
+  [[ $said == "$user: Sofya is there now"* ]] || fail "$said"
+  # shellcheck disable=SC2016 # that's for the other side
+  own=$(on "$user" 'cd ~/.local/bin && ls -ln sofya sofya-server | awk "{ print \$1, \$3, \$4 }" | sort -u; id -u; id -g')
+  [[ $(tr -s '\n.' ' ' <<< "$own") =~ ^-rwxr-xr-x\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ $ && ${BASH_REMATCH[1]} == "${BASH_REMATCH[3]}" && 
+    ${BASH_REMATCH[2]} == "${BASH_REMATCH[4]}" ]] || fail "whose is it: $own"
+  pane=$(sofya "$user" new-session -dP -F '#{pane_id}')
+  sofya "$user" type -t "$pane" --enter --no-wait 'word=stays'
+  sofya "$user" type -t "$pane" --enter --no-wait "echo it-\$word"
+  stays() { [[ $(sofya "$user" capture-pane -p -t "$pane") == *it-stays* ]]; }
+  until_it stays
+  sofya "$user" kill-window -t "$pane"
+  sed -n '$s/^[^:]*: //p' <<< "$said" | on "$user" sh
+  [[ $(home "$user" | grep -vx './\.local\(/bin\|/share\|/state\)\{0,1\}') == "$before" ]] || fail "it's still there: $(home "$user")"
+  echo "  $user: it works, stays and goes away"
+}
+
+# The ssh ends in the middle, by what $2 does.
+is_cut() {
+  local before install
+  before=$(home "$user")
+  touch "$folder/is-slow"
+  sofya "$user" install > /dev/null 2>&1 &
+  install=$!
+  halfway() { [[ $(on "$user" 'cat ~/.local/bin/.sofya.*/kit | wc -c') -gt 900000 ]]; }
+  until_it halfway
+  "${@:2}" || true
+  as_before() { [[ $(home "$user") == "$before" ]]; }
+  until_it as_before
+  rm "$folder/is-slow"
+  wait "$install" && fail "it went well?"
+  echo "  $user: nothing is left when $1"
+}
+
+for system; do
+  echo "$system"
+  # Any small image tells.
+  if ! docker run --rm --platform "linux/${system#*/}" alpine:3 true 2> /dev/null; then
+    echo "  left out: Docker has no emulator for ${system#*/} here"
+    continue
+  fi
+  user=root
+  make "$system"
+  tmpfs=(--tmpfs "/home/noexec:noexec,mode=777")
+  for one in "${full[@]}"; do tmpfs+=(--tmpfs "/home/$one:exec,mode=777,size=${one#full}m"); done
+  begin $box "${tmpfs[@]}"
+  for user in root me; do works; done
+  user=closed refuses "can't write in"
+  user=noexec refuses "It doesn't run from"
+  for user in "${full[@]}"; do refuses "full\|No space left"; done
+  for user in root me; do
+    is_cut "whoever sent it ends" pkill -9 -f "ssh -F $folder/config"
+    # An emulated one doesn't show whose it is.
+    [[ ${system#*/} == "$(docker version -f '{{.Server.Arch}}')" ]] || continue
+    # shellcheck disable=SC2016 # that's for the container
+    is_cut "its sshd ends" docker exec $box sh -c 'for one in /proc/[0-9]*; do
+      case $(tr "\0" " " < $one/cmdline) in "sshd-session: '$user'"* | "sshd: '$user'"*) kill -9 ${one#/proc/} ;; esac; done 2> /dev/null'
+  done
+  docker rm -f $box > /dev/null
+  begin $box-closed --read-only --tmpfs /run/sshd --tmpfs /tmp
+  # For root the shell of Alpine doesn't know before it tries.
+  for user in root me; do refuses "write in\|Read-only"; done
+  docker rm -f $box-closed > /dev/null
+  docker rmi -f $box > /dev/null
+done

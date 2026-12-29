@@ -31,7 +31,7 @@ use objc2_app_kit::{
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
 
-pub use question::ask;
+pub use question::{ask, offer};
 pub use recorded::{is_heard, is_screen_watched};
 
 /// In the event that ends the user's session: why it does. One from the Dock doesn't say.

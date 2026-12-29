@@ -35,6 +35,7 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
 
     --host HOST [COMMAND...]                  any of these on another machine, by your ssh, if it has sofya too;
                                               alone, a tab that shows that machine
+    --host HOST install                       puts Sofya on that machine, a Linux one that has none, or brings a newer one
     relay               [--orders | --files | WINDOW]   for a program: what a window sends and takes, how all of them are,
                                               or files for this machine
 

@@ -38,6 +38,9 @@ as "sofya type -t $pane --enter --no-wait 'echo it-\$word'"
 said() { [[ $(as "sofya capture-pane -t $pane") == *it-stays* ]]; }
 until_it said
 echo "a session stays"
+# It says so before it looks for an ssh, which isn't here.
+went=$(as 'sofya --host nowhere install' 2>&1) || true
+[[ $went != *"came without"* ]] || { echo "$went" >&2; exit 1; }
 
 # A desktop that nobody sees, and a driver that needs no GPU. The driver is what the package recommends.
 fetch weston mesa-vulkan-drivers $ps

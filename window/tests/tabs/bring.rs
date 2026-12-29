@@ -1,0 +1,203 @@
+//! A machine that has no Sofya: the app offers to put it there, and goes on.
+
+use std::os::unix::fs::PermissionsExt as _;
+
+use super::{
+    far::{Machine, far, until},
+    *,
+};
+
+/// With a machine that says it's a Linux one, and has none of it. What the app brings is what the tests run.
+fn open(name: &str) -> (App, Machine) {
+    let (mut app, mut machines) = App::with_machines(name, &["box"]);
+    let kits = app.folder.join("kits");
+    let bin = app.folder.join("far/bin");
+    fs::create_dir(&kits).unwrap();
+    for (program, line) in [
+        (
+            "uname",
+            "case $1 in -s) echo Linux ;; -m) echo x86_64 ;; -n) echo box.garden ;; *) exec /usr/bin/uname \"$@\" ;; esac",
+        ),
+        ("id", "case $1 in -un) echo me ;; *) exec /usr/bin/id \"$@\" ;; esac"),
+        ("sha256sum", "exec /usr/bin/shasum -a 256 \"$@\""),
+        ("timeout", "shift; exec \"$@\""),
+    ] {
+        fs::write(bin.join(program), format!("#!/bin/sh\n{line}\n")).unwrap();
+        fs::set_permissions(bin.join(program), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let there = machines.remove(0);
+    let programs = there.home().join(".local/bin");
+    let made = app.folder.join("made");
+    fs::create_dir(&made).unwrap();
+    for program in ["sofya", "sofya-server"] {
+        fs::remove_file(programs.join(program)).unwrap();
+        let real = PathBuf::from(SOFYA).with_file_name(program);
+        fs::write(made.join(program), format!("#!/bin/sh\nexec {} \"$@\"\n", real.display())).unwrap();
+        fs::set_permissions(made.join(program), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let kit = kits.join("x86_64.tar.gz");
+    let packed =
+        Command::new("tar").arg("-czf").arg(&kit).arg("-C").arg(&made).args(["sofya", "sofya-server"]).status();
+    assert!(packed.unwrap().success());
+    let sum = Command::new("shasum").args(["-a", "256"]).arg(&kit).output().unwrap().stdout;
+    let sum = String::from_utf8(sum).unwrap();
+    fs::write(kits.join("about"), format!("100\nx86_64 {}\n", &sum[..64])).unwrap();
+    app.until_panes("it opens", &[1]);
+    app.until_the_shell_answers();
+    (app, there)
+}
+
+impl App {
+    fn says_yes(&self, yes: bool) {
+        let leave = self.folder.join("leave");
+        if yes {
+            fs::write(leave, "").unwrap();
+        } else {
+            let _ = fs::remove_file(leave); // there may be none
+        }
+        let _ = fs::remove_file(self.folder.join("asked"));
+    }
+
+    fn until_asked(&self) {
+        let asked = || fs::read_to_string(self.folder.join("asked")).unwrap_or_default();
+        let shows = || {
+            let mut line = Command::new(SOFYA);
+            line.args(["capture-pane", "-p", "-t", "%1"]).env("SOFYA_STATE_DIR", &self.folder);
+            format!("{}\n{}", asked(), String::from_utf8_lossy(&line.output().unwrap().stdout))
+        };
+        until("it asks", || asked() == "Put Sofya on box?", shows);
+    }
+
+    fn ssh_to(&mut self, there: &Machine) {
+        let machines = self.folder.join("far");
+        self.say(&format!("text FAR={0} {0}/bin/ssh box", machines.display()));
+        assert_eq!(self.place(), there.home());
+    }
+}
+
+fn has_it(there: &Machine) -> bool {
+    there.home().join(".local/bin/sofya").exists()
+}
+
+#[test]
+fn sofya_in_an_ssh_to_a_machine_that_has_none_puts_it_there_with_a_yes_and_goes_on() {
+    let (mut app, there) = open("bring");
+    app.ssh_to(&there);
+    app.says_yes(false);
+    app.say("text sofya");
+    app.until_asked();
+    assert_eq!(
+        fs::read_to_string(app.folder.join("enter")).unwrap(),
+        "Cancel",
+        "an Enter that was for the shell is a no"
+    );
+    assert_eq!(app.place(), there.home(), "with a no it's still the ssh");
+    assert_eq!((app.panes(), has_it(&there)), (vec![1], false));
+
+    app.says_yes(true);
+    app.say("text sofya");
+    app.until_asked();
+    app.until_panes("the tab is of that machine", &[far(1, 1)]);
+    assert_eq!(app.place(), there.home());
+    assert!(has_it(&there));
+    let left = fs::read_dir(there.home().join(".local/bin")).unwrap().count();
+    assert_eq!(left, 2, "nothing else is left there");
+    app.press("11 b", "control");
+    app.press("2 d", "");
+    app.until_panes("and the ssh is behind it", &[1]);
+    assert_eq!(app.place(), there.home());
+
+    // A newer app brings a newer one, once it goes there, and asks nothing.
+    let brought = there.home().join(".local/share/sofya/brought");
+    let old = fs::read_to_string(&brought).unwrap();
+    assert!(old.starts_with("100\n"), "{old}");
+    fs::write(&brought, old.replacen("100", "50", 1)).unwrap();
+    app.says_yes(false);
+    app.quit(); // which asks something else
+    let _ = fs::remove_file(app.folder.join("asked"));
+    app.process = App::start(&app.folder);
+    app.until_the_shell_answers();
+    app.say(&format!("text {SOFYA} --host box"));
+    until(
+        "the newer one is there",
+        || fs::read_to_string(&brought).unwrap() == old,
+        || fs::read_to_string(&brought).unwrap(),
+    );
+    assert!(!app.folder.join("asked").exists());
+}
+
+#[test]
+fn a_machine_by_its_name_gets_it_too_and_what_is_only_printed_brings_nothing() {
+    let (mut app, there) = open("bring-host");
+    app.says_yes(true);
+    app.ssh_to(&there);
+    app.say("text echo 'sh: sofya: command not found'");
+    app.say("text # sofya");
+    assert_eq!(app.place(), there.home());
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!((app.panes(), app.folder.join("asked").exists(), has_it(&there)), (vec![1], false, false));
+    app.say("text exit");
+    assert_eq!(app.place(), app.folder);
+
+    app.say(&format!("text {SOFYA} --host box"));
+    app.until_asked();
+    app.until_panes("a tab there", &[1, far(1, 1)]);
+    assert_eq!(app.place(), there.home());
+}
+
+/// As at the prompt of a container there, of another user or one ssh further: what was typed is for somewhere that this can't reach.
+#[test]
+fn a_prompt_of_another_machine_brings_no_question_about_this_one() {
+    let (mut app, there) = open("bring-prompt");
+    app.says_yes(true);
+    app.ssh_to(&there);
+    for prompt in ["me@3f2a9c1d0b7e:/# ", "root@box:~# "] {
+        app.say(&format!("text PS1='{prompt}'"));
+        assert_eq!(app.place(), there.home());
+        app.say("text sofya");
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(app.place(), there.home());
+        let asked = app.folder.join("asked").exists();
+        assert_eq!((app.panes(), asked, has_it(&there)), (vec![1], false, false), "{prompt}");
+    }
+
+    app.say("text PS1='me@box:~$ '");
+    assert_eq!(app.place(), there.home());
+    app.say("text sofya");
+    app.until_asked();
+    app.until_panes("that's this one", &[far(1, 1)]);
+
+    // Nor does the tab go there when it has one.
+    app.press("11 b", "control");
+    app.press("2 d", "");
+    app.until_panes("and the ssh is behind it", &[1]);
+    app.say("text PATH=/usr/bin:/bin PS1='root@3f2a9c1d0b7e:/# '");
+    assert_eq!(app.place(), there.home());
+    app.say("text sofya");
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.panes(), [1]);
+    app.say("text PS1='me@box:~$ '");
+    assert_eq!(app.place(), there.home());
+    app.say("text sofya");
+    app.until_panes("but from where it isn't in the PATH", &[far(1, 1)]);
+}
+
+/// What a `sofya` prints when it waits for the window, with no word in it, from a machine where a tab was before.
+#[test]
+fn a_machine_that_was_visited_and_has_none_any_more_prints_its_way_to_no_question() {
+    let (mut app, there) = open("bring-print");
+    app.says_yes(true);
+    app.ssh_to(&there);
+    app.say("text sofya");
+    app.until_asked();
+    app.until_panes("the tab is of that machine", &[far(1, 1)]);
+    app.press("11 b", "control");
+    app.press("2 d", "");
+    app.until_panes("and the ssh is behind it", &[1]);
+    fs::remove_file(there.home().join(".local/bin/sofya")).unwrap();
+    app.says_yes(true);
+    app.say("text printf '\\033]7501;state=clear:id=%s/come/\\007' sofya; echo 'sh: sofya: not found'");
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.place(), there.home());
+    assert_eq!((app.panes(), app.folder.join("asked").exists(), has_it(&there)), (vec![1], false, false));
+}

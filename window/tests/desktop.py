@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -37,7 +38,7 @@ DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
 # As the kernel numbers them.
 LEFT, MIDDLE = 0x110, 0x112
-ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS = 1, 15, 28, 29, 42, 56, 87, 105
+ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 105, 108
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
@@ -66,6 +67,12 @@ case $line in "env PATH="*) exec sh -c "$(echo "$line" | sed 's/^env PATH="[^"]*
 WITH_MOUSE = (
     r"(trap : INT; printf '\033[?1049h\033[?1000h\033[?1006h'; cat -v; printf '\033[?1006l\033[?1000l\033[?1049l')"
 )
+# And for one with no Sofya, which gets the one that the test has.
+BARE = """#!/bin/sh
+for line; do :; done
+export HOME={0}/bare PATH=/usr/bin:/bin SOFYA_STATE_DIR={0}/bare/state
+exec sh -c "$line"
+"""
 LAYOUT = "[Layout]\nLayoutList=br\nUse=true\n"
 
 
@@ -167,6 +174,7 @@ class Desk:
         (home / "bin/ssh").chmod(0o700)
         for name, program in (("sofya", "sofya-cli"), ("sofya-server", "sofya-server")):
             (home / "bin" / name).symlink_to(PROGRAMS / program)
+        self.env["SOFYA_KITS"] = str(self.pack())
         self.app = home / "installed/sofya"
         self.install()
         self.env["PATH"] = f"{home}/bin:{self.env['PATH']}"
@@ -189,6 +197,18 @@ class Desk:
         self.hands = Hands(home / "desk")
         if scale != 1:
             subprocess.run(["kscreen-doctor", f"output.1.scale.{scale}"], env=self.env, check=True, capture_output=True)
+
+    def pack(self) -> Path:
+        """What the app takes along for a machine that has none, as `tools/kits.sh` makes it."""
+        kits = self.home / "kits"
+        kits.mkdir()
+        for name, program in (("sofya", "sofya-cli"), ("sofya-server", "sofya-server")):
+            (kits / name).write_text(f'#!/bin/sh\nexec {PROGRAMS / program} "$@"\n')
+            (kits / name).chmod(0o755)
+        kit = kits / f"{os.uname().machine}.tar.gz"
+        subprocess.run(["tar", "-czf", kit, "-C", kits, "sofya", "sofya-server"], check=True)
+        (kits / "about").write_text(f"100\n{os.uname().machine} {hashlib.sha256(kit.read_bytes()).hexdigest()}\n")
+        return kits
 
     def install(self) -> None:
         """Puts the app in its place, or another one there, as an update does: what runs goes on without its file."""
@@ -635,6 +655,34 @@ def send_there(desk: Desk) -> None:
     desk.until("and the tab goes with its shell", lambda: not screen())
 
 
+def put_there(desk: Desk) -> None:
+    """A machine that has no Sofya gets it with a yes, which isn't what Enter says."""
+    bare = desk.home / "bare"
+    bare.mkdir()
+    ssh = desk.home / "bin/ssh"
+    before = ssh.read_text()
+    ssh.write_text(BARE.format(desk.home))
+    for keys, answer in (((ENTER,), "no"), ((ESCAPE,), "no"), ((DOWN, ENTER), "yes")):
+        asks = desk.run(str(PROGRAMS / "sofya"), "--host", "bare")
+        desk.until("it asks before it puts anything there", lambda: desk.windows("kdialog"))
+        time.sleep(0.7)
+        for key in keys:
+            desk.hands.press(key)
+        desk.until(f"a key says {answer}", lambda asks=asks: asks.poll() is not None)
+        if (asks.returncode == 0) != (answer == "yes") or any(bare.iterdir()) != (answer == "yes"):
+            sys.exit(f"{keys}: it said {asks.returncode}, and there is {[*bare.rglob('*')]}")
+        desk.come_back()
+    there = desk.env | {"SOFYA_STATE_DIR": str(bare / "state")}
+    ls = [bare / ".local/bin/sofya", "list-panes", "-a", "-F", "#{pane_id}"]
+    desk.until("and it's there", lambda: subprocess.run(ls, env=there, check=False, capture_output=True).stdout)
+    desk.hands.type("exit\n")
+    desk.until(
+        "the tab goes with its shell",
+        lambda: not subprocess.run(ls, env=there, check=False, capture_output=True).stdout,
+    )
+    ssh.write_text(before)
+
+
 def lose_bar(desk: Desk) -> None:
     hands, rows = desk.hands, desk.rows()
     hands.press(ALT, KEYS["1"])
@@ -717,6 +765,7 @@ def walk(desk: Desk) -> None:
         open_link,
         start_again,
         send_there,
+        put_there,
         lose_bar,
         quit_and_return,
     ):
@@ -822,7 +871,7 @@ def main() -> None:
             try:
                 walk(desk)
             finally:
-                for folder in ("state", "box"):
+                for folder in filter(lambda one: (desk.home / one).exists(), ("state", "box", "bare/state")):
                     desk.env["SOFYA_STATE_DIR"] = str(desk.home / folder)
                     for number in desk.panes("pane_id"):
                         desk.sofya("kill-window", "-t", number)

@@ -299,17 +299,26 @@ pub fn show_error(error: &str) {
 /// Asks, and waits for one of these answers. Enter is the first, and Escape none of them. It's the desktop's own box,
 /// by the program that it has for scripts.
 pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
+    show(question, details, answers, false)
+}
+
+/// The same. In one that `comes_by_itself` Enter is a no too.
+fn show(question: &str, details: &str, answers: &[&str], comes_by_itself: bool) -> Option<usize> {
     let [yes, others @ ..] = answers else { return None };
     let text = format!("{question}\n\n{details}");
     let mut kde = Command::new("kdialog");
     kde.args(["--title", "Sofya", "--yes-label", yes]);
     match others {
+        // Enter is the first button in each of its boxes. With the no there a yes would be the code 1, and so is an error, as an
+        // option that it doesn't know. So it's a list, and it prints what was chosen.
+        [] if comes_by_itself => kde.arg("--menu"),
         [] => kde.args(["--no-label", "Cancel", "--yesno"]),
         [no, ..] => kde.args(["--no-label", no, "--yesnocancel"]),
     };
-    kde.arg(plain(&text));
+    kde.arg(plain(&text)).args(comes_by_itself.then_some(["no", "Not Now", "yes", yes]).into_iter().flatten());
     let mut gnome = Command::new("zenity");
     gnome.args(["--question", "--no-markup", "--title", "Sofya", "--ok-label", yes, "--cancel-label", "Cancel"]);
+    gnome.args(comes_by_itself.then_some("--default-cancel"));
     gnome.args(others.iter().flat_map(|other| ["--extra-button", other])).arg("--text").arg(text);
     // Each on the desktop that it's of, first.
     let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
@@ -319,6 +328,7 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
         let said = String::from_utf8_lossy(&done.stdout);
         let other = others.iter().position(|other| said.trim() == *other).map(|index| index + 1);
         return match done.status.code() {
+            Some(0) if comes_by_itself && one.get_program() == "kdialog" => (said.trim() == "yes").then_some(0),
             Some(0) => Some(0),
             Some(1) if one.get_program() == "kdialog" && !others.is_empty() => Some(1),
             _ => other,
@@ -343,6 +353,13 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
         }
     });
     false
+}
+
+/// Asks something that comes by itself, maybe in the middle of what its user types, so Enter is a no. `tell` gets whether it's a yes,
+/// once there's an answer.
+pub fn offer(question: &str, details: &str, yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
+    let [question, details, yes] = [question, details, yes].map(ToOwned::to_owned);
+    thread::spawn(move || tell(show(&question, &details, &[&yes], true).is_some()));
 }
 
 #[cfg(test)]

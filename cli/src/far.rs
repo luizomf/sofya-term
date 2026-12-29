@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, Seek as _},
+    io::{self, Seek as _, Write as _},
     os::unix::{fs::OpenOptionsExt as _, process::CommandExt as _},
     path::Path,
     process::{self, Command, Stdio},
@@ -17,17 +17,23 @@ use sofya_panes::{
     text::{quote, words},
 };
 
-use crate::{Failure, drive, is_far, named, parse_with};
+use crate::{
+    Failure,
+    bring::{TO_REMOVE, Why, bring},
+    drive, help, is_far, named, parse_alone, parse_with,
+};
 
 /// Where `sofya` may be, for an ssh that runs a command and knows less than a shell there would: `~/.local/bin` first,
-/// and an app that nobody put in the `PATH` last.
-const PATH: &str =
-    "$HOME/.local/bin:$PATH:/Applications/Sofya.app/Contents/MacOS:$HOME/Applications/Sofya.app/Contents/MacOS";
+/// and an app that nobody put in the `PATH` last. The quotes end after a name since csh makes something of a colon there, and fish
+/// takes no braces.
+const PATH: &str = "\"$HOME/.local/bin:$PATH\"':/Applications/Sofya.app/Contents/MacOS:'\"$HOME/Applications/Sofya.app/Contents/MacOS\"";
 
-/// Runs what comes after `--host HOST` there, and only returns when that can't be, or when there's nothing after it and
-/// it's for the app to show that machine. ssh takes the place of this program: whoever ends it ends the ssh, and its code
-/// is the one of the command, or 255 when the ssh itself failed.
-pub fn run(words: &[OsString]) -> Result<Hop, Failure> {
+const INSTALL: &str = "install";
+
+/// Runs what comes after `--host HOST` there. It returns when that can't be, when there's nothing after it and it's for the app
+/// to show that machine, or None when it was about that machine and is done. Otherwise ssh takes the place of this program:
+/// whoever ends it ends the ssh, and its code is the one of the command, or 255 when the ssh itself failed.
+pub fn run(words: &[OsString]) -> Result<Option<Hop>, Failure> {
     let given = parse_with("sofya", words, "", "", &["host="])?;
     // Of two, one would be left out in silence.
     let before = &words[..words.len() - given.rest.len()];
@@ -40,8 +46,37 @@ pub fn run(words: &[OsString]) -> Result<Hop, Failure> {
         return Err(Failure::Usage("--host needs the name of a machine, as ssh knows it".into()));
     }
     let hop = Hop::to(host.as_ref());
-    let Some((name, arguments)) = given.rest.split_first() else { return Ok(hop) };
+    let Some((name, arguments)) = given.rest.split_first() else { return Ok(Some(hop)) };
+    if named(name)?.0 == INSTALL {
+        return install(hop, name, arguments).map(|()| None);
+    }
     Err(Failure::Other(format!("ssh: {}", prepare(hop, name, arguments)?.exec())))
+}
+
+/// Puts Sofya there, for whoever would rather not wait for the app to offer it.
+fn install(hop: Hop, name: &OsStr, arguments: &[OsString]) -> Result<(), Failure> {
+    // `sofya --host box i` is some other command that was cut short, or a slip.
+    if name != INSTALL {
+        let name = name.display();
+        return Err(Failure::Usage(format!(
+            "{name} may be install, which puts programs on a machine: write all of it"
+        )));
+    }
+    let mut out = io::stdout();
+    if arguments.first().is_some_and(|first| help::asks(first)) {
+        out.write_all(help::about(INSTALL).as_bytes())?;
+        return Ok(());
+    }
+    parse_alone(INSTALL, arguments, "", "")?;
+    let host = hop.host();
+    let (there, is_new) = bring(&[hop], &[], &[], &Why::Asked)?;
+    if !is_new {
+        writeln!(out, "{host}: this Sofya is there already, or a newer one")?;
+        return Ok(());
+    }
+    writeln!(out, "{host}: Sofya is there now, two programs in {}/.local/bin: sofya and sofya-server", there.home)?;
+    writeln!(out, "To take it out again, once its windows are over: {TO_REMOVE}")?;
+    Ok(())
 }
 
 fn prepare(hop: Hop, name: &OsString, arguments: &[OsString]) -> Result<Command, Failure> {
@@ -156,11 +191,16 @@ impl Hop {
 /// that begins here.
 #[must_use]
 pub fn ssh(way: &[Hop], more: &[OsString], first: &[OsString], words: &[OsString]) -> Command {
-    let mut line = OsString::from(format!("env PATH=\"{PATH}\" sofya"));
+    let mut line = OsString::from(format!("env PATH={PATH} sofya"));
     for word in words {
         line.push(" ");
         line.push(quote(word));
     }
+    through(way, more, first, line)
+}
+
+/// The same, for any line that a shell there understands.
+pub fn through(way: &[Hop], more: &[OsString], first: &[OsString], mut line: OsString) -> Command {
     let mut ssh = Command::new("ssh");
     let Some((near, others)) = way.split_first() else { return ssh };
     for (after, hop) in others.iter().rev().enumerate() {

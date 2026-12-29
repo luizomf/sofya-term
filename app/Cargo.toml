@@ -17,13 +17,17 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSOperation", "NSRunLoop", "NSString", "objc2-core-services"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder", "NSWorkspace"] }
+objc2-app-kit = { workspace = true, features = ["NSActionCell", "NSApplication", "NSButtonCell", "NSCell", "NSEvent", "NSGraphicsContext", "NSPanel", "NSResponder", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSDate", "NSError", "NSNotification", "NSRunLoop", "NSString", "NSTimer", "objc2-core-services"] }
 winit.workspace = true
 
 # It has to be on the main thread, where cargo's own tests aren't.
 [[test]]
 name = "opened"
+harness = false
+
+[[test]]
+name = "offer"
 harness = false
 
 [[test]]

@@ -829,6 +829,11 @@ impl TerminalWindow {
             // The last is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
+        // What the screen says may come before it's known that an ssh is in front.
+        let view = &mut self.tabs[tab].views[index];
+        if let Some(missing) = view.misses_sofya() {
+            teller(&self.proxy)(AppEvent::Missing(view.pane.number, missing));
+        }
         self.follow_sendings();
         None
     }

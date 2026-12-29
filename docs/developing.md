@@ -31,6 +31,7 @@ just test-slow                  # with the tmux and vim that are installed, 200 
 just test-desktop               # on Linux: the app itself, in a KWin that nobody sees
 just test-linux                 # the servers, the list and the commands, in Docker
 just test-packages              # what `just packages` made, in a clean container of each Debian, Ubuntu and Fedora that it's for
+just test-kits                  # what the app puts on other machines, on each system that people have there, and that a failure leaves nothing
 just test-far                   # the commands and the tabs of other machines: a real ssh to a container, and its link cut
 bench/letters.zsh               # in this terminal and in another, side by side
 python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals

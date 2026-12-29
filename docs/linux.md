@@ -41,9 +41,17 @@ A link into `target` is still a copy for trying things out, with the sessions of
 shells that you work in. The entry for the menu and the icon are in `tools/linux`, and both have to be
 called `io.github.luizomf.sofya-term`, or the desktop doesn't know whose the windows are.
 
-**A machine with no desktop** needs only the server and the commands, for [a window of another one](using.md#other-machines) to show
-its shells: `cargo build --release -p sofya-cli -p sofya-server`, and `sofya-cli` goes in `~/.local/bin` as `sofya`, with `sofya-server` beside it.
-Nothing has to run there meanwhile. A shell stays when the ssh that began it is gone, and also when a job of systemd began it.
+**A machine with no desktop**, such as a server, needs only the server and the commands, for [a window of another
+one](using.md#other-machines) to show its shells. The app puts them there itself: type `sofya` at the end of an ssh, and
+say yes. `just kits` makes what it takes along, in `target/kits`: two programs for each kind of processor, linked with all that they need, so
+the same ones run on any distribution. Those were tried on Debian 12 and 13, Ubuntu 22.04 and 24.04, Fedora and Alpine, as root and as another user, on ARM and
+on an emulated x86-64: `just test-kits`. To build them there instead: `cargo build --release -p sofya-cli -p sofya-server`, and `sofya-cli`
+goes in `~/.local/bin` as `sofya`, with `sofya-server` beside it.
+
+Nothing has to run there meanwhile. A shell stays when the ssh that began it is cut or logs out, and also when a job of systemd began it.
+Debian, Ubuntu and Fedora come that way. Where an administrator had logind end all that a user leaves behind (`KillUserProcesses=yes` in
+`logind.conf`), the shells go with the logout, as those of tmux do, but not root's. There `loginctl enable-linger`, once, as that
+user and before the first window, keeps them; where that's refused, `sudo loginctl enable-linger NAME`.
 
 ## Keys
 

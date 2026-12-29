@@ -3,6 +3,7 @@
 //!
 //! The names and the options are tmux's, since those are the ones that everyone knows.
 
+mod bring;
 mod come;
 mod drive;
 mod far;
@@ -24,6 +25,7 @@ use std::{
     process::ExitCode,
 };
 
+pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, look_at, renew};
 pub use come::receive;
 use drive::{capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
@@ -121,7 +123,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 24] = [
+const COMMANDS: [(&str, &str, Command); 25] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -145,6 +147,7 @@ const COMMANDS: [(&str, &str, Command); 24] = [
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
     ("list-keys", "lsk", list_keys),
+    ("install", "", install),
     ("relay", "", relay),
 ];
 
@@ -231,7 +234,8 @@ pub fn run(words: &[OsString]) -> Outcome {
     };
     let done = if is_far(name) {
         match far::run(words) {
-            Ok(hop) => return Outcome::Visit(hop),
+            Ok(Some(hop)) => return Outcome::Visit(hop),
+            Ok(None) => Ok(None),
             Err(failure) => Err(failure),
         }
     } else {
@@ -315,6 +319,11 @@ fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Re
     }
     let name = name.display();
     Err(Failure::Usage(format!("{name} may be {long}, which ends a shell: write all of it, or say which one with -t")))
+}
+
+/// It's for another machine: see `far.rs`. Here whoever types this has it already.
+fn install(_: &List, _: &[OsString]) -> Done {
+    Err(Failure::Usage("install is for another machine, as in sofya --host HOST install".into()))
 }
 
 fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {

@@ -233,6 +233,11 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
     ask(question, details, &[yes]).is_some()
 }
 
+/// Asks something that comes by itself, maybe in the middle of what its user types, so Enter is a no. `tell` gets whether it's a yes.
+pub fn offer(question: &str, details: &str, yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
+    tell(sofya_app::offer(question, details, yes));
+}
+
 /// The window's own, which shows through the bar.
 fn background() -> Retained<NSColor> {
     let [red, green, blue] = settings::now().theme.colors.background.map(|level| f64::from(level) / 255.0);

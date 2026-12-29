@@ -30,15 +30,16 @@ impl Default for Typed {
 }
 
 impl Typed {
-    /// Takes note of what goes to the program, which `front` tells.
-    pub fn note(&mut self, request: &Request, now: Instant, front: impl FnOnce() -> Option<u32>) {
+    /// Takes note of what goes to the program, which `front` tells. Whether that sends a line that runs the command.
+    pub fn note(&mut self, request: &Request, now: Instant, front: impl FnOnce() -> Option<u32>) -> bool {
         match request {
             Request::Text(text) if !text.contains(char::is_control) => self.add(text),
             // A clipboard has what any program put there.
             Request::Text(_) | Request::Paste(_) | Request::PasteAnyway(_) => self.line = None,
-            Request::Key(key) if key.action != Action::Release => self.press(key, now, front),
+            Request::Key(key) if key.action != Action::Release => return self.press(key, now, front),
             _ => {}
         }
+        false
     }
 
     /// Whether a line that was sent to the program `front` ran the command, a moment ago at most. What's typed after it changes
@@ -56,12 +57,13 @@ impl Typed {
         }
     }
 
-    fn press(&mut self, key: &Key, now: Instant, front: impl FnOnce() -> Option<u32>) {
+    fn press(&mut self, key: &Key, now: Instant, front: impl FnOnce() -> Option<u32>) -> bool {
         let is_plain = !key.ctrl && !key.alt;
         match key.code.as_str() {
             "Enter" | "NumpadEnter" => {
                 if self.line.replace(String::new()).is_some_and(|line| names(&line)) {
                     self.named = Some((now, front()));
+                    return true;
                 }
             }
             "KeyC" | "KeyU" if key.ctrl => self.line = Some(String::new()),
@@ -76,6 +78,7 @@ impl Typed {
                 _ => self.line = None, // it may have brought back an older line, or moved in this one
             },
         }
+        false
     }
 }
 

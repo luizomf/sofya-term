@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
+mod bring;
 mod calls;
 mod come;
 mod conversations;
@@ -124,7 +125,7 @@ impl App {
         let far = folder.join("far");
         let path =
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
-        sofya.env("FAR", far).env("PATH", path.unwrap());
+        sofya.env("FAR", far).env("PATH", path.unwrap()).env("SOFYA_KITS", folder.join("kits"));
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
         sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped())).unwrap()
     }

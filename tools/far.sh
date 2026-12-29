@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 tools/linux.sh build
 folder=$(mktemp -d)
 box=sofya-far-$$
-trap 'docker rm -f "$box" >/dev/null 2>&1; [[ ! -e $folder/pid ]] || kill "$(<"$folder/pid")"; rm -rf "$folder"' EXIT
+trap 'docker rm -f "$box" "$box-bare" >/dev/null 2>&1; [[ ! -e $folder/pid ]] || kill "$(<"$folder/pid")"; rm -rf "$folder"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/host"
 # `$folder/here` says which test is this machine now.
@@ -52,9 +52,40 @@ docker run -d --rm --init --name "$box" -p 127.0.0.1::22 -p 127.0.0.1::2222 -v "
     ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/second
     /usr/sbin/sshd -p 2222 -f /dev/null -o HostKey=/etc/ssh/second -o PidFile=none -o PasswordAuthentication=no
     exec /usr/sbin/sshd -D -e -o MaxStartups=100 -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null
+# One more, with no Sofya, whose prompts say who and where, as those of Debian do. What it gets is packed as `kits.sh` does.
+docker run -d --rm --init --name "$box-bare" --hostname bare -p 127.0.0.1::22 -e KEY="$(<"$folder/key.pub")" alpine:3 sh -euc '
+  apk add -q --no-cache bash openssh-server
+  ssh-keygen -q -A
+  adduser -D -s /bin/bash me
+  passwd -q -u me 2>/dev/null || sed -i "s/^me:!/me:*/" /etc/shadow
+  sed -i "s|^\(root:.*:\).*|\1/bin/bash|" /etc/passwd
+  mkdir /keys && echo "$KEY" > /keys/all
+  for home in /root /home/me; do echo "PS1=\"\\u@\\h:\\w\\$ \"" > $home/.bash_profile; done
+  exec /usr/sbin/sshd -D -e -o AuthorizedKeysFile=/keys/all -o PermitRootLogin=yes -o PasswordAuthentication=no' >/dev/null
+mkdir "$folder/kits"
+docker exec "$box" sh -c 'mkdir /kit && cp /target/release/sofya-cli /kit/sofya && cp /target/release/sofya-server /kit/ && tar -cz -C /kit sofya sofya-server' \
+  > "$folder/kits/kit"
+for kind in x86_64 aarch64; do cp "$folder/kits/kit" "$folder/kits/$kind.tar.gz"; done # it's for this one, whichever that is
+sum=$(shasum -a 256 "$folder/kits/kit" | cut -d ' ' -f 1)
+printf '%s\n' 100 "x86_64 $sum" "aarch64 $sum" > "$folder/kits/about"
 port=$(docker port "$box" 22/tcp | sed -n '1s/.*://p')
+bare=$(docker port "$box-bare" 22/tcp | sed -n '1s/.*://p')
 second=$(docker port "$box" 2222/tcp | sed -n '1s/.*://p')
 cat > "$folder/config" <<CONFIG
+Host bare
+  User root
+Host bare-me
+  User me
+Host bare bare-me
+  HostName 127.0.0.1
+  HostKeyAlias bare
+  Port $bare
+  IdentityFile $folder/key
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile $folder/known
+  StrictHostKeyChecking accept-new
+  LogLevel ERROR
 Host bash-second
   Port $second
   User bash
@@ -93,6 +124,10 @@ for _ in {1..120}; do
   sleep 0.5
 done
 "$folder/ssh" fish true
+for _ in {1..120}; do
+  "$folder/ssh" bare true 2>/dev/null && break
+  sleep 0.5
+done
 cargo build --quiet --locked --workspace
 export SOFYA_TEST_SSH=$folder
 cargo test --quiet --locked -p sofya-cli --test commands -- --include-ignored --nocapture "${@:-far::}"

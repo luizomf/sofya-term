@@ -5,6 +5,7 @@ mod come;
 mod going;
 mod leaving;
 mod machines;
+mod offer;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use come::Word;
 use machines::{Then, Wait};
+use offer::Offer;
 use rustix::process::{Pid, getppid};
 use sofya_cli::Hop;
 use sofya_kernel::{Changes, Notices};
@@ -140,6 +143,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         keeper: None,
         list,
         waiting: HashMap::new(),
+        offered: vec![],
         stays: stays(),
         build: Build::this()?,
         proxy: events.create_proxy(),
@@ -174,6 +178,8 @@ struct App {
     list: Shells,
     /// What other machines are about to answer, by the number that comes with it.
     waiting: HashMap<u64, Wait>,
+    /// What the user was asked about a machine that has no Sofya.
+    offered: Vec<Offer>,
     /// None while another app writes down how its windows are, or when this one gave way to a new build.
     keeper: Option<Keeper>,
     stays: bool,
@@ -793,7 +799,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Link(link, News::Asks { token, ssh }) => {
                 let from = self.tabs().flat_map(|tab| &tab.views).find(|view| view.hears(link));
                 let from = from.map(|view| view.pane.number);
-                let went = from.map_or(Ok(()), |from| self.come(events, from, token, ssh.as_deref()));
+                let went = from.map_or(Ok(()), |from| self.come(events, from, Word::Token(token), ssh.as_deref()));
                 self.settle(events, went);
             }
             AppEvent::Link(link, news) => {
@@ -812,6 +818,14 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Far(told) => self.hear_far(events, told),
+            AppEvent::Missing(from, missing) => {
+                let went = self.come_to_nobody(events, from, missing);
+                self.settle(events, went);
+            }
+            AppEvent::Answered(way, is_yes) => {
+                let went = self.hear_answer(&way, is_yes);
+                self.settle(events, went);
+            }
             AppEvent::Agent(pane, Some(heard)) => self.hear_agent(pane, Some(heard)),
             AppEvent::Agent(pane, None) => {
                 self.followed.remove(&pane);

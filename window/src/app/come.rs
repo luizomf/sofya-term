@@ -8,7 +8,7 @@
 
 use std::ffi::OsString;
 
-use sofya_cli::{Hop, Order};
+use sofya_cli::{Beginning, Hop, Order};
 use sofya_panes::{Pane, last, readable};
 use winit::event_loop::ActiveEventLoop;
 
@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     far::{Far, machine_of},
+    missing::Missing,
     tab::Tab,
 };
 
@@ -25,9 +26,28 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Asker {
     from: u32,
-    token: String,
+    word: Word,
     /// Through an ssh that runs in it, or else in a shell of that machine that shows here.
     by_ssh: bool,
+}
+
+/// What was heard from there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Word {
+    /// What the `sofya` that waits there calls itself.
+    Token(String),
+    /// Nothing of a `sofya`: the shell knows of none. See `offer.rs`.
+    Nobody(Missing),
+}
+
+impl Asker {
+    /// What the shell said, when there was no `sofya` to answer.
+    pub(super) const fn to_nobody(&self) -> Option<&Missing> {
+        match &self.word {
+            Word::Token(_) => None,
+            Word::Nobody(missing) => Some(missing),
+        }
+    }
 }
 
 /// Nobody has to know: it was no more than a word on a screen. Who typed it waits there, and says what may be wrong.
@@ -41,7 +61,7 @@ impl App {
         &mut self,
         events: &ActiveEventLoop,
         from: u32,
-        token: String,
+        word: Word,
         ssh: Option<&[OsString]>,
     ) -> Outcome<()> {
         // One at a time, or a file with many of these would begin as many.
@@ -51,7 +71,7 @@ impl App {
             return Ok(());
         }
         let hop = ssh.and_then(Hop::of);
-        let asker = Asker { from, token, by_ssh: hop.is_some() };
+        let asker = Asker { from, word, by_ssh: hop.is_some() };
         let Some(hop) = hop else { return self.receive(events, machine_of(from), asker) };
         let mut way = self.list.way(from).unwrap_or_default();
         way.push(hop);
@@ -59,7 +79,10 @@ impl App {
             give_up("nobody typed sofya there, and no tab went that way before");
             return Ok(());
         }
-        let visit = self.list.visit_machine(way)?;
+        let visit = match asker.to_nobody() {
+            None => self.list.visit_machine(way)?,
+            Some(missing) => self.list.look_at(way, missing.prompt.clone())?,
+        };
         self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None });
         Ok(())
     }
@@ -90,7 +113,9 @@ impl App {
             None => last(there()).or_else(|| there().next()).map(|pane| pane.number),
         };
         let Some(there) = machine else {
-            return match sofya_cli::receive(self.list.here(), &asker.token, last.is_none()) {
+            // An ssh to this machine, where the shell didn't find what runs here.
+            let Word::Token(word) = &asker.word else { return Ok(()) };
+            return match sofya_cli::receive(self.list.here(), word, last.is_none()) {
                 Ok(pane) => self.turn(events, pane.or(last), &asker),
                 Err(why) => {
                     give_up(&why.to_string());
@@ -98,7 +123,11 @@ impl App {
                 }
             };
         };
-        let order = Order::Come { token: asker.token.clone(), begins: last.is_none() };
+        let order = match (&asker.word, last) {
+            (Word::Token(word), last) => Order::Come { token: word.clone(), begins: last.is_none() },
+            (Word::Nobody(_), None) => Order::Begin(Beginning::default()),
+            (Word::Nobody(_), last) => return self.turn(events, last, &asker),
+        };
         let id = self.list.ask(Far::any_of(there), |_| order)?;
         self.waiting.insert(id, Wait { machine, then: Then::Turn(asker, last), caller: None });
         Ok(())

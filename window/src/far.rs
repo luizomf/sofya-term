@@ -38,7 +38,7 @@ use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Status};
 
-use crate::{Outcome, open::open};
+use crate::{Outcome, missing::Prompt, open::open};
 pub use courier::{Courier, Load};
 pub use page::Page;
 use page::{Port, Shared};
@@ -115,8 +115,29 @@ pub enum Told {
     /// Something changed in one of them, or in the way to it.
     Listed,
     /// How this visit went: the number of the machine, or None if it's this one.
-    Arrived(u64, Result<Option<u32>, String>),
+    Arrived(u64, Result<Option<u32>, NoWay>),
     Answered(Answer),
+}
+
+/// Why nobody got to a machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoWay {
+    pub said: String,
+    /// When the way is a good one, and only Sofya isn't at the end of it.
+    pub bare: Option<Box<Bare>>,
+}
+
+impl<T: Into<String>> From<T> for NoWay {
+    fn from(said: T) -> Self {
+        Self { said: said.into(), bare: None }
+    }
+}
+
+/// A machine that has no Sofya, and may have it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bare {
+    pub way: Vec<Hop>,
+    pub there: sofya_cli::There,
 }
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
@@ -181,6 +202,9 @@ struct Machine {
     owed: BTreeMap<u64, Order>,
     #[serde(skip)]
     reach: Reach,
+    /// This app saw whether the Sofya there, if it brought it, is as new as its own.
+    #[serde(skip)]
+    is_renewed: bool,
 }
 
 /// How things are with the ssh that follows it.
@@ -376,6 +400,21 @@ impl Far {
     pub fn visit(&self, way: Vec<Hop>) -> u64 {
         let visit = next();
         follower::visit(self.clone(), way, visit);
+        visit
+    }
+
+    /// Goes to a machine where the shell found no Sofya, at this prompt, if that's the one at the end of this way and it's there
+    /// all the same. The answer is that of `visit`.
+    pub fn look_at(&self, way: Vec<Hop>, prompt: Option<Prompt>) -> u64 {
+        let visit = next();
+        follower::look_at(self.clone(), way, prompt, visit);
+        visit
+    }
+
+    /// Puts Sofya on this machine, and then goes there. The answer is the same.
+    pub fn bring(&self, bare: Bare) -> u64 {
+        let visit = next();
+        follower::bring(self.clone(), bare, visit);
         visit
     }
 

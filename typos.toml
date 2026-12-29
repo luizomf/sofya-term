@@ -5,6 +5,8 @@ extend-exclude = ["bench/results.jsonl", "licenses"]
 [default.extend-words]
 # A field of macOS's mach_timebase_info.
 numer = "numer"
+# What a shell says in Portuguese.
+comando = "comando"
 
 [default.extend-identifiers]
 # A rule of Ruff.

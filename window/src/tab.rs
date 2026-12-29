@@ -5,6 +5,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use sofya_cli::Hop;
 use sofya_panes::{Pane, session};
 use winit::window::WindowId;
 
@@ -14,6 +15,7 @@ use crate::{
     far::{self, Told, machine_of},
     keys::Shortcut,
     link::News,
+    missing::Missing,
     notice::Room,
     panel::Found,
     quit::Fate,
@@ -53,6 +55,10 @@ pub enum AppEvent {
     Folders(WindowId, Found),
     /// By another machine, or on the way to it.
     Far(Told),
+    /// Somebody typed `sofya` in this pane, at the end of an ssh, and there's none there.
+    Missing(u32, Missing),
+    /// Whether its user wants it at the end of this way.
+    Answered(Vec<Hop>, bool),
     /// The user dragged these into the window.
     Dropped(WindowId, Vec<Piece>),
     /// What another program copied or selected, for this place in the window, from one that took its time.

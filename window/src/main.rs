@@ -29,6 +29,7 @@ mod limiter;
 mod link;
 mod listing;
 mod memory;
+mod missing;
 mod naming;
 mod notice;
 mod open;

@@ -36,7 +36,7 @@ python:
 # ShellCheck doesn't read zsh, which gets its own look at the syntax.
 [private]
 shell:
-    @shellcheck --format gcc bench/*.sh tools/*.sh tools/linux/*.sh .githooks/*
+    @shellcheck --format gcc bench/*.sh cli/src/*.sh tools/*.sh tools/linux/*.sh .githooks/*
     @for file in bench/*.zsh; do zsh -n "$file" || exit; done
 
 # Among other things, that an action from outside is pinned by its commit, and that no job may do more than it has to.
@@ -81,6 +81,14 @@ test-slow:
 # target/Sofya.app, to open from the Dock
 app:
     tools/bundle.sh
+
+# target/kits: the server and the commands for any Linux, which the app puts on machines that have none
+kits:
+    tools/kits.sh
+
+# Those, by a real ssh, on what people have on a server, on both kinds of processor: installed, used and removed, and cut halfway
+test-kits: kits
+    tools/there.sh
 
 # target/packages, a .deb and a .rpm, in Docker, for each Debian, Ubuntu and Fedora still in support
 packages:

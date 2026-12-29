@@ -253,6 +253,39 @@ program do is in [Permissions](permissions.md#typing-in-other-windows).
 
 ## Other machines
 
+Go there as you always do, and type `sofya`:
+
+```sh
+ssh studio
+sofya
+```
+
+The tab goes on with that machine, as if you sat at it, and what you run there stays when the network goes, when you quit, and when your
+laptop sleeps.
+
+**If it's a Linux machine that has no Sofya**, the app asks whether to put it there. It says which machine that is, who you are
+there and what goes where, and with a yes you're in, some seconds later. A small server is enough: it takes no desktop, no root and
+no package, and nothing runs there before you open a window. What goes there are two programs, in `~/.local/bin`, 5 MB in all, for x86-64
+or ARM. They came with the app, and a newer app brings newer ones once it goes there, without asking again. What runs keeps the one that
+it began with. [What that yes means](permissions.md#sofya-on-another-machine).
+
+- The question may come while you type something else, so Enter is a no, as Escape is. The yes takes a click, or `Command Enter`. On KDE it's a list,
+  where you choose it.
+- It comes when you typed `sofya` in an ssh of a tab of here, letter by letter, and the shell there knows of none. A paste or a line of the
+  history doesn't count, as [below](#where-you-typed-it).
+- The app goes there by itself, by the same ssh, to look and to put it there. That takes a key, as nobody would see a question for a password. Where
+  ssh wants a password, `sofya --host studio install` puts it there with no question from the app, and asks for the password in your terminal. It's also what a
+  script takes.
+- The app goes where your ssh goes, as the user of that ssh. At the prompt of a container there, of another user (`su`, `sudo -i`) or one ssh further
+  it says so, asks nothing, and the tab stays. It goes by a prompt such as `me@studio:~$`. One with no user and machine can't tell, so read who and
+  where the question says.
+- To take it out again, end its windows first, as with `sofya kill-session -t NAME`. Then, there:
+  `rm -rf ~/.local/bin/sofya ~/.local/bin/sofya-server ~/.local/share/sofya ~/.local/state/sofya`
+- One that came another way, as with a package, or that somebody changed, stays as it is: update it as you installed it. On a Mac it's the app that
+  has to be there.
+- What you left there is in `sofya ls`, typed there or as `sofya --host studio ls`. As root on some systems, such as Debian and Alpine, or in a shell that
+  was open before, `~/.local/bin` isn't in the `PATH`: there it's `~/.local/bin/sofya`. The app finds it all the same.
+
 `--host` runs a command on another machine, which has its own sessions:
 
 ```sh
@@ -265,7 +298,7 @@ sofya --host studio wait-window -t %17                # Control C gives it up th
 It goes by the `ssh` that you have, with the names, the keys and the rest of your `~/.ssh/config`, and opens no port, unless you
 [click on a page of that machine](#a-page-that-another-machine-has-for-itself). What
 you type arrives as you typed it, quotes and line breaks included, and it prints and leaves there as it would here. 127
-says that there's no `sofya` on that machine. 255 is ssh's own code, for when it doesn't get there or the network is gone for 15
+says that there's no `sofya` on that machine, and `sofya --host studio install` puts it there. 255 is ssh's own code, for when it doesn't get there or the network is gone for 15
 seconds: nobody knows then whether the command ran, and trying again may do it twice. Look first, with `ls` or `capture-pane`.
 
 Alone, `sofya --host studio` opens a tab that shows that machine: the window where you were last there, or a new one. From
@@ -273,13 +306,13 @@ then on that tab is of that machine, as if you sat at it. Its new windows and th
 same folder, and get what you type before that machine answers; names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
 that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
 
-Or go there as you always did, with `ssh studio`, and type `sofya` at that prompt. The tab goes on with that machine, by the way that this ssh took, options and
+With `ssh studio`, and `sofya` typed at that prompt, the tab goes on with that machine, by the way that this ssh took, options and
 all, and a new window begins in the folder where you typed it. `Control B`, `d` brings you back to the prompt of the ssh, which was
 out of sight and in no list meanwhile. It ends with its ssh, or with the tab. From a tab of `studio` an `ssh` to a third machine does the
 same, one step further, and one back to where you are makes the tab one of here again. In an ssh, `sofya attach -t NAME` and
 `sofya new -s NAME` say which session you want there. In another terminal it tells you to use `--host`.
 
-The first time that a tab goes to a machine this way, type `sofya` out, at the keyboard: Sofya goes by the keys that you pressed, since that machine
+<a id="where-you-typed-it"></a>The first time that a tab goes to a machine this way, type `sofya` out, at the keyboard: Sofya goes by the keys that you pressed, since that machine
 could print the same by itself. If it came from the history, a completion, an alias or a paste, `sofya` says so after 3 seconds, and goes on once you
 type it there and press Enter. So it does when the line began with a key that a program took by itself, as the `q` that leaves a pager, or
 after an Escape. Any of those does it from then on, by the same ssh, and `sofya --host` always does.
@@ -319,7 +352,7 @@ sees that screen from here, so a window that `--host` and a command open there d
   there, and the window begins 2 seconds later without the answer.
 - The first time that a program there wants your Documents, for instance, macOS asks on the screen of that Mac.
 - On a Linux where `KillUserProcesses=yes` (see `logind.conf`), logging out ends every window that began by ssh. Few come that way.
-  With `loginctl enable-linger` they stay.
+  With `loginctl enable-linger` they [stay](linux.md#install).
 
 ## The panel
 

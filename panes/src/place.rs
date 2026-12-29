@@ -23,6 +23,12 @@ const ELSEWHERE: &str = "SOFYA_STATE_DIR";
 /// For this program.
 static DIRECTORY: LazyLock<&str> = LazyLock::new(|| own_program().map_or(INSTALLED, |program| directory(&program)));
 
+/// Whether this is the copy that its user works with, and not one that somebody tries.
+#[must_use]
+pub fn is_installed() -> bool {
+    *DIRECTORY == INSTALLED
+}
+
 /// This program, wherever it really is, whatever link it was started by.
 ///
 /// An update may have put another file in the place of the one that runs. Then it's that one.

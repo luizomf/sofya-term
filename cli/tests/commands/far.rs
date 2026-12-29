@@ -28,16 +28,16 @@ use super::*;
 /// With all that a shell on the way could take for something else.
 const ODD: &str = "it's \"$HOME\" $(touch never) `touch never` \\ \\\\ 'a\\'b' * ~ !! ; & | # %\n\ttwo é \u{1f980}";
 
-struct Far {
+pub struct Far {
     near: Home,
     /// Of the machine, when a folder is all that it is.
-    folder: Option<Home>,
+    pub(super) folder: Option<Home>,
     /// Where the `ssh` is.
     bin: PathBuf,
 }
 
 impl Far {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let near = Home::new(&format!("{name}-n"));
         if let Some(bin) = env::var_os("SOFYA_TEST_SSH") {
             return Self { near, folder: None, bin: bin.into() };
@@ -59,7 +59,7 @@ impl Far {
     }
 
     /// Those there are, each with the shell that it's named after.
-    fn hosts(&self) -> Vec<&'static str> {
+    pub(super) fn hosts(&self) -> Vec<&'static str> {
         let is_here = |shell: &&str| finish(Command::new("which").arg(shell)).status.success();
         ["bash", "zsh", "fish"].into_iter().filter(|shell| self.folder.is_none() || is_here(shell)).collect()
     }
@@ -74,11 +74,11 @@ impl Far {
         command
     }
 
-    fn command(&self, host: &str, line: &[&str]) -> Command {
+    pub(super) fn command(&self, host: &str, line: &[&str]) -> Command {
         self.prepare(self.near.command(None, &[&["--host", host], line].concat()))
     }
 
-    fn run(&self, host: &str, line: &[&str]) -> Result<String, (i32, String)> {
+    pub(super) fn run(&self, host: &str, line: &[&str]) -> Result<String, (i32, String)> {
         said(finish(&mut self.command(host, line)))
     }
 

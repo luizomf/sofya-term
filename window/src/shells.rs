@@ -19,8 +19,9 @@ use sofya_wire::{Status, VERSIONS};
 use crate::{
     Outcome,
     calls::{self, Heard},
-    far::{self, Courier, Does, Far, Known, Load, Page, Pipe, Told, Verdict, machine_of},
+    far::{self, Bare, Courier, Does, Far, Known, Load, Page, Pipe, Told, Verdict, machine_of},
     link::{Link, News, Shared},
+    missing::Prompt,
     sessions::folder_in_sight,
     visits::Visits,
 };
@@ -99,6 +100,16 @@ impl Shells {
     /// Goes to a machine: see `Far::visit`.
     pub fn visit_machine(&self, way: Vec<Hop>) -> Outcome<u64> {
         Ok(self.far()?.visit(way))
+    }
+
+    /// The same for one where the shell found no Sofya, at this prompt.
+    pub fn look_at(&self, way: Vec<Hop>, prompt: Option<Prompt>) -> Outcome<u64> {
+        Ok(self.far()?.look_at(way, prompt))
+    }
+
+    /// Puts Sofya on this machine, and then goes there, as `visit_machine`.
+    pub fn bring(&self, bare: Bare) -> Outcome<u64> {
+        Ok(self.far()?.bring(bare))
     }
 
     /// Has each machine, this one too, know which of its windows have a tab, so that nobody ends one, and which are `covered`.

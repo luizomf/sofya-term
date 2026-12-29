@@ -14,13 +14,14 @@ use std::{
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use sofya_cli::{Answer, BEAT, Hop, News, Order, ssh};
+use sofya_cli::{Answer, BEAT, Hop, News, Order, There, Why, can_bring, can_go, ssh};
 
 use super::{
-    Far, Machine, NOBODY, Pace, Place, Reach, Told, key, next,
-    pipe::{last_words, refusal},
+    Bare, Far, Machine, NOBODY, NoWay, Pace, Place, Reach, Told, key, next,
+    pipe::{NOT_FOUND, last_words, refusal},
     place, say, share, sweep, weigh,
 };
+use crate::missing::Prompt;
 
 /// How long to wait before each try, and from then on the last.
 const WAITS: [Duration; 4] =
@@ -68,7 +69,56 @@ pub fn visit(far: Far, way: Vec<Hop>, visit: u64) {
         thread::Builder::new().name("machine".into()).spawn(move || follower.arrive(nudge, visit))
     });
     if let Err(error) = went {
-        tell(Told::Arrived(visit, Err(error.to_string())));
+        tell(Told::Arrived(visit, Err(error.to_string().into())));
+    }
+}
+
+/// Looks first which machine that is, and who this ssh is there: a prompt of another is of somewhere that this doesn't get to.
+pub fn look_at(far: Far, way: Vec<Hop>, prompt: Option<Prompt>, visit: u64) {
+    before(far, way, visit, move |way| {
+        let there = sofya_cli::look_at(way, &super::more())?;
+        match prompt.filter(|prompt| !there.is_called(&prompt.user, &prompt.machine)) {
+            Some(prompt) => Err(not_there(&prompt, &there, way).into()),
+            None if there.has_one() => Ok(()),
+            None => Err(bare(way, there)),
+        }
+    });
+}
+
+fn not_there(prompt: &Prompt, there: &There, way: &[Hop]) -> String {
+    let host = way.last().map_or_default(Hop::host);
+    format!(
+        "You typed sofya at {prompt}, and the ssh in this window goes to {there}. Sofya goes by that ssh, so not into a container, to \
+         another user or one ssh further. Nothing changed. To go to {there}: sofya --host {host}"
+    )
+}
+
+/// Puts Sofya there first, if it's still the machine that its user said yes to.
+pub fn bring(far: Far, Bare { way, there }: Bare, visit: u64) {
+    before(far, way, visit, move |way| {
+        sofya_cli::bring(way, &super::more(), &[], &Why::Agreed(there)).map(drop).map_err(NoWay::from)
+    });
+}
+
+/// Goes there after this, if that went well.
+fn before(far: Far, way: Vec<Hop>, visit: u64, first: impl FnOnce(&[Hop]) -> Result<(), NoWay> + Send + 'static) {
+    let tell = far.tell.clone();
+    let goes = move || match first(&way) {
+        Ok(()) => self::visit(far, way, visit),
+        Err(why) => (far.tell)(Told::Arrived(visit, Err(why))),
+    };
+    if let Err(error) = thread::Builder::new().name("before".into()).spawn(goes) {
+        tell(Told::Arrived(visit, Err(error.to_string().into())));
+    }
+}
+
+/// Of a machine that has no Sofya that runs: its user may want it there, if this can put it there.
+fn bare(way: &[Hop], there: There) -> NoWay {
+    match can_go(&there) {
+        Ok(()) => {
+            NoWay { said: format!("there's no Sofya on {there}"), bare: Some(Bare { way: way.to_vec(), there }.into()) }
+        }
+        Err(why) => why.into(),
     }
 }
 
@@ -135,7 +185,19 @@ struct Follower {
 }
 
 /// How it went to get to a machine: None if nobody uses it any more.
-type Arrival = Result<Option<(Session, Box<News>)>, String>;
+type Arrival = Result<Option<(Session, Box<News>)>, Failed>;
+
+/// Why it's not there: what was said of it, and whether that's only because there's no Sofya at the end of the way.
+struct Failed {
+    said: String,
+    is_bare: bool,
+}
+
+impl From<String> for Failed {
+    fn from(said: String) -> Self {
+        Self { said, is_bare: false }
+    }
+}
 
 /// An ssh that runs there.
 struct Session {
@@ -255,11 +317,15 @@ impl Follower {
                     Next::News(news) if self.id.as_ref().is_none_or(|id| *id == news.machine) => {
                         return Ok(Some((session, news)));
                     }
-                    Next::News(_) => return Err("that's another machine now".into()),
+                    Next::News(_) => return Err(String::from("that's another machine now").into()),
                     // It may be calling by a network that is no more.
                     Next::Nudged if began.elapsed() > PATIENCE => break,
                     Next::Nudged | Next::Late => {}
-                    Next::Over => return Err(self.why(&mut session)),
+                    Next::Over => {
+                        let said = self.why(&mut session);
+                        let code = session.child.wait().ok().and_then(|status| status.code());
+                        return Err(Failed { said, is_bare: code == Some(NOT_FOUND) });
+                    }
                     Next::Left => return Ok(None),
                 }
             }
@@ -309,11 +375,12 @@ impl Follower {
             let (session, news) = match early.take().unwrap_or_else(|| self.connect()) {
                 Ok(Some(there)) => there,
                 Ok(None) => return,
-                Err(said) => {
+                Err(Failed { said, is_bare }) => {
                     return tell(Err(match claimed {
-                        Some(host) => elsewhere(&host, &said),
+                        Some(host) => elsewhere(&host, &said).into(),
+                        None if is_bare => self.look(said),
                         None if said.is_empty() => "there's no way there".into(),
-                        None => said,
+                        None => said.into(),
                     }));
                 }
             };
@@ -339,14 +406,14 @@ impl Follower {
                     early = gone.and_then(|(_, went)| went.join().ok());
                     match (is_there, &claimed) {
                         (true, _) => return tell(Ok(Some(slot))),
-                        (false, Some(_)) => return tell(Err(elsewhere(&host, ""))), // its way changed meanwhile
+                        (false, Some(_)) => return tell(Err(elsewhere(&host, "").into())), // its way changed meanwhile
                         (false, None) => claimed = Some(host),
                     }
                     continue;
                 }
                 Err(why) => {
                     drop(machines);
-                    return tell(Err(why));
+                    return tell(Err(why.into()));
                 }
             };
             let machine = &mut machines[index];
@@ -367,6 +434,14 @@ impl Follower {
             self.id = Some(news.machine.clone());
             return self.follow(slot, Some((session, news, visit)));
         }
+    }
+
+    /// Whether Sofya could go to the machine at the end of this way, which has none, before anybody is asked about it.
+    fn look(&self, said: String) -> NoWay {
+        if !can_bring() {
+            return said.into();
+        }
+        sofya_cli::look_at(&self.way, &super::more()).map_or_else(NoWay::from, |there| bare(&self.way, there))
     }
 
     /// Goes to a machine that is known, by its own way, while this goes through another to what has the same name there: if that
@@ -401,7 +476,7 @@ impl Follower {
             };
             let said = match went {
                 Ok(None) => return,
-                Err(said) => said,
+                Err(Failed { said, .. }) => said,
                 Ok(Some((mut session, news, visit))) => {
                     (tries, refusals, asked) = (0, 0, 0);
                     self.begin(slot, &mut session, &news);
@@ -471,6 +546,20 @@ impl Follower {
         });
         self.far.save(true);
         (self.far.tell)(Told::Listed);
+        self.renew(slot, session);
+    }
+
+    /// Brings a newer Sofya there, by the same connection, if an app brought the one that it has. What runs there keeps its own.
+    fn renew(&self, slot: u32, session: &Session) {
+        let is_first = self.change(slot, |machine| !mem::replace(&mut machine.is_renewed, true)).unwrap_or_default();
+        let Some(socket) = session.socket.clone().filter(|_| is_first) else { return };
+        let way = self.way.clone();
+        let renews = move || {
+            if let Err(why) = sofya_cli::renew(&way, &super::more(), &share(&socket, false)) {
+                eprintln!("the Sofya there stays as it was: {why}");
+            }
+        };
+        let _ = thread::Builder::new().name("renew".into()).spawn(renews); // the next app does it
     }
 
     /// Takes what it says until the way is gone, and returns what ssh said then. None if nobody uses it any more.

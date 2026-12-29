@@ -59,6 +59,34 @@ whatever runs at its other end.
 What a wait says is what the shell or the program there said. A program that wants to can print the same marks, and make a
 command that failed look as one that did well: don't let `ended 0` decide something that matters about a program that you don't trust.
 
+## Sofya on another machine
+
+With a yes, the app puts [two programs](using.md#other-machines) on the machine at the end of your ssh. What it means:
+
+- **It asks only after you typed `sofya` there,** at the keyboard, and the shell said that it knows of none. Text on a screen brings no
+  question by itself. Something there can still answer so when it has a Sofya, and all that a yes gives it are two programs that anybody can have.
+- **It looks before it asks.** By then the app went there by the same ssh, and a few lines of shell said which machine that is, who you are, what
+  Sofya it has and whether there's a place for one. That changes nothing there. What they said is what the question shows.
+- **What you typed somewhere else brings none.** A prompt such as `me@box` has to be of the same user and machine as the ssh gets to, or the
+  app says so and stops, as in a container there or after a `su`. A prompt that says neither can't warn it.
+- **Your yes is for that machine.** If another name, user, home or processor answers when it goes to put it there, nothing goes, and it says so.
+- **A machine can lie about its name,** as it can about all the rest: the question says what the machine calls itself, and beside it the name that you gave
+  to ssh, whose key is what tells one from another.
+- **They come from the app that you run,** where they were since it was built, and go by your ssh. Nothing is downloaded, here or there, so there's
+  no other site to trust, and it works where the other machine has no way out.
+- **They run there as your user,** with no service, and open no port. If you go there as root, that's root, as in any shell of that ssh.
+  Each window has a socket in `~/.local/state/sofya`, which only that user can enter: who can use it could already type in your shells.
+- **All of it or nothing.** That machine compares what came with its SHA-256, runs both programs once, and only then puts them in their place. What
+  goes wrong before that, as a full disk, a home where nothing may run or a link that is cut, leaves what was there and takes away the
+  rest. A network that goes silent halfway is given up after 10 minutes. Only a machine that goes down right then may keep a folder
+  `~/.local/bin/.sofya.` and six letters, which the next time takes away.
+- **That yes counts for the next ones.** A newer app replaces what an app brought, never what came another way or was changed since,
+  and never with something older. Remove the programs, and the next time it asks again.
+- Whoever has that machine can change what's in it, these programs too, as with the shell that you type in. What they say gets no more
+  from the app than what a program prints in an ssh.
+
+`sofya --host HOST install` is the same with no question: you named the machine yourself.
+
 ## On Linux
 
 A desktop on Wayland asks nothing in the name of Sofya, and no program sees the keys that another one gets. What differs from a Mac:

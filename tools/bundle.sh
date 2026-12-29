@@ -4,11 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
 tools/build.sh
+tools/kits.sh
 # Made beside the last one, which may be running, and takes its place when it's whole.
 app=target/new/Sofya.app
 rm -rf target/new
 mkdir -p $app/Contents/{MacOS,Resources}
 cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
+cp -R target/kits $app/Contents/Resources/ # for other machines: see cli/src/bring.rs
 swift tools/icon.swift target/Sofya.iconset
 iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
 # Ours, and what the others ask to go with their code: a part of Rust itself is inside too.

@@ -2,6 +2,7 @@
 //! of an ssh and by `--host`, and the link cut in the middle. Two users of the container are two machines, `bash` and `zsh`.
 //! `just test-far` prepares all that.
 
+mod bare;
 mod printed;
 
 use std::{
@@ -137,7 +138,7 @@ fn open(name: &str) -> (App, Way) {
         let ssh = bin.join("ssh");
         // The way back isn't cut.
         let line = format!(
-            "#!/bin/sh\ncase \" $* \" in *' here '* | *' bash-second '*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *' here '* | *' bash-second '* | *' bare'*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
             real().display()
         );
         fs::write(&ssh, line).unwrap();

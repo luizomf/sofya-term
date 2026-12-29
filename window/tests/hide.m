@@ -5,7 +5,7 @@
 // from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
 // `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
 // `copied` has a file of that name say what text is in it.
-// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
+// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. What Enter would press goes to `enter`. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 // `point 100 18` holds Command over that place, and `click 100 18 command` clicks there with it down. What the app would open in another one
 // goes to a file, `opened`, a line for each, and nothing opens.
 // `without-window t shift+command` waits until there's no window, and presses that. With a file `stays` the app is as one that was opened
@@ -260,6 +260,7 @@ __attribute__((constructor)) static void start(void) {
     unsetenv("DYLD_INSERT_LIBRARIES"); // it's not for the shells
     NSString *asked = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"asked"];
     NSString *leave = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"leave"];
+    NSString *enter = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"enter"];
     void (^nothing)(id) = ^(id window) {};
     void (^nothing_for)(id, id) = ^(id window, id sender) {};
     replace(NSWindow.class, @selector(makeKeyAndOrderFront:), nothing_for);
@@ -270,7 +271,10 @@ __attribute__((constructor)) static void start(void) {
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL others) {});
     Class boards = object_getClass(NSPasteboard.class);
     replace(boards, @selector(generalPasteboard), ^NSPasteboard *(id board) { return clipboard(); });
-    replace(NSAlert.class, @selector(runModal), ^NSModalResponse(id alert) {
+    replace(NSAlert.class, @selector(runModal), ^NSModalResponse(NSAlert *alert) {
+        for (NSButton *one in alert.buttons)
+            if ([one.keyEquivalent isEqual:@"\r"] && !(one.keyEquivalentModifierMask & NSEventModifierFlagCommand))
+                [one.title writeToFile:enter atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         [[alert messageText] writeToFile:asked atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         return access(leave.fileSystemRepresentation, F_OK) == 0 ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
     });

@@ -25,3 +25,4 @@ cp -a %{staged}/. %{buildroot}/
 /usr/bin/sofya-server
 /usr/share/applications/io.github.luizomf.sofya-term.desktop
 /usr/share/icons/hicolor/scalable/apps/io.github.luizomf.sofya-term.svg
+/usr/share/sofya-term

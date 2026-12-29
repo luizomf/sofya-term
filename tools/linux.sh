@@ -26,7 +26,7 @@ git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! 
   tar -c --null -T - |
   docker run --rm --init -i -v "$target:/target" -v sofya-cargo:/usr/local/cargo/registry -e ONLY="${1:-test}" rust:1.100.1-alpine sh -euc '
     zig=0.17.0
-    apk add -q --no-cache bash curl fish git imagemagick linux-headers musl-dev procps python3 tmux vim xz zsh
+    apk add -q --no-cache bash curl fish git imagemagick linux-headers musl-dev procps python3 tcsh tmux vim xz zsh
     [ -x /target/zig-$zig/zig ] || {
       # It builds what runs on the machines of others: the archive is the one that its site had when this was written, or none.
       case $(uname -m) in

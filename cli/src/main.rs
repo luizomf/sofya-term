@@ -1,17 +1,27 @@
 //! The commands by themselves, for a machine where there's no window to show.
 
-use std::{env, process::ExitCode};
+use std::{
+    env,
+    io::{self, Write as _},
+    process::ExitCode,
+};
 
-use sofya_cli::{Outcome, called, is_called_from_afar, is_command, refused, run};
+use sofya_cli::{Outcome, USAGE, called, is_called_from_afar, is_command, refused, run};
+use sofya_wire::name_and_version;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    match arguments.first().and_then(|first| first.to_str()) {
+        Some("--version") => return print(&name_and_version("sofya", option_env!("SOFYA_COMMIT"))),
+        Some("--help" | "-h") => return print(USAGE),
+        _ => {}
+    }
     let outcome = if arguments.is_empty() && is_called_from_afar() {
         called(None).unwrap_or_else(refused)
     } else if arguments.first().is_some_and(|first| is_command(first)) {
         run(&arguments)
     } else {
-        eprint!("{}", sofya_cli::USAGE);
+        eprint!("{USAGE}");
         return ExitCode::from(2);
     };
     // One typed in a window of Sofya is seen on another machine.
@@ -36,4 +46,9 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// It fails when nobody reads it.
+fn print(text: &str) -> ExitCode {
+    if io::stdout().write_all(text.as_bytes()).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
