@@ -25,6 +25,8 @@ use sofya_wire::{
     Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
+#[path = "session/echo.rs"]
+mod echo;
 #[path = "session/killed.rs"]
 mod killed;
 #[path = "session/scrolled.rs"]
