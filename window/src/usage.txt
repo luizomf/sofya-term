@@ -5,5 +5,5 @@ Sofya Term: a window on a terminal that goes on without it.
     sofya --font-size PIXELS     without it, the one chosen last with Command + and -
     sofya --pace FILE            log each frame: when, and milliseconds spent parsing and painting
     sofya --shot FILE            open no window: save what a new one shows after two seconds as a PPM image
-    sofya --help                 this text
-    sofya --version              the version, for a bug report
+    sofya --help                 this text; also -h and help
+    sofya --version              the version, for a bug report; also -V and -v

@@ -30,6 +30,9 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
     killw, kill-window  [-t WINDOW]           also killp, kill-pane
     kill-session        [-t SESSION]
 
+    lsk, list-keys                            the keys of the app, those after Control B too
+    COMMAND --help                            its lines of these, alone
+
     --host HOST [COMMAND...]                  any of these on another machine, by your ssh, if it has sofya too;
                                               alone, a tab that shows that machine
     relay               [--orders | --files | WINDOW]   for a program: what a window sends and takes, how all of them are,

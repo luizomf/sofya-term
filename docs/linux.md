@@ -33,7 +33,7 @@ Nothing has to run there meanwhile. A shell stays when the ssh that began it is 
 ## Keys
 
 Control and Shift together stand for Command: where [the table](using.md#keys-and-mouse) says Command C, it's Control Shift C. With Alt too,
-they stand for Shift and Command: Control Shift Alt W ends a window for good, and Control Shift Alt T brings back a tab. Control B is the same.
+they stand for Shift and Command: `sofya list-keys` says them all as they are here. Control Shift Alt W ends a window for good, and Control Shift Alt T brings back a tab. Control B is the same.
 
 These work too, as in Ghostty:
 

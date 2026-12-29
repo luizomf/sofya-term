@@ -7,7 +7,7 @@ use winit::{
     platform::modifier_supplement::KeyEventExtModifierSupplement,
 };
 
-const MAC: bool = cfg!(target_os = "macos");
+pub const MAC: bool = cfg!(target_os = "macos");
 
 /// What the panel says of its keys: to go there in a new tab, to search, and to have it stay.
 pub const HINTS: [&str; 3] =
@@ -69,8 +69,12 @@ pub enum Shortcut {
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
     let key = event.key_without_modifiers();
-    let shortcut = if MAC { find_shortcut(&key, modifiers) } else { find_elsewhere(&key, modifiers) };
-    shortcut.filter(|shortcut| !event.repeat || may_repeat(*shortcut))
+    find(&key, modifiers).filter(|shortcut| !event.repeat || may_repeat(*shortcut))
+}
+
+/// By the key without its modifiers.
+pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
+    if MAC { find_shortcut(key, modifiers) } else { find_elsewhere(key, modifiers) }
 }
 
 /// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the

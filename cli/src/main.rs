@@ -27,6 +27,10 @@ fn main() -> ExitCode {
             eprintln!("sofya: %{pane} is there, and there's no app here to show it");
             ExitCode::FAILURE
         }
+        Outcome::Keys => {
+            eprintln!("sofya: the keys are of the app, and there's none here");
+            ExitCode::FAILURE
+        }
         Outcome::Visit(hop) => {
             eprintln!("sofya: this machine has no app to show {}", hop.host());
             ExitCode::FAILURE

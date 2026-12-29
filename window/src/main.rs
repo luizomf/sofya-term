@@ -24,6 +24,7 @@ mod label;
 mod leftover;
 mod limiter;
 mod link;
+mod listing;
 mod memory;
 mod naming;
 mod notice;
@@ -60,9 +61,12 @@ mod writer;
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs::{self, File},
+    fs::{self, File, FileType},
     io::{self, IsTerminal as _, Write as _},
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::AsFd,
+        unix::fs::{FileTypeExt, PermissionsExt},
+    },
     path::{self, Path, PathBuf},
     process::ExitCode,
 };
@@ -95,6 +99,10 @@ fn main() -> ExitCode {
             }
             Some(Wanted::Pane(pane, from))
         }
+        Some(sofya_cli::Outcome::Keys) => {
+            let _ = io::stdout().write_all(listing::keys().as_bytes()); // whoever reads it may have enough
+            return ExitCode::SUCCESS;
+        }
         Some(sofya_cli::Outcome::Visit(hop)) => {
             if sofya_cli::typed_in().is_some_and(is_elsewhere) {
                 let host = hop.host();
@@ -105,9 +113,10 @@ fn main() -> ExitCode {
         }
         None => None,
     };
+    // A Mac opens it by launchd, and a menu elsewhere gives it no argument.
+    let is_opened = if cfg!(target_os = "macos") { app::stays() } else { arguments.is_empty() };
     let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
-    // Whoever typed it reads it there.
-    if io::stderr().is_terminal() {
+    if is_read(io::stderr(), env::var_os("SSH_CONNECTION").is_some(), is_opened) {
         eprintln!("sofya: {error}");
     } else {
         report(&*error);
@@ -118,6 +127,17 @@ fn main() -> ExitCode {
 /// Whether no app here shows this pane, though somebody typed something in it.
 fn is_elsewhere(pane: u32) -> bool {
     List::open().is_ok_and(|list| door::ask(&door(&list), &Ask::Has(pane)) != Some(Ok(())))
+}
+
+/// Whether somebody may read what goes there, so that no box has to say it on the screen. One would stay there after a script or an
+/// ssh, with nobody to answer it.
+fn is_read(errors: impl AsFd, from_afar: bool, is_opened: bool) -> bool {
+    // Such as `/dev/null`, or the journal of a desktop.
+    let is_nowhere = |kind: FileType| kind.is_char_device() || kind.is_socket();
+    let errors = errors.as_fd();
+    let kind =
+        errors.try_clone_to_owned().and_then(|errors| File::from(errors).metadata()).map(|file| file.file_type());
+    from_afar || !is_opened || errors.is_terminal() || kind.is_ok_and(|kind| !is_nowhere(kind))
 }
 
 /// A new file, or an error that says which one it was: the system's own only says what went wrong.
@@ -190,8 +210,12 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
     while let Some(argument) = arguments.next() {
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
-            Some("--help") => options.print = Some(format!("{}\n{}", include_str!("usage.txt"), sofya_cli::USAGE)),
-            Some("--version") => options.print = Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))),
+            Some("--help" | "-h" | "help") => {
+                options.print = Some(format!("{}\n{}", include_str!("usage.txt"), sofya_cli::USAGE));
+            }
+            Some("--version" | "-V" | "-v") => {
+                options.print = Some(name_and_version("sofya", option_env!("SOFYA_COMMIT")));
+            }
             Some("--font-size") => {
                 let size = value()?;
                 let size = size.to_str().and_then(|size| size.parse().ok()).filter(|size| FONT_SIZES.contains(size));
@@ -246,8 +270,23 @@ mod tests {
         let help = printed("--help").unwrap();
         assert!(help.contains("sofya -e COMMAND") && help.contains("new-window"));
         assert_eq!(printed("--font-size 11 --version"), Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))));
+        for (short, long) in [("-h", "--help"), ("help", "--help"), ("-V", "--version"), ("-v", "--version")] {
+            assert_eq!(printed(short), printed(long), "{short}");
+        }
         assert_eq!(printed("-e git --help"), None);
         assert_eq!(printed("--font-size 11 -e git --version"), None);
+    }
+
+    /// Four of these stayed on a screen after somebody asked for help by ssh.
+    #[test]
+    fn a_box_says_what_went_wrong_only_when_nobody_can_read_it() {
+        let nowhere = || File::options().write(true).open("/dev/null").unwrap();
+        assert!(!is_read(nowhere(), false, true), "opened from the Dock");
+        assert!(is_read(nowhere(), true, true), "by ssh");
+        assert!(is_read(nowhere(), false, false), "by a script that doesn't care");
+        let (_reader, pipe) = io::pipe().unwrap();
+        assert!(is_read(pipe, false, true), "by one that has left, for another program");
+        assert!(is_read(File::open(env::current_exe().unwrap()).unwrap(), false, true), "for a file");
     }
 
     #[test]

@@ -617,6 +617,23 @@ fn an_agent_uses_another_window() {
     }
 }
 
+#[test]
+fn a_command_says_how_it_is_used_and_does_nothing() {
+    let home = Home::new("help");
+    home.run(&["new", "-d", "-s", "a"]).unwrap();
+    for help in ["--help", "-h"] {
+        let said = home.run_in(Some(1), &["kill-window", help]).unwrap();
+        assert!(said.starts_with("    killw, kill-window  [-t WINDOW]") && !said.contains("rename"), "{said}");
+    }
+    home.run(&["sl", "--help"]).unwrap(); // and that is no way to end a shell
+    assert_eq!(home.panes().len(), 1);
+    let (code, why) = home.run(&["killw", "-x"]).unwrap_err();
+    assert_eq!((code, &*why), (2, "sofya: kill-window doesn't know -x; sofya kill-window --help says how"));
+    let (code, why) = home.run(&["list-keys"]).unwrap_err();
+    assert!(code == 1 && why.contains("there's none here"), "this one has no window: {why}");
+    assert_eq!(home.run(&["list-keys", "x"]).unwrap_err().0, 2);
+}
+
 /// As `ps` says it of a process, whose window it tells.
 #[test]
 fn a_window_says_which_terminal_it_is() {

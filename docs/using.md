@@ -117,7 +117,7 @@ was closed while something ran in it, and that only waits by now, ends without a
 Turning the Mac off or logging out does it without asking. The next time that you open Sofya, the tabs are
 where they were, and each window opens a new shell when you go there. One that began with `sofya -e` runs its command again.
 
-The commands work with the app closed too, and `sofya --help` has their options. The beginning of one is enough when no
+The commands work with the app closed too, and `sofya --help` has their options; `sofya swap-window --help` says those of that one. The beginning of one is enough when no
 other has it: `sofya a -t notes`. One that ends a shell wants `-t` then, since `sl` is a slip away from `ls`. `-t` takes
 a session, `session:2`, `session:name` or the number that `list-windows` shows (`%17`), always exact, and only `2` for a
 window of the session where you type, where a session called `2` is `2:`; without it, it's the window where you type.
@@ -343,7 +343,8 @@ there the next time that you open Sofya, with the keyboard in the terminal.
 
 ## Keys and mouse
 
-These are the keys of a Mac. [On Linux](linux.md#keys) Control and Shift stand for Command.
+These are the keys of a Mac. [On Linux](linux.md#keys) Control and Shift stand for Command. `sofya list-keys` prints those of the app and
+those after Control B, as they are on the machine where you type it; so says the window too, when a key after Control B does nothing.
 
 | | |
 | --- | --- |

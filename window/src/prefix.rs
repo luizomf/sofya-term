@@ -2,7 +2,7 @@
 
 use winit::{
     event::ElementState,
-    keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
+    keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey},
 };
 
 /// What a key after Control B does.
@@ -39,6 +39,8 @@ pub enum Step {
     Through,
     /// It did what it had to.
     Taken,
+    /// After Control B it means nothing.
+    Unknown,
     Do(Command),
 }
 
@@ -102,7 +104,9 @@ impl Prefix {
             return Step::Through; // to the program, and to the window
         }
         self.held.push(physical);
-        find(press).map_or(Step::Taken, Step::Do)
+        // Who presses these wants no key after all.
+        let gives_up = matches!(key, Key::Named(NamedKey::Escape)) || modifiers.control_key();
+        find(press).map_or(if gives_up { Step::Taken } else { Step::Unknown }, Step::Do)
     }
 }
 
@@ -118,6 +122,19 @@ const fn is_modifier(key: &Key) -> bool {
                 | NamedKey::CapsLock
         )
     )
+}
+
+/// All that a key after Control B does, with the key.
+pub fn commands() -> Vec<(String, Command)> {
+    let press = |character: char, modifiers| {
+        let (text, physical) = (character.to_string(), PhysicalKey::Unidentified(NativeKeyCode::Unidentified));
+        let key = Key::Character(text.as_str().into());
+        find(Press { physical, key: &key, text: Some(&text), modifiers, state: ElementState::Pressed, repeat: false })
+    };
+    let alone = ('!'..='~').map(|key| (key.to_string(), press(key, ModifiersState::empty())));
+    let control =
+        ('a'..='z').map(|key| (format!("Control {}", key.to_uppercase()), press(key, ModifiersState::CONTROL)));
+    alone.chain(control).filter_map(|(key, command)| Some((key, command?))).collect()
 }
 
 fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
@@ -199,14 +216,14 @@ mod tests {
 
     #[test]
     fn a_key_that_means_nothing_does_nothing_and_types_nothing() {
-        for (code, key, text, modifiers) in [
-            (KeyCode::KeyQ, "q", "q", NONE),
-            (KeyCode::Digit0, "0", "0", NONE),
-            (KeyCode::KeyC, "c", "C", ModifiersState::SHIFT),
-            (KeyCode::KeyX, "x", "\u{18}", CONTROL),
-            (KeyCode::KeyN, "n", "\u{e}", CONTROL),
+        for (code, key, text, modifiers, step) in [
+            (KeyCode::KeyQ, "q", "q", NONE, Step::Unknown),
+            (KeyCode::Digit0, "0", "0", NONE, Step::Unknown),
+            (KeyCode::KeyC, "c", "C", ModifiersState::SHIFT, Step::Unknown),
+            (KeyCode::KeyC, "c", "\u{3}", CONTROL, Step::Taken), // whoever gives up has nothing to read
+            (KeyCode::KeyN, "n", "\u{e}", CONTROL, Step::Taken),
         ] {
-            assert_eq!(after_prefix(code, key, text, modifiers), Step::Taken, "{text}");
+            assert_eq!(after_prefix(code, key, text, modifiers), step, "{text}");
         }
     }
 

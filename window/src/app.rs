@@ -115,7 +115,7 @@ pub enum Wish {
 
 /// Whether to go on with no window, as apps do on a Mac. What someone started by hand, in a
 /// terminal that waits for it, ends with its last window instead. Shells notice neither.
-fn stays() -> bool {
+pub fn stays() -> bool {
     getppid().is_some_and(Pid::is_init)
 }
 

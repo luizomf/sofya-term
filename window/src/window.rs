@@ -1016,6 +1016,10 @@ impl TerminalWindow {
             match step {
                 Step::Through => {}
                 Step::Taken => return None,
+                Step::Unknown => {
+                    self.remark("Control B has nothing on that key: sofya list-keys says what there is".into());
+                    return None;
+                }
                 // The others are for the window that shows, which its user may take for the one in the panel.
                 Step::Do(command) if in_panel && command != Command::Panel => return None,
                 Step::Do(command) => return self.command(command),

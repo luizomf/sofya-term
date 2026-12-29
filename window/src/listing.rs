@@ -1,0 +1,254 @@
+//! What `sofya list-keys` prints: each key of the app and what it does. The keys come from what finds them when they're
+//! pressed, which is asked about each that there is, so none is told that isn't so.
+
+use sofya_wire::{Scroll, Seek};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use crate::{
+    keys::{MAC, Shortcut, find},
+    prefix::{Command, commands},
+};
+
+/// Those with a name that one of ours may have.
+const NAMED: [(NamedKey, &str); 13] = [
+    (NamedKey::Enter, "Enter"),
+    (NamedKey::Tab, "Tab"),
+    (NamedKey::Space, "Space"),
+    (NamedKey::Backspace, "Backspace"),
+    (NamedKey::Insert, "Insert"),
+    (NamedKey::Home, "Home"),
+    (NamedKey::End, "End"),
+    (NamedKey::PageUp, "Page Up"),
+    (NamedKey::PageDown, "Page Down"),
+    (NamedKey::ArrowLeft, "←"),
+    (NamedKey::ArrowRight, "→"),
+    (NamedKey::ArrowUp, "↑"),
+    (NamedKey::ArrowDown, "↓"),
+];
+const F11: (NamedKey, &str) = (NamedKey::F11, "F11");
+
+/// Where a keyboard has two characters on a key, with Shift it's the same as the first of them.
+const SHIFTED: [(&str, &str); 3] = [("{", "["), ("}", "]"), ("<", ",")];
+
+/// Without the last one where that's a key of the desktop.
+const TRIED: usize = if MAC { 4 } else { 3 };
+const MODIFIERS: [(ModifiersState, &str); 4] = [
+    (ModifiersState::CONTROL, "Control"),
+    (ModifiersState::SHIFT, "Shift"),
+    (ModifiersState::ALT, if MAC { "Option" } else { "Alt" }),
+    (ModifiersState::SUPER, "Command"),
+];
+
+/// The first eight tabs, and the nine windows, are told in one line.
+const TABS: usize = 8;
+const WINDOWS: usize = 9;
+
+const SHORTCUTS: [(Shortcut, &str); 42] = [
+    (Shortcut::Copy, "copy what is selected"),
+    (Shortcut::CopyOutput, "copy what the last command printed"),
+    (Shortcut::Paste, "paste"),
+    (Shortcut::SelectAll, "select everything"),
+    (Shortcut::Clear, "empty the screen, and forget what scrolled away"),
+    (Shortcut::Search, "look for something"),
+    (Shortcut::SearchSelected, "look for what is selected"),
+    (Shortcut::Seek(Seek::Older), "to the match above"),
+    (Shortcut::Seek(Seek::Newer), "to the match below"),
+    (Shortcut::EndSearch, "close the search"),
+    (Shortcut::Scroll(Scroll::Top), "to the beginning of what scrolled away"),
+    (Shortcut::Scroll(Scroll::Bottom), "back to the end"),
+    (Shortcut::Scroll(Scroll::PageUp), "a page up"),
+    (Shortcut::Scroll(Scroll::PageDown), "a page down"),
+    (Shortcut::Scroll(Scroll::PromptUp), "to where the command above began"),
+    (Shortcut::Scroll(Scroll::PromptDown), "to where the command below began"),
+    (Shortcut::Panel, "the panel, with every session and window"),
+    (Shortcut::Pin, "the panel, beside the terminal"),
+    (Shortcut::OpenTab, "a new tab"),
+    (Shortcut::Open, "a new window of the app"),
+    (Shortcut::Reopen, "bring back the last tab that was closed"),
+    (Shortcut::Close, "close the tab, whose shell goes on"),
+    (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
+    (Shortcut::End, "end the shell of the tab"),
+    (Shortcut::Tab(0), "to that tab"),
+    (Shortcut::Tab(usize::MAX), "to the last tab"),
+    (Shortcut::NextTab, "to the next tab"),
+    (Shortcut::PreviousTab, "to the tab before"),
+    (Shortcut::Row, "hide the row of tabs, or show it"),
+    (Shortcut::Bar, "show the title bar, or hide it"),
+    (Shortcut::FullScreen, "full screen, and back"),
+    (Shortcut::Minimize, "minimize the window"),
+    (Shortcut::Bigger, "larger letters"),
+    (Shortcut::Smaller, "smaller letters"),
+    (Shortcut::OwnSize, "letters of the size in the settings"),
+    (Shortcut::Reload, "read the settings again"),
+    (Shortcut::Emoji, "pick an emoji"),
+    (Shortcut::Type("\x01"), "to the beginning of the line"),
+    (Shortcut::Type("\x05"), "to the end of the line"),
+    (Shortcut::Type("\x1bb"), "a word back"),
+    (Shortcut::Type("\x1bf"), "a word on"),
+    (Shortcut::Type("\x15"), "delete to the beginning of the line"),
+];
+
+const COMMANDS: [(Command, &str); 14] = [
+    (Command::Open, "open a window in this session"),
+    (Command::Go(1), "to that window"),
+    (Command::Next, "to the next window"),
+    (Command::Previous, "to the window before"),
+    (Command::Last, "to the last window that you were in"),
+    (Command::LastSession, "to the session that this tab had before"),
+    (Command::Leave, "leave the session"),
+    (Command::MoveLeft, "move the window to the left"),
+    (Command::MoveRight, "move the window to the right"),
+    (Command::NameWindow, "name the window"),
+    (Command::NameSession, "name the session"),
+    (Command::Panel, "the panel, with every session and window"),
+    (Command::Sleep, "put the window to sleep"),
+    (Command::End, "end the window for good"),
+];
+
+pub fn keys() -> String {
+    let shortcuts = shortcuts();
+    let lines = SHORTCUTS.iter().map(|(shortcut, what)| (of(&shortcuts, *shortcut), *what));
+    let commands = commands();
+    let after = COMMANDS.iter().map(|(command, what)| (of(&commands, *command), *what));
+    format!(
+        "{}\nControl B, and then (twice, one is for the program there):\n\n{}\nThe search, the panel and the mouse have more: docs/using.md, where Sofya's code is.\n",
+        table(lines),
+        table(after)
+    )
+}
+
+/// Those that do this, one after the other.
+fn of<T: Copy + PartialEq + Numbered>(all: &[(String, T)], wanted: T) -> String {
+    let its = all.iter().filter(|(_, found)| *found == wanted);
+    let its: Vec<_> =
+        its.map(|(key, _)| wanted.up_to().map_or_else(|| key.clone(), |last| format!("{key} to {last}"))).collect();
+    its.join(", ")
+}
+
+/// What there are several of, by their number.
+trait Numbered {
+    /// The key of the last, if this is the first.
+    fn up_to(self) -> Option<usize>;
+}
+
+impl Numbered for Shortcut {
+    fn up_to(self) -> Option<usize> {
+        (self == Self::Tab(0)).then_some(TABS)
+    }
+}
+
+impl Numbered for Command {
+    fn up_to(self) -> Option<usize> {
+        (self == Self::Go(1)).then_some(WINDOWS)
+    }
+}
+
+/// Without what has no key here.
+fn table<'a>(lines: impl Iterator<Item = (String, &'a str)>) -> String {
+    let lines: Vec<_> = lines.filter(|(keys, _)| !keys.is_empty()).collect();
+    let width = lines.iter().map(|(keys, _)| keys.chars().count()).max().unwrap_or(0);
+    let lines: Vec<_> = lines.into_iter().map(|(keys, what)| format!("    {keys:width$}  {what}\n")).collect();
+    lines.concat()
+}
+
+/// Every key with every modifier that does something, by as few modifiers as that takes.
+fn shortcuts() -> Vec<(String, Shortcut)> {
+    let characters = (' '..='~').filter(|character| !character.is_ascii_uppercase() && *character != ' ');
+    let characters = characters
+        .map(|character| (Key::Character(String::from(character).into()), character.to_uppercase().to_string()));
+    let named = NAMED.into_iter().chain([F11]).map(|(key, name)| (Key::Named(key), name.to_owned()));
+    let mut all = vec![];
+    for (key, name) in characters.chain(named) {
+        for modifiers in 0..1 << TRIED {
+            let Some(shortcut) = found(&key, modifiers) else { continue };
+            let is_more =
+                (0..modifiers).any(|fewer| fewer & modifiers == fewer && found(&key, fewer) == Some(shortcut));
+            let first =
+                SHIFTED.iter().find(|(shifted, _)| *shifted == name).map(|(_, first)| Key::Character((*first).into()));
+            let is_shifted = first.is_some_and(|first| found(&first, modifiers) == Some(shortcut));
+            if !is_more && !is_shifted {
+                all.push((format!("{}{name}", held(modifiers)), shortcut));
+            }
+        }
+    }
+    all
+}
+
+/// These, a bit for each of `MODIFIERS`.
+fn state(modifiers: usize) -> impl Iterator<Item = (ModifiersState, &'static str)> {
+    MODIFIERS.into_iter().enumerate().filter(move |(bit, _)| modifiers >> bit & 1 == 1).map(|(_, one)| one)
+}
+
+fn found(key: &Key, modifiers: usize) -> Option<Shortcut> {
+    find(key, state(modifiers).map(|(modifier, _)| modifier).collect())
+}
+
+fn held(modifiers: usize) -> String {
+    state(modifiers).flat_map(|(_, name)| [name, " "]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_that_does_something_is_told_with_what_it_does() {
+        for (key, shortcut) in shortcuts() {
+            let is_told = SHORTCUTS.iter().any(|(told, _)| *told == shortcut);
+            assert!(is_told || matches!(shortcut, Shortcut::Tab(1..TABS)), "{key}: {shortcut:?}");
+        }
+        for (key, command) in commands() {
+            let is_told = COMMANDS.iter().any(|(told, _)| *told == command);
+            assert!(is_told || matches!(command, Command::Go(2..=WINDOWS)), "{key}: {command:?}");
+        }
+        for (command, _) in COMMANDS {
+            assert_ne!(of(&commands(), command), "", "{command:?}");
+        }
+    }
+
+    /// One that isn't among those that are tried would do something, and nobody would be told.
+    #[test]
+    fn every_key_with_a_name_that_is_looked_for_is_tried() {
+        let code = include_str!("keys.rs").split("#[cfg(test)]").next().unwrap();
+        let tried: Vec<_> = NAMED.iter().chain([&F11]).map(|(key, _)| format!("{key:?}")).collect();
+        for part in code.split("NamedKey::").skip(1) {
+            let name: String = part.chars().take_while(char::is_ascii_alphanumeric).collect();
+            assert!(tried.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_told_as_it_is_pressed() {
+        let said = keys();
+        let line = |what: &str| {
+            let line = said.lines().find(|line| line.ends_with(&format!("  {what}")));
+            line.unwrap().split("  ").find(|part| !part.is_empty()).unwrap().to_owned()
+        };
+        let [copy, tab, next, settings, panel] = if MAC {
+            [
+                "Command C",
+                "Command 1 to 8",
+                "Shift Command ], Shift Command L, Control Tab",
+                "Shift Command ,",
+                "Command P",
+            ]
+        } else {
+            [
+                "Control Shift C, Control Insert",
+                "Control Shift 1 to 8, Alt 1 to 8",
+                "",
+                "Control Shift ,",
+                "Control Shift P",
+            ]
+        };
+        assert_eq!(line("copy what is selected"), copy);
+        assert_eq!(line("to that tab"), tab);
+        assert!(next.is_empty() || line("to the next tab") == next, "{}", line("to the next tab"));
+        assert_eq!(line("read the settings again"), settings);
+        assert!(said.contains(&format!("    {panel} ")));
+        assert_eq!(line("to that window"), "1 to 9");
+        assert_eq!(line("to the session that this tab had before"), "L");
+        assert!(said.contains("s, w, Control L"), "{said}");
+        assert_eq!(said.contains("pick an emoji"), MAC, "nothing here has no key");
+    }
+}

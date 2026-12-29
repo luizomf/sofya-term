@@ -8,6 +8,7 @@ mod drive;
 mod far;
 mod files;
 mod format;
+mod help;
 mod keys;
 mod options;
 mod orders;
@@ -77,6 +78,8 @@ pub enum Outcome {
     },
     /// It's for the app to show this machine, in a tab.
     Visit(Hop),
+    /// It's for the app to say which keys it has.
+    Keys,
 }
 
 enum Failure {
@@ -118,7 +121,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each with its name, and its short one if it has one.
-const COMMANDS: [(&str, &str, Command); 23] = [
+const COMMANDS: [(&str, &str, Command); 24] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -141,11 +144,12 @@ const COMMANDS: [(&str, &str, Command); 23] = [
     ("wait-window", "", wait_window),
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
+    ("list-keys", "lsk", list_keys),
     ("relay", "", relay),
 ];
 
 /// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
-const OTHERS: [(&[&str], &str); 7] = [
+const OTHERS: [(&[&str], &str); 8] = [
     (&["wait-for"], "nobody has to signal here: wait-window waits until a window is done, and says how that went"),
     (&["split-window", "splitw"], "there are no splits here: new-window opens another window"),
     (
@@ -157,6 +161,7 @@ const OTHERS: [(&[&str], &str); 7] = [
         "there are no buffers here: type takes a text of any size from its input, as in: sofya type -t %17 < FILE",
     ),
     (&["pipe-pane", "pipep"], "capture-pane -S - says all that a window printed"),
+    (&["move-window", "movew"], "swap-window has two of a session change places: sofya swap-window -s 4 -t 2"),
     (&["kill-server"], "each window has a server of its own: kill-window or kill-session"),
     (&["resize-pane", "resizep", "resize-window", "resizew"], "a window has the size of the tab that shows it"),
 ];
@@ -210,9 +215,14 @@ pub fn is_command(name: &OsStr) -> bool {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let mut is_new = false;
+    let (mut is_new, mut is_of_keys, mut help) = (false, false, String::from("sofya --help"));
     let here = |(whole, short, command): &(&str, &str, Command)| {
-        is_new = whole.starts_with("new-");
+        help = format!("sofya {whole} --help");
+        if arguments.first().is_some_and(|first| help::asks(first)) {
+            io::stdout().write_all(help::about(whole).as_bytes())?;
+            return Ok(None);
+        }
+        (is_new, is_of_keys) = (whole.starts_with("new-"), *whole == "list-keys");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
         // Only a person changes what a tab shows: a script has no terminal to type in.
@@ -228,6 +238,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         named(name).and_then(here)
     };
     match done {
+        Ok(None) if is_of_keys => Outcome::Keys,
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
         Ok(Some((pane, _))) if is_from_afar() => match called(Some(pane)) {
             // It's there all the same.
@@ -236,7 +247,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         },
         Ok(Some((pane, from))) => Outcome::Show { pane, from },
         Err(Failure::Usage(why)) => {
-            eprintln!("sofya: {why}; sofya --help says how");
+            eprintln!("sofya: {why}; {help} says how");
             Outcome::Over(ExitCode::from(2))
         }
         Err(Failure::Other(why)) => {
@@ -661,6 +672,11 @@ fn has_session(list: &List, arguments: &[OsString]) -> Done {
     Ok(None)
 }
 
+/// `run` leaves the rest to the app.
+fn list_keys(_: &List, arguments: &[OsString]) -> Done {
+    parse_alone("list-keys", arguments, "", "").map(|_| None)
+}
+
 /// Prints here what a format says of the window. Nothing shows there, so without `-p` it's refused.
 fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("display-message", arguments, "p", "tF")?;
@@ -721,6 +737,17 @@ mod tests {
         for (long, short, _) in COMMANDS {
             assert!(USAGE.contains(long) && USAGE.contains(short), "{long} is in the help");
         }
+    }
+
+    /// One that is said elsewhere, and only there.
+    #[test]
+    fn whoever_comes_from_tmux_is_told_what_there_is_instead() {
+        for (names, why) in OTHERS {
+            assert!(names.iter().all(|name| elsewhere(name.as_ref()) == Some(why)), "{names:?}");
+            let ours = COMMANDS.iter().any(|(long, ..)| why.contains(long)) || why.contains("attach -t");
+            assert!(ours || names[0] == "resize-pane", "{names:?}: {why}");
+        }
+        assert!(elsewhere("movew".as_ref()).unwrap().contains("swap-window"));
     }
 
     #[test]
