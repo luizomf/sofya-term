@@ -162,7 +162,7 @@ impl Port {
             same.into_iter().chain((0..TRIES).filter_map(|_| free())).find_map(|port| Some((port, take(port)?)))?;
         let (end, ended) = UnixStream::pair().ok()?;
         let there = page.there();
-        thread::Builder::new().name("page".into()).spawn(move || serve(&doors, &ended, &shared, &there)).ok()?;
+        thread::Builder::new().name("page".into()).spawn(move || serve(doors, &ended, &shared, &there)).ok()?;
         Some(Self { number, _end: end })
     }
 }
@@ -212,7 +212,7 @@ impl Visit {
 }
 
 /// Lets in whoever comes, until `ended` says that nobody has the port any more.
-fn serve(doors: &[TcpListener], ended: &UnixStream, shared: &Shared, there: &str) {
+fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &str) {
     let mut visits: Vec<Weak<Visit>> = vec![]; // the thread of each has it, and closes it
     loop {
         visits.retain(|visit| visit.strong_count() > 0);
@@ -224,6 +224,8 @@ fn serve(doors: &[TcpListener], ended: &UnixStream, shared: &Shared, there: &str
             continue; // a signal came
         }
         if waiting.first().is_some_and(|ended| !ended.revents().is_empty()) {
+            drop(waiting);
+            drop(doors); // first, so that whoever is sent out finds nobody at the door
             return visits.iter().filter_map(Weak::upgrade).for_each(|visit| visit.end());
         }
         for door in doors.iter().filter(|_| !is_full) {
