@@ -25,6 +25,8 @@ pub const LAST_LOOK: Duration = Duration::from_millis(500);
 pub struct Watched {
     /// As it was at the last look.
     pub status: Status,
+    /// The process group that was in front then. Another one may look the same: one `ssh` after another.
+    pub front: Option<Pid>,
     /// Since a window showed it.
     pub printed: bool,
     pub rang: bool,
@@ -70,8 +72,9 @@ impl Watched {
         let folder = shell.and_then(sofya_kernel::cwd).map(OsString::from).or_else(|| self.status.folder.clone());
         let programs = front.map_or_default(|front| programs(number(front)));
         let status = Status { shell, folder, programs, title, shown, printed: self.printed, rang: self.rang };
-        self.unchanged = if status == self.status { self.unchanged.saturating_add(1) } else { 0 };
-        self.status = status;
+        self.unchanged =
+            if status == self.status && front == self.front { self.unchanged.saturating_add(1) } else { 0 };
+        (self.status, self.front) = (status, front);
     }
 }
 

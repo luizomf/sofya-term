@@ -237,7 +237,7 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
                 }
                 Ok(request) => {
                     if client.watches {
-                        client.inform(&Status::default());
+                        client.inform(&Status::default(), None);
                     }
                     if let Some(request) = request {
                         client.put_back(request);
@@ -1545,7 +1545,7 @@ impl<'a> Session<'a> {
         self.watched.status.shown = self.is_shown();
         for client in self.clients.iter_mut().filter(|client| client.watches) {
             client.inform_of_alternate(alternate);
-            client.inform(&self.watched.status);
+            client.inform(&self.watched.status, self.watched.front);
         }
         self.kept.write();
         Ok(())

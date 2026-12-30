@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
+use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size, process::Pid};
 use sofya_wire::{
     ALTERNATE, COMMANDS, DOING, Details, Doing, Inbox, PAST, Past, REPORTED, Reply, Request, SCROLLED, Screen,
     Scrolled, Status, Typing, UNSEEN, Until, VERSIONS, pack,
@@ -47,7 +47,7 @@ pub struct Client {
     /// It hears how the shell is.
     pub watches: bool,
     /// The last that it heard of that.
-    status: Option<Status>,
+    status: Option<(Status, Option<Pid>)>,
     pub errand: Option<Errand>,
     /// The turn that it waits for.
     pub asked: Option<u64>,
@@ -186,9 +186,10 @@ impl Client {
     }
 
     /// How the shell is, unless it knows. One that doesn't listen hears later how it is by then.
-    pub fn inform(&mut self, status: &Status) {
-        if self.outbox.is_empty() && self.status.as_ref() != Some(status) {
-            self.status = Some(status.clone());
+    /// It asks the kernel what the process in `front` was given, so it hears of another one too.
+    pub fn inform(&mut self, status: &Status, front: Option<Pid>) {
+        if self.outbox.is_empty() && self.status.as_ref().is_none_or(|(known, of)| (known, *of) != (status, front)) {
+            self.status = Some((status.clone(), front));
             let _ = self.tell(&Reply::Status(Box::new(status.clone()))); // if it's gone, the next `poll` says so
         }
     }
@@ -295,6 +296,8 @@ pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+
     use super::*;
 
     #[test]
@@ -304,6 +307,19 @@ mod tests {
         client.attached = Some(Instant::now());
         client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
         assert!(client.ready(), "for the next one, with the window yet to read it");
+    }
+
+    /// Whoever hears it asks the kernel what the program was given, such as the host of an `ssh`.
+    #[test]
+    fn a_program_that_took_the_place_of_one_that_looks_the_same_is_told() {
+        let (stream, window) = UnixStream::pair().unwrap();
+        window.set_nonblocking(true).unwrap();
+        let mut client = Client::new(stream).unwrap();
+        let ssh = Status { programs: vec!["ssh".into()], ..Status::default() };
+        for (front, is_told) in [(7, true), (7, false), (8, true), (8, false)] {
+            client.inform(&ssh, Pid::from_raw(front));
+            assert_eq!((&window).read(&mut [0; 4096]).is_ok(), is_told, "{front}");
+        }
     }
 
     #[test]

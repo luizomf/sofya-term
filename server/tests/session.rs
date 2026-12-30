@@ -427,6 +427,20 @@ fn a_status_names_all_the_programs_in_front() {
     status(&mut watcher(&server), "in both", |status| both(&status.programs));
 }
 
+/// Whoever hears it asks the kernel what the program was given, such as the host of an `ssh`.
+#[test]
+fn a_program_right_after_one_that_looks_the_same_is_told_too() {
+    let server = Server::start("alike", &["/bin/sh"]);
+    let mut window = server.window();
+    let mut watcher = watcher(&server);
+    let runs = |status: &Status| [["cat"], ["busybox"]].iter().any(|one| status.programs == one);
+    // They print, as an ssh does: a server that nobody writes to nor prints anything in has no reason to look.
+    window.type_in("cat /etc/hosts -; cat /etc/hosts -\r");
+    status(&mut watcher, "there", runs);
+    window.type_in("\u{4}");
+    status(&mut watcher, "told of the next one", runs);
+}
+
 /// The window that shows it hears it, and otherwise those who watch, who may light a tab.
 #[test]
 fn a_bell_with_no_window_reaches_those_who_watch() {
