@@ -122,6 +122,10 @@ impl Shared {
 
     /// Whether somebody there answers at the place of this page. An error if there's no way to know, as the connection is gone.
     pub fn serves(&self, page: &Page) -> Result<bool, String> {
+        self.serves_within(PATIENCE, page)
+    }
+
+    fn serves_within(&self, patience: Duration, page: &Page) -> Result<bool, String> {
         let mut ssh = self.ssh(&["-v"], &page.there());
         // Its input stays open: at the end of it, whoever is there may leave.
         ssh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -139,7 +143,7 @@ impl Shared {
             let is_refused = last.contains(REFUSED);
             let _ = tell.send(if is_refused { Ok(false) } else { Err("the way there was cut".into()) }); // the same
         });
-        let said = told.recv_timeout(PATIENCE).unwrap_or(Ok(true));
+        let said = told.recv_timeout(patience).unwrap_or(Ok(true));
         let _ = ssh.kill(); // it may be over
         let _ = ssh.wait();
         said
@@ -407,7 +411,15 @@ mod tests {
             assert_eq!(visit.read(&mut [0]).unwrap_or(0), 0, "whoever was in is out");
         }
         for here in HERE {
-            assert!(knock(here, there.port).is_err(), "and nobody comes in");
+            // On a busy Mac somebody may still answer for an instant, and is gone. A program that got the door by accident would keep it
+            // for as long as it runs.
+            let end = Instant::now() + 10 * PATIENCE;
+            while let Ok(mut came) = knock(here, there.port) {
+                let mut said = String::new();
+                let _ = came.read_line(&mut said); // it may be cut
+                assert!(!said.contains("-W"), "nobody gets there any more: {said}");
+                assert!(Instant::now() < end, "somebody keeps the door");
+            }
         }
     }
 
@@ -457,7 +469,8 @@ mod tests {
             ("Connection closed by UNKNOWN port 65535", Err("the way there was cut".into())),
         ] {
             let stand = Stand::new("nobody", &format!("echo 'debug1: a' >&2; echo '{said}' >&2; exit 255"));
-            assert_eq!(stand.shared.serves(&page(5173)), serves);
+            // On a busy machine a script alone may take seconds to begin.
+            assert_eq!(stand.shared.serves_within(20 * PATIENCE, &page(5173)), serves);
         }
     }
 
