@@ -674,6 +674,7 @@ fn whoever_types_on_as_a_program_ends_sees_how_it_ended() {
         hand.join().unwrap();
     }
 }
+
 /// It isn't the end of a shell, which closes the window and says nothing.
 #[test]
 fn a_window_hears_that_a_shell_did_not_start_and_why() {
@@ -1722,21 +1723,24 @@ fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
         let (plain, text) = (Some('j'), Some("j".into()));
         Request::Key(Key { code: "KeyJ".into(), action, shift: false, ctrl: false, alt: false, plain, text })
     };
-    window.ask(&press(Action::Press));
-    let mut took = Vec::new();
-    for count in 1..=66 {
+    let mut count = 0;
+    let mut show = |action| {
+        window.ask(&press(action));
+        count += 1;
         let asked = Instant::now();
         window.wait(|screen| screen.matches('j').count() == count, "each one, before the next");
-        took.push(asked.elapsed());
-        thread::sleep(Duration::from_millis(15).saturating_sub(asked.elapsed()));
-        if count < 66 {
-            window.ask(&press(Action::Repeat));
-        }
+        let took = asked.elapsed();
+        thread::sleep(Duration::from_millis(15).saturating_sub(took));
+        took
+    };
+    show(Action::Press); // it waits for the program to start
+    // On a machine with more to do a key now and then waits for a core, but not every time that one is held. What the server
+    // holds back is there each time, even if it's only a few keys. So none may be late, in one time of five.
+    let mut slowest = vec![];
+    while slowest.last().is_none_or(|took| *took >= Duration::from_millis(100)) {
+        assert!(slowest.len() < 5, "a key was late each time: {slowest:?}");
+        slowest.extend((0..65).map(|_| show(Action::Repeat)).max());
     }
-    // Any of them may have to wait for a core, on a machine with more to do, and the first one for the program to start.
-    // What the server holds back it does to most.
-    took.sort_unstable();
-    assert!(took[33] < Duration::from_millis(100), "{took:?}");
 }
 
 /// What the shell creates is as open as anywhere else, whatever the socket needs.
