@@ -313,13 +313,23 @@ impl Terminal {
         }
     }
 
+    /// Waits until it took all that there was, for so long at most.
+    fn drain(&mut self, patience: Duration) -> io::Result<()> {
+        let late = Instant::now() + patience;
+        loop {
+            self.flush()?;
+            let left = late.saturating_duration_since(Instant::now());
+            if self.is_ready() || left.is_zero() {
+                return Ok(());
+            }
+            self.wait(left)?;
+        }
+    }
+
     /// Puts it as it was. What it still has to answer, and what the mouse did meanwhile, would be typed in the shell.
     fn leave(&mut self) -> io::Result<()> {
         // What it has yet to take is a part of a frame, which may be in the middle of a sequence.
-        let late = Instant::now() + LAST_WORDS;
-        while !self.is_ready() && Instant::now() < late {
-            self.wait(late.saturating_duration_since(Instant::now()))?;
-        }
+        self.drain(LAST_WORDS)?;
         if !self.is_ready() {
             self.out.clear();
             self.write(b"\x1b\\"); // the end of any
@@ -331,13 +341,14 @@ impl Terminal {
             self.write(CURSOR_COLOR.as_bytes());
         }
         self.write(LEAVE.as_bytes());
-        if self.answers {
-            self.write(b"\x1b[c");
+        if !self.answers {
+            return self.drain(PATIENCE[1]);
         }
+        self.write(b"\x1b[c");
         // One that answers always does, unless nobody is there any more.
         let late = Instant::now() + PATIENCE[1];
         let mut is_over = false;
-        while !(is_over || self.is_ready() && !self.answers) {
+        while !is_over {
             let left = late.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -412,6 +423,27 @@ mod tests {
             }
         }
         String::from_utf8(all).unwrap()
+    }
+
+    /// It took three seconds, for an answer that wasn't asked for.
+    #[test]
+    fn one_that_answers_nothing_is_left_at_once() {
+        let (pty, pts) = sofya_kernel::open_pty().unwrap();
+        let mut pty = File::from(pty.as_fd().try_clone_to_owned().unwrap());
+        let reads = thread::spawn(move || {
+            let (mut all, mut bytes) = (vec![], [0; 4096]);
+            while let Ok(read @ 1..) = pty.read(&mut bytes) {
+                all.extend_from_slice(&bytes[..read]);
+            }
+            String::from_utf8(all).unwrap()
+        });
+        let [file, other] = [0, 1].map(|_| File::from(pts.as_fd().try_clone_to_owned().unwrap()));
+        let (terminal, _) = Terminal::on(file, other, b"").unwrap();
+        let began = Instant::now();
+        drop(terminal);
+        assert!(began.elapsed() < PATIENCE[1], "it took {:?}", began.elapsed());
+        drop(pts);
+        assert!(reads.join().unwrap().contains(LEAVE));
     }
 
     #[test]
