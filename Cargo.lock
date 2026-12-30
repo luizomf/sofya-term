@@ -2370,6 +2370,7 @@ name = "sofya-wire"
 version = "0.1.0"
 dependencies = [
  "compact_str",
+ "memmap2",
  "postcard",
  "serde",
 ]

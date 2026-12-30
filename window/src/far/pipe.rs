@@ -20,7 +20,7 @@ use rustix::net::sockopt::set_socket_send_buffer_size;
 use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
 use sofya_panes::readable;
-use sofya_wire::{Inbox, OUTPUTS, Reply, Request, pack, shared};
+use sofya_wire::{IMAGES, Inbox, OUTPUTS, Reply, Request, pack, shared};
 
 use super::{Pace, There};
 use crate::link::OLDER;
@@ -29,8 +29,8 @@ use crate::link::OLDER;
 const ROOM: usize = 1 << 18;
 /// Of a message. More than this is no message.
 const LONGEST: usize = 64 << 20;
-/// Of pictures that no screen shows yet, in bytes: more than a server keeps.
-const MOST_PIXELS: usize = 1 << 29;
+/// Of pictures that no screen shows yet, in bytes: what a server keeps for both of its own.
+const MOST_PIXELS: usize = 2 * IMAGES;
 /// How many messages pass in a second, not counting the pieces of a picture, which are no event for the app. A server has a
 /// screen every 8 ms at most, some 125 in a second, and little else to say.
 const MOST_MESSAGES: u32 = 500;

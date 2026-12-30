@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 
 use bytemuck::{Pod, Zeroable};
 use compact_str::ToCompactString;
-use sofya_wire::{Cell, Frame, Layer, Link, Look, Rgb, Shape, Underline};
+use sofya_wire::{Cell, Frame, IMAGES, Layer, Link, Look, Rgb, Shape, Underline};
 
 use crate::{
     Outcome,
@@ -103,6 +103,18 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
 }
 
+/// What everybody gets, and the largest picture in one buffer where the GPU takes it. Nobody gets that without asking.
+fn with_room_for_a_picture(has: &wgpu::Limits) -> wgpu::Limits {
+    let own = wgpu::Limits::default();
+    wgpu::Limits {
+        max_buffer_size: own.max_buffer_size.max(has.max_buffer_size.min(IMAGES as u64)),
+        max_storage_buffer_binding_size: own
+            .max_storage_buffer_binding_size
+            .max(has.max_storage_buffer_binding_size.min(IMAGES as u64)),
+        ..own
+    }
+}
+
 impl Gpu {
     pub fn new() -> Outcome<Self> {
         let instance = system::instance();
@@ -112,6 +124,7 @@ impl Gpu {
         }))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: IN_PLACE,
+            required_limits: with_room_for_a_picture(&adapter.limits()),
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..wgpu::DeviceDescriptor::default()
         }))?;
@@ -951,7 +964,7 @@ mod tests {
     fn pictures_go_between_the_layers_and_stay_on_the_screen() {
         let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
         let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
-        let picture = |color: [u8; 4]| Picture { size: [1, 1], pixels: color.into() };
+        let picture = |color: [u8; 4]| Picture::new([1, 1], &color).unwrap();
         let placement = |picture, layer, col: u32| Placement {
             picture,
             layer,
@@ -987,7 +1000,7 @@ mod tests {
         let shades = [0, 100, 200, 40].map(|level: u8| [level, level, level, 255]).concat();
         let mut show = |size: [u32; 2], from| {
             let placement = Placement { picture: 1, layer: Layer::AboveText, at: [0, 0], size, from };
-            let pictures = [(1, Picture { size: [4, 1], pixels: shades.clone() })].into();
+            let pictures = [(1, Picture::new([4, 1], &shades).unwrap())].into();
             let frame = Frame {
                 cols: 1,
                 cells: vec![cell("", None)],
@@ -1010,7 +1023,7 @@ mod tests {
         let placement =
             Placement { picture: 1, layer: Layer::AboveText, at: [0, 0], size: [1, 1], from: [[0, 0], [1, 1]] };
         for (pane, color) in [(1, [255, 0, 0, 255]), (2, [0, 0, 255, 255]), (1, [255, 0, 0, 255])] {
-            let pictures = [(1, Picture { size: [1, 1], pixels: color.into() })].into();
+            let pictures = [(1, Picture::new([1, 1], &color).unwrap())].into();
             let frame = Frame {
                 cols: 1,
                 cells: vec![cell("", None)],

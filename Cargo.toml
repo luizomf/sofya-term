@@ -18,6 +18,7 @@ libc = "0.2.192"
 # A newer one may bring other code: its deps/libghostty-vt-third-party.json says what is linked, and the
 # notice of each is in licenses.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "png", "vendored"] }
+memmap2 = "0.9.12"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std"] }

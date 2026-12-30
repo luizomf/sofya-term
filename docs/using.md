@@ -552,6 +552,9 @@ opens, the tab says why. *Nothing answers there* may also mean that the `ssh` se
 `kitten icat`, `timg`, yazi and snacks.nvim show images, by the Kitty protocol. There's no sixel. [What that lets a program
 do](permissions.md#images).
 
+A screen keeps up to 320 MB of them, as in Ghostty, and then the oldest go. An animation counts whole, each of its pictures with four
+bytes for every pixel: one that's longer than that plays only its start. `clear` gives the memory back.
+
 ### Notifications and progress
 
 A program that rings gets a bell on its tab until you're back. One that notifies (OSC 9 or 777) shows a notification, and a click

@@ -7,6 +7,7 @@ use std::{
     env,
     fs::{self, DirBuilder, File},
     net::Shutdown,
+    ops::RangeInclusive,
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::UnixStream,
@@ -1008,13 +1009,14 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
     let script =
         format!("printf '\\033_Ga=T,f=100,q=2;{PIXELS}\\033\\\\'; read x; printf '\\033_Ga=d\\033\\\\'; sleep 60");
     let server = Server::start("image", &sh(&script));
-    let red_and_blue = Picture { size: [2, 1], pixels: vec![255, 0, 0, 255, 0, 0, 255, 255] };
+    let shown = |window: &Window| picture(&window.frame).map(|picture| (picture.size, picture.pixels.to_vec()));
+    let red_and_blue = Some(([2, 1], vec![255, 0, 0, 255, 0, 0, 255, 255]));
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some(), "an image");
-    assert_eq!(picture(&window.frame), Some(&red_and_blue));
+    assert_eq!(shown(&window), red_and_blue);
     window.type_in("more");
     window.see("more");
-    assert_eq!(picture(&window.frame), Some(&red_and_blue), "it isn't sent again");
+    assert_eq!(shown(&window), red_and_blue, "it isn't sent again");
     let another = Server::start("another-image", &sh(&script));
     let mut tab = another.window();
     tab.until(|frame| picture(frame).is_some(), "an image");
@@ -1023,7 +1025,7 @@ fn an_image_reaches_each_window_whole_and_goes_when_it_is_deleted() {
     drop(window);
     let mut window = server.window();
     window.until(|frame| picture(frame).is_some(), "an image");
-    assert_eq!(picture(&window.frame), Some(&red_and_blue), "to one that comes later");
+    assert_eq!(shown(&window), red_and_blue, "to one that comes later");
     window.type_in("\r");
     window.until(|frame| frame.placements.is_empty(), "no image");
 }
@@ -1057,7 +1059,7 @@ fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
     window.until(|frame| picture(frame).is_some(), "an image");
     window.type_in("\r");
     window.see("reset");
-    assert_eq!(picture(&window.frame), None);
+    assert!(picture(&window.frame).is_none());
     window.type_in("\r");
     window.until(|frame| picture(frame).is_some(), "an image");
     let found = picture(&window.frame).unwrap();
@@ -1068,6 +1070,85 @@ fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
     window.until(|frame| frame.placements.is_empty(), "no image");
 }
 
+/// What a process takes from everybody else now, in millions of bytes. On a Mac `ps` also counts what it gave back and nobody has
+/// taken yet.
+fn weight(process: u32) -> u64 {
+    let process = process.to_string();
+    let (program, arguments, unit) = if cfg!(target_os = "macos") {
+        ("/usr/bin/footprint", ["-f", "bytes", "-p", &process], 1)
+    } else {
+        ("ps", ["-o", "rss=", "-p", &process], 1024)
+    };
+    let said = String::from_utf8(Command::new(program).args(arguments).output().unwrap().stdout).unwrap();
+    let after = said.split_once("Footprint: ").map_or(&*said, |(_, after)| after);
+    let bytes = after.split_whitespace().next().and_then(|number| number.parse::<u64>().ok());
+    bytes.unwrap_or_else(|| panic!("no number: {said}")) * unit / 1_000_000
+}
+
+/// Until it has as much as that, in millions of bytes.
+fn weighs(server: &Server, wanted: RangeInclusive<u64>, when: &str) {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let now = weight(server.process.id());
+        if wanted.contains(&now) {
+            return;
+        }
+        assert!(Instant::now() < end, "{now} MB {when}, and not {wanted:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whoever looks at a few images has no terminal of 300 MB for the rest of the day. Each time ten of 16 MB, more than once.
+#[test]
+fn the_memory_of_images_comes_back_when_they_go() {
+    let draw = "for i in 1 2 3 4 5 6 7 8 9 10; do \
+                printf '\\033[H\\033_Ga=T,i=%s,f=32,s=2000,v=2000,t=f,C=1,q=2;%s\\033\\\\' $i $(printf $HOME/image | base64 | tr -d '\\n'); done";
+    let alone = format!("printf '\\033[?1049h'; {draw}; read x");
+    let script = format!(
+        "head -c 16000000 /dev/zero | tr '\\0' a > $HOME/image; echo first; read x; \
+         for time in 1 2; do {draw}; read x; printf '\\033[H\\033[2J\\033[3J'; echo erased; read x; done; \
+         sh -c \"$ALONE; printf '\\033[?1049l'\"; echo left; read x; \
+         sh -c \"$ALONE; kill -9 \\$\\$\"; printf '\\033[?1049l'; echo killed; read x; sleep 60"
+    );
+    let server = Server::start_as("weight", &sh(&script), |server| {
+        server.env("ALONE", alone).env("MallocLargeCache", "0"); // as whoever starts one does
+    });
+    let mut window = server.window();
+    let many = 160..=260;
+    window.see("first");
+    let few = 0..=weight(server.process.id()) + 40; // an allocator may keep some of what it cut in pieces
+    for _ in 0..2 {
+        window.type_in("\r");
+        window.until(|frame| frame.pictures.len() == 10, "ten images");
+        weighs(&server, many.clone(), "with ten images");
+        window.type_in("\r");
+        window.see("erased");
+        weighs(&server, few.clone(), "once they were erased");
+    }
+    for how in ["left", "killed"] {
+        window.type_in("\r");
+        window.until(|frame| frame.pictures.len() == 10, "ten images");
+        weighs(&server, many.clone(), "with ten on the other screen");
+        window.type_in("\r");
+        window.see(how);
+        weighs(&server, few.clone(), how);
+    }
+}
+
+/// With all of it in one piece, as from a program that's quick.
+#[test]
+fn what_goes_with_the_other_screen_is_not_of_the_first() {
+    let script = "red() { printf '\\033_Ga=T,i=%s,f=24,s=1,v=1,C=1,q=2;/wAA\\033\\\\' $1; }; \
+                  all=$(red 1; printf '\\033[1m\\033[4;7Hone\\033[?1049h\\033[2;2H'; red 2; printf '\\033[?1049l two'); \
+                  printf %s \"$all\"; sleep 60";
+    let server = Server::start("two-screens", &sh(script));
+    let mut window = server.window();
+    window.see("      one two");
+    assert!(window.frame.placements.len() == 1 && picture(&window.frame).is_some());
+    let line = window.frame.rows().nth(3).unwrap();
+    assert!(line[6..13].iter().all(|cell| cell.look.bold), "its cursor is as it was: {line:?}");
+}
+
 #[test]
 fn an_image_that_moves_goes_on_by_itself() {
     let script = "printf '\\033_Ga=T,i=1,f=24,s=1,v=1,q=2;/wAA\\033\\\\\\033_Ga=f,i=1,f=24,s=1,v=1,z=40,q=2;AAD/\\033\\\\'; \
@@ -1075,7 +1156,7 @@ fn an_image_that_moves_goes_on_by_itself() {
     let server = Server::start("moving-image", &sh(script));
     let mut window = server.window();
     for color in [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]] {
-        window.until(|frame| picture(frame).is_some_and(|picture| picture.pixels == color), "the next picture");
+        window.until(|frame| picture(frame).is_some_and(|picture| *picture.pixels == color), "the next picture");
     }
 }
 
@@ -1937,7 +2018,7 @@ fn an_image_gets_through_tmux() {
     let start = [&["tmux", "-f", "/dev/null", "-L", tmux.0][..], &pass, &["new-session", script]].concat();
     let server = Server::start("tmux-image", &start);
     let mut window = server.window();
-    window.until(|frame| picture(frame).is_some_and(|picture| picture.pixels == [255, 0, 0, 255]), "an image");
+    window.until(|frame| picture(frame).is_some_and(|picture| *picture.pixels == [255, 0, 0, 255]), "an image");
     assert!((20..40).contains(&window.frame.placements[0].at[1]), "in the second row");
 }
 

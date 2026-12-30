@@ -8,6 +8,7 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod frame;
+mod pixels;
 mod post;
 mod turn;
 
@@ -19,6 +20,7 @@ pub use frame::{
     Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Scrolled, Shape, Span,
     State, Underline,
 };
+pub use pixels::Pixels;
 pub use post::{Inbox, pack};
 pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, Typing, Until};
 
@@ -31,6 +33,10 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
 pub const VERSIONS: RangeInclusive<u32> = 1..=7;
+
+/// Of images on one screen, in bytes, with four for each pixel: as many as in Ghostty, or some nine times a large display. A server
+/// keeps no more, and lets the oldest ones go.
+pub const IMAGES: usize = 320_000_000;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;

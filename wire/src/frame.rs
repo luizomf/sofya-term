@@ -2,13 +2,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    io,
     time::Duration,
 };
 
 use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
 
-use crate::Rgb;
+use crate::{IMAGES, Pixels, Rgb};
 
 /// A cell of the grid: its text and how it looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,16 +140,13 @@ pub struct Span {
     pub current: bool,
 }
 
-/// More than the server keeps, in bytes.
-const LARGEST: usize = 1 << 28;
-
 /// Of all the pictures that a window holds for one screen, in bytes: what a server keeps for both of its own.
-const MOST: usize = 1 << 29;
+const MOST: usize = 2 * IMAGES;
 
 /// How many bytes a picture of this size has. None if it's larger than any that a server keeps.
 fn whole(size: [u32; 2]) -> Option<usize> {
     let bytes = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
-    bytes.filter(|bytes| *bytes <= LARGEST)
+    bytes.filter(|bytes| *bytes <= IMAGES)
 }
 
 /// Of a screen: a thousand columns and as many rows.
@@ -163,10 +161,22 @@ const MOST_PICTURES: usize = 1 << 12;
 const MOST_SPANS: usize = 1 << 16;
 
 /// An image, with four bytes for each pixel: red, green, blue and how opaque it is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Picture {
     pub size: [u32; 2],
-    pub pixels: Vec<u8>,
+    pub pixels: Pixels,
+}
+
+impl Picture {
+    /// One that's all there.
+    ///
+    /// # Errors
+    /// When the system has no room for it.
+    pub fn new(size: [u32; 2], pixels: &[u8]) -> io::Result<Self> {
+        let mut picture = Self { size, pixels: Pixels::with_room(pixels.len())? };
+        picture.pixels.extend(pixels);
+        Ok(picture)
+    }
 }
 
 /// A progress report (OSC 9;4): how far a program says that it is in what it's doing.
@@ -219,7 +229,7 @@ fn apart(mut overlines: Vec<[u16; 2]>, width: usize) -> Vec<[u16; 2]> {
 }
 
 /// The window's copy of the screen, as those that came leave it.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Frame {
     pub cols: u16,
     pub cells: Vec<Cell>,
@@ -246,6 +256,29 @@ pub struct Frame {
 impl Frame {
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[Cell]> {
         self.cells.chunks(usize::from(self.cols).max(1))
+    }
+
+    /// A copy with no images: those may have hundreds of megabytes.
+    #[must_use]
+    pub fn without_pictures(&self) -> Self {
+        Self {
+            cols: self.cols,
+            cells: self.cells.clone(),
+            selected: self.selected.clone(),
+            title: self.title.clone(),
+            background: self.background,
+            foreground: self.foreground,
+            cursor: self.cursor,
+            parsing: self.parsing,
+            caret: self.caret,
+            progress: self.progress,
+            matches: self.matches.clone(),
+            too_many: self.too_many,
+            scrolled: self.scrolled,
+            overlines: self.overlines.clone(),
+            placements: vec![],
+            pictures: HashMap::new(),
+        }
     }
 
     /// Takes in the next one. The server sends every line of a screen whose size changed. A picture that
@@ -304,16 +337,13 @@ impl Frame {
             if self.pictures.len() >= MOST_PICTURES {
                 return;
             }
-            let held: usize = self.pictures.values().map(|known| known.pixels.capacity()).sum();
+            let held: usize = self.pictures.values().map(|known| known.pixels.room()).sum();
             let Some(room) = whole(size).filter(|room| held.saturating_add(*room) <= MOST) else { return };
-            // All the room at once. One that grows leaves behind a freed block of each size, and macOS
-            // keeps them.
-            self.pictures.insert(picture, Picture { size, pixels: Vec::with_capacity(room) });
+            let Ok(pixels) = Pixels::with_room(room) else { return }; // there's no more: it isn't shown
+            self.pictures.insert(picture, Picture { size, pixels });
         }
-        if let Some(known) = self.pictures.get_mut(&picture)
-            && whole(known.size).is_some_and(|whole| known.pixels.len() + pixels.len() <= whole)
-        {
-            known.pixels.extend_from_slice(pixels);
+        if let Some(known) = self.pictures.get_mut(&picture) {
+            known.pixels.extend(pixels);
         }
     }
 
@@ -376,7 +406,8 @@ mod tests {
             frame.collect(picture, [2, 1], &[5, 6, 7, 8]);
         }
         frame.apply(with(&[1, 2, 2]));
-        assert_eq!(frame.pictures[&1], Picture { size: [2, 1], pixels: vec![1, 2, 3, 4, 5, 6, 7, 8] });
+        let known = &frame.pictures[&1];
+        assert_eq!((known.size, &*known.pixels), ([2, 1], &[1, 2, 3, 4, 5, 6, 7, 8][..]));
         frame.apply(with(&[2]));
         assert_eq!(frame.pictures.keys().collect::<Vec<_>>(), [&2]);
         frame.apply(with(&[]));
@@ -388,7 +419,7 @@ mod tests {
         let mut frame = Frame::default();
         frame.collect(1, [2, 1], &[1; 8]);
         frame.collect(1, [2, 1], &[2; 8]);
-        assert_eq!(frame.pictures[&1].pixels, [1; 8], "what came after all of it is of no picture");
+        assert_eq!(*frame.pictures[&1].pixels, [1; 8], "what came after all of it is of no picture");
         frame.collect(2, [u32::MAX, u32::MAX], &[1; 4]);
         frame.collect(3, [1 << 14, 1 << 14], &[1; 4]);
         assert_eq!(frame.pictures.len(), 1, "no server keeps one of that size");
@@ -396,8 +427,8 @@ mod tests {
         for picture in 10..1000 {
             frame.collect(picture, [4096, 4096], &[1; 4]);
         }
-        let held: usize = frame.pictures.values().map(|picture| picture.pixels.capacity()).sum();
-        assert!(held <= MOST && frame.pictures.len() == MOST / (4 * 4096 * 4096), "{held}");
+        let held: usize = frame.pictures.values().map(|picture| picture.pixels.room()).sum();
+        assert!(held <= MOST && frame.pictures.len() == 1 + MOST / (4 * 4096 * 4096), "{held}");
     }
 
     #[test]

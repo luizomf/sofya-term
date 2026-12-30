@@ -5,7 +5,7 @@ use libghostty_vt::{
     sys::{DecodePng, DecodedImage, RustPngDecoder},
 };
 
-use crate::session::IMAGES;
+use sofya_wire::IMAGES;
 
 /// A few hundred KB can say that they hold 400 MB, and the terminal finds out that it has no room for
 /// them only once it has them all.
@@ -20,7 +20,7 @@ impl Decoder {
 
 impl DecodePng for Decoder {
     fn decode_png<'alloc>(&self, alloc: &'alloc Allocator<'_>, data: &[u8]) -> Option<DecodedImage<'alloc>> {
-        (weight(data)? <= IMAGES).then(|| self.0.decode_png(alloc, data))?
+        (weight(data)? <= IMAGES as u64).then(|| self.0.decode_png(alloc, data))?
     }
 }
 
@@ -42,7 +42,7 @@ mod tests {
             [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &width.to_be_bytes(), &height.to_be_bytes()].concat()
         };
         assert_eq!(weight(&png(3840, 2160)), Some(33_177_600));
-        assert!(weight(&png(10_000, 10_000)) > Some(IMAGES));
+        assert!(weight(&png(10_000, 10_000)) > Some(IMAGES as u64));
         assert_eq!(weight(&png(u32::MAX, u32::MAX)), None);
         assert_eq!(weight(b"\x89PNG"), None);
     }

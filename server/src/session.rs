@@ -56,7 +56,9 @@ use rustix::{
     termios::{tcgetpgrp, ttyname},
 };
 use sofya_panes::{files, own_program, shell};
-use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status};
+use sofya_wire::{
+    Colors, IMAGES, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status,
+};
 
 use crate::{
     Outcome,
@@ -95,9 +97,6 @@ const CELL: [u16; 2] = [8, 16];
 /// What there's a description of on any machine.
 const TERM: &str = "xterm-256color";
 pub const SCROLLBACK_LINES: usize = 30_000;
-/// In bytes, for each of the two screens of a terminal: four times a large display. Past it the oldest
-/// images go.
-pub const IMAGES: u64 = 128_000_000;
 /// How a shell says that there was nothing to run.
 const NOT_FOUND: i32 = 127;
 /// Undoes what a program that died may have left: a frame that never ends, part of the screen that
@@ -705,7 +704,7 @@ impl<'a> Session<'a> {
         terminal.set_terminfo_name(TERM.as_bytes())?;
         // From wherever Ghostty takes them too. A program that shows a file only names it, and waits for
         // an answer; `image_files` says which files.
-        terminal.set_kitty_image_storage_limit(Some(IMAGES))?.allow_kitty_image_from_shared_mem(true)?;
+        terminal.set_kitty_image_storage_limit(Some(IMAGES as u64))?.allow_kitty_image_from_shared_mem(true)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default takes effect when the cursor is reset
@@ -993,6 +992,7 @@ impl<'a> Session<'a> {
                         self.hear(arrived)?;
                     }
                     self.bring_title_back()?;
+                    self.drop_images()?;
                     last = Instant::now();
                     (self.printed, self.printed_at) = (last, SystemTime::now());
                     self.parsing += last - arrived;
@@ -1041,6 +1041,18 @@ impl<'a> Session<'a> {
                 let title = title.clone();
                 self.terminal.set_title(title.as_slice())?;
             }
+        }
+        Ok(())
+    }
+
+    /// Lets go of what a program drew on the alternate screen, once that's left: who goes there again by the same way finds it
+    /// empty, so nobody would see it any more. The terminal keeps it until then, as Ghostty does, which may be never.
+    fn drop_images(&mut self) -> Outcome<()> {
+        let is_over = self.image_files.on_alternate && self.terminal.active_screen()? == Screen::Primary;
+        if is_over && self.terminal.is_vt_ground()? {
+            self.image_files.on_alternate = false;
+            // There and back in the one way that erases nothing and leaves the saved cursor alone.
+            self.terminal.vt_write(b"\x1b[?47h\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?47l");
         }
         Ok(())
     }
@@ -1651,7 +1663,7 @@ fn give(window: &mut Client, terminal: &Terminal<'_>, image: u32, picture: u64) 
 fn pixels<'g>(image: &'g Image<'_>) -> Option<([u32; 2], Cow<'g, [u8]>)> {
     let (size, data) = ([image.width().ok()?, image.height().ok()?], image.data().ok()??);
     let expected = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?))?;
-    if expected as u64 > IMAGES {
+    if expected > IMAGES {
         return None; // more than a window draws at once
     }
     let pixels: Cow<'_, [u8]> = match image.format().ok()? {

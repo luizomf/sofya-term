@@ -191,6 +191,7 @@ impl Session<'_> {
             let modes = if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? { "1049" } else { "47;1047" };
             self.terminal.vt_write(format!("\x1b[=0u\x1b[?{modes}l").as_bytes());
             self.bring_title_back()?;
+            self.drop_images()?;
         }
         (self.taken.is_whole, self.taken.words) = (false, LastWords::default());
         Ok(())

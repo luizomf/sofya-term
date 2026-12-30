@@ -8,7 +8,7 @@
 
 use std::{env, ffi::OsStr, fs, os::unix::ffi::OsStrExt, path::Path};
 
-use libghostty_vt::{Terminal, terminal::Boundary};
+use libghostty_vt::{Terminal, mode::Mode, terminal::Boundary};
 
 /// As much of a command as it takes to name any file, in base64, with what goes before it.
 const LONGEST: usize = 4096;
@@ -19,6 +19,8 @@ const LONGEST: usize = 4096;
 pub struct ImageFiles {
     /// What came so far of the one that's coming, up to a byte past `LONGEST`.
     command: Option<Vec<u8>>,
+    /// Whether one came on the alternate screen, from a program that went there by the mode that finds it empty.
+    pub on_alternate: bool,
 }
 
 impl ImageFiles {
@@ -55,6 +57,9 @@ impl ImageFiles {
             }
             let stop = stop?;
             self.command = stop.filter(|stop| stop.reached.contains(Boundary::APC_START)).map(|_| vec![]);
+            if self.command.is_some() {
+                self.on_alternate |= terminal.mode(Mode::ALT_SCREEN_SAVE)?;
+            }
             bytes = bytes.get(stop.map_or(until, |stop| stop.consumed)..).unwrap_or_default();
             if stop.is_some_and(|stop| stop.reached.contains(Boundary::OSC_END)) {
                 return Ok(bytes);

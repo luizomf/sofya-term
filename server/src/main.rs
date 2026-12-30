@@ -60,6 +60,8 @@ fn run() -> Outcome<()> {
     }
     sofya_kernel::close_inherited(); // before anything here is open
     sofya_kernel::hear_signals();
+    #[cfg(target_env = "gnu")]
+    sofya_kernel::give_back_memory();
     if arguments.next_if_eq("--responsible").is_some() {
         let error = sofya_responsible::restart(arguments.clone());
         eprintln!("permissions given to the app will end with this window: {error}");

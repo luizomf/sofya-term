@@ -60,6 +60,16 @@ pub fn close_inherited() {
     }
 }
 
+/// Has glibc give the system what was large as soon as nobody uses it.
+///
+/// It takes the first such piece for a sign that more will come, and keeps the next ones in one with all that's small: a single
+/// letter after 300 MB of images holds them for good. From 64 KB on, which is what a piece of one has on its way to a window.
+#[cfg(target_env = "gnu")]
+pub fn give_back_memory() {
+    // SAFETY: it only takes a number, and by itself changes it no more.
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 64 * 1024) };
+}
+
 /// The shell of the account that this runs as. None if the system knows no such account, as in a container that was given a number.
 #[must_use]
 pub fn account_shell() -> Option<OsString> {

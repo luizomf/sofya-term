@@ -1623,8 +1623,7 @@ fn whole_notches(notches: f32) -> f32 {
 /// The same, with less of its colors, and without its images.
 fn fade(frame: &Frame) -> Frame {
     let background = settings::now().theme.colors.background;
-    let mut faded = frame.clone();
-    faded.placements.clear();
+    let mut faded = frame.without_pictures();
     for cell in &mut faded.cells {
         cell.fg = mix(background, cell.fg, FADED);
         cell.bg = cell.bg.map(|color| mix(background, color, FADED));
