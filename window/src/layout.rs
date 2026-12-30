@@ -81,19 +81,24 @@ impl Layout {
         [left + corner, top, (width - 2 * corner).max(0)]
     }
 
-    /// The terminal has all that there is under the tabs. The line of the windows is its last.
-    fn alone(&Given { size, scale, tabs, cell, has_strip, .. }: &Given) -> Self {
+    /// The terminal has all that there is under the tabs. The row of the windows is where it is beside the panel, for it not to
+    /// move when that comes and goes: what's left of a line stands over it, and not under.
+    fn alone(&Given { size, scale, tabs, cell, capital, has_strip, .. }: &Given) -> Self {
         let [width, height] = size.map(near);
         let (top, origin) = (i32::from(row::height(tabs, scale)), origin(tabs, scale));
         let mut grid = grid_size(size, origin, cell);
+        let (first, high) = (i32::from(origin[1]), i32::from(cell[1]));
         // Even with one window that has a name: a second one moves nothing, and which one it is can always be read. A
         // plain terminal has all of the lines.
-        let above = (grid.rows - 1).max(1);
-        if has_strip {
-            grid.rows = above;
-        }
+        let line = if has_strip {
+            let line = row_of_windows(height, cell[1], capital, scale);
+            grid.rows = u16::try_from((line - first) / high).unwrap_or(1).max(1);
+            line
+        } else {
+            first + i32::from((grid.rows - 1).max(1)) * high
+        };
         let floor = Floor {
-            at: [i32::from(origin[0]), i32::from(origin[1]) + i32::from(above) * i32::from(cell[1])],
+            at: [i32::from(origin[0]), line],
             cell: cell.map(i32::from),
             columns: grid.cols.into(),
             right: width,
@@ -117,9 +122,8 @@ impl Layout {
         let grid = Size { cols: fit(0), rows: fit(1), cell };
         let [wide, high] = cell.map(i32::from);
         let floor = if has_strip {
-            // By its letters, and not by the cell, where they stand higher than the middle.
-            let middle = i32::midpoint(capital[0], capital[1]);
-            Floor { at: [start[0], height - under / 2 - middle], cell: [wide, high], columns: grid.cols.into(), right }
+            let line = row_of_windows(height, cell[1], capital, scale);
+            Floor { at: [start[0], line], cell: [wide, high], columns: grid.cols.into(), right }
         } else {
             let last = start[1] + i32::from(grid.rows - 1) * high;
             Floor { at: [start[0], last], cell: [wide, high], columns: grid.cols.into(), right: right - line }
@@ -138,6 +142,12 @@ impl Layout {
 fn under(cell: u16, scale: f32) -> i32 {
     let least = LEAST_FOOT + GAP - BORDER;
     (i32::from(cell) + 2 * i32::from(whole(AIR * scale))).max(whole(least * scale).into())
+}
+
+/// The top of the row of the windows, in a window so high. It's in the middle of what's under the block by its letters, and
+/// not by the cell, where they stand higher than the middle.
+fn row_of_windows(height: i32, cell: u16, capital: [i32; 2], scale: f32) -> i32 {
+    height - under(cell, scale) / 2 - i32::midpoint(capital[0], capital[1])
 }
 
 /// How high the foot of the panel is beside a terminal with cells so high: the line over it goes on from the border
@@ -175,8 +185,26 @@ mod tests {
             assert_eq!(start, origin(tabs, 2.0));
             let all = grid_size(SIZE, start, given.cell);
             assert_eq!([grid.cols, grid.rows], [all.cols, all.rows - u16::from(has_strip)]);
-            let last = i32::from(start[1]) + i32::from(all.rows - 1) * i32::from(given.cell[1]);
-            assert_eq!((floor.at, floor.right), ([i32::from(start[0]), last], 3396), "its last line");
+            assert_eq!((floor.at[0], floor.right), (start[0].into(), 3396));
+            if !has_strip {
+                let last = i32::from(start[1]) + i32::from(all.rows - 1) * i32::from(given.cell[1]);
+                assert_eq!(floor.at[1], last, "its last line");
+            }
+        }
+    }
+
+    #[test]
+    fn the_row_of_windows_is_as_low_with_the_panel_as_without_it_in_a_window_of_any_height() {
+        for (scale, font_size) in [(1.0, 9.0), (1.0, 19.0), (1.5, 13.0), (2.0, 13.0), (2.0, 19.0), (2.0, 47.0)] {
+            let given = given(font_size, scale);
+            for height in 900..1100 {
+                let given = Given { size: [3396, height], ..given };
+                let [alone, beside] = [0, ASIDE].map(|aside| Layout::new(&Given { aside, ..given }));
+                assert_eq!(alone.floor.at[1], beside.floor.at[1], "{font_size} at {scale}, {height} high");
+                let high = i32::from(given.cell[1]);
+                let over = alone.floor.at[1] - i32::from(alone.origin[1]) - i32::from(alone.grid.rows) * high;
+                assert!((0..high).contains(&over), "what's left over it is less than a line: {over}");
+            }
         }
     }
 
