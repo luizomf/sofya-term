@@ -51,6 +51,10 @@ impl Leftovers {
             let behind: HashSet<_> = tab.behind().collect();
             let mut ever = before.remove(&tab.id).unwrap_or_default().ever;
             ever.extend(shown.union(&behind));
+            // Its user left that session, which goes on with no tab, as after a tmux that they left.
+            if let Some(left) = tab.before.as_ref().filter(|spot| spot.left && !shown.contains(&spot.pane)) {
+                ever.remove(&left.pane);
+            }
             self.tabs.insert(tab.id, Had { shown, behind, ever });
         }
         let is_had = |pane: u32| self.tabs.values().any(|tab| tab.shown.contains(&pane) || tab.behind.contains(&pane));

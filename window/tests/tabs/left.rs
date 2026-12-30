@@ -46,6 +46,27 @@ fn a_session_of_another_machine_that_was_left_does_not_come_back_when_the_shell_
     there.until_awake("the session goes on there", &[1]);
 }
 
+/// Its shell only waits, and nobody gave it a name: that ends with a tab that is closed, and not with one that its user left.
+#[test]
+fn a_terminal_of_another_machine_that_was_left_goes_on_when_the_tab_closes() {
+    let (mut app, machines) = App::with_machines("left-plain", &["box"]);
+    let there = &machines[0];
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.run(&["--host", "box"]);
+    app.until_tabs("a tab of that machine", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), there.home());
+    let server = there.list.process(1).unwrap();
+    app.leave_session();
+    app.until("a prompt of this machine", &[&here, &format!("{here}-2")], 2);
+    app.until_the_shell_answers();
+    app.press("2 d", "control");
+    app.until("it ended, and so did its tab", &[&here], 1);
+    thread::sleep(Duration::from_secs(2)); // it took less than one
+    assert_eq!((there.numbers(), there.list.process(1).unwrap()), (vec![1], server));
+}
+
 /// The ssh ends, and then the shell where it was typed.
 #[test]
 fn nor_does_it_when_it_was_left_for_the_ssh_that_led_there() {

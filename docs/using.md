@@ -101,7 +101,8 @@ never comes, a notification says why. While Sofya asks you something, such as wh
 
 Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
 tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on, and when the shell
-at that prompt ends it doesn't come back by itself: the tab closes, as after a tmux that you left.
+at that prompt ends it doesn't come back by itself: the tab closes, as after a tmux that you left. A terminal of another machine that you never named
+goes on there too, and the panel has it.
 
 `sofya attach -t %17` shows a tab that is only a terminal in another, and gives it no name: it goes on being one.
 
