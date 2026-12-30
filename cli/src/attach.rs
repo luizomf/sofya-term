@@ -27,7 +27,7 @@ use rustix::{
     io::Errno,
 };
 use sofya_kernel::{Signal, Signals};
-use sofya_panes::{List, Pane, address, back, last, readable, session, sessions};
+use sofya_panes::{List, Pane, address, back, readable, session, sessions};
 use sofya_wire::{Act, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, pack};
 
 use crate::{
@@ -809,8 +809,17 @@ impl Client<'_> {
             "c" => Some(begin(self.list, &Beginning { like: Some(number), beside: true, ..Beginning::default() })?),
             "n" => beside(1).map(|pane| pane.number),
             "p" => beside(all.len().saturating_sub(1)).map(|pane| pane.number),
-            "l" => last(all.iter().copied().filter(|pane| pane.number != number)).map(|pane| pane.number),
-            "L" => back::before(&panes, &own.session, is_awake),
+            "l" => {
+                let is_beside = |pane: &Pane| pane.session == own.session && pane.number != number;
+                let last = back::last_awake(&panes, is_beside, is_awake).map(|pane| pane.number);
+                self.said = last.is_none().then(|| back::NO_WINDOW.into());
+                last
+            }
+            "L" => {
+                let last = back::before(&panes, &own.session, is_awake);
+                self.said = last.is_none().then(|| back::NO_SESSION.into());
+                last
+            }
             "<" | ">" => {
                 let to = here.and_then(|here| if letter == "<" { here.checked_sub(1) } else { Some(here + 1) });
                 if let Some(other) = to.and_then(|to| all.get(to)) {

@@ -86,8 +86,8 @@ other key.
 | open a window in this session | `Ctrl+B` `c` | `sofya new-window` |
 | open a session | `Cmd+T`, in a new tab | `sofya new-session`, in this one |
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
-| the next, the previous, the last one you were in | `Ctrl+B` `n`, `p`, `l` | |
-| go back to the last session, on any machine | `Ctrl+B` `L` | `sofya attach` |
+| the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
+| go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya ls`, `sofya list-windows -a` |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
@@ -107,6 +107,9 @@ other key.
 
 When a window sleeps or ends, or you close its tab, you go to the last window you were in that is awake, whatever its session or
 machine, unless [another terminal](#in-any-other-terminal) shows it. `Ctrl+B` `x` and `&` ask first if something runs there. The commands don't ask.
+
+`Ctrl+B` `l` and `L` wake nothing, and say so when there's nothing awake to go back to. A window wakes when you go to it by its number, `n` or `p`,
+a click, the panel or `sofya attach`.
 
 `Ctrl+B` `d` leaves the session running and gives you back the prompt where you typed `sofya`. When the shell of that prompt ends, the tab
 closes, as after a tmux that you left. The panel still has the session.
@@ -401,9 +404,9 @@ The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, 
 | After `Ctrl+B` | |
 | --- | --- |
 | `c` | a new window in this session |
-| `n`, `p`, `l`, `1` to `9` | the next, the previous, the last one you were in, that one |
+| `n`, `p`, `l`, `1` to `9` | the next, the previous, the last awake one you were in, that one |
 | `w`, `s` | list the windows of this session, or all the sessions |
-| `L` | the last session |
+| `L` | the last awake session |
 | `<`, `>` | move the window along its session |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
 | `PageUp` | look at what scrolled away. `q`, `Esc` or typing goes back to the end |

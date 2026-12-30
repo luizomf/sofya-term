@@ -42,6 +42,7 @@ use winit::{
 use crate::{
     Outcome,
     app::Wish,
+    back,
     calls::{Sign, Told},
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
@@ -1161,7 +1162,10 @@ impl TerminalWindow {
             Command::Go(_) => {}
             Command::Next => self.show_view((front + 1) % count),
             Command::Previous => self.show_view(front.checked_sub(1).unwrap_or(count - 1)),
-            Command::Last => self.show_view(self.tab().last()),
+            Command::Last => match self.tab().last() {
+                Some(last) => self.show_view(last),
+                None => self.remark(back::NO_WINDOW.into()),
+            },
             Command::LastSession => return Some(Wish::GoBack),
             Command::Leave => return Some(Wish::Leave),
             Command::MoveLeft => self.swap(front.checked_sub(1)),

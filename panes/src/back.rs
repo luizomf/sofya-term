@@ -2,6 +2,10 @@
 
 use crate::{Pane, last};
 
+/// For who wants the last window, or the last session, and has none to go to.
+pub const NO_WINDOW: &str = "no other window that you were in is awake in this session";
+pub const NO_SESSION: &str = "no other session that you were in is awake";
+
 /// The last window where somebody was that is `awake`, out of those that are `free`.
 pub fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<&Pane> {
     let mut left: Vec<_> = panes.iter().filter(|pane| free(pane)).collect();
@@ -36,9 +40,7 @@ pub fn after(panes: &[Pane], left: &Pane, near: impl Fn(&Pane) -> bool, awake: i
         .map(|pane| pane.number)
 }
 
-/// Where somebody was before this session, whichever that is. One that sleeps wakes by this only when they all do.
+/// Where somebody was before this session, whichever that is, of what is awake: who goes to and fro wakes nothing.
 pub fn before(panes: &[Pane], session: &str, awake: impl Fn(u32) -> bool) -> Option<u32> {
-    let is_other = |pane: &Pane| pane.session != session;
-    let next = last_awake(panes, is_other, awake).or_else(|| last(panes.iter().filter(|pane| is_other(pane))));
-    next.map(|pane| pane.number)
+    last_awake(panes, |pane| pane.session != session, awake).map(|pane| pane.number)
 }

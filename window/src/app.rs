@@ -451,12 +451,21 @@ impl App {
         next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, slept.number))))
     }
 
-    /// Goes to the session where somebody was before the one of this pane, if there's one: to its tab, if it has one.
+    /// Goes to the session where somebody was before the one of this pane: to its tab, if it has one. With none awake, it says so.
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
         let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
-        let next = back::before(&panes, &here.session, |pane| self.list.is_awake(pane));
-        next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, from))))
+        // Another machine takes a moment to say that a window there woke, and whoever was in it here knows.
+        let views = self.tabs().flat_map(|tab| &tab.views).filter(|view| view.is_awake());
+        let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
+        let next = back::before(&panes, &here.session, |pane| shown.contains(&pane) || self.list.is_awake(pane));
+        let Some(next) = next else {
+            if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == from) {
+                window.remark(back::NO_SESSION.into());
+            }
+            return Ok(());
+        };
+        self.show(events, next, Some(self.tab_for(next, from)))
     }
 
     /// Goes from a session to the terminal that this tab was before it, or to a new one in the same folder if it never

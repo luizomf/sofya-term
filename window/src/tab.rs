@@ -209,10 +209,10 @@ impl Tab {
         views.max_by_key(|(_, view)| (view.is_awake(), view.pane.visited)).map_or(0, |(index, _)| index)
     }
 
-    /// The one that somebody was in before the one in front.
-    pub fn last(&self) -> usize {
-        let others = self.views.iter().enumerate().filter(|(index, _)| *index != self.front);
-        others.max_by_key(|(_, view)| view.pane.visited).map_or(self.front, |(index, _)| index)
+    /// The one that somebody was in before the one in front, of those that are awake.
+    pub fn last(&self) -> Option<usize> {
+        let others = self.views.iter().enumerate().filter(|(index, view)| *index != self.front && view.is_awake());
+        others.max_by_key(|(_, view)| view.pane.visited).map(|(index, _)| index)
     }
 
     /// Takes up links to the windows that are awake, to hear how they are.
@@ -377,12 +377,12 @@ mod tests {
     fn after_one_that_ends_comes_one_that_is_awake() {
         let panes = [pane(1, "a", 9), pane(2, "a", 1), pane(3, "a", 2), pane(4, "a", 10)];
         let mut asleep = tab(&panes, 4);
-        assert_eq!(asleep.last(), 0);
+        assert_eq!(asleep.last(), None, "it would wake one");
         assert!(!asleep.follow(&panes[..3], |_| false));
         assert_eq!(asleep.front, 0, "they all sleep");
         let mut tab = tab(&panes, 4);
         let _servers = [1, 2].map(|index| wake(&mut tab.views[index]));
-        assert_eq!(tab.last(), 0, "that's where its user was, awake or not");
+        assert_eq!(tab.last(), Some(2), "its user was in the first one after that, and it sleeps");
         assert!(!tab.follow(&panes[..3], |_| false));
         assert_eq!(tab.front, 2);
     }

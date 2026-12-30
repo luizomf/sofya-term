@@ -84,6 +84,29 @@ fn another_session_is_a_key_or_a_command_away() {
     outer.until("the other", |outer| outer.words() == "this is two");
 }
 
+/// They are pressed without looking, and whoever put a window to sleep would have to do it again.
+#[test]
+fn going_back_wakes_nothing_and_says_so() {
+    let home = Home::new("back");
+    let [one, two, three] = three(&home);
+    let other = home.open("other", &["/bin/sh", "-c", "echo elsewhere; exec cat"]);
+    home.list.visit(other).unwrap();
+    let mut outer = home.attach(&format!("%{three}"), SIZE);
+    outer.see("this is three");
+    assert!(home.list.sleep(two).unwrap());
+    outer.say(b"\x02l");
+    outer.see("this is one");
+    assert!(home.list.sleep(three).unwrap() && home.list.sleep(other).unwrap());
+    for (keys, words) in [("\x02l", "no other window"), ("\x02L", "no other session")] {
+        outer.say(keys.as_bytes());
+        outer.until(words, |outer| outer.words().contains(words));
+        outer.say(b" ");
+        outer.until("no words over it", |outer| !outer.words().contains(words));
+    }
+    assert!(outer.words().starts_with("this is one") && home.list.is_awake(one));
+    assert!([two, three, other].iter().all(|pane| home.list.process(*pane).unwrap().is_none()));
+}
+
 #[test]
 fn a_window_that_gets_another_shell_stays() {
     let home = Home::new("respawn");

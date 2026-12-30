@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-pub use sofya_panes::back::{before, last_awake};
+pub use sofya_panes::back::{NO_SESSION, NO_WINDOW, before, last_awake};
 use sofya_panes::{Pane, back::after, entry};
 
 use crate::{far::machine_of, saved::Spot};
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn the_session_before_is_the_last_other_one_where_somebody_was() {
         let mut panes = panes();
-        let go = |panes: &[Pane], from: &str| before(panes, from, |_| false);
+        let go = |panes: &[Pane], from: &str| before(panes, from, |_| true);
         assert_eq!(go(&panes, "a"), Some(3), "of b, the last window");
         assert_eq!(go(&panes, "b"), Some(2), "and from there back again");
         panes[2].visited = 50;
@@ -104,13 +104,13 @@ mod tests {
     }
 
     #[test]
-    fn to_go_back_to_a_session_wakes_nothing_while_one_of_its_windows_is_awake() {
+    fn to_go_back_to_a_session_wakes_nothing() {
         let panes = panes();
         let go = |awake: &[u32]| before(&panes, "a", |pane| awake.contains(&pane));
         assert_eq!(go(&[3, 4]), Some(3));
         assert_eq!(go(&[4]), Some(4), "the other was put to sleep");
         assert_eq!(go(&[1, 5]), Some(5), "nor when only another session is");
-        assert_eq!(go(&[1]), Some(3), "they all sleep");
+        assert_eq!(go(&[1]), None, "they all sleep");
     }
 
     #[test]
