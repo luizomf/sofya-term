@@ -106,8 +106,8 @@ fn extend(overlines: &mut Vec<[u16; 2]>, col: u16) {
     }
 }
 
-/// The terminal counts the images of this process. The tabs of a window have one each, and the window
-/// tells pictures apart by this number alone.
+/// The terminal counts the images of this process. The tabs of a window have one each, and of those of this machine no two
+/// pictures have the same number.
 fn number(generation: u64) -> u64 {
     u64::from(process::id()) << 40 | generation
 }

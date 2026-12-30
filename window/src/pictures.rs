@@ -39,6 +39,8 @@ pub struct Pictures {
     pipeline: Option<wgpu::RenderPipeline>,
     /// Those of the last frame, on the GPU.
     known: HashMap<u64, wgpu::BindGroup>,
+    /// The pane that they're of: servers of two machines may give two pictures the same number.
+    pane: u32,
     /// What to draw, from the back to the front.
     tiles: Vec<(Layer, u64)>,
     places: Option<wgpu::Buffer>,
@@ -46,7 +48,15 @@ pub struct Pictures {
 
 impl Pictures {
     pub fn new(device: wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        Self { device, format, pipeline: None, known: HashMap::new(), tiles: vec![], places: None }
+        Self { device, format, pipeline: None, known: HashMap::new(), pane: 0, tiles: vec![], places: None }
+    }
+
+    /// The next frames are of this pane.
+    pub fn turn_to(&mut self, pane: u32) {
+        if self.pane != pane {
+            self.pane = pane;
+            self.known.clear();
+        }
     }
 
     /// Gets ready to draw what this frame shows, and lets go of what it doesn't.

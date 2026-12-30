@@ -1497,6 +1497,7 @@ impl TerminalWindow {
             link: self.address.as_ref(),
             origin: self.layout.origin,
         };
+        self.painter.turn_to(view.pane.number);
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
         });

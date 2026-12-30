@@ -189,6 +189,11 @@ impl Painter {
         self.glyphs.metrics()
     }
 
+    /// The next scenes are of this pane.
+    pub fn turn_to(&mut self, pane: u32) {
+        self.pictures.turn_to(pane);
+    }
+
     /// Takes the font that the settings have by now.
     pub fn renew_font(&mut self) {
         self.glyphs = Glyphs::new(self.glyphs.size());
@@ -996,6 +1001,27 @@ mod tests {
         };
         assert_eq!(show([4, 1], [[0, 0], [4, 1]]), [0, 100, 200, 40], "as it is");
         assert_eq!(show([4, 1], [[1, 0], [2, 1]]), [75, 125, 175, 160], "twice as wide, from its middle");
+    }
+
+    /// The number has the process of the server in it, and each machine numbers its own.
+    #[test]
+    fn a_picture_of_one_pane_is_never_shown_for_that_of_another_with_its_number() {
+        let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
+        let placement =
+            Placement { picture: 1, layer: Layer::AboveText, at: [0, 0], size: [1, 1], from: [[0, 0], [1, 1]] };
+        for (pane, color) in [(1, [255, 0, 0, 255]), (2, [0, 0, 255, 255]), (1, [255, 0, 0, 255])] {
+            let pictures = [(1, Picture { size: [1, 1], pixels: color.into() })].into();
+            let frame = Frame {
+                cols: 1,
+                cells: vec![cell("", None)],
+                placements: vec![placement],
+                pictures,
+                ..Frame::default()
+            };
+            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
+            painter.turn_to(pane);
+            assert_eq!(painter.shot([1, 1], scene, [&[]; 2]).expect("a picture"), color, "%{pane}");
+        }
     }
 
     /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large

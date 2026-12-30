@@ -150,7 +150,7 @@ pub enum Reply {
     Screen(Box<Screen>),
     /// The next piece of a picture that the next screen shows for the first time.
     Pixels {
-        /// Another one, or other pixels in its place, never has this number, not even from another server.
+        /// Another one, or other pixels in its place, never has this number, not even from another server of the same machine.
         picture: u64,
         size: [u32; 2],
         #[serde(with = "bytes")]
