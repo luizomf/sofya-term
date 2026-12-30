@@ -273,7 +273,12 @@ impl App {
             let panes = self.list.read()?;
             // What goes on elsewhere goes on without a tab too.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
-            self.saved = Saved::begin(Saved::read(self.list.here()), &panes, awake);
+            let mut found = Saved::read(self.list.here());
+            if let Some(found) = &mut found {
+                let coming = self.coming_back(); // this app wrote those down too, and has them
+                found.closed.retain(|closed| !coming.contains(&closed));
+            }
+            self.saved = Saved::begin(found, &panes, awake);
             // What this app said that it has, the last time, may be more than it has now, and that would keep them.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &panes, &self.saved);
@@ -460,10 +465,14 @@ impl App {
             let waiting = self.waiting.values().filter_map(|wait| wait.machine);
             self.list.keep(&self.had().filter_map(machine_of).chain(waiting).collect());
         }
-        let Some(keeper) = self.keeper.as_mut().filter(|_| stale) else { return };
+        if !stale {
+            return;
+        }
         let mut saved = self.saved.clone();
+        // Until they're back they are closed, for whoever quits meanwhile.
+        saved.closed.extend(self.coming_back().into_iter().cloned());
         saved.windows.extend(self.windows.iter().map(TerminalWindow::saved));
-        if let Err(error) = keeper.save(&saved) {
+        if let Some(Err(error)) = self.keeper.as_mut().map(|keeper| keeper.save(&saved)) {
             eprintln!("where the tabs are is not written down: {error}");
         }
     }
@@ -479,8 +488,10 @@ impl App {
         if self.keeper.is_some() {
             // Those that it found and was not asked to show, too, and those on their way back.
             let found = self.saved.windows.iter().flat_map(|window| &window.tabs).flat_map(SavedTab::panes);
+            let coming =
+                self.coming_back().into_iter().flat_map(|closed| &closed.window.tabs).flat_map(SavedTab::panes);
             let through = self.tabs().flat_map(|tab| tab.through.iter().copied());
-            self.list.tell_tabs(&self.had().chain(found).chain(self.coming_back()).collect(), &through.collect());
+            self.list.tell_tabs(&self.had().chain(found).chain(coming).collect(), &through.collect());
         }
     }
 
@@ -673,9 +684,17 @@ impl App {
         }
         let reopens = *shortcut == Shortcut::Reopen;
         let opened = if reopens { self.undo_close(events) } else { self.open_beside(events, None) };
+        if reopens {
+            self.open_if_nothing_comes(events);
+        }
         self.settle(events, opened);
-        if reopens && self.windows.is_empty() {
-            self.wake(events); // what this app didn't close, or a new shell
+    }
+
+    /// For whoever wanted back what was closed and has no window: what this app didn't close, or a new shell. Not while a tab
+    /// waits for its machine, or there would be both. Before `settle`, which has no other window to say in what went wrong.
+    fn open_if_nothing_comes(&mut self, events: &ActiveEventLoop) {
+        if self.stays && self.windows.is_empty() && self.waiting.is_empty() {
+            self.wake(events);
         }
     }
 

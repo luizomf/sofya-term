@@ -25,7 +25,7 @@ impl Machine {
     }
 
     /// Somebody took it over: this is what it has for `sofya` from now on, where `$REAL` is the true one.
-    fn take_over(&self, script: &str) {
+    pub(super) fn take_over(&self, script: &str) {
         let file = self.home().join(".local/bin/sofya");
         fs::remove_file(&file).unwrap();
         let turn = sofya_kernel::alone();

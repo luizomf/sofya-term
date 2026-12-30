@@ -8,6 +8,8 @@
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
 // `point 100 18` holds Command over that place, and `click 100 18 command` clicks there with it down. What the app would open in another one
 // goes to a file, `opened`, a line for each, and nothing opens.
+// `without-window t shift+command` waits until there's no window, and presses that. With a file `stays` the app is as one that was opened
+// from the Dock, and goes on then.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
@@ -148,16 +150,44 @@ static int run(pid_t *pid, const char *path, const posix_spawn_file_actions_t *f
     return posix_spawnp(pid, path, files, how, words, environment);
 }
 
+static pid_t parent(void) {
+    NSString *stays = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"stays"];
+    return access(stays.fileSystemRepresentation, F_OK) == 0 ? 1 : getppid();
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *mine, *theirs;
-} instead = {run, posix_spawnp};
+} instead[] = {{run, posix_spawnp}, {parent, getppid}};
+
+static BOOL takes_keys(NSWindow *window) {
+    return [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
+}
+
+// The app hears of these from macOS, and not from a window.
+static BOOL press_without_window(NSString *letter, NSString *held) {
+    for (NSWindow *window in NSApp.windows) if (takes_keys(window)) return NO;
+    BOOL shift = [held containsString:@"shift"];
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                      location:NSZeroPoint
+                                 modifierFlags:NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0)
+                                     timestamp:0
+                                  windowNumber:0
+                                       context:nil
+                                    characters:letter
+                   charactersIgnoringModifiers:letter
+                                     isARepeat:NO
+                                       keyCode:0];
+    [NSApp postEvent:event atStart:NO];
+    return YES;
+}
 
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
+    if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words[2]);
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;
-        if (![view respondsToSelector:@selector(insertText:replacementRange:)]) continue;
+        if (!takes_keys(window)) continue;
         if ([words[0] isEqual:@"text"]) {
             [(id)view insertText:[line substringFromIndex:5] replacementRange:NSMakeRange(NSNotFound, 0)];
             press(view, @"\r", @"\r", 36, 0);

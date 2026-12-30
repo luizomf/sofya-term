@@ -1,7 +1,7 @@
 //! What the app does with other machines: it goes to one, begins windows there, and does what was asked for once that
 //! machine answers. Nothing here waits.
 
-use std::io;
+use std::{cmp::Reverse, io};
 
 use sofya_cli::{Answer, Beginning, Hop, Order};
 use sofya_panes::SHELLS;
@@ -35,6 +35,16 @@ pub(super) enum Then {
     Come(Asker),
     /// They did, and want this window, unless they said another.
     Turn(Asker, Option<u32>),
+}
+
+impl Then {
+    /// What was closed and is to come back, if it's about that.
+    const fn closed(&self) -> Option<&Closed> {
+        match self {
+            Self::Reopen(closed) | Self::Replace { closed, .. } => Some(closed),
+            _ => None,
+        }
+    }
 }
 
 /// Something that another machine is about to answer.
@@ -91,19 +101,25 @@ impl App {
         true
     }
 
-    /// The windows of what is about to come back.
-    pub(super) fn coming_back(&self) -> impl Iterator<Item = u32> {
-        let tabs = self.waiting.values().flat_map(|wait| match &wait.then {
-            Then::Reopen(closed) => closed.window.tabs.as_slice(),
-            _ => &[],
-        });
-        tabs.flat_map(SavedTab::panes)
+    /// What was closed and is about to come back. The last that was closed is at the end, as among those that aren't: it was
+    /// the first to be asked for.
+    pub(super) fn coming_back(&self) -> Vec<&Closed> {
+        let coming = self.waiting.iter().filter_map(|(id, wait)| Some((id, wait.then.closed()?)));
+        let mut coming: Vec<_> = coming.collect();
+        coming.sort_unstable_by_key(|(id, _)| Reverse(**id));
+        coming.into_iter().map(|(_, closed)| closed).collect()
     }
 
     /// Begins another shell for one that ended when its tab was closed, in its folder. The tab comes back with that one.
     pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str) -> Outcome<()> {
         let folder = (!folder.is_empty()).then(|| folder.into());
-        let id = self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() }))?;
+        let id = match self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() })) {
+            Ok(id) => id,
+            Err(error) => {
+                self.keep_closed(closed); // for another try
+                return Err(error);
+            }
+        };
         let then = Then::Replace { closed, ended };
         self.waiting.insert(id, Wait { machine: machine_of(ended), then, caller: None });
         Ok(())
@@ -156,6 +172,7 @@ impl App {
             Told::Arrived(visit, how) => {
                 let Some(wait) = self.waiting.remove(&visit) else { return };
                 let machine = how.as_ref().map_or(wait.machine, |machine| *machine);
+                let comes_back = wait.then.closed().is_some();
                 let done = match how {
                     Ok(machine) => self.arrive(events, machine, wait),
                     Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
@@ -165,6 +182,9 @@ impl App {
                     }
                     Err(why) => answer(wait.caller, Err(why.into())),
                 };
+                if comes_back {
+                    self.open_if_nothing_comes(events);
+                }
                 self.settle(events, done);
                 self.let_go(machine);
             }
@@ -172,6 +192,7 @@ impl App {
                 let Some(wait) = self.waiting.remove(&id) else { return };
                 let typed = self.windows.iter_mut().find_map(|window| window.end_wait(id));
                 let machine = wait.machine;
+                let comes_back = wait.then.closed().is_some();
                 // A number as a list gives them, or it would be a window of another machine here.
                 let pane = pane.filter(|pane| far::number(*pane) == *pane);
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
@@ -193,6 +214,9 @@ impl App {
                 let mut windows = self.windows.iter_mut();
                 if let Some(window) = windows.find(|window| Some(window.view().pane.number) == pane) {
                     window.take_typed(&typed.unwrap_or_default());
+                }
+                if comes_back {
+                    self.open_if_nothing_comes(events);
                 }
                 self.settle(events, done);
                 self.let_go(machine);
@@ -267,7 +291,12 @@ impl App {
                 closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);
                 self.reopen(events, closed).map(drop)
             }
-            (_, None) => Err("nothing began there".into()),
+            (then, None) => {
+                if let Then::Replace { closed, .. } = then {
+                    self.keep_closed(closed); // for another try
+                }
+                Err("nothing began there".into())
+            }
         };
         answer(caller, done)
     }

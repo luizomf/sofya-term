@@ -20,6 +20,7 @@ mod pages;
 mod refused;
 mod respawn;
 mod trust;
+mod waits;
 
 use std::{
     env,
