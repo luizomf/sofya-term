@@ -675,6 +675,73 @@ fn a_zsh_that_marks_its_commands_is_the_one_of_its_user() {
     assert_eq!(talk.capture(Part::Output), "yes yes none none\n0");
 }
 
+/// As with a row of tabs that comes and goes: the shell finds the size that it had, and draws nothing.
+#[test]
+fn a_prompt_is_still_there_after_a_size_that_came_and_went() {
+    let home = Home::new("prompt");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols, rows| Size { cols, rows, ..SIZE };
+    window.attach(size(100, 30));
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("echo before"), Stop::Ended(0));
+    for (cols, rows) in [(100, 29), (60, 30)] {
+        for time in 0..3 {
+            talk.see_prompt();
+            for size in [size(cols, rows), size(100, 30)] {
+                window.ask(&Request::Resize(size));
+            }
+            thread::sleep(Duration::from_millis(700)); // or it's only on its way
+            let screen = talk.capture(Part::Rows([None, None]));
+            assert!(screen.trim_end().ends_with("\n%"), "{cols}x{rows}, {time}: {screen}");
+        }
+    }
+}
+
+/// Whoever closes a panel in the same instant as they press Enter changes the size while the shell looks elsewhere.
+#[test]
+fn a_prompt_is_still_there_after_a_size_that_came_with_enter() {
+    let home = Home::new("enter");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols, rows| Size { cols, rows, ..SIZE };
+    window.attach(size(100, 30));
+    let mut talk = home.talk(pane);
+    // As with what many have in their shell: it has the line, and is yet to say that it runs.
+    assert_eq!(talk.give("preexec() { sleep 0.1 }"), Stop::Ended(0));
+    for time in 0..4 {
+        let line = format!("echo {time}{time}");
+        window.ask(&Request::Text(line.clone()));
+        home.wait_to_see(pane, &line);
+        window.ask(&Request::Key(enter()));
+        thread::sleep(Duration::from_millis(30));
+        window.ask(&Request::Resize(size(if time % 2 == 0 { 60 } else { 100 }, 30)));
+        thread::sleep(Duration::from_millis(700));
+        let screen = talk.capture(Part::Rows([None, None]));
+        assert!(screen.trim_end().ends_with(&format!("% {line}\n{time}{time}\n%")), "{screen}");
+    }
+}
+
+/// Right after a prompt a size waits a little, and a line that comes after it doesn't run before it.
+#[test]
+fn a_command_runs_with_the_size_that_came_before_it() {
+    let home = Home::new("before");
+    let pane = home.open(&[]);
+    let mut window = home.talk(pane);
+    let size = |cols| Size { cols, ..SIZE };
+    window.attach(size(100));
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("echo before"), Stop::Ended(0));
+    for cols in 101..121 {
+        window.ask(&Request::Resize(size(cols)));
+        window.ask(&Request::Text("stty size".into()));
+        window.ask(&Request::Key(enter()));
+        home.wait_to_see(pane, &format!("{} {cols}", SIZE.rows));
+    }
+    let screen = talk.capture(Part::Rows([None, None]));
+    assert_eq!(screen.matches("% stty size").count(), 20, "{screen}");
+}
+
 /// zsh draws its prompt again when the width changes, and what it drew before has to go: all of it, and nothing else.
 #[test]
 fn a_shell_has_one_prompt_after_the_width_changes() {

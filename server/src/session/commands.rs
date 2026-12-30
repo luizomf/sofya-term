@@ -87,6 +87,7 @@ impl Session<'_> {
         for told in mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.told) {
             match told {
                 Told::Mark(mark) => {
+                    self.fit.go_on(now);
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
                 }
@@ -98,7 +99,10 @@ impl Session<'_> {
                     self.turn.report(report, now);
                     self.hands.follow(&self.turn, now);
                 }
-                Told::Clear(id) => self.turn.clear(&id, now),
+                Told::Clear(id) => {
+                    self.fit.go_on(now); // it asks for the rest of a line
+                    self.turn.clear(&id, now);
+                }
                 Told::Expands => self.expands = true,
                 Told::Asks(token) => self.pass_on(token),
             }

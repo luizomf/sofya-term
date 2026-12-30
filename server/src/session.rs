@@ -63,6 +63,7 @@ use crate::{
     client::{Client, Errand},
     conversation::Talk,
     draft::Draft,
+    fit::Fit,
     hands::Hands,
     image_files::ImageFiles,
     kept::Kept,
@@ -647,6 +648,7 @@ struct Session<'a> {
     /// Something changed since the last frame.
     stale: bool,
     held_since: Option<Instant>,
+    fit: Fit,
     /// The process group of the shell, or of the command that runs instead.
     leader: Option<Pid>,
     /// The one in front when something was last printed, and the one before it, past those that had ended.
@@ -752,6 +754,7 @@ impl<'a> Session<'a> {
             parsing: Duration::ZERO,
             stale: true,
             held_since: None,
+            fit: Fit::default(),
             leader: None,
             fronts: [None; 2],
             askers: [None; REPORTS.len()],
@@ -886,6 +889,7 @@ impl<'a> Session<'a> {
             self.offer()?;
             self.attend()?;
             self.write()?;
+            self.refit()?;
             self.animate()?;
             self.search();
             self.show()?;
@@ -923,6 +927,7 @@ impl<'a> Session<'a> {
                 .chain(self.kept.wait())
                 .chain(self.talk.wait())
                 .chain(self.wait_to_offer())
+                .chain(self.fit.wait(Instant::now()))
                 .chain(tick)
                 .chain(progress)
                 .chain(picture)
@@ -992,6 +997,7 @@ impl<'a> Session<'a> {
                 Err(error) => return Err(error.into()),
             }
             self.stale = true;
+            self.fit.print();
             self.watched.printed |= !self.is_shown();
             self.watched.stir();
             if started.elapsed() > FRAME {
@@ -1265,6 +1271,7 @@ impl<'a> Session<'a> {
         let breaks = who == Giver::Window && types && self.breaks_line(key, &bytes)?;
         let gives = !breaks && gives(key, &bytes);
         if gives {
+            self.end_line()?;
             let has_text = mem::take(&mut self.has_text);
             self.outgoing.then(Given::Enter { has_text, by_hand: who == Giver::Window });
         } else if chooses(key) {
@@ -1318,6 +1325,9 @@ impl<'a> Session<'a> {
         let enter = Given::Enter { has_text: self.has_text, by_hand: who == Giver::Window };
         self.outgoing.then(if gives { enter } else { Given::Choice });
         self.has_text &= !gives;
+        if gives {
+            self.end_line()?;
+        }
         if who == Giver::Window {
             self.note_hand(text.ends_with('\\'))?;
         }
@@ -1500,6 +1510,25 @@ impl<'a> Session<'a> {
     }
 
     fn resize(&mut self, size: Size) -> Outcome<()> {
+        self.fit.ask(size);
+        self.refit()
+    }
+
+    /// The shell is about to get the end of a line. A size that came before it goes first, or the line would run with the old one.
+    fn end_line(&mut self) -> Outcome<()> {
+        self.fit.settle();
+        self.refit()?;
+        self.fit.enter(Instant::now());
+        Ok(())
+    }
+
+    /// Takes the size that it's to have, unless the shell has something to do first: see `fit.rs`.
+    fn refit(&mut self) -> Outcome<()> {
+        let (at_prompt, now) = (self.terminal.is_cursor_at_prompt()?, Instant::now());
+        let Some(size) = self.fit.take(at_prompt, now) else { return Ok(()) };
+        if at_prompt && [size.cols, size.rows] != [self.size.cols, self.size.rows] {
+            self.fit.change(now);
+        }
         self.size = size;
         self.terminal.effect_handler_mut::<Effects>()?.size = size;
         self.pty.resize(pty_size(size))?;

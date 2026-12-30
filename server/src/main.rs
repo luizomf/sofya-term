@@ -5,6 +5,7 @@
 mod client;
 mod conversation;
 mod draft;
+mod fit;
 mod hands;
 mod image_files;
 mod kept;
