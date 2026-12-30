@@ -21,7 +21,10 @@ use std::{
 
 use events::{Events, Known, Offered, Waiting};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use rustix::event::{PollFd, PollFlags, poll};
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    io::Errno,
+};
 use wayland_client::{
     Connection, DispatchError, EventQueue, Proxy, QueueHandle,
     backend::{Backend, ObjectId, WaylandError},
@@ -110,7 +113,31 @@ fn look(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
     known.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// All that the windows said leaves, and there's room for more: where the desktop draws no title bar, the library for windows still
+/// sends its own after this. If the desktop reads nothing, this waits until it does: nobody sees another frame before that.
+fn let_out(connection: &Connection) {
+    loop {
+        let is_out = match connection.flush() {
+            Ok(()) => true,
+            Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => false,
+            Err(_) => return, // it's gone, which the windows find by themselves
+        };
+        // The system says that there's room once most of what was sent has been read.
+        match poll(&mut [PollFd::new(connection, PollFlags::OUT)], None) {
+            Ok(_) if is_out => return,
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(_) => return,
+        }
+    }
+}
+
 impl Desktop {
+    /// Before the library for windows sends what they said. For that one a desktop that is slow to read is one that is gone, and it
+    /// ends the app: `poll_events_with_timeout` in winit 0.30.13, `src/platform_impl/linux/wayland/event_loop/mod.rs`.
+    pub fn catch_up(&self) {
+        let_out(&self.connection);
+    }
+
     /// All that it has said by now. A click on a window behind others brings the window the keyboard, what was selected and the
     /// click at once, and the other thread may be the last to look.
     fn known(&self) -> MutexGuard<'_, Known> {
@@ -328,6 +355,8 @@ mod tests {
         protocol::wl_callback::{self, WlCallback},
     };
 
+    use rustix::event::Timespec;
+
     use super::*;
 
     #[test]
@@ -359,6 +388,66 @@ mod tests {
         ) {
             this.0.send(()).unwrap();
         }
+    }
+
+    #[test]
+    fn what_the_windows_say_waits_for_a_desktop_that_is_slow_to_read() {
+        let (ours, mut desktop) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(ours).unwrap();
+        let events = connection.new_event_queue::<Heard>();
+        while connection.flush().is_ok() {
+            connection.display().sync(&events.handle(), ());
+        }
+        let (tell, told) = channel();
+        let theirs = connection.clone();
+        thread::spawn(move || {
+            let_out(&theirs);
+            tell.send(theirs.flush().is_ok()).unwrap();
+        });
+        assert!(told.recv_timeout(Duration::from_millis(100)).is_err(), "there's no room yet");
+        let reads = thread::spawn(move || io::copy(&mut desktop, &mut io::sink()));
+        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(true), "the next one finds nothing in the way");
+        drop((connection, reads)); // both ends go with the test
+    }
+
+    #[test]
+    fn there_is_room_for_a_title_bar_after_all_that_the_windows_said() {
+        let (ours, desktop) = UnixStream::pair().unwrap();
+        let socket = ours.try_clone().unwrap();
+        let connection = Connection::from_socket(ours).unwrap();
+        let events = connection.new_event_queue::<Heard>();
+        let has_room = || poll(&mut [PollFd::new(&socket, PollFlags::OUT)], Some(&Timespec::default())).unwrap() > 0;
+        while has_room() {
+            connection.display().sync(&events.handle(), ());
+            connection.flush().unwrap();
+        }
+        let (tell, told) = channel();
+        thread::spawn(move || {
+            let_out(&connection);
+            tell.send(()).unwrap();
+        });
+        assert!(told.recv_timeout(Duration::from_millis(100)).is_err(), "all is out, and what comes next may not fit");
+        let mut desktop = desktop;
+        thread::spawn(move || io::copy(&mut desktop, &mut io::sink()));
+        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
+
+    #[test]
+    fn nobody_waits_for_a_desktop_that_is_gone() {
+        let (ours, desktop) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(ours).unwrap();
+        let events = connection.new_event_queue::<Heard>();
+        while connection.flush().is_ok() {
+            connection.display().sync(&events.handle(), ());
+        }
+        let (tell, told) = channel();
+        thread::spawn(move || {
+            let_out(&connection);
+            tell.send(()).unwrap();
+        });
+        assert!(told.recv_timeout(Duration::from_millis(100)).is_err(), "it's only slow");
+        drop(desktop);
+        assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(()));
     }
 
     #[test]

@@ -32,6 +32,8 @@ APP = "io.github.luizomf.sofya-term"
 PATIENCE = 10.0
 # After so long the app waits no more for what another program copied: a list of files, and then a text or a picture.
 GIVES_UP = 3.2
+# How long the desktop reads nothing. The app had filled its socket in half of that.
+HANGS = 8.0
 FAKE_INPUT = "org_kde_kwin_fake_input"
 # The numbers of things in what is said on Wayland, and how long the beginning of each word is.
 DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
@@ -189,7 +191,7 @@ class Desk:
         self.env["DBUS_SESSION_BUS_ADDRESS"] = address
         self.until("a bus", (home / "bus").exists)
         size = ("--width", str(int(1600 * scale)), "--height", str(int(1000 * scale)))
-        self.run("kwin_wayland", "--virtual", "--no-lockscreen", *size, "--socket", "desk")
+        self.kwin = self.run("kwin_wayland", "--virtual", "--no-lockscreen", *size, "--socket", "desk")
         self.until("a desktop", (home / "desk").exists)
         self.env |= {"WAYLAND_DISPLAY": "desk", "XDG_SESSION_TYPE": "wayland"}
         self.bus = dbus_bus.BusConnection(address)
@@ -351,6 +353,20 @@ def hide_flood(desk: Desk) -> None:
     desk.until("and hears Control C", lambda: desk.screen("%2").rstrip().endswith("$"))
     hands.type("exit\n")
     desk.until("it goes with its shell", lambda: len(desk.windows()) == 1)
+
+
+def stall(desk: Desk) -> None:
+    """A desktop that reads nothing for some seconds, as on a machine that swaps, finds the window there."""
+    # Without end, and a new title for the window each time.
+    (desk.home / "flood").write_text("while :; do n=$((n + 1)); printf '\\033]2;%s\\007flood %s\\n' $n $n; done\n")
+    desk.hands.type("sh flood\n")
+    desk.until("prints without end again", lambda: desk.screen().startswith("flood"))
+    desk.kwin.send_signal(signal.SIGSTOP)
+    time.sleep(HANGS)
+    desk.kwin.send_signal(signal.SIGCONT)
+    desk.until("the app is there after its desktop hung", lambda: desk.running.poll() is None and desk.windows())
+    desk.hands.press(CONTROL, KEYS["c"])
+    desk.until("and hears Control C too", lambda: desk.screen().rstrip().endswith("$"))
 
 
 def write_letters(desk: Desk) -> None:
@@ -756,6 +772,7 @@ def walk(desk: Desk) -> None:
     for step in (
         shape_window,
         hide_flood,
+        stall,
         write_letters,
         ask_first,
         call,

@@ -974,6 +974,8 @@ impl ApplicationHandler<AppEvent> for App {
             .chain(self.board.due())
             .min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        #[cfg(target_os = "linux")]
+        system::catch_up();
     }
 
     /// Command Q, a shutdown, and the last window if it goes with it.

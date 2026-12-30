@@ -119,6 +119,13 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'stati
     dress(window);
 }
 
+/// Once all windows said what they had to, and before winit sends it.
+pub fn catch_up() {
+    if let Some(desktop) = DESKTOP.get() {
+        desktop.catch_up();
+    }
+}
+
 /// Brings it to the front, if the desktop lets it: when its user clicked on a notification, or opened the app again, and
 /// from another window of ours.
 pub fn raise(window: &Window) {
