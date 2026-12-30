@@ -4,10 +4,10 @@
 use std::cell::Cell;
 
 use block2::RcBlock;
-use objc2::{MainThreadMarker, rc::Retained};
+use objc2::{MainThreadMarker, Message as _, rc::Retained};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags as Flags, NSEventType,
-    NSModalPanelRunLoopMode, NSWindow,
+    NSApplication, NSApplicationActivationPolicy, NSButton, NSEvent, NSEventModifierFlags as Flags, NSEventType,
+    NSModalPanelRunLoopMode, NSView, NSWindow,
 };
 use objc2_foundation::{NSPoint, NSRunLoop, NSString, NSTimer};
 
@@ -46,11 +46,30 @@ thread_local! {
     static GIVEN_UP: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Asks, and presses these once the question is there, in no window that anybody sees.
-fn answer(keys: &[Key], held: Flags) -> Answer {
+/// Asks, and does this once the question is there, in no window that anybody sees.
+fn answer_to(does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Answer {
     GIVEN_UP.set(false);
+    let does = later(0.1, does);
+    let gives_up = later(0.6, |app, _| {
+        GIVEN_UP.set(true);
+        app.abortModal();
+    });
+    let is_yes = sofya_app::offer("Is it a test?", "It is.", YES);
+    does.invalidate();
+    gives_up.invalidate();
+    match (GIVEN_UP.get(), is_yes) {
+        (true, _) => Answer::None,
+        (_, true) => Answer::Yes,
+        (_, false) => Answer::No,
+    }
+}
+
+const YES: &str = "Put It There";
+
+/// What these keys answer, pressed one after the other.
+fn answer(keys: &[Key], held: Flags) -> Answer {
     let keys = keys.to_vec();
-    let press = later(0.1, move |app, window| {
+    answer_to(move |app, window| {
         for (letter, code) in keys.iter().rev() {
             let letter = NSString::from_str(letter);
             let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
@@ -60,19 +79,13 @@ fn answer(keys: &[Key], held: Flags) -> Answer {
             // By the way of all keys, past whoever looks at them first.
             app.postEvent_atStart(&event, true);
         }
-    });
-    let gives_up = later(0.6, |app, _| {
-        GIVEN_UP.set(true);
-        app.abortModal();
-    });
-    let is_yes = sofya_app::offer("Is it a test?", "It is.", "Put It There");
-    press.invalidate();
-    gives_up.invalidate();
-    match (GIVEN_UP.get(), is_yes) {
-        (true, _) => Answer::None,
-        (_, true) => Answer::Yes,
-        (_, false) => Answer::No,
-    }
+    })
+}
+
+/// The button that says this, wherever the question keeps it.
+fn button(view: &NSView, says: &str) -> Option<Retained<NSButton>> {
+    let found = view.downcast_ref::<NSButton>().filter(|button| button.title().to_string() == says);
+    found.map(NSButton::retain).or_else(|| view.subviews().to_vec().iter().find_map(|inside| button(inside, says)))
 }
 
 fn main() {
@@ -87,5 +100,20 @@ fn main() {
         }
     }
     assert_eq!(answer(&[LETTER, TAB, SPACE, ENTER], Flags::empty()), Answer::No, "a line that was for a shell");
-    assert_eq!(answer(&[ENTER], Flags::Command), Answer::Yes);
+    // It's full screen in a window of this app, and what goes to a tab from its panel.
+    for held in
+        [Flags::Command, Flags::Command | Flags::Shift, Flags::Command | Flags::Option, Flags::Command | Flags::Control]
+    {
+        for key in [ENTER, KEYPAD_ENTER, ESCAPE, TAB, SPACE, LETTER] {
+            assert_eq!(answer(&[key], held), Answer::None, "{key:?} with {held:?}");
+        }
+    }
+    let click = |says| {
+        answer_to(move |_, window| {
+            let all = window.contentView().expect("a question has a view");
+            // SAFETY: nobody sent it, and a button asks nothing of who does.
+            unsafe { button(&all, says).expect("a button").performClick(None) };
+        })
+    };
+    assert_eq!([click(YES), click("Cancel")], [Answer::Yes, Answer::No], "and a click is what says yes");
 }

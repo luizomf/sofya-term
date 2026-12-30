@@ -25,26 +25,28 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
 
 /// Whether the answer to this one is `yes`.
 ///
-/// It may come by itself while its user types something else, so that takes a click, or Command Enter. Of the keys with no Command, Enter and Escape are Cancel, and no other does anything.
+/// It may come by itself while its user types something else, so that takes a click, and no key: Command Enter is full screen in a
+/// window of this app, and what sends a message in others. With no Command, Enter and Escape are Cancel. No other key does anything
+/// to the question, and those with Command go on to the app, which may be told to quit.
 #[must_use]
 pub fn offer(question: &str, details: &str, yes: &str) -> bool {
     let Some(main) = MainThreadMarker::new() else { return false };
     let alert = alert(main, question, details, &[yes]);
     let buttons = alert.buttons();
     let [Some(yes), Some(cancel)] = [buttons.firstObject(), buttons.lastObject()] else { return false };
-    yes.setKeyEquivalentModifierMask(Flags::Command);
+    yes.setKeyEquivalent(ns_string!(""));
     cancel.setKeyEquivalent(ns_string!("\r")); // which shows it as the one that Enter presses
-    // Not by what each button takes: for macOS the Enter of the keypad, and Fn Enter, is that of the yes also without its Command, and
-    // with Tab and the space bar somebody may get to any button.
+    // Not by what each button takes: for macOS the Enter of the keypad, and Fn Enter, is that of the first button whatever that one
+    // asks for, and with Tab and the space bar somebody may get to any button.
     let keys = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: macOS lends it for the time of the call.
         let key = unsafe { event.as_ref() };
-        if key.modifierFlags().contains(Flags::Command) {
-            return event.as_ptr();
-        }
-        if CANCELS.contains(&key.keyCode()) {
+        let cancels = CANCELS.contains(&key.keyCode());
+        match (key.modifierFlags().contains(Flags::Command), cancels) {
+            (true, false) => return event.as_ptr(),
             // SAFETY: nobody sent it, and a button asks nothing of who does.
-            unsafe { cancel.performClick(None) };
+            (false, true) => unsafe { cancel.performClick(None) },
+            _ => {}
         }
         ptr::null_mut()
     });
