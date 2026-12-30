@@ -300,6 +300,8 @@ it began with. [What that yes means](permissions.md#sofya-on-another-machine).
 - The app goes where your ssh goes, as the user of that ssh. At the prompt of a container there, of another user (`su`, `sudo -i`) or one ssh further
   it says so, asks nothing, and the tab stays. It goes by a prompt such as `me@studio:~$`. One with no user and machine can't tell, so read who and
   where the question says.
+- After your yes the window says that Sofya is on its way. If it doesn't get there, the window says why until you type, and the tab stays in its ssh.
+  If you're somewhere else by then, a notification says it too.
 - If you close the tab after your yes, Sofya still goes there, and no window opens for it.
 - To take it out again, end its windows first, as with `sofya kill-session -t NAME`. Then, there:
   `rm -rf ~/.local/bin/sofya ~/.local/bin/sofya-server ~/.local/share/sofya ~/.local/state/sofya`

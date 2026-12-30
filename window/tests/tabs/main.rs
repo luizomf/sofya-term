@@ -96,6 +96,20 @@ fn until_its_ssh_are_over(state: &Path) {
     far::until("an ssh stays", || left().is_empty(), || String::from_utf8_lossy(&left()).into_owned());
 }
 
+/// Where the app is in its folder if a test needs it as it's installed: only that one shows boxes.
+const INSTALLED: &str = "Sofya.app/Contents/MacOS/sofya";
+
+/// Puts it there.
+fn install_app(folder: &Path) {
+    let programs = folder.join(INSTALLED).with_file_name("");
+    fs::create_dir_all(&programs).unwrap();
+    let turn = sofya_kernel::alone();
+    for program in ["sofya", "sofya-server"] {
+        fs::copy(PathBuf::from(SOFYA).with_file_name(program), programs.join(program)).unwrap();
+    }
+    drop(turn);
+}
+
 struct App {
     folder: PathBuf,
     list: List,
@@ -127,7 +141,8 @@ impl App {
     }
 
     fn program(folder: &Path) -> Command {
-        let mut sofya = Command::new(SOFYA);
+        let installed = folder.join(INSTALLED);
+        let mut sofya = if installed.exists() { Command::new(installed) } else { Command::new(SOFYA) };
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
         sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
         let far = folder.join("far");
@@ -153,6 +168,16 @@ impl App {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
         self.process = Self::start(&self.folder);
+    }
+
+    /// What a window says from now on, in its names or over its terminal: see hide.m.
+    fn hear_labels(&self) {
+        fs::write(self.folder.join("labels"), "").unwrap();
+    }
+
+    fn until_it_says(&self, words: &str) {
+        let said = || fs::read_to_string(self.folder.join("labels")).unwrap_or_default();
+        far::until(words, || said().contains(words), said);
     }
 
     /// Quits it as its user does, with whatever it had to end.

@@ -6,7 +6,7 @@
 //! was before, by this way, or when the keys that were pressed here typed the command: see `is_wanted`. Whoever is at the other
 //! end of an ssh that somebody only logged in by gets no tab, no file and no visit of the app that way.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, time::Instant};
 
 use sofya_cli::{Beginning, Hop, Order};
 use sofya_panes::{Pane, last, readable};
@@ -19,6 +19,7 @@ use super::{
 use crate::{
     far::{Far, machine_of},
     missing::Missing,
+    notice::{self, Notice},
     system,
     tab::Tab,
 };
@@ -26,7 +27,7 @@ use crate::{
 /// Where it was typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Asker {
-    from: u32,
+    pub(super) from: u32,
     /// The tab that it was typed in, which nobody wants any more once it's closed.
     tab: Option<u64>,
     word: Word,
@@ -68,9 +69,7 @@ impl App {
         ssh: Option<&[OsString]>,
     ) -> Outcome<()> {
         // One at a time, or a file with many of these would begin as many.
-        let is_same =
-            |wait: &Wait| matches!(&wait.then, Then::Come(asker) | Then::Turn(asker, _) if asker.from == from);
-        if self.waiting.values().any(is_same) {
+        if self.is_going(from) {
             return Ok(());
         }
         let hop = ssh.and_then(Hop::of);
@@ -89,6 +88,33 @@ impl App {
         };
         self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None, asked: None });
         Ok(())
+    }
+
+    /// Whether something is on its way for who typed it in this pane.
+    fn is_going(&self, from: u32) -> bool {
+        self.waiting.values().any(|wait| wait.then.asker().is_some_and(|asker| asker.from == from))
+    }
+
+    /// Says over the window where it was typed why its tab stays, if it does. A box would have nothing to do with that window: it would
+    /// be over all others, of any app, for as long as nobody clicks on it. Who isn't there hears of it as of anything that comes late.
+    pub(super) fn tell_there(&mut self, asker: &Asker, done: Outcome<()>) {
+        if !self.is_going(asker.from) {
+            self.windows.iter_mut().for_each(|window| window.await_there(asker.from, None));
+        }
+        let Err(why) = done else { return };
+        // They may have gone to another session in it meanwhile.
+        let stays = self.tabs().any(|tab| tab.has(asker.from));
+        let why = readable(&why.to_string());
+        eprintln!("sofya: {why}");
+        if self.is_given_up(asker) {
+            return;
+        }
+        let said = if stays { format!("This tab stays where it is. {why}") } else { why.clone() };
+        self.windows.iter_mut().for_each(|window| window.complain(asker.from, &said));
+        if self.arrival_for(asker) == Arrival::Aside {
+            let notice = notice::aside("What you asked for didn't come", &why); // whoever reads it may be in any tab
+            self.board.add(Notice { pane: asker.from, ..notice }, Instant::now());
+        }
     }
 
     /// Whether who typed it closed the tab: they changed their mind, and what they asked for would open it again.

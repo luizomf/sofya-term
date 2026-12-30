@@ -1334,6 +1334,7 @@ impl TerminalWindow {
         let coming = || self.coming.note(pane, view.host());
         let notice = view.notice().or_else(|| self.sendings.note(pane)).or_else(coming).or_else(|| view.silence());
         let notice = notice.or_else(|| self.remark.as_ref().map(|(words, _)| words.clone()));
+        let notice = notice.or_else(|| view.awaits.clone());
         self.chrome.show_notice(notice);
     }
 

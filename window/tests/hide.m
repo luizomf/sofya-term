@@ -145,17 +145,30 @@ static Center *center(void) {
     return own = own ?: [Center new];
 }
 
-// Stands for `/usr/bin/open`, which would show a page or a folder to whoever is there.
+// Stands for `/usr/bin/open`, which would show a page or a folder to whoever is there, and for `/usr/bin/osascript`, which would show a
+// box. What that one says goes to a file too, `boxes`.
 static int run(pid_t *pid, const char *path, const posix_spawn_file_actions_t *files, const posix_spawnattr_t *how,
     char *const words[], char *const environment[]) {
-    if (!strcmp(path, "/usr/bin/open")) {
-        NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"opened"];
+    BOOL opens = !strcmp(path, "/usr/bin/open");
+    if (opens || !strcmp(path, "/usr/bin/osascript")) {
+        NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:opens ? @"opened" : @"boxes"];
         FILE *opened = fopen(file.fileSystemRepresentation, "a");
         for (int word = 1; words[word]; word++) fprintf(opened, "%s%c", words[word], words[word + 1] ? ' ' : '\n');
         fclose(opened);
         path = "/usr/bin/true";
     }
     return posix_spawnp(pid, path, files, how, words, environment);
+}
+
+// With a file `labels` each text that the app sets for its window goes there, a line for each: names, and what it says over a terminal.
+static CTLineRef set(CFAttributedStringRef text) {
+    NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"labels"];
+    int labels = open(file.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CLOEXEC);
+    if (labels >= 0) {
+        dprintf(labels, "%s\n", ((__bridge NSAttributedString *)text).string.UTF8String);
+        close(labels);
+    }
+    return CTLineCreateWithAttributedString(text);
 }
 
 static pid_t parent(void) {
@@ -165,7 +178,7 @@ static pid_t parent(void) {
 
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *mine, *theirs;
-} instead[] = {{run, posix_spawnp}, {parent, getppid}};
+} instead[] = {{run, posix_spawnp}, {parent, getppid}, {set, CTLineCreateWithAttributedString}};
 
 static BOOL takes_keys(NSWindow *window) {
     return [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];

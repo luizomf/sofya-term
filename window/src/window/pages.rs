@@ -22,10 +22,19 @@ impl TerminalWindow {
         self.show_notice();
     }
 
-    /// Says over this window, if it's one of these, why a page didn't open.
-    pub fn take_unopened(&mut self, pane: u32, why: &str) {
+    /// Says over this window, if it's one of these, why something that was asked for in it didn't come, as a page. It's there until
+    /// its user types.
+    pub fn complain(&mut self, pane: u32, why: &str) {
         if self.tabs.iter().any(|tab| tab.has(pane)) {
             self.sendings.complain(pane, Some(why.into()));
+            self.show_notice();
+        }
+    }
+
+    /// Says over this window, if it's one of these, that what was asked for in it is on its way, or that nothing is any more.
+    pub fn await_there(&mut self, pane: u32, words: Option<String>) {
+        if let Some(view) = self.view_of(pane) {
+            view.awaits = words;
             self.show_notice();
         }
     }

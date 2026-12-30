@@ -303,6 +303,37 @@ fn a_question_and_a_tab_that_come_late_leave_a_line_whole() {
     assert_eq!(app.shown(), Some(1));
 }
 
+/// In the window itself: a box would be over whatever its user does next, in any app, and after this one left.
+#[test]
+fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
+    let (mut app, there) = open("bring-wrong");
+    install_app(&app.folder);
+    app.open_again();
+    app.until_the_shell_answers();
+    app.ssh_to(&there);
+    let turn = sofya_kernel::alone();
+    fs::write(app.folder.join("far/bin/sha256sum"), "#!/bin/sh\necho 'no room left'\n").unwrap();
+    drop(turn);
+    for goes_on in [false, true] {
+        app.says_yes(true);
+        app.hear_labels();
+        app.say("text sofya");
+        app.until_asked();
+        if goes_on {
+            app.say("keys echo"); // in the middle of a line, they may look elsewhere
+        }
+        let told = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
+        let boxes = || fs::read_to_string(app.folder.join("boxes")).unwrap_or_default();
+        thread::sleep(Duration::from_secs(4));
+        assert_eq!((boxes(), has_it(&there)), (String::new(), false));
+        assert_eq!(told().contains("What you asked for didn't come"), goes_on, "{}", told());
+        assert!(!told().contains("This tab"), "whoever reads it may be in another: {}", told());
+        assert_eq!(app.panes(), [1]);
+        app.until_it_says("Sofya is on its way to box");
+        app.until_it_says("This tab stays where it is. box: Only a part of it arrived");
+    }
+}
+
 /// Its user changed their mind after the yes.
 #[test]
 fn a_tab_that_was_closed_after_the_yes_does_not_come_back() {

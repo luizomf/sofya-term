@@ -45,6 +45,9 @@ const SLIP: f64 = 3.0;
 /// The box that says why there's nothing to type in: around its text, and how high, in logical pixels.
 const PADDING: f32 = 14.0;
 const TALL: f32 = 30.0;
+/// From each line of it to the next, and how many it has at most.
+const STEP_DOWN: f32 = 18.0;
+const LINES: usize = 6;
 
 /// Whose something that the mouse did is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -672,16 +675,39 @@ fn thumb(scrolled: Scrolled, [right, top]: [i32; 2], [rows, line]: [i32; 2], sca
     })
 }
 
+/// These words in as few lines as they `fit` in. The last one that there's room for has all the rest.
+fn lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut lines: Vec<String> = vec![];
+    for word in text.split_whitespace() {
+        let count = lines.len();
+        match lines.last_mut() {
+            Some(line) if count == LINES || fits(&format!("{line} {word}")) => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.into()),
+        }
+    }
+    lines
+}
+
 /// A box with this text, in the middle of this corner and this size.
 fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
-    let [padding, height] = [PADDING, TALL].map(|length| i32::from(row::whole(length * scale)));
+    let [padding, tall, step] = [PADDING, TALL, STEP_DOWN].map(|length| i32::from(row::whole(length * scale)));
+    let most = room - 2 * padding;
+    let lines = lines(text, |line| look.labels.width(line) <= f64::from(most - 2 * padding));
+    let widest = lines.iter().map(|line| look.labels.width(line)).fold(0.0, f64::max);
     #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
-    let width = (look.labels.width(text).ceil() as i32 + 2 * padding).min(room - 2 * padding).max(0);
+    let width = (widest.ceil() as i32 + 2 * padding).min(most).max(0);
+    let starts: Vec<_> = (0..).step_by(usize::try_from(step).unwrap_or(1).max(1)).take(lines.len()).collect();
+    let height = tall + starts.last().copied().unwrap_or(0);
     let [left, top] = [left + (room - width) / 2, i32::midpoint(top, top + high) - height / 2];
     let mut marks = rounded([left, top], [width, height], &look.disc, row::tint(0.21));
-    let baseline = look.labels.baseline(top, height);
     let room = [left + padding, left + width - padding].map(f64::from);
-    marks.extend(look.labels.center(text, room, baseline, row::tint(1.0)));
+    for (line, start) in lines.iter().zip(starts) {
+        let baseline = look.labels.baseline(top + start, tall);
+        marks.extend(look.labels.center(line, room, baseline, row::tint(1.0)));
+    }
     marks
 }
 
@@ -699,6 +725,35 @@ fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
 mod tests {
     use super::*;
     use crate::window::origin;
+
+    #[test]
+    fn a_long_notice_has_lines_and_loses_no_word() {
+        let of = |text: &str| lines(text, |line| line.len() <= 10);
+        assert_eq!(of("not here"), ["not here"]);
+        assert_eq!(of("This tab stays where it is"), ["This tab", "stays", "where it", "is"]);
+        assert_eq!(of("a/very/long/folder there"), ["a/very/long/folder", "there"]);
+        let long = "one two three ".repeat(20);
+        assert_eq!((of(&long).len(), of(&long).join(" ")), (LINES, long.trim().into()));
+    }
+
+    #[test]
+    fn a_notice_stays_inside_a_narrow_window() {
+        let mut look = Look::new(1.0);
+        let said = "This tab stays where it is. me@box: me can't write in /home/me/.local there, where Sofya goes";
+        let mut high = |room| {
+            let marks = announce(said, [0, 0, room, 400], 1.0, &mut look);
+            let [left, right] = [
+                marks.iter().map(|mark| mark.at[0]).min(),
+                marks.iter().map(|mark| mark.at[0] + mark.size[0].cast_signed()).max(),
+            ];
+            assert!(left.unwrap() >= 0 && i32::from(right.unwrap()) <= room, "{left:?} {right:?}");
+            let top = marks.iter().map(|mark| mark.at[1]).min().unwrap();
+            marks.iter().map(|mark| mark.at[1] + mark.size[1].cast_signed()).max().unwrap() - top
+        };
+        let [wide, narrow] = [high(1200), high(300)];
+        assert_eq!(wide, 30);
+        assert!(narrow > 60, "{narrow}");
+    }
 
     #[test]
     fn only_the_middle_of_the_top_moves_the_window() {

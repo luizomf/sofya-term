@@ -80,8 +80,19 @@ impl App {
         // One who gave up meanwhile hears nothing, and the yes was for the app.
         wait.asked = Some(self.asked());
         wait.caller = wait.caller.and_then(|mut caller| caller.waits().then_some(caller));
-        let visit = self.list.bring(bare)?;
-        self.waiting.insert(visit, wait);
+        let host = bare.way.last().map_or_default(Hop::host);
+        let begun = self.list.bring(bare);
+        let Then::Come(asker) = &wait.then else {
+            self.waiting.insert(begun?, wait);
+            return Ok(());
+        };
+        let asker = asker.clone();
+        let begun = begun.map(|visit| {
+            self.waiting.insert(visit, wait);
+            let words = format!("Sofya is on its way to {host}, and this tab goes there with it");
+            self.windows.iter_mut().for_each(|window| window.await_there(asker.from, Some(words.clone())));
+        });
+        self.tell_there(&asker, begun);
         Ok(())
     }
 }

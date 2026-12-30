@@ -57,7 +57,7 @@ impl Then {
     }
 
     /// Who typed `sofya` there, if it's about that.
-    const fn asker(&self) -> Option<&Asker> {
+    pub(super) const fn asker(&self) -> Option<&Asker> {
         match self {
             Self::Come(asker) | Self::Turn(asker, _) => Some(asker),
             _ => None,
@@ -196,6 +196,7 @@ impl App {
                     return self.forget_arrival(events, machine, None);
                 }
                 let comes_back = wait.then.closed().is_some();
+                let asker = wait.then.asker().cloned();
                 let arrival = self.arrival_of(&wait);
                 let done = match how {
                     Ok(machine) => self.arrive(events, machine, wait, arrival),
@@ -207,9 +208,7 @@ impl App {
                     Err(NoWay { said, .. }) => match &wait.then {
                         // The shell said that already.
                         Then::Come(asker) if asker.to_nobody().is_some() && !can_bring() => Ok(()),
-                        Then::Come(asker) if asker.to_nobody().is_some() => {
-                            Err(format!("This tab stays where it is. {said}").into())
-                        }
+                        Then::Come(asker) if asker.to_nobody().is_some() => Err(said.into()),
                         Then::Come(_) => {
                             give_up(&said);
                             Ok(())
@@ -220,8 +219,7 @@ impl App {
                 if comes_back {
                     self.open_if_nothing_comes(events);
                 }
-                let done = self.tell_late(done, arrival);
-                self.settle(events, done);
+                self.tell_who_asked(events, asker.as_ref(), done, arrival);
                 self.let_go(machine);
             }
             Told::Answered(Answer { id, pane, wrong }) => {
@@ -243,12 +241,13 @@ impl App {
                 };
                 let machine = wait.machine;
                 let comes_back = wait.then.closed().is_some();
+                let asker = wait.then.asker().cloned();
                 // A number as a list gives them, or it would be a window of another machine here.
                 let pane = pane.filter(|pane| far::number(*pane) == *pane);
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
                 let done = match wrong {
                     None => self.go_on(events, pane, wait, arrival),
-                    Some(why) if matches!(wait.then, Then::Turn(..)) => {
+                    Some(why) if asker.as_ref().is_some_and(|asker| asker.to_nobody().is_none()) => {
                         give_up(&why);
                         Ok(())
                     }
@@ -274,11 +273,21 @@ impl App {
                 if comes_back {
                     self.open_if_nothing_comes(events);
                 }
-                let done = self.tell_late(done, arrival);
-                self.settle(events, done);
+                self.tell_who_asked(events, asker.as_ref(), done, arrival);
                 self.let_go(machine);
             }
         }
+    }
+
+    /// Says what became of it, where they asked for it if that was in an ssh.
+    fn tell_who_asked(&mut self, events: &ActiveEventLoop, asker: Option<&Asker>, done: Outcome<()>, arrival: Arrival) {
+        let done = if let Some(asker) = asker {
+            self.tell_there(asker, done);
+            Ok(())
+        } else {
+            self.tell_late(done, arrival)
+        };
+        self.settle(events, done);
     }
 
     /// Leaves it at that, for who closed the tab that was to go there. A window that has `begun` there for it ends, as one whose

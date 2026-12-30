@@ -901,7 +901,7 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Unopened(pane, why) => {
-                self.windows.iter_mut().for_each(|window| window.take_unopened(pane, &why));
+                self.windows.iter_mut().for_each(|window| window.complain(pane, &why));
             }
             AppEvent::Sure { pane, process, fate } if machine_of(pane).is_some() => {
                 let is_same = self.shell_there(pane) == process;

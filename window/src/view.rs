@@ -121,6 +121,8 @@ pub struct View {
     /// The title as the program gave it, and as it can be shown.
     said: String,
     title: String,
+    /// What was asked for in it and takes its time, in the words to say meanwhile.
+    pub awaits: Option<String>,
     /// It rang, or printed something, since somebody was there.
     pub rang: bool,
     pub printed: bool,
@@ -180,6 +182,7 @@ impl View {
             trouble: None,
             said: String::new(),
             title: String::new(),
+            awaits: None,
             rang: false,
             printed: false,
             limiter: Limiter::default(),
