@@ -19,9 +19,11 @@ pub struct SpawnRequest {
 }
 
 /// Whether whoever begins a session has said what it's about, by picking it among others by its folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
     ByItsUser,
+    /// They typed it.
+    As(String),
     /// It has to be called something for the commands, and its tab says nothing of it.
     Automatically,
 }
@@ -31,9 +33,11 @@ pub enum Named {
 pub fn begin(list: &List, request: SpawnRequest, named: Named) -> Outcome<Pane> {
     let SpawnRequest { command, folder, environment } = request;
     let folder = folder.or_else(|| std::env::current_dir().ok());
+    let is_automatic = named == Named::Automatically;
+    let wanted = if let Named::As(name) = named { name } else { name_after(folder.as_deref()) };
     let pane = list.add(|panes| {
-        let session = free_session(&name_after(folder.as_deref()), panes);
-        let automatic = (named == Named::Automatically).then(|| session.clone());
+        let session = free_session(&wanted, panes);
+        let automatic = is_automatic.then(|| session.clone());
         let rerun = !command.is_empty();
         let folder = folder.clone();
         Ok::<_, std::io::Error>(Pane { session, automatic, folder, command: command.clone(), rerun, ..Pane::default() })

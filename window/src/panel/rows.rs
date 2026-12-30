@@ -4,6 +4,9 @@
 //! what sleeps, by session and by name, the windows of each side by side. A search gives each window that it finds a
 //! row of its own.
 //!
+//! Beside the terminal it's something to look at while one works, so there it has what's awake alone, and how many
+//! sleep is said in a line, which opens.
+//!
 //! The order is decided when the panel opens, and when the search takes the keyboard. Until then each window stays
 //! where it is, whatever happens in it: nobody goes to a place that has just become another.
 
@@ -15,6 +18,14 @@ use std::{
 
 use super::find::{Match, Order, find, find_with_folder};
 use crate::calls::Sign;
+
+/// What there's a picture for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Program {
+    #[default]
+    Any,
+    Claude,
+}
 
 /// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,8 +39,12 @@ pub struct Entry {
     pub title: String,
     /// The title is where an ssh goes: it says which machine, so a search looks at it, as at no other title.
     pub host: bool,
-    /// The last part of where its shell is. Empty if nobody knows.
+    /// The last part of where its shell is, and all of it. Empty if nobody knows.
     pub folder: String,
+    pub path: String,
+    pub runs: Program,
+    /// Its name says more than its picture does.
+    pub tells: bool,
     pub awake: bool,
     /// There's no way to its machine right now, and this is how it was.
     pub away: bool,
@@ -37,6 +52,9 @@ pub struct Entry {
     pub printed: bool,
     /// What an agent there does for its user.
     pub sign: Option<Sign>,
+    /// What it says of that, and since when it's so, in milliseconds since 1970: see `calls::Told`.
+    pub words: String,
+    pub since: Option<u64>,
     /// The user is in it.
     pub here: bool,
     /// As in the list: when somebody last went to it.
@@ -64,8 +82,9 @@ impl Entry {
 pub struct Session {
     /// The one that no other has.
     pub key: String,
-    /// What it says here: the same, if somebody gave it.
+    /// What it says here: the same, if somebody gave it. On another machine it ends with that one's name.
     pub name: String,
+    pub host: Option<String>,
     pub entries: Vec<Entry>,
 }
 
@@ -81,6 +100,18 @@ pub enum Item {
     Window(u32),
     /// One with no session, to begin one there.
     Folder(PathBuf),
+    /// How many sleep, to see them or not.
+    Fold,
+    /// A session by the name that nothing has. The cursor never is on it: Enter after a typo would begin one.
+    New,
+}
+
+/// All those that sleep, in a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fold {
+    pub windows: usize,
+    pub sessions: usize,
+    pub is_open: bool,
 }
 
 /// The letters that matched, in each part of a row.
@@ -107,12 +138,16 @@ pub struct Row {
 /// that are side by side, or a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
+    /// As in its `Session`.
     pub name: String,
+    pub host: Option<String>,
     pub lit: Vec<usize>,
     /// None of the windows shown here is awake.
     pub asleep: bool,
     /// Its windows are side by side.
     pub is_line: bool,
+    /// Its only one has two lines, the second for what goes on there.
+    pub is_card: bool,
     pub rows: Vec<Row>,
 }
 
@@ -124,6 +159,19 @@ impl Entry {
 }
 
 impl Group {
+    /// The name of its session, and ` · machine` if it's of another one.
+    pub fn parts(&self) -> (&str, String) {
+        let host = self.host.as_ref().map_or_default(|host| format!(" · {host}"));
+        (self.name.strip_suffix(&host).unwrap_or(&self.name), host)
+    }
+
+    /// Which of the characters of each a search found.
+    pub fn lit_parts(&self) -> (Vec<usize>, Vec<usize>) {
+        let long = self.parts().0.chars().count();
+        let (session, host): (Vec<_>, Vec<_>) = self.lit.iter().partition(|at| **at < long);
+        (session, host.into_iter().map(|at| at - long).collect())
+    }
+
     pub fn has(&self, item: &Item) -> bool {
         self.rows.iter().any(|row| row.item == *item)
     }
@@ -156,6 +204,10 @@ pub struct Rows {
     query: String,
     groups: Vec<Group>,
     cursor: Option<Item>,
+    /// It's beside the terminal.
+    beside: bool,
+    /// Those that sleep show there too.
+    unfolded: bool,
 }
 
 impl Rows {
@@ -178,21 +230,23 @@ impl Rows {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
 
-    /// Those awake by last use, and then the others by session and by name. The cursor goes to the window before this
+    /// Those that need their user first, then the others awake by last use, and then the others by session and by name. The cursor goes to the window before this
     /// one, so to open the panel and go is to go back and forth.
     pub fn sort(&mut self) {
         self.query.clear();
+        self.unfolded = false;
         self.sessions.sort_by_cached_key(|session| (session.name.to_lowercase(), session.name.clone()));
         let mut awake: Vec<_> =
             self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake).collect();
-        awake.sort_by_key(|entry| entry.use_order());
+        awake.sort_by_key(|entry| (entry.sign != Some(Sign::Needs), entry.use_order()));
         self.top = awake.iter().map(|entry| entry.pane).collect();
         self.arrange();
         self.cursor = self.before_this();
     }
 
     /// Takes the sessions as they are now, each window where it was. A new one that is awake goes after those on top,
-    /// and a new session below goes first.
+    /// and a new session below goes first. Beside the terminal one that wakes goes after those on top too: it would be
+    /// behind the line of those that sleep, and it may be the one where its user is.
     pub fn follow(&mut self, now: Vec<Session>) {
         let known: HashSet<_> =
             self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
@@ -209,9 +263,62 @@ impl Rows {
         }
         self.sessions = now.into_iter().chain(kept).flatten().collect();
         self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
-        let entries = self.sessions.iter().flat_map(|session| &session.entries);
-        self.top.extend(entries.filter(|entry| entry.awake && !known.contains(&entry.pane)).map(|entry| entry.pane));
+        let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake);
+        let is_more = |pane: &u32| !self.top.contains(pane) && (self.beside || !known.contains(pane));
+        let more: Vec<_> = entries.map(|entry| entry.pane).filter(is_more).collect();
+        self.top.extend(more);
         self.rearrange();
+    }
+
+    /// Whether it's beside the terminal from now on.
+    pub fn set_beside(&mut self, beside: bool) {
+        if beside == self.beside {
+            return;
+        }
+        self.beside = beside;
+        self.arrange();
+        if self.chosen().is_none() && self.cursor.is_some() {
+            self.cursor = if self.is_searching() { self.best() } else { self.before_this() };
+        }
+    }
+
+    pub const fn is_beside(&self) -> bool {
+        self.beside
+    }
+
+    /// Since when each of those that show is as it is.
+    pub fn times(&self) -> impl Iterator<Item = u64> {
+        self.entries().filter_map(|row| row.entry.since)
+    }
+
+    /// The window where the user is.
+    pub fn here(&self) -> Option<&Entry> {
+        self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here)
+    }
+
+    /// The line of those that sleep, where they aren't listed as they are.
+    pub fn fold(&self) -> Option<Fold> {
+        let below: Vec<_> =
+            self.sessions.iter().map(|session| self.below(session).count()).filter(|n| *n > 0).collect();
+        let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded };
+        (self.beside && !self.is_searching() && fold.windows > 0).then_some(fold)
+    }
+
+    /// Shows those that sleep, or not any more. The cursor goes with them.
+    pub fn toggle_fold(&mut self) {
+        self.unfolded = !self.unfolded;
+        self.arrange();
+        let first = self.groups.iter().position(|group| group.is_line);
+        self.cursor = first.and_then(|group| self.last_used_in(group)).or(Some(Item::Fold));
+    }
+
+    /// Something was typed, and nothing has it.
+    pub const fn is_lost(&self) -> bool {
+        self.is_searching() && self.groups.is_empty()
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     /// Those with no session.
@@ -244,7 +351,8 @@ impl Rows {
     fn rearrange(&mut self) {
         let place = self.lines().iter().position(|line| self.cursor.as_ref().is_some_and(|one| line.contains(&one)));
         self.arrange();
-        if self.chosen().is_none() {
+        let is_on_fold = self.cursor == Some(Item::Fold) && self.fold().is_some();
+        if self.chosen().is_none() && !is_on_fold {
             let lines = self.lines();
             let near = place.and_then(|place| lines.get(place.min(lines.len().saturating_sub(1))));
             self.cursor = near.and_then(|line| self.last_used(line)).or_else(|| self.best());
@@ -276,10 +384,12 @@ impl Rows {
             let row =
                 |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
             let rows = entries.iter().map(row).collect();
-            Group { name: session.name.clone(), lit: vec![], asleep, is_line, rows }
+            let (name, host) = (session.name.clone(), session.host.clone());
+            Group { name, host, lit: vec![], asleep, is_line, is_card: self.beside && !is_line, rows }
         };
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
-        let lines = self.sessions.iter().filter_map(|session| {
+        let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
+        let lines = shown.iter().filter_map(|session| {
             let entries: Vec<_> = self.below(session).collect();
             (!entries.is_empty()).then(|| group(session, true, entries))
         });
@@ -325,8 +435,9 @@ impl Rows {
             folder: in_folder,
         };
         let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
-        let (name, lit, asleep) = (session.name.clone(), part(0, long), !entry.awake);
-        Some((order, Group { name, lit, asleep, is_line: false, rows: vec![row] }))
+        let (name, host) = (session.name.clone(), session.host.clone());
+        let (lit, asleep, is_card) = (part(0, long), !entry.awake, self.beside && entry.awake);
+        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, rows: vec![row] }))
     }
 
     /// Where a session could begin.
@@ -335,7 +446,8 @@ impl Rows {
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        Some((order, Group { name, lit, asleep: false, is_line: false, rows: vec![row] }))
+        let group = Group { name, host: None, lit, asleep: false, is_line: false, is_card: false, rows: vec![row] };
+        Some((order, group))
     }
 
     /// The best of what was found: of the session of the first one, the window that matches best. When they all do as
@@ -353,7 +465,7 @@ impl Rows {
         best.map(|row| row.item.clone())
     }
 
-    /// What up and down go through: rows, and sessions with their windows side by side.
+    /// What up and down go through: rows, sessions with their windows side by side, and the line of those that sleep.
     fn lines(&self) -> Vec<Vec<&Item>> {
         let mut lines = vec![];
         for group in &self.groups {
@@ -364,6 +476,9 @@ impl Rows {
                 lines.extend(items.by_ref().map(|item| vec![item]));
             }
         }
+        if self.fold().is_some() {
+            lines.push(vec![&Item::Fold]);
+        }
         lines
     }
 
@@ -373,6 +488,9 @@ impl Rows {
 
     /// Of these, the one that somebody was in last, or the first.
     fn last_used(&self, line: &[&Item]) -> Option<Item> {
+        if *line == [&Item::Fold] {
+            return Some(Item::Fold);
+        }
         let rows = self.entries().filter(|row| line.contains(&&row.item));
         rows.min_by_key(|row| row.entry.use_order()).map(|row| row.item.clone())
     }
@@ -433,7 +551,7 @@ mod tests {
             visited: *visited,
             ..Entry::default()
         };
-        Session { key: name.into(), name: name.into(), entries: (0..).zip(windows).map(entry).collect() }
+        Session { key: name.into(), name: name.into(), host: None, entries: (0..).zip(windows).map(entry).collect() }
     }
 
     /// Two that nobody named look the same here, and the list knows them apart.
@@ -480,8 +598,8 @@ mod tests {
 
     fn at(rows: &Rows) -> String {
         rows.chosen().map_or_default(|(group, row)| match &row.item {
-            Item::Window(_) => format!("{}:{}", group.name, row.entry.number),
             Item::Folder(folder) => folder.display().to_string(),
+            _ => format!("{}:{}", group.name, row.entry.number),
         })
     }
 
@@ -496,6 +614,76 @@ mod tests {
     fn order(rows: &Rows) -> Vec<String> {
         let name = |group: &Group| format!("{}{}", group.name, if group.is_line { " -" } else { "" });
         rows.groups().iter().map(name).collect()
+    }
+
+    #[test]
+    fn beside_the_terminal_there_is_what_is_awake_and_how_many_sleep() {
+        let mut rows = rows();
+        rows.set_beside(true);
+        assert_eq!(order(&rows), ["garden", "garden-shed", "garden"]);
+        assert!(rows.groups().iter().all(|group| group.is_card));
+        assert_eq!(rows.fold(), Some(Fold { windows: 6, sessions: 3, is_open: false }));
+        assert_eq!(at(&rows), "garden-shed:1", "where the user was before, of those that show");
+        assert_eq!(after(&mut rows, &[Step::Last]), [""]);
+        assert_eq!(rows.cursor(), Some(&Item::Fold), "it's the last of them");
+        rows.follow(sessions());
+        assert_eq!(rows.cursor(), Some(&Item::Fold), "and stays there whatever happens");
+        rows.toggle_fold();
+        assert_eq!(order(&rows), ["garden", "garden-shed", "garden", "attic -", "Barn -", "garden -"]);
+        assert_eq!(at(&rows), "attic:2", "the first that slept, where somebody was last");
+        assert_eq!(after(&mut rows, &[Step::Last, Step::Next]), ["", "garden:3"], "and round");
+        rows.toggle_fold();
+        assert_eq!((rows.groups().len(), rows.cursor()), (3, Some(&Item::Fold)));
+        rows.look_for("attic");
+        assert_eq!((rows.groups().len(), rows.fold()), (2, None), "a search goes through them all");
+        assert!(rows.groups().iter().all(|group| !group.is_card), "with a line for what sleeps");
+        rows.look_for("");
+        rows.toggle_fold();
+        rows.sort();
+        assert_eq!(rows.groups().len(), 3, "it's closed whenever somebody comes back to the panel");
+    }
+
+    #[test]
+    fn who_needs_its_user_is_on_top_when_it_opens_and_moves_nothing_later() {
+        let mut rows = rows();
+        let mut asks = sessions();
+        asks[2].entries[0].sign = Some(Sign::Needs);
+        let panes = |rows: &Rows| rows.entries().take(3).map(|row| row.entry.pane).collect::<Vec<_>>();
+        rows.follow(asks);
+        assert_eq!(panes(&rows), [32, 40, 30], "somebody may be about to click");
+        rows.sort();
+        assert_eq!(panes(&rows), [30, 32, 40]);
+        assert_eq!(at(&rows), "garden-shed:1", "Enter still goes back to where they were");
+    }
+
+    /// One of another machine is first heard of before anybody knows that it's awake.
+    #[test]
+    fn one_that_wakes_comes_out_of_those_that_sleep_and_moves_no_other() {
+        let mut rows = rows();
+        rows.set_beside(true);
+        let panes = |rows: &Rows| rows.entries().map(|row| row.entry.pane).collect::<Vec<_>>();
+        let (before, asleep) = (panes(&rows), rows.fold().unwrap().windows);
+        let mut now = sessions();
+        let one = now.iter_mut().flat_map(|session| &mut session.entries).find(|entry| !entry.awake).unwrap();
+        one.awake = true;
+        let pane = one.pane;
+        rows.follow(now);
+        assert_eq!(panes(&rows), [before, vec![pane]].concat());
+        assert_eq!(rows.fold().unwrap().windows, asleep - 1);
+    }
+
+    #[test]
+    fn a_search_with_nothing_found_has_nowhere_to_go() {
+        let mut rows = rows();
+        for beside in [false, true] {
+            rows.set_beside(beside);
+            rows.look_for("zzz");
+            assert!(rows.is_lost() && rows.cursor().is_none());
+            rows.go(Step::Next);
+            assert_eq!(rows.cursor(), None);
+            rows.look_for("");
+            assert!(!rows.is_lost() && rows.chosen().is_some());
+        }
     }
 
     #[test]

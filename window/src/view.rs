@@ -469,9 +469,14 @@ impl View {
         self.status.as_ref()?.programs.first().map(String::as_str)
     }
 
+    /// Whether Claude Code is there, by itself or in front of what it started.
+    pub fn runs_claude(&self) -> bool {
+        self.status.as_ref().is_some_and(|status| status.programs.iter().any(|program| is_claude(program)))
+    }
+
     /// Whether what runs there is on another machine and would look for a picture in the clipboard of that one, with Control V.
     pub fn seeks_pictures_there(&self) -> bool {
-        let takes = |program: &&String| *program == TAKES_PICTURES || is_version(program);
+        let takes = |program: &&String| is_claude(program);
         let is_beside = |program: &String| BESIDE_IT.contains(&program.as_str()) || program.starts_with("python");
         let programs = self.status.as_ref().map_or_default(|status| status.programs.as_slice());
         let (it, others): (Vec<_>, Vec<_>) = programs.iter().partition(takes);
@@ -582,6 +587,10 @@ impl View {
     pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
         self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
     }
+}
+
+fn is_claude(program: &str) -> bool {
+    program == TAKES_PICTURES || is_version(program)
 }
 
 /// As `2.1.358`.

@@ -8,7 +8,7 @@ use sofya_wire::Request;
 use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
-use crate::{calls::Sign, keys, notice};
+use crate::{calls::Told, keys, notice};
 
 impl TerminalWindow {
     /// What comes of an Enter is for whoever pressed it: see `../calls.rs`.
@@ -40,9 +40,9 @@ impl TerminalWindow {
     }
 
     /// Shows what agents do, in the windows where there's something to say of that.
-    pub fn show_signs(&mut self, signs: &HashMap<u32, Sign>) {
-        if self.signs != *signs && !self.is_empty() {
-            self.signs.clone_from(signs);
+    pub fn show_told(&mut self, told: &HashMap<u32, Told>) {
+        if self.told != *told && !self.is_empty() {
+            self.told.clone_from(told);
             self.name(false);
         }
     }

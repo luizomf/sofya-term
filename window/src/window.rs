@@ -41,7 +41,7 @@ use winit::{
 use crate::{
     Outcome,
     app::Wish,
-    calls::Sign,
+    calls::{Sign, Told},
     chrome::{Chrome, Touch},
     coming::Coming,
     create, far,
@@ -169,7 +169,7 @@ pub struct TerminalWindow {
     left: Vec<u32>,
     /// What programs have to say to its user. The same.
     notices: Vec<notice::Notice>,
-    signs: HashMap<u32, Sign>,
+    told: HashMap<u32, Told>,
     /// What it says for a moment, and until when.
     remark: Option<(String, Instant)>,
     composing: String,
@@ -274,7 +274,7 @@ impl TerminalWindow {
             given: vec![],
             left: vec![],
             notices: vec![],
-            signs: HashMap::new(),
+            told: HashMap::new(),
             remark: None,
             composing: String::new(),
             pace: None,
@@ -350,7 +350,7 @@ impl TerminalWindow {
     fn clear_bell(&mut self) {
         let focused = self.is_focused();
         let rang = focused && mem::take(&mut self.view_mut().rang);
-        if rang || self.signs.contains_key(&self.view().pane.number) {
+        if rang || self.told.contains_key(&self.view().pane.number) {
             self.name(false);
         }
     }
@@ -558,7 +558,7 @@ impl TerminalWindow {
         let here = self.eyes().map(|(pane, _)| pane);
         let calls = |view: &View| {
             let pane = view.pane.number;
-            Some(pane) != here && self.signs.get(&pane).is_some_and(|sign| sign.calls())
+            Some(pane) != here && self.told.get(&pane).and_then(|told| told.sign).is_some_and(Sign::calls)
         };
         let tab = |tab: &Tab| {
             let target = tab.target(&self.host);
@@ -1520,6 +1520,7 @@ impl TerminalWindow {
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
             .chain(self.panel.due())
+            .chain(self.panel_ticks())
             .chain(self.sendings.due())
             .min()
     }

@@ -2,6 +2,7 @@
 
 mod calls;
 mod come;
+mod going;
 mod leaving;
 mod machines;
 
@@ -113,6 +114,8 @@ pub enum Wish {
         folder: PathBuf,
         new_tab: bool,
     },
+    /// The same, called this, in the folder of the window that shows and on its machine.
+    BeginAs(String),
     /// To read the settings again.
     Reload,
     Quit,
@@ -985,6 +988,10 @@ impl ApplicationHandler<AppEvent> for App {
                 let begun = begin(self.list.here(), request, Named::ByItsUser);
                 let went = begun.and_then(|pane| self.show(events, pane.number, from));
                 self.settle(events, went);
+            }
+            Some(Wish::BeginAs(name)) => {
+                let begun = self.begin_as(events, id, name);
+                self.settle(events, begun);
             }
             Some(Wish::End) => {
                 let ended = window.end_window(Fate::End).and_then(|_| self.refresh(true));

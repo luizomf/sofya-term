@@ -4,6 +4,7 @@
 //!
 //! While it's closed there's nothing of it but its letters, in case it opens again.
 
+mod ago;
 mod find;
 mod folders;
 mod look;
@@ -11,15 +12,15 @@ mod rows;
 
 use std::{
     collections::HashMap,
-    env,
-    path::Path,
-    time::{Duration, Instant},
+    env, iter,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub use folders::Found;
 use look::{Field, Frame, Look, Plan, Shown};
-use rows::{Entry, Item, Rows, Session, Step};
-use sofya_panes::{Pane, index, is_plain, sessions};
+use rows::{Entry, Item, Program, Rows, Session, Step};
+use sofya_panes::{Pane, SHELLS, index, is_plain, sessions};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -27,13 +28,14 @@ use winit::{
 };
 
 use crate::{
-    calls::Sign,
+    calls::Told,
     far,
     keys::Shortcut,
     link::News,
     painter::Mark,
     quit::host,
     search::{Search, Wanted},
+    sessions::host as this_machine,
     shells::Shells,
     tab::Tab,
     view::View,
@@ -72,9 +74,11 @@ pub enum Wish {
     },
     /// To begin a session in this folder.
     Begin {
-        folder: std::path::PathBuf,
+        folder: PathBuf,
         new_tab: bool,
     },
+    /// To begin one by this name, where the user is, in the tab that shows.
+    BeginAs(String),
     /// Something that the window does.
     Obey(Shortcut),
 }
@@ -102,6 +106,16 @@ struct Other {
     is_mute: bool,
 }
 
+/// Another one whose windows are in the list.
+#[derive(Default)]
+struct Machine {
+    host: String,
+    /// Of its user there, if it tells.
+    home: Option<PathBuf>,
+    /// There's no way to it now.
+    is_away: bool,
+}
+
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 struct Open {
     pinned: bool,
@@ -114,7 +128,7 @@ struct Open {
     panes: Vec<Pane>,
     others: Vec<Other>,
     /// By the number of each other machine that has a window here: what it's called, and whether there's no way to it now.
-    machines: HashMap<u32, (String, bool)>,
+    machines: HashMap<u32, Machine>,
     hover: Option<Item>,
     /// What's under the mouse changed by itself since it moved, so a click takes none.
     unsure: bool,
@@ -128,6 +142,8 @@ struct Open {
     frame: Frame,
     /// What to paint, until something changes.
     drawn: Option<Vec<Mark>>,
+    /// When something in that says another time.
+    ticks: Option<Instant>,
 }
 
 impl Panel {
@@ -150,8 +166,7 @@ impl Panel {
         &mut self,
         [pinned, typing]: [bool; 2],
         panes: Vec<Pane>,
-        tabs: &[Tab],
-        here: u32,
+        (tabs, here, told): (&[Tab], u32, &HashMap<u32, Told>),
         list: &Shells,
         hear: impl Fn(u64, News) + Clone + Send + 'static,
     ) {
@@ -173,9 +188,10 @@ impl Panel {
             plan: Plan::default(),
             frame: Frame::default(),
             drawn: None,
+            ticks: None,
         });
         self.take(panes, tabs, list, hear);
-        self.follow(tabs, here, &HashMap::new());
+        self.follow(tabs, here, told);
         self.sort();
     }
 
@@ -260,7 +276,8 @@ impl Panel {
         open.machines.clear();
         for pane in &panes {
             if let Some(machine) = far::machine_of(pane.number) {
-                let found = || list.known(pane.number).map_or_default(|known| (known.host, known.trouble.is_some()));
+                let known = |far::Known { host, home, trouble, .. }| Machine { host, home, is_away: trouble.is_some() };
+                let found = || list.known(pane.number).map_or_default(known);
                 open.machines.entry(machine).or_insert_with(found);
             }
         }
@@ -279,8 +296,14 @@ impl Panel {
         self.open.as_ref()?.due
     }
 
+    /// When a time that it shows is another.
+    pub fn ticks(&self) -> Option<Instant> {
+        self.area()?;
+        self.open.as_ref()?.ticks
+    }
+
     /// Takes how the windows are by now. Returns whether anything of it shows.
-    pub fn follow(&mut self, tabs: &[Tab], here: u32, signs: &HashMap<u32, Sign>) -> bool {
+    pub fn follow(&mut self, tabs: &[Tab], here: u32, told: &HashMap<u32, Told>) -> bool {
         let Some(open) = &mut self.open else { return false };
         (open.followed, open.due) = (Some(Instant::now()), None);
         let of_tabs = tabs.iter().flat_map(|tab| &tab.views).map(|view| (view, view.is_awake()));
@@ -290,22 +313,30 @@ impl Panel {
         let entry = |pane: &Pane, is_plain: bool| {
             let found = find(pane);
             let (name, title, host) = describe(pane, found.map(|(view, _)| *view));
+            let home = machine(pane).map_or_else(env::home_dir, |machine| machine.home.clone());
+            let readable = |folder: &Path| from_home(folder, home.as_deref());
             let folder = || pane.folder.as_deref().map_or_default(readable);
+            let path = found.and_then(|(view, _)| view.folder()).or_else(|| pane.folder.clone());
+            let path = path.map_or_default(|folder| readable(&folder));
+            let is_claude = found.is_some_and(|(view, _)| view.runs_claude());
+            let Told { sign, words, since } = told.get(&pane.number).cloned().unwrap_or_default();
             Entry {
                 pane: pane.number,
                 number: if is_plain { 0 } else { index(&open.panes, pane) },
+                tells: !is_plain && !is_shown_by_its_picture(&name, is_claude),
                 name: if is_plain { folder() } else { name },
                 title,
                 host,
-                folder: found
-                    .and_then(|(view, _)| view.folder())
-                    .or_else(|| pane.folder.clone())
-                    .map_or_default(|folder| last_part(&readable(&folder))),
+                folder: last_part(&path),
+                path,
+                runs: if is_claude { Program::Claude } else { Program::Any },
                 awake: found.is_some_and(|(_, awake)| *awake),
-                away: machine(pane).is_some_and(|(_, is_away)| *is_away),
+                away: machine(pane).is_some_and(|machine| machine.is_away),
                 rang: found.is_some_and(|(view, _)| view.rang),
                 printed: found.is_some_and(|(view, _)| view.printed),
-                sign: signs.get(&pane.number).copied(),
+                sign,
+                words,
+                since,
                 here: pane.number == here,
                 visited: pane.visited,
             }
@@ -316,10 +347,11 @@ impl Panel {
             let what_runs = |pane| find(pane).map_or_else(|| pane.wakes_with(), |(view, _)| view.what_runs());
             let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
             // Its machine is a part of what it's called: another may have one of the same name.
-            let host = panes().next().and_then(machine);
+            let host = panes().next().and_then(machine).map(|machine| machine.host.clone());
             Session {
                 key: key.into(),
-                name: host.map_or_else(|| name.clone(), |(host, _)| format!("{name} · {host}")),
+                name: host.as_ref().map_or_else(|| name.clone(), |host| format!("{name} · {host}")),
+                host,
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
@@ -384,13 +416,13 @@ impl Panel {
         if !self.is_beside() {
             return 0;
         }
-        let far = (look::WIDTH + look::MARGIN) * self.place.scale;
+        let far = (look::BESIDE + look::MARGIN) * self.place.scale;
         crate::row::whole(far).unsigned_abs().into()
     }
 
     /// It has a place of its own, and not over the terminal.
     fn is_beside(&self) -> bool {
-        let least = (2.0f32.mul_add(look::MARGIN, look::WIDTH) + LEAST_BESIDE) * self.place.scale;
+        let least = (2.0f32.mul_add(look::MARGIN, look::BESIDE) + LEAST_BESIDE) * self.place.scale;
         self.is_pinned() && self.place.size[0] >= u32::from(crate::row::whole(least).unsigned_abs())
     }
 
@@ -431,10 +463,12 @@ impl Panel {
         let size = size.map(|side| i32::try_from(side).unwrap_or(i32::MAX));
         // Beside the terminal it's as high as the window, with the tabs over the terminal alone.
         let (top, foot) = if is_beside { (0, Some(foot)) } else { (top.into(), None) };
+        open.rows.set_beside(is_beside);
+        let folds = open.rows.fold().is_some();
         // As wide as it is, whatever is in it.
-        let width = Frame::new(size, top, 0, foot, look).area[2];
+        let width = Frame::new(size, top, 0, foot, folds, look).area[2];
         open.plan = Plan::new(&open.rows, width, look);
-        open.frame = Frame::new(size, top, open.plan.height, foot, look);
+        open.frame = Frame::new(size, top, open.plan.height, foot, folds, look);
         let view = open.frame.view();
         let follows = std::mem::take(&mut open.follows) && open.typing;
         if let Some(cursor) = open.rows.cursor().filter(|_| follows) {
@@ -446,13 +480,25 @@ impl Panel {
 
     /// What to paint over all the rest.
     pub fn marks(&mut self) -> &[Mark] {
-        let is_there = self.area().is_some();
+        let (is_there, is_beside) = (self.area().is_some(), self.is_beside());
+        if self.is_stale() {
+            self.dress();
+        }
         let (Some(open), Some(look)) = (self.open.as_mut().filter(|_| is_there), &mut self.look) else { return &[] };
         if open.drawn.is_none() {
             let place = match open.rows.cursor() {
                 Some(Item::Folder(folder)) => Some(readable(folder)),
+                Some(Item::Fold) if open.rows.fold().is_some_and(|fold| fold.is_open) => {
+                    Some("only those awake".into())
+                }
+                Some(Item::Fold) => Some("those asleep too".into()),
                 _ => None,
             };
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+            let now = u64::try_from(now).unwrap_or(u64::MAX);
+            let looked = if open.rows.is_lost() { looked(&open.machines) } else { String::new() };
+            let next = open.rows.times().map(|since| ago::changes_in(since, now)).min().filter(|_| is_beside);
+            open.ticks = next.map(|next| Instant::now() + next);
             let shown = Shown {
                 rows: &open.rows,
                 field: &open.field(),
@@ -461,6 +507,8 @@ impl Panel {
                 is_pinned: open.pinned,
                 scroll: open.scroll,
                 place,
+                looked: &looked,
+                now,
             };
             open.drawn = Some(look::marks(&shown, &open.plan, &open.frame, look));
         }
@@ -497,8 +545,16 @@ impl Panel {
         let (command, control) = (modifiers.super_key(), modifiers.control_key());
         let is_plain = (modifiers & !ModifiersState::SHIFT).is_empty();
         let step = match key.as_ref() {
+            Key::Named(NamedKey::Escape) if is_plain && open.rows.is_lost() => {
+                return self.edit(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER);
+            }
             Key::Named(NamedKey::Escape) => return Wish::Leave,
             Key::Named(NamedKey::Enter) if control || modifiers.alt_key() || repeat => return Wish::Nothing,
+            // Enter alone would begin one for each typo.
+            Key::Named(NamedKey::Enter) if open.rows.is_lost() && command => {
+                return Wish::BeginAs(open.rows.query().into());
+            }
+            Key::Named(NamedKey::Enter) if open.rows.cursor() == Some(&Item::Fold) => return self.toggle_fold(),
             Key::Named(NamedKey::Enter) => return go(open.rows.cursor(), command),
             Key::Named(NamedKey::Tab) if is_plain => {
                 if modifiers.shift_key() {
@@ -542,6 +598,16 @@ impl Panel {
         };
         open.rows.go(step);
         open.follows = true;
+        self.settle();
+        Wish::Nothing
+    }
+
+    /// Shows those that sleep, or puts them away.
+    fn toggle_fold(&mut self) -> Wish {
+        if let Some(open) = &mut self.open {
+            open.rows.toggle_fold();
+            (open.hover, open.follows) = (None, true);
+        }
         self.settle();
         Wish::Nothing
     }
@@ -602,6 +668,11 @@ impl Panel {
             return Wish::Nothing; // it was aimed at what was there before
         }
         if let Some(item) = found {
+            match item {
+                Item::Fold => return self.toggle_fold(),
+                Item::New => return Wish::BeginAs(open.rows.query().into()),
+                Item::Window(_) | Item::Folder(_) => {}
+            }
             open.rows.point_to(item);
             self.settle();
             return self.open.as_ref().map_or(Wish::Nothing, |open| go(open.rows.cursor(), new_tab));
@@ -622,7 +693,10 @@ impl Panel {
     fn find(&self) -> Option<Item> {
         let open = self.open.as_ref()?;
         let [x, y] = whole(self.mouse);
-        let [left, _, _, _] = open.frame.area;
+        let [left, _, width, _] = open.frame.area;
+        if (open.frame.fold[0]..open.frame.fold[1]).contains(&y) {
+            return (left..left + width).contains(&x).then_some(Item::Fold);
+        }
         let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
         shows.then(|| open.plan.find(&open.rows, [x - left, y - open.frame.list[0] + open.scroll]))?
     }
@@ -650,7 +724,8 @@ impl Panel {
 
     /// Whether it has to be painted again.
     pub fn is_stale(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.drawn.is_none())
+        let is_late = |open: &Open| open.ticks.is_some_and(|ticks| ticks <= Instant::now());
+        self.open.as_ref().is_some_and(|open| open.drawn.is_none() || is_late(open))
     }
 }
 
@@ -710,7 +785,7 @@ fn go(item: Option<&Item>, new_tab: bool) -> Wish {
     match item {
         Some(Item::Window(pane)) => Wish::Go { pane: *pane, new_tab },
         Some(Item::Folder(folder)) => Wish::Begin { folder: folder.clone(), new_tab },
-        None => Wish::Nothing,
+        Some(Item::Fold | Item::New) | None => Wish::Nothing,
     }
 }
 
@@ -762,10 +837,32 @@ fn folders_of(panes: &[Pane]) -> Vec<&Path> {
         .collect()
 }
 
-/// A folder as a prompt has it.
+/// A folder of here as a prompt has it.
 fn readable(folder: &Path) -> String {
-    let home = env::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(|rest| Path::new("~").join(rest)));
-    sofya_panes::readable(&home.as_deref().unwrap_or(folder).to_string_lossy())
+    from_home(folder, env::home_dir().as_deref())
+}
+
+/// The same, for whoever has this home.
+fn from_home(folder: &Path, home: Option<&Path>) -> String {
+    let within = home.and_then(|home| folder.strip_prefix(home).ok().map(|rest| Path::new("~").join(rest)));
+    sofya_panes::readable(&within.as_deref().unwrap_or(folder).to_string_lossy())
+}
+
+/// `>_` is any shell, and Claude has a picture of its own. Any other program is known by its name.
+fn is_shown_by_its_picture(name: &str, is_claude: bool) -> bool {
+    if is_claude { name == "claude" } else { SHELLS.contains(&name.trim_start_matches('-')) }
+}
+
+/// The machines that a search goes through, this one first.
+fn looked(machines: &HashMap<u32, Machine>) -> String {
+    let mut others: Vec<_> = machines.iter().collect();
+    others.sort_by_key(|(slot, _)| **slot);
+    let there = |(_, Machine { host, is_away, .. }): (_, &Machine)| {
+        if *is_away { format!("{host} (as it was: there's no way to it now)") } else { host.clone() }
+    };
+    let mut all: Vec<_> = iter::once(this_machine()).chain(others.into_iter().map(there)).collect();
+    let last = all.pop().unwrap_or_default();
+    if all.is_empty() { last } else { format!("{} and {last}", all.join(", ")) }
 }
 
 /// Of a folder as a prompt has it: the rest of the path is what most of them share.
@@ -869,7 +966,7 @@ mod tests {
         }
 
         fn open(&mut self, how: [bool; 2]) {
-            self.panel.open(how, self.panes.clone(), &self.tabs, 3, &self.list, |_, _| ());
+            self.panel.open(how, self.panes.clone(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
             self.panel.fit(PLACE);
         }
 
@@ -906,7 +1003,13 @@ mod tests {
             Wish::Go { pane: 36, new_tab: true }
         );
         stage.write("zzz");
-        assert_eq!(stage.enter(), Wish::Nothing, "there's no such window");
+        assert_eq!(stage.enter(), Wish::Nothing, "there's no such window, and it may only be a typo");
+        assert_eq!(
+            stage.press(&Key::Named(NamedKey::Enter), Some("\r"), ModifiersState::SUPER),
+            Wish::BeginAs("11 notzzz".into())
+        );
+        assert_eq!(stage.press(&Key::Named(NamedKey::Escape), Some("\u{1b}"), NONE), Wish::Nothing, "it clears");
+        stage.write("zzz");
         assert_eq!(stage.press(&Key::Character("u".into()), Some("\u{15}"), ModifiersState::CONTROL), Wish::Nothing);
         assert_eq!(stage.enter(), Wish::Go { pane: 2, new_tab: false });
         assert_eq!(stage.press(&Key::Named(NamedKey::Escape), Some("\u{1b}"), NONE), Wish::Leave);
@@ -999,14 +1102,14 @@ mod tests {
     fn a_pinned_one_takes_its_room_only_if_the_terminal_keeps_enough() {
         let mut stage = Stage::new("pinned", 2);
         stage.open([true, false]);
-        assert_eq!((stage.panel.room(), stage.panel.floats(), stage.panel.is_typing()), (1016, false, false));
-        let narrow = Place { size: [1500, 2100], ..PLACE };
+        assert_eq!((stage.panel.room(), stage.panel.floats(), stage.panel.is_typing()), (736, false, false));
+        let narrow = Place { size: [1450, 2100], ..PLACE };
         assert_eq!((stage.panel.fit(narrow), stage.panel.area()), (0, None), "there's no room for both");
         stage.panel.begin_typing();
         assert!(stage.panel.floats() && stage.panel.area().is_some(), "but it's there when it's called");
         stage.panel.leave();
         assert!(stage.panel.is_pinned() && stage.panel.area().is_none());
-        assert_eq!(stage.panel.fit(PLACE), 1016);
+        assert_eq!(stage.panel.fit(PLACE), 736);
         stage.panel.pin(false);
         stage.panel.begin_typing();
         stage.panel.leave();
@@ -1063,6 +1166,45 @@ mod tests {
         assert_eq!(stage.panel.click(false), Wish::Nothing, "another one moved there");
         assert!(stage.panel.point(at));
         assert!(matches!(stage.panel.click(false), Wish::Go { pane: 4.., .. }));
+    }
+
+    #[test]
+    fn what_sleeps_opens_beside_the_terminal_by_a_click_and_by_enter() {
+        let mut stage = Stage::new("fold", 4);
+        stage.open([true, true]);
+        let count = |stage: &Stage| stage.panel.open.as_ref().unwrap().rows.count();
+        let awake = count(&stage);
+        let [left, _, _, _] = stage.panel.area().unwrap();
+        let [top, bottom] = stage.panel.open.as_ref().unwrap().frame.fold;
+        stage.panel.point([f64::from(left + 40), f64::from(i32::midpoint(top, bottom))]);
+        assert_eq!(stage.panel.click(false), Wish::Nothing, "it goes nowhere");
+        assert_eq!((awake, count(&stage)), (0, 12), "nothing is awake in this test");
+        assert_eq!(stage.press(&Key::Named(NamedKey::End), None, NONE), Wish::Nothing);
+        assert_eq!(stage.enter(), Wish::Nothing);
+        assert_eq!(count(&stage), 0);
+        assert_eq!(stage.enter(), Wish::Nothing);
+        assert_eq!(count(&stage), 12);
+    }
+
+    #[test]
+    fn a_time_changes_by_itself_once_a_minute_and_only_where_it_shows() {
+        let mut stage = Stage::new("ticks", 1);
+        stage.open([true, false]);
+        stage.panel.marks();
+        assert!(!stage.panel.is_stale() && stage.panel.ticks().is_none(), "no window has one");
+        let since = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+        let told = |pane| (pane, Told { since: Some(since - 59_000), ..Told::default() });
+        stage.panel.toggle_fold();
+        stage.panel.follow(&stage.tabs, 3, &(1..=3).map(told).collect());
+        stage.panel.marks();
+        let left = stage.panel.ticks().unwrap().saturating_duration_since(Instant::now());
+        assert!(left <= Duration::from_secs(1) && !stage.panel.is_stale(), "{left:?}");
+        stage.panel.open.as_mut().unwrap().ticks = Some(Instant::now());
+        assert!(stage.panel.is_stale());
+        stage.panel.marks();
+        assert!(!stage.panel.is_stale(), "until the next one");
+        stage.panel.fit(Place { size: [1000, 2100], ..PLACE });
+        assert!(stage.panel.area().is_none() && stage.panel.ticks().is_none(), "there's no room for it");
     }
 
     #[test]

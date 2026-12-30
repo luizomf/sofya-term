@@ -604,6 +604,15 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     app.until_tabs("it goes to the tab of its machine", &[&near, &cave, &one]);
     assert_eq!(app.place(), machines[0].home());
 
+    app.call_panel();
+    app.say("keys compost");
+    app.press("36 enter", "command");
+    let compost = App::there(1, "compost");
+    app.until_tabs("a session begins on the machine of the window that shows", &[&near, &cave, &compost]);
+    app.call_panel();
+    app.say("text garden box");
+    app.until_tabs("and back", &[&near, &cave, &one]);
+
     // What it was yet to hear of when the way was cut, it can't know.
     let known = app.folder.join("machines.json");
     let read = || fs::read_to_string(&known).unwrap_or_default();

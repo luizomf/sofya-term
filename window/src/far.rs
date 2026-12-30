@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
-use sofya_wire::{Details, Status};
+use sofya_wire::{Details, Doing, Status};
 
 use crate::{Outcome, open::open};
 pub use courier::{Courier, Load};
@@ -64,6 +64,8 @@ const LONGEST_WORD: usize = 1 << 10;
 const MOST_WRITTEN: u64 = 1 << 16;
 /// How long the word that a machine says for itself may be, in bytes. One that Sofya makes has 32.
 const LONGEST_ID: usize = 64;
+/// The same of the folder of its user there.
+const LONGEST_HOME: usize = 1 << 10;
 /// How many other ways to a machine are kept, the last ones that its user took.
 const MOST_WAYS: usize = 8;
 /// Before the number of the machine, in the name of a session.
@@ -119,8 +121,8 @@ pub enum Told {
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
-/// What a window does, and whether its program says so by itself, if its server tells that.
-pub type Does = (Details, Option<bool>);
+/// What a window does, and whether its program says so by itself, and more of it, if its server tells that.
+pub type Does = (Details, Option<bool>, Option<Doing>);
 
 /// How a window is, as its machine said last.
 #[derive(Clone, Debug, Default)]
@@ -128,6 +130,8 @@ pub struct Known {
     pub host: String,
     pub awake: bool,
     pub status: Option<Status>,
+    /// Of its user there, if it tells.
+    pub home: Option<PathBuf>,
     /// None while there's a way to it. Otherwise what ssh said, if anything.
     pub trouble: Option<String>,
 }
@@ -143,6 +147,7 @@ struct Machine {
     ways: Vec<Vec<Hop>>,
     /// The key that ssh took from it the last time, with its kind, where ssh tells: see `key.rs`.
     key: Option<String>,
+    home: Option<PathBuf>,
     windows: BTreeMap<u32, Window>,
     /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
     /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
@@ -280,6 +285,7 @@ impl Far {
                 host: machine.host(),
                 awake: window.is_some_and(|window| window.awake),
                 status: status.map(Into::into),
+                home: machine.home.clone(),
                 trouble: machine.reach.orders.is_none().then(|| machine.reach.said.clone()),
             }
         })
@@ -793,6 +799,7 @@ impl Machine {
         let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
         if is_first {
+            self.home = news.home.clone().filter(|home| home.is_absolute() && home.as_os_str().len() <= LONGEST_HOME);
             self.windows.clear();
             self.sizes.clear();
             self.details.clear();
@@ -832,9 +839,9 @@ impl Machine {
     /// Keeps a window that is fine, and what it has that isn't written down.
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
-        let reports = window.reports.take();
+        let (reports, doing) = (window.reports.take(), window.doing.take());
         match window.details.take() {
-            Some(details) => self.details.insert(window.number, (details, reports)),
+            Some(details) => self.details.insert(window.number, (details, reports, doing)),
             None => self.details.remove(&window.number),
         };
         if let Some(mut word) = window.word.take()
@@ -919,6 +926,19 @@ mod tests {
             r#"{{"session":"a","name":"","order":{number},"folder":"{folder}","command":[],"rerun":false,"visited":{visited},"size":null}}"#
         );
         format!(r#"{{"number":{number},"pane":{pane},"awake":false,"status":null}}"#)
+    }
+
+    #[test]
+    fn a_machine_says_once_where_its_user_has_their_home() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let of = |home: &str| News { home: Some(home.into()), ..news(&[], &[]) };
+        machine.hear(&of("/home/me"), true);
+        machine.hear(&news(&[], &[]), false);
+        assert_eq!(machine.home.as_deref(), Some(Path::new("/home/me")), "a later line doesn't say it");
+        for wrong in ["me", &format!("/{}", "a".repeat(LONGEST_HOME))] {
+            machine.hear(&of(wrong), true);
+            assert_eq!(machine.home, None);
+        }
     }
 
     fn news(windows: &[String], gone: &[u32]) -> News {

@@ -167,6 +167,9 @@ it is theirs and what a command types never passes by there. So the servers have
 says that it works for as long as that does, so what it rings and notifies meanwhile, which servers pass on to whoever watches, tells that it answered. That's
 kept in memory alone: after a restart nobody is called for what came before.
 
+Since when it's so, and in what words, goes from the server as well (`Doing`), for the panel to say. It's a time of day and not a length, so nothing is
+sent as it goes by, and the panel paints itself again when a minute is over, only while it shows.
+
 Whatever goes to the program leaves by one queue, `outgoing.rs`, each text whole. That's why two that type at once never mix,
 and why the server knows which Enter was whose.
 

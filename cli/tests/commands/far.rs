@@ -424,7 +424,7 @@ fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
     let (began, windows) = order(1, Order::Begin(Beginning { folder: Some("/usr".into()), ..Beginning::default() }));
     let one = began.pane.unwrap();
     assert_eq!((began.wrong, windows[&one].pane.folder.as_deref()), (None, Some(Path::new("/usr"))));
-    let (began, windows) = order(2, Order::Begin(Beginning { like: Some(one), beside: true, folder: None }));
+    let (began, windows) = order(2, Order::Begin(Beginning { like: Some(one), beside: true, ..Beginning::default() }));
     let two = began.pane.unwrap();
     assert_eq!(windows[&one].pane.session, windows[&two].pane.session);
     assert_eq!(windows[&two].pane.folder.as_deref(), Some(Path::new("/usr")));
@@ -440,9 +440,16 @@ fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
     assert!(windows.contains_key(&one), "it has a name");
     let (_, windows) = order(8, Order::End(one));
     assert!(!windows.contains_key(&one));
-    let (_, windows) = order(9, Order::End(two));
+    let named = Beginning { like: Some(two), name: Some("compost".into()), ..Beginning::default() };
+    let (began, windows) = order(9, Order::Begin(named));
+    let three = began.pane.unwrap();
+    let pane = &windows[&three].pane;
+    assert_eq!((pane.session.as_str(), &pane.automatic), ("compost", &None), "its user said how it's called");
+    assert_eq!(pane.folder.as_deref(), Some(Path::new("/usr")));
+    order(10, Order::End(three));
+    let (_, windows) = order(11, Order::End(two));
     assert!(!windows.contains_key(&two));
-    writeln!(to, r#"{{"id":10,"order":{{"Later":1}}}}"#).unwrap();
+    writeln!(to, r#"{{"id":12,"order":{{"Later":1}}}}"#).unwrap();
     let news: News = hear(from).unwrap();
     assert!(news.answers[0].wrong.as_ref().is_some_and(|wrong| wrong.contains("older")), "{news:?}");
     drop(to);

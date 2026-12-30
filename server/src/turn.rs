@@ -7,7 +7,10 @@
 //! An Enter and the answer to the one before it may cross on their way. So after an Enter that came while something
 //! went on, a stop counts only once it lasted, and nobody has more to read.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 use sofya_wire::{Activity, Stop};
 
@@ -29,6 +32,8 @@ const LONGEST_START: Duration = Duration::from_secs(20);
 const START: Duration = Duration::from_secs(3);
 /// As many as a program may have. The one that it said nothing of for longest goes first.
 const REPORTS: usize = 256;
+/// Of what it says that it does, in characters. No list shows more.
+const LONGEST_WORDS: usize = 256;
 
 /// A shell that wants the rest of a line may have more of it to read.
 const REST: Duration = Duration::from_millis(200);
@@ -39,6 +44,9 @@ pub struct Report {
     /// Empty for the program itself. `build/test` is a part of `build`.
     pub id: String,
     pub record: Record,
+    /// What it's called, to people.
+    pub title: String,
+    /// What it does, or waits for, or did.
     pub message: String,
 }
 
@@ -114,6 +122,10 @@ pub struct Turn {
     stop: Option<Stop>,
     /// Since when it goes, or doesn't.
     pub since: Instant,
+    /// Since when something works. An Enter for what comes after that, or for what it asked, is no new beginning.
+    began: Instant,
+    /// The last question, and since when it's there. Whoever moves in it answers nothing yet, though that's an Enter too.
+    question: Option<(Stop, Instant)>,
     /// When the last Enter was, or when it began.
     pub entered: Instant,
     /// The Enter came while something went on.
@@ -151,6 +163,8 @@ impl Turn {
             reported: false,
             stop: None,
             since: now,
+            began: now,
+            question: None,
             entered: now,
             hasty: false,
             unread: now,
@@ -175,6 +189,9 @@ impl Turn {
         (self.worked, self.said) = (false, Said::Nothing);
         self.before = self.stop.take();
         (self.since, self.entered) = (now, now);
+        if !goes_on && !self.hasty {
+            self.began = now;
+        }
         self.answered = None;
         if [Stage::Prompt, Stage::Over, Stage::Open].contains(&self.stage) {
             self.stage = Stage::Given;
@@ -231,6 +248,7 @@ impl Turn {
                 self.stage = Stage::Running;
                 self.before = None; // that was the shell
                 self.go(now);
+                self.began = now; // though it was typed while another ran
             }
             Mark::End(code) => {
                 // An empty line has no beginning, nor has one that somebody let go of, and no command had typed that.
@@ -238,6 +256,7 @@ impl Turn {
                 self.stage = Stage::Over;
                 self.reported = !self.reports.is_empty();
                 self.reports.clear(); // who said it isn't in front any more
+                self.question = None;
                 self.halt(code.map_or(Stop::Idle, Stop::Ended), now);
             }
             // A shell also draws its prompt again, when the size changes or whenever it likes. So an Enter there is
@@ -285,6 +304,7 @@ impl Turn {
     /// The command that the window was opened with ended.
     pub fn end(&mut self, code: i32, now: Instant) {
         self.reports.clear();
+        self.question = None;
         self.stage = Stage::Unmarked;
         self.hasty = false;
         self.halt(Stop::Ended(code), now);
@@ -297,7 +317,11 @@ impl Turn {
 
     fn follow_reports(&mut self, now: Instant) {
         self.answered = None;
-        match summary(&self.reports) {
+        let summary = summary(&self.reports);
+        if !matches!(summary, Some(Record::Blocked(_))) {
+            self.question = None;
+        }
+        match summary {
             // It left, or it's between two screens.
             None => {
                 self.said = Said::Something;
@@ -330,13 +354,20 @@ impl Turn {
     }
 
     fn go(&mut self, now: Instant) {
+        let was_sure = !self.is_in_doubt(now);
         if self.stop.take().is_some() {
             self.since = now;
+            if was_sure {
+                self.began = now;
+            }
         }
     }
 
     fn halt(&mut self, stop: Stop, now: Instant) {
         if self.stop.as_ref() != Some(&stop) {
+            if matches!(stop, Stop::Blocked { .. }) && self.question.as_ref().is_none_or(|(asked, _)| *asked != stop) {
+                self.question = Some((stop.clone(), now));
+            }
             self.stop = Some(stop);
             self.since = now;
         }
@@ -470,6 +501,15 @@ impl Turn {
         }
     }
 
+    /// Since when it's as `activity` says, and in what words, if it works and has any.
+    pub fn doing(&self, now: Instant) -> (String, Instant) {
+        match (self.activity(now), &self.question) {
+            (Activity::Stopped(Stop::Blocked { .. }), Some((_, since))) => (String::new(), *since),
+            (Activity::Stopped(_), _) => (String::new(), self.since),
+            (Activity::Working | Activity::Untold, _) => (words(&self.reports), self.began),
+        }
+    }
+
     fn will_end(&self) -> bool {
         !self.is_silent() || self.runs == Runs::Command || self.is_starting()
     }
@@ -529,6 +569,24 @@ fn summary(reports: &[Report]) -> Option<Record> {
     reports.iter().map(|report| &report.record).max_by_key(|record| weight(record)).cloned()
 }
 
+/// What the program says that it does. If that's nothing, what those of its parts are about that work: it may only wait for
+/// them.
+fn words(reports: &[Report]) -> String {
+    let works = |report: &&Report| report.record == Record::Working;
+    let own = reports.iter().filter(works).find(|report| report.id.is_empty() && !report.message.is_empty());
+    let all = own.map_or_else(
+        || {
+            let parts = reports.iter().filter(works).filter(|report| !report.id.is_empty());
+            let said = |part: &Report| if part.title.is_empty() { part.message.clone() } else { part.title.clone() };
+            // By name: which of them spoke last is nothing to see.
+            let names: BTreeSet<_> = parts.map(said).filter(|name| !name.is_empty()).collect();
+            names.into_iter().collect::<Vec<_>>().join(" · ")
+        },
+        |own| own.message.clone(),
+    );
+    all.chars().take(LONGEST_WORDS).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,7 +596,7 @@ mod tests {
     fn a_question_stays_until_its_program_says_that_it_was_answered() {
         let now = Instant::now();
         let mut turn = Turn::new(Runs::Command, now);
-        let report = |record| Report { id: String::new(), record, message: "tea?".into() };
+        let report = |record| Report { id: String::new(), record, title: String::new(), message: "tea?".into() };
         turn.report(report(Record::Blocked("question".into())), now);
         let question = turn.activity(now);
         assert!(matches!(question, Activity::Stopped(Stop::Blocked { .. })));
@@ -551,6 +609,56 @@ mod tests {
         turn.choose(now);
         turn.report(report(Record::Working), now);
         assert_eq!(turn.activity(now), Activity::Working);
+    }
+
+    /// What a list says of it: `… 40m`, however much its user typed meanwhile.
+    #[test]
+    fn it_works_since_it_began_and_a_question_waits_since_it_was_asked() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut turn = Turn::new(Runs::Command, start);
+        let since = |turn: &Turn, now: u64| turn.doing(at(now)).1.duration_since(start).as_secs();
+        turn.report(report("", Record::Idle), at(1));
+        assert_eq!(since(&turn, 9), 1, "at rest");
+        turn.enter(false, at(10));
+        turn.report(report("", Record::Working), at(11));
+        turn.enter(false, at(20));
+        assert_eq!(since(&turn, 21), 10, "one more thing to do, for when it's done with this");
+        turn.report(report("", Record::Blocked("question".into())), at(30));
+        assert_eq!(since(&turn, 31), 30);
+        assert!(turn.choose(at(40)));
+        assert_eq!(since(&turn, 41), 30, "its user only moved in the question");
+        turn.look_again(at(46));
+        assert_eq!(since(&turn, 47), 30);
+        turn.choose(at(50));
+        turn.report(report("", Record::Working), at(51));
+        assert_eq!(since(&turn, 52), 50, "it goes on");
+        turn.report(report("", Record::Blocked("question".into())), at(60));
+        assert_eq!(since(&turn, 61), 60, "the same question is another by now");
+        turn.enter(false, at(70));
+        turn.report(report("", Record::Done), at(80));
+        turn.report(report("", Record::Idle), at(90));
+        assert_eq!(since(&turn, 91), 80, "it had been done since before");
+    }
+
+    #[test]
+    fn it_says_what_it_does_or_else_what_its_parts_do() {
+        let now = Instant::now();
+        let mut turn = Turn::new(Runs::Command, now);
+        let part = |id: &str, record, title: &str| Report { title: title.into(), ..report(id, record) };
+        turn.report(report("", Record::Working), now);
+        assert_eq!(turn.doing(now).0, "", "nobody makes it up");
+        for (id, title) in [("a", "Wait for a build"), ("b", "Look at the tests"), ("c", "Look at the tests")] {
+            turn.report(part(id, Record::Working, title), now);
+        }
+        turn.report(part("d", Record::Done, "Read the docs"), now);
+        assert_eq!(turn.doing(now).0, "Look at the tests · Wait for a build");
+        turn.report(Report { message: "Listing files".into(), ..report("", Record::Working) }, now);
+        assert_eq!(turn.doing(now).0, "Listing files");
+        turn.report(Report { message: "é".repeat(1000), ..report("", Record::Working) }, now);
+        assert_eq!(turn.doing(now).0.chars().count(), LONGEST_WORDS);
+        turn.report(Report { message: "tea?".into(), ..report("", Record::Blocked("question".into())) }, now);
+        assert_eq!(turn.doing(now).0, "", "how it stopped says that");
     }
 
     fn after(milliseconds: u64) -> Duration {
@@ -570,7 +678,7 @@ mod tests {
     }
 
     fn report(id: &str, record: Record) -> Report {
-        Report { id: id.into(), record, message: String::new() }
+        Report { id: id.into(), record, title: String::new(), message: String::new() }
     }
 
     /// With nothing printed for long, and all of it read.

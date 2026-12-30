@@ -10,8 +10,8 @@ use std::{
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size};
 use sofya_wire::{
-    ALTERNATE, COMMANDS, Details, Inbox, REPORTED, Reply, Request, SCROLLED, Screen, Scrolled, Status, Typing, UNSEEN,
-    Until, VERSIONS, pack,
+    ALTERNATE, COMMANDS, DOING, Details, Doing, Inbox, REPORTED, Reply, Request, SCROLLED, Screen, Scrolled, Status,
+    Typing, UNSEEN, Until, VERSIONS, pack,
 };
 
 /// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
@@ -59,6 +59,7 @@ pub struct Client {
     pub follows: bool,
     /// The last that it heard of those, and whether a program there reports, if it hears that.
     details: Option<(Details, bool)>,
+    doing: Option<Doing>,
     /// The same, of where the screen is.
     scrolled: Scrolled,
     /// The last that it heard of the alternate screen.
@@ -91,6 +92,7 @@ impl Client {
             early: None,
             follows: false,
             details: None,
+            doing: None,
             scrolled: Scrolled::default(),
             alternate: None,
             version: None,
@@ -206,6 +208,15 @@ impl Client {
         if self.speaks(SCROLLED) && self.scrolled != scrolled {
             self.scrolled = scrolled;
             let _ = self.tell(&Reply::Scrolled(scrolled)); // if it's gone, the next `poll` says so
+        }
+    }
+
+    /// What goes on, for one that follows, if that changed. What it's about comes right after it.
+    pub fn inform_of_doing(&mut self, doing: &Doing) {
+        let hears = self.follows && self.speaks(DOING) && self.outbox.is_empty();
+        if hears && self.doing.as_ref() != Some(doing) {
+            self.doing = Some(doing.clone());
+            let _ = self.tell(&Reply::Doing(doing.clone())); // the same as below
         }
     }
 

@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use sofya_wire::{
-    Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, How, Key, Layer, Line, Link, Look, Matches,
-    Notice, Part, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Scrolled, Seek, Shape, Size, Span,
-    State, Status, Step, Stop, Typing, Underline, Until, pack,
+    Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, Doing, How, Key, Layer, Line, Link, Look,
+    Matches, Notice, Part, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Scrolled, Seek, Shape, Size,
+    Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
 /// Whoever changes one of these leaves behind the shells that run. Something new goes in a version of its
@@ -64,6 +64,15 @@ fn what_version_5_added_keeps_its_bytes() {
         pack(&Reply::Reported { details: Box::new(details), reports, printed: 1_800_000_000_000 }, &mut bytes).unwrap();
     }
     assert_eq!(bytes, include_bytes!("version5.bin"));
+}
+
+#[test]
+fn what_version_6_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for words in ["", "é · b"] {
+        pack(&Reply::Doing(Doing { words: words.into(), since: 1_800_000_000_000 }), &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version6.bin"));
 }
 
 fn requests_of_commands() -> Vec<Request> {

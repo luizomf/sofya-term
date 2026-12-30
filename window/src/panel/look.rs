@@ -1,11 +1,13 @@
 //! How the panel looks: where each part of it goes, and what to paint there. As in `row.rs` it's only numbers,
 //! all of them in pixels but for the constants.
 
+mod card;
+
 use std::{ops::Range, sync::Arc};
 
 use sofya_wire::{Colors, Rgb};
 
-use super::rows::{Entry, Group, Item, Row, Rows};
+use super::rows::{Entry, Group, Item, Program, Row, Rows};
 use crate::{
     block::{self, GAP, RADIUS, border},
     calls::Sign,
@@ -18,8 +20,9 @@ use crate::{
     theme::{FOUND, mix, readable},
 };
 
-/// In logical pixels: the panel, and how far it is from what's around it.
+/// In logical pixels: the panel over the terminal and beside it, and how far it is from what's around it.
 pub const WIDTH: f32 = 500.0;
+pub const BESIDE: f32 = 360.0;
 pub const MARGIN: f32 = GAP;
 
 /// The search: its height, its letters, where they start and end, the middle of the glass, and the caret.
@@ -30,6 +33,9 @@ const EDGE: f32 = 16.0;
 const GLASS: f32 = 21.0;
 const CARET: [f32; 2] = [1.5, 20.0];
 
+/// What's over the first of those with two lines.
+const OVER_CARDS: f32 = 8.0;
+
 /// The list: what's around it, a row, the line of a session that sleeps, and what's between those on top and those
 /// below, with a line across it.
 const PADDING: [f32; 2] = [8.0, 6.0];
@@ -38,6 +44,7 @@ const ROW_ASLEEP: f32 = 22.0;
 const BETWEEN: f32 = 14.0;
 const SIZE: f32 = 14.0;
 const SMALL_SIZE: f32 = 12.0;
+const WORDS_SIZE: f32 = 13.0;
 
 /// The column of the marks, which is at the left of what each one is about.
 const MARK: f32 = 18.0;
@@ -49,6 +56,10 @@ const BEFORE_SESSION: f32 = MARK + 2.0;
 /// the first two, the share of the row that each takes and the most that it gets. Then what's between two columns, and
 /// at the end of the row.
 const WHERE: [f32; 2] = [0.36, 160.0];
+/// The first of them for those that sleep, beside the terminal: there's little room there, and names of machines too.
+const NAME_BESIDE: f32 = 0.54;
+/// Of the room for a session, what its machine may take.
+const HOST_AT_MOST: f64 = 0.6;
 const NAMED: [f32; 2] = [0.28, 140.0];
 const BETWEEN_COLUMNS: f32 = 10.0;
 
@@ -103,6 +114,12 @@ pub struct Look {
     medium: Labels,
     digits: Labels,
     small: Labels,
+    /// Of the second line of a window, and of what's said in no row.
+    words: Labels,
+    /// Of each `Program`.
+    pictures: [Arc<Image>; 2],
+    /// The mark of who works.
+    works: Arc<Image>,
     /// For the corners of the panel, and of a row.
     discs: [Arc<Image>; 2],
     block: block::Look,
@@ -120,6 +137,9 @@ impl Look {
             medium: labels(SIZE, Cut::Medium),
             digits: labels(SIZE, Cut::Digits),
             small: labels(SMALL_SIZE, Cut::Regular),
+            words: labels(WORDS_SIZE, Cut::Regular),
+            pictures: [Program::Any, Program::Claude].map(|program| Arc::new(card::picture(program, scale))),
+            works: Arc::new(card::works(scale)),
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),
             glass: Arc::new(glass(scale)),
@@ -158,12 +178,18 @@ enum What {
     Name(usize),
     /// This row of this group. The first of a line has its number in the column of the numbers.
     Window { group: usize, row: usize, starts: bool },
+    /// Nothing was found.
+    Lost,
+    /// What can be done then.
+    New,
 }
 
 /// Where everything in the list is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     spots: Vec<Spot>,
+    /// What's over the first of them.
+    above: i32,
     pub height: i32,
 }
 
@@ -190,6 +216,10 @@ pub struct Shown<'a> {
     pub scroll: i32,
     /// Where Enter goes, if it's not to a window.
     pub place: Option<String>,
+    /// The machines where it looks.
+    pub looked: &'a str,
+    /// In milliseconds since 1970.
+    pub now: u64,
 }
 
 impl Shown<'_> {
@@ -215,32 +245,36 @@ fn chosen() -> Rgb {
     tint(SURFACE[1] + CHOSEN)
 }
 
-/// Of the panel, in the window: where it is, and its three parts.
+/// Of the panel, in the window: where it is, and its parts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub area: [i32; 4],
     /// From the top to the bottom.
     pub search: [i32; 2],
     pub list: [i32; 2],
+    /// The line of those that sleep, if there's one.
+    pub fold: [i32; 2],
     foot: [i32; 2],
 }
 
 impl Frame {
     /// In a window of this size, from `top` on, for a list so high. One beside the terminal has all the height, and a
     /// foot so high.
-    pub fn new([width, height]: [i32; 2], top: i32, list: i32, beside: Option<i32>, look: &Look) -> Self {
+    pub fn new([width, height]: [i32; 2], top: i32, list: i32, beside: Option<i32>, folds: bool, look: &Look) -> Self {
         let margin = look.px(MARGIN);
-        let wide = look.px(WIDTH).min(width - 2 * margin).max(0);
+        let wide = look.px(if beside.is_some() { BESIDE } else { WIDTH }).min(width - 2 * margin).max(0);
         let room = (height - top - 2 * margin).max(0);
         let (search, foot) = (look.px(SEARCH), beside.unwrap_or_else(|| look.px(FOOT)));
         let high = beside.map_or_else(|| room.min(search + foot + list + 2 * look.px(PADDING[1])), |_| room);
         let (left, top) = (width - margin - wide, top + margin);
         let search_end = top + search.min(high);
         let foot_start = (top + high - foot).max(search_end);
+        let fold_start = (foot_start - if folds { look.px(card::FOLD) } else { 0 }).max(search_end);
         Self {
             area: [left, top, wide, high],
             search: [top, search_end],
-            list: [search_end, foot_start],
+            list: [search_end, fold_start],
+            fold: [fold_start, foot_start],
             foot: [foot_start, top + high],
         }
     }
@@ -275,15 +309,24 @@ impl Frame {
 impl Plan {
     /// For a panel so wide.
     pub fn new(rows: &Rows, width: i32, look: &Look) -> Self {
-        let [side, above] = PADDING.map(|length| look.px(length));
+        let side = look.px(PADDING[0]);
+        let above = look.px(if rows.is_beside() { OVER_CARDS } else { PADDING[1] });
         let right = width - side;
-        let [_, [named, _], _] = columns(right - side, look);
+        let [[start, _], [named, _], _] = columns(right - side, look);
+        let wide = f64::from(right - side) - start;
+        let named = if rows.is_beside() { wide.mul_add(f64::from(NAME_BESIDE), start) } else { named };
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
         let [named, numbers] = [named, named + look.digits.width("1")].map(|from| side + from.round() as i32);
         let session = named - side - look.px(BETWEEN_COLUMNS);
         let (row_height, line_height) = (look.px(ROW), look.px(ROW_ASLEEP));
-        let mut plan = Self { spots: vec![], height: 0 };
+        let mut plan = Self { spots: vec![], above, height: 0 };
         let mut y = above;
+        if rows.is_lost() {
+            for (what, height) in [(What::Lost, card::LOST), (What::New, card::NEW)] {
+                plan.spots.push(Spot { what, area: [side, y, right - side, look.px(height)] });
+                y += look.px(height);
+            }
+        }
         for (group, one) in rows.groups().iter().enumerate() {
             let is_first_line = one.is_line && !rows.groups()[..group].iter().any(|before| before.is_line);
             if is_first_line && group > 0 {
@@ -294,8 +337,9 @@ impl Plan {
             }
             if !one.is_line {
                 let what = What::Window { group, row: 0, starts: true };
-                plan.spots.push(Spot { what, area: [side, y, right - side, row_height] });
-                y += row_height;
+                let height = if one.is_card { look.px(card::HEIGHT) } else { row_height };
+                plan.spots.push(Spot { what, area: [side, y, right - side, height] });
+                y += height + if one.is_card { look.px(card::APART) } else { 0 };
                 continue;
             }
             let height = line_height;
@@ -337,6 +381,7 @@ impl Plan {
         };
         self.spots.iter().filter(is_there).find_map(|spot| match spot.what {
             What::Asleep(group) => rows.last_used_in(group),
+            What::New => Some(Item::New),
             what => item(rows, what).cloned(),
         })
     }
@@ -363,7 +408,7 @@ impl Plan {
 
     /// With what's around it.
     fn whole(&self, look: &Look) -> i32 {
-        self.height + 2 * look.px(PADDING[1])
+        self.height + self.above + look.px(PADDING[1])
     }
 }
 
@@ -415,19 +460,36 @@ const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
 
 /// In the column of the marks that starts at `left`, halfway down by what's drawn: a sign of another font sits
 /// wherever that font likes.
+#[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
 fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
     let color = match mark {
         NEEDS => on_panel(3, MARK_STANDS_OUT), // the only one with a color
-        ASLEEP | WORKS => tint(FAINT),
+        ASLEEP => tint(FAINT),
+        WORKS => tint(DIM),
         _ => tint(1.0),
     };
+    if mark == WORKS {
+        let (image, side) = (look.works.clone(), i32::from(look.works.size[0]));
+        let at = [left.round() as i32 + (look.px(MARK) - side) / 2, y + (high - side) / 2];
+        return vec![Mark { image: Some(Part { image, from: [0, 0] }), ..solid(at, [side, side], color) }];
+    }
     let baseline = look.small.baseline(y, high);
     let mut marks = look.small.center(mark, [left, left + look.far(MARK)], baseline, color);
-    for drawn in &mut marks {
+    halfway(&mut marks, [y, high]);
+    marks
+}
+
+/// Where what's drawn ends.
+fn ends(marks: &[Mark]) -> f64 {
+    marks.iter().map(|mark| f64::from(mark.at[0]) + f64::from(mark.size[0])).fold(0.0, f64::max)
+}
+
+/// Has what's drawn be there, wherever its font has it.
+fn halfway(marks: &mut [Mark], [y, high]: [i32; 2]) {
+    for drawn in marks {
         let top = y + (high - i32::from(drawn.size[1])) / 2;
         drawn.at[1] = i16::try_from(top).unwrap_or(drawn.at[1]);
     }
-    marks
 }
 
 /// What to paint over the terminal.
@@ -443,6 +505,10 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     list_marks(shown, plan, frame, look, &mut marks);
     let list = marks.split_off(from);
     marks.extend(list.into_iter().filter_map(|mark| clip(mark, frame.list[0]..frame.list[1])));
+    if frame.fold[1] > frame.fold[0] {
+        let fold = card::fold(shown, frame, look);
+        marks.extend(fold.into_iter().filter_map(|mark| clip(mark, frame.fold[0]..frame.fold[1])));
+    }
     foot_marks(shown, frame, look, &mut marks);
     // The lines go over what's scrolled under them.
     for (at, shows) in [(frame.search[1] - line, true), (frame.foot[0], frame.foot[1] > frame.foot[0])] {
@@ -503,6 +569,8 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         let area = [x, y, *wide, *high];
         match *what {
             What::Divider => marks.push(solid([x, y], [*wide, *high], shown.lines())),
+            What::Lost => marks.extend(card::lost(shown, area, look)),
+            What::New => marks.extend(card::new(shown, area, look)),
             What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
             What::Name(group) => {
                 let group = &shown.rows.groups()[group];
@@ -511,7 +579,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 let color = tint(if shines { 1.0 } else { DIM });
                 let room = [f64::from(x) + look.far(BEFORE_SESSION), f64::from(x + wide)];
                 let baseline = look.medium.baseline(y, *high);
-                marks.extend(look.medium.start_lit(&group.name, room, baseline, [color, found()], &group.lit));
+                marks.extend(write_session(group, room, baseline, color, look));
             }
             What::Window { group, row, starts } => {
                 let group = &shown.rows.groups()[group];
@@ -525,7 +593,11 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 if let Some(under) = under {
                     marks.extend(rounded([x, y], [*wide, *high], &look.discs[1], under));
                 }
-                if group.is_line {
+                if group.is_card {
+                    marks.extend(card::card(group, row, area, is_chosen, shown.now, look));
+                } else if !group.is_line && shown.rows.is_beside() {
+                    marks.extend(card::line(group, row, area, is_chosen, look));
+                } else if group.is_line {
                     marks.extend(window_in_line(row, group.asleep, area, starts, is_chosen, look));
                 } else {
                     marks.extend(window_row(group, row, area, is_chosen, look));
@@ -570,11 +642,11 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
         marks.extend(write_mark(mark, left, [y, high], look));
     }
     marks.extend(write_place(group, row, place, baseline, [color, ink], look));
-    marks.extend(write_text(name, &row.lit.name, named, baseline, [color, ink], look));
+    marks.extend(write_text(name, &row.lit.name, named, baseline, [color, ink], &mut look.text));
     if !row.lit.folder.is_empty() {
-        marks.extend(write_end(folder, &row.lit.folder, rest, baseline, [dim, ink], look));
+        marks.extend(write_end(folder, &row.lit.folder, rest, baseline, [dim, ink], &mut look.text));
     } else if !title.is_empty() {
-        marks.extend(write_text(title, &row.lit.title, rest, baseline, [dim, ink], look));
+        marks.extend(write_text(title, &row.lit.title, rest, baseline, [dim, ink], &mut look.text));
     }
     marks
 }
@@ -588,6 +660,20 @@ fn columns(wide: i32, look: &Look) -> [[f64; 2]; 3] {
     let named_from = start + place + gap;
     let rest_from = named_from + named + gap;
     [[start, start + place], [named_from, named_from + named], [rest_from, end.max(rest_from)]]
+}
+
+/// `session · machine`, where all sleep. Of what doesn't fit, the end of the session's name goes: sessions of the same name are
+/// told apart by the machine.
+fn write_session(group: &Group, [from, to]: [f64; 2], baseline: i16, color: Rgb, look: &mut Look) -> Vec<Mark> {
+    let (session, host) = group.parts();
+    let (lit, lit_host) = group.lit_parts();
+    let wide = look.medium.width(&host).min((to - from) * HOST_AT_MOST);
+    let end = from + look.medium.width(session).min(to - from - wide);
+    let colors = [color, found()];
+    let mut marks = look.medium.start_lit(session, [from, end + 1.0], baseline, colors, &lit);
+    let end = if marks.is_empty() { end } else { end.min(ends(&marks)) }; // where it was cut
+    marks.extend(look.medium.start_lit(&host, [end, end + wide + 1.0], baseline, colors, &lit_host));
+    marks
 }
 
 /// `session:number`. A long name is cut, and the number stays: it's what tells two windows apart.
@@ -623,12 +709,12 @@ fn write_text(
     room: [f64; 2],
     baseline: i16,
     colors: [Rgb; 2],
-    look: &mut Look,
+    labels: &mut Labels,
 ) -> Vec<Mark> {
     if text.starts_with(['~', '/']) {
-        write_end(text, lit, room, baseline, colors, look)
+        write_end(text, lit, room, baseline, colors, labels)
     } else {
-        look.text.start_lit(text, room, baseline, colors, lit)
+        labels.start_lit(text, room, baseline, colors, lit)
     }
 }
 
@@ -639,11 +725,11 @@ fn write_end(
     [from, to]: [f64; 2],
     baseline: i16,
     colors: [Rgb; 2],
-    look: &mut Look,
+    labels: &mut Labels,
 ) -> Vec<Mark> {
-    let (shown, skip) = without_start(text, lit.first().copied(), |shown| look.text.width(shown) <= to - from);
+    let (shown, skip) = without_start(text, lit.first().copied(), |shown| labels.width(shown) <= to - from);
     let places: Vec<_> = lit.iter().map(|place| if skip == 0 { *place } else { place - skip + 1 }).collect();
-    look.text.start_lit(&shown, [from, to], baseline, colors, &places)
+    labels.start_lit(&shown, [from, to], baseline, colors, &places)
 }
 
 /// What's left of `text` for it to fit, and how many characters of its start an ellipsis took the place of: as few as
@@ -696,7 +782,7 @@ fn window_in_line(
     let right = f64::from(x + wide) - look.far(APART);
     // With what the sum of its parts may be rounded by.
     let room = [numbers + look.far(gap), right + 1.0];
-    marks.extend(write_text(name, &[], room, baseline, [of_name; 2], look));
+    marks.extend(write_text(name, &[], room, baseline, [of_name; 2], &mut look.text));
     marks
 }
 
@@ -706,7 +792,12 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let baseline = look.small.baseline(top, bottom - top);
     let pin = if shown.is_pinned { "close" } else { "pin" };
     let [new_tab, search, pins] = HINTS;
-    let keys = [if shown.field.typing { (new_tab, "new tab") } else { (search, "search") }, (pins, pin)];
+    let first = match (shown.rows.is_lost(), shown.field.typing) {
+        (true, _) => ("esc", "clear"),
+        (_, true) => (new_tab, "new tab"),
+        _ => (search, "search"),
+    };
+    let keys = [first, (pins, pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
     for (key, what) in keys.into_iter().rev() {
         let wide = look.small.width(what) + look.small.width(key) + look.far(KEY);
@@ -812,6 +903,7 @@ mod tests {
         let mut session = |(index, (windows, awake)): (usize, &(usize, bool))| Session {
             key: index.to_string(),
             name: format!("session-{index:02}"),
+            host: None,
             entries: (1..=*windows).map(|number| entry(number, *awake)).collect(),
         };
         rows.follow(sessions.iter().enumerate().map(&mut session).collect());
@@ -874,13 +966,27 @@ mod tests {
         assert_eq!(again, &once[0], "and round");
     }
 
+    /// With nothing chosen, and without the keyboard.
+    fn at_rest<'a>(rows: &'a Rows, field: &'a Field) -> Shown<'a> {
+        Shown {
+            rows,
+            field,
+            hover: None,
+            is_lit: false,
+            is_pinned: false,
+            scroll: 0,
+            place: None,
+            looked: "here",
+            now: 0,
+        }
+    }
+
     /// All that's painted for these rows, at this density, without the keyboard.
     fn paint(rows: &Rows, look: &mut Look) -> (Plan, Vec<Mark>) {
         let plan = Plan::new(rows, 500, look);
-        let frame = Frame::new([516, 600], 0, plan.height, None, look);
+        let frame = Frame::new([516, 600], 0, plan.height, None, false, look);
         let field = Field::default();
-        let shown = Shown { rows, field: &field, hover: None, is_lit: false, is_pinned: false, scroll: 0, place: None };
-        let painted = marks(&shown, &plan, &frame, look);
+        let painted = marks(&at_rest(rows, &field), &plan, &frame, look);
         (plan, painted)
     }
 
@@ -914,7 +1020,7 @@ mod tests {
         let session = |name: &str, pane, number| {
             let mut entry = entry(pane, number);
             entry.awake = true;
-            Session { key: name.into(), name: name.into(), entries: vec![entry] }
+            Session { key: name.into(), name: name.into(), host: None, entries: vec![entry] }
         };
         let mut rows = Rows::default();
         rows.follow(vec![session("a", 1, 1), session("a-very-long-name-of-a-session-indeed", 2, 7)]);
@@ -969,7 +1075,7 @@ mod tests {
         // Panes 1 and 2 are awake, in one session, and 3 to 5 sleep in another.
         let list = |first_is_awake| {
             let entry = |pane, number, awake| Entry { pane, number, name: "zsh".into(), awake, ..Entry::default() };
-            let session = |name: &str, entries| Session { key: name.into(), name: name.into(), entries };
+            let session = |name: &str, entries| Session { key: name.into(), name: name.into(), host: None, entries };
             let mut used = entry(4, 2, false);
             used.visited = 9;
             vec![
@@ -1037,14 +1143,13 @@ mod tests {
             all.push(entry);
         }
         all.push(Entry { pane: 6, number: 6, ..Entry::default() });
-        rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all }]);
+        rows.follow(vec![Session { key: "0".into(), name: "a".into(), host: None, entries: all }]);
         rows.sort();
         let plan = Plan::new(&rows, 1000, &look);
-        let frame = Frame::new([1100, 900], 0, plan.height, None, &look);
+        let frame = Frame::new([1100, 900], 0, plan.height, None, false, &look);
         for (typing, is_pinned) in [(true, false), (false, true)] {
             let field = Field { typing, ..Field::default() };
-            let shown =
-                Shown { rows: &rows, field: &field, hover: None, is_lit: typing, is_pinned, scroll: 0, place: None };
+            let shown = Shown { is_lit: typing, is_pinned, ..at_rest(&rows, &field) };
             let painted = marks(&shown, &plan, &frame, &mut look);
             if typing {
                 let mut foot: Vec<_> = painted
@@ -1120,25 +1225,19 @@ mod tests {
     #[test]
     fn nothing_is_painted_outside_the_panel_however_small_the_window() {
         let mut look = Look::new(2.0);
-        let rows = rows(&[(30, true), (12, false)]);
+        let mut rows = rows(&[(30, true), (12, false)]);
         let field = Field { text: "a search that is longer than its field, by far".into(), all: true, typing: true };
         for size in [[3000, 2000], [1100, 300], [500, 120], [120, 90], [20, 20], [0, 0]] {
             for (fills, scroll) in [(false, 0), (true, 133), (false, 700)] {
-                let width = Frame::new(size, 60, 0, fills.then_some(66), &look).area[2];
+                rows.set_beside(fills);
+                let width = Frame::new(size, 60, 0, fills.then_some(66), fills, &look).area[2];
                 let plan = Plan::new(&rows, width, &look);
-                let frame = Frame::new(size, 60, plan.height, fills.then_some(66), &look);
+                let frame = Frame::new(size, 60, plan.height, fills.then_some(66), fills, &look);
                 let [left, top, wide, high] = frame.area;
                 assert!(high == 0 || (left >= 0 && top + high <= size[1]), "{size:?}: {:?}", frame.area);
                 let place = Some("~/a/folder/whose/path/is/so/long/that/its/start/has/to/go/away/or/more".into());
-                let shown = Shown {
-                    rows: &rows,
-                    field: &field,
-                    hover: rows.cursor(),
-                    is_lit: fills,
-                    is_pinned: fills,
-                    scroll,
-                    place,
-                };
+                let (hover, is_lit, is_pinned) = (rows.cursor(), fills, fills);
+                let shown = Shown { hover, is_lit, is_pinned, scroll, place, ..at_rest(&rows, &field) };
                 for mark in marks(&shown, &plan, &frame, &mut look) {
                     let [y, tall] = [mark.at[1].into(), i32::from(mark.size[1])];
                     assert!(y >= top && y + tall <= top + high, "{size:?}: {mark:?}");
@@ -1157,18 +1256,10 @@ mod tests {
             let rows = rows(&[(1, true)]);
             for cell in [11, 34, 49, 120] {
                 let foot = layout::foot(cell, scale);
-                let frame = Frame::new([1100, 1600], 0, 0, Some(foot), &look);
+                let frame = Frame::new([1100, 1600], 0, 0, Some(foot), false, &look);
                 let plan = Plan::new(&rows, frame.area[2], &look);
                 let field = Field::default();
-                let shown = Shown {
-                    rows: &rows,
-                    field: &field,
-                    hover: None,
-                    is_lit: false,
-                    is_pinned: true,
-                    scroll: 0,
-                    place: None,
-                };
+                let shown = Shown { is_pinned: true, ..at_rest(&rows, &field) };
                 let mut marks = vec![];
                 foot_marks(&shown, &frame, &mut look, &mut marks);
                 assert!(plan.height > 0 && marks.len() > 10);
@@ -1189,6 +1280,96 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Three that are awake, of an agent each, and two that sleep.
+    fn cards() -> Rows {
+        let mut entries = vec![];
+        let signs = [Sign::Needs, Sign::Ended, Sign::Works];
+        for (number, sign) in (1..).zip(signs) {
+            let (words, name) = ("What it says of that, in as many words as it takes".into(), "a-name".into());
+            let runs = Program::Claude;
+            let entry = Entry { pane: number, number: number as usize, name, words, runs, ..Entry::default() };
+            entries.push(Entry { sign: Some(sign), since: Some(0), tells: true, awake: true, ..entry });
+        }
+        entries.extend([4, 5].map(|pane| Entry { pane, number: pane as usize, ..Entry::default() }));
+        let mut rows = Rows::default();
+        rows.set_beside(true);
+        let (name, host) = ("notes · attic".into(), Some("attic".into()));
+        rows.follow(vec![Session { key: "0".into(), name, host, entries }]);
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn each_part_of_a_window_that_is_awake_has_its_own_place() {
+        let mut look = Look::new(1.0);
+        let mut rows = cards();
+        for (now, query) in [(60_000, ""), (100 * 60_000, ""), (60_000, "notes")] {
+            rows.look_for(query);
+            let foot = Some(33);
+            let plan = Plan::new(&rows, 360, &look);
+            let frame = Frame::new([1200, 800], 0, plan.height, foot, rows.fold().is_some(), &look);
+            let field = Field::default();
+            let painted = marks(&Shown { now, ..at_rest(&rows, &field) }, &plan, &frame, &mut look);
+            let areas = windows(&plan);
+            assert_eq!(areas[..2], [[8, 8, 344, 54], [8, 66, 344, 54]]);
+            for [x, y, wide, _] in areas.into_iter().take(3) {
+                let (left, top) = (frame.area[0] + x, frame.list[0] + y);
+                let of = |[from, to]: [i32; 2], [above, below]: [i32; 2]| {
+                    let mut drawn: Vec<_> = painted.iter().filter(|mark| mark.image.is_some()).collect();
+                    drawn.retain(|mark| (top + above..top + below).contains(&(i32::from(mark.at[1]))));
+                    drawn.retain(|mark| (left + from..left + to).contains(&i32::from(mark.at[0])));
+                    drawn.len()
+                };
+                assert!(of([0, 18], [0, 54]) == 1, "its mark");
+                assert!(of([26, 42], [0, 26]) == 1, "its picture, and nothing over it");
+                assert!(of([49, 300], [0, 27]) > 10, "where it is");
+                assert!(of([wide - 60, wide], [0, 27]) > 1, "the time");
+                assert!(
+                    of([18, 48], [27, 54]) == 0 && of([49, 58], [27, 54]) > 0,
+                    "and what it says is under the name"
+                );
+                let end = painted.iter().filter(|mark| (top..top + 54).contains(&i32::from(mark.at[1])));
+                let end = end.filter(|mark| mark.image.is_some());
+                let end = end.map(|mark| i32::from(mark.at[0]) + i32::from(mark.size[0])).max().unwrap();
+                assert!((0..12).contains(&(left + wide - end)), "it ends {} before the edge", left + wide - end);
+            }
+        }
+    }
+
+    #[test]
+    fn those_that_sleep_are_said_right_over_the_foot_wherever_the_list_is() {
+        let mut look = Look::new(1.0);
+        let rows = cards();
+        let plan = Plan::new(&rows, 360, &look);
+        let frame = Frame::new([1200, 800], 0, plan.height, Some(33), true, &look);
+        assert_eq!((frame.fold[1] - frame.fold[0], frame.fold[1]), (36, frame.foot[0]));
+        assert_eq!(frame.list[1], frame.fold[0], "and no window is under it");
+        let field = Field::default();
+        let mut at = |scroll| {
+            let painted = marks(&Shown { scroll, ..at_rest(&rows, &field) }, &plan, &frame, &mut look);
+            painted.into_iter().filter(|mark| i32::from(mark.at[1]) >= frame.fold[0]).collect::<Vec<_>>()
+        };
+        let still = at(0);
+        assert!(still.len() > 20 && at(100) == still);
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_says_so_and_what_can_be_done() {
+        let mut look = Look::new(2.0);
+        let mut rows = cards();
+        rows.look_for("zzz");
+        let plan = Plan::new(&rows, 720, &look);
+        let [x, y, _, high] = plan.spots.iter().find(|spot| spot.what == What::New).unwrap().area;
+        assert_eq!(plan.find(&rows, [x + 5, y + high / 2]), Some(Item::New));
+        assert_eq!(plan.find(&rows, [x + 5, y - 5]), None, "what was looked for goes nowhere");
+        let frame = Frame::new([2400, 1600], 0, plan.height, Some(66), rows.fold().is_some(), &look);
+        assert_eq!(frame.fold[0], frame.fold[1], "what sleeps was looked at too");
+        let field = Field { text: "zzz".into(), typing: true, ..Field::default() };
+        let painted = marks(&at_rest(&rows, &field), &plan, &frame, &mut look);
+        let in_list = painted.iter().filter(|mark| (frame.list[0]..frame.list[1]).contains(&i32::from(mark.at[1])));
+        assert!(in_list.count() > 40);
     }
 
     #[test]

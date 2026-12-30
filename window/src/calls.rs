@@ -20,9 +20,9 @@ use std::{
 };
 
 pub use follower::{Heard, follow};
-use sofya_wire::{Activity, Details, Stop};
+use sofya_wire::{Activity, Details, Doing, Stop};
 
-use crate::{limiter::Limiter, link::News};
+use crate::{limiter::Limiter, link::News, tab::one_line};
 
 /// After an Enter, for its user to see the end by themselves: a chat goes on faster than this. A question doesn't wait.
 /// And what a rest is over for later than this has nothing to do with that Enter.
@@ -53,6 +53,16 @@ impl Sign {
     pub const fn calls(self) -> bool {
         matches!(self, Self::Needs | Self::Ended)
     }
+}
+
+/// What a list says of an agent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub sign: Option<Sign>,
+    /// What it asks, does or did, in its own words. Empty if it has none.
+    pub words: String,
+    /// Since when it's so, in milliseconds since 1970. None if nobody knows, or if it's at rest.
+    pub since: Option<u64>,
 }
 
 /// For whom it does what it does.
@@ -94,6 +104,8 @@ struct Agent {
     answered: Option<Instant>,
     /// What it said last while it worked.
     word: String,
+    /// What its server says of that. None if it's of a build that doesn't.
+    doing: Option<Doing>,
     /// Its user got what it said by itself, for as long as nobody knows whose it is.
     has_told: bool,
     unseen: Option<Unseen>,
@@ -114,6 +126,7 @@ impl Agent {
             enter: None,
             answered: None,
             word: String::new(),
+            doing: None,
             has_told: false,
             unseen: None,
             due: None,
@@ -158,7 +171,7 @@ impl Agent {
             _ if at_prompt == Some(true) => false,
             Some(Stop::Ended(_) | Stop::Gone) => false,
             Some(_) => is_told,
-            None => self.reports,
+            None => self.reports || says == Some(true), // the app may begin in the middle of its work
         };
         let is_another = left.is_some_and(|left| self.enter.is_some_and(|enter| enter > left));
         let begins = reports && (!self.reports || is_another);
@@ -302,15 +315,7 @@ impl Agent {
             None if self.word.is_empty() && self.left.is_some() => return "Answered".into(),
             None if self.word.is_empty() => return "Answered, and something of it still runs".into(),
             None => return self.word.clone(),
-            Some(Stop::Blocked { kind, why }) if why.is_empty() => {
-                return match kind.as_str() {
-                    "permission" => "Needs your permission",
-                    "question" => "Asks you something",
-                    "auth" => "Needs you to sign in",
-                    _ => "Needs you",
-                }
-                .into();
-            }
+            Some(Stop::Blocked { kind, why }) if why.is_empty() => return needs(kind).into(),
             Some(Stop::Blocked { why, .. }) => ("Needs you", why.as_str()),
             Some(Stop::Error(why)) => ("Failed", why.as_str()),
             Some(Stop::Ended(code)) => return format!("Ended in the middle of it, with {code}"),
@@ -318,6 +323,41 @@ impl Agent {
             Some(Stop::Idle | Stop::Gone) => return String::new(),
         };
         if why.is_empty() { what.into() } else { format!("{what}: {why}") }
+    }
+}
+
+impl Agent {
+    /// What a list says of it. None if there's nothing.
+    fn told(&self) -> Option<Told> {
+        let sign = self.sign();
+        if !self.tells() && sign.is_none() {
+            return None;
+        }
+        let words = match &self.stop {
+            Some(Stop::Blocked { kind, why }) if why.is_empty() => needs(kind).into(),
+            // Claude Code says it so, and the mark tells as much.
+            Some(Stop::Blocked { why, .. }) => why.strip_prefix("answer: ").unwrap_or(why).into(),
+            Some(Stop::Done(why)) => why.clone(),
+            // It answered, and works on: what it said then is what its user has yet to see.
+            None if sign == Some(Sign::Ended) => self.said(),
+            None => self.doing.as_ref().map_or_default(|doing| doing.words.clone()),
+            Some(Stop::Error(_) | Stop::Ended(_)) => self.said(),
+            Some(Stop::Idle | Stop::Gone) => String::new(),
+        };
+        // That it works since long ago isn't since when its answer waits.
+        let is_known = sign.is_some() || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
+        let since = self.doing.as_ref().filter(|_| is_known && !(sign == Some(Sign::Ended) && self.stop.is_none()));
+        Some(Told { sign, words: one_line(&words), since: since.map(|doing| doing.since) })
+    }
+}
+
+/// What a question is about, of an agent that says no more of it.
+fn needs(kind: &str) -> &'static str {
+    match kind {
+        "permission" => "Needs your permission",
+        "question" => "Asks you something",
+        "auth" => "Needs you to sign in",
+        _ => "Needs you",
     }
 }
 
@@ -344,6 +384,7 @@ impl Calls {
     pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
         match heard {
             Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
+            Heard::Doing(doing) => self.agent(pane, now).doing = Some(doing),
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
         }
@@ -394,8 +435,9 @@ impl Calls {
         self.0.values().filter_map(|agent| agent.due).min()
     }
 
-    pub fn signs(&self) -> HashMap<u32, Sign> {
-        self.0.iter().filter_map(|(pane, agent)| Some((*pane, agent.sign()?))).collect()
+    /// What a list says of each, if there's anything.
+    pub fn told(&self) -> HashMap<u32, Told> {
+        self.0.iter().filter_map(|(pane, agent)| Some((*pane, agent.told()?))).collect()
     }
 
     /// Whether bells and notifications of this window are for `hear`. Those of an agent that rests, with nothing that came of
@@ -508,12 +550,47 @@ mod tests {
         }
 
         fn sign(&self) -> Option<Sign> {
-            self.calls.signs().get(&PANE).copied()
+            self.calls.told().get(&PANE)?.sign
         }
 
         fn heard(&mut self) -> Vec<String> {
             std::mem::take(&mut self.heard)
         }
+    }
+
+    /// With no more words than it has, and since when only for what goes on, is asked or waits to be read.
+    #[test]
+    fn a_list_says_what_it_asks_does_or_did_and_since_when() {
+        let mut stage = Stage::new();
+        let told = |stage: &Stage| stage.calls.told().remove(&PANE).unwrap_or_default();
+        let doing = |stage: &mut Stage, words: &str, since| {
+            let doing = Doing { words: words.into(), since };
+            stage.calls.hear(PANE, Heard::Doing(doing), stage.now);
+        };
+        doing(&mut stage, "Listing\nfiles", 100);
+        stage.give();
+        let works = Told { sign: Some(Sign::Works), words: "Listing files".into(), since: Some(100) };
+        assert_eq!(told(&stage), works);
+        doing(&mut stage, "", 200);
+        stage.wait(300).says(asks());
+        assert_eq!(told(&stage), Told { sign: Some(Sign::Needs), words: "run it".into(), since: Some(200) });
+        for (why, words) in [("", "Asks you something"), ("answer: Green or black?", "Green or black?")] {
+            stage.says(Stop::Blocked { kind: "question".into(), why: why.into() });
+            assert_eq!(told(&stage).words, words);
+        }
+        stage.works();
+        doing(&mut stage, "", 300);
+        stage.wait(300).says(Stop::Done("Both are fixed".into())).wait(600);
+        assert_eq!(told(&stage), Told { sign: Some(Sign::Ended), words: "Both are fixed".into(), since: Some(300) });
+        stage.touch();
+        assert_eq!((told(&stage).sign, told(&stage).since), (None, None), "its user was there");
+        let mut stage = Stage::new();
+        stage.give();
+        assert_eq!(told(&stage).since, None, "its server is of a build that doesn't say");
+        doing(&mut stage, "", 400);
+        stage.wait(300).speaks("Two of three are done").wait(600);
+        let answered = Told { sign: Some(Sign::Ended), words: "Two of three are done".into(), since: None };
+        assert_eq!(told(&stage), answered, "that it works since long ago isn't since when that waits");
     }
 
     fn done() -> Stop {

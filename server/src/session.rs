@@ -432,7 +432,8 @@ impl OnProgramStatus for Effects {
             }
             _ => return,
         };
-        self.told.push(Told::Report(Report { id, record, message: text(status.message()) }, text(status.app())));
+        let [title, message] = [status.title(), status.message()].map(text);
+        self.told.push(Told::Report(Report { id, record, title, message }, text(status.app())));
     }
 }
 
@@ -586,6 +587,8 @@ struct Session<'a> {
     /// When to look again at what the clients wait for.
     next_look: Option<Instant>,
     next_details: Instant,
+    /// Since when it's as it is, by both clocks: that of the machine may be set meanwhile, and an instant is told to nobody.
+    so: (Instant, u64),
     image_files: ImageFiles,
     linger: Linger,
     /// Spent on output since the last frame.
@@ -688,6 +691,7 @@ impl<'a> Session<'a> {
             tty: String::new(),
             next_look: None,
             next_details: now,
+            so: (now, commands::since_1970(SystemTime::now())),
             image_files: ImageFiles::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,

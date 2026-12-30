@@ -1478,9 +1478,11 @@ fn the_mouse_finds_in_the_panel_what_is_out_of_sight_and_its_search() {
     app.enter_until(&["s39"]);
     app.until("typed after a click on the search", &["s39"], 31);
 
+    // Beside the terminal what sleeps is behind a line at the bottom.
     app.call_panel();
+    app.say("click 690 581");
     app.say("wheel 700 200 -99");
-    app.say("click 690 584");
+    app.say("click 810 554");
     app.until("the last row, which nobody saw before", &["s38"], 30);
     app.run(&["attach", "-t", "%1"]);
     app.until("back", &["s38", first.as_str()], 1);
@@ -1502,6 +1504,29 @@ fn a_session_begins_in_a_folder_of_the_panel() {
     app.enter_until(&["orchard"]);
     app.until("in this tab", &["orchard"], 3);
     app.until_folder(3, &orchard);
+}
+
+/// A name that nothing has may be a typo, so Enter alone begins nothing.
+#[test]
+fn a_session_begins_with_the_name_that_was_searched_for_and_not_found() {
+    let mut app = App::open("wanted");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[first.as_str()], 1);
+    let garden = app.folder.join("projects/garden");
+    fs::create_dir_all(&garden).unwrap();
+    app.run(&["new", "-d", "-s", "garden", "-c", garden.to_str().unwrap()]);
+    app.call_panel();
+    app.say("keys garden");
+    app.enter_until(&["garden"]);
+    app.until_folder(2, &garden);
+    app.call_panel();
+    app.say("keys compost");
+    app.enter();
+    app.press("36 enter", "command");
+    app.until("in this tab", &["compost"], 3);
+    app.until_folder(3, &garden);
+    let panes = app.list.read().unwrap();
+    assert!(panes.iter().all(|pane| pane.number != 3 || pane.automatic.is_none()), "its user named it: {panes:?}");
 }
 
 /// Whoever searched before has that open under the name.

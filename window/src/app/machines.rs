@@ -66,7 +66,12 @@ impl App {
 
     /// Begins a shell in the machine of this pane, `beside` it in its session or in another that nobody named.
     pub(super) fn begin_there(&mut self, like: u32, beside: bool, then: Then) -> Outcome<()> {
-        let begin = |like| Order::Begin(Beginning { like: Some(like), beside, ..Beginning::default() });
+        self.begin_there_as(like, Beginning { beside, ..Beginning::default() }, then)
+    }
+
+    /// The same, for one that its user may have named.
+    pub(super) fn begin_there_as(&mut self, like: u32, beginning: Beginning, then: Then) -> Outcome<()> {
+        let begin = |like| Order::Begin(Beginning { like: Some(like), ..beginning });
         let id = self.list.ask(like, begin)?;
         self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None });
         if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {

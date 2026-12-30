@@ -4,7 +4,7 @@ use std::{
     fs::File,
     mem,
     os::unix::fs::OpenOptionsExt,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use libghostty_vt::{mode::Mode, screen::Screen};
@@ -14,7 +14,7 @@ use rustix::{
     process::Pid,
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
-use sofya_wire::{COMING, Capture, Details, How, Key, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
@@ -72,6 +72,12 @@ enum Progress {
     Done(Reply),
     /// To look at again after this long at most, or only when something happens.
     Going(Errand, Option<Duration>),
+}
+
+/// In milliseconds.
+pub(super) fn since_1970(time: SystemTime) -> u64 {
+    let time = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    u64::try_from(time).unwrap_or(u64::MAX)
 }
 
 impl Session<'_> {
@@ -504,9 +510,16 @@ impl Session<'_> {
         self.next_details = now + PACE;
         let details = Details { at_prompt: self.turn.waits_by_marks(now), activity: self.turn.activity(now) };
         let reports = self.turn.is_told(now);
-        let printed = self.printed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let printed = u64::try_from(printed).unwrap_or(u64::MAX);
-        self.clients.iter_mut().for_each(|client| client.inform_of_details(&details, reports, printed));
+        let printed = since_1970(self.printed_at);
+        let (words, since) = self.turn.doing(now);
+        if since != self.so.0 {
+            self.so = (since, since_1970(SystemTime::now() - now.saturating_duration_since(since)));
+        }
+        let doing = Doing { words, since: self.so.1 };
+        for client in &mut self.clients {
+            client.inform_of_doing(&doing);
+            client.inform_of_details(&details, reports, printed);
+        }
     }
 
     /// What was on its way goes nowhere: the program that it was for ended.

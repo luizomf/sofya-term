@@ -138,8 +138,14 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             None if !inbox.fill(&mut stream)? => return Ok(()),
             // Those are for the commands, which ask for them.
             None
-            | Some(Reply::Typed(_) | Reply::Held | Reply::Waited { .. } | Reply::Details(_) | Reply::Reported { .. }) =>
-                {}
+            | Some(
+                Reply::Typed(_)
+                | Reply::Held
+                | Reply::Waited { .. }
+                | Reply::Details(_)
+                | Reply::Reported { .. }
+                | Reply::Doing(_),
+            ) => {}
         }
     }
 }

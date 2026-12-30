@@ -14,6 +14,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    env,
     ffi::OsString,
     fs::File,
     io::{self, BufReader, ErrorKind, Read, Write},
@@ -32,7 +33,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
-use sofya_wire::{COMMANDS, Details, Inbox, Notice, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Reply, Request, Status, pack};
 
 use crate::{
     Done, Failure,
@@ -77,6 +78,9 @@ pub struct News {
     pub windows: Vec<Window>,
     /// Those that are on the list no more.
     pub gone: Vec<u32>,
+    /// Of its user there, as a prompt calls it `~`. The first line has it, unless that machine doesn't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathBuf>,
     /// To what was ordered, whose changes are in this line or in one before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
@@ -96,6 +100,9 @@ pub struct Window {
     /// Whether its program says how it is by itself. None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub reports: Option<bool>,
+    /// More of what goes on there. None if its server doesn't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    pub doing: Option<Doing>,
     /// What its program had to say last, to a user who may be elsewhere. Not while a window shows it, which hears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Word>,
@@ -264,6 +271,7 @@ enum Event {
     Listed,
     Status(u32, Box<Status>),
     Details(u32, Box<Details>, Option<bool>),
+    Doing(u32, Doing),
     /// It rang, or notified with this.
     Word(u32, String),
     /// Its server is gone.
@@ -295,6 +303,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     // Those whose server is there and lets nobody in.
     let mut hung = HashSet::new();
     let mut details: HashMap<u32, (Details, Option<bool>)> = HashMap::new();
+    let mut doing: HashMap<u32, Doing> = HashMap::new();
     let mut words: HashMap<u32, Word> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
@@ -332,10 +341,12 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 status: awake.get(&pane.number).cloned().flatten(),
                 details: details.get(&pane.number).map(|(details, _)| details.clone()),
                 reports: details.get(&pane.number).and_then(|(_, reports)| *reports),
+                doing: doing.get(&pane.number).cloned(),
                 word: words.get(&pane.number).cloned(),
             };
             let now = panes.iter().map(|pane| (pane.number, window(pane))).collect();
-            let news = News { answers: mem::take(&mut answers), ..compare(machine, said.as_ref(), &now) };
+            let home = if said.is_none() { env::home_dir() } else { None };
+            let news = News { answers: mem::take(&mut answers), home, ..compare(machine, said.as_ref(), &now) };
             if said.is_none() || !(news.windows.is_empty() && news.gone.is_empty() && news.answers.is_empty()) {
                 say(&news, said.is_none())?;
                 soon = Instant::now() + PACE;
@@ -360,6 +371,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 Event::Listed => stale = true,
                 Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
                 Event::Details(number, news, reports) => drop(details.insert(number, (*news, reports))),
+                Event::Doing(number, news) => drop(doing.insert(number, news)),
                 Event::Word(number, text) => {
                     let before = words.get(&number).map_or(0, |word| word.number);
                     words.insert(number, Word { number: before + 1, text });
@@ -367,6 +379,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                 Event::Over(number) => {
                     awake.remove(&number);
                     details.remove(&number);
+                    doing.remove(&number);
                     words.remove(&number);
                     stale = true;
                 }
@@ -389,6 +402,7 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
         machine: machine.into(),
         windows: changed.map(|(_, window)| window.clone()).collect(),
         gone: gone.copied().collect(),
+        home: None,
         answers: vec![],
     }
 }
@@ -448,6 +462,7 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
                 Ok(Some(Reply::Reported { details, reports, .. })) => {
                     drop(tell.send(Event::Details(pane, details, Some(reports))));
                 }
+                Ok(Some(Reply::Doing(doing))) => drop(tell.send(Event::Doing(pane, doing))),
                 Ok(Some(Reply::Bell)) => drop(tell.send(Event::Word(pane, String::new()))),
                 Ok(Some(Reply::Notice(Notice { title, body }))) => {
                     let text = if body.is_empty() { title } else { body };
@@ -503,9 +518,10 @@ mod tests {
             status: Some(status),
             details: None,
             reports: None,
+            doing: None,
             word: None,
         };
-        let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], answers: vec![] };
+        let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], home: None, answers: vec![] };
         let line = concat!(
             r#"{"machine":"a1","windows":[{"number":17,"pane":{"session":"notes","name":"","order":0,"folder":"/a","#,
             r#""command":[],"rerun":false,"visited":0,"size":null},"awake":true,"status":{"shell":7,"#,

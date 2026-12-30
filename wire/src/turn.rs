@@ -95,6 +95,17 @@ pub struct Details {
     pub activity: Activity,
 }
 
+/// What a list of shells says of one that nobody looks at, beside its `Details`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doing {
+    /// While something works, what it says that it does, or what those parts of it do that it has at work. Empty if they say
+    /// nothing of it. How it stopped is in the details.
+    pub words: String,
+    /// Since when it works, or has a question, or is done: in milliseconds since 1970, by the clock of its machine. The keys
+    /// that somebody gives it meanwhile begin nothing new.
+    pub since: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Activity {
     /// Something goes on, and its end will be known.

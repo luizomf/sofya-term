@@ -65,6 +65,9 @@ pub struct Beginning {
     pub like: Option<u32>,
     /// In the session of that one, and not in another that nobody named.
     pub beside: bool,
+    /// In a new session that its user calls this. A build from before this has one that nobody named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// A line of the input.
@@ -192,7 +195,7 @@ fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
     list.close(number, asleep_too, || false).map(drop)
 }
 
-pub fn begin(list: &List, Beginning { folder, like, beside }: &Beginning) -> io::Result<u32> {
+pub fn begin(list: &List, Beginning { folder, like, beside, name }: &Beginning) -> io::Result<u32> {
     let panes = list.read()?;
     let like = like.and_then(|like| panes.iter().find(|pane| pane.number == like));
     let folder = folder.clone().or_else(|| like.and_then(|like| list.folder_of(like)));
@@ -200,8 +203,9 @@ pub fn begin(list: &List, Beginning { folder, like, beside }: &Beginning) -> io:
     let beside = like.filter(|_| *beside).map(|like| like.session.clone());
     let pane = list.add(|panes| {
         let automatic = || free_session(&name_after(folder.as_deref()), panes);
-        let automatic = beside.is_none().then(automatic);
-        let session = beside.or_else(|| automatic.clone()).unwrap_or_default();
+        let named = name.as_ref().map(|name| free_session(name, panes));
+        let automatic = (beside.is_none() && named.is_none()).then(automatic);
+        let session = beside.or(named).or_else(|| automatic.clone()).unwrap_or_default();
         let pane = Pane { session, automatic, folder: folder.clone(), ..Pane::default() };
         Ok::<_, io::Error>(pane)
     })?;
@@ -228,8 +232,12 @@ mod tests {
             (Order::LetGo(1), r#"{"LetGo":1}"#),
             (Order::Have { app: "a1".into(), windows: [2, 1].into() }, r#"{"Have":{"app":"a1","windows":[1,2]}}"#),
             (
-                Order::Begin(Beginning { folder: None, like: Some(1), beside: true }),
+                Order::Begin(Beginning { folder: None, like: Some(1), beside: true, name: None }),
                 r#"{"Begin":{"folder":null,"like":1,"beside":true}}"#,
+            ),
+            (
+                Order::Begin(Beginning { like: Some(1), name: Some("a".into()), ..Beginning::default() }),
+                r#"{"Begin":{"folder":null,"like":1,"beside":false,"name":"a"}}"#,
             ),
             (Order::Come { token: "a1".into(), begins: true }, r#"{"Come":{"token":"a1","begins":true}}"#),
             (Order::Cover(1, true), r#"{"Cover":[1,true]}"#),

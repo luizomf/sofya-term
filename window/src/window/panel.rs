@@ -68,8 +68,7 @@ impl TerminalWindow {
         });
         let tell = teller(&self.proxy);
         let hear = move |id, news| tell(AppEvent::Link(id, news));
-        self.panel.open(how, panes, &self.tabs, self.view().pane.number, &self.list, hear);
-        self.panel.follow(&self.tabs, self.view().pane.number, &self.signs);
+        self.panel.open(how, panes, (&self.tabs, self.view().pane.number, &self.told), &self.list, hear);
         self.show_panel();
     }
 
@@ -180,6 +179,10 @@ impl TerminalWindow {
                 self.leave_panel();
                 Some(Wish::Begin { folder, new_tab })
             }
+            panel::Wish::BeginAs(name) => {
+                self.leave_panel();
+                Some(Wish::BeginAs(name))
+            }
         }
     }
 
@@ -196,14 +199,22 @@ impl TerminalWindow {
     /// Shows in the panel how the windows are: at once if it's `now`, or else when it's time.
     pub(super) fn tell_panel(&mut self, now: bool) {
         if (now || self.panel.is_time(Instant::now()))
-            && self.panel.follow(&self.tabs, self.view().pane.number, &self.signs)
+            && self.panel.follow(&self.tabs, self.view().pane.number, &self.told)
         {
             self.show_panel();
         }
     }
 
+    /// When the panel says another time. Never while nobody can see it: it does as soon as it's painted again.
+    pub(super) fn panel_ticks(&self) -> Option<Instant> {
+        self.panel.ticks().filter(|_| !self.hidden)
+    }
+
     /// Shows in the panel what waited for its time.
     pub fn catch_up_panel(&mut self) {
+        if self.panel_ticks().is_some_and(|ticks| ticks <= Instant::now()) {
+            self.window.request_redraw();
+        }
         if self.panel.due().is_some() {
             self.tell_panel(false);
         }

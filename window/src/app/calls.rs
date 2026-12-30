@@ -24,7 +24,13 @@ impl App {
             if details.is_some() {
                 self.calls.meet(pane, was_there(), Instant::now());
             }
-            self.hear_agent(pane, details.map(|(details, reports)| Heard::Does(details, reports)));
+            let Some((details, reports, doing)) = details else {
+                self.hear_agent(pane, None);
+                continue;
+            };
+            for heard in doing.map(Heard::Doing).into_iter().chain([Heard::Does(details, reports)]) {
+                self.hear_agent(pane, Some(heard));
+            }
         }
         for (pane, word) in self.list.take_words() {
             self.hear_agent(pane, Some(Heard::Word(word)));
@@ -87,8 +93,8 @@ impl App {
             // It fails when the app is leaving, and then nothing shows any more.
             system::answer(Room::now, move |room| drop(proxy.send_event(AppEvent::Looked(room))));
         }
-        let signs = self.calls.signs();
-        self.windows.iter_mut().for_each(|window| window.show_signs(&signs));
+        let told = self.calls.told();
+        self.windows.iter_mut().for_each(|window| window.show_told(&told));
     }
 
     /// Shows what there is to show, if the screen is its user's alone.

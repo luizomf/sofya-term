@@ -339,8 +339,9 @@ read: a search doesn't look at them. A path that doesn't fit loses its start, no
 | | |
 | --- | --- |
 | Command P, or Control B and then `s`, `w` or Control L | open it |
-| the same again, Escape, Control C, G or `[`, or a click outside | close it |
+| the same again, Escape (which clears a search that found nothing first), Control C, G or `[`, or a click outside | close it |
 | Enter, or a click | go there, in this tab, or in the one that already has that session |
+| Command Enter, when nothing was found | begin a session with that name |
 | Command Enter, Command click | go there in a new tab |
 | Tab, Shift Tab | to the next window as the list reads, along a row and then down, and round; back the other way |
 | ↑ ↓, Control P and N, or K and J | to the row above, below |
@@ -366,8 +367,24 @@ Pinned beside the terminal, the panel is as high as the window, and the terminal
 and the windows of its session under it. The lighter border, or the darker one in a light theme, is around the one that has the keyboard,
 and while another app has it neither is lit. Alone in its window the terminal has no border and fills it.
 
+There's less room there, and it says what goes on:
+
+- Each window that is awake has two lines. The first is its session and number, the machine if it's another one, and its name, after a
+  picture of what runs there: that of Claude Code, or `>_` for anything else. The second is what [an agent](#when-an-agent-needs-you) asks or does, in its own
+  words, or else the title of the window, or its folder.
+- At the end of the first is how long it's been so: since it asked, answered, or began what you gave it. Yellow is one that needs you, and those are on top
+  when you open the panel or search in it.
+- What sleeps is behind a line at the bottom that says how many they are. A click on it shows them, or End and Enter, and the same again puts them away. A
+  search goes through them all, open or not.
+
+A window whose shell began before Sofya knew of this has neither those words nor the time while an agent works, until it sleeps and wakes, and another machine
+needs a Sofya that knows of it too.
+
+When a search finds nothing, the panel says on which machines it looked, and Command Enter begins a session with that name: in this tab, in the folder of the
+window where you are and on its machine. A click on that line does the same, and Escape clears the search. Enter alone begins nothing, since the name may be a typo.
+
 Pinned or not, the panel that you open has the keyboard: no key that you press there reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P
-searches in it again, and Shift Command S closes it. Its rows stay where they are while you work, and get in order again when
+searches in it again, and Shift Command S closes it. Its rows stay where they are while you work, one that begins or wakes goes after them, and they get in order again when
 you search. In a window that's too narrow for both, it only shows while you search, and either key brings it back. It's still
 there the next time that you open Sofya, with the keyboard in the terminal.
 
