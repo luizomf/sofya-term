@@ -601,7 +601,7 @@ fn an_agent_uses_another_window() {
     let good = |said: &str| (0, said.to_owned());
     assert_eq!(mine(&["new", "-dP", "-s", "own", "-F", "#{pane_id}"]), good("%1"));
     assert_eq!(mine(&["new-window", "-P", "-F", "#S:#I #{pane_id}"]), good("own:2 %2"), "and it shows none");
-    assert_eq!(mine(&["type", "-t", "%2", "--enter", "echo hello; false"]), good("ended 1"));
+    assert_eq!(mine(&["type", "-t", "%2", "--enter", "echo hello; false"]), (1, "ended 1".into()));
     assert_eq!(mine(&["capture-pane", "-t", "%2", "--output"]), good("hello"));
     assert_eq!(mine(&["display", "-p", "-t", "%2", "#{pane_status}"]), good("ended 1"));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
@@ -618,7 +618,7 @@ fn an_agent_uses_another_window() {
     let found = ["type", "-t", "%2", "--enter", "--text", "ready", r#"sh -c 'echo rea""dy; sleep 5'"#];
     assert_eq!(mine(&found), good("found"));
     assert_eq!(mine(&["send-keys", "-t", "%2", "C-c"]), good(""));
-    assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 130"));
+    assert_eq!(mine(&["wait-window", "-t", "%2"]), (1, "ended 130".into()));
     assert_eq!(mine(&["type", "-t", "%2", "--enter", "--text", "never", "true"]).0, 1);
 
     for (line, why) in [
@@ -670,6 +670,33 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
 }
 
+/// Or `sofya type … 'just test' && git push` would push what is broken.
+#[test]
+fn a_wait_fails_when_what_it_waited_for_did_not_end_well() {
+    let home = Home::new("failed");
+    for (program, how) in [
+        ("exit 0", (0, "ended 0")),
+        ("exit 7", (1, "ended 7")),
+        ("exit 124", (1, "ended 124")), // which isn't that the time was up
+        (r"printf '\033]7501;state=done:app=agent\a'; sleep 60", (0, "done")),
+        (r"printf '\033]7501;state=error:app=agent\a'; sleep 60", (1, "error")),
+        (r"printf '\033]7501;state=blocked:app=agent\a'; sleep 60", (1, "blocked")),
+    ] {
+        let pane = home.run(&["new", "-dP", "-F", "#{pane_id}", program]).unwrap();
+        let wait = ["wait-window", "-t", &pane, "--timeout", "20"];
+        let (code, said) = home.with_zsh(&wait);
+        assert_eq!((code, said.as_str()), how, "{program}");
+        // As the docs say to get the words in a script that ends at the first failure.
+        let script = r#"set -e; code=0; how=$("$@") || code=$?; echo "$how, $code""#;
+        let sofya = home.command(None, &wait);
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", script, "sh"]).arg(sofya.get_program()).args(wait);
+        shell.envs(sofya.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        let said = String::from_utf8(finish(&mut shell).stdout).unwrap();
+        assert_eq!(said.trim_end(), format!("{}, {}", how.1, how.0), "{program}");
+    }
+}
+
 /// What each of these said once was that it went well.
 #[test]
 fn a_wait_never_says_that_it_went_well_when_it_does_not_know() {
@@ -683,7 +710,7 @@ fn a_wait_never_says_that_it_went_well_when_it_does_not_know() {
         mine(&["new", "-dP", "-s", "a"]);
         assert_eq!(mine(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 0.5; (exit 7)"]).0, 0);
         assert_eq!(mine(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 2; (exit 9)"]).0, 0);
-        assert_eq!(mine(&["wait-window", "-t", "%1"]), (0, "ended 9".into()), "{name}");
+        assert_eq!(mine(&["wait-window", "-t", "%1"]), (1, "ended 9".into()), "{name}");
     }
 }
 
@@ -787,10 +814,10 @@ fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
 fn a_window_that_somebody_dismissed_ended_as_its_command_did() {
     let home = Home::new("dismissed");
     let pane = home.run(&["new", "-dP", "-F", "#{pane_id}", "exit 3"]).unwrap();
-    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 3");
+    assert_eq!(home.with_zsh(&["wait-window", "-t", &pane]), (1, "ended 3".into()));
     home.run(&["send-keys", "-t", &pane, "C-d"]).unwrap();
     home.until("the end of it", || home.panes().is_empty());
-    assert_eq!(home.run(&["wait-window", "-t", &pane]).unwrap(), "ended 3");
+    assert_eq!(home.with_zsh(&["wait-window", "-t", &pane]), (1, "ended 3".into()));
 }
 
 #[test]

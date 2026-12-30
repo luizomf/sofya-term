@@ -35,7 +35,7 @@ Maybe an agent sent you here, and you never asked for a terminal. Sofya is for y
 
 ```sh
 pane=$(sofya new-window -dP -F '#{pane_id}')   # a window out of sight: %17
-sofya type -t $pane --enter 'just test'        # types it, waits, and prints: ended 1
+sofya type -t $pane --enter 'just test'        # types it, waits, prints: ended 1, and fails as it did
 sofya capture-pane -t $pane --output           # what the tests said
 ```
 

@@ -179,14 +179,23 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());
     }
-    crate::say([describe(&stop)])?;
+    let told = tell(&stop);
     if is_mixed {
         return Err("somebody else gave it something to do meanwhile, and this may be how that went".to_owned().into());
     }
     if let Some(Until::Text(text)) = until {
         return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
     }
-    Ok(None)
+    told
+}
+
+/// Says how it stopped. It fails when that isn't well, or an `&&` would go on. A program that asks something isn't done.
+fn tell(stop: &Stop) -> Done {
+    crate::say([describe(stop)])?;
+    match stop {
+        Stop::Idle | Stop::Done(_) | Stop::Ended(0) => Ok(None),
+        Stop::Ended(_) | Stop::Error(_) | Stop::Blocked { .. } | Stop::Gone => Err(Failure::Bad),
+    }
 }
 
 /// `ended 1`, or `blocked permission approve Bash: rm -r build`.
@@ -210,9 +219,9 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
     // One whose command did well is gone with it, and what's asked is how that went.
     let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
-    let over = |number| Ok::<_, io::Error>(list.end_of(number)?.map(|code| describe(&Stop::Ended(code))));
+    let over = |number| Ok::<_, io::Error>(list.end_of(number)?.map(Stop::Ended));
     let (pane, from) = match other(list, &given, "wait-window") {
-        Err(failure) => return number.map_or(Ok(None), over)?.map_or(Err(failure), |how| crate::say([how])),
+        Err(failure) => return number.map_or(Ok(None), over)?.map_or(Err(failure), |stop| tell(&stop)),
         Ok(found) => found,
     };
     if from == Some(pane.number) {
@@ -220,10 +229,10 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     }
     let Some(mut talk) = Talk::to(list, pane.number)? else {
         let asleep = || Err(format!("%{} is asleep, and nothing runs there", pane.number).into());
-        return over(pane.number)?.map_or_else(asleep, |how| crate::say([how]));
+        return over(pane.number)?.map_or_else(asleep, |stop| tell(&stop));
     };
     if let Err(gone) = keep(list, &pane) {
-        return over(pane.number)?.map_or(Err(gone), |how| crate::say([how]));
+        return over(pane.number)?.map_or(Err(gone), |stop| tell(&stop));
     }
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
     finish(list, pane.number, &mut talk, until.as_ref(), late)

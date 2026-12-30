@@ -93,6 +93,8 @@ enum Failure {
     Usage(String),
     /// It couldn't be done.
     Other(String),
+    /// What was waited for ended badly, as its words said already.
+    Bad,
     /// Whoever read what it prints has left, as `head` does.
     Unheard,
     /// Whoever is at the other end of an ssh says nothing any more.
@@ -356,7 +358,7 @@ fn fail(failure: Failure, help: &str) -> Outcome {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::FAILURE)
         }
-        Failure::Unheard => Outcome::Over(ExitCode::FAILURE),
+        Failure::Bad | Failure::Unheard => Outcome::Over(ExitCode::FAILURE),
         Failure::Silent => Outcome::Over(ExitCode::from(CUT)),
         Failure::Held(why) => {
             eprintln!("sofya: {why}");

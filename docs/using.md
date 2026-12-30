@@ -309,7 +309,7 @@ time, and nothing comes to the front by itself.
 
 ```sh
 pane=$(sofya new-window -dP -F '#{pane_id}')     # %17
-sofya type -t $pane --enter 'just test'          # waits, and prints: ended 1
+sofya type -t $pane --enter 'just test'          # waits, prints: ended 1, and fails as that did
 sofya capture-pane -t $pane --output             # what that printed
 sofya type -t $pane --enter --no-wait 'npm start'
 sofya wait-window -t $pane --text 'Listening' --timeout 60
@@ -337,15 +337,22 @@ Keep the `%17`. It never changes and is never used again, while `notes:2` is ano
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |
 
-The exit code of `sofya` itself says whether the wait went well:
+The exit code of `sofya` says whether to go on, so `sofya type -t $pane --enter 'just test' && git push` pushes only what passed:
 
 | | |
 | --- | --- |
-| 0 | it did, `ended 1` included |
-| 1 | it couldn't do it, or can't be sure that this is the answer to your command |
+| 0 | it ended well: `ended 0`, `idle`, `done` or `found` |
+| 1 | it didn't: `ended` with any other code, `error`, or `blocked`, which isn't done yet. Or Sofya couldn't do it, or can't be sure that this is the answer to your command, and says why in the standard error |
 | 2 | wrong usage |
 | 3 | somebody was typing there, or in a menu |
 | 124 | the `--timeout` is over, or the program there didn't read all that was typed within a minute. Without a `--timeout` it waits as long as the work takes |
+
+The words have the real code. In a script with `set -e`, which ends at the first failure, this goes on and has them:
+
+```sh
+how=$(sofya type -t $pane --enter 'just test') || code=$?
+echo "$how"                                      # ended 101
+```
 
 For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
 `--no-wait`. The text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
