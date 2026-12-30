@@ -23,9 +23,14 @@ pub use pty::open_pty;
 pub use signals::{Signal, Signals};
 
 use std::{
+    ffi::{CStr, OsStr, OsString},
     fs::{self, File},
     mem::MaybeUninit,
-    os::fd::{AsRawFd, RawFd},
+    os::{
+        fd::{AsRawFd, RawFd},
+        unix::ffi::OsStrExt,
+    },
+    ptr,
 };
 
 /// Resets the signals that whoever started this process told it to ignore, which its children would ignore
@@ -53,6 +58,29 @@ pub fn close_inherited() {
             unsafe { libc::close(file) };
         }
     }
+}
+
+/// The shell of the account that this runs as. None if the system knows no such account, as in a container that was given a number.
+#[must_use]
+pub fn account_shell() -> Option<OsString> {
+    let mut room = vec![0; 16 * 1024];
+    let mut account = MaybeUninit::<libc::passwd>::uninit();
+    let mut found = ptr::null_mut();
+    // SAFETY: it only answers with a number.
+    let user = unsafe { libc::getuid() };
+    // SAFETY: there's room for the account, and as much for its texts as it's told.
+    let failed = unsafe { libc::getpwuid_r(user, account.as_mut_ptr(), room.as_mut_ptr(), room.len(), &raw mut found) };
+    if failed != 0 || found.is_null() {
+        return None;
+    }
+    // SAFETY: it was found, so all of it was written.
+    let shell = unsafe { account.assume_init() }.pw_shell;
+    if shell.is_null() {
+        return None;
+    }
+    // SAFETY: it's a text with an end, in `room`, which is still there.
+    let shell = unsafe { CStr::from_ptr(shell) };
+    Some(OsStr::from_bytes(shell.to_bytes()).to_owned())
 }
 
 /// Whether a terminal gives each key as it comes, and leaves it to the program to show it, and that program has read
@@ -89,8 +117,16 @@ mod tests {
 
     /// As a shell at its prompt has it, with a line pasted that it has yet to read.
     #[test]
+    fn the_shell_of_the_account_is_the_one_that_the_system_says() {
+        let line = "if [ $(uname) = Darwin ]; then id -P; else getent passwd $(id -u); fi";
+        let said = output(Command::new("/bin/sh").args(["-c", line])).unwrap().stdout;
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(account_shell().unwrap().to_str(), said.trim_end().rsplit(':').next());
+    }
+
+    #[test]
     fn a_terminal_takes_keys_once_they_come_one_by_one_and_all_that_came_is_read() {
-        use std::{io::Read as _, io::Write as _, os::fd::FromRawFd as _, ptr};
+        use std::{io::Read as _, io::Write as _, os::fd::FromRawFd as _};
 
         let (mut controller, mut terminal) = (0, 0);
         // SAFETY: it writes the two numbers, and takes nothing else.

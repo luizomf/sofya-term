@@ -43,7 +43,7 @@ use rustix::{process::getpgrp, termios::tcgetpgrp};
 use sofya_panes::text::quote;
 use sofya_panes::{
     Damage, List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session,
-    gives_way, is_plain, last, name_after, only_session, readable, session, sessions,
+    gives_way, is_plain, last, name_after, only_session, readable, session, sessions, shell,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -702,8 +702,7 @@ fn command_line(words: &[OsString]) -> Vec<OsString> {
         [line] => line.clone(),
         words => words.iter().map(|word| quote(word)).collect::<Vec<_>>().join(OsStr::new(" ")),
     };
-    let shell = env::var_os("SHELL").filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    vec![shell, "-lic".into(), line]
+    vec![shell(), "-lic".into(), line]
 }
 
 fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {

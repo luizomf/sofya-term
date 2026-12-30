@@ -146,10 +146,22 @@ impl Pane {
     /// The name of that program.
     #[must_use]
     pub fn wakes_with(&self) -> String {
-        let shell = env::var_os("SHELL").unwrap_or_else(|| "sh".into());
+        let shell = shell();
         let program = Path::new(self.runs().first().unwrap_or(&shell));
         readable(&program.file_name().unwrap_or(program.as_os_str()).to_string_lossy())
     }
+}
+
+/// What a window runs when nobody said: `$SHELL`, or the shell of the account where nothing sets that, as in a container or a service.
+/// An account that nobody is to log in to has none that opens.
+#[must_use]
+pub fn shell() -> OsString {
+    let opens = |shell: &OsString| {
+        let shell = Path::new(shell);
+        !["nologin", "false"].iter().any(|none| shell.ends_with(none)) && shell.is_file()
+    };
+    let given = env::var_os("SHELL").filter(|shell| !shell.is_empty());
+    given.or_else(|| sofya_kernel::account_shell().filter(opens)).unwrap_or_else(|| "/bin/sh".into())
 }
 
 /// The panes of a session, in order, from a list that is in order.

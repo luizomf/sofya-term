@@ -55,7 +55,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_panes::{files, own_program};
+use sofya_panes::{files, own_program, shell};
 use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status};
 
 use crate::{
@@ -277,16 +277,13 @@ fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()
     }
 }
 
-fn shell() -> OsString {
-    env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
-}
-
 fn program(command: &[OsString], kept: &Kept) -> Command {
     let mut program = match command {
         [] if can_mark(&shell()) => ask_for_marks(Command::new(shell()).arg("-l"), &kept.list),
         [] => Command::new(shell()).arg("-l"),
         [name, arguments @ ..] => Command::new(name).args(arguments),
     };
+    program = program.env("SHELL", shell()); // for what asks that, where nothing had set it
     // An app opened from the desktop starts in /.
     if env::current_dir().is_ok_and(|dir| dir.parent().is_none())
         && let Some(home) = env::home_dir()

@@ -670,6 +670,20 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
 }
 
+/// As in a container, where nobody logged in.
+#[test]
+fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
+    let home = Home::new("no-shell");
+    let shell = sofya_kernel::account_shell().unwrap().into_string().unwrap();
+    let line = "echo $SHELL > shell; ps -o command= -p $$ >> shell; true";
+    let mut command = home.command(None, &["new", "-dP", "-F", "#{pane_id}", line]);
+    let pane = String::from_utf8(finish(command.env_remove("SHELL")).stdout).unwrap();
+    assert_eq!(home.run(&["wait-window", "-t", pane.trim_end()]).unwrap(), "ended 0");
+    let said = home.file("shell");
+    let [name, runs] = said.lines().collect::<Vec<_>>()[..] else { panic!("{said}") };
+    assert!(name == shell && runs.trim_start_matches('-').starts_with(&shell), "{said}");
+}
+
 /// Or `sofya type … 'just test' && git push` would push what is broken.
 #[test]
 fn a_wait_fails_when_what_it_waited_for_did_not_end_well() {

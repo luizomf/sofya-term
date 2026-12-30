@@ -41,9 +41,9 @@ git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do [[ ! 
     }
     mkdir /src
     tar -xmf - -C /src # dated now, since cargo goes by dates: a rebase during a build would leave it with what was built before
-    adduser -D me # root may do what a user may not
+    adduser -D -s /bin/zsh me # root may do what a user may not, and /bin/sh is what a window has when nobody knows better
     chown -R me /src /target /usr/local/cargo
-    exec su me -c "set -e
+    exec su -s /bin/sh me -c "set -e
       cd /src
       export PATH=/target/zig-$zig:/usr/local/cargo/bin:$PATH CARGO_TARGET_DIR=/target CARGO_HOME=/usr/local/cargo
       export LANG=C.UTF-8
