@@ -59,6 +59,9 @@ pub struct Spot {
     /// Nobody gave it a name, so another that has it now isn't the same.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plain: bool,
+    /// Its user left it for a prompt, so it doesn't come back when the shell there ends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub left: bool,
 }
 
 impl Spot {
@@ -93,7 +96,7 @@ pub struct SavedTab {
 impl SavedTab {
     /// The window that it's about: the one that it had in front, or else another of that session.
     pub fn find<'a>(&self, panes: &'a [Pane]) -> Option<&'a Pane> {
-        Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some() }.find(panes)
+        Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some(), left: false }.find(panes)
     }
 
     /// Whether its user can go back from it to this window, a terminal that nobody named.
@@ -378,7 +381,7 @@ mod tests {
         assert!(Keeper::take(&list).unwrap().is_none());
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
         let mut window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
-        window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true });
+        window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true, left: false });
         let saved = Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }] };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));
@@ -395,7 +398,7 @@ mod tests {
         let old = r#"{"windows": [{"born": 1, "tabs": [{"session": "a", "pane": 2}]}], "closed": []}"#;
         let mut saved: Saved = serde_json::from_str(old).unwrap();
         assert_eq!(saved.windows, [window(1, 0, &[("a", 2)])]);
-        let before = Some(Spot { session: "b".into(), pane: 3, plain: false });
+        let before = Some(Spot { session: "b".into(), pane: 3, plain: false, left: true });
         saved.windows[0].tabs[0].before.clone_from(&before);
         assert_eq!(Saved::begin(Some(saved), &panes(), |_| false).windows[0].tabs[0].before, before);
     }

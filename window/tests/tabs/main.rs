@@ -18,6 +18,7 @@ mod going;
 mod late;
 mod leaves;
 mod leaving;
+mod left;
 mod matrix;
 mod output;
 mod pages;

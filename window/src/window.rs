@@ -476,6 +476,15 @@ impl TerminalWindow {
         }
     }
 
+    /// Notes that its user left what the tab with this pane showed before, for this one.
+    pub fn note_left(&mut self, pane: u32) {
+        let tab = self.tabs.iter_mut().find(|tab| tab.has(pane));
+        if let Some(spot) = tab.and_then(|tab| tab.before.as_mut()) {
+            spot.left = true;
+            self.stale = true;
+        }
+    }
+
     /// Shows this pane, if it's here.
     pub fn go_to(&mut self, pane: u32) -> bool {
         let Some(tab) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
@@ -514,6 +523,8 @@ impl TerminalWindow {
     /// What there is to do in a window of a session that begins to show. One that sleeps wakes when its user
     /// went there, and not when they only came to it because another ended.
     fn enter(&mut self, wakes: bool) {
+        // One of another machine has no link until it shows, awake or not.
+        let wakes = wakes || self.view().host().is_some() && self.view().is_awake();
         self.held.clear();
         self.name(true); // it may have another row of tabs, and so another room
         self.fit();

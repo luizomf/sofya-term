@@ -121,6 +121,7 @@ impl Tab {
             session: self.session.clone(),
             pane: view.pane.number,
             plain: self.is_plain(),
+            left: false,
         });
         let shell = own.as_ref().filter(|own| own.plain).map(|own| own.pane).or(self.shell);
         let (through, over) = (mem::take(&mut self.through), mem::take(&mut self.over));
@@ -362,7 +363,7 @@ mod tests {
         let other = |session: &str| Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &panes);
         tab.turn_to(other("b").unwrap());
         assert_eq!((tab.id, tab.session.as_str(), numbers(&tab)), (id, "b", vec![3]));
-        assert_eq!(tab.before, Some(Spot { session: "a".into(), pane: 2, plain: false }));
+        assert_eq!(tab.before, Some(Spot { session: "a".into(), pane: 2, plain: false, left: false }));
         assert_eq!(Tab::new(&tab.saved(), &panes).unwrap().before, tab.before, "the next time too");
         assert!(!tab.follow(&panes[..2], |_| false));
         tab.turn_to(other("a").unwrap());

@@ -100,7 +100,8 @@ takes its place among the tabs with a 🔔, and shows when you go there. One tha
 never comes, a notification says why. While Sofya asks you something, such as whether to quit, nothing that comes takes the keyboard from the question.
 
 Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
-tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on.
+tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on, and when the shell
+at that prompt ends it doesn't come back by itself: the tab closes, as after a tmux that you left.
 
 `sofya attach -t %17` shows a tab that is only a terminal in another, and gives it no name: it goes on being one.
 

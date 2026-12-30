@@ -105,7 +105,8 @@ mod tests {
     fn a_session_that_ended_leaves_its_tab_to_one_that_no_tab_has() {
         let panes = panes();
         let next = |others: &[&str], awake: &[u32], before: Option<(&str, u32)>| {
-            let before = before.map(|(session, pane)| Spot { session: session.into(), pane, plain: false });
+            let before =
+                before.map(|(session, pane)| Spot { session: session.into(), pane, plain: false, left: false });
             after_end(&panes, before.as_ref(), &taken(others), |pane| awake.contains(&pane)).map(|pane| pane.number)
         };
         assert_eq!(next(&["a"], &[1, 2, 3, 5], None), Some(3));

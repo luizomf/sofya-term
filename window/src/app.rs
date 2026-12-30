@@ -395,7 +395,7 @@ impl App {
     }
 
     /// Has the windows follow the list. When a session ends, its tab goes back to another. One that never showed
-    /// another closes, as whoever opened it for a moment expects, unless it's the only one.
+    /// another, or whose user left that one, closes, as whoever opened it for a moment expects, unless it's the only one.
     fn follow_list(&mut self, panes: &[Pane], asked: bool) {
         let mut taken = self.taken(panes);
         let is_only = self.tabs().count() == 1;
@@ -403,16 +403,18 @@ impl App {
         let is_alone = self.keeper.is_some();
         let list = &self.list;
         let mut back = |tab: &Tab| {
-            let goes = is_alone && (is_only || tab.before.is_some());
+            let before = tab.before.as_ref().filter(|spot| !spot.left);
+            let goes = is_alone && (is_only || before.is_some());
             let awake = |pane| list.is_awake(pane);
             // A tab goes on in its own machine, or back to where it came from.
             let machine = far::machine_of_session(&tab.session);
             let is_near = |pane: &&Pane| {
-                machine_of(pane.number) == machine
-                    || tab.before.as_ref().is_some_and(|spot| spot.session == pane.session)
+                machine_of(pane.number) == machine || before.is_some_and(|spot| spot.session == pane.session)
             };
+            let left = tab.before.as_ref().filter(|spot| spot.left).and_then(|spot| spot.find(panes));
+            let is_near = |pane: &&Pane| is_near(pane) && left.is_none_or(|left| left.session != pane.session);
             let near: Vec<_> = panes.iter().filter(is_near).cloned().collect();
-            let next = goes.then(|| back::after_end(&near, tab.before.as_ref(), &taken, awake)).flatten()?;
+            let next = goes.then(|| back::after_end(&near, before, &taken, awake)).flatten()?;
             taken.insert(next.session.clone());
             Some(SavedTab::from(next))
         };
@@ -453,7 +455,9 @@ impl App {
             Some(pane) => pane.number,
             None => begin(self.list.here(), window.spawn_request(), Named::Automatically)?.number,
         };
-        self.show(events, shell, Some(from))
+        self.show(events, shell, Some(from))?;
+        self.windows.iter_mut().for_each(|window| window.note_left(shell));
+        Ok(())
     }
 
     /// Whoever was in a window that ended goes to where they were before it, if a tab beside it has that.
