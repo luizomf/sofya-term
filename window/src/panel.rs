@@ -1146,10 +1146,10 @@ mod tests {
             [marks[0].color, marks[marks.len() - 1].color] // its surface comes first, and its border last
         };
         let lit = colors(&mut stage.panel);
-        assert_eq!(lit, [[0x23, 0x23, 0x25], [0x65, 0x65, 0x6b]]);
+        assert_eq!(lit, [[0x23, 0x23, 0x25], [0x32, 0x32, 0x36]]);
         stage.panel.light(false);
         let rest = colors(&mut stage.panel);
-        assert_eq!(rest, [[0x1a, 0x1a, 0x1c], [0x32, 0x32, 0x36]], "another app has the keyboard");
+        assert_eq!(rest, [[0x1a, 0x1a, 0x1c], [0x22, 0x22, 0x24]], "another app has the keyboard");
         stage.panel.light(true);
         assert_eq!(colors(&mut stage.panel), lit);
         stage.panel.leave();

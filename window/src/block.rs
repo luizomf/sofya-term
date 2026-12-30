@@ -20,7 +20,7 @@ pub const BORDER: f32 = 1.0;
 pub const PADDING: f32 = 15.0;
 
 /// How much of the text's color there is in a border: at rest, and with the keyboard.
-const EDGE: [f32; 2] = [0.21, 0.42];
+const EDGE: [f32; 2] = [0.14, 0.21];
 
 /// Of the border of any block.
 pub fn edge(lit: bool) -> Rgb {
@@ -145,7 +145,7 @@ mod tests {
     #[test]
     fn the_light_is_the_same_for_every_block() {
         let [rest, lit] = [false, true].map(edge);
-        assert_eq!([rest, lit], [[0x32, 0x32, 0x36], [0x65, 0x65, 0x6b]]);
+        assert_eq!([rest, lit], [[0x22, 0x22, 0x24], [0x32, 0x32, 0x36]]);
     }
 
     #[test]
