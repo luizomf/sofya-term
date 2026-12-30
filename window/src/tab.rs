@@ -19,7 +19,7 @@ use crate::{
     quit::Fate,
     saved::{SavedTab, Spot},
     shells::Shells,
-    still::Target,
+    still::{Call, Target},
     system::Piece,
     view::View,
     window::{Found as Fetched, Place, Use},
@@ -244,7 +244,7 @@ impl Tab {
 
     /// What it is in the row of tabs.
     pub fn target(&self, host: &str) -> Target {
-        Target { id: self.id, text: self.label(host), rang: self.rang(), ..Target::default() }
+        Target { id: self.id, text: self.label(host), call: self.rang().then_some(Call::Rang), ..Target::default() }
     }
 }
 

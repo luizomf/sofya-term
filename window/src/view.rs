@@ -25,7 +25,7 @@ use crate::{
     search::Search,
     sending::Way,
     shells::Shells,
-    still::Target,
+    still::{Call, Target},
     tab::one_line,
     typed::Typed,
 };
@@ -561,7 +561,7 @@ impl View {
             id: self.pane.number.into(),
             text: self.label(),
             printed: self.printed,
-            rang: self.rang,
+            call: self.rang.then_some(Call::Rang), // what its agent wants is for the app to say
             asleep: !self.is_awake() && !self.is_owed(),
         }
     }

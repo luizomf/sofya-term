@@ -536,7 +536,7 @@ impl Chrome {
             marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
             marks.extend(self.thumb());
             // Without the row nobody would see its bell.
-            let calls = self.wanted == Wanted::Hidden && self.rows.shown().tabs.iter().any(|tab| tab.rang);
+            let calls = self.wanted == Wanted::Hidden && self.rows.shown().tabs.iter().any(|tab| tab.call.is_some());
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = if row.scale < 1.5 { 1 } else { 2 };

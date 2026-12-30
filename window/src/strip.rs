@@ -6,8 +6,9 @@
 //! What sits on the terminal's black is written as the terminal is: in its font, a character to a cell, from the first
 //! column to the last. So all but the corner of the line and the size of a cell is in cells here.
 //!
-//! A mark has a place of its own after each name, so a bell moves nothing. A new name does, and waits for the
-//! mouse to be still: see `Still`.
+//! What calls its user has its mark before its name, and the space between two names stays between it and the name before:
+//! nobody has to ask whose it is. That takes room, as a new name does, so both wait for the mouse to be still: see
+//! `Still`. What only printed something has a sign in that space, and moves nothing.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -18,14 +19,16 @@ use unicode_width::UnicodeWidthStr as _;
 use crate::{
     font::{Font, Image, Room, Style},
     painter::{Mark, Part},
+    panel::{NEEDS, needs},
     row::tint,
     settings,
-    still::Rows,
+    still::{Call, Rows, Target},
 };
 
-/// For a mark, with the air around it: that's also what is between a name and the next.
+/// For a mark, with the air around it: that's also what is between a name and the next. One that calls has as much again
+/// before its name.
 const MARK: i32 = 3;
-/// The longest that a window may be, with its mark, and a session.
+/// The longest that a window may be, with what's after it, and a session.
 const LONGEST: i32 = 32;
 const SESSION: i32 = 24;
 /// How much of the text's color there is in a window that is awake, and in one that sleeps.
@@ -72,9 +75,16 @@ impl Look {
 
 /// How many cells each window takes with its mark, and the session.
 pub fn lengths(rows: &Rows) -> Lengths {
-    let window = |(index, name): (usize, &str)| (length(&set(name)) + length(&set(&number(index))) + MARK).min(LONGEST);
-    let names = rows.windows.iter().map(|window| window.text.as_str());
-    Lengths { windows: names.enumerate().map(window).collect(), session: length(&set(&rows.session)) }
+    let window = |(index, window): (usize, &Target)| {
+        let name = length(&set(&window.text)) + length(&set(&number(index)));
+        (name + MARK).min(LONGEST) + before(window)
+    };
+    Lengths { windows: rows.windows.iter().enumerate().map(window).collect(), session: length(&set(&rows.session)) }
+}
+
+/// How many cells a window has before its name.
+const fn before(window: &Target) -> i32 {
+    if window.call.is_some() { MARK } else { 0 }
 }
 
 /// The characters of a line, as the terminal has them.
@@ -206,15 +216,25 @@ impl Strip<'_> {
             // A name may lose its end, and the number is what a command takes.
             let number = set(&number(index));
             let digits = length(&number) - 1;
-            let room = end - left - length(&number);
+            let call = window.call.filter(|_| right - left >= MARK + digits);
+            let start = if call.is_some() { left + MARK } else { left };
+            let room = end - start - length(&number);
             let text = if room > 0 {
                 [shorten(set(&window.text), room), number].concat()
             } else {
-                shorten(number[1..].to_vec(), right - left)
+                shorten(number[1..].to_vec(), right - start)
             };
-            marks.extend(look.write(&text, [self.pixel(left), top], color));
-            if (window.rang || window.printed) && end - left >= digits {
-                let sign = set(if window.rang { "🔔" } else { "✚" });
+            marks.extend(look.write(&text, [self.pixel(start), top], color));
+            if let Some(call) = call {
+                let (sign, color) = if call == Call::Needs { (NEEDS, needs()) } else { ("🔔", tint(AWAKE)) };
+                let sign = set(sign);
+                // Of the wider one, so that nothing moves from one to the other. Where a number follows another closely, the
+                // air is on the other side.
+                let from = if room > 0 { left } else { left + 1 };
+                let air = (MARK - 1 - length(&sign)) * self.cell[0] / 2;
+                marks.extend(look.write(&sign, [self.pixel(from) + air, top], color));
+            } else if window.printed && window.call.is_none() && end - left >= digits {
+                let sign = set("✚");
                 let air = (MARK - length(&sign)) * self.cell[0] / 2;
                 marks.extend(look.write(&sign, [self.pixel(end) + air, top], tint(AWAKE)));
             }
@@ -237,7 +257,6 @@ impl Strip<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::still::Target;
 
     const COLUMNS: i32 = 100;
     /// Where the terminal is.
@@ -307,17 +326,19 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_moves_nothing_and_the_number_stays_when_the_name_does_not_fit() {
+    fn what_printed_something_moves_nothing_and_the_number_stays_when_the_name_does_not_fit() {
         let mut look = Look::new(26.0);
         let mut rows = rows(&["dotfiles", "claude", &"a long name ".repeat(9)]);
-        let lengths = lengths(&rows);
-        let before = real(&lengths, &look, COLUMNS).marks(&rows, false, &mut look);
-        (rows.windows[0].printed, rows.windows[1].rang, rows.windows[2].rang) = (true, true, true);
-        assert_eq!(super::lengths(&rows), lengths);
-        let after = real(&lengths, &look, COLUMNS).marks(&rows, false, &mut look);
-        assert_eq!(after.len(), before.len() + 3);
+        let quiet = lengths(&rows);
+        let before = real(&quiet, &look, COLUMNS).marks(&rows, false, &mut look);
+        rows.windows[0].printed = true;
+        assert_eq!(lengths(&rows), quiet);
+        let after = real(&quiet, &look, COLUMNS).marks(&rows, false, &mut look);
+        assert_eq!(after.len(), before.len() + 1);
         assert!(before.iter().all(|mark| after.contains(mark)));
 
+        (rows.windows[1].call, rows.windows[2].call) = (Some(Call::Rang), Some(Call::Needs));
+        let lengths = lengths(&rows);
         for columns in [COLUMNS, 40, 30, 15] {
             let strip = real(&lengths, &look, columns);
             let marks = strip.marks(&rows, false, &mut look);
@@ -325,6 +346,41 @@ mod tests {
                 let number = look.write(&set(&(index + 1).to_string()), [0; 2], [0; 3]).remove(0).image;
                 let there = |mark: &&Mark| (strip.pixel(left)..strip.pixel(right)).contains(&mark.at[0].into());
                 assert!(marks.iter().filter(there).any(|mark| mark.image == number), "{} of {columns}", index + 1);
+            }
+        }
+    }
+
+    /// The mark is before its own name, and nearer to it than to the name before.
+    #[test]
+    fn a_mark_that_calls_is_seen_to_be_of_the_window_after_it() {
+        let mut look = Look::new(26.0);
+        let cell = look.font.metrics().cell.map(i32::from);
+        for call in [Call::Rang, Call::Needs] {
+            for index in [0, 1] {
+                let mut rows = rows(&["H", "H"]);
+                rows.windows[index].call = Some(call);
+                let lengths = lengths(&rows);
+                let marks = real(&lengths, &look, COLUMNS).marks(&rows, false, &mut look);
+                let image =
+                    look.write(&set(if call == Call::Needs { NEEDS } else { "🔔" }), [0; 2], [0; 3]).remove(0).image;
+                let sign = marks.iter().position(|mark| mark.image == image).unwrap();
+                assert_eq!(marks.iter().filter(|mark| mark.image == image).count(), 1);
+                assert_eq!(
+                    marks[sign].color == needs(),
+                    call == Call::Needs,
+                    "a dot has the color that it has in the panel"
+                );
+                let left = |mark: &Mark| i32::from(mark.at[0]);
+                let right = |mark: &Mark| left(mark) + i32::from(mark.size[0]);
+                let letters = marks[1..].iter().filter(|mark| mark.image != image);
+                let (over, after): (Vec<_>, Vec<_>) = letters.partition(|mark| left(mark) < left(&marks[sign]));
+                let next = after.iter().map(|mark| left(mark)).min().unwrap() - right(&marks[sign]);
+                assert!(next > 0 && next < 2 * cell[0], "{next} to its own name");
+                if let Some(last) = over.iter().map(|mark| right(mark)).max() {
+                    let far = left(&marks[sign]) - last;
+                    assert!(far >= 2 * cell[0] && far > next, "{far} to the name before, and {next} to its own");
+                }
+                assert_eq!(over.is_empty(), index == 0);
             }
         }
     }
@@ -353,7 +409,7 @@ mod tests {
         let mut look = Look::new(26.0);
         let mut rows = rows(&["a name"; 9]);
         rows.session = "a session with a long name".into();
-        rows.windows.iter_mut().for_each(|window| window.rang = true);
+        rows.windows.iter_mut().for_each(|window| window.call = Some(Call::Rang));
         let lengths = lengths(&rows);
         let strip = real(&lengths, &look, 45);
         let bell = look.write(&set("🔔"), [0; 2], [0; 3]).remove(0).image;

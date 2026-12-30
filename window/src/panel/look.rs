@@ -100,7 +100,7 @@ const MARK_STANDS_OUT: f32 = 3.0;
 const HINT: &str = "Session, window or folder";
 const ASLEEP: &str = "Z";
 /// Of an agent: it needs its user, it ended and they have yet to see that, and it works.
-const NEEDS: &str = "●";
+pub const NEEDS: &str = "●";
 const ENDED: &str = "✓";
 const WORKS: &str = "…";
 
@@ -238,6 +238,11 @@ impl Shown<'_> {
 fn on_panel(color: usize, stands_out: f32) -> Rgb {
     let Colors { foreground, background, palette, .. } = settings::now().theme.colors;
     readable(palette[color], foreground, mix(background, foreground, SURFACE[1]), stands_out)
+}
+
+/// Of what needs its user, here and in the rows of tabs and windows.
+pub fn needs() -> Rgb {
+    on_panel(3, MARK_STANDS_OUT)
 }
 
 /// Of the row that Enter goes to.
@@ -463,7 +468,7 @@ const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
 #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
 fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
     let color = match mark {
-        NEEDS => on_panel(3, MARK_STANDS_OUT), // the only one with a color
+        NEEDS => needs(), // the only one with a color
         ASLEEP => tint(FAINT),
         WORKS => tint(DIM),
         _ => tint(1.0),
@@ -485,7 +490,7 @@ fn ends(marks: &[Mark]) -> f64 {
 }
 
 /// Has what's drawn be there, wherever its font has it.
-fn halfway(marks: &mut [Mark], [y, high]: [i32; 2]) {
+pub fn halfway(marks: &mut [Mark], [y, high]: [i32; 2]) {
     for drawn in marks {
         let top = y + (high - i32::from(drawn.size[1])) / 2;
         drawn.at[1] = i16::try_from(top).unwrap_or(drawn.at[1]);

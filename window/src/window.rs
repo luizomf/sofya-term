@@ -63,7 +63,7 @@ use crate::{
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
-    still::{Rows, Target},
+    still::{Call, Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
     theme::mix,
@@ -556,18 +556,20 @@ impl TerminalWindow {
         self.window.set_title(&if self.view().rang { format!("{title} 🔔") } else { title });
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
         let here = self.eyes().map(|(pane, _)| pane);
-        let calls = |view: &View| {
-            let pane = view.pane.number;
-            Some(pane) != here && self.told.get(&pane).and_then(|told| told.sign).is_some_and(Sign::calls)
+        let call = |view: &View| {
+            let pane = Some(view.pane.number).filter(|pane| Some(*pane) != here)?;
+            match self.told.get(&pane)?.sign? {
+                Sign::Needs => Some(Call::Needs),
+                Sign::Ended => Some(Call::Rang),
+                Sign::Works => None,
+            }
         };
-        let tab = |tab: &Tab| {
-            let target = tab.target(&self.host);
-            Target { rang: target.rang || tab.views.iter().any(calls), ..target }
+        let marked = |target: Target, views: &[View]| Target {
+            call: views.iter().filter_map(call).max().max(target.call),
+            ..target
         };
-        let window = |view: &View| {
-            let target = view.target();
-            Target { rang: target.rang || calls(view), ..target }
-        };
+        let tab = |tab: &Tab| marked(tab.target(&self.host), &tab.views);
+        let window = |view: &View| marked(view.target(), slice::from_ref(view));
         let rows = Rows {
             tabs: self.tabs.iter().map(tab).collect(),
             tab: self.tab().id,

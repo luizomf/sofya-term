@@ -10,8 +10,9 @@ use crate::{
     font::Image,
     label::Labels,
     painter::{Mark, Part},
+    panel::{NEEDS, halfway, needs},
     settings,
-    still::Target,
+    still::{Call, Target},
     theme::mix,
 };
 
@@ -121,10 +122,16 @@ impl Row {
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
-            marks.extend(labels.center(&target.text, [left + bell, right - bell], baseline, letters));
-            if target.rang {
-                marks.extend(labels.center("🔔", [right - bell, right], baseline, letters));
+            let title = labels.center(&target.text, [left + bell, right - bell], baseline, letters);
+            if let Some(call) = target.call {
+                // Right before the title, where there's room for it anyway.
+                let start = title.first().map_or(left + bell, |letter| f64::from(letter.at[0]));
+                let (sign, color) = if call == Call::Needs { (NEEDS, needs()) } else { ("🔔", letters) };
+                let mut sign = labels.center(sign, [start - bell, start], baseline, color);
+                halfway(&mut sign, [top.into(), height.into()]);
+                marks.extend(sign);
             }
+            marks.extend(title);
         }
         marks
     }
@@ -269,15 +276,24 @@ mod tests {
     }
 
     #[test]
-    fn a_bell_moves_no_letter() {
+    fn a_mark_is_before_its_title_and_moves_no_letter() {
         let mut look = Look::new(2.0);
         for title in ["zsh", &"a very long title ".repeat(20)] {
             let mut tabs = targets(&[title; 3]);
             let before = row(3, 1920).marks(&tabs, 0, &mut look);
-            tabs[1].rang = true;
-            let after = row(3, 1920).marks(&tabs, 0, &mut look);
-            assert_eq!(after.len(), before.len() + 1);
-            assert_eq!(before.iter().filter(|mark| !after.contains(mark)).count(), 0);
+            for call in [Call::Rang, Call::Needs] {
+                tabs[1].call = Some(call);
+                let after = row(3, 1920).marks(&tabs, 0, &mut look);
+                assert_eq!(after.len(), before.len() + 1);
+                assert_eq!(before.iter().filter(|mark| !after.contains(mark)).count(), 0);
+                let sign = after.iter().find(|mark| !before.contains(mark)).unwrap();
+                assert_eq!(sign.color == needs(), call == Call::Needs);
+                let [left, right] = row(3, 1920).edges(1);
+                let title = before.iter().filter(|mark| mark.color == tint(BEHIND[1]) && mark.at[0] > sign.at[0]);
+                let start = title.map(|mark| i32::from(mark.at[0])).min().unwrap();
+                let end = i32::from(sign.at[0]) + i32::from(sign.size[0]);
+                assert!(i32::from(sign.at[0]) >= left && end <= start && start - end < 30 && start < right);
+            }
         }
     }
 

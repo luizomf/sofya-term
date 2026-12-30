@@ -110,7 +110,8 @@ picks the window to begin with when you go to that machine.
 Going to a session by its name shows the last window you were in that is awake, and `L` goes to the last of any other
 session. One that you put to sleep wakes when you go to that window, or when there's no other to go to.
 
-In the row, ✚ is a window that printed something since you were there, 🔔 one that rang, and a dim one sleeps.
+In the row, a yellow dot is before the name of a window whose [agent needs you](#when-an-agent-needs-you), 🔔 before one that rang or whose
+agent answered, and ✚ after one that printed something since you were there. A dim one sleeps.
 
 *Not answering*, over a window, says that the server that keeps its shell hangs. Nothing else waits for it: the other windows
 and tabs go on. What you type there gets to the shell once it answers, or goes nowhere if the window is only to show then,
@@ -595,7 +596,7 @@ A window from before Sofya did this has the line after a sleep or a quit, and no
 ## When an agent needs you
 
 Give something to an agent such as Claude Code, and go do something else. When it has an answer or asks you something, Sofya
-calls: macOS shows a notification with a sound, the panel marks the window, and its tab, if it has one, gets a 🔔. A click on the
+calls: macOS shows a notification with a sound, the panel marks the window, and its tab, if it has one, gets a yellow dot, or a 🔔 once it answered. A click on the
 notification goes there. It's the same for a window of [another machine](#other-machines) that has a tab here, and for one with no
 tab.
 

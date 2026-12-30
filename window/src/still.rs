@@ -19,8 +19,17 @@ pub struct Target {
     pub text: String,
     /// Something was printed since somebody was there.
     pub printed: bool,
-    pub rang: bool,
+    pub call: Option<Call>,
     pub asleep: bool,
+}
+
+/// How a window calls its user. Of two, what shows is the greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Call {
+    /// Or its agent answered.
+    Rang,
+    /// Its agent asks something.
+    Needs,
 }
 
 /// The targets of both rows, and which of them are in front.
@@ -36,11 +45,12 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// Whether each is where it was. A window has as much room as its name takes, and a tab as much as the others.
+    /// Whether each is where it was. A window has as much room as its name and its call take, and a tab as
+    /// much as the others.
     fn has_same_places(&self, other: &Self) -> bool {
         let tabs = |rows: &Self| rows.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
-        let windows =
-            |rows: &Self| rows.windows.iter().map(|window| (window.id, window.text.clone())).collect::<Vec<_>>();
+        let window = |window: &Target| (window.id, window.text.clone(), window.call.is_some());
+        let windows = |rows: &Self| rows.windows.iter().map(window).collect::<Vec<_>>();
         tabs(self) == tabs(other) && windows(self) == windows(other)
     }
 
@@ -53,7 +63,9 @@ impl Rows {
         }
         for old in &mut self.windows {
             if let Some(new) = new.windows.iter().find(|new| new.id == old.id) {
-                *old = Target { text: mem::take(&mut old.text), ..new.clone() };
+                // One takes the place of the other, and the first or the last of them moves the names.
+                let call = if old.call.is_some() == new.call.is_some() { new.call } else { old.call };
+                *old = Target { text: mem::take(&mut old.text), call, ..new.clone() };
             }
         }
         self.session.clone_from(&new.session);
@@ -130,18 +142,25 @@ mod tests {
         still.set(rows(&[(1, "a"), (2, "b"), (3, "c")]), false, start);
         still.moved(true, start);
         let mut renamed = rows(&[(1, "a longer name"), (3, "c")]);
-        renamed.windows[0].rang = true;
+        (renamed.windows[0].call, renamed.windows[0].printed) = (Some(Call::Rang), true);
         still.set(renamed, false, start + MOVING);
         assert_eq!(ids(&still), [1, 2, 3], "the third is still where it was");
         let first = &still.shown().windows[0];
-        assert_eq!((first.text.as_str(), first.rang), ("a", true), "a bell moves nothing, and a name does");
+        assert_eq!((first.text.as_str(), first.call), ("a", None), "a name moves the others, and so does a bell");
+        assert!(first.printed, "that moves nothing");
         assert_eq!(still.due(), Some(start + CHOOSING));
         assert!(!still.settle(start + MOVING));
         still.moved(true, start + CHOOSING);
         assert!(!still.settle(start + CHOOSING), "it moved again");
         assert!(still.settle(start + 2 * CHOOSING));
         assert_eq!((ids(&still), still.due()), (vec![1, 3], None));
-        assert_eq!(still.shown().windows[0].text, "a longer name");
+        let first = &still.shown().windows[0];
+        assert_eq!((first.text.as_str(), first.call), ("a longer name", Some(Call::Rang)));
+        let mut asks = still.shown().clone();
+        asks.windows[0].call = Some(Call::Needs);
+        still.moved(true, start + 2 * CHOOSING);
+        still.set(asks, false, start + 2 * CHOOSING);
+        assert_eq!(still.shown().windows[0].call, Some(Call::Needs), "in the place of the bell");
         assert!(!still.settle(start + 3 * CHOOSING));
     }
 

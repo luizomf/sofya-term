@@ -19,6 +19,7 @@ use std::{
 
 pub use folders::Found;
 use look::{Field, Frame, Look, Plan, Shown};
+pub use look::{NEEDS, halfway, needs};
 use rows::{Entry, Item, Program, Rows, Session, Step};
 use sofya_panes::{Pane, SHELLS, index, is_plain, sessions};
 use winit::{
