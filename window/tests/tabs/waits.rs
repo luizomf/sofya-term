@@ -22,6 +22,26 @@ fn open(name: &str) -> (App, Machine, [String; 2]) {
     (app, machines.remove(0), [here, home])
 }
 
+impl App {
+    /// The sessions of the tabs in each window but the first, as they were written down.
+    fn beyond(&self) -> Vec<String> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().into_iter().flatten().skip(1);
+        let tabs = windows.flat_map(|window| window["tabs"].as_array().into_iter().flatten());
+        tabs.map(|tab| tab["session"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// Brings back the one of here, which goes before one that couldn't come just now, and then that one, to its side.
+    fn reopen_both(&mut self, last: &str) {
+        self.reopen_tab();
+        until("the one before it", || self.beyond().len() == 1, || format!("{:?}", self.beyond()));
+        assert!(!self.beyond()[0].contains('\u{1f}'), "{:?}", self.beyond());
+        self.reopen_tab();
+        until("and this one", || self.beyond().iter().any(|tab| tab == last), || format!("{:?}", self.beyond()));
+    }
+}
+
 /// Closes the one of here, and then that one.
 fn close_both(app: &mut App, there: &Machine, [here, home]: &[String; 2]) {
     app.press("18 1", "command");
@@ -54,17 +74,7 @@ fn whoever_wants_a_far_tab_back_with_no_window_and_no_way_has_a_window_of_here()
     app.until_tabs("one of here", &[&tabs[0]]);
     app.until_the_shell_answers();
     there.mend();
-    app.reopen_tab();
-    let beside = || {
-        let saved = fs::read(app.folder.join("windows.json")).unwrap_or_default();
-        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
-        saved["windows"][1]["tabs"][0]["session"].as_str().map(ToOwned::to_owned)
-    };
-    until(
-        "and the other is there for another try",
-        || beside().as_ref() == Some(&tabs[1]),
-        || format!("{:?}", beside()),
-    );
+    app.reopen_both(&tabs[1]);
 }
 
 /// Until it was back it was in no file, as a tab or as a closed one.

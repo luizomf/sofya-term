@@ -113,13 +113,7 @@ impl App {
     /// Begins another shell for one that ended when its tab was closed, in its folder. The tab comes back with that one.
     pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str) -> Outcome<()> {
         let folder = (!folder.is_empty()).then(|| folder.into());
-        let id = match self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() })) {
-            Ok(id) => id,
-            Err(error) => {
-                self.keep_closed(closed); // for another try
-                return Err(error);
-            }
-        };
+        let id = self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() }))?;
         let then = Then::Replace { closed, ended };
         self.waiting.insert(id, Wait { machine: machine_of(ended), then, caller: None });
         Ok(())
@@ -206,7 +200,7 @@ impl App {
                     Some(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
                     Some(wrong) => {
                         if let Then::Replace { closed, .. } = wait.then {
-                            self.keep_closed(closed); // for another try
+                            self.keep_missed(closed);
                         }
                         answer(wait.caller, Err(wrong.into()))
                     }
@@ -293,7 +287,7 @@ impl App {
             }
             (then, None) => {
                 if let Then::Replace { closed, .. } = then {
-                    self.keep_closed(closed); // for another try
+                    self.keep_missed(closed);
                 }
                 Err("nothing began there".into())
             }

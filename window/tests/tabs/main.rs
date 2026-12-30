@@ -27,7 +27,7 @@ use std::{
     fs::{self, DirBuilder},
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
-    os::unix::fs::{DirBuilderExt, symlink},
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -1040,6 +1040,30 @@ fn a_closed_tab_comes_back_in_its_place_with_a_new_shell_in_its_folder() {
     let back = app.list().into_iter().find(|pane| *pane > 5).unwrap(); // the same as before, or a new one
     app.reopen_tab();
     app.until_panes("the same one", &[1, 5, u64::from(back), 4]);
+}
+
+/// As with a disk that is full, or too many files open. The first try that failed had forgotten it.
+#[test]
+fn a_closed_tab_whose_shell_cannot_begin_now_comes_back_later() {
+    let mut app = App::open("full");
+    let folders = three_tabs(&mut app);
+    app.close_tab();
+    app.until_list("the third", &[1, 2]);
+    app.close_tab();
+    app.until_list("the second", &[1]);
+    let list = app.list.place(1).file.parent().unwrap().to_owned();
+    let allow = |mode| fs::set_permissions(&list, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    app.reopen_tab();
+    app.until_the_shell_answers();
+    app.until_panes("there's no place for it", &[1]);
+    allow(0o700);
+    // The one before it goes first, or nobody would get to that while something is wrong with this.
+    for (count, folder) in (2..).zip(folders.iter().rev()) {
+        app.reopen_tab();
+        far::until("there is now", || app.list().len() == count, || format!("{:?}", app.list()));
+        app.until_folder(*app.list().last().unwrap(), folder);
+    }
 }
 
 /// A tab like any other, whose user closes it while something runs there that ends a little later.

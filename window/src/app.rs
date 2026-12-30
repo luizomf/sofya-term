@@ -53,6 +53,9 @@ use crate::{
 /// socket a moment before it answers there.
 const TOGETHER: Duration = Duration::from_millis(20);
 
+/// For so long after a closed tab couldn't come back, those that were closed before it go first.
+const REST: Duration = Duration::from_secs(10);
+
 /// A window of this machine, whichever.
 const HERE: u32 = 0;
 
@@ -140,6 +143,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         used: None,
         rising: None,
         saved: Saved::default(),
+        missed: vec![],
         leftovers: Leftovers::default(),
         stale: false,
         error: None,
@@ -180,6 +184,8 @@ struct App {
     rising: Option<WindowId>,
     /// The windows that were there the last time and don't show, and what was closed.
     saved: Saved,
+    /// Which of the closed ones couldn't come back, and when.
+    missed: Vec<(Closed, Instant)>,
     /// What the tabs had, and what of it ends now.
     leftovers: Leftovers,
     /// What's written down isn't how things are.
@@ -579,7 +585,7 @@ impl App {
     /// that ended because nobody had named it begins again in its folder.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         self.leftovers.hurry(); // or one could be on its way out
-        while let Some(closed) = self.saved.closed.pop() {
+        while let Some(closed) = self.take_closed() {
             if self.has_to_wait(&closed) || self.reopen(events, closed)? {
                 return Ok(());
             }
@@ -589,8 +595,32 @@ impl App {
         self.open(events, window, &self.list.read()?)
     }
 
-    /// Brings these back. False if there's nothing left of them.
-    fn reopen(&mut self, events: &ActiveEventLoop, mut closed: Closed) -> Outcome<bool> {
+    /// The last that was closed, but for those that couldn't come back just now, if there's another: while a machine is away
+    /// nobody would get to what was closed before a tab of it.
+    fn take_closed(&mut self) -> Option<Closed> {
+        self.missed.retain(|(_, since)| since.elapsed() < REST);
+        let closed = &mut self.saved.closed;
+        let is_missed = |one: &Closed| self.missed.iter().any(|(missed, _)| missed == one);
+        let last = closed.iter().rposition(|one| !is_missed(one)).or_else(|| closed.len().checked_sub(1))?;
+        Some(closed.remove(last))
+    }
+
+    /// Brings these back. False if there's nothing left of them. If something goes wrong they're there for another try.
+    fn reopen(&mut self, events: &ActiveEventLoop, closed: Closed) -> Outcome<bool> {
+        let back = self.bring_back(events, closed.clone());
+        if back.is_err() {
+            self.keep_missed(closed);
+        }
+        back
+    }
+
+    /// For another try.
+    fn keep_missed(&mut self, closed: Closed) {
+        self.missed.push((closed.clone(), Instant::now()));
+        self.keep_closed(closed);
+    }
+
+    fn bring_back(&mut self, events: &ActiveEventLoop, mut closed: Closed) -> Outcome<bool> {
         let machines = closed.window.tabs.iter().filter_map(|tab| machine_of(tab.pane));
         machines.for_each(|machine| self.list.expect(machine, true));
         if self.has_to_wait_for_its_end(&closed) {

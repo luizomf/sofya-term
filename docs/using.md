@@ -297,6 +297,8 @@ comes back by itself, with everything still running there.
 - One connection serves all the tabs of a machine, and ends when the last of them is closed.
 - A tab that is closed while there's no way to its machine ends there once there's one again, if that's within ten minutes
   of the last tab of that machine and Sofya is still open. After that its shell stays there, and `sofya --host` finds it.
+- Shift Command T keeps a tab that can't come back, as its machine is away, and says why. Pressed again right then it brings the one
+  that was closed before it, and from ten seconds later on it tries that one again.
 - A window may have a tab in the app of each of two Macs. Whoever goes there has it, and Enter brings it back to the other. A terminal
   that nobody named ends when the last of these tabs is closed.
 - `sofya --host` with a name of the machine where you are does nothing, whichever name that is.
