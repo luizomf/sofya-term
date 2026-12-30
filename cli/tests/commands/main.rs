@@ -72,6 +72,8 @@ impl Home {
         let mut command = Command::new(sofya);
         command.args(line).current_dir(&self.folder);
         command.env("SOFYA_STATE_DIR", &self.folder).env("SHELL", "/bin/sh").env("SECRET", "hunter2");
+        // Not that of whoever runs this, where a shell would write what was typed. Nor here, as it ends and the folder goes.
+        command.env("HOME", &self.folder).env("HISTFILE", "/dev/null");
         command
             .env_remove("TMUX")
             .env_remove("SOFYA_PANE")
@@ -229,7 +231,8 @@ fn windows_made_with_no_command_only_sleep_in_the_list() {
     assert_eq!(home.run(&["ls"]), Ok(String::new()));
     assert_eq!(home.run(&["new-session", "-dP", "-s", "notes", "-c", "/usr"]), Ok("notes:1".into()));
     assert_eq!(home.run(&["neww", "-dP", "-t", "notes", "-n", "two words", "-c", "/"]), Ok("notes:2".into()));
-    assert_eq!(home.run(&["new", "-dP"]).unwrap().split_once('-').unwrap().0, "sofya", "by its folder");
+    let elsewhere = finish(home.command(None, &["new", "-dP"]).current_dir("/usr"));
+    assert_eq!(String::from_utf8(elsewhere.stdout).unwrap(), "usr:1\n", "by the folder where it's typed");
     assert_eq!(home.run(&["ls"]).unwrap().lines().next(), Some("notes: 2 windows, 0 awake"));
     let windows = home.run(&["list-windows", "-t", "notes"]).unwrap();
     assert_eq!(windows, "notes:1 %1 asleep - /usr\nnotes:2 %2 asleep - / (two words)");

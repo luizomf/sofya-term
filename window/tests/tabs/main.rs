@@ -351,6 +351,7 @@ impl App {
         let mut sofya = Command::new(SOFYA);
         sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env("SOFYA_LIST", &self.folder);
         sofya.env("SHELL", "/bin/sh").env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SSH_CONNECTION");
+        sofya.env("HOME", self.folder.join("home")); // a shell that it opens or wakes writes what is typed there
         if let Some(pane) = pane {
             sofya.env("SOFYA_PANE", format!("%{pane}"));
         }

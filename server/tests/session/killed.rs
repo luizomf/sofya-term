@@ -259,8 +259,8 @@ fn control_c_works_in_what_zsh_runs_after_a_program_that_was_killed() {
     let server = Server::start_as("killed-tty", &[], |server| {
         at_home(server);
         let home = server.get_current_dir().unwrap().to_owned();
-        fs::write(home.join(".zshrc"), "PS1='prompt> '\n").unwrap();
-        server.env("SHELL", "/bin/zsh").env("HOME", &home).env_remove("ZDOTDIR");
+        fs::write(home.join(".zshrc"), "PS1='prompt> '\nunset HISTFILE\n").unwrap();
+        server.env("SHELL", "/bin/zsh").env_remove("ZDOTDIR");
     });
     let mut window = server.window();
     window.see("prompt>");

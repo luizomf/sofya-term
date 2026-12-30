@@ -60,6 +60,8 @@ impl Server {
         DirBuilder::new().mode(0o700).create(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
         server.args(["--pane", "7"]).args(command).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
+        // Not that of whoever runs this, where a shell would write what was typed. Nor here, as it ends and the folder goes.
+        server.env("HOME", &home).env("HISTFILE", "/dev/null");
         prepare(&mut server);
         let list = List::at(&home).unwrap();
         let place = list.place(7);
@@ -286,6 +288,7 @@ fn a_second_server_leaves_the_first_alone() {
     let second = Command::new(env!("CARGO_BIN_EXE_sofya-server"))
         .args(["--pane", "7", "/bin/echo", "second"])
         .env("SOFYA_STATE_DIR", &server.home)
+        .env("HOME", &server.home)
         .status()
         .unwrap();
     assert!(second.success());
@@ -340,13 +343,15 @@ fn watcher(server: &Server) -> Window {
 
 #[test]
 fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
-    let server = Server::start_as("watch", &["/bin/sh"], at_home);
+    // The shell of Alpine asks where the cursor is, and loses what is typed before the answer. It doesn't ask when
+    // there's something to read already, so it starts with its first line waiting.
+    let server = Server::start_as("watch", &sh("read -r _; exec /bin/sh"), at_home);
     let mut watcher = watcher(&server);
     assert_eq!(status(&mut watcher, "there", |_| true), Status::default(), "nothing runs before there's a window");
     let mut window = server.window();
     let now = status(&mut watcher, "running", |status| status.shell.is_some() && status.shown);
     assert_eq!(now.folder.map(PathBuf::from), Some(server.home.canonicalize().unwrap()));
-    window.type_in("PS1=; cd /; printf '\\033]2;a title\\a'; sleep 100\r");
+    window.type_in("\rPS1=; cd /; printf '\\033]2;a title\\a'; sleep 100\r");
     // On some systems one file is all the programs.
     let in_sleep = |status: &Status| [["sleep"], ["busybox"]].iter().any(|one| status.programs == one);
     let now = status(&mut watcher, "in a sleep", |status| in_sleep(status) && status.title == "a title");
@@ -548,7 +553,8 @@ fn a_shell_that_ends_just_before_its_server_is_made_to_leaves_its_pane_asleep() 
         assert_eq!(server.list.read().unwrap().len(), 1, "{script}");
         let place = server.place.file.with_file_name("7.json");
         let mut next = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-        next.args(["--pane", "7", "sleep", "9"]).env("SOFYA_STATE_DIR", &server.home).stdin(Stdio::null());
+        next.args(["--pane", "7", "sleep", "9"]).env("SOFYA_STATE_DIR", &server.home).env("HOME", &server.home);
+        next.stdin(Stdio::null());
         server.process = next.spawn().unwrap();
         drop(server.window());
         let pane = server.list.read().unwrap().remove(0);
@@ -618,7 +624,8 @@ fn the_list_knows_where_a_shell_is_and_how_large_and_forgets_nothing_else() {
 fn a_server_for_a_pane_that_is_not_in_the_list_does_not_start() {
     let server = Server::start("nobody", &sh("sleep 60"));
     let mut other = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-    let other = other.args(["--pane", "8"]).env("SOFYA_STATE_DIR", &server.home).output().unwrap();
+    other.args(["--pane", "8"]).env("SOFYA_STATE_DIR", &server.home).env("HOME", &server.home);
+    let other = other.output().unwrap();
     assert_eq!(String::from_utf8_lossy(&other.stderr), "sofya-server: there's no pane %8\n");
 }
 
@@ -1218,7 +1225,7 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
         let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));
         fs::create_dir(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-        server.arg(argument).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
+        server.arg(argument).env("SOFYA_STATE_DIR", &home).env("HOME", &home).stdin(Stdio::null());
         let mut process = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let end = Instant::now() + PATIENCE;
         while process.try_wait().unwrap().is_none() && Instant::now() < end {
