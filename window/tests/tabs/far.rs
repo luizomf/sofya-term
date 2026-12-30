@@ -356,6 +356,23 @@ pub fn below(process: u32) -> Vec<u32> {
     children.into_iter().flat_map(|child| std::iter::once(child).chain(below(child))).collect()
 }
 
+/// Nothing else changes there, which would have it written down too.
+#[test]
+fn another_name_of_a_machine_is_written_down_at_once() {
+    let (mut app, _machines) = App::with_machines("names", &["box"]);
+    symlink("box", app.folder.join("far/cave")).unwrap();
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    app.place();
+    thread::sleep(Duration::from_secs(2)); // until that machine has no more to say
+    app.run(&["--host", "cave"]);
+    let known = || fs::read_to_string(app.folder.join("machines.json")).unwrap_or_default();
+    until("it's known by both", || known().contains(r#""ways":[[["cave"]]]"#), known);
+}
+
 /// The first window of each has the same number and the same name of session, and nothing done to one reaches the other.
 #[test]
 fn a_tab_of_another_machine_has_its_windows_and_stays_its_own() {

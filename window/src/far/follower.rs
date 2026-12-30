@@ -445,6 +445,7 @@ impl Follower {
             }
             drop(machines);
             if is_there {
+                self.far.save(true); // that machine may have nothing to say for long
                 return tell(Ok(Some(slot)));
             }
             self.id = Some(news.machine.clone());
