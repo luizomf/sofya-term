@@ -138,7 +138,9 @@ It also finds:
 
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
-What's awake is on top: first who needs you, then the last used. Below the line is what sleeps, and it stays asleep until you go there. The marks at
+What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. With several tabs, shorter lines
+part the windows by the tab where each one is or would open, in the order of the row of tabs. A session without a tab is with
+the only tab of its machine. If its machine has more tabs, or none, it comes last. Within each tab, first comes who needs you, and then the last used. The marks at
 the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed something, `Z` it sleeps. Blue is where
 you are.
 
@@ -155,7 +157,8 @@ you are.
 | `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
 
 **Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and for how long. What
-sleeps is folded into one line at the bottom, and a click opens it. Enter, `Esc` or a click on the terminal gives the keyboard back,
+sleeps is folded into one line at the bottom. A click opens it, and it stays open, the next time too, until another click there.
+The order follows what you do, except while the mouse or the keyboard is in the panel: then every window keeps its place. Enter, `Esc` or a click on the terminal gives the keyboard back,
 and `Cmd+P` searches again.
 
 ## Search, copy, paste, links

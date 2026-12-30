@@ -4,15 +4,18 @@
 //! what sleeps, by session and by name, the windows of each side by side. A search gives each window that it finds a
 //! row of its own.
 //!
-//! Beside the terminal it's something to look at while one works, so there it has what's awake alone, and how many
-//! sleep is said in a line, which opens.
+//! Both are in groups, one for each tab, in the order of the row of tabs: what goes together opens in the same place. Last
+//! comes what has no tab.
 //!
-//! The order is decided when the panel opens, and when the search takes the keyboard. Until then each window stays
-//! where it is, whatever happens in it: nobody goes to a place that has just become another.
+//! Beside the terminal it's something to look at while one works, so there it has what's awake alone, and how many
+//! sleep is said in a line, which opens. It stays open until its user closes it.
+//!
+//! While its user is in it, with the keyboard or the mouse, each window stays where it is, whatever happens to it: nobody
+//! goes to a place that has just become another. The rest of the time it's always in order.
 
 use std::{
     cmp::Reverse,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -85,6 +88,8 @@ pub struct Session {
     /// What it says here: the same, if somebody gave it. On another machine it ends with that one's name.
     pub name: String,
     pub host: Option<String>,
+    /// The place in the row of the tab where it is, or would open. What has none comes after all of them.
+    pub tab: usize,
     pub entries: Vec<Entry>,
 }
 
@@ -148,6 +153,8 @@ pub struct Group {
     pub is_line: bool,
     /// Its only one has two lines, the second for what goes on there.
     pub is_card: bool,
+    /// As in its `Session`: there's a line between those of two tabs. A search has them all together, by how well they match.
+    pub tab: usize,
     pub rows: Vec<Row>,
 }
 
@@ -208,9 +215,15 @@ pub struct Rows {
     beside: bool,
     /// Those that sleep show there too.
     unfolded: bool,
+    /// The tab of each session, by its key, as of when all was put in order.
+    tabs: HashMap<String, usize>,
 }
 
 impl Rows {
+    pub fn new(unfolded: bool) -> Self {
+        Self { unfolded, ..Self::default() }
+    }
+
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }
@@ -230,23 +243,35 @@ impl Rows {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
 
-    /// Those that need their user first, then the others awake by last use, and then the others by session and by name. The cursor goes to the window before this
-    /// one, so to open the panel and go is to go back and forth.
+    /// Shows all of it in order. The cursor goes to the window before this one, so to open the panel and go is to go back
+    /// and forth.
     pub fn sort(&mut self) {
         self.query.clear();
-        self.unfolded = false;
-        self.sessions.sort_by_cached_key(|session| (session.name.to_lowercase(), session.name.clone()));
-        let mut awake: Vec<_> =
-            self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake).collect();
-        awake.sort_by_key(|entry| (entry.sign != Some(Sign::Needs), entry.use_order()));
-        self.top = awake.iter().map(|entry| entry.pane).collect();
-        self.arrange();
+        self.order();
         self.cursor = self.before_this();
     }
 
+    /// Those awake by tab, in each the ones that need their user first and then by last use, and below them those that
+    /// sleep, by tab, session and name. What a program prints changes nothing of this.
+    pub fn order(&mut self) {
+        self.tabs = self.sessions.iter().map(|session| (session.key.clone(), session.tab)).collect();
+        self.sessions.sort_by_cached_key(|session| (session.tab, session.name.to_lowercase(), session.name.clone()));
+        let all =
+            self.sessions.iter().flat_map(|session| session.entries.iter().map(move |entry| (session.tab, entry)));
+        let mut awake: Vec<_> = all.filter(|(_, entry)| entry.awake).collect();
+        awake.sort_by_key(|(tab, entry)| (*tab, entry.sign != Some(Sign::Needs), entry.use_order()));
+        self.top = awake.iter().map(|(_, entry)| entry.pane).collect();
+        self.arrange();
+    }
+
+    /// The tab that this one is listed with. While nothing may move, it's the one that it had.
+    fn tab(&self, session: &Session) -> usize {
+        self.tabs.get(&session.key).copied().unwrap_or(session.tab)
+    }
+
     /// Takes the sessions as they are now, each window where it was. A new one that is awake goes after those on top,
-    /// and a new session below goes first. Beside the terminal one that wakes goes after those on top too: it would be
-    /// behind the line of those that sleep, and it may be the one where its user is.
+    /// and a new session below goes first, each of those of its tab. Beside the terminal one that wakes goes after those on
+    /// top too: it would be behind the line of those that sleep, and it may be the one where its user is.
     pub fn follow(&mut self, now: Vec<Session>) {
         let known: HashSet<_> =
             self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
@@ -261,7 +286,13 @@ impl Rows {
                 *after = take(&|one| before.entries.iter().any(|entry| one.has(entry.pane)));
             }
         }
+        let new = now.iter().flatten().map(|one| (one.key.clone(), one.tab));
+        let known_tab =
+            |(before, after): (&Session, &Option<Session>)| Some((after.as_ref()?.key.clone(), self.tab(before)));
+        let tabs: HashMap<_, _> = new.chain(self.sessions.iter().zip(&kept).filter_map(known_tab)).collect();
         self.sessions = now.into_iter().chain(kept).flatten().collect();
+        self.sessions.sort_by_key(|session| tabs[&session.key]); // each stays where it was among those of its tab
+        self.tabs = tabs;
         self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
         self.raise(|rows, pane| rows.beside || !known.contains(&pane));
         self.rearrange();
@@ -273,6 +304,10 @@ impl Rows {
         let is_more = |pane: &u32| !self.top.contains(pane) && is_one(self, *pane);
         let more: Vec<_> = entries.map(|entry| entry.pane).filter(is_more).collect();
         self.top.extend(more);
+        let mut top = std::mem::take(&mut self.top);
+        let tab = |pane: &u32| self.sessions.iter().find(|session| session.has(*pane)).map(|session| self.tab(session));
+        top.sort_by_cached_key(tab);
+        self.top = top;
     }
 
     /// Whether it's beside the terminal from now on. One that woke before that, and stayed where it was, would be behind the
@@ -313,12 +348,13 @@ impl Rows {
         (self.beside && !self.is_searching() && fold.windows > 0).then_some(fold)
     }
 
-    /// Shows those that sleep, or not any more. The cursor goes with them.
-    pub fn toggle_fold(&mut self) {
+    /// Shows those that sleep, or not any more, and returns which. The cursor goes with them.
+    pub fn toggle_fold(&mut self) -> bool {
         self.unfolded = !self.unfolded;
         self.arrange();
         let first = self.groups.iter().position(|group| group.is_line);
         self.cursor = first.and_then(|group| self.last_used_in(group)).or(Some(Item::Fold));
+        self.unfolded
     }
 
     /// Something was typed, and nothing has it.
@@ -394,7 +430,16 @@ impl Rows {
                 |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
             let rows = entries.iter().map(row).collect();
             let (name, host) = (session.name.clone(), session.host.clone());
-            Group { name, host, lit: vec![], asleep, is_line, is_card: self.beside && !is_line, rows }
+            Group {
+                name,
+                host,
+                lit: vec![],
+                asleep,
+                is_line,
+                is_card: self.beside && !is_line,
+                tab: self.tab(session),
+                rows,
+            }
         };
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
@@ -446,7 +491,7 @@ impl Rows {
         let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
         let (name, host) = (session.name.clone(), session.host.clone());
         let (lit, asleep, is_card) = (part(0, long), !entry.awake, self.beside && entry.awake);
-        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, rows: vec![row] }))
+        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, tab: 0, rows: vec![row] }))
     }
 
     /// Where a session could begin.
@@ -455,8 +500,8 @@ impl Rows {
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        let group = Group { name, host: None, lit, asleep: false, is_line: false, is_card: false, rows: vec![row] };
-        Some((order, group))
+        let (host, asleep, is_line, is_card, rows) = (None, false, false, false, vec![row]);
+        Some((order, Group { name, host, lit, asleep, is_line, is_card, tab: 0, rows }))
     }
 
     /// The best of what was found: of the session of the first one, the window that matches best. When they all do as
@@ -504,9 +549,12 @@ impl Rows {
         rows.min_by_key(|row| row.entry.use_order()).map(|row| row.item.clone())
     }
 
-    /// The window where the user was before the one that shows, which may be none of these: it may sleep.
+    /// The window where the user was before the one that shows, which may be none of these: it may sleep. Beside the
+    /// terminal it's one of those on top, if there are any: the list would go down to one that sleeps, and Enter wake it.
     fn before_this(&self) -> Option<Item> {
-        let before = self.entries().min_by_key(|row| (row.entry.here, row.entry.use_order()));
+        let only_top = self.beside && !self.top.is_empty();
+        let groups = self.groups.iter().filter(|group| !(only_top && group.is_line));
+        let before = groups.flat_map(|group| &group.rows).min_by_key(|row| (row.entry.here, row.entry.use_order()));
         before.map(|row| row.item.clone())
     }
 
@@ -559,7 +607,8 @@ mod tests {
             visited: *visited,
             ..Entry::default()
         };
-        Session { key: name.into(), name: name.into(), host: None, entries: (0..).zip(windows).map(entry).collect() }
+        let entries = (0..).zip(windows).map(entry).collect();
+        Session { key: name.into(), name: name.into(), entries, ..Session::default() }
     }
 
     /// Two that nobody named look the same here, and the list knows them apart.
@@ -646,9 +695,14 @@ mod tests {
         assert_eq!((rows.groups().len(), rows.fold()), (2, None), "a search goes through them all");
         assert!(rows.groups().iter().all(|group| !group.is_card), "with a line for what sleeps");
         rows.look_for("");
-        rows.toggle_fold();
         rows.sort();
-        assert_eq!(rows.groups().len(), 3, "it's closed whenever somebody comes back to the panel");
+        assert_eq!(rows.groups().len(), 3);
+        rows.toggle_fold();
+        rows.look_for("attic");
+        rows.look_for("");
+        rows.sort();
+        assert_eq!(rows.groups().len(), 6, "it stays as it was left");
+        assert_eq!(at(&rows), "garden-shed:1");
     }
 
     #[test]

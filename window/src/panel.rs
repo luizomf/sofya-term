@@ -8,6 +8,8 @@ mod ago;
 mod find;
 mod folders;
 mod look;
+#[cfg(test)]
+mod order;
 mod rows;
 
 use std::{
@@ -80,6 +82,8 @@ pub enum Wish {
     },
     /// To begin one by this name, where the user is, in the tab that shows.
     BeginAs(String),
+    /// To have it like this the next time: those that sleep are listed, or not any more.
+    Keep,
     /// Something that the window does.
     Obey(Shortcut),
 }
@@ -91,6 +95,8 @@ pub struct Panel {
     /// The window has the keyboard, and so whoever types here does.
     lit: bool,
     folders: folders::Folders,
+    /// Beside the terminal it lists those that sleep, the next time that it opens too.
+    unfolded: bool,
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
     held: Vec<Held>,
     place: Place,
@@ -131,6 +137,8 @@ struct Open {
     /// By the number of each other machine that has a window here: what it's called, and whether there's no way to it now.
     machines: HashMap<u32, Machine>,
     hover: Option<Item>,
+    /// Its user has the mouse over it.
+    pointed: bool,
     /// What's under the mouse changed by itself since it moved, so a click takes none.
     unsure: bool,
     scroll: i32,
@@ -148,6 +156,14 @@ struct Open {
 }
 
 impl Panel {
+    pub fn new(unfolded: bool) -> Self {
+        Self { unfolded, ..Self::default() }
+    }
+
+    pub const fn is_unfolded(&self) -> bool {
+        self.unfolded
+    }
+
     pub const fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -176,11 +192,12 @@ impl Panel {
             typing,
             field: Search::default(),
             composing: String::new(),
-            rows: Rows::default(),
+            rows: Rows::new(self.unfolded),
             panes: vec![],
             others: vec![],
             machines: HashMap::new(),
             hover: None,
+            pointed: false,
             unsure: false,
             scroll: 0,
             followed: None,
@@ -231,6 +248,13 @@ impl Panel {
         open.composing.clear();
         open.rows.look_for("");
         self.settle();
+        self.catch_up();
+    }
+
+    /// Puts all in order again, if its user has nothing in it. Returns whether something moved.
+    fn catch_up(&mut self) -> bool {
+        let is_free = self.open.as_ref().is_some_and(Open::is_free);
+        is_free && self.change(Rows::order)
     }
 
     fn sort(&mut self) {
@@ -368,11 +392,18 @@ impl Panel {
                 key: key.into(),
                 name: host.as_ref().map_or_else(|| name.clone(), |host| format!("{name} · {host}")),
                 host,
+                tab: place(tabs, key),
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
         let now = sessions(&open.panes).into_iter().map(session).collect();
-        self.change(|rows| rows.follow(now))
+        let is_free = open.is_free();
+        self.change(|rows| {
+            rows.follow(now);
+            if is_free {
+                rows.order();
+            }
+        })
     }
 
     /// Changes what's listed. The mouse may be over something else then.
@@ -618,14 +649,14 @@ impl Panel {
         Wish::Nothing
     }
 
-    /// Shows those that sleep, or puts them away.
+    /// Shows those that sleep, or puts them away, until its user does it again.
     fn toggle_fold(&mut self) -> Wish {
         if let Some(open) = &mut self.open {
-            open.rows.toggle_fold();
+            self.unfolded = open.rows.toggle_fold();
             (open.hover, open.follows) = (None, true);
         }
         self.settle();
-        Wish::Nothing
+        Wish::Keep
     }
 
     fn edit(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wish {
@@ -658,7 +689,7 @@ impl Panel {
         self.mouse = at;
         let found = self.find();
         let Some(open) = &mut self.open else { return false };
-        open.unsure = false;
+        (open.unsure, open.pointed) = (false, true);
         let changes = found != open.hover;
         if changes {
             open.hover = found;
@@ -667,13 +698,13 @@ impl Panel {
         changes
     }
 
-    /// It's somewhere else.
+    /// It's somewhere else, or its user is.
     pub fn forget_mouse(&mut self) -> bool {
-        self.open.as_mut().is_some_and(|open| {
-            let forgot = open.hover.take().is_some();
-            open.drawn = open.drawn.take().filter(|_| !forgot);
-            forgot
-        })
+        let Some(open) = &mut self.open else { return false };
+        let forgot = open.hover.take().is_some();
+        open.drawn = open.drawn.take().filter(|_| !forgot);
+        let was_pointed = std::mem::take(&mut open.pointed);
+        was_pointed && self.catch_up() || forgot
     }
 
     /// A click is what Enter would be there. One on the search gives it the keyboard.
@@ -714,7 +745,9 @@ impl Panel {
             return (left..left + width).contains(&x).then_some(Item::Fold);
         }
         let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
-        shows.then(|| open.plan.find(&open.rows, [x - left, y - open.frame.list[0] + open.scroll]))?
+        let look = self.look.as_ref().filter(|_| shows)?;
+        let y = open.plan.under(y - open.frame.list[0], open.scroll, open.frame.view(), look);
+        open.plan.find(&open.rows, [x - left, y])
     }
 
     /// The wheel moved the list this far down, in pixels.
@@ -745,7 +778,25 @@ impl Panel {
     }
 }
 
+/// The tab where a session is or would open, by its place in the row. Each machine keeps to its own tabs, so one without a
+/// tab is with the only one of its machine. With more of those, or none, it would open in the one that's in front by then,
+/// and it comes after all of them.
+fn place(tabs: &[Tab], session: &str) -> usize {
+    if tabs.len() == 1 {
+        return 0;
+    }
+    let machine = far::machine_of_session(session);
+    let mut of_machine = (0..).zip(tabs).filter(|(_, tab)| far::machine_of_session(&tab.session) == machine);
+    let only = of_machine.next().filter(|_| of_machine.next().is_none()).map(|(place, _)| place);
+    tabs.iter().position(|tab| tab.session == session).or(only).unwrap_or(tabs.len())
+}
+
 impl Open {
+    /// Its user has neither the keyboard nor the mouse in it, so what's in it may move.
+    const fn is_free(&self) -> bool {
+        !self.typing && !self.pointed
+    }
+
     fn field(&self) -> Field {
         Field {
             text: format!("{}{}", self.field.text(), self.composing),
@@ -957,16 +1008,16 @@ mod tests {
     const NONE: ModifiersState = ModifiersState::empty();
     const PLACE: Place = Place { size: [3400, 2100], top: 60, scale: 2.0, foot: 66 };
 
-    struct Stage {
-        panel: Panel,
-        panes: Vec<Pane>,
-        tabs: Vec<Tab>,
-        list: Shells,
+    pub struct Stage {
+        pub panel: Panel,
+        pub panes: Vec<Pane>,
+        pub tabs: Vec<Tab>,
+        pub list: Shells,
     }
 
     impl Stage {
         /// Sessions of three windows, all asleep, and a tab in the third window.
-        fn new(name: &str, sessions: u32) -> Self {
+        pub fn new(name: &str, sessions: u32) -> Self {
             let folder = env::temp_dir().join(format!("sofya-panel-{name}-{}", std::process::id()));
             fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).unwrap();
             let pane = |number: u32| Pane {
@@ -983,22 +1034,22 @@ mod tests {
             Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap().into() }
         }
 
-        fn open(&mut self, how: [bool; 2]) {
+        pub fn open(&mut self, how: [bool; 2]) {
             self.panel.open(how, self.panes.clone(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
             self.panel.fit(PLACE);
         }
 
-        fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wish {
+        pub fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wish {
             self.panel.press_key(key, typed, modifiers, None, false)
         }
 
-        fn write(&mut self, text: &str) {
+        pub fn write(&mut self, text: &str) {
             for letter in text.chars().map(String::from) {
                 assert_eq!(self.press(&Key::Character(letter.as_str().into()), Some(&letter), NONE), Wish::Nothing);
             }
         }
 
-        fn enter(&mut self) -> Wish {
+        pub fn enter(&mut self) -> Wish {
             self.press(&Key::Named(NamedKey::Enter), Some("\r"), NONE)
         }
     }
@@ -1195,12 +1246,12 @@ mod tests {
         let [left, _, _, _] = stage.panel.area().unwrap();
         let [top, bottom] = stage.panel.open.as_ref().unwrap().frame.fold;
         stage.panel.point([f64::from(left + 40), f64::from(i32::midpoint(top, bottom))]);
-        assert_eq!(stage.panel.click(false), Wish::Nothing, "it goes nowhere");
+        assert_eq!(stage.panel.click(false), Wish::Keep, "it goes nowhere");
         assert_eq!((awake, count(&stage)), (0, 12), "nothing is awake in this test");
         assert_eq!(stage.press(&Key::Named(NamedKey::End), None, NONE), Wish::Nothing);
-        assert_eq!(stage.enter(), Wish::Nothing);
+        assert_eq!(stage.enter(), Wish::Keep);
         assert_eq!(count(&stage), 0);
-        assert_eq!(stage.enter(), Wish::Nothing);
+        assert_eq!(stage.enter(), Wish::Keep);
         assert_eq!(count(&stage), 12);
     }
 

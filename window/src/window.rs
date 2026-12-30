@@ -55,7 +55,7 @@ use crate::{
     notice,
     painter::{CursorLook, Gpu, Painter, Scene},
     panel::Panel,
-    prefix::{Command, Prefix, Press, Step},
+    prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
     quit::{self, end_one},
     row,
@@ -263,7 +263,7 @@ impl TerminalWindow {
             sendings: Sendings::default(),
             spent: None,
             naming: None,
-            panel: Panel::default(),
+            panel: Panel::new(saved.unfolded),
             stale: true,
             font_size,
             modifiers: ModifiersState::empty(),
@@ -753,6 +753,7 @@ impl TerminalWindow {
             area: self.area,
             full_screen: self.entering.is_some() || self.window.fullscreen().is_some(),
             pinned: self.panel.is_pinned(),
+            unfolded: self.panel.is_unfolded(),
             front: self.current,
             tabs: self.tabs.iter().map(Tab::saved).collect(),
         }
@@ -1051,6 +1052,10 @@ impl TerminalWindow {
         let pressed = event.state == ElementState::Pressed;
         if pressed {
             self.end_remark(true);
+            // The mouse may stay for hours where it last clicked, and the panel would move nothing meanwhile.
+            if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
+                self.leave_rows();
+            }
         }
         self.glide.stop();
         if !self.is_in_bar() {

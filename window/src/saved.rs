@@ -137,6 +137,9 @@ pub struct SavedWindow {
     /// Its panel stays there.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// There it lists the windows that sleep, and not only how many they are.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unfolded: bool,
     /// Which of the tabs is.
     pub front: usize,
     pub tabs: Vec<SavedTab>,
@@ -364,6 +367,17 @@ mod tests {
         assert!(tab.is_of(&panes()[0]) && !tab.is_of(&panes()[1]) && tab.find(&panes()[1..]).is_none());
         let named = Saved::begin(Some(Saved { windows: vec![ended(1)], closed: vec![] }), &panes(), |_| true);
         assert_eq!(named.windows[0].tabs[0].folder, None, "somebody gave it a name meanwhile");
+    }
+
+    #[test]
+    fn a_panel_that_listed_what_sleeps_does_the_next_time() {
+        let mut open = window(1, 0, &[("a", 1)]);
+        assert!(!serde_json::to_string(&open).unwrap().contains("unfolded"), "an older Sofya wrote nothing of it");
+        open.unfolded = true;
+        let read: SavedWindow = serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
+        assert!(read.unfolded);
+        let begun = Saved::begin(Some(Saved { windows: vec![read], closed: vec![] }), &panes(), |_| true);
+        assert!(begun.windows[0].unfolded);
     }
 
     #[test]

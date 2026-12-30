@@ -43,6 +43,8 @@ const PADDING: [f32; 2] = [8.0, 6.0];
 const ROW: f32 = 26.0;
 const ROW_ASLEEP: f32 = 22.0;
 const BETWEEN: f32 = 14.0;
+/// Beside the terminal those on top stay in sight while the others go by under them, if this much is left for those.
+const LEAST_BELOW: f32 = 8.0 * ROW_ASLEEP;
 const SIZE: f32 = 14.0;
 const SMALL_SIZE: f32 = 12.0;
 const WORDS_SIZE: f32 = 13.0;
@@ -191,6 +193,8 @@ pub struct Plan {
     spots: Vec<Spot>,
     /// What's over the first of them.
     above: i32,
+    /// How high is what stays in sight, with the line under it. 0 if all of it goes up and down.
+    fixed: i32,
     pub height: i32,
 }
 
@@ -325,7 +329,7 @@ impl Plan {
         let [named, numbers] = [named, named + look.digits.width("1")].map(|from| side + from.round() as i32);
         let session = named - side - look.px(BETWEEN_COLUMNS);
         let (row_height, line_height) = (look.px(ROW), look.px(ROW_ASLEEP));
-        let mut plan = Self { spots: vec![], above, height: 0 };
+        let mut plan = Self { spots: vec![], above, fixed: 0, height: 0 };
         let mut y = above;
         if rows.is_lost() {
             for (what, height) in [(What::Lost, card::LOST), (What::New, card::NEW)] {
@@ -334,11 +338,17 @@ impl Plan {
             }
         }
         for (group, one) in rows.groups().iter().enumerate() {
-            let is_first_line = one.is_line && !rows.groups()[..group].iter().any(|before| before.is_line);
-            if is_first_line && group > 0 {
+            let over = group.checked_sub(1).map(|over| &rows.groups()[over]);
+            if let Some(over) = over.filter(|over| (over.is_line, over.tab) != (one.is_line, one.tab)) {
+                let is_first_below = one.is_line != over.is_line;
                 let line = border(look.scale);
-                let area = [side, y + (look.px(BETWEEN) - line) / 2, right - side, line];
+                // Between two tabs it starts where their names do.
+                let from = if is_first_below { side } else { side + look.px(BEFORE_SESSION) };
+                let area = [from, y + (look.px(BETWEEN) - line) / 2, right - from, line];
                 plan.spots.push(Spot { what: What::Divider, area });
+                if is_first_below && rows.is_beside() {
+                    plan.fixed = area[1] + line;
+                }
                 y += look.px(BETWEEN);
             }
             if !one.is_line {
@@ -398,12 +408,36 @@ impl Plan {
         Some([spot.area[1], spot.area[1] + spot.area[3]])
     }
 
+    /// How far those that stay in sight go up all the same, for the others to have some room.
+    fn over(&self, view: i32, look: &Look) -> i32 {
+        (self.fixed - view + look.px(LEAST_BELOW).min(view / 2)).max(0)
+    }
+
+    /// How far up what's here in the list goes, when the list is this far down.
+    fn moved(&self, y: i32, scroll: i32, view: i32, look: &Look) -> i32 {
+        if y < self.fixed { scroll.min(self.over(view, look)) } else { scroll }
+    }
+
+    /// Where those that go by under the others show from.
+    fn start(&self, scroll: i32, view: i32, look: &Look) -> i32 {
+        self.fixed - scroll.min(self.over(view, look)).min(self.fixed)
+    }
+
+    /// What's this far down what shows, from the corner of the list.
+    pub fn under(&self, y: i32, scroll: i32, view: i32, look: &Look) -> i32 {
+        y + if y < self.start(scroll, view, look) { scroll.min(self.over(view, look)) } else { scroll }
+    }
+
     /// How far down the list has to be for this one to show, being this far down now: no more than it takes. The
     /// first one brings what's above it, and the last one what's below.
     pub fn follow(&self, rows: &Rows, wanted: &Item, scroll: i32, view: i32, look: &Look) -> i32 {
         let Some([top, bottom]) = self.place(rows, wanted) else { return scroll };
-        let more = look.px(ROW);
-        let scroll = scroll.min(top - more).max(bottom + more - view);
+        let (more, over) = (look.px(ROW), self.over(view, look));
+        let hidden = if top < self.fixed { 0 } else { self.fixed - over };
+        if top < self.fixed && over == 0 {
+            return scroll; // it's always in sight
+        }
+        let scroll = scroll.min(top - more - hidden).max(bottom + more - view);
         self.limit(scroll, view, look)
     }
 
@@ -445,22 +479,17 @@ fn length_in_line(entry: &Entry, all_asleep: bool, starts: bool, look: &Look) ->
 }
 
 /// What goes before a window: what an agent there wants, what happened since somebody was there, or that it sleeps. Of two,
-/// the one that its user has more to do about. When all of a line sleeps, that's said once, before the session's name.
+/// the one that its user has more to do about: nothing waits for them or works in one that sleeps, whatever was last heard of
+/// it. When all of a line sleeps, that's said once, before the session's name.
 const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
-    if matches!(entry.sign, Some(Sign::Needs)) {
-        Some(NEEDS)
-    } else if matches!(entry.sign, Some(Sign::Ended)) {
-        Some(ENDED)
-    } else if entry.rang {
-        Some("🔔")
-    } else if matches!(entry.sign, Some(Sign::Works)) {
-        Some(WORKS)
-    } else if entry.printed {
-        Some("✚")
-    } else if !entry.awake && !all_asleep {
-        Some(ASLEEP)
-    } else {
-        None
+    match entry.sign {
+        Some(Sign::Needs) if entry.awake => Some(NEEDS),
+        Some(Sign::Ended) => Some(ENDED),
+        _ if entry.rang => Some("🔔"),
+        Some(Sign::Works) if entry.awake => Some(WORKS),
+        _ if entry.printed && entry.awake => Some("✚"),
+        _ if !entry.awake && !all_asleep => Some(ASLEEP),
+        _ => None,
     }
 }
 
@@ -565,12 +594,18 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
 
 fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
     let [left, _, width, _] = frame.area;
-    let start = frame.list[0] - shown.scroll;
+    let view = frame.view();
+    let below = frame.list[0] + plan.start(shown.scroll, view, look);
     let cursor = shown.rows.cursor().filter(|_| shown.field.typing);
+    let mut fixed = None;
     for Spot { what, area: [x, y, wide, high] } in &plan.spots {
-        let (x, y) = (left + x, start + y);
-        if y >= frame.list[1] || y + high <= frame.list[0] {
+        let is_below = *y >= plan.fixed;
+        let (x, y) = (left + x, frame.list[0] + y - plan.moved(*y, shown.scroll, view, look));
+        if y >= frame.list[1] || y + high <= if is_below { below } else { frame.list[0] } {
             continue;
+        }
+        if is_below && fixed.is_none() {
+            fixed = Some(marks.len());
         }
         let area = [x, y, *wide, *high];
         match *what {
@@ -611,14 +646,18 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
             }
         }
     }
-    let view = frame.view();
-    let whole = plan.whole(look);
+    // They go by under those on top.
+    let list = marks.split_off(fixed.unwrap_or(marks.len()));
+    marks.extend(list.into_iter().filter_map(|mark| clip(mark, below..frame.list[1])));
+    // The bar is beside what goes up and down.
+    let top = if plan.over(view, look) > 0 { 0 } else { plan.fixed };
+    let (whole, view) = (plan.whole(look) - top, view - top);
     if whole > view && view > 0 {
         let (edge, thick) = (look.px(BAR_EDGE), look.px(BAR));
         let room = view - 2 * edge;
         let long = (room * view / whole).max(SHORTEST).min(room);
         let down = (room - long) * shown.scroll / (whole - view);
-        marks.push(solid([left + width - edge - thick, frame.list[0] + edge + down], [thick, long], chosen()));
+        marks.push(solid([left + width - edge - thick, frame.list[0] + top + edge + down], [thick, long], chosen()));
     }
 }
 
@@ -911,8 +950,8 @@ mod tests {
         let mut session = |(index, (windows, awake)): (usize, &(usize, bool))| Session {
             key: index.to_string(),
             name: format!("session-{index:02}"),
-            host: None,
             entries: (1..=*windows).map(|number| entry(number, *awake)).collect(),
+            ..Session::default()
         };
         rows.follow(sessions.iter().enumerate().map(&mut session).collect());
         rows.sort();
@@ -949,6 +988,94 @@ mod tests {
         let items: Vec<_> =
             rows.groups().iter().flat_map(|group| &group.rows).map(|row| Some(row.item.clone())).collect();
         assert_eq!(found.collect::<Vec<_>>(), items, "and a click finds each one");
+    }
+
+    #[test]
+    fn those_awake_stay_in_sight_beside_the_terminal_while_what_sleeps_goes_by() {
+        let look = Look::new(1.0);
+        let mut rows = Rows::new(true);
+        rows.set_beside(true);
+        let entry = |pane, awake| Entry { pane, number: 1, name: "code".into(), awake, ..Entry::default() };
+        let session = |pane: u32, awake| {
+            let name = format!("{pane:02}");
+            Session { key: name.clone(), name, entries: vec![entry(pane, awake)], ..Session::default() }
+        };
+        let mut all: Vec<_> = (0..40).map(|pane| session(pane, pane < 2)).collect();
+        rows.follow(all.clone());
+        rows.sort();
+        let (plan, view) = (Plan::new(&rows, 400, &look), 500);
+        let find = |plan: &Plan, rows: &Rows, y, scroll| {
+            (0..400).find_map(|x| plan.find(rows, [x, plan.under(y, scroll, view, &look)]))
+        };
+        let far = plan.limit(i32::MAX, view, &look);
+        assert!(far > 0);
+        for scroll in [0, far] {
+            assert_eq!(find(&plan, &rows, 20, scroll), Some(Item::Window(0)), "{scroll}");
+        }
+        let under = plan.fixed + 10;
+        let [first, later] = [0, far].map(|scroll| find(&plan, &rows, under, scroll));
+        assert!(first != later && first == Some(Item::Window(2)), "{first:?} {later:?}");
+        // The cursor goes to each of them, and it's never behind those on top.
+        for pane in 2..40 {
+            for from in [0, far] {
+                let scroll = plan.follow(&rows, &Item::Window(pane), from, view, &look);
+                let [top, bottom] = plan.place(&rows, &Item::Window(pane)).unwrap().map(|y| y - scroll);
+                assert!(top >= plan.fixed && bottom <= view, "{pane} from {from}: {top} to {bottom}");
+            }
+        }
+        assert_eq!(plan.follow(&rows, &Item::Window(1), far, view, &look), far, "it's in sight already");
+        // Too many of them go up as well, as far as it takes for the others to have some room.
+        all.iter_mut().take(20).for_each(|session| session.entries[0].awake = true);
+        rows.follow(all);
+        rows.sort();
+        let plan = Plan::new(&rows, 400, &look);
+        let far = plan.limit(i32::MAX, view, &look);
+        assert!(plan.fixed > view && plan.start(far, view, &look) < view);
+        for item in [Item::Window(0), Item::Window(19), Item::Window(20), Item::Window(39)] {
+            for from in [0, far] {
+                let scroll = plan.follow(&rows, &item, from, view, &look);
+                let [top, bottom] = plan.place(&rows, &item).unwrap();
+                let [top, bottom] = [top, bottom].map(|y| y - plan.moved(top, scroll, view, &look));
+                let from_top = if matches!(item, Item::Window(..20)) { 0 } else { plan.start(scroll, view, &look) };
+                assert!(top >= from_top && bottom <= view, "{item:?} from {from}: {top} to {bottom}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_is_between_two_tabs_and_none_is_in_a_search() {
+        let look = Look::new(1.0);
+        let lines = |rows: &Rows| {
+            let plan = Plan::new(rows, 400, &look);
+            let lines = plan.spots.iter().filter(|spot| matches!(spot.what, What::Divider)).map(|spot| spot.area[0]);
+            lines.collect::<Vec<_>>()
+        };
+        for (tabs, inner) in [([0, 0], 0), ([0, 1], 1)] {
+            let session = |(pane, awake): (u32, bool)| {
+                let entry = Entry { pane, number: 1, name: "code".into(), awake, ..Entry::default() };
+                let (key, name) = (pane.to_string(), format!("garden-{pane}"));
+                Session { key, name, tab: tabs[pane as usize % 2], entries: vec![entry], ..Session::default() }
+            };
+            let mut rows = Rows::default();
+            rows.follow([(0, true), (1, true), (2, false), (3, false)].map(session).into());
+            rows.sort();
+            let all = lines(&rows);
+            let longest = all.iter().min().unwrap();
+            assert_eq!(all.len(), 1 + 2 * inner, "{tabs:?}: the other one is over what sleeps");
+            assert_eq!(all.iter().filter(|left| *left == longest).count(), 1, "which goes further to the left");
+            rows.look_for("garden");
+            assert_eq!((rows.count(), lines(&rows)), (4, vec![]));
+        }
+    }
+
+    #[test]
+    fn what_sleeps_neither_works_nor_waits_for_anybody() {
+        for (sign, awake) in [(Sign::Needs, NEEDS), (Sign::Works, WORKS)] {
+            let mut entry = Entry { sign: Some(sign), printed: true, awake: true, ..Entry::default() };
+            assert_eq!(mark_of(&entry, false), Some(awake));
+            entry.awake = false;
+            assert_eq!(mark_of(&entry, false), Some(ASLEEP), "whatever was last heard of it");
+        }
     }
 
     #[test]
@@ -1028,7 +1155,7 @@ mod tests {
         let session = |name: &str, pane, number| {
             let mut entry = entry(pane, number);
             entry.awake = true;
-            Session { key: name.into(), name: name.into(), host: None, entries: vec![entry] }
+            Session { key: name.into(), name: name.into(), entries: vec![entry], ..Session::default() }
         };
         let mut rows = Rows::default();
         rows.follow(vec![session("a", 1, 1), session("a-very-long-name-of-a-session-indeed", 2, 7)]);
@@ -1083,7 +1210,8 @@ mod tests {
         // Panes 1 and 2 are awake, in one session, and 3 to 5 sleep in another.
         let list = |first_is_awake| {
             let entry = |pane, number, awake| Entry { pane, number, name: "zsh".into(), awake, ..Entry::default() };
-            let session = |name: &str, entries| Session { key: name.into(), name: name.into(), host: None, entries };
+            let session =
+                |name: &str, entries| Session { key: name.into(), name: name.into(), entries, ..Session::default() };
             let mut used = entry(4, 2, false);
             used.visited = 9;
             vec![
@@ -1151,7 +1279,7 @@ mod tests {
             all.push(entry);
         }
         all.push(Entry { pane: 6, number: 6, ..Entry::default() });
-        rows.follow(vec![Session { key: "0".into(), name: "a".into(), host: None, entries: all }]);
+        rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all, ..Session::default() }]);
         rows.sort();
         let plan = Plan::new(&rows, 1000, &look);
         let frame = Frame::new([1100, 900], 0, plan.height, None, false, &look);
@@ -1304,7 +1432,7 @@ mod tests {
         let mut rows = Rows::default();
         rows.set_beside(true);
         let (name, host) = ("notes · attic".into(), Some("attic".into()));
-        rows.follow(vec![Session { key: "0".into(), name, host, entries }]);
+        rows.follow(vec![Session { key: "0".into(), name, host, entries, ..Session::default() }]);
         rows.sort();
         rows
     }
@@ -1323,6 +1451,7 @@ mod tests {
                 name: name.clone(),
                 host: host.clone(),
                 entries: entries.clone(),
+                ..Session::default()
             }]);
             rows.look_for("notes");
             let (group, row) = rows.chosen().unwrap();

@@ -119,7 +119,7 @@ impl TerminalWindow {
         self.chrome.light(is_here && !self.panel.is_typing());
     }
 
-    /// The mouse isn't over it.
+    /// The mouse isn't over it, or was left there by who types in the terminal.
     pub(super) fn leave_rows(&mut self) {
         if self.panel.forget_mouse() {
             self.window.request_redraw();
@@ -162,6 +162,11 @@ impl TerminalWindow {
     pub(super) fn grant(&mut self, wish: panel::Wish) -> Option<Wish> {
         match wish {
             panel::Wish::Nothing => {
+                self.show_panel();
+                None
+            }
+            panel::Wish::Keep => {
+                self.stale = true;
                 self.show_panel();
                 None
             }

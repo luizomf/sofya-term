@@ -238,6 +238,11 @@ impl App {
         saved.area = saved.area.filter(|area| is_visible(events, area));
         // As in the one where its user is.
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
+        if saved.born == 0 {
+            // Its panel lists what that one's did.
+            let closed = || self.saved.closed.last().is_some_and(|closed| closed.window.unfolded);
+            saved.unfolded = used.map_or_else(closed, |window| window.saved().unfolded);
+        }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let mut window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, &self.list, tabs, &saved, font_size)?;
         // It has room for the frames of one window.
