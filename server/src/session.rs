@@ -231,6 +231,8 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
                 Ok(Some(Request::Attach { size, colors })) if found.is_none() => {
                     client.attached = Some(Instant::now());
                     clients.insert(0, client);
+                    // There's no terminal with no cells, nor a shell with no terminal: a size that makes sense may still come.
+                    let size = Size { cols: size.cols.max(1), rows: size.rows.max(1), ..size };
                     found = Some((size, *colors));
                 }
                 Ok(request) => {
@@ -1537,7 +1539,11 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// One with no cells is none.
     fn resize(&mut self, size: Size) -> Outcome<()> {
+        if size.cols == 0 || size.rows == 0 {
+            return Ok(());
+        }
         self.fit.ask(size);
         self.refit()
     }

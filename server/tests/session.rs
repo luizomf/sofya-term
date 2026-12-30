@@ -1556,6 +1556,31 @@ fn in_a_program_that_has_the_whole_screen_only_that_is_searched() {
 }
 
 #[test]
+fn a_size_with_no_cells_is_no_size() {
+    let server = Server::start("none", &sh("printf 'one two'; sleep 60"));
+    let none = |cols, rows| Size { cols, rows, ..SIZE };
+    let mut window = server.stranger();
+    window.ask(&Request::Attach { size: none(0, 0), colors: Box::new(colors()) });
+    window.ask(&Request::Resize(SIZE));
+    window.see("one two");
+    window.point(0, 0, Act::Press(Button::Left));
+    window.point(2, 0, Act::Move);
+    window.point(2, 0, Act::Release(Button::Left));
+    let selected = |last: u16| move |frame: &Frame| frame.selected[0] == Some([1, last]); // from the right of the first
+    window.until(selected(2), "a selection");
+    for [cols, rows] in [[0, 10], [40, 0], [0, 0]] {
+        window.ask(&Request::Resize(none(cols, rows)));
+        window.ask(&Request::Attach { size: none(cols, rows), colors: Box::new(colors()) });
+    }
+    let at = [69, 10];
+    for act in [Act::Press(Button::Left), Act::Release(Button::Left)] {
+        window.ask(&Request::Pointer(Pointer { act, at, shift: true, ctrl: false, alt: false }));
+    }
+    window.until(selected(6), "more of it");
+    assert_eq!((window.frame.cols, window.frame.rows().len()), (40, 10));
+}
+
+#[test]
 fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
     let server = Server::start("search-new", &sh("echo word; cat"));
     let mut window = server.window();
