@@ -81,7 +81,7 @@ use app::Options;
 use door::{Ask, door};
 use sessions::SpawnRequest;
 use sofya_cli::Hop;
-use sofya_panes::List;
+use sofya_panes::{List, files};
 use sofya_wire::name_and_version;
 use window::FONT_SIZES;
 
@@ -198,6 +198,7 @@ fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
     if let Some(home) = env::current_dir().ok().and_then(|folder| home_instead(&folder)) {
         env::set_current_dir(home)?;
     }
+    files::ask_for_more();
     app::run(options, list)
 }
 

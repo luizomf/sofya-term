@@ -168,7 +168,7 @@ impl List {
             }
             let waited = waits;
             let server = self.process(number)?;
-            had_shell |= server.and_then(sofya_kernel::child).is_some();
+            had_shell |= server.map_or(Ok(None), sofya_kernel::child)?.is_some();
             // One whose server is gone by now starts nothing.
             let starts = !had_shell || server.is_some() && self.is_new(number);
             // Only for one whose shell has nothing to do: one that was busy when its tab closed stays, whatever it does later.
@@ -227,7 +227,7 @@ impl List {
     /// When the list can't be read or changed.
     pub fn end_after_ssh(&self, number: u32) -> io::Result<()> {
         while self.is_covered(number)? {
-            let shell = self.process(number)?.and_then(sofya_kernel::child);
+            let shell = self.shell(number)?;
             if shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)) {
                 // The tab that came by it has it still, and finds it gone: its way back is one step shorter.
                 let may: fn(&Self, u32) -> _ = |list, number| Ok(list.may_go(number)? && list.is_covered(number)?);
@@ -313,7 +313,7 @@ impl List {
 
     /// The same, as far as the system alone can tell: its server may be slow to answer, and this asks it nothing.
     fn rests(&self, number: u32) -> bool {
-        let shell = self.process(number).ok().flatten().and_then(sofya_kernel::child);
+        let shell = self.shell(number).ok().flatten();
         shell.is_some_and(|shell| {
             is_shell(shell)
                 && sofya_kernel::foreground(shell) == Some(shell)
@@ -327,8 +327,8 @@ impl List {
     /// somebody typed that.
     #[must_use]
     pub fn is_at_rest(&self, number: u32, own: Option<u32>) -> bool {
-        let Ok(server) = self.process(number) else { return false };
-        let Some(shell) = server.and_then(sofya_kernel::child) else { return true };
+        let Ok(shell) = self.shell(number) else { return false };
+        let Some(shell) = shell else { return true };
         let name = |process| sofya_kernel::program(process)?.file_name().map(OsStr::to_owned);
         let this = name(std::process::id());
         let is_nothing = |process: &u32| {

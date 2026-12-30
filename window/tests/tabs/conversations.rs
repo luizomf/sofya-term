@@ -40,7 +40,7 @@ fn end(process: u32, signal: Signal) {
 fn turn_off(list: &List) {
     let servers: Vec<_> = list.read().unwrap().iter().filter_map(|pane| list.process(pane.number).unwrap()).collect();
     for server in &servers {
-        let shell = sofya_kernel::child(*server).unwrap();
+        let shell = sofya_kernel::child(*server).unwrap().unwrap();
         let front = sofya_kernel::foreground(shell).unwrap();
         if front != shell {
             end(front, Signal::TERM);

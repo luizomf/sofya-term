@@ -174,6 +174,7 @@ pub fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
 }
 
 pub fn relay(list: &List, arguments: &[OsString]) -> Done {
+    sofya_panes::files::ask_for_more(); // it has a link to each window that is awake
     let given = parse_with("relay", arguments, "", "", &["orders", "files"])?;
     match given.rest.as_slice() {
         [] if given.has_word("files") => files::take(list),

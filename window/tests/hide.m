@@ -15,7 +15,8 @@
 // that another app does. Of a window that asks to be in front a file, `raised`, says whether it's the `first`,
 // which is where all of this is typed, or `another`.
 // With a file `keeps` a question waits until that goes, and then the answer is the last one, which is Cancel.
-// `hoard 3` opens files until there's room for three more, and `hoard none` lets go of them all.
+// `hoard 3` opens files until there's room for three more, and `hoard none` lets go of them all. `limit` has a file of that name say
+// how many the app may open.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
@@ -23,6 +24,7 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import <spawn.h>
+#import <sys/resource.h>
 
 static void replace(Class class, SEL name, id block) {
     Method method = class_getInstanceMethod(class, name);
@@ -198,10 +200,18 @@ static void hoard(NSString *left) {
     for (int room = left.intValue; room > 0 && count > 0; room--) close(hoarded[--count]);
 }
 
+static void tell_limit(void) {
+    struct rlimit limit;
+    getrlimit(RLIMIT_NOFILE, &limit);
+    NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"limit"];
+    [@(limit.rlim_cur).stringValue writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     if ([words[0] isEqual:@"hoard"]) return hoard(words[1]), YES;
+    if ([words[0] isEqual:@"limit"]) return tell_limit(), YES;
     if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words.lastObject);
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;

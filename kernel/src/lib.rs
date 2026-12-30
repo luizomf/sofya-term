@@ -135,11 +135,11 @@ mod tests {
         let mut shell = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut said = String::new();
         BufReader::new(shell.stdout.take().unwrap()).read_line(&mut said).unwrap();
-        assert_eq!(child(shell.id()), Some(said.trim().parse().unwrap()));
+        assert_eq!(child(shell.id()).unwrap(), Some(said.trim().parse().unwrap()));
         drop(shell.stdin.take());
         shell.wait().unwrap();
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
-        assert_eq!(child(sleep.id()), None);
+        assert_eq!(child(sleep.id()).unwrap(), None);
         let age = began(sleep.id()).unwrap().elapsed().unwrap_or_default(); // a Linux may say a moment that's to come
         assert!(age < Duration::from_secs(60), "{age:?}");
         let file = fs::canonicalize("/bin/sleep").unwrap(); // which may be a link

@@ -201,7 +201,13 @@ impl App {
     /// Until the shell of this window is there.
     fn until_folder(&self, pane: u32, folder: &Path) {
         let end = Instant::now() + PATIENCE;
-        let now = || self.list.process(pane).unwrap().and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        let now = || {
+            self.list
+                .process(pane)
+                .unwrap()
+                .and_then(|server| sofya_kernel::child(server).unwrap())
+                .and_then(sofya_kernel::cwd)
+        };
         while now().as_deref() != Some(folder) {
             assert!(Instant::now() < end, "%{pane} is in {:?}", now());
             thread::sleep(Duration::from_millis(20));

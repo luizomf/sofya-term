@@ -31,7 +31,7 @@ use std::{
 
 use libghostty_vt::sys::PNG_DECODER;
 use rustix::fs::{FlockOperation, flock};
-use sofya_panes::{List, listen};
+use sofya_panes::{List, files, listen};
 use sofya_wire::{VERSIONS, name_and_version};
 
 use kept::Kept;
@@ -61,6 +61,7 @@ fn run() -> Outcome<()> {
         let error = sofya_responsible::restart(arguments.clone());
         eprintln!("permissions given to the app will end with this window: {error}");
     }
+    files::ask_for_more(); // a program that starts later takes its place
     let pane = arguments.next_if_eq("--pane").and_then(|_| arguments.next()).as_deref().and_then(number);
     let pane = pane.ok_or("--pane needs the number of one")?;
     let size = match arguments.next_if_eq("--size") {

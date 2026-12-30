@@ -15,7 +15,13 @@ impl Home {
 
     /// Once the window has another server than this one, with a shell in it.
     fn until_another(&self, before: Option<u32>) {
-        let shell = || self.list.process(1).unwrap().filter(|now| Some(*now) != before).and_then(sofya_kernel::child);
+        let shell = || {
+            self.list
+                .process(1)
+                .unwrap()
+                .filter(|now| Some(*now) != before)
+                .and_then(|server| sofya_kernel::child(server).unwrap())
+        };
         self.until("another shell", || shell().is_some());
         let panes = self.panes();
         assert_eq!((panes.len(), panes[0].number, names(&panes)), (1, 1, vec!["a:code".into()]));

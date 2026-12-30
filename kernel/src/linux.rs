@@ -37,7 +37,17 @@ struct Stat {
 }
 
 fn stat(pid: u32) -> Option<Stat> {
-    parse(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    look(pid).ok().flatten()
+}
+
+/// The same, or why nobody can tell now, as when this program has no files left to open. None of one that's gone, or is not for
+/// this user to see.
+fn look(pid: u32) -> io::Result<Option<Stat>> {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(error) if [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied].contains(&error.kind()) => Ok(None),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(None), // it left while this read it
+        stat => Ok(parse(&stat?)),
+    }
 }
 
 /// The second part is a name in parentheses, which may have some of its own, and spaces.
@@ -64,17 +74,33 @@ pub fn began(pid: u32) -> Option<SystemTime> {
 }
 
 /// All that run, the oldest first unless the numbers began again.
-fn processes() -> Vec<u32> {
-    let Ok(entries) = fs::read_dir("/proc") else { return vec![] };
-    let mut found: Vec<_> = entries.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).collect();
+fn processes() -> io::Result<Vec<u32>> {
+    let entries = fs::read_dir("/proc")?.collect::<io::Result<Vec<_>>>()?;
+    let mut found: Vec<_> = entries.iter().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect();
     found.sort_unstable();
-    found
+    Ok(found)
+}
+
+/// Those of them of which this is so. An error if that can't be told of one, since it could be so.
+fn those(is_so: impl Fn(Stat) -> bool) -> io::Result<Vec<u32>> {
+    let mut found = processes()?;
+    let mut trouble = Ok(());
+    found.retain(|process| match look(*process) {
+        Ok(stat) => stat.is_some_and(&is_so),
+        Err(error) => {
+            trouble = Err(error);
+            false
+        }
+    });
+    trouble.map(|()| found)
 }
 
 /// The PID of a child of a process that still runs, or None if it has none.
-#[must_use]
-pub fn child(pid: u32) -> Option<u32> {
-    processes().into_iter().find(|child| stat(*child).is_some_and(|stat| stat.parent == pid))
+///
+/// # Errors
+/// When nobody can tell now.
+pub fn child(pid: u32) -> io::Result<Option<u32>> {
+    Ok(those(|stat| stat.parent == pid)?.first().copied())
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
@@ -85,12 +111,11 @@ pub fn foreground(pid: u32) -> Option<u32> {
 
 /// The processes that have the same terminal as this one, which is one of them.
 ///
-/// They're of any user, and whoever started them. None if it has no terminal.
+/// They're of any user, and whoever started them. None if it has no terminal, or if there may be one that this can't tell of.
 #[must_use]
 pub fn beside(pid: u32) -> Vec<u32> {
     let Some(terminal) = stat(pid).and_then(|stat| stat.terminal) else { return vec![] };
-    let is_there = |process: &u32| stat(*process).is_some_and(|stat| stat.terminal == Some(terminal));
-    processes().into_iter().filter(is_there).collect()
+    those(|stat| stat.terminal == Some(terminal)).unwrap_or_default()
 }
 
 /// The file of the terminal of a process, such as `/dev/pts/12`. None for one that isn't a window's, as the console.
@@ -120,23 +145,24 @@ pub fn takes_keys(pid: u32) -> bool {
 /// The processes of a process group.
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
-    processes().into_iter().filter(|process| stat(*process).is_some_and(|stat| stat.group == group)).collect()
+    those(|stat| stat.group == group).unwrap_or_default()
 }
 
 /// Whether all processes of a process group ended, though their numbers may still be there. They are for good in a
 /// container whose first process takes no notice of those that lost their parent.
 ///
 /// It's asked for each key and each thing that's printed, so it remembers one that runs: only when that one is gone does it
-/// look at all the processes of the machine again.
+/// look at all the processes of the machine again. They didn't as long as nobody can tell.
 #[must_use]
 pub fn all_ended(group: u32) -> bool {
     thread_local!(static RUNNING: RefCell<HashMap<u32, u32>> = RefCell::default());
     let runs = |process: &u32| stat(*process).is_some_and(|stat| stat.group == group && !stat.ended);
     RUNNING.with_borrow_mut(|running| {
         let known = running.remove(&group).unwrap_or(group); // the first of them is mostly there
-        let found = Some(known).filter(runs).or_else(|| processes().into_iter().find(runs));
-        running.extend(found.map(|process| (group, process)));
-        found.is_none()
+        let all = || those(|stat| stat.group == group && !stat.ended).map(|all| all.first().copied());
+        let found = Some(known).filter(runs).map_or_else(all, |known| Ok(Some(known)));
+        running.extend(found.as_ref().ok().copied().flatten().map(|process| (group, process)));
+        matches!(found, Ok(None))
     })
 }
 

@@ -20,7 +20,7 @@ use rustix::{
 };
 use sofya_wire::{COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
-use crate::{Agent, List, Pane, own_program};
+use crate::{Agent, List, Pane, files, own_program};
 
 /// How long a server may take to start, or to leave.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -182,6 +182,11 @@ impl List {
         Ok(process)
     }
 
+    /// The process of its shell, or of what runs instead, if it's awake.
+    pub(crate) fn shell(&self, pane: u32) -> io::Result<Option<u32>> {
+        self.process(pane)?.map_or(Ok(None), sofya_kernel::child)
+    }
+
     /// Whether a pane is awake, for who shows it or chooses among them. One counts as awake while nobody can tell.
     #[must_use]
     pub fn is_awake(&self, pane: u32) -> bool {
@@ -309,7 +314,7 @@ impl List {
     /// Where the shell of a pane is, or whatever it runs instead. Where it was, if it's asleep.
     #[must_use]
     pub fn folder_of(&self, pane: &Pane) -> Option<PathBuf> {
-        let now = self.process(pane.number).ok().flatten().and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        let now = self.shell(pane.number).ok().flatten().and_then(sofya_kernel::cwd);
         now.or_else(|| pane.folder.clone())
     }
 
@@ -380,7 +385,7 @@ impl List {
         // Out of the app it has no name or reasons to show in a request for permission.
         let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
         #[cfg(target_os = "linux")]
-        let apart = helped && crate::scope::is_needed();
+        let apart = helped && crate::scope::is_needed()?;
         #[cfg(not(target_os = "linux"))]
         let apart = false;
         let command = |folder: Option<&Path>| {
@@ -405,22 +410,26 @@ impl List {
             }
             // Or macOS keeps hundreds of megabytes ready for it, for good, after an image that took them.
             server.env("MallocLargeCache", "0");
+            if let Some(files) = files::before() {
+                server.env(files::NAME, files.to_string());
+            }
             server
         };
         #[cfg(target_os = "macos")]
-        if helped
-            && how.from_afar
-            && how.environment.is_some()
-            && let Ok(job) = crate::login::Job::start(self.state(), &command(pane.folder.as_deref()), &path)
-        {
-            return Ok(Started::There { job, since: Instant::now() });
+        if helped && how.from_afar && how.environment.is_some() {
+            match crate::login::Job::start(self.state(), &command(pane.folder.as_deref()), &path) {
+                Ok(job) => return Ok(Started::There { job, since: Instant::now() }),
+                // Another way would come to the same, or to a shell that has no keychain for good.
+                Err(error) if is_spent(&error) => return Err(error),
+                Err(_) => {} // nobody is logged in there
+            }
         }
         let spawn = |folder: Option<&Path>| sofya_kernel::start(command(folder).stderr(log.try_clone()?));
         // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none. But not when the
         // folder is as good as ever, and whoever asks again gets a shell there.
         let server = spawn(pane.folder.as_deref())
             .or_else(|error| if is_spent(&error) { Err(error) } else { spawn(env::home_dir().as_deref()) });
-        if apart && server.is_err() {
+        if apart && server.as_ref().is_err_and(|error| !is_spent(error)) {
             return self.spawn(program, pane, how, false); // there's no systemd-run, or it can't run
         }
         let server = server.map(|server| Started::Here(server, apart.then(Instant::now)));
@@ -440,7 +449,7 @@ impl List {
     /// Writes down the conversation that somebody has there now. Its server does so too, as it goes, unless it's from
     /// before there was such a thing.
     pub fn keep_conversation(&self, number: u32) -> io::Result<()> {
-        let shell = self.process(number)?.and_then(sofya_kernel::child);
+        let shell = self.shell(number)?;
         let front = shell.and_then(sofya_kernel::foreground);
         let agent = front.and_then(|front| Some((Agent::of(front)?, front)));
         if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process)) {
@@ -451,7 +460,7 @@ impl List {
 
     /// For the next shell of a pane, before the one that it has ends.
     pub(crate) fn keep_folder(&self, number: u32, process: u32) -> io::Result<()> {
-        if let Some(folder) = sofya_kernel::child(process).and_then(sofya_kernel::cwd) {
+        if let Some(folder) = sofya_kernel::child(process)?.and_then(sofya_kernel::cwd) {
             self.edit(number, |pane| {
                 // One that isn't there now may be on a disk that comes back, and its shell began elsewhere.
                 if pane.folder.as_ref().is_none_or(|before| before.is_dir()) {

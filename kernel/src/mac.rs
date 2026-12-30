@@ -15,14 +15,21 @@ use std::{
 };
 
 /// The PID of a child of a process that still runs, or None if it has none.
-#[must_use]
-pub fn child(pid: u32) -> Option<u32> {
+///
+/// # Errors
+/// When nobody can tell now.
+pub fn child(pid: u32) -> io::Result<Option<u32>> {
     let mut found: [c_int; 16] = [0; 16];
-    let room = c_int::try_from(size_of_val(&found)).ok()?;
+    let room = c_int::try_from(size_of_val(&found)).map_err(io::Error::other)?;
     // SAFETY: it writes no more than the room there is.
-    unsafe { libc::proc_listchildpids(pid.try_into().ok()?, found.as_mut_ptr().cast(), room) };
+    let written =
+        unsafe { libc::proc_listchildpids(pid.try_into().map_err(io::Error::other)?, found.as_mut_ptr().cast(), room) };
+    let error = io::Error::last_os_error();
+    if written < 0 && error.raw_os_error() != Some(libc::ESRCH) {
+        return Err(error);
+    }
     // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
-    found.into_iter().find(|child| *child > 0)?.try_into().ok()
+    Ok(found.into_iter().find(|child| *child > 0).and_then(|child| child.try_into().ok()))
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.

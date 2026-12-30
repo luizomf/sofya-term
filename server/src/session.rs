@@ -8,6 +8,7 @@ mod taken;
 use std::{
     borrow::Cow,
     env,
+    error::Error,
     ffi::{OsStr, OsString},
     fs::File,
     hint,
@@ -21,7 +22,8 @@ use std::{
         },
     },
     path::Path,
-    thread,
+    sync::mpsc::{self, Sender},
+    thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -53,7 +55,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_panes::own_program;
+use sofya_panes::{files, own_program};
 use sofya_wire::{Colors, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status};
 
 use crate::{
@@ -106,7 +108,7 @@ const STILL: Duration = Duration::from_millis(5);
 /// What a terminal, tmux or an editor tells the programs inside it about itself; one that ends in
 /// `_` stands for all that start so. Sofya may be started from there, and none of it is true here:
 /// tmux would refuse to start, taking itself for one inside another.
-const OTHERS: [&str; 24] = [
+const OTHERS: [&str; 25] = [
     "ALACRITTY_",
     "COLORFGBG",
     "GHOSTTY_",
@@ -119,6 +121,7 @@ const OTHERS: [&str; 24] = [
     "LC_TERMINAL_VERSION",
     "MallocLargeCache", // what the window that started the server wants of it alone
     "OMXTERM_",
+    files::NAME, // the same
     "STY",
     "TERMCAP",
     "TERMINFO",
@@ -136,6 +139,8 @@ const OTHERS: [&str; 24] = [
 /// Between the end of a shell and that of its pane. A Mac that's turned off ends the two programs a few
 /// milliseconds apart, or more if it's busy, and nobody sees this wait.
 const GRACE: Duration = Duration::from_secs(3);
+/// Between two tries at what the machine, or this program, had nothing left for.
+const PAUSE: Duration = Duration::from_millis(100);
 /// For a window to come, while nothing has begun: whoever starts a server for one connects again a moment later.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
@@ -184,7 +189,9 @@ fn wait_for_the_end(listener: &UnixListener) {
         if sleep(&mut [PollFd::new(listener, PollFlags::IN)], Some(left)).is_err() {
             return;
         }
-        while listener.accept().is_ok() {}
+        if !welcome(listener, &mut vec![]) {
+            thread::sleep(PAUSE.min(left));
+        }
     }
 }
 
@@ -202,7 +209,9 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
         waiting.extend(clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
         sleep(&mut waiting, left)?;
         drop(waiting);
-        welcome(listener, clients);
+        if !welcome(listener, clients) {
+            thread::sleep(PAUSE);
+        }
         let mut found = None;
         for mut client in mem::take(clients) {
             // Only the first request: the session hears the others.
@@ -230,9 +239,14 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
     }
 }
 
-fn welcome(listener: &UnixListener, clients: &mut Vec<Client>) {
-    while let Ok((stream, _)) = listener.accept() {
-        clients.extend(Client::new(stream));
+/// Lets in whoever is at the door. False if there may be another, whom there's no file or memory for: `poll` would tell of them
+/// at once, for as long as that is so.
+fn welcome(listener: &UnixListener, clients: &mut Vec<Client>) -> bool {
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => clients.extend(Client::new(stream)),
+            Err(error) => return error.kind() == ErrorKind::WouldBlock,
+        }
     }
 }
 
@@ -240,6 +254,11 @@ fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()
     let timeout = timeout.map(|timeout| Timespec::try_from(timeout).unwrap_or_default());
     match poll(waiting, timeout.as_ref()) {
         Ok(_) | Err(Errno::INTR) => Ok(()),
+        // The kernel has no memory for it now. As if nothing happened: a shell is worth another try.
+        Err(Errno::AGAIN | Errno::NOMEM) => {
+            thread::sleep(PAUSE);
+            Ok(())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -321,6 +340,34 @@ fn pty_size(size: Size) -> pty_process::Size {
         size.cols.saturating_mul(width),
         size.rows.saturating_mul(height),
     )
+}
+
+/// A thread that is about to wait for something, for `Session::watch`.
+struct Waiter<T> {
+    /// It closes with what that waits for. The PTY may not: what a shell left running still has it.
+    over: UnixStream,
+    waits: Sender<Box<dyn FnOnce() -> T + Send>>,
+    thread: JoinHandle<Option<T>>,
+}
+
+impl<T: Send + 'static> Waiter<T> {
+    fn new() -> io::Result<Self> {
+        let (over, end) = UnixStream::pair()?;
+        let (waits, waited) = mpsc::channel::<Box<dyn FnOnce() -> T + Send>>();
+        let thread = thread::Builder::new().spawn(move || {
+            let result = waited.recv().ok().map(|wait| wait());
+            drop(end);
+            result
+        })?;
+        Ok(Self { over, waits, thread })
+    }
+}
+
+/// Where to ask its user something: a terminal, both ends of it, what they type there, and who waits for that.
+fn terminal_to_ask_in<T: Send + 'static>(size: Size) -> Outcome<(Pty, Pts, File, Waiter<T>)> {
+    let (pty, pts) = open_pty(size)?;
+    let typed = File::from(pts.as_fd().try_clone_to_owned()?);
+    Ok((pty, pts, typed, Waiter::new()?))
 }
 
 /// What `poll` found ready.
@@ -612,6 +659,8 @@ struct Session<'a> {
     search: Option<Search>,
     /// The last one ended because of that.
     too_many: bool,
+    /// Until when nobody is let in: there was nothing left for one more.
+    shut_until: Option<Instant>,
     /// For those who don't look.
     watched: Watched,
     talk: Talk,
@@ -707,6 +756,7 @@ impl<'a> Session<'a> {
             next_picture: None,
             search: None,
             too_many: false,
+            shut_until: None,
             watched: Watched::default(),
             talk: Talk::default(),
             kept,
@@ -722,8 +772,13 @@ impl<'a> Session<'a> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
         self.tty = tty_name(&pts);
-        let mut child = match program(command, self.kept).spawn(pts) {
-            Ok(child) => child,
+        // Whoever waits for it comes first: with nothing left to wait with, a shell that began would end with this server.
+        let started = Waiter::new().map_err(Into::into).and_then(|waiter| {
+            let child = files::as_before(|| program(command, self.kept).spawn(pts))?;
+            Ok::<_, Box<dyn Error>>((waiter, child))
+        });
+        let (waiter, mut child) = match started {
+            Ok(started) => started,
             Err(error) if command.is_empty() => {
                 // Or the window would only see that it's over, as when a shell ends well.
                 let reason = format!("{name} didn't start: {error}");
@@ -740,7 +795,7 @@ impl<'a> Session<'a> {
         self.leader = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
         self.fronts = [self.leader, None];
         self.watched.stir();
-        let status = self.watch(listener, move || child.wait())??;
+        let status = self.watch(listener, waiter, move || child.wait())??;
         if !command.is_empty() {
             let code = status.code().or_else(|| status.signal().map(|signal| 128 + signal));
             self.turn.end(code.unwrap_or(NOT_FOUND), Instant::now());
@@ -760,7 +815,16 @@ impl<'a> Session<'a> {
     /// to want it again or to be done with it. A tab that closed by itself would take the reason
     /// along, and a Mac that just started may have no network yet for an ssh. Returns where to run it.
     fn ask(&mut self, listener: &UnixListener, trouble: &str) -> Outcome<Option<Pts>> {
-        let (pty, pts) = open_pty(self.size)?;
+        // Without a terminal nobody could answer, and all that's on the screen would go with this.
+        let (pty, pts, mut typed, waiter) = loop {
+            match terminal_to_ask_in(self.size) {
+                Ok(found) => break found,
+                Err(error) => {
+                    eprintln!("there's nothing to ask in yet: {error}");
+                    thread::sleep(PAUSE * 10);
+                }
+            }
+        };
         self.pty = pty;
         (self.askers, self.taken) = ([None; REPORTS.len()], Taken::default()); // they were on the other one
         self.tty = tty_name(&pts);
@@ -773,8 +837,8 @@ impl<'a> Session<'a> {
         self.terminal.vt_write(format!("\r\n{trouble}. {question}\r\n").as_bytes());
         self.stale = true;
         // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
-        let mut typed = File::from(pts.as_fd().try_clone_to_owned()?);
-        let next = self.watch(listener, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))?;
+        let next =
+            self.watch(listener, waiter, move || matches!(typed.read(&mut [0; 1024]), Ok(1..)).then_some(pts))?;
         if next.is_some() {
             self.turn.restart(Instant::now());
         }
@@ -785,17 +849,12 @@ impl<'a> Session<'a> {
     fn watch<T: Send + 'static>(
         &mut self,
         listener: &UnixListener,
+        Waiter { over, waits, thread }: Waiter<T>,
         wait: impl FnOnce() -> T + Send + 'static,
     ) -> Outcome<T> {
-        // Its end closes with the shell. The PTY may not: what the shell left running still has it.
-        let (over, end) = UnixStream::pair()?;
-        let waiter = thread::spawn(move || {
-            let result = wait();
-            drop(end);
-            result
-        });
+        let _ = waits.send(Box::new(wait)); // it's there until it has one
         self.run(listener, &over)?;
-        waiter.join().map_err(|_| "the shell could not be waited for".into())
+        thread.join().ok().flatten().ok_or_else(|| "the shell could not be waited for".into())
     }
 
     /// Until the shell ends, or closes its terminal.
@@ -804,8 +863,8 @@ impl<'a> Session<'a> {
         self.serve(&vec![true; self.clients.len()]);
         loop {
             let Ready { shell, over, door, clients } = self.sleep(listener, over)?;
-            if door {
-                welcome(listener, &mut self.clients);
+            if door && !welcome(listener, &mut self.clients) {
+                self.shut_until = Some(Instant::now() + PAUSE);
             }
             self.serve(&clients);
             if shell && !self.listen(&mut buffer)? {
@@ -834,8 +893,11 @@ impl<'a> Session<'a> {
     fn sleep(&self, listener: &UnixListener, over: &UnixStream) -> Outcome<Ready> {
         let mut shell = PollFlags::IN;
         shell.set(PollFlags::OUT, !self.outgoing.is_empty() && !self.outgoing.waits());
+        let shut = self.shut_until.map(|until| until.saturating_duration_since(Instant::now()));
+        let shut = shut.filter(|left| !left.is_zero());
+        let door = if shut.is_none() { PollFlags::IN } else { PollFlags::empty() };
         let mut waiting =
-            vec![PollFd::new(&self.pty, shell), PollFd::new(over, PollFlags::IN), PollFd::new(listener, PollFlags::IN)];
+            vec![PollFd::new(&self.pty, shell), PollFd::new(over, PollFlags::IN), PollFd::new(listener, door)];
         waiting.extend(self.clients.iter().map(|client| PollFd::new(&client.stream, client.waiting_for())));
         let due = self.stale && self.clients.iter().any(Client::ready);
         let frame = due.then(|| self.wait_for_frame());
@@ -859,6 +921,7 @@ impl<'a> Session<'a> {
                 .chain(picture)
                 .chain(search)
                 .chain(self.wait_for_commands())
+                .chain(shut)
                 .min(),
         )?;
         let gone = PollFlags::HUP | PollFlags::ERR;

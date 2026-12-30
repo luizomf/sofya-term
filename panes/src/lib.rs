@@ -8,6 +8,7 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod conversation;
+pub mod files;
 mod list;
 #[cfg(target_os = "macos")]
 mod login;

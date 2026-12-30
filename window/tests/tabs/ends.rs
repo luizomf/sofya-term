@@ -100,7 +100,7 @@ fn a_line_typed_into_a_shell_that_has_yet_to_read_it_runs_though_its_tab_closed(
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(3)); // it's new no more
-    let shell = app.list.process(2).unwrap().and_then(sofya_kernel::child).unwrap();
+    let shell = app.list.process(2).unwrap().and_then(|server| sofya_kernel::child(server).unwrap()).unwrap();
     let ran = app.folder.join("ran");
     signal("-STOP", shell);
     app.say(&format!("text : > {}", ran.display()));

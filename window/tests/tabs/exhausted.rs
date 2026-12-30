@@ -1,5 +1,7 @@
 //! What the app does when it may open no more files, or only a few: a window that it can't look at is no window that ended.
 
+use rustix::process::{Resource, getrlimit};
+
 use super::{far::until, *};
 
 impl App {
@@ -153,4 +155,23 @@ fn a_tab_of_another_machine_stays_too() {
     app.press("19 2", "command");
     assert_eq!(app.place(), there.home());
     assert_eq!((app.tabs(), there.list.process(1).unwrap()), (tabs.map(Into::into).to_vec(), server));
+}
+
+#[test]
+fn the_app_has_room_for_many_windows_and_a_shell_in_it_what_it_would_have_elsewhere() {
+    let mut app = App::open("room");
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    let own = getrlimit(Resource::Nofile);
+    let told = |file: PathBuf| {
+        let read = || fs::read_to_string(&file).unwrap_or_default().trim().to_owned();
+        until("a number", || !read().is_empty(), String::new);
+        read()
+    };
+    app.say("limit");
+    let least = own.maximum.map_or(10240, |maximum| maximum.min(10240));
+    assert!(told(app.folder.join("limit")).parse::<u64>().unwrap() >= least);
+    let shell = app.folder.join("shell");
+    app.say(&format!("text ulimit -Sn > {}", shell.display()));
+    assert_eq!(told(shell), own.current.map_or_else(|| "unlimited".into(), |files| files.to_string()));
 }

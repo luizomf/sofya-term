@@ -5,14 +5,20 @@
 //! logind was told to end that too (`KillUserProcesses`). Then what goes on is only what the user's own systemd has, if that
 //! goes on itself: for a user who lingers.
 
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fs, io, path::Path, process::Command};
 
 /// Where logind has a file for each user who lingers.
 const LINGERS: &str = "/var/lib/systemd/linger";
 
 /// Whether a server needs one here.
-pub fn is_needed() -> bool {
-    fs::read_to_string("/proc/self/cgroup").is_ok_and(|group| is_of_user(&group) || is_of_login(&group) && lingers())
+///
+/// # Errors
+/// When nobody can tell now: without one its shell could end with somebody else's program.
+pub fn is_needed() -> io::Result<bool> {
+    match fs::read_to_string("/proc/self/cgroup") {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        group => group.map(|group| is_of_user(&group) || is_of_login(&group) && lingers()),
+    }
 }
 
 fn lingers() -> bool {

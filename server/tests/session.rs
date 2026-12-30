@@ -27,6 +27,8 @@ use sofya_wire::{
 
 #[path = "session/echo.rs"]
 mod echo;
+#[path = "session/files.rs"]
+mod files;
 #[path = "session/killed.rs"]
 mod killed;
 #[cfg(target_os = "linux")]

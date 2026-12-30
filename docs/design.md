@@ -55,6 +55,9 @@ asleep when nobody has its lock. Anything else that goes wrong, with no files le
 known, and whoever asked tries again or says why. The app keeps a few files open for nothing, for the question before it quits: macOS can't
 make one without.
 
+The app and the servers ask for more files than a program usually has, and the server starts the shell with as many as there were before
+(`SOFYA_FILES`, which the shell doesn't get).
+
 A Mac that shuts down ends the shell and its server a moment apart, and many programs then say that they did well.
 So a server whose shell ended marks the pane, which is gone for everybody at once, and deletes the file 3 seconds later. If it's
 made to end before that, the pane is there again, asleep. An `exit` typed just before the Mac shuts down comes

@@ -93,7 +93,13 @@ impl Home {
 
     /// Until its shell is back at its prompt, which on a busy machine is a while after what it ran has left a file.
     fn until_it_waits(&self, pane: u32) {
-        until(|| self.list.process(pane).unwrap().and_then(sofya_kernel::child).is_some_and(sofya_kernel::takes_keys));
+        until(|| {
+            self.list
+                .process(pane)
+                .unwrap()
+                .and_then(|server| sofya_kernel::child(server).unwrap())
+                .is_some_and(sofya_kernel::takes_keys)
+        });
     }
 
     fn is_awake(&self, pane: u32) -> bool {
