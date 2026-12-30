@@ -46,6 +46,8 @@ const SIZE: [u16; 2] = [80, 24];
 /// Whoever typed the command, who has the terminal after it. A Mac takes it from everybody once the first program in it is gone.
 const SHELL: &str =
     r#"sh -c 'echo $$ > "$OUTER.pid"; exec "$0" "$@"' "$0" "$@"; echo $? > "$OUTER.code"; exec sleep 1000"#;
+/// One that every system has. A new Ubuntu has no other, and without it `less` takes a letter with an accent for no text.
+const LANG: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
 /// Nobody's defaults, so that whoever takes them for their own shows it.
 const FOREGROUND: Rgb = [201, 202, 203];
 const BACKGROUND: Rgb = [21, 22, 33];
@@ -91,7 +93,7 @@ impl Home {
             ("HOME", self.folder.as_os_str()),
             ("SHELL", "/bin/sh".as_ref()),
             ("PATH", path.as_os_str()),
-            ("LANG", "en_US.UTF-8".as_ref()),
+            ("LANG", LANG.as_ref()),
             ("HISTFILE", "/dev/null".as_ref()), // or it writes one while the folder goes
             ("PS1", "$ ".as_ref()),
             ("SOFYA_STATE_DIR", self.folder.as_os_str()),
