@@ -656,13 +656,16 @@ def send_there(desk: Desk) -> None:
 
 
 def put_there(desk: Desk) -> None:
-    """A machine that has no Sofya gets it with a yes, which isn't what Enter says."""
+    """A machine that has no Sofya gets it with a word, which no line that was for a shell is."""
     bare = desk.home / "bare"
     bare.mkdir()
     ssh = desk.home / "bin/ssh"
     before = ssh.read_text()
     ssh.write_text(BARE.format(desk.home))
-    for keys, answer in (((ENTER,), "no"), ((ESCAPE,), "no"), ((DOWN, ENTER), "yes")):
+    word = [KEYS[letter] for letter in "install"]
+    noes = [[KEYS[key] for key in f"{line}\n"] for line in ("", "ps", "yes", "sofya", "install sofya")]
+    noes += [ESCAPE], [TAB, ENTER], [DOWN, ENTER], [*word, ESCAPE]
+    for keys, answer in (*((one, "no") for one in noes), ([*word, ENTER], "yes")):
         asks = desk.run(str(PROGRAMS / "sofya"), "--host", "bare")
         desk.until("it asks before it puts anything there", lambda: desk.windows("kdialog"))
         time.sleep(0.7)

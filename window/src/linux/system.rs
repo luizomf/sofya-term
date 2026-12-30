@@ -19,7 +19,7 @@ use std::{
     fs,
     io::{self, IsTerminal as _},
     path::PathBuf,
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Output, Stdio},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, PoisonError,
         mpsc::{SendError, sync_channel},
@@ -299,43 +299,40 @@ pub fn show_error(error: &str) {
 /// Asks, and waits for one of these answers. Enter is the first, and Escape none of them. It's the desktop's own box,
 /// by the program that it has for scripts.
 pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
-    show(question, details, answers, false)
-}
-
-/// The same. In one that `comes_by_itself` Enter is a no too.
-fn show(question: &str, details: &str, answers: &[&str], comes_by_itself: bool) -> Option<usize> {
     let [yes, others @ ..] = answers else { return None };
     let text = format!("{question}\n\n{details}");
     let mut kde = Command::new("kdialog");
     kde.args(["--title", "Sofya", "--yes-label", yes]);
     match others {
-        // Enter is the first button in each of its boxes. With the no there a yes would be the code 1, and so is an error, as an
-        // option that it doesn't know. So it's a list, and it prints what was chosen.
-        [] if comes_by_itself => kde.arg("--menu"),
         [] => kde.args(["--no-label", "Cancel", "--yesno"]),
         [no, ..] => kde.args(["--no-label", no, "--yesnocancel"]),
     };
-    kde.arg(plain(&text)).args(comes_by_itself.then_some(["no", "Not Now", "yes", yes]).into_iter().flatten());
+    kde.arg(plain(&text));
     let mut gnome = Command::new("zenity");
     gnome.args(["--question", "--no-markup", "--title", "Sofya", "--ok-label", yes, "--cancel-label", "Cancel"]);
-    gnome.args(comes_by_itself.then_some("--default-cancel"));
     gnome.args(others.iter().flat_map(|other| ["--extra-button", other])).arg("--text").arg(text);
-    // Each on the desktop that it's of, first.
-    let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
-    let boxes = if is_kde { [kde, gnome] } else { [gnome, kde] };
-    for mut one in boxes {
-        let Ok(done) = sofya_kernel::output(&mut one) else { continue }; // it isn't here
-        let said = String::from_utf8_lossy(&done.stdout);
-        let other = others.iter().position(|other| said.trim() == *other).map(|index| index + 1);
-        return match done.status.code() {
-            Some(0) if comes_by_itself && one.get_program() == "kdialog" => (said.trim() == "yes").then_some(0),
-            Some(0) => Some(0),
-            Some(1) if one.get_program() == "kdialog" && !others.is_empty() => Some(1),
-            _ => other,
-        };
+    let (is_kde, done) = first_here(kde, gnome)?;
+    match done.status.code() {
+        Some(0) => Some(0),
+        Some(1) if is_kde && !others.is_empty() => Some(1),
+        _ => {
+            let said = String::from_utf8_lossy(&done.stdout);
+            others.iter().position(|other| said.trim() == *other).map(|index| index + 1)
+        }
     }
-    show_error("Nothing was done: to ask first, Sofya needs kdialog or zenity.");
-    None
+}
+
+/// What the box says of the first of these two that is here, the one of this desktop before the other, and whether it's KDE's.
+fn first_here(kde: Command, gnome: Command) -> Option<(bool, Output)> {
+    let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
+    let boxes = if is_kde { [(true, kde), (false, gnome)] } else { [(false, gnome), (true, kde)] };
+    let mut answers =
+        boxes.into_iter().filter_map(|(is_kde, mut one)| Some((is_kde, sofya_kernel::output(&mut one).ok()?)));
+    let answer = answers.next();
+    if answer.is_none() {
+        show_error("Nothing was done: to ask first, Sofya needs kdialog or zenity.");
+    }
+    answer
 }
 
 /// Qt takes a text for HTML when it looks like that.
@@ -355,11 +352,44 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
     false
 }
 
-/// Asks something that comes by itself, maybe in the middle of what its user types, so Enter is a no. `tell` gets whether it's a yes,
-/// once there's an answer.
-pub fn offer(question: &str, details: &str, yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
-    let [question, details, yes] = [question, details, yes].map(ToOwned::to_owned);
-    thread::spawn(move || tell(show(&question, &details, &[&yes], true).is_some()));
+/// What a yes is, for what comes by itself.
+const WORD_FOR_YES: &str = "install";
+/// The boxes with a line to write in are as wide as their text.
+const WIDEST: usize = 90;
+
+/// Asks something that comes by itself, maybe in the middle of what its user types. In both desktops some keys lead from any button to
+/// the next, as an arrow or a Tab, and then Enter is a yes. So it has no button for that: a yes is a word, which no line for a shell is,
+/// and all the rest is a no, an error too. `tell` gets whether it's a yes, once there's an answer.
+pub fn offer(question: &str, details: &str, _yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
+    let text = wrapped(&format!("{question}\n\n{details}\n\nTo put it there, write {WORD_FOR_YES} here:"));
+    let mut kde = Command::new("kdialog");
+    kde.args(["--title", "Sofya", "--inputbox"]).arg(plain(&text));
+    let mut gnome = Command::new("zenity");
+    gnome.args(["--entry", "--title", "Sofya", "--text"]).arg(text);
+    thread::spawn(move || {
+        let done = first_here(kde, gnome);
+        tell(done.is_some_and(|(_, done)| {
+            done.status.success() && String::from_utf8_lossy(&done.stdout).trim().eq_ignore_ascii_case(WORD_FOR_YES)
+        }));
+    });
+}
+
+fn wrapped(text: &str) -> String {
+    let mut lines = vec![];
+    for line in text.split('\n') {
+        let mut wide = 0;
+        let mut words = String::new();
+        for word in line.split(' ') {
+            let more = word.chars().count() + 1;
+            if wide > 0 {
+                words.push(if wide + more > WIDEST { '\n' } else { ' ' });
+            }
+            wide = if wide + more > WIDEST { more } else { wide + more };
+            words.push_str(word);
+        }
+        lines.push(words);
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -367,6 +397,16 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::*;
+
+    #[test]
+    fn a_text_is_no_wider_than_its_box() {
+        assert_eq!(wrapped("two words\n\nand more"), "two words\n\nand more");
+        let long = format!("{}\n\nend", ["word"; 40].join(" "));
+        let text = wrapped(&long);
+        assert!(text.lines().all(|line| line.len() <= WIDEST), "{text}");
+        assert_eq!(text.replace("d\nw", "d w"), long);
+        assert!(text.lines().next().unwrap().len() > WIDEST - 5);
+    }
 
     #[test]
     fn what_takes_its_time_is_told_later_and_once() {

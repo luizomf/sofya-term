@@ -277,8 +277,8 @@ no package, and nothing runs there before you open a window. What goes there are
 or ARM. They came with the app, and a newer app brings newer ones once it goes there, without asking again. What runs keeps the one that
 it began with. [What that yes means](permissions.md#sofya-on-another-machine).
 
-- The question may come while you type something else, so Enter is a no, as Escape is. The yes takes a click, or `Command Enter`. On KDE it's a list,
-  where you choose it.
+- The question may come while you type something else, so Enter is a no, as Escape is. The yes takes a click, or `Command Enter`. On Linux keys go from
+  one button to the next, so there you write `install` in the box, and whatever else is in it is a no.
 - It comes when you typed `sofya` in an ssh of a tab of here, letter by letter, and the shell there knows of none. A paste or a line of the
   history doesn't count, as [below](#where-you-typed-it).
 - The app goes there by itself, by the same ssh, to look and to put it there. That takes a key, as nobody would see a question for a password. Where
