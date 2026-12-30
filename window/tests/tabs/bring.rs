@@ -263,7 +263,7 @@ fn hold(app: &App, program: &str) -> PathBuf {
     let (file, go) = (app.folder.join("far/bin").join(program), app.folder.join("go"));
     let line = fs::read_to_string(&file).unwrap().replacen("#!/bin/sh\n", "", 1);
     let turn = sofya_kernel::alone();
-    fs::write(&file, format!("#!/bin/sh\nuntil [ -e {} ]; do sleep 0.05; done\n{line}", go.display())).unwrap();
+    fs::write(&file, format!("#!/bin/sh\n{}\n{line}", late::until_there_is(&go))).unwrap();
     drop(turn);
     go
 }

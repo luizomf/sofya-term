@@ -3,6 +3,7 @@
 
 use super::{
     far::{Machine, until},
+    late::until_there_is,
     *,
 };
 
@@ -88,11 +89,7 @@ fn a_far_tab_on_its_way_back_when_the_app_quits_can_still_be_brought_back() {
     app.open_again(); // and nobody goes to that machine
     app.until_the_shell_answers();
     let [asked, go] = ["asked-for", "go"].map(|name| app.folder.join(name));
-    there.take_over(&format!(
-        ": > {}; until [ -e {} ]; do sleep 0.05; done; exec $REAL \"$@\"",
-        asked.display(),
-        go.display()
-    ));
+    there.take_over(&format!(": > {}; {}; exec $REAL \"$@\"", asked.display(), until_there_is(&go)));
     app.reopen_tab();
     until("the machine is asked", || asked.exists(), String::new);
     app.quit();
@@ -125,11 +122,7 @@ fn a_far_tab_on_its_way_back_is_there_once_though_a_window_opens_meanwhile() {
     let (mut app, there, tabs) = open("dock");
     close_both(&mut app, &there, &tabs);
     let [asked, go] = ["asked-for", "go"].map(|name| app.folder.join(name));
-    there.take_over(&format!(
-        ": > {}; until [ -e {} ]; do sleep 0.05; done; exec $REAL \"$@\"",
-        asked.display(),
-        go.display()
-    ));
+    there.take_over(&format!(": > {}; {}; exec $REAL \"$@\"", asked.display(), until_there_is(&go)));
     app.say("without-window t shift+command");
     until("the machine is asked", || asked.exists(), String::new);
     app.say("without-window dock");

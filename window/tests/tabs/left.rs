@@ -4,7 +4,7 @@
 use std::io;
 
 use super::{
-    far::{Machine, until},
+    far::{Machine, below, until},
     *,
 };
 
@@ -82,7 +82,9 @@ fn nor_does_it_when_it_was_left_for_the_ssh_that_led_there() {
     app.leave_session();
     app.until("back in the ssh", &[&here, &format!("{here}-2")], 2);
     assert_eq!(app.place(), there.home());
+    let shell = sofya_kernel::child(app.list.process(2).unwrap().unwrap()).unwrap().unwrap();
     app.say("text exit");
+    until("what's typed is for the shell again", || below(shell).is_empty(), String::new);
     app.until_the_shell_answers();
     app.until("the ssh ended", &[&here, &format!("{here}-2")], 2);
     app.say("text exit");

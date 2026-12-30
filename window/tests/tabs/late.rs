@@ -53,6 +53,12 @@ impl Drop for Held {
     }
 }
 
+/// For a shell, which leaves if the folder goes first, or it would wait for as long as the machine is on.
+pub fn until_there_is(file: &Path) -> String {
+    let folder = file.parent().unwrap().display();
+    format!("until [ -e {} ]; do [ -d {folder} ] || exit; sleep 0.05; done", file.display())
+}
+
 /// Each `sofya` that a machine begins from now on waits until this goes.
 pub struct Gate([PathBuf; 2]);
 
@@ -60,9 +66,10 @@ impl Gate {
     /// Only for those with this word among theirs.
     pub(super) fn new(app: &App, there: &Machine, word: &str) -> Self {
         let files = ["asked-for", "go"].map(|name| app.folder.join(name));
-        let [asked, go] = files.each_ref().map(|file| file.display());
+        let asked = files[0].display();
         there.take_over(&format!(
-            "case \"$*\" in *{word}*) : > {asked}; until [ -e {go} ]; do sleep 0.05; done;; esac; exec $REAL \"$@\""
+            "case \"$*\" in *{word}*) : > {asked}; {};; esac; exec $REAL \"$@\"",
+            until_there_is(&files[1])
         ));
         Self(files)
     }

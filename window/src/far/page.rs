@@ -369,7 +369,10 @@ mod tests {
     }
 
     fn knock(here: &str, port: u16) -> io::Result<BufReader<TcpStream>> {
+        // Or an ssh that starts meanwhile has a copy of it on a Mac, and it stays open after this let go of it.
+        let turn = sofya_kernel::alone();
         let to = TcpStream::connect(format!("{here}:{port}"))?;
+        drop(turn);
         to.set_read_timeout(Some(Duration::from_secs(10)))?;
         Ok(BufReader::new(to))
     }
