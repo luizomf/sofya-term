@@ -778,7 +778,8 @@ fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
 /// Without `-t`, the session that somebody was in last, and not the one where this was typed. A session where
 /// nobody was yet comes after the others.
 fn attach(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse_alone("attach-session", arguments, "", "t")?;
+    // `-d` is a habit from tmux, where others may stay in the window: here the last to come always has it alone.
+    let given = parse_alone("attach-session", arguments, "d", "t")?;
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
     if is_from_afar() && !is_called_from_afar() {

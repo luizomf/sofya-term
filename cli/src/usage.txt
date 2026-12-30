@@ -22,7 +22,8 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
     attach, attach-session [-t WINDOW]        shows it; alone, the last session you were in; also switchc, switch-client
                                               (a tab that is only a terminal comes after any session).
                                               A terminal that isn't Sofya's shows the window itself, as tmux does:
-                                              Control B d leaves it, and Control B ? has the other keys
+                                              Control B d leaves it, and Control B ? has the other keys.
+                                              With tmux's -d too: the last to come has the window alone
     rename, rename-session [-t SESSION] NAME
     renamew, rename-window [-t WINDOW] NAME   an empty one goes back to what runs there
     swapw, swap-window  [-s WINDOW] [-t WINDOW]   they change places, and you stay in the one where you are

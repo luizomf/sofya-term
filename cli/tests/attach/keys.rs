@@ -58,7 +58,28 @@ fn no_key_typed_before_the_question_answers_it() {
     outer.say(b"\x1b[200~rm one\nrm two\n\x1b[201~y");
     outer.until("why nothing came of it", |outer| outer.words().contains("nothing was pasted"));
     outer.say(b" z");
-    assert_eq!(home.wait_for("typed", |said| said.ends_with('z')), "yz", "the first only takes the words away");
+    assert_eq!(
+        home.wait_for("typed", |said| said.ends_with('z')),
+        "y z",
+        "nobody asked for the words, and none is lost"
+    );
+}
+
+/// It ended by itself in the middle of a line, and the next one may have a question where any key says yes.
+#[test]
+fn what_was_typed_for_a_window_that_ended_is_not_for_the_next() {
+    let home = Home::new("next");
+    home.open("a", &["/bin/sh", "-c", LISTENS]);
+    home.wait_until("it listens", || home.folder.join("listens").exists());
+    let pane = home.open("b", &["/bin/sh", "-c", "echo there; exec cat"]);
+    home.list.visit(1).unwrap();
+    let mut outer = home.attach("b", SIZE);
+    outer.see("there");
+    assert!(home.list.sleep(pane).unwrap());
+    outer.say(b"yes\r");
+    outer.see("ready");
+    outer.say(b"z");
+    assert_eq!(home.wait_for("typed", |said| said.ends_with('z')), "z");
 }
 
 #[test]

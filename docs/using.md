@@ -409,7 +409,8 @@ The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, 
 | `?` | these keys |
 
 **A window shows in one place at a time,** since it has one size. The last to come has it. The other says *open in another window*, and Enter
-there brings it back. When a window ends or sleeps, you go to the last one you were in that is awake, or else back to your shell.
+there brings it back. When a window ends or sleeps, you go to the last one you were in that is awake and shows nowhere
+else, or else back to your shell.
 
 **What you select with the mouse** goes to the clipboard of the machine where you sit, if the terminal takes it (OSC 52). Ghostty, kitty,
 WezTerm and Windows Terminal do, and iTerm2 once its settings allow it. Terminal.app doesn't: hold `Fn` there, and select as if nothing had

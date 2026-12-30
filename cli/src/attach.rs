@@ -28,7 +28,7 @@ use rustix::{
 };
 use sofya_kernel::{Signal, Signals};
 use sofya_panes::{List, Pane, address, back, last, readable, session, sessions};
-use sofya_wire::{Act, Button, Frame, Inbox, Key, Pointer, Reply, Request, Scroll, Scrolled, Size, pack};
+use sofya_wire::{Act, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, pack};
 
 use crate::{
     Failure, check_read,
@@ -127,7 +127,9 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         question: None,
         pasted: false,
         said: None,
+        copied: None,
         scrolled: Scrolled::default(),
+        looks_back: false,
         pointer: None,
         pressed: None,
         rang: None,
@@ -171,6 +173,8 @@ struct Link {
     is_shown: bool,
     /// A program has the alternate screen.
     is_whole: bool,
+    /// It says when it looks back, which older ones don't.
+    tells_scroll: bool,
 }
 
 impl Link {
@@ -190,8 +194,16 @@ impl Link {
         let version = list.version(number)?;
         let version = version.ok_or_else(|| format!("%{number} was opened by a Sofya that this one can't talk to"))?;
         stream.set_nonblocking(true)?;
-        let is_whole = false;
-        let mut link = Self { pane, name, stream, inbox: Inbox::default(), out: vec![], is_shown: false, is_whole };
+        let mut link = Self {
+            pane,
+            name,
+            stream,
+            inbox: Inbox::default(),
+            out: vec![],
+            is_shown: false,
+            is_whole: false,
+            tells_scroll: version >= SCROLLED,
+        };
         // The last one says that each screen will be told of when it's taken, and has to come before the first.
         for request in [Request::Hello(version), Request::Watch, Request::Seen] {
             link.ask(&request);
@@ -281,9 +293,13 @@ struct Client<'a> {
     question: Option<Question>,
     /// Nobody pressed a key since the last paste.
     pasted: bool,
-    /// What the user asked for or did wrong, until the next key.
+    /// What there is to know, until the next key, which is for the window all the same.
     said: Option<String>,
+    /// For the clipboard, once the terminal took what went before. Only the last: a program may copy all the time.
+    copied: Option<String>,
     scrolled: Scrolled,
+    /// Its user began to look back, by a key, in one whose server doesn't tell.
+    looks_back: bool,
     /// The cell where the mouse is.
     pointer: Option<[u16; 2]>,
     /// The last time that the left button went down.
@@ -293,6 +309,8 @@ struct Client<'a> {
 
 /// What a `y` does, and any other key doesn't.
 enum Question {
+    /// Nothing: it's a list that somebody asked for, and any key takes it away.
+    List(String),
     /// Pastes it, though it would run.
     Paste(String),
     Sleep(u32),
@@ -364,7 +382,7 @@ impl Client<'_> {
             self.terminal.parser.due(),
             self.resized.map(|since| since + SETTLED),
             self.owed.filter(|_| !self.is_late()).map(|since| since + SILENCE),
-            self.asked.front().filter(|_| self.stale).map(|since| *since + LOST),
+            self.asked.front().filter(|_| self.has_news()).map(|since| *since + LOST),
             (self.terminal.answers && self.place != Place::Away).then(|| self.beat()),
         ];
         let left = due.into_iter().flatten().min().map(|due| due.saturating_duration_since(now));
@@ -393,7 +411,7 @@ impl Client<'_> {
             self.stale = true;
         }
         self.stale |= self.owed.is_some_and(|_| self.is_late());
-        if self.stale && self.asked.front().is_some_and(|asked| now >= *asked + LOST) {
+        if self.has_news() && self.asked.front().is_some_and(|asked| now >= *asked + LOST) {
             self.asked.clear();
         }
         if self.terminal.answers && self.place != Place::Away && now >= self.beat() {
@@ -408,6 +426,11 @@ impl Client<'_> {
                 self.heard = now;
             }
         }
+    }
+
+    /// Something waits to be written.
+    const fn has_news(&self) -> bool {
+        self.stale || self.copied.is_some()
     }
 
     fn is_late(&self) -> bool {
@@ -458,6 +481,7 @@ impl Client<'_> {
                 let what = if lines == 1 { "this line" } else { &format!("these {lines} lines") };
                 return Some(format!("the program there would run {what}\ny pastes, any other key doesn't"));
             }
+            Some(Question::List(list)) => return Some(list.clone()),
             Some(Question::Sleep(_)) => return Some("its shell ends, and the window stays\ny puts it to sleep".into()),
             Some(Question::End(_)) => return Some("its shell ends, and the window goes for good\ny ends it".into()),
             None => {}
@@ -471,18 +495,20 @@ impl Client<'_> {
     /// waits for anything else than that, or an answer, would wait for good.
     fn show_what_fits(&mut self) -> io::Result<()> {
         self.terminal.flush()?;
-        if self.terminal.is_ready() {
-            self.paint();
+        if self.terminal.is_ready() && self.has_news() && self.asked.len() < UNANSWERED {
+            self.copy();
+            if mem::take(&mut self.stale) {
+                self.paint();
+            }
+            if self.on_the_way > HANDFUL && self.terminal.answers {
+                self.question();
+            }
             self.terminal.flush()?;
         }
         Ok(())
     }
 
     fn paint(&mut self) {
-        if !self.stale || self.asked.len() >= UNANSWERED {
-            return;
-        }
-        self.stale = false;
         let notice = self.notice();
         // One of another size is from before the last change, and the next one is on its way. Nobody else sends one.
         let fits =
@@ -502,9 +528,6 @@ impl Client<'_> {
         self.on_the_way += bytes.len();
         self.terminal.write(&bytes);
         self.terminal.has_cursor_color |= self.painter.has_colored_cursor();
-        if self.on_the_way > HANDFUL && self.terminal.answers {
-            self.question();
-        }
         for _ in 0..mem::take(&mut self.unseen) {
             self.link.ask(&Request::Seen);
         }
@@ -532,7 +555,7 @@ impl Client<'_> {
                 Reply::Taken => (self.place, self.stale, self.owed) = (Place::Taken, true, None),
                 Reply::Status(status) => self.link.is_shown = status.shown,
                 Reply::Alternate(is_whole) => self.link.is_whole = is_whole,
-                Reply::Clipboard(text) => self.copy(&text),
+                Reply::Clipboard(text) if text.len() <= LONGEST_COPY => self.copied = Some(text),
                 Reply::Risky(text) if self.pasted => (self.question, self.stale) = (Some(Question::Paste(text)), true),
                 // Their next keys would be the answer.
                 Reply::Risky(_) => self.say("nothing was pasted: each line would have run, and you went on typing"),
@@ -565,29 +588,36 @@ impl Client<'_> {
     }
 
     /// The terminal has the clipboard of whoever looks at it.
-    fn copy(&mut self, text: &str) {
-        if !text.is_empty() && text.len() <= LONGEST_COPY {
+    fn copy(&mut self) {
+        if let Some(text) = self.copied.take().filter(|text| !text.is_empty()) {
             let text = in_base64(text.as_bytes());
             self.on_the_way += text.len();
             self.terminal.write(format!("\x1b]52;c;{text}\x1b\\").as_bytes());
         }
     }
 
-    /// The shell ended, or sleeps: to where its user was last, of what is awake. The end if that's nowhere.
+    /// The shell ended, or sleeps: to where its user was last, of what is awake and shows nowhere, since they may be typing in that
+    /// one. The end if that's nowhere, or if this one didn't show here any more: then its user is elsewhere too.
     fn go_elsewhere(&mut self) -> Result<Option<End>, Failure> {
-        let own = self.link.pane.clone();
+        let (own, place) = (self.link.pane.clone(), self.place);
         let late = Instant::now() + BACK;
         // Another shell may take its place in a moment. That's for whoever ended this one to do: `is_awake` also says yes while nobody
         // can tell, and a shell from here would come before the one that they wanted.
         while !self.sends_to_sleep && !self.list.is_gone(own.number) && Instant::now() < late {
-            if self.list.is_awake(own.number) && self.try_to_go(own.number, false).is_ok() {
+            if self.list.is_awake(own.number) && self.follow(own.number, false).is_ok() {
+                if place == Place::Shown {
+                    self.attach();
+                }
                 return Ok(None);
             }
             thread::sleep(MOMENT);
         }
-        let mut panes = in_sight(self.list.read()?);
-        while let Some(next) = back::after(&panes, &own, |_| true, |pane| self.list.is_awake(pane)) {
-            if self.try_to_go(next, false).is_ok() {
+        let mut panes = if place == Place::Shown { in_sight(self.list.read()?) } else { vec![] };
+        let is_free = |pane| self.list.status_within(pane, BACK).is_ok_and(|status| status.is_some_and(|it| !it.shown));
+        while let Some(next) = back::after(&panes, &own, |_| true, is_free) {
+            if self.follow(next, false).is_ok() {
+                self.attach();
+                self.drop_typed()?;
                 return Ok(None);
             }
             panes.retain(|pane| pane.number != next);
@@ -595,12 +625,23 @@ impl Client<'_> {
         Ok(Some(if self.list.is_gone(own.number) { End::Over } else { End::Asleep }))
     }
 
-    fn try_to_go(&mut self, pane: u32, wakes: bool) -> Result<(), Failure> {
+    /// What was typed for a window that's gone isn't for the next one, where an Enter may be a yes.
+    fn drop_typed(&mut self) -> Result<(), Failure> {
+        for input in self.terminal.read()? {
+            if let Input::Answer(answer) = input {
+                self.learn(&answer);
+            }
+        }
+        Ok(())
+    }
+
+    /// Hears another window from now on, and leaves it where it shows.
+    fn follow(&mut self, pane: u32, wakes: bool) -> Result<(), Failure> {
         self.link = Link::to(self.list, pane, wakes)?;
         (self.frame, self.unseen, self.scrolled) = (Frame::default(), 0, Scrolled::default());
         (self.question, self.said, self.sends_to_sleep, self.stale) = (None, None, false, true);
+        self.looks_back = false;
         self.painter.show_link(None);
-        self.attach();
         Ok(())
     }
 
@@ -612,10 +653,11 @@ impl Client<'_> {
         let gone = if is_around(self.list, pane) {
             Err("this terminal is in that window".to_owned().into())
         } else {
-            self.try_to_go(pane, true)
+            self.follow(pane, true)
         };
-        if let Err(failure) = gone {
-            self.say_why(failure);
+        match gone {
+            Ok(()) => self.attach(),
+            Err(failure) => self.say_why(failure),
         }
     }
 
@@ -677,19 +719,16 @@ impl Client<'_> {
         }
     }
 
-    /// A key, or something else that was typed, may be for what is said over the window, and not for the window.
+    /// A key, or something else that was typed, may be for a question over the window, and not for the window.
     fn is_answered(&mut self, letter: Option<&str>) -> io::Result<bool> {
-        let had_said = self.said.take().is_some();
-        let question = self.question.take();
-        if !had_said && question.is_none() {
-            return Ok(false);
-        }
+        self.stale |= self.said.take().is_some();
+        let Some(question) = self.question.take() else { return Ok(false) };
         self.stale = true;
-        match question.filter(|_| letter == Some("y")) {
-            Some(Question::Paste(text)) => self.link.ask(&Request::PasteAnyway(text)),
-            Some(Question::Sleep(pane)) => self.sends_to_sleep = self.list.sleep(pane)?,
-            Some(Question::End(pane)) => self.list.kill(pane)?,
-            None => {}
+        match question {
+            Question::Paste(text) if letter == Some("y") => self.link.ask(&Request::PasteAnyway(text)),
+            Question::Sleep(pane) if letter == Some("y") => self.sends_to_sleep = self.list.sleep(pane)?,
+            Question::End(pane) if letter == Some("y") => self.list.kill(pane)?,
+            _ => {}
         }
         Ok(true)
     }
@@ -723,13 +762,14 @@ impl Client<'_> {
             return Ok(None);
         }
         // As in tmux, where who looks back goes on so, and leaves with these.
-        if self.scrolled.below > 0 {
+        if self.scrolled.below > 0 || self.looks_back {
             let scroll = match (key.code.as_str(), letter) {
                 ("PageUp", _) => Some(Scroll::PageUp),
                 ("PageDown", _) => Some(Scroll::PageDown),
                 ("Escape", _) | (_, Some("q")) => Some(Scroll::Bottom),
                 _ => None,
             };
+            self.looks_back &= matches!(scroll, Some(Scroll::PageUp | Scroll::PageDown));
             if let Some(scroll) = scroll {
                 self.link.ask(&Request::Scroll(scroll));
                 return Ok(None);
@@ -744,6 +784,7 @@ impl Client<'_> {
     fn command(&mut self, key: &Key) -> Result<Option<End>, Failure> {
         (self.question, self.said, self.stale) = (None, None, true);
         if key.code == "PageUp" {
+            self.looks_back = !self.link.tells_scroll;
             self.link.ask(&Request::Scroll(Scroll::PageUp));
             return Ok(None);
         }
@@ -788,17 +829,17 @@ impl Client<'_> {
                     format!("{}{mark} {}{sleeps}", at + 1, readable(&name(pane)))
                 };
                 let lines: Vec<_> = all.iter().enumerate().map(line).collect();
-                self.said = Some(lines.join("\n"));
+                self.question = Some(Question::List(lines.join("\n")));
                 None
             }
             "s" => {
                 let line = |name: &str| format!("{}{}", readable(name), if name == own.session { "*" } else { "" });
                 let names: Vec<_> = sessions(&panes).into_iter().map(line).collect();
-                self.said = Some(format!("{}\nsofya attach -t NAME goes to one", names.join("\n")));
+                self.question = Some(Question::List(format!("{}\nsofya attach -t NAME goes to one", names.join("\n"))));
                 None
             }
             "?" => {
-                self.said = Some(KEYS.into());
+                self.question = Some(Question::List(KEYS.into()));
                 None
             }
             "," => {

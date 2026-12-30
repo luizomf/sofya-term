@@ -122,7 +122,8 @@ fn of_two_that_show_one_window_the_last_has_it_in_its_size() {
     let mut large = home.attach("a", [120, 40]);
     large.see("there");
     home.wait_for("size", |size| size == "40 120\n");
-    let mut small = home.attach("a", [40, 12]);
+    // With what a hand that knows tmux adds to it.
+    let mut small = home.type_with(&["a", "-d", "-t", "a"], [40, 12], |command| command);
     small.see("there");
     home.wait_for("size", |size| size == "12 40\n");
     large.until("it's told so", |outer| outer.words().contains("open in another window, Enter brings it back"));
@@ -134,6 +135,47 @@ fn of_two_that_show_one_window_the_last_has_it_in_its_size() {
     large.say(b"\r");
     home.wait_for("size", |size| size == "30 100\n");
     small.until("it's told so", |outer| outer.words().contains(TAKEN));
+}
+
+/// Somebody types in another one, in the app or in another terminal, and nobody asked for it here.
+#[test]
+fn the_end_of_a_window_takes_none_that_another_terminal_shows() {
+    let home = Home::new("ended");
+    let [one, two, three] = three(&home);
+    let mut small = home.attach(&format!("%{one}"), [40, 12]);
+    small.see("this is one");
+    let mut large = home.attach(&format!("%{three}"), SIZE);
+    large.see("this is three");
+    home.list.kill(one).unwrap();
+    small.see("this is two");
+    home.list.kill(two).unwrap();
+    assert_eq!(small.end(), Some(0));
+    large.settle();
+    assert_eq!(large.words(), "this is three");
+}
+
+/// Its user is at the other one, which has it: what comes after its end is for them to say there.
+#[test]
+fn a_window_that_another_terminal_took_leads_nowhere_when_it_ends() {
+    let home = Home::new("taken");
+    let [one, two, _] = three(&home);
+    let mut small = home.attach(&format!("%{one}"), [40, 12]);
+    small.see("this is one");
+    let mut large = home.attach(&format!("%{one}"), SIZE);
+    small.until("it's told so", |outer| outer.words().contains(TAKEN));
+    // One with another shell is still that window, and still there.
+    assert!(home.list.sleep(one).unwrap());
+    let pane = home.list.read().unwrap().into_iter().find(|pane| pane.number == one).unwrap();
+    home.start(&server(), &pane, &["/bin/sh", "-c", "echo another; exec cat"]);
+    large.see("another");
+    small.settle();
+    large.settle();
+    assert_eq!(large.words(), "another");
+    assert!(small.words().contains(TAKEN), "{}", small.text());
+    home.list.kill(one).unwrap();
+    assert_eq!(small.end(), Some(0));
+    assert!(small.words().contains("ended]"), "{}", small.text());
+    assert!(!home.list.status(two).unwrap().unwrap().shown || !large.words().contains(TAKEN));
 }
 
 #[test]

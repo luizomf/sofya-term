@@ -172,6 +172,7 @@ some characters are. After one of those it says where it is again and writes the
   frame waits for that. So a flood leaves little on its way, and `Ctrl+C` is seen soon on a slow link.
 - It asks what the terminal is and can do, and believes that before `TERM`.
 - However it ends, the terminal gets back what it had (`terminal.rs`). For `kill -9` a small shell script waits at the other end of a pipe.
+  zsh still needs a `stty sane` then, as after any program killed so: it takes the settings that it finds for its own.
 - Its tests put a terminal made of the same emulator at the other end of a PTY, and compare each cell with what the server sends to a
   window. One does the same steps with `tmux attach`.
 

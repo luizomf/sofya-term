@@ -35,6 +35,14 @@ fn a_server_of_the_first_version_shows_too() {
     outer.until("what was above", |outer| !outer.words().contains("typed"));
     outer.say(b"\x1b[<65;5;5M".repeat(20).as_slice());
     outer.see("typed");
+    // It doesn't say that it looks back, and what ends that isn't for the program all the same.
+    outer.say(b"q");
+    outer.say(b"\x02\x1b[5~");
+    outer.until("what was above", |outer| !outer.words().contains("typed"));
+    outer.say(b"\x1b[5~q");
+    outer.see("typed");
+    outer.say(b"z\r");
+    outer.until("the next key", |outer| outer.words().ends_with("and pasted z z"));
     outer.resize([50, 12]);
     outer.settle();
     outer.say(b"\x02?");
@@ -63,6 +71,44 @@ fn control_c_in_a_flood_is_heard_soon_on_a_slow_link() {
     outer.say(b"\x03");
     outer.see("stopped");
     assert!(pressed.elapsed() < Duration::from_secs(2), "{:?}", pressed.elapsed());
+}
+
+/// A program that copies all the time fills no memory here, and what is typed meanwhile is still seen.
+#[test]
+fn only_the_last_of_many_copies_waits_for_a_slow_link() {
+    let home = Home::new("copies");
+    let program = "text=$(head -c 30000 /dev/zero | tr '\\0' QQ); echo there; read -r x; i=0; \
+                   while [ $i -lt 300 ]; do printf '\\033]52;c;%s\\007' $text; i=$((i+1)); done; \
+                   printf '\\033]52;c;bGFzdA==\\007'; echo over; exec cat";
+    home.open("a", &["/bin/sh", "-c", program]);
+    let mut outer = home.attach("a", SIZE);
+    outer.see("there");
+    outer.pace = Some((100, Instant::now(), 0));
+    let before = outer.log.len();
+    outer.say(b"\r");
+    outer.see("over");
+    outer.until("the last one", |outer| outer.log.windows(15).any(|some| some == b"\x1b]52;c;bGFzdA=="));
+    let took = outer.log.len() - before;
+    assert!(took < 2_000_000, "{took} bytes, of 9 million that it copied");
+}
+
+/// The answer to the last question is for this program, and not for the shell after it, however slow the link is.
+#[test]
+fn an_answer_that_comes_late_is_not_typed_in_the_shell() {
+    let home = Home::new("late");
+    home.open("a", &["/bin/sh", "-c", "echo there; exec cat"]);
+    let mut outer = home.attach("a", SIZE);
+    outer.see("there");
+    outer.settle();
+    outer.is_deaf = true;
+    outer.say(b"\x02d");
+    let late = Instant::now() + Duration::from_millis(1500);
+    outer.until("the time", |_| Instant::now() > late);
+    outer.say(b"\x1b[?62;22c");
+    assert_eq!(outer.end(), Some(0));
+    outer.settle();
+    assert!(!outer.text().contains("62;22"), "{}", outer.text());
+    outer.check_clean("a late answer");
 }
 
 /// What it takes to show a key, for one who pays for each byte.
@@ -149,6 +195,91 @@ fn whatever_a_program_draws_is_there() {
         home.compare(pane, &mut outer, &format!("noise {turn}"));
         outer.say(b"\r");
     }
+}
+
+/// The first of these bytes that is no text and none of what `draw.rs` writes, with what follows it.
+fn strange(mut bytes: &[u8]) -> Option<String> {
+    while let Some((first, rest)) = bytes.split_first() {
+        let rest = match (first, rest) {
+            (7 | 8 | b'\r' | b'\n' | b' '..=b'~' | 0x80.., _) => Some(rest),
+            (0x1b, [b'[', rest @ ..]) => {
+                let end = rest.iter().position(|byte| (0x40..0x7f).contains(byte)).unwrap_or(rest.len() - 1);
+                let is_ours = match rest[end] {
+                    b'h' | b'l' => ["?25", "?7", "?2026"].iter().any(|mode| rest[..end] == *mode.as_bytes()),
+                    b'n' => rest[..end] == *b"5",
+                    last => b"mHKMLrCDJq".contains(&last) && !rest[..end].contains(&b'?'),
+                };
+                is_ours.then(|| &rest[end + 1..])
+            }
+            (0x1b, [b']', rest @ ..]) => {
+                let end = rest.windows(2).position(|some| some == b"\x1b\\").unwrap_or(rest.len());
+                let is_ours =
+                    ["2;", "8;", "12;rgb:", "112", "52;c;"].iter().any(|kind| rest.starts_with(kind.as_bytes()));
+                (is_ours && !rest[..end].iter().any(u8::is_ascii_control))
+                    .then(|| rest.get(end + 2..).unwrap_or_default())
+            }
+            _ => None,
+        };
+        let Some(rest) = rest else { return Some(bytes[..bytes.len().min(40)].escape_ascii().to_string()) };
+        bytes = rest;
+    }
+    None
+}
+
+/// Bytes with no sense, and beginnings of orders that a terminal obeys.
+#[test]
+fn no_byte_of_a_program_is_an_order_to_the_terminal() {
+    const ORDERS: [&[u8]; 14] = [
+        b"\x1b]2;",
+        b"\x1b]52;c;",
+        b"\x1b]52;c;?",
+        b"\x1b]8;;http://a\x1b\\",
+        b"\x1b]12;",
+        b"\x1b]7501;state=clear:id=sofya/come/12\x07",
+        b"\x1bP$q",
+        b"\x1b_G",
+        b"\x1b[",
+        b"\x1b[?",
+        b"\x1b\\",
+        b"\x07",
+        "\u{9b}".as_bytes(),
+        "\u{9d}52;c;".as_bytes(),
+    ];
+    let home = Home::new("bytes2");
+    let mut seed = 0x0DD_B17E5;
+    let mut all = vec![];
+    for _ in 0..30_000 {
+        match next(&mut seed) % 4 {
+            0 => all.extend_from_slice(ORDERS[next(&mut seed) % ORDERS.len()]),
+            _ => all.push(next(&mut seed).to_le_bytes()[0]),
+        }
+    }
+    fs::write(home.folder.join("bytes"), all).unwrap();
+    home.open(
+        "a",
+        &[
+            "/bin/sh",
+            "-c",
+            "stty -echo; echo there; read -r x; cat bytes; printf '\\033c\\033\\\\\\033cover'; exec cat",
+        ],
+    );
+    let mut outer = home.attach("a", SIZE);
+    outer.see("there");
+    let begun = outer.log.windows(8).rposition(|some| some == b"\x1b[?2031h").unwrap() + 8;
+    outer.settle();
+    outer.say(b"\r");
+    outer.see("over");
+    outer.settle();
+    // How it asks for the keys, which comes last of what it begins with.
+    let begun = begun + outer.log[begun..].iter().position(|byte| *byte == b'u').map_or(0, |end| end + 1);
+    let clusters = if outer.log[begun..].starts_with(b"\x1b[?2027h") { 8 } else { 0 };
+    assert_eq!(strange(&outer.log[begun + clusters..]), None);
+    for order in ["\x1bc", "a\x1b]0;b\x07", "\x1b[21t", "\x1b[?1049h", "\x1bPq\x1b\\", "\0"] {
+        assert!(strange(order.as_bytes()).is_some(), "it would have seen {}", order.escape_debug());
+    }
+    outer.say(b"\x02d");
+    assert_eq!(outer.end(), Some(0));
+    outer.check_clean("all of that");
 }
 
 /// Nothing that a program prints gets to the terminal but as something to see.

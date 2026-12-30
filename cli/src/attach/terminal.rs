@@ -49,8 +49,6 @@ printf %s \"$more$1\" >&2; sleep 0.1; [ \"$(stty -g <&2)\" != \"$ours\" ] || stt
 
 /// How long an answer may take. The first one says how far the terminal is, and then the others get longer.
 const PATIENCE: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
-/// For a terminal that says nothing, or that is gone.
-const LAST_MOMENT: Duration = Duration::from_millis(700);
 /// How long what was written before the end may take to leave.
 const LAST_WORDS: Duration = Duration::from_secs(2);
 
@@ -58,7 +56,7 @@ const LAST_WORDS: Duration = Duration::from_secs(2);
 const CAPABLE: [&str; 9] = ["ghostty", "kitty", "wezterm", "iterm2", "foot", "tmux", "xterm.js", "konsole", "contour"];
 
 /// As xterm, for what the terminal doesn't say. The first two are nobody's, so that none of the 16 is taken for them.
-const COLORS: Colors = Colors {
+pub const COLORS: Colors = Colors {
     foreground: [230, 230, 230],
     background: [1, 1, 1],
     cursor: [230, 230, 230],
@@ -336,7 +334,8 @@ impl Terminal {
         if self.answers {
             self.write(b"\x1b[c");
         }
-        let late = Instant::now() + LAST_MOMENT;
+        // One that answers always does, unless nobody is there any more.
+        let late = Instant::now() + PATIENCE[1];
         let mut is_over = false;
         while !(is_over || self.is_ready() && !self.answers) {
             let left = late.saturating_duration_since(Instant::now());

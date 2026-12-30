@@ -761,6 +761,27 @@ mod tests {
         }
     }
 
+    /// The server lets none of this through, and this program doesn't count on it.
+    #[test]
+    fn nothing_that_a_terminal_obeys_is_written_as_text() {
+        const ORDER: &str = "a\x1b]0;b\x07\u{9b}2J\u{202e}c";
+        let cell = |text: &str| Cell { text: text.into(), ..Cell::default() };
+        let frame = Frame { cols: 2, cells: vec![cell(ORDER), cell("\x1b")], ..Frame::default() };
+        let mut painter = Painter::new(Abilities::default(), super::super::terminal::COLORS);
+        let mut out = painter.paint(&frame, Some(ORDER), None);
+        painter.show_title(ORDER, &mut out);
+        let link = |address: &str| sofya_wire::Link { address: address.into(), start: [0, 0], cells: 1 };
+        for address in ["http://a\x1b\\\x1b]0;b", "http://a b", "file:///etc/passwd", "javascript:a"] {
+            assert!(!painter.show_link(Some(&link(address))), "{address}");
+        }
+        assert!(painter.show_link(Some(&link("https://a/?b=c;d"))));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.ends_with("\x1b]2;a]0;b2Jc\x1b\\"), "{}", out.escape_debug());
+        for never in ["\x1b]0;", "\x07", "\u{9b}", "\u{202e}"] {
+            assert!(!out.contains(never), "{}", out.escape_debug());
+        }
+    }
+
     #[test]
     fn words_over_half_of_a_wide_letter_take_all_of_it() {
         let wide = || Spot::Wide("日".into(), Pen::default());
