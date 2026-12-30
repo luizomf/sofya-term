@@ -1527,6 +1527,8 @@ impl<'a> Session<'a> {
         }
         // At once, as the frame that shows it, and not at the pace of the rest: what a key is for depends on it.
         let alternate = self.terminal.active_screen()? == Screen::Alternate;
+        // The same: whoever looks for a window that nobody has may take this one.
+        self.watched.status.shown = self.is_shown();
         for client in self.clients.iter_mut().filter(|client| client.watches) {
             client.inform_of_alternate(alternate);
             client.inform(&self.watched.status);

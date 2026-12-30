@@ -360,6 +360,20 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
 }
 
+/// Whoever goes to another window by itself leaves alone the ones that somebody has just come to.
+#[test]
+fn a_window_that_comes_or_leaves_is_known_at_once() {
+    let server = Server::start_as("shown", &["/bin/sh"], at_home);
+    let mut window = server.window();
+    let _ = status(&mut watcher(&server), "running", |status| status.shell.is_some() && status.shown);
+    for _ in 0..10 {
+        for (request, shown) in [(Request::Detach, false), (attach(), true)] {
+            window.ask(&request);
+            assert_eq!(status(&mut watcher(&server), "there", |_| true).shown, shown);
+        }
+    }
+}
+
 /// A window decides by it whom a key is for. One from a build that knew nothing of it would take it for noise, and hang up.
 #[test]
 fn whoever_watches_hears_of_the_alternate_screen_if_its_version_has_a_word_for_it() {
