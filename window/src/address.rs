@@ -85,24 +85,25 @@ impl Shown {
     }
 }
 
-/// Whether the mouse, so far from the top, is where it goes. Then it goes to the top.
-pub fn is_under(mouse: f64, window: u32, scale: f32) -> bool {
-    mouse >= f64::from(window) - f64::from(2.0f32.mul_add(MARGIN, HEIGHT) * scale)
+/// Whether the mouse, so far from the top, is where it goes in a terminal that ends there. Then it goes to the top.
+pub fn is_under(mouse: f64, bottom: i32, scale: f32) -> bool {
+    mouse >= f64::from(bottom) - f64::from(2.0f32.mul_add(MARGIN, HEIGHT) * scale)
 }
 
-/// `top` is where the terminal starts if that's where it goes, and otherwise it goes to the bottom.
-pub fn marks(address: &Shown, window: [u32; 2], top: Option<i16>, scale: f32, look: &mut Look) -> Vec<Mark> {
-    let [wide, high] = window.map(|side| i32::try_from(side).unwrap_or(i32::MAX));
+/// In a terminal that has this corner and this size, at its top or at its bottom.
+pub fn marks(address: &Shown, terminal: [i32; 4], at_top: bool, scale: f32, look: &mut Look) -> Vec<Mark> {
+    let [left, above, wide, high] = terminal;
     let [height, margin] = [HEIGHT, MARGIN].map(|length| i32::from(whole(length * scale)));
     let padding = f64::from(PADDING * scale);
     let text = address.text();
     #[expect(clippy::cast_possible_truncation, reason = "it's no wider than the window")]
     let width =
         2.0f64.mul_add(padding, look.labels.width(&text)).ceil().min(f64::from((wide - 2 * margin).max(0))) as i32;
-    let top = top.map_or(high - margin - height, |top| i32::from(top) + margin);
-    let mut marks = rounded([margin, top], [width, height], &look.disc, tint(PLATE));
+    let top = if at_top { above + margin } else { above + high - margin - height };
+    let left = left + margin;
+    let mut marks = rounded([left, top], [width, height], &look.disc, tint(PLATE));
     let (baseline, color) = (look.labels.baseline(top, height), tint(1.0));
-    let room = [f64::from(margin) + padding, f64::from(margin + width) - padding];
+    let room = [f64::from(left) + padding, f64::from(left + width) - padding];
     if address.is_name_cut(room[1] - room[0], |text| look.labels.width(text)) {
         let more = room[0] + look.labels.width(MORE);
         marks.extend(look.labels.tail(MORE, [room[0], more], baseline, color).0);
@@ -171,15 +172,15 @@ mod tests {
     fn it_stays_in_the_window_and_out_of_the_way_of_the_mouse() {
         let mut look = Look::new(2.0);
         for text in ["https://a.b", &"https://a.b/".repeat(90), &format!("https://{}/x", "a.b".repeat(90))] {
-            for window in [[1920, 1000], [300, 200]] {
-                for top in [None, Some(52)] {
-                    for mark in marks(&readable(text), window, top, 2.0, &mut look) {
+            for terminal in [[0, 52, 1920, 948], [0, 52, 300, 148], [18, 70, 400, 700]] {
+                for at_top in [false, true] {
+                    for mark in marks(&readable(text), terminal, at_top, 2.0, &mut look) {
                         let [x, y] = mark.at.map(i32::from);
                         let [right, below] = [x + i32::from(mark.size[0]), y + i32::from(mark.size[1])];
-                        let [wide, high] = window.map(|side| i32::try_from(side).unwrap());
-                        assert!(y >= 0 && below <= high, "{mark:?}");
-                        assert!(x >= 0 && right <= wide, "{mark:?}");
-                        assert_eq!(is_under(y.into(), window[1], 2.0), top.is_none(), "{window:?}");
+                        let [left, top, wide, high] = terminal;
+                        assert!(y >= top && below <= top + high, "{mark:?}");
+                        assert!(x >= left && right <= left + wide, "{mark:?}");
+                        assert_eq!(is_under(y.into(), top + high, 2.0), !at_top, "{terminal:?}");
                     }
                 }
             }

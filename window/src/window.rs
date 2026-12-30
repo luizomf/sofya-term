@@ -42,11 +42,12 @@ use crate::{
     Outcome,
     app::Wish,
     calls::Sign,
-    chrome::{Chrome, Floor, Touch},
+    chrome::{Chrome, Touch},
     coming::Coming,
     create, far,
     glide::Glide,
     keys::{self, Shortcut, Side},
+    layout::{Given, Layout},
     link::News,
     memory,
     naming::{Fared, Naming},
@@ -139,8 +140,7 @@ pub struct TerminalWindow {
     tabs: Vec<Tab>,
     /// The one that shows, and has the keyboard and the mouse.
     current: usize,
-    /// Of the terminal, without the line for the windows of a session if they have one.
-    grid: Size,
+    layout: Layout,
     prefix: Prefix,
     coming: Coming,
     sendings: Sendings,
@@ -254,7 +254,7 @@ impl TerminalWindow {
             host: host(),
             current: saved.front.min(tabs.len().saturating_sub(1)),
             tabs,
-            grid: Size { cols: 1, rows: 1, cell: [1; 2] },
+            layout: Layout::default(),
             prefix: Prefix::default(),
             coming: Coming::default(),
             sendings: Sendings::default(),
@@ -326,11 +326,6 @@ impl TerminalWindow {
 
     fn view_mut(&mut self) -> &mut View {
         self.tabs[self.current].view_mut()
-    }
-
-    /// Where the first cell is.
-    fn origin(&self) -> [i16; 2] {
-        origin(self.chrome.in_row(), scale(&self.window))
     }
 
     fn send(&self, request: &Request) {
@@ -520,7 +515,7 @@ impl TerminalWindow {
 
     /// Has the server of the window that shows show it here, if there's a link to it.
     fn begin_to_show(&mut self) {
-        let (list, grid, focused) = (self.list.clone(), self.grid, self.is_focused());
+        let (list, grid, focused) = (self.list.clone(), self.layout.grid, self.is_focused());
         let view = self.view_mut();
         view.attach(grid);
         view.learn(&list);
@@ -923,6 +918,7 @@ impl TerminalWindow {
                     self.wait_for_key(false);
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
+                self.light_up();
                 self.clear_bell();
                 self.last_key = Instant::now();
                 self.send(&Request::Focus(focused));
@@ -951,7 +947,7 @@ impl TerminalWindow {
             WindowEvent::MouseWheel { delta, phase, .. } => self.scroll_by_hand(delta, phase),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 self.leave_rows();
-                let [left, top] = self.origin().map(f64::from);
+                let [left, top] = self.layout.origin.map(f64::from);
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
                 let pointer = [x - left, y - top].map(|at| at.floor() as i32);
                 self.window.set_cursor_visible(true);
@@ -1188,7 +1184,7 @@ impl TerminalWindow {
         self.painter.renew_font();
         self.font_size = size.unwrap_or(self.font_size);
         self.fit();
-        let grid = self.grid;
+        let grid = self.layout.grid;
         let view = self.view_mut();
         if view.notice().is_none() {
             view.attach(grid); // with the new colors
@@ -1346,7 +1342,7 @@ impl TerminalWindow {
         if !keys::points(self.modifiers) {
             return self.point_out(None);
         }
-        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.grid.cell[axis])));
+        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.grid.cell[axis])));
         if let [Ok(col), Ok(row)] = at {
             self.send(&Request::Find([col, row]));
         }
@@ -1366,25 +1362,19 @@ impl TerminalWindow {
     /// Tells the program that shows how many cells the window has now.
     fn fit(&mut self) {
         let scale = scale(&self.window);
-        let cell = self.painter.set_font_size(self.font_size * scale);
-        let origin = self.origin();
-        self.show_panel();
-        let [width, high] = self.size;
-        let mut grid = grid_size([width.saturating_sub(self.panel.room()), high], origin, cell);
-        let height = i32::from(cell[1]);
-        // The last line is for the windows of the session, even with one that has a name: a second one moves nothing,
-        // and which one it is can always be read. A plain terminal has all of them.
-        let above = (grid.rows - 1).max(1);
-        if self.chrome.has_strip() {
-            grid.rows = above;
-        }
-        self.chrome.set_floor(Floor {
-            at: [i32::from(origin[0]), i32::from(origin[1]) + i32::from(above) * height],
-            cell: cell.map(i32::from),
-            columns: grid.cols.into(),
-            font_size: self.font_size * scale,
+        self.layout.grid.cell = self.painter.set_font_size(self.font_size * scale);
+        self.show_panel(); // which takes some of the width
+        self.layout = Layout::new(&Given {
+            size: self.size,
+            scale,
+            tabs: self.chrome.in_row(),
+            aside: self.panel.room(),
+            cell: self.layout.grid.cell,
+            capital: self.painter.metrics().capital(),
+            has_strip: self.chrome.has_strip(),
         });
-        self.grid = grid;
+        self.chrome.surround(self.layout, self.font_size * scale);
+        let grid = self.layout.grid;
         self.view_mut().fit(grid);
         self.place_caret();
         self.window.request_redraw();
@@ -1399,7 +1389,7 @@ impl TerminalWindow {
             self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
         } else {
             let Some(at) = self.view().frame().caret else { return };
-            caret(at, self.grid.cell, self.origin())
+            caret(at, self.layout.grid.cell, self.layout.origin)
         };
         if caret != self.caret {
             self.caret = caret;
@@ -1413,7 +1403,7 @@ impl TerminalWindow {
             MouseScrollDelta::LineDelta(across, notches) => [across.round(), whole_notches(notches) * LINES_PER_NOTCH],
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
             MouseScrollDelta::PixelDelta(PhysicalPosition { x, y }) => {
-                let [width, height] = self.grid.cell.map(f32::from);
+                let [width, height] = self.layout.grid.cell.map(f32::from);
                 [x as f32 / width, y as f32 / height]
             }
         };
@@ -1443,7 +1433,7 @@ impl TerminalWindow {
             cursor: look,
             composing: if self.is_in_terminal() { &self.composing } else { "" },
             link: self.address.as_ref(),
-            origin: origin(self.chrome.in_row(), scale(&self.window)),
+            origin: self.layout.origin,
         };
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);

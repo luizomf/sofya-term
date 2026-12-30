@@ -362,8 +362,11 @@ used last. Looking wakes nothing, and only the window where you go wakes.
 A search also finds folders: the Git repositories that are beside the folders of your sessions and have no session yet.
 Enter there begins one. They come after every window that was found.
 
-Pinned or not, the panel that you open has the keyboard, and an edge around it while it does: no key that you press there
-reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P
+Pinned beside the terminal, the panel is as high as the window, and the terminal has a border as the panel does, with the tabs over it
+and the windows of its session under it. The lighter border, or the darker one in a light theme, is around the one that has the keyboard,
+and while another app has it neither is lit. Alone in its window the terminal has no border and fills it.
+
+Pinned or not, the panel that you open has the keyboard: no key that you press there reaches the shell. Enter, Escape and a click on the terminal give the keyboard back, and a pinned panel stays there: Command P
 searches in it again, and Shift Command S closes it. Its rows stay where they are while you work, and get in order again when
 you search. In a window that's too narrow for both, it only shows while you search, and either key brings it back. It's still
 there the next time that you open Sofya, with the keyboard in the terminal.

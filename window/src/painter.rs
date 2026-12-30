@@ -184,6 +184,11 @@ impl Painter {
         self.glyphs.metrics().cell
     }
 
+    /// Of the font in that size.
+    pub const fn metrics(&self) -> &Metrics {
+        self.glyphs.metrics()
+    }
+
     /// Takes the font that the settings have by now.
     pub fn renew_font(&mut self) {
         self.glyphs = Glyphs::new(self.glyphs.size());

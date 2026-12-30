@@ -55,6 +55,8 @@ pub struct Place {
     /// Where its tabs end.
     pub top: i16,
     pub scale: f32,
+    /// How high its foot is beside the terminal, in pixels.
+    pub foot: i32,
 }
 
 /// What its user asked for.
@@ -81,6 +83,8 @@ pub enum Wish {
 pub struct Panel {
     open: Option<Open>,
     look: Option<Look>,
+    /// The window has the keyboard, and so whoever types here does.
+    lit: bool,
     folders: folders::Folders,
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
     held: Vec<Held>,
@@ -406,21 +410,31 @@ impl Panel {
         Some(open.frame.typing(&open.field(), look))
     }
 
+    /// Whether the window has the keyboard. Without it nothing in it is lit.
+    pub fn light(&mut self, lit: bool) {
+        if lit != self.lit {
+            self.lit = lit;
+            self.dress();
+        }
+    }
+
     /// Finds where everything goes.
     fn settle(&mut self) {
-        let fills = self.is_beside();
+        let is_beside = self.is_beside();
         let Some(open) = &mut self.open else { return };
-        let Place { size, top, scale } = self.place;
+        let Place { size, top, scale, foot } = self.place;
         if scale <= 0.0 {
             return; // no window yet
         }
         let look = self.look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.look.insert(look.unwrap_or_else(|| Look::new(scale)));
         let size = size.map(|side| i32::try_from(side).unwrap_or(i32::MAX));
+        // Beside the terminal it's as high as the window, with the tabs over the terminal alone.
+        let (top, foot) = if is_beside { (0, Some(foot)) } else { (top.into(), None) };
         // As wide as it is, whatever is in it.
-        let width = Frame::new(size, top.into(), 0, fills, look).area[2];
+        let width = Frame::new(size, top, 0, foot, look).area[2];
         open.plan = Plan::new(&open.rows, width, look);
-        open.frame = Frame::new(size, top.into(), open.plan.height, fills, look);
+        open.frame = Frame::new(size, top, open.plan.height, foot, look);
         let view = open.frame.view();
         let follows = std::mem::take(&mut open.follows) && open.typing;
         if let Some(cursor) = open.rows.cursor().filter(|_| follows) {
@@ -432,7 +446,7 @@ impl Panel {
 
     /// What to paint over all the rest.
     pub fn marks(&mut self) -> &[Mark] {
-        let (is_there, is_beside) = (self.area().is_some(), self.is_beside());
+        let is_there = self.area().is_some();
         let (Some(open), Some(look)) = (self.open.as_mut().filter(|_| is_there), &mut self.look) else { return &[] };
         if open.drawn.is_none() {
             let place = match open.rows.cursor() {
@@ -443,7 +457,7 @@ impl Panel {
                 rows: &open.rows,
                 field: &open.field(),
                 hover: open.hover.as_ref(),
-                is_beside,
+                is_lit: open.typing && self.lit,
                 is_pinned: open.pinned,
                 scroll: open.scroll,
                 place,
@@ -826,7 +840,7 @@ mod tests {
     use crate::saved::SavedTab;
 
     const NONE: ModifiersState = ModifiersState::empty();
-    const PLACE: Place = Place { size: [3400, 2100], top: 60, scale: 2.0 };
+    const PLACE: Place = Place { size: [3400, 2100], top: 60, scale: 2.0, foot: 66 };
 
     struct Stage {
         panel: Panel,
@@ -1002,14 +1016,34 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_one_has_an_edge_only_while_it_has_the_keyboard() {
+    fn a_pinned_one_keeps_its_border_when_the_keyboard_leaves_and_only_the_light_goes() {
         let mut stage = Stage::new("edge", 2);
-        stage.open([false, true]);
-        let edge = stage.panel.marks()[0].color;
-        stage.panel.pin(true);
-        assert_eq!(stage.panel.marks()[0].color, edge);
+        stage.open([true, true]);
+        stage.panel.light(true);
+        let colors = |panel: &mut Panel| {
+            let marks = panel.marks();
+            [marks[0].color, marks[marks.len() - 1].color] // its surface comes first, and its border last
+        };
+        let lit = colors(&mut stage.panel);
+        assert_eq!(lit, [[0x23, 0x23, 0x25], [0x65, 0x65, 0x6b]]);
+        stage.panel.light(false);
+        let rest = colors(&mut stage.panel);
+        assert_eq!(rest, [[0x1a, 0x1a, 0x1c], [0x32, 0x32, 0x36]], "another app has the keyboard");
+        stage.panel.light(true);
+        assert_eq!(colors(&mut stage.panel), lit);
         stage.panel.leave();
-        assert_ne!(stage.panel.marks()[0].color, edge);
+        assert_eq!(colors(&mut stage.panel), rest, "the terminal has it");
+    }
+
+    #[test]
+    fn a_pinned_one_is_as_high_as_the_window_whatever_is_in_it_and_one_that_floats_is_under_the_tabs() {
+        let mut stage = Stage::new("high", 2);
+        stage.open([true, false]);
+        let [_, top, _, height] = stage.panel.area().unwrap();
+        assert_eq!([top, top + height], [16, 2100 - 16]);
+        stage.panel.pin(false);
+        stage.panel.begin_typing();
+        assert_eq!(stage.panel.area().unwrap()[1], 60 + 16);
     }
 
     #[test]

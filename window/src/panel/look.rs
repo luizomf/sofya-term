@@ -3,10 +3,11 @@
 
 use std::{ops::Range, sync::Arc};
 
-use sofya_wire::Rgb;
+use sofya_wire::{Colors, Rgb};
 
 use super::rows::{Entry, Group, Item, Row, Rows};
 use crate::{
+    block::{self, GAP, RADIUS, border},
     calls::Sign,
     font::Image,
     keys::HINTS,
@@ -14,14 +15,12 @@ use crate::{
     painter::{Mark, Part},
     row::{disc, rounded, tint, whole},
     settings,
-    theme::FOUND,
+    theme::{FOUND, mix, readable},
 };
 
-/// In logical pixels: the panel, how far it is from what's around it, its corners, and every line.
+/// In logical pixels: the panel, and how far it is from what's around it.
 pub const WIDTH: f32 = 500.0;
-pub const MARGIN: f32 = 8.0;
-const RADIUS: f32 = 8.0;
-const LINE: f32 = 1.0;
+pub const MARGIN: f32 = GAP;
 
 /// The search: its height, its letters, where they start and end, the middle of the glass, and the caret.
 const SEARCH: f32 = 44.0;
@@ -63,7 +62,7 @@ const END_OF_ROW: f32 = 6.0;
 const CLOSE: f32 = 5.0;
 const APART: f32 = 9.0;
 
-/// The foot, what's between two keys, and between a key and what it does.
+/// The foot of one that floats, what's between two keys, and between a key and what it does.
 const FOOT: f32 = 32.0;
 const KEYS: f32 = 18.0;
 const KEY: f32 = 6.0;
@@ -73,14 +72,19 @@ const BAR: f32 = 3.0;
 const BAR_EDGE: f32 = 2.0;
 const SHORTEST: i32 = 24;
 
-/// How much of the text's color there is in each thing.
-const PANEL: f32 = 0.08;
-const PINNED: f32 = 0.055;
-const LINES: f32 = 0.16;
-const CHOSEN: f32 = 0.21;
+/// How much of the text's color there is in each thing. Under it all, at rest and with the keyboard.
+const SURFACE: [f32; 2] = [0.11, 0.145];
+/// More than the surface has, or a line across it would be lost in it, and the row that Enter goes to too.
+const LINES: f32 = 0.08;
+const CHOSEN: f32 = 0.11;
 const FAINT: f32 = 0.5;
 const DIM: f32 = 0.62;
 const TITLE_OF_CHOSEN: f32 = 0.75;
+
+/// How many times as light as the surface, or as dark, what's written in a color of the theme is at least: a name, and
+/// a mark, which is large.
+const NAME_STANDS_OUT: f32 = 4.5;
+const MARK_STANDS_OUT: f32 = 3.0;
 
 const HINT: &str = "Session, window or folder";
 const ASLEEP: &str = "Z";
@@ -99,8 +103,9 @@ pub struct Look {
     medium: Labels,
     digits: Labels,
     small: Labels,
-    /// For the corners of the panel, of what's inside its edge, and of a row.
-    discs: [Arc<Image>; 3],
+    /// For the corners of the panel, and of a row.
+    discs: [Arc<Image>; 2],
+    block: block::Look,
     glass: Arc<Image>,
 }
 
@@ -115,7 +120,8 @@ impl Look {
             medium: labels(SIZE, Cut::Medium),
             digits: labels(SIZE, Cut::Digits),
             small: labels(SMALL_SIZE, Cut::Regular),
-            discs: [disc(RADIUS), disc(RADIUS - LINE), disc(RADIUS_OF_ROW)],
+            discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
+            block: block::Look::new(scale),
             glass: Arc::new(glass(scale)),
         }
     }
@@ -126,6 +132,12 @@ impl Look {
 
     fn far(&self, length: f32) -> f64 {
         f64::from(length * self.scale)
+    }
+
+    /// The corners are pictures too, as the letters are.
+    #[cfg(test)]
+    fn is_corner(&self, image: &Arc<Image>) -> bool {
+        self.discs.iter().any(|disc| Arc::ptr_eq(disc, image)) || self.block.has(image)
     }
 }
 
@@ -171,13 +183,36 @@ pub struct Shown<'a> {
     pub field: &'a Field,
     /// The row under the mouse.
     pub hover: Option<&'a Item>,
-    /// It's always there, and the terminal beside it.
-    pub is_beside: bool,
+    /// It has the keyboard, in a window that has it.
+    pub is_lit: bool,
     pub is_pinned: bool,
     /// How far down the list is.
     pub scroll: i32,
     /// Where Enter goes, if it's not to a window.
     pub place: Option<String>,
+}
+
+impl Shown<'_> {
+    fn surface(&self) -> f32 {
+        SURFACE[usize::from(self.is_lit)]
+    }
+
+    /// Of a line across it, and of the row under the mouse.
+    fn lines(&self) -> Rgb {
+        tint(self.surface() + LINES)
+    }
+}
+
+/// A color of the theme's, to write with: as it is, or nearer to the text's where it would be lost in the panel. The light
+/// of the panel doesn't change it.
+fn on_panel(color: usize, stands_out: f32) -> Rgb {
+    let Colors { foreground, background, palette, .. } = settings::now().theme.colors;
+    readable(palette[color], foreground, mix(background, foreground, SURFACE[1]), stands_out)
+}
+
+/// Of the row that Enter goes to.
+fn chosen() -> Rgb {
+    tint(SURFACE[1] + CHOSEN)
 }
 
 /// Of the panel, in the window: where it is, and its three parts.
@@ -191,13 +226,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// In a window of this size whose tabs end at `top`, for a list so high. One that `fills` has all the height.
-    pub fn new([width, height]: [i32; 2], top: i32, list: i32, fills: bool, look: &Look) -> Self {
+    /// In a window of this size, from `top` on, for a list so high. One beside the terminal has all the height, and a
+    /// foot so high.
+    pub fn new([width, height]: [i32; 2], top: i32, list: i32, beside: Option<i32>, look: &Look) -> Self {
         let margin = look.px(MARGIN);
         let wide = look.px(WIDTH).min(width - 2 * margin).max(0);
         let room = (height - top - 2 * margin).max(0);
-        let (search, foot) = (look.px(SEARCH), look.px(FOOT));
-        let high = if fills { room } else { room.min(search + foot + list + 2 * look.px(PADDING[1])) };
+        let (search, foot) = (look.px(SEARCH), beside.unwrap_or_else(|| look.px(FOOT)));
+        let high = beside.map_or_else(|| room.min(search + foot + list + 2 * look.px(PADDING[1])), |_| room);
         let (left, top) = (width - margin - wide, top + margin);
         let search_end = top + search.min(high);
         let foot_start = (top + high - foot).max(search_end);
@@ -251,7 +287,7 @@ impl Plan {
         for (group, one) in rows.groups().iter().enumerate() {
             let is_first_line = one.is_line && !rows.groups()[..group].iter().any(|before| before.is_line);
             if is_first_line && group > 0 {
-                let line = look.px(LINE).max(1);
+                let line = border(look.scale);
                 let area = [side, y + (look.px(BETWEEN) - line) / 2, right - side, line];
                 plan.spots.push(Spot { what: What::Divider, area });
                 y += look.px(BETWEEN);
@@ -381,7 +417,7 @@ const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
 /// wherever that font likes.
 fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
     let color = match mark {
-        NEEDS => found(), // the only one with a color
+        NEEDS => on_panel(3, MARK_STANDS_OUT), // the only one with a color
         ASLEEP | WORKS => tint(FAINT),
         _ => tint(1.0),
     };
@@ -400,17 +436,8 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     if width == 0 || height == 0 {
         return vec![];
     }
-    let line = look.px(LINE).max(1);
-    let mut marks = vec![];
-    let [outer, inner, _] = look.discs.clone();
-    // With the keyboard it has the edge of one that's over the terminal, so that a glance tells who has it.
-    if shown.is_beside && !shown.field.typing {
-        marks.extend(rounded([left, top], [width, height], &outer, tint(PINNED)));
-    } else {
-        marks.extend(rounded([left, top], [width, height], &outer, tint(LINES)));
-        let within = [(width - 2 * line).max(0), (height - 2 * line).max(0)];
-        marks.extend(rounded([left + line, top + line], within, &inner, tint(PANEL)));
-    }
+    let line = border(look.scale);
+    let mut marks = rounded([left, top], [width, height], &look.discs[0], tint(shown.surface()));
     search_marks(shown, frame, look, &mut marks);
     let from = marks.len();
     list_marks(shown, plan, frame, look, &mut marks);
@@ -419,8 +446,9 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     foot_marks(shown, frame, look, &mut marks);
     // The lines go over what's scrolled under them.
     for (at, shows) in [(frame.search[1] - line, true), (frame.foot[0], frame.foot[1] > frame.foot[0])] {
-        marks.extend(shows.then(|| solid([left + line, at], [width - 2 * line, line], tint(LINES))));
+        marks.extend(shows.then(|| solid([left + line, at], [width - 2 * line, line], shown.lines())));
     }
+    marks.extend(look.block.border(frame.area, block::edge(shown.is_lit)));
     marks.into_iter().filter_map(|mark| clip(mark, top..top + height)).collect()
 }
 
@@ -474,7 +502,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         }
         let area = [x, y, *wide, *high];
         match *what {
-            What::Divider => marks.push(solid([x, y], [*wide, *high], tint(LINES))),
+            What::Divider => marks.push(solid([x, y], [*wide, *high], shown.lines())),
             What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
             What::Name(group) => {
                 let group = &shown.rows.groups()[group];
@@ -490,12 +518,12 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 let row = &group.rows[row];
                 let is_chosen = cursor == Some(&row.item);
                 let under = if is_chosen {
-                    Some(CHOSEN)
+                    Some(chosen())
                 } else {
-                    shown.hover.filter(|hover| **hover == row.item).map(|_| LINES)
+                    shown.hover.filter(|hover| **hover == row.item).map(|_| shown.lines())
                 };
                 if let Some(under) = under {
-                    marks.extend(rounded([x, y], [*wide, *high], &look.discs[2], tint(under)));
+                    marks.extend(rounded([x, y], [*wide, *high], &look.discs[1], under));
                 }
                 if group.is_line {
                     marks.extend(window_in_line(row, group.asleep, area, starts, is_chosen, look));
@@ -512,7 +540,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         let room = view - 2 * edge;
         let long = (room * view / whole).max(SHORTEST).min(room);
         let down = (room - long) * shown.scroll / (whole - view);
-        marks.push(solid([left + width - edge - thick, frame.list[0] + edge + down], [thick, long], tint(CHOSEN)));
+        marks.push(solid([left + width - edge - thick, frame.list[0] + edge + down], [thick, long], chosen()));
     }
 }
 
@@ -525,7 +553,7 @@ fn found() -> Rgb {
 /// A row of its own. Its columns are where they are in every other one, and each is cut in its own.
 fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let Entry { name, title, folder, here, .. } = &row.entry;
-    let blue = settings::now().theme.colors.palette[4];
+    let blue = on_panel(4, NAME_STANDS_OUT);
     let (color, dim) = match (is_chosen, here, row.entry.awake && !row.entry.away) {
         (true, ..) => (tint(1.0), tint(TITLE_OF_CHOSEN)),
         (_, true, _) => (blue, blue),
@@ -649,7 +677,7 @@ fn window_in_line(
     // One may wake while the panel is open, and stays where it is.
     let [of_number, of_name] = match (is_chosen, here, row.entry.awake && !row.entry.away) {
         (true, ..) => [tint(1.0); 2],
-        (_, true, _) => [settings::now().theme.colors.palette[4]; 2],
+        (_, true, _) => [on_panel(4, NAME_STANDS_OUT); 2],
         (_, _, true) => [tint(1.0); 2],
         _ => [DIM, FAINT].map(tint),
     };
@@ -768,7 +796,10 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::panel::rows::{Session, Step};
+    use crate::{
+        layout,
+        panel::rows::{Session, Step},
+    };
 
     /// `first` with three windows and more sessions after it, each with as many as it says, awake or not.
     fn rows(sessions: &[(usize, bool)]) -> Rows {
@@ -846,10 +877,9 @@ mod tests {
     /// All that's painted for these rows, at this density, without the keyboard.
     fn paint(rows: &Rows, look: &mut Look) -> (Plan, Vec<Mark>) {
         let plan = Plan::new(rows, 500, look);
-        let frame = Frame::new([516, 600], 0, plan.height, false, look);
+        let frame = Frame::new([516, 600], 0, plan.height, None, look);
         let field = Field::default();
-        let shown =
-            Shown { rows, field: &field, hover: None, is_beside: false, is_pinned: false, scroll: 0, place: None };
+        let shown = Shown { rows, field: &field, hover: None, is_lit: false, is_pinned: false, scroll: 0, place: None };
         let painted = marks(&shown, &plan, &frame, look);
         (plan, painted)
     }
@@ -1010,21 +1040,18 @@ mod tests {
         rows.follow(vec![Session { key: "0".into(), name: "a".into(), entries: all }]);
         rows.sort();
         let plan = Plan::new(&rows, 1000, &look);
-        let frame = Frame::new([1100, 900], 0, plan.height, false, &look);
+        let frame = Frame::new([1100, 900], 0, plan.height, None, &look);
         for (typing, is_pinned) in [(true, false), (false, true)] {
             let field = Field { typing, ..Field::default() };
             let shown =
-                Shown { rows: &rows, field: &field, hover: None, is_beside: false, is_pinned, scroll: 0, place: None };
+                Shown { rows: &rows, field: &field, hover: None, is_lit: typing, is_pinned, scroll: 0, place: None };
             let painted = marks(&shown, &plan, &frame, &mut look);
             if typing {
                 let mut foot: Vec<_> = painted
                     .iter()
                     .filter(|mark| i32::from(mark.at[1]) > frame.list[1])
                     // The corners of the panel are pictures too.
-                    .filter(|mark| {
-                        let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
-                        mark.image.as_ref().is_some_and(is_letter)
-                    })
+                    .filter(|mark| mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image)))
                     .map(|mark| [i32::from(mark.at[0]), i32::from(mark.size[0])])
                     .collect();
                 foot.sort_unstable();
@@ -1043,12 +1070,11 @@ mod tests {
                 // Those on top, the line across, and the line that sleeps.
                 let line = 5 * height + look.px(BETWEEN) + look.px(ROW_ASLEEP) / 2;
                 let middle = top + if row < 5 { row * height + height / 2 } else { line };
-                // Not the corners of the row that the cursor is on.
-                let is_letter = |part: &Part| !look.discs.iter().any(|disc| Arc::ptr_eq(disc, &part.image));
                 let drawn = painted.iter().find(|mark| {
                     let [x, y] = mark.at.map(i32::from);
                     let is_here = (column..column + look.px(MARK)).contains(&x) && (y - middle).abs() < height / 2;
-                    is_here && mark.image.as_ref().is_some_and(is_letter)
+                    // Not the corners of the row that the cursor is on.
+                    is_here && mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image))
                 });
                 let drawn = drawn.unwrap_or_else(|| panic!("no {sign}"));
                 let off = i32::from(drawn.at[1]) + i32::from(drawn.size[1]) / 2 - middle;
@@ -1098,9 +1124,9 @@ mod tests {
         let field = Field { text: "a search that is longer than its field, by far".into(), all: true, typing: true };
         for size in [[3000, 2000], [1100, 300], [500, 120], [120, 90], [20, 20], [0, 0]] {
             for (fills, scroll) in [(false, 0), (true, 133), (false, 700)] {
-                let width = Frame::new(size, 60, 0, fills, &look).area[2];
+                let width = Frame::new(size, 60, 0, fills.then_some(66), &look).area[2];
                 let plan = Plan::new(&rows, width, &look);
-                let frame = Frame::new(size, 60, plan.height, fills, &look);
+                let frame = Frame::new(size, 60, plan.height, fills.then_some(66), &look);
                 let [left, top, wide, high] = frame.area;
                 assert!(high == 0 || (left >= 0 && top + high <= size[1]), "{size:?}: {:?}", frame.area);
                 let place = Some("~/a/folder/whose/path/is/so/long/that/its/start/has/to/go/away/or/more".into());
@@ -1108,7 +1134,7 @@ mod tests {
                     rows: &rows,
                     field: &field,
                     hover: rows.cursor(),
-                    is_beside: fills,
+                    is_lit: fills,
                     is_pinned: fills,
                     scroll,
                     place,
@@ -1119,6 +1145,48 @@ mod tests {
                     let is_wide_enough = wide > 400; // with less than that the keys have no room
                     assert!(!is_wide_enough || i32::from(mark.at[0]) >= left - 2, "{size:?}: {mark:?}");
                 }
+            }
+        }
+    }
+
+    /// Halfway between the line over it and the border under it, however high the row of windows beside it makes it.
+    #[test]
+    fn what_the_foot_says_is_in_the_middle_of_it() {
+        for scale in [1.0, 2.0] {
+            let mut look = Look::new(scale);
+            let rows = rows(&[(1, true)]);
+            for cell in [11, 34, 49, 120] {
+                let foot = layout::foot(cell, scale);
+                let frame = Frame::new([1100, 1600], 0, 0, Some(foot), &look);
+                let plan = Plan::new(&rows, frame.area[2], &look);
+                let field = Field::default();
+                let shown = Shown {
+                    rows: &rows,
+                    field: &field,
+                    hover: None,
+                    is_lit: false,
+                    is_pinned: true,
+                    scroll: 0,
+                    place: None,
+                };
+                let mut marks = vec![];
+                foot_marks(&shown, &frame, &mut look, &mut marks);
+                assert!(plan.height > 0 && marks.len() > 10);
+                // Most letters stand on the line. Some have a tail, and the `+` between two keys hangs over it.
+                let mut bottoms: Vec<_> =
+                    marks.iter().map(|mark| i32::from(mark.at[1]) + i32::from(mark.size[1])).collect();
+                bottoms.sort_unstable();
+                let bottom = bottoms[bottoms.len() / 2];
+                let top = marks.iter().map(|mark| i32::from(mark.at[1])).min().unwrap();
+                let line = border(scale);
+                let [over, under] = [frame.foot[0] + line, frame.foot[1] - line];
+                let off = (top - over) - (under - bottom);
+                assert!(
+                    off.abs() <= look.px(2.0),
+                    "{cell} at {scale}: {} above and {} below",
+                    top - over,
+                    under - bottom
+                );
             }
         }
     }

@@ -1,5 +1,5 @@
-//! The row of the windows of a session, in the last line of the terminal: `notes:1   code:2`, close together, and
-//! the session at the right. With one window too if somebody gave a name to it or to the session, since the two make
+//! The row of the windows of a session, in the last line of the terminal, or under it when that's a block:
+//! `notes:1   code:2`, close together, and the session at the right. With one window too if somebody gave a name to it or to the session, since the two make
 //! the name that every command takes, `docs:2`. Without a name it's a terminal as any other, and has no row: only the
 //! light of Control B comes over its last line.
 //!
@@ -120,8 +120,8 @@ pub struct Lengths {
 #[derive(Clone, Copy, Debug)]
 pub struct Strip<'a> {
     pub lengths: &'a Lengths,
-    /// Of the window of the app, in pixels.
-    pub width: u32,
+    /// How far to the right the line goes, in pixels.
+    pub right: i32,
     /// The corner of the line, and the size of a cell, in pixels.
     pub at: [i32; 2],
     pub cell: [i32; 2],
@@ -228,7 +228,7 @@ impl Strip<'_> {
     /// All of the line from this pixel on.
     fn under_from(&self, left: i32, color: Rgb) -> Mark {
         let left = left.max(0);
-        let size = [self.width.saturating_sub(left.unsigned_abs()), self.cell[1].unsigned_abs()];
+        let size = [(self.right - left).max(0).unsigned_abs(), self.cell[1].unsigned_abs()];
         let size = size.map(|length| u16::try_from(length).unwrap_or(u16::MAX));
         Mark { at: [left, self.at[1]].map(near), size, color, image: None }
     }
@@ -255,7 +255,7 @@ mod tests {
 
     /// With cells of 10 by 20.
     const fn strip(lengths: &Lengths, columns: i32) -> Strip<'_> {
-        Strip { lengths, width: 2000, at: [LEFT, 1000], cell: [10, 20], columns }
+        Strip { lengths, right: 2000, at: [LEFT, 1000], cell: [10, 20], columns }
     }
 
     /// With those of the font.

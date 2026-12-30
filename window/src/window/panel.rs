@@ -13,7 +13,7 @@ use winit::{
 use super::{LINES_PER_NOTCH, TerminalWindow, scale, teller, whole_notches};
 use crate::{
     app::Wish,
-    keys,
+    keys, layout,
     panel::{self, Found},
     row,
     tab::AppEvent,
@@ -98,12 +98,21 @@ impl TerminalWindow {
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
-        let aside = self.panel.fit(panel::Place { size: self.size, top, scale });
+        let foot = layout::foot(self.layout.grid.cell[1], scale);
+        let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
+        self.light_up();
         self.chrome.show_panel(self.panel.area().map(|area| (area, self.panel.floats())), aside);
         if self.panel.is_stale() {
             self.window.request_redraw();
         }
         self.place_caret();
+    }
+
+    /// Lights the block that has the keyboard, the panel or the terminal. In a window that hasn't it, none is.
+    pub(super) fn light_up(&mut self) {
+        let is_here = self.is_focused();
+        self.panel.light(is_here);
+        self.chrome.light(is_here && !self.panel.is_typing());
     }
 
     /// The mouse isn't over it.
@@ -132,7 +141,7 @@ impl TerminalWindow {
             WindowEvent::MouseWheel { delta, .. } => {
                 let down = match delta {
                     MouseScrollDelta::LineDelta(_, notches) => {
-                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.grid.cell[1])
+                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.layout.grid.cell[1])
                     }
                     #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
                     MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => *y as f32,

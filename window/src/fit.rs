@@ -32,6 +32,7 @@ pub struct Metrics {
     face_y: f64,
     /// How tall an icon in a single cell may be.
     single_icon: f64,
+    cap_height: f64,
 }
 
 impl Metrics {
@@ -52,7 +53,15 @@ impl Metrics {
             face: [advance, height],
             face_y: baseline - wanted,
             single_icon: 2.0f64.mul_add(design.cap_height, height) / 3.0,
+            cap_height: design.cap_height,
         }
+    }
+
+    /// Where a capital starts and ends, from the top of its cell.
+    #[expect(clippy::cast_possible_truncation, reason = "a cell is a few dozen pixels")]
+    pub fn capital(&self) -> [i32; 2] {
+        let bottom = f64::from(self.cell[1]) - self.baseline;
+        [bottom - self.cap_height, bottom].map(|at| at.round() as i32)
     }
 
     /// Where a glyph goes when it sits in the middle of a cell that was rounded.
@@ -228,6 +237,7 @@ mod tests {
         face: [9.6, 21.12],
         face_y: 0.2,
         single_icon: 44.48 / 3.0,
+        cap_height: 11.68,
     };
 
     const fn area(width: f64, height: f64, x: f64, y: f64) -> Area {

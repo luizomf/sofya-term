@@ -97,7 +97,56 @@ pub fn mix(from: Rgb, to: Rgb, share: f32) -> Rgb {
     [level(0), level(1), level(2)]
 }
 
+/// This color on a surface, with as much of the text's as it takes to tell it from that: the lighter of the two `least`
+/// times as light as the other, as those who measure what can be read do.
+pub fn readable(color: Rgb, text: Rgb, surface: Rgb, least: f32) -> Rgb {
+    const STEPS: u8 = 20;
+    let mixed = (0..=STEPS).map(|step| mix(color, text, f32::from(step) / f32::from(STEPS)));
+    mixed.into_iter().find(|mixed| contrast(*mixed, surface) >= least).unwrap_or(text)
+}
+
+/// By WCAG 2.
+fn contrast(one: Rgb, other: Rgb) -> f32 {
+    let light = |color: Rgb| {
+        let [r, g, b] = color.map(|level| {
+            let level = f32::from(level) / 255.0;
+            if level <= 0.040_45 { level / 12.92 } else { ((level + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126f32.mul_add(r, 0.7152f32.mul_add(g, 0.0722 * b)) + 0.05
+    };
+    let [one, other] = [light(one), light(other)];
+    one.max(other) / one.min(other)
+}
+
 const fn rgb(hex: u32) -> Rgb {
     let [_, r, g, b] = hex.to_be_bytes();
     [r, g, b]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contrast_is_told_as_others_tell_it() {
+        for (one, other, wanted) in
+            [(0x00_00_00, 0xff_ff_ff, 21.0), (0x77_77_77, 0xff_ff_ff, 4.48), (0x12_34_56, 0x12_34_56, 1.0)]
+        {
+            let told = contrast(rgb(one), rgb(other));
+            assert!((told - wanted).abs() < 0.01, "{told} and not {wanted}");
+            assert!((contrast(rgb(other), rgb(one)) - told).abs() < f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn a_color_that_can_be_read_stays_and_another_takes_no_more_of_the_text_than_it_needs() {
+        let [blue, text, surface] = [OWN.colors.palette[4], OWN.colors.foreground, rgb(0x23_23_25)];
+        assert_eq!(readable(blue, text, surface, 4.5), blue);
+        // A dark blue of a theme that is out there, on its panel.
+        let [blue, text, surface] = [0x78_57_fe, 0xff_ff_ff, 0x3f_3f_5b].map(rgb);
+        let lighter = readable(blue, text, surface, 4.5);
+        assert!(contrast(blue, surface) < 4.5 && contrast(lighter, surface) >= 4.5);
+        assert!(lighter[2] > lighter[0] && lighter[0] < 0xd0, "it's blue still: {lighter:?}");
+        assert_eq!(readable(surface, surface, surface, 3.0), surface, "there's nothing better to write with");
+    }
 }

@@ -74,7 +74,7 @@ impl Look {
     }
 }
 
-/// Of tabs of the same width, which fill the window.
+/// Of tabs of the same width, which fill what the terminal has of the window's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub tabs: usize,
@@ -83,9 +83,9 @@ pub struct Row {
 }
 
 impl Row {
-    /// Which tab is here, or nearest. None below the row, or without one.
+    /// Which tab is here, or nearest. None below the row or past its end, or without one.
     pub fn find(&self, [x, y]: [f64; 2]) -> Option<usize> {
-        (y < f64::from(height(self.tabs, self.scale))).then(|| self.nearest(x))
+        (y < f64::from(height(self.tabs, self.scale)) && x < f64::from(self.width)).then(|| self.nearest(x))
     }
 
     pub fn nearest(&self, x: f64) -> usize {
@@ -247,6 +247,7 @@ mod tests {
         assert_eq!(row.find([960.0, 0.0]), Some(1), "above it too");
         assert_eq!(row.find([1919.0, 51.0]), Some(2));
         assert_eq!(row.find([960.0, 52.0]), None, "the terminal");
+        assert_eq!(row.find([1920.0, 10.0]), None, "over the panel, which is beside them");
         assert_eq!(row.nearest(-5.0), 0, "the mouse left the window with a button down");
         assert_eq!(row.nearest(9999.0), 2);
     }

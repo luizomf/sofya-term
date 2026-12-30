@@ -244,13 +244,11 @@ impl Shown {
     }
 }
 
-/// Where the bar goes in a window of this width, whose terminal starts so far from the top: its
-/// corner and its size, in pixels.
-pub fn area(window: u32, top: i16, scale: f32) -> [i32; 4] {
+/// Where the bar goes in a terminal that has this corner and this size: its own corner and size, in pixels.
+pub fn area([left, top, room, _]: [i32; 4], scale: f32) -> [i32; 4] {
     let [width, height, margin] = [WIDTH, HEIGHT, MARGIN].map(|length| i32::from(whole(length * scale)));
-    let window = i32::try_from(window).unwrap_or(i32::MAX);
-    let width = width.min(window - 2 * margin).max(0);
-    [window - margin - width, i32::from(top) + margin, width, height]
+    let width = width.min(room - 2 * margin).max(0);
+    [left + room - margin - width, top + margin, width, height]
 }
 
 #[cfg(test)]
@@ -387,7 +385,7 @@ mod tests {
         let frame = Frame { matches, ..Frame::default() };
         for text in ["a", &"a long text to look for ".repeat(9)] {
             for window in [1920, 300, 40] {
-                let area = area(window, 52, 2.0);
+                let area = area([0, 52, window, 900], 2.0);
                 let [left, top, width, height] = area;
                 let mut search = typed(text);
                 search.focus();

@@ -12,7 +12,8 @@ use winit::{
 };
 
 use crate::{
-    address,
+    address, block,
+    layout::{Floor, Layout},
     painter::Mark,
     row::{self, Look, Row, Wanted, rounded},
     search::{self, Shown},
@@ -21,7 +22,6 @@ use crate::{
     strip::{self, Lengths, Strip},
     system::{self, Grip, Piece},
     theme::mix,
-    window::origin,
 };
 
 /// How far from the top the mouse makes the handle show, in logical pixels.
@@ -94,17 +94,6 @@ enum Dragged {
 /// The size of the window, its scale, and whether the handle shows.
 type Pose = (PhysicalSize<u32>, f32, bool);
 
-/// The line for the windows of the session, or where it would be: the last one of the terminal.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Floor {
-    /// Its corner, and the size of a cell, in pixels.
-    pub at: [i32; 2],
-    pub cell: [i32; 2],
-    pub columns: i32,
-    /// Of the terminal, in pixels.
-    pub font_size: f32,
-}
-
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Chrome {
     window: Arc<Window>,
@@ -113,7 +102,11 @@ pub struct Chrome {
     rows: Still,
     /// What a click is on may be something else since the mouse was last moved, so it takes none.
     unsure: bool,
-    floor: Floor,
+    /// Where the terminal is, and the size of its font, in pixels.
+    layout: Layout,
+    font_size: f32,
+    /// The terminal has the keyboard, or what's over it.
+    lit: bool,
     /// Control B waits for its next key.
     waits: bool,
     /// Where the panel is, and whether it's over the terminal.
@@ -133,6 +126,7 @@ pub struct Chrome {
     address: Option<(address::Shown, bool)>,
     /// For a screen of its scale.
     look: Option<Look>,
+    block_look: Option<block::Look>,
     /// In the font and the size of the terminal, once there's something to write with it.
     strip_look: Option<strip::Look>,
     /// How much room each window of the session takes in its row.
@@ -167,7 +161,9 @@ impl Chrome {
             bar: system::BAR,
             rows: Still::default(),
             unsure: false,
-            floor: Floor::default(),
+            layout: Layout::default(),
+            font_size: 0.0,
+            lit: false,
             waits: false,
             panel: None,
             aside: 0,
@@ -178,6 +174,7 @@ impl Chrome {
             search: None,
             address: None,
             look: None,
+            block_look: None,
             strip_look: None,
             lengths: Lengths::default(),
             drawn: None,
@@ -251,13 +248,24 @@ impl Chrome {
         !self.rows.shown().windows.is_empty()
     }
 
-    pub fn set_floor(&mut self, floor: Floor) {
-        if floor != self.floor {
-            if floor.font_size.total_cmp(&self.floor.font_size).is_ne() {
-                self.strip_look = None;
-            }
-            self.floor = floor;
+    /// Takes where the terminal is by now, and the size of its font, in pixels.
+    pub fn surround(&mut self, layout: Layout, font_size: f32) {
+        if font_size.total_cmp(&self.font_size).is_ne() {
+            self.font_size = font_size;
+            self.strip_look = None;
             self.drawn = None;
+        }
+        if layout != self.layout {
+            self.layout = layout;
+            self.drawn = None;
+        }
+    }
+
+    /// Whether the terminal has the keyboard, which its border tells if it has one.
+    pub fn light(&mut self, lit: bool) {
+        if lit != self.lit {
+            self.lit = lit;
+            self.drawn = None; // whoever says so paints too
         }
     }
 
@@ -313,9 +321,9 @@ impl Chrome {
     }
 
     fn thumb(&self) -> Option<Mark> {
-        let ([_, last], [_, height]) = (self.floor.at, self.floor.cell);
-        let bottom = if self.has_strip() { last } else { last + height };
-        thumb(self.scrolled, [bottom, height], &Row { width: self.width(), ..self.row() })
+        let Layout { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout;
+        let line = i32::from(grid.cell[1]);
+        thumb(self.scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
     }
 
     pub fn show_search(&mut self, search: Option<Shown>) {
@@ -328,9 +336,10 @@ impl Chrome {
 
     /// Of the link under the mouse, if there's one. Never where the mouse is.
     pub fn show_address(&mut self, address: Option<&str>) {
-        let (height, scale) = (self.window.inner_size().height, self.window.scale_factor());
-        let address = address
-            .map(|address| (address::readable(address), address::is_under(self.mouse.y * scale, height, self.scale())));
+        let [_, top, _, height] = self.layout.inside;
+        let mouse = self.mouse.y * self.window.scale_factor();
+        let is_under = address::is_under(mouse, top + height, self.scale());
+        let address = address.map(|address| (address::readable(address), is_under));
         if address != self.address {
             self.address = address;
             self.drawn = None;
@@ -340,8 +349,7 @@ impl Chrome {
 
     /// Where the bar that looks for something goes: its corner and its size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
-        let Row { tabs, scale, .. } = self.row();
-        search::area(self.width(), row::height(tabs, scale), scale)
+        search::area(self.layout.inside, self.scale())
     }
 
     /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
@@ -468,12 +476,12 @@ impl Chrome {
     }
 
     fn row(&self) -> Row {
-        Row { tabs: self.in_row(), width: self.window.inner_size().width, scale: self.scale() }
+        Row { tabs: self.in_row(), width: self.width(), scale: self.scale() }
     }
 
-    fn strip(&self) -> Strip<'_> {
-        let Floor { at, cell, columns, .. } = self.floor;
-        Strip { lengths: &self.lengths, width: self.width(), at, cell, columns }
+    const fn strip(&self) -> Strip<'_> {
+        let Floor { at, cell, columns, right } = self.layout.floor;
+        Strip { lengths: &self.lengths, right, at, cell, columns }
     }
 
     /// The tab or the window under the mouse, as what a click there is.
@@ -497,33 +505,35 @@ impl Chrome {
             if has_row || self.search.is_some() || self.address.is_some() || self.notice.is_some() {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                let (area, room) = (self.search_area(), self.width());
+                let (area, inside) = (self.search_area(), self.layout.inside);
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
                     marks.extend(row.marks(tabs, *tab, look));
                 }
                 if let Some(notice) = &self.notice {
-                    let top = i32::from(row::height(row.tabs, row.scale));
-                    let row = Row { width: room, ..row };
-                    marks.extend(announce(notice, [top, self.floor.at[1]], &row, look));
+                    marks.extend(announce(notice, self.layout.middle(), row.scale, look));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
                 }
                 if let Some((address, at_top)) = &self.address {
-                    let top = at_top.then(|| row::height(row.tabs, row.scale));
-                    marks.extend(address::marks(address, [room, size.height], top, row.scale, look));
+                    marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
+            if let Some(area) = self.layout.block {
+                let look = self.block_look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
+                let look = self.block_look.insert(look.unwrap_or_else(|| block::Look::new(row.scale)));
+                marks.extend(look.border(area, block::edge(self.lit)));
+            }
             // It takes a moment to make, and a plain terminal needs none until somebody types Control B.
-            if (self.has_strip() || self.waits) && self.floor.font_size > 0.0 {
+            if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
-                let mut look = look.unwrap_or_else(|| strip::Look::new(self.floor.font_size));
+                let mut look = look.unwrap_or_else(|| strip::Look::new(self.font_size));
                 marks.extend(self.strip().marks(self.rows.shown(), self.waits, &mut look));
                 self.strip_look = Some(look);
             }
-            marks.extend(self.progress.map(|progress| line(progress, &row)));
+            marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
             marks.extend(self.thumb());
             // Without the row nobody would see its bell.
             let calls = self.wanted == Wanted::Hidden && self.rows.shown().tabs.iter().any(|tab| tab.rang);
@@ -556,7 +566,7 @@ impl Chrome {
         let on_panel = at.is_some_and(|at| self.is_on_panel(at));
         let on_search = at.is_some_and(|at| self.search.is_some() && self.is_on_search(at));
         let at = at.filter(|_| !self.bar && !self.is_full_screen());
-        let width = self.window.inner_size().to_logical::<f64>(self.window.scale_factor()).width;
+        let width = f64::from(self.width()) / self.window.scale_factor();
         let near = at.is_some_and(|at| at.y < NEAR);
         let under = if on_panel {
             Under::Panel
@@ -631,7 +641,7 @@ fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
 /// Along the top of the terminal, as far as the program is, or a darker one all the way when it
 /// doesn't know. It stands still: one that moved would be drawn all the time that a program works, which costs more
 /// than most programs do.
-fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
+fn line(Progress { state, percent }: Progress, [left, top, long]: [i32; 3], scale: f32) -> Mark {
     let Colors { palette: [_, red, _, yellow, blue, ..], background, .. } = settings::now().theme.colors;
     let color = match state {
         State::Going => blue,
@@ -639,20 +649,20 @@ fn line(Progress { state, percent }: Progress, row: &Row) -> Mark {
         State::Paused => yellow,
     };
     let color = if percent.is_some() { color } else { mix(background, color, 0.5) };
-    let width = row.width * u32::from(percent.unwrap_or(100).min(100)) / 100;
-    let size = [u16::try_from(width).unwrap_or(u16::MAX), if row.scale < 1.5 { 1 } else { 2 } * LINE];
-    Mark { at: [0, row::height(row.tabs, row.scale)], size, color, image: None }
+    let width = long * i32::from(percent.unwrap_or(100).min(100)) / 100;
+    let size = [u16::try_from(width).unwrap_or(0), if scale < 1.5 { 1 } else { 2 } * LINE];
+    Mark { at: [left, top].map(|at| i16::try_from(at).unwrap_or(i16::MAX)), size, color, image: None }
 }
 
 /// Where the screen is in all that there is to see, at the right of the last column, where no letter goes. It's there only
-/// while that isn't the end, and nothing comes of a click on it. The terminal ends at `bottom`, and its lines are so high.
-fn thumb(Scrolled { above, below }: Scrolled, [bottom, line]: [i32; 2], row: &Row) -> Option<Mark> {
-    let [_, top] = origin(row.tabs, row.scale).map(i64::from);
-    let whole = |length: f32| i64::from(row::whole(length * row.scale));
-    let (track, above, below) = (i64::from(bottom) - top, i64::from(above), i64::from(below));
-    let rows = track / i64::from(line).max(1);
+/// while that isn't the end, and nothing comes of a click on it. The terminal ends there at the right, begins at `top`, and has so
+/// many lines, each so high.
+fn thumb(scrolled: Scrolled, [right, top]: [i32; 2], [rows, line]: [i32; 2], scale: f32) -> Option<Mark> {
+    let whole = |length: f32| i64::from(row::whole(length * scale));
+    let [top, rows, line] = [top, rows, line].map(i64::from);
+    let (track, above, below) = (rows * line, i64::from(scrolled.above), i64::from(scrolled.below));
     let length = (track * rows / (above + rows + below).max(1)).max(whole(SHORTEST)).min(track);
-    let at = [i64::from(row.width) - whole(ASIDE + THIN), top + (track - length) * above / (above + below).max(1)];
+    let at = [i64::from(right) - whole(ASIDE + THIN), top + (track - length) * above / (above + below).max(1)];
     let Colors { palette: [_, _, _, _, blue, ..], .. } = settings::now().theme.colors;
     (below > 0).then(|| Mark {
         at: at.map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
@@ -662,13 +672,12 @@ fn thumb(Scrolled { above, below }: Scrolled, [bottom, line]: [i32; 2], row: &Ro
     })
 }
 
-/// A box with this text, in the middle of the terminal, which is between these two.
-fn announce(text: &str, [top, bottom]: [i32; 2], row: &Row, look: &mut Look) -> Vec<Mark> {
-    let [padding, height] = [PADDING, TALL].map(|length| i32::from(row::whole(length * row.scale)));
-    let window = i32::try_from(row.width).unwrap_or(i32::MAX);
+/// A box with this text, in the middle of this corner and this size.
+fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
+    let [padding, height] = [PADDING, TALL].map(|length| i32::from(row::whole(length * scale)));
     #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
-    let width = (look.labels.width(text).ceil() as i32 + 2 * padding).min(window - 2 * padding).max(0);
-    let [left, top] = [(window - width) / 2, i32::midpoint(top, bottom) - height / 2];
+    let width = (look.labels.width(text).ceil() as i32 + 2 * padding).min(room - 2 * padding).max(0);
+    let [left, top] = [left + (room - width) / 2, i32::midpoint(top, top + high) - height / 2];
     let mut marks = rounded([left, top], [width, height], &look.disc, row::tint(0.21));
     let baseline = look.labels.baseline(top, height);
     let room = [left + padding, left + width - padding].map(f64::from);
@@ -689,6 +698,7 @@ fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::origin;
 
     #[test]
     fn only_the_middle_of_the_top_moves_the_window() {
@@ -700,8 +710,8 @@ mod tests {
 
     #[test]
     fn progress_is_a_line_below_the_tabs_as_long_as_what_is_done() {
-        let row = |tabs| Row { tabs, width: 1000, scale: 2.0 };
-        let mark = |state, percent, tabs| line(Progress { state, percent }, &row(tabs));
+        let mark =
+            |state, percent, tabs| line(Progress { state, percent }, [0, row::height(tabs, 2.0).into(), 1000], 2.0);
         assert_eq!(mark(State::Going, Some(25), 1).size, [250, 4]);
         let busy = mark(State::Going, None, 1);
         assert_eq!(busy.size, [1000, 4], "that's all it knows");
@@ -713,22 +723,25 @@ mod tests {
 
     #[test]
     fn a_screen_that_is_not_at_the_end_has_a_mark_beside_its_letters() {
-        let row = |tabs| Row { tabs, width: 1920, scale: 2.0 };
-        let mark = |above, below, tabs| thumb(Scrolled { above, below }, [1240, 32], &row(tabs)).unwrap();
+        let at = |scrolled, tabs, rows| thumb(scrolled, [1920, origin(tabs, 2.0)[1].into()], [rows, 32], 2.0);
+        let mark = |above, below, tabs| at(Scrolled { above, below }, tabs, 36).unwrap();
         for tabs in [1, 2] {
             let [left, top] = origin(tabs, 2.0);
             for (above, below) in [(0, 1), (1, 1), (0, 30_000), (15_000, 15_000), (30_000, 1), (u32::MAX, u32::MAX)] {
                 let Mark { at: [x, y], size: [width, height], .. } = mark(above, below, tabs);
                 assert!(x >= 1920 - left && x + width.cast_signed() < 1920, "{x} is under a letter, or out of sight");
-                assert!(y >= top && y + height.cast_signed() <= 1240 && height >= 56, "{y}, and {height} high");
+                assert!(
+                    y >= top && y + height.cast_signed() <= top + 36 * 32 && height >= 56,
+                    "{y}, and {height} high"
+                );
             }
         }
         let far = [(0, 90), (30, 60), (89, 1)].map(|(above, below)| mark(above, below, 1).at[1]);
         assert!(far[0] == 16 && far.is_sorted_by(|one, next| one < next), "{far:?}");
         assert!(mark(0, 40, 1).size[1] > mark(0, 400, 1).size[1], "the more there is, the shorter");
-        let one_line = thumb(Scrolled { above: 5, below: 5 }, [48, 32], &row(1)).unwrap();
+        let one_line = at(Scrolled { above: 5, below: 5 }, 1, 1).unwrap();
         assert_eq!((one_line.at[1], one_line.size[1]), (16, 32), "all that there is, in a window with one line");
-        assert_eq!(thumb(Scrolled { above: 90, below: 0 }, [1240, 32], &row(1)), None, "at the end there's none");
+        assert_eq!(at(Scrolled { above: 90, below: 0 }, 1, 36), None, "at the end there's none");
     }
 
     #[test]
