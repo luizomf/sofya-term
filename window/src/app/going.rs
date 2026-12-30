@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use sofya_cli::Beginning;
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
-use super::{App, HERE, Then};
+use super::{App, HERE, Spot, Then};
 use crate::{
     Outcome,
     calls::{Sign, next_call},
@@ -36,7 +36,7 @@ impl App {
         let from = window.view().pane.number;
         if let Some(pane) = Self::elsewhere(window) {
             let beginning = Beginning { name: Some(name), ..Beginning::default() };
-            return self.begin_there_as(pane, beginning, Then::Show { from: Some(from) });
+            return self.begin_there_as(pane, beginning, Then::Show(Spot { from: Some(from), new_tab: false }));
         }
         let pane = begin(self.list.here(), window.spawn_request(), Named::As(name))?;
         self.show(events, pane.number, Some(self.tab_for(HERE, from)))

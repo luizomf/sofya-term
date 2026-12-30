@@ -13,7 +13,7 @@ use sofya_panes::{Pane, last, readable};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    App, Outcome, TerminalWindow,
+    App, Arrival, Outcome, Spot, TerminalWindow,
     machines::{Then, Wait},
 };
 use crate::{
@@ -83,7 +83,7 @@ impl App {
             None => self.list.visit_machine(way)?,
             Some(missing) => self.list.look_at(way, missing.prompt.clone())?,
         };
-        self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None });
+        self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None, asked: None });
         Ok(())
     }
 
@@ -129,7 +129,7 @@ impl App {
             (Word::Nobody(_), last) => return self.turn(events, last, &asker),
         };
         let id = self.list.ask(Far::any_of(there), |_| order)?;
-        self.waiting.insert(id, Wait { machine, then: Then::Turn(asker, last), caller: None });
+        self.waiting.insert(id, Wait { machine, then: Then::Turn(asker, last), caller: None, asked: None });
         Ok(())
     }
 
@@ -137,7 +137,8 @@ impl App {
     pub(super) fn turn(&mut self, events: &ActiveEventLoop, pane: Option<u32>, asker: &Asker) -> Outcome<()> {
         let pane = pane.ok_or("nothing began there")?;
         let tab = self.tabs().find(|tab| tab.has(asker.from)).map(|tab| tab.id);
-        self.show(events, pane, Some(asker.from))?;
+        let arrival = self.arrival_for(asker);
+        self.bring(events, pane, Spot { from: Some(asker.from), new_tab: false }, arrival)?;
         let mut tabs = self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut);
         let turned = tabs.find(|one| Some(one.id) == tab && one.has(pane) && !one.has(asker.from));
         if let Some(turned) = turned.filter(|_| asker.by_ssh) {
@@ -146,6 +147,17 @@ impl App {
             self.list.cover(asker.from, true)?;
         }
         Ok(())
+    }
+
+    /// How it comes to who typed `sofya` there. One that waits takes what they type meanwhile, so they wait too for as long as they
+    /// are there. With none it's the shell that gets it.
+    pub(super) fn arrival_for(&self, asker: &Asker) -> Arrival {
+        if asker.to_nobody().is_some() {
+            return self.arrival_from(Some(asker.from));
+        }
+        let waits =
+            self.used().is_some_and(|window| window.view().pane.number == asker.from && window.is_in_terminal());
+        if waits { Arrival::InFront } else { Arrival::Aside }
     }
 
     /// What shows is out of sight no more, however its user came back to it.

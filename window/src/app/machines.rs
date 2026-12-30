@@ -8,11 +8,13 @@ use sofya_panes::SHELLS;
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    App, Area, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, TerminalWindow, begin,
+    App, Area, Arrival, Asked, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, Spot, TerminalWindow,
+    begin,
     come::{Asker, give_up},
     offer::may_offer,
 };
 use crate::{
+    coming::Ended,
     door::Caller,
     far::{self, Far, NoWay, Told, machine_of},
     quit::may_end,
@@ -22,16 +24,21 @@ use crate::{
 
 /// What to do with the window that a machine has just begun, or where somebody was last.
 pub(super) enum Then {
-    /// To show it in the tab that has the pane `from`, or in a new one.
-    Show { from: Option<u32> },
-    /// In a window of the app, here.
-    Open(Option<Area>),
+    Show(Spot),
+    /// In a window of the app, here, which was asked for in the tab with the pane `from`.
+    Open {
+        area: Option<Area>,
+        from: u32,
+    },
     /// It went to sleep, and its user goes on to another.
     Leave(u32),
     /// To bring this back, now that it's known what's there.
     Reopen(Closed),
     /// The same, with the window in the place of one that ended.
-    Replace { closed: Closed, ended: u32 },
+    Replace {
+        closed: Closed,
+        ended: u32,
+    },
     /// Somebody typed `sofya` there, in an ssh: see `come.rs`.
     Come(Asker),
     /// They did, and want this window, unless they said another.
@@ -55,13 +62,15 @@ pub(super) struct Wait {
     pub(super) then: Then,
     /// Whoever asked for it at the door.
     pub(super) caller: Option<Caller>,
+    /// None if nobody waited for it even then, or if something else says whether they do.
+    pub(super) asked: Option<Asked>,
 }
 
 impl App {
     /// Goes to a machine: to the last window where somebody was there, or to a new one.
-    pub(super) fn visit(&mut self, way: Vec<Hop>, caller: Option<Caller>) -> Outcome<()> {
+    pub(super) fn visit(&mut self, way: Vec<Hop>, caller: Option<Caller>, asked: Option<Asked>) -> Outcome<()> {
         let visit = self.list.visit_machine(way)?;
-        self.waiting.insert(visit, Wait { machine: None, then: Then::Show { from: None }, caller });
+        self.waiting.insert(visit, Wait { machine: None, then: Then::Show(Spot::default()), caller, asked });
         Ok(())
     }
 
@@ -74,7 +83,7 @@ impl App {
     pub(super) fn begin_there_as(&mut self, like: u32, beginning: Beginning, then: Then) -> Outcome<()> {
         let begin = |like| Order::Begin(Beginning { like: Some(like), ..beginning });
         let id = self.list.ask(like, begin)?;
-        self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None });
+        self.waiting.insert(id, Wait { machine: machine_of(like), then, caller: None, asked: Some(self.asked()) });
         if let Some(window) = self.windows.iter_mut().find(|window| window.view().pane.number == like) {
             window.expect_window(id);
         }
@@ -83,26 +92,26 @@ impl App {
 
     /// Whether what was closed has a tab of a machine that nobody follows now, so that nobody knows what became of it.
     /// Then it comes back once there's an answer, or with what was known if there's none.
-    pub(super) fn has_to_wait(&mut self, closed: &Closed) -> bool {
+    pub(super) fn has_to_wait(&mut self, closed: &Closed, asked: Asked) -> bool {
         let is_away = |tab: &&SavedTab| self.list.known(tab.pane).is_some_and(|known| known.trouble.is_some());
         let Some(tab) = closed.window.tabs.iter().find(is_away) else { return false };
         let Some(visit) = self.list.way(tab.pane).and_then(|way| self.list.visit_machine(way).ok()) else {
             return false;
         };
         let then = Then::Reopen(closed.clone());
-        self.waiting.insert(visit, Wait { machine: machine_of(tab.pane), then, caller: None });
+        self.waiting.insert(visit, Wait { machine: machine_of(tab.pane), then, caller: None, asked: Some(asked) });
         true
     }
 
     /// The same for one whose machine is still closing what the tab left: it's in the list until that's done, and a tab with it
     /// would go as soon as it came. The machine hears that it has a tab again, and ends it no more if it's not too late.
-    pub(super) fn has_to_wait_for_its_end(&mut self, closed: &Closed) -> bool {
+    pub(super) fn has_to_wait_for_its_end(&mut self, closed: &Closed, asked: Asked) -> bool {
         let mut tabs = closed.window.tabs.iter();
         let Some((tab, id)) = tabs.find_map(|tab| Some(tab.pane).zip(self.list.closing(tab.pane))) else {
             return false;
         };
         let then = Then::Reopen(closed.clone());
-        self.waiting.insert(id, Wait { machine: machine_of(tab), then, caller: None });
+        self.waiting.insert(id, Wait { machine: machine_of(tab), then, caller: None, asked: Some(asked) });
         self.stale = true;
         true
     }
@@ -117,11 +126,11 @@ impl App {
     }
 
     /// Begins another shell for one that ended when its tab was closed, in its folder. The tab comes back with that one.
-    pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str) -> Outcome<()> {
+    pub(super) fn begin_there_again(&mut self, closed: Closed, ended: u32, folder: &str, asked: Asked) -> Outcome<()> {
         let folder = (!folder.is_empty()).then(|| folder.into());
         let id = self.list.ask(ended, |_| Order::Begin(Beginning { folder, ..Beginning::default() }))?;
         let then = Then::Replace { closed, ended };
-        self.waiting.insert(id, Wait { machine: machine_of(ended), then, caller: None });
+        self.waiting.insert(id, Wait { machine: machine_of(ended), then, caller: None, asked: Some(asked) });
         Ok(())
     }
 
@@ -146,7 +155,8 @@ impl App {
             Fate::End => self.list.ask(pane, Order::End).map(drop),
             Fate::Sleep => {
                 let id = self.list.ask(pane, Order::Sleep)?;
-                let wait = Wait { machine: machine_of(pane), then: Then::Leave(pane), caller: None };
+                let asked = Some(self.asked());
+                let wait = Wait { machine: machine_of(pane), then: Then::Leave(pane), caller: None, asked };
                 self.waiting.insert(id, wait);
                 Ok(())
             }
@@ -173,9 +183,10 @@ impl App {
                 let Some(wait) = self.waiting.remove(&visit) else { return };
                 let machine = how.as_ref().map_or(wait.machine, |machine| *machine);
                 let comes_back = wait.then.closed().is_some();
+                let arrival = self.arrival_of(&wait);
                 let done = match how {
-                    Ok(machine) => self.arrive(events, machine, wait),
-                    Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
+                    Ok(machine) => self.arrive(events, machine, wait, arrival),
+                    Err(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait, arrival),
                     Err(NoWay { bare: Some(bare), .. }) if may_offer(&wait) => {
                         self.offer(*bare, wait);
                         Ok(())
@@ -196,25 +207,32 @@ impl App {
                 if comes_back {
                     self.open_if_nothing_comes(events);
                 }
+                let done = self.tell_late(done, arrival);
                 self.settle(events, done);
                 self.let_go(machine);
             }
             Told::Answered(Answer { id, pane, wrong }) => {
                 let Some(wait) = self.waiting.remove(&id) else { return };
-                let typed = self.windows.iter_mut().find_map(|window| window.end_wait(id));
+                let ended = self.windows.iter_mut().find_map(|window| Some((window.id(), window.end_wait(id)?)));
+                let is_used = |window| self.used().is_some_and(|used| used.id() == window);
+                let arrival = match &ended {
+                    Some((window, ended)) if ended.is_awaited && is_used(*window) => Arrival::InFront,
+                    Some(_) => Arrival::Aside,
+                    None => self.arrival_of(&wait),
+                };
                 let machine = wait.machine;
                 let comes_back = wait.then.closed().is_some();
                 // A number as a list gives them, or it would be a window of another machine here.
                 let pane = pane.filter(|pane| far::number(*pane) == *pane);
                 let pane = machine.zip(pane).map(|(machine, pane)| Far::pane(machine, pane));
                 let done = match wrong {
-                    None => self.go_on(events, pane, wait),
+                    None => self.go_on(events, pane, wait, arrival),
                     Some(why) if matches!(wait.then, Then::Turn(..)) => {
                         give_up(&why);
                         Ok(())
                     }
                     // The way to it is gone, and it comes back with what was known.
-                    Some(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait),
+                    Some(_) if matches!(wait.then, Then::Reopen(_)) => self.go_on(events, None, wait, arrival),
                     Some(wrong) => {
                         if let Then::Replace { closed, .. } = wait.then {
                             self.keep_missed(closed);
@@ -222,15 +240,34 @@ impl App {
                         answer(wait.caller, Err(wrong.into()))
                     }
                 };
-                let mut windows = self.windows.iter_mut();
-                if let Some(window) = windows.find(|window| Some(window.view().pane.number) == pane) {
-                    window.take_typed(&typed.unwrap_or_default());
+                if let Some((pane, (_, ended))) = pane.zip(ended) {
+                    self.give_typed(pane, &ended, arrival);
                 }
                 if comes_back {
                     self.open_if_nothing_comes(events);
                 }
+                let done = self.tell_late(done, arrival);
                 self.settle(events, done);
                 self.let_go(machine);
+            }
+        }
+    }
+
+    /// How it comes, by when or where it was asked for.
+    pub(super) fn arrival_of(&self, wait: &Wait) -> Arrival {
+        match &wait.then {
+            Then::Come(asker) | Then::Turn(asker, _) => self.arrival_for(asker),
+            _ => wait.asked.map_or(Arrival::Aside, |asked| self.arrival_since(asked)),
+        }
+    }
+
+    /// Gives a window that has just begun what was typed for it.
+    fn give_typed(&mut self, pane: u32, ended: &Ended, arrival: Arrival) {
+        for window in self.windows.iter_mut().filter(|window| !window.is_empty()) {
+            if arrival == Arrival::Aside {
+                window.give_aside(pane, ended);
+            } else if window.view().pane.number == pane {
+                window.take_typed(ended);
             }
         }
     }
@@ -244,9 +281,9 @@ impl App {
     }
 
     /// Shows a machine, which may be this one: nobody sees it by going around another.
-    fn arrive(&mut self, events: &ActiveEventLoop, machine: Option<u32>, wait: Wait) -> Outcome<()> {
+    fn arrive(&mut self, events: &ActiveEventLoop, machine: Option<u32>, wait: Wait, arrival: Arrival) -> Outcome<()> {
         if matches!(wait.then, Then::Reopen(_)) {
-            return self.go_on(events, None, wait);
+            return self.go_on(events, None, wait, arrival);
         }
         let wait = Wait { machine, ..wait };
         if let Then::Come(asker) = wait.then {
@@ -260,11 +297,11 @@ impl App {
             |shown| Ok(Some(shown)),
         )?;
         if last.is_some() {
-            return self.go_on(events, last, wait);
+            return self.go_on(events, last, wait, arrival);
         }
         let Some(machine) = machine else {
             let begun = begin(self.list.here(), SpawnRequest::default(), Named::Automatically)?;
-            return self.go_on(events, Some(begun.number), wait);
+            return self.go_on(events, Some(begun.number), wait, arrival);
         };
         match self.list.ask(Far::any_of(machine), |_| Order::Begin(Beginning::default())) {
             Ok(id) => {
@@ -277,30 +314,35 @@ impl App {
 
     /// The window of this machine that its user sees, or else the last that they saw in a tab.
     fn last_shown(&self, machine: Option<u32>) -> Option<u32> {
-        let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
-        let front = used.or_else(|| self.windows.last()).map(TerminalWindow::view);
+        let front = self.used().map(TerminalWindow::view);
         let is_there = |view: &&View| machine_of(view.pane.number) == machine;
         let shown = || self.tabs().map(Tab::view).filter(is_there).max_by_key(|view| view.pane.visited);
         front.filter(is_there).or_else(shown).map(|view| view.pane.number)
     }
 
     /// Does what waited for this window.
-    fn go_on(&mut self, events: &ActiveEventLoop, pane: Option<u32>, wait: Wait) -> Outcome<()> {
-        let Wait { then, mut caller, .. } = wait;
+    fn go_on(&mut self, events: &ActiveEventLoop, pane: Option<u32>, wait: Wait, arrival: Arrival) -> Outcome<()> {
+        let Wait { then, mut caller, asked, .. } = wait;
+        let since = asked.unwrap_or_else(|| self.asked());
         if caller.as_mut().is_some_and(|caller| !caller.waits()) {
             return Ok(());
         }
         let done = match (then, pane) {
+            (Then::Leave(_), _) if arrival == Arrival::Aside => Ok(()), // they went on there, or left already
             (Then::Leave(slept), _) => self.leave(events, slept),
-            (Then::Reopen(closed), _) => self.reopen(events, closed).map(drop),
-            (Then::Show { from }, Some(pane)) => self.show(events, pane, from),
-            (Then::Open(area), Some(pane)) => self.open_there(events, pane, area),
+            (Then::Reopen(closed), _) => self.reopen(events, closed, since).map(drop),
+            (Then::Show(spot), Some(pane)) => self.bring(events, pane, spot, arrival),
+            // It would open over the one where they type.
+            (Then::Open { from, .. }, Some(pane)) if arrival == Arrival::Aside => {
+                self.bring(events, pane, Spot { from: Some(from), new_tab: true }, arrival)
+            }
+            (Then::Open { area, .. }, Some(pane)) => self.open_there(events, pane, area),
             (Then::Turn(asker, last), pane) => return self.turn(events, pane.or(last), &asker),
             (Then::Come(_), _) => Ok(()),
             (Then::Replace { mut closed, ended }, Some(pane)) => {
                 self.replace_closed(ended, pane);
                 closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);
-                self.reopen(events, closed).map(drop)
+                self.reopen(events, closed, since).map(drop)
             }
             (then, None) => {
                 if let Then::Replace { closed, .. } = then {

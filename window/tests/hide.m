@@ -2,7 +2,7 @@
 // standard input. `text ls` is that and Enter, and `prefix 7 x` is Control B and the key 7, which types an x.
 // `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
 // of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
-// from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees.
+// from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees, with a `\n` for the end of a line.
 // `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
 // `copied` has a file of that name say what text is in it.
 // `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. What Enter would press goes to `enter`. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
@@ -11,7 +11,9 @@
 // `without-window t shift+command` waits until there's no window, and presses that. With a file `stays` the app is as one that was opened
 // from the Dock, and goes on then. `without-window dock` is a click on it there.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
-// click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
+// click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here, and `blur`
+// that another app does. Of a window that asks to be in front a file, `raised`, says whether it's the `first`,
+// which is where all of this is typed, or `another`.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
@@ -213,7 +215,7 @@ static BOOL type(NSString *line) {
             [window setContentSize:NSMakeSize(words[1].doubleValue, words[2].doubleValue)];
         } else if ([words[0] isEqual:@"copy"]) {
             [clipboard() clearContents];
-            [clipboard() setString:words[1] forType:NSPasteboardTypeString];
+            [clipboard() setString:[words[1] stringByReplacingOccurrencesOfString:@"\\n" withString:@"\n"] forType:NSPasteboardTypeString];
         } else if ([words[0] isEqual:@"copied"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
             NSString *text = [clipboard() stringForType:NSPasteboardTypeString] ?: @"";
@@ -230,6 +232,8 @@ static BOOL type(NSString *line) {
             [(id)view performDragOperation:(id)drag];
         } else if ([words[0] isEqual:@"focus"]) {
             [window.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window]];
+        } else if ([words[0] isEqual:@"blur"]) {
+            [window.delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:window]];
         } else if ([words[0] isEqual:@"answer"]) {
             Center *click = [Center new];
             click.identifier = words[1];
@@ -263,7 +267,13 @@ __attribute__((constructor)) static void start(void) {
     NSString *enter = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"enter"];
     void (^nothing)(id) = ^(id window) {};
     void (^nothing_for)(id, id) = ^(id window, id sender) {};
-    replace(NSWindow.class, @selector(makeKeyAndOrderFront:), nothing_for);
+    NSString *raised = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"raised"];
+    replace(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *window, id sender) {
+        NSUInteger first = [NSApp.windows indexOfObjectPassingTest:^BOOL(NSWindow *one, NSUInteger at, BOOL *stop) { return takes_keys(one); }];
+        NSString *which = first != NSNotFound && NSApp.windows[first] == window ? @"first" : @"another";
+        [which writeToFile:raised atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    });
+    replace(NSWindow.class, @selector(isVisible), ^BOOL(id window) { return YES; }); // or nobody asks it to be in front
     replace(NSWindow.class, @selector(orderFront:), nothing_for);
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});

@@ -21,17 +21,20 @@ pub struct Typed {
     line: Option<String>,
     /// When a line with the name on it was last sent, and which program had the keyboard then, where that can be told.
     named: Option<(Instant, Option<u32>)>,
+    /// The last key is a part of something longer, as a letter is.
+    goes_on: bool,
 }
 
 impl Default for Typed {
     fn default() -> Self {
-        Self { line: Some(String::new()), named: None }
+        Self { line: Some(String::new()), named: None, goes_on: false }
     }
 }
 
 impl Typed {
     /// Takes note of what goes to the program, which `front` tells. Whether that sends a line that runs the command.
     pub fn note(&mut self, request: &Request, now: Instant, front: impl FnOnce() -> Option<u32>) -> bool {
+        self.goes_on = goes_on(request).unwrap_or(self.goes_on);
         match request {
             Request::Text(text) if !text.contains(char::is_control) => self.add(text),
             // A clipboard has what any program put there.
@@ -46,6 +49,12 @@ impl Typed {
     /// nothing, as the answer takes its time. What's typed at a prompt of here is for a shell, and not for the ssh that comes later.
     pub fn named(&self, now: Instant, front: Option<u32>) -> bool {
         self.named.is_some_and(|(when, to)| to == front && now.saturating_duration_since(when) <= PATIENCE)
+    }
+
+    /// Whether its user is in the middle of something. A key with Control may be what a shell runs a command by, and nothing
+    /// comes after it.
+    pub const fn goes_on(&self) -> bool {
+        self.goes_on
     }
 
     fn add(&mut self, text: &str) {
@@ -72,7 +81,7 @@ impl Typed {
             "Backspace" if is_plain => {
                 self.line.as_mut().and_then(String::pop);
             }
-            code if ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|held| code.starts_with(held)) => {}
+            code if is_held(code) => {}
             _ => match &key.text {
                 Some(text) if is_plain && !text.contains(char::is_control) => self.add(text),
                 _ => self.line = None, // it may have brought back an older line, or moved in this one
@@ -80,6 +89,24 @@ impl Typed {
         }
         false
     }
+}
+
+/// Whether something comes after this, as far as anyone can tell. None if it says nothing of that.
+fn goes_on(request: &Request) -> Option<bool> {
+    match request {
+        Request::Text(text) | Request::Paste(text) | Request::PasteAnyway(text) => Some(!text.ends_with(['\r', '\n'])),
+        Request::Key(key) if key.action != Action::Release && !is_held(&key.code) => {
+            let is_letter = key.text.as_ref().is_some_and(|text| !text.contains(char::is_control));
+            let edits = key.code.starts_with("Arrow") || key.code == "Backspace";
+            Some(!key.ctrl && !key.alt && (is_letter || edits))
+        }
+        _ => None,
+    }
+}
+
+/// One that does nothing alone.
+fn is_held(code: &str) -> bool {
+    ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|held| code.starts_with(held))
 }
 
 /// Whether a line runs the command, as a shell would read it: the first word of one of its parts.
@@ -151,6 +178,23 @@ mod tests {
         assert!(!named_after(&[letters("fya"), vec![key("Home", None, false)], letters("so"), enter()]));
         assert!(!named_after(&[letters("sofy"), vec![key("KeyA", Some("\u{1}"), true)], enter()]));
         assert!(!named_after(&[vec![Request::Text("a".repeat(LONGEST)), Request::Text(" sofya".into())], enter()]));
+    }
+
+    #[test]
+    fn a_letter_is_followed_by_others_and_an_enter_ends_what_it_was() {
+        let mut typed = Typed::default();
+        let mut after = |request: Request| {
+            typed.note(&request, Instant::now(), || None);
+            typed.goes_on()
+        };
+        assert!(after(key("KeyA", Some("a"), false)));
+        assert!(after(key("ShiftLeft", None, false)), "for the next letter");
+        assert!(after(Request::Focus(false)), "which says nothing of it");
+        assert!(!after(key("Enter", Some("\r"), false)));
+        assert!(after(key("ArrowUp", None, false)), "a line of the history, to change");
+        assert!(!after(key("KeyF", Some("\u{6}"), true)), "a command of its user");
+        assert!(after(Request::Paste("one".into())));
+        assert!(!after(Request::Paste("one\n".into())));
     }
 
     #[test]

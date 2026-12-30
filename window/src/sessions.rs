@@ -18,6 +18,14 @@ pub struct SpawnRequest {
     pub environment: Vec<(OsString, OsString)>,
 }
 
+impl SpawnRequest {
+    /// The window where it was asked for, by its variables. In a tmux nobody knows: that has those of where it began.
+    pub fn pane(&self) -> Option<u32> {
+        let find = |wanted: &str| self.environment.iter().find(|(name, _)| name == wanted).map(|(_, value)| value);
+        find("SOFYA_PANE").filter(|_| find("TMUX").is_none())?.to_str()?.strip_prefix('%')?.parse().ok()
+    }
+}
+
 /// Whether whoever begins a session has said what it's about, by picking it among others by its folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {

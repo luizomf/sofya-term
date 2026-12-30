@@ -256,3 +256,48 @@ fn whoever_goes_to_a_machine_that_never_answers_hears_of_it() {
     assert!(said.contains("took too long to answer"), "{said}");
     assert_eq!(app.panes(), [1]);
 }
+
+/// Has this program of the machine wait until the file that this returns is there.
+fn hold(app: &App, program: &str) -> PathBuf {
+    let (file, go) = (app.folder.join("far/bin").join(program), app.folder.join("go"));
+    let line = fs::read_to_string(&file).unwrap().replacen("#!/bin/sh\n", "", 1);
+    let turn = sofya_kernel::alone();
+    fs::write(&file, format!("#!/bin/sh\nuntil [ -e {} ]; do sleep 0.05; done\n{line}", go.display())).unwrap();
+    drop(turn);
+    go
+}
+
+/// It would take the end of the line, and so would the tab once there's a yes.
+#[test]
+fn a_question_and_a_tab_that_come_late_leave_a_line_whole() {
+    let (mut app, there) = open("bring-late");
+    app.ssh_to(&there);
+    let ran = || fs::read_to_string(there.home().join("ran")).unwrap_or_default();
+    let called = app.folder.join("called");
+    let called = || fs::read_to_string(&called).unwrap_or_default();
+    let go = hold(&app, "id");
+    app.say("text sofya");
+    app.say("keys echo one");
+    thread::sleep(Duration::from_secs(1));
+    fs::write(&go, "").unwrap();
+    until("it says so elsewhere", || called().contains("There's no Sofya on box"), called);
+    assert!(!app.folder.join("asked").exists());
+    app.say("text  and two > ran");
+    until("a line of the ssh", || ran() == "one and two\n", ran);
+
+    fs::remove_file(there.home().join("ran")).unwrap();
+    app.says_yes(true);
+    app.say("text sofya");
+    fs::remove_file(&go).unwrap();
+    hold(&app, "sha256sum");
+    fs::write(&go, "").unwrap();
+    app.until_asked();
+    fs::remove_file(&go).unwrap();
+    app.say("keys echo one");
+    thread::sleep(Duration::from_secs(1));
+    fs::write(&go, "").unwrap();
+    app.until_panes("a tab beside it", &[1, far(1, 1)]);
+    app.say("text  and two > ran");
+    until("the same", || ran() == "one and two\n", ran);
+    assert_eq!(app.shown(), Some(1));
+}

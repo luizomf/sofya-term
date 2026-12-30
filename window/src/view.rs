@@ -108,6 +108,8 @@ pub struct View {
     finds: Cell<usize>,
     after_selected: usize,
     pub owes_output: Option<Instant>,
+    /// When something was last pasted.
+    pasted: Cell<Option<Instant>>,
     /// None if it's here.
     there: Option<There>,
     /// Why there's no link, when it isn't that it sleeps.
@@ -167,6 +169,7 @@ impl View {
             finds: Cell::new(0),
             after_selected: 0,
             owes_output: None,
+            pasted: Cell::new(None),
             there: None,
             trouble: None,
             said: String::new(),
@@ -193,6 +196,11 @@ impl View {
         self.typed.named(Instant::now(), self.front())
     }
 
+    /// Whether they are in the middle of a line here, or of anything else that they type.
+    pub const fn is_typed_in(&self) -> bool {
+        self.typed.goes_on()
+    }
+
     pub fn is_awake(&self) -> bool {
         self.link.is_some() || self.there.as_ref().is_some_and(|there| there.awake)
     }
@@ -214,6 +222,8 @@ impl View {
     pub fn send(&self, request: &Request) {
         if let Some(link) = &self.link {
             self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_))));
+            self.pasted
+                .update(|pasted| if matches!(request, Request::Paste(_)) { Some(Instant::now()) } else { pasted });
             link.send(request);
         }
     }
@@ -227,6 +237,11 @@ impl View {
         let missing = missing(&look(&self.frame), before)?;
         self.refusals = None;
         self.was_asked().then_some(missing)
+    }
+
+    /// Whether something was pasted here since then, or at that moment.
+    pub fn was_pasted_since(&self, then: Instant) -> bool {
+        self.pasted.get().is_some_and(|pasted| pasted >= then)
     }
 
     /// Takes up a link to its server, if it's awake and has none. Shows nothing yet. On another machine only what somebody

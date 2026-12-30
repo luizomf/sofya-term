@@ -117,7 +117,8 @@ impl Prefix {
     }
 }
 
-const fn is_modifier(key: &Key) -> bool {
+/// One that does nothing alone.
+pub const fn is_modifier(key: &Key) -> bool {
     matches!(
         key,
         Key::Named(

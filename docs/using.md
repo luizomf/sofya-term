@@ -94,6 +94,11 @@ it back. The last two ask first if something runs, but not when they're typed as
 session that has a tab is shown there. Only Command T adds one, and so does a command from elsewhere: another
 terminal, a tmux, a script.
 
+What you type stays where you are. A window that takes its time to come, from [another machine](#other-machines) or from a script, comes to the
+front only if you still wait for it: you typed nothing since, and are in the tab where you asked for it. If you went on with something else, it
+takes its place among the tabs with a 🔔, and shows when you go there. One that you wanted in a window of its own is a tab then too. If it
+never comes, a notification says why.
+
 Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
 tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on.
 
@@ -277,7 +282,8 @@ no package, and nothing runs there before you open a window. What goes there are
 or ARM. They came with the app, and a newer app brings newer ones once it goes there, without asking again. What runs keeps the one that
 it began with. [What that yes means](permissions.md#sofya-on-another-machine).
 
-- The question may come while you type something else, so Enter is a no, as Escape is, and no key is a yes: that takes a click. On Linux keys go from
+- If you went on with something else before the app could ask, it doesn't: a notification says that there's no Sofya there, and you go there again
+  for the question. It may still come just as you type, so Enter is a no, as Escape is, and no key is a yes: that takes a click. On Linux keys go from
   one button to the next, so there you write `install` in the box, and whatever else is in it is a no.
 - It comes when you typed `sofya` in an ssh of a tab of here, letter by letter, and the shell there knows of none. A paste or a line of the
   history doesn't count, as [below](#where-you-typed-it).
@@ -311,7 +317,8 @@ seconds: nobody knows then whether the command ran, and trying again may do it t
 
 Alone, `sofya --host studio` opens a tab that shows that machine: the window where you were last there, or a new one. From
 then on that tab is of that machine, as if you sat at it. Its new windows and the tabs that you open from it begin there, in the
-same folder, and get what you type before that machine answers; names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
+same folder, and get what you type before that machine answers. If that takes a moment, the tab where you are says that a new window is on
+its way. Go to another tab, or click, and what you type from then on is for what you see. Names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
 that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
 
 With `ssh studio`, and `sofya` typed at that prompt, the tab goes on with that machine, by the way that this ssh took, options and
@@ -513,8 +520,8 @@ A file dragged into the window, or copied in the Finder, is pasted as its path, 
 it written. Text and addresses are pasted as they are.
 
 Text with a line break, pasted or dropped into a program that can't tell a paste from typing, would
-run at once: Sofya shows it and asks first. Most shells and editors do tell (bracketed paste), and
-there it waits for you. **Inside tmux the question never comes**, in Sofya or any other terminal:
+run at once: Sofya shows it and asks first. If you typed something else before it could ask, as on a slow way to another machine, it
+pastes nothing, and a notification says so. Most shells and editors do tell (bracketed paste), and there it waits for you. **Inside tmux the question never comes**, in Sofya or any other terminal:
 tmux says that it tells pastes apart, and then types them into whatever is in the pane. Read what
 you paste into `sh` or an old ssh there.
 

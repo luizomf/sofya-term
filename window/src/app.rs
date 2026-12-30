@@ -3,6 +3,7 @@
 mod calls;
 mod come;
 mod going;
+mod late;
 mod leaving;
 mod machines;
 mod offer;
@@ -17,6 +18,7 @@ use std::{
 };
 
 use come::Word;
+use late::{Arrival, Asked, Spot};
 use machines::{Then, Wait};
 use offer::Offer;
 use rustix::process::{Pid, getppid};
@@ -309,7 +311,7 @@ impl App {
             return self.show(events, pane, None);
         }
         if let Some(hop) = self.options.visit.take() {
-            return self.visit(vec![hop], None);
+            return self.visit(vec![hop], None, Some(self.asked()));
         }
         if self.options.command.is_empty() {
             return self.open_all(events);
@@ -330,7 +332,7 @@ impl App {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         let area = beside.and_then(TerminalWindow::area_beside);
         if let Some(pane) = beside.and_then(Self::elsewhere) {
-            return self.begin_there(pane, false, Then::Open(area));
+            return self.begin_there(pane, false, Then::Open { area, from: pane });
         }
         let request = beside.map_or_default(TerminalWindow::spawn_request);
         self.open_new(events, area, request)
@@ -339,6 +341,16 @@ impl App {
     /// Shows a pane where its session has a tab. If it has none, the tab with the pane `from` shows it, or a new one
     /// of the window used last.
     fn show(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<()> {
+        let index = self.show_here(events, pane, from)?;
+        let window = index.map_or_else(|| self.windows.last(), |index| self.windows.get(index));
+        // Whoever types in a panel would go on in the shell of another window.
+        let window = window.filter(|_| !self.windows.iter().any(TerminalWindow::is_choosing));
+        self.rising = window.filter(|window| !window.raise()).map(TerminalWindow::id);
+        Ok(())
+    }
+
+    /// The same, and brings nothing to the front of other apps. Returns which window has it, or None if it's a new one.
+    fn show_here(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<Option<usize>> {
         let panes = self.list.read()?;
         let found = panes.iter().find(|one| one.number == pane);
         let tab = SavedTab::from(found.ok_or_else(|| format!("there's no window %{pane}"))?);
@@ -349,8 +361,7 @@ impl App {
             let turn = |window: &mut TerminalWindow| Tab::new(&tab, &panes).is_some_and(|tab| window.turn(from, tab));
             shown = self.windows.iter_mut().position(turn);
         }
-        let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
-        let index = shown.or(used).or_else(|| self.windows.len().checked_sub(1));
+        let index = shown.or_else(|| self.used_index());
         if let Some(found) = found {
             self.forget_closed(found);
         }
@@ -360,11 +371,7 @@ impl App {
                 _ => self.open(events, SavedWindow { tabs: vec![tab], ..SavedWindow::default() }, &panes)?,
             }
         }
-        let window = index.map_or_else(|| self.windows.last(), |index| self.windows.get(index));
-        // Whoever types in a panel would go on in the shell of another window.
-        let window = window.filter(|_| !self.windows.iter().any(TerminalWindow::is_choosing));
-        self.rising = window.filter(|window| !window.raise()).map(TerminalWindow::id);
-        Ok(())
+        Ok(index)
     }
 
     /// It has a tab again, or is about to.
@@ -443,8 +450,7 @@ impl App {
 
     /// Whoever was in a window that ended goes to where they were before it, if a tab beside it has that.
     fn move_on(&mut self, panes: &[Pane]) {
-        let used = self.windows.iter().position(|window| Some(window.id()) == self.used);
-        let used = used.or_else(|| self.windows.len().checked_sub(1)).map(|index| &mut self.windows[index]);
+        let used = self.used_index().map(|index| &mut self.windows[index]);
         let Some(window) = used.filter(|window| !window.is_empty()) else { return };
         let ended = window.view().pane.number;
         if panes.iter().any(|pane| pane.number == ended) || self.list.is_damaged(ended) {
@@ -574,16 +580,22 @@ impl App {
         }
         let done = match ask {
             Ask::Visit(words) => {
-                let went = self.visit(vec![Hop::from_words(words)], Some(caller));
+                let waits = self.arrival_from(None) != Arrival::Aside;
+                let went = self.visit(vec![Hop::from_words(words)], Some(caller), waits.then(|| self.asked()));
                 return self.settle(events, went);
             }
             Ask::Open(mut request) => {
                 system::note_start(&mut request.environment);
+                let from = request.pane();
+                let arrival = self.arrival_from(from);
                 begin(self.list.here(), request, Named::Automatically)
-                    .and_then(|pane| self.show(events, pane.number, None))
+                    .and_then(|pane| self.bring(events, pane.number, Spot { from, new_tab: true }, arrival))
             }
-            Ask::Show(pane) => self.show(events, pane, None),
-            Ask::Go { pane, from } => self.show(events, pane, Some(from)),
+            Ask::Show(pane) => self.bring(events, pane, Spot::default(), self.arrival_from(None)),
+            Ask::Go { pane, from } => {
+                let arrival = self.arrival_from(Some(from));
+                self.bring(events, pane, Spot { from: Some(from), new_tab: false }, arrival)
+            }
             Ask::Door => Ok(()),
             Ask::Has(pane) if self.tabs().any(|tab| tab.has(pane)) => Ok(()),
             Ask::Has(_) => Err("no tab here has it".into()),
@@ -596,8 +608,9 @@ impl App {
     /// that ended because nobody had named it begins again in its folder.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         self.leftovers.hurry(); // or one could be on its way out
+        let asked = self.asked();
         while let Some(closed) = self.take_closed() {
-            if self.has_to_wait(&closed) || self.reopen(events, closed)? {
+            if self.has_to_wait(&closed, asked) || self.reopen(events, closed, asked)? {
                 return Ok(());
             }
         }
@@ -617,8 +630,8 @@ impl App {
     }
 
     /// Brings these back. False if there's nothing left of them. If something goes wrong they're there for another try.
-    fn reopen(&mut self, events: &ActiveEventLoop, closed: Closed) -> Outcome<bool> {
-        let back = self.bring_back(events, closed.clone());
+    fn reopen(&mut self, events: &ActiveEventLoop, closed: Closed, asked: Asked) -> Outcome<bool> {
+        let back = self.bring_back(events, closed.clone(), asked);
         if back.is_err() {
             self.keep_missed(closed);
         }
@@ -631,10 +644,10 @@ impl App {
         self.keep_closed(closed);
     }
 
-    fn bring_back(&mut self, events: &ActiveEventLoop, mut closed: Closed) -> Outcome<bool> {
+    fn bring_back(&mut self, events: &ActiveEventLoop, mut closed: Closed, asked: Asked) -> Outcome<bool> {
         let machines = closed.window.tabs.iter().filter_map(|tab| machine_of(tab.pane));
         machines.for_each(|machine| self.list.expect(machine, true));
-        if self.has_to_wait_for_its_end(&closed) {
+        if self.has_to_wait_for_its_end(&closed, asked) {
             return Ok(true);
         }
         let mut panes = self.list.read()?;
@@ -646,7 +659,7 @@ impl App {
             let pane = match (tab.find(&panes), tab.folder.clone()) {
                 (Some(pane), _) => Some(pane.clone()),
                 (None, Some(folder)) if machine_of(ended).is_some() => {
-                    return self.begin_there_again(closed, ended, &folder).map(|()| true);
+                    return self.begin_there_again(closed, ended, &folder, asked).map(|()| true);
                 }
                 (None, Some(folder)) => Some(self.begin_again(ended, &folder)?),
                 (None, None) => None,
@@ -664,12 +677,21 @@ impl App {
         if tabs.is_empty() {
             return Ok(false);
         }
-        let Some(open) = self.windows.iter_mut().find(|open| open.born == window.born) else {
-            return self.open(events, window, &panes).map(|()| true);
-        };
-        // Only one is closed at a time in a window that stays.
-        for tab in tabs {
-            open.add(tab, open.after(&left));
+        let is_aside = self.arrival_since(asked) == Arrival::Aside;
+        if let Some(open) = self.windows.iter_mut().find(|open| open.born == window.born) {
+            // Only one is closed at a time in a window that stays.
+            for tab in tabs {
+                let place = open.after(&left);
+                if is_aside { open.add_aside(tab, place) } else { open.add(tab, place) }
+            }
+        } else if let Some(used) = self.used_index().filter(|_| is_aside) {
+            // Its window would open over the one where they type.
+            let used = &mut self.windows[used];
+            for (place, tab) in (used.next()..).zip(tabs) {
+                used.add_aside(tab, place);
+            }
+        } else {
+            self.open(events, window, &panes)?;
         }
         Ok(true)
     }
@@ -906,6 +928,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.list.write_visits();
             self.windows.iter_mut().for_each(TerminalWindow::settle);
             self.windows.iter_mut().for_each(TerminalWindow::follow_sendings);
+            self.windows.iter_mut().for_each(TerminalWindow::look_for_coming);
             self.windows.iter_mut().for_each(TerminalWindow::catch_up_panel);
         }
     }
@@ -964,7 +987,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             Some(Wish::OpenWindow) if Self::elsewhere(window).is_some() => {
                 let pane = window.view().pane.number;
-                let begun = self.begin_there(pane, true, Then::Show { from: Some(pane) });
+                let begun = self.begin_there(pane, true, Then::Show(Spot { from: Some(pane), new_tab: false }));
                 self.settle(events, begun);
             }
             Some(Wish::OpenWindow) => {
@@ -1015,7 +1038,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
             Some(Wish::OpenTab) => {
                 let opened = if let Some(pane) = Self::elsewhere(window) {
-                    self.begin_there(pane, false, Then::Show { from: None })
+                    self.begin_there(pane, false, Then::Show(Spot { from: Some(pane), new_tab: true }))
                 } else {
                     let begun = begin(self.list.here(), window.spawn_request(), Named::Automatically);
                     begun.and_then(|pane| self.show(events, pane.number, None))

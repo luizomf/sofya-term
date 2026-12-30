@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::system;
+use crate::{system, tab::one_line};
 
 /// A Mac that nobody touched for so long makes no sound: its user is asleep, or in another room.
 const EMPTY_ROOM: Duration = Duration::from_mins(30);
@@ -11,9 +11,13 @@ const LONGEST: Duration = Duration::from_hours(3);
 /// Between two looks at whether it still is.
 const PACE: Duration = Duration::from_secs(5);
 
+/// No window has this number.
+pub const NOWHERE: u32 = 0;
+
 /// Something to show, for a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
+    /// Where a click on it goes, or `NOWHERE`.
     pub pane: u32,
     pub title: String,
     pub subtitle: String,
@@ -103,6 +107,12 @@ impl Board {
 
 pub fn show(Notice { pane, title, subtitle, body, .. }: &Notice, loud: bool) {
     system::notify(&pane.to_string(), title, subtitle, body, loud);
+}
+
+/// Something that nobody waits for any more, and that would take the keyboard from its user if it opened in front of them.
+pub fn aside(title: &str, body: &str) -> Notice {
+    let (title, body) = (title.into(), one_line(body));
+    Notice { pane: NOWHERE, title, subtitle: String::new(), body, calls: false }
 }
 
 #[cfg(test)]

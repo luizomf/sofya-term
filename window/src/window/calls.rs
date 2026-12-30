@@ -8,7 +8,7 @@ use sofya_wire::Request;
 use winit::event::{Ime, WindowEvent};
 
 use super::TerminalWindow;
-use crate::{calls::Told, keys, notice};
+use crate::{calls::Told, keys, notice, prefix::is_modifier};
 
 impl TerminalWindow {
     /// What comes of an Enter is for whoever pressed it: see `../calls.rs`.
@@ -59,4 +59,17 @@ pub(super) const fn is_by_hand(event: &WindowEvent) -> bool {
             | WindowEvent::CursorMoved { .. }
             | WindowEvent::Focused(true)
     )
+}
+
+/// Whether they typed or clicked there, whatever that did. Command alone is only the beginning of it.
+pub(super) fn is_act(event: &WindowEvent) -> bool {
+    match event {
+        WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
+            event.state.is_pressed() && !is_modifier(&event.logical_key)
+        }
+        WindowEvent::Ime(Ime::Preedit(text, _)) => !text.is_empty(),
+        WindowEvent::Ime(Ime::Commit(_)) => true,
+        WindowEvent::MouseInput { state, .. } => state.is_pressed(),
+        _ => false,
+    }
 }

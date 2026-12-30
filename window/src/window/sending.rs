@@ -62,7 +62,7 @@ impl TerminalWindow {
         self.follow_sendings();
     }
 
-    fn view_of(&mut self, pane: u32) -> Option<&mut View> {
+    pub(super) fn view_of(&mut self, pane: u32) -> Option<&mut View> {
         self.tabs.iter_mut().flat_map(|tab| &mut tab.views).find(|view| view.pane.number == pane)
     }
 

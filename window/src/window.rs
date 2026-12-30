@@ -4,6 +4,7 @@
 //! hundreds of megabytes ready for an app that keeps drawing, and gives them back about a
 //! second after it stops. So even the cursor stops blinking once nobody is typing.
 
+mod aside;
 mod calls;
 mod glide;
 mod output;
@@ -26,7 +27,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use calls::is_by_hand;
+use calls::{is_act, is_by_hand};
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
@@ -43,7 +44,7 @@ use crate::{
     app::Wish,
     calls::{Sign, Told},
     chrome::{Chrome, Touch},
-    coming::Coming,
+    coming::{Coming, Ended},
     create, far,
     glide::Glide,
     keys::{self, Shortcut, Side},
@@ -163,6 +164,8 @@ pub struct TerminalWindow {
     last_key: Instant,
     /// When its user last did something in it, or went to what it shows.
     touched: Instant,
+    /// The same, but for a mouse that only moves.
+    acted: Instant,
     /// The windows that got an Enter from its user, until the app takes them.
     given: Vec<u32>,
     /// Those that they had in front of them, and left. The same.
@@ -271,6 +274,7 @@ impl TerminalWindow {
             entering: saved.full_screen.then_some((now, 0)),
             last_key: now,
             touched: now,
+            acted: now,
             given: vec![],
             left: vec![],
             notices: vec![],
@@ -335,11 +339,12 @@ impl TerminalWindow {
     /// The same, for what is typed: a window that is about to begin on another machine gets it, or this one does after what
     /// is on its way there.
     fn give(&mut self, request: Request) {
-        self.view_mut().note_typed(&request);
         let pane = self.view().pane.number;
         if self.coming.takes(pane) {
-            self.coming.hold(request);
-        } else if let Some(request) = self.sendings.hold(pane, request) {
+            return self.coming.hold(request);
+        }
+        self.view_mut().note_typed(&request);
+        if let Some(request) = self.sendings.hold(pane, request) {
             self.note_enter(&request);
             self.send(&request);
             self.show_notice(); // what went wrong before was read
@@ -365,21 +370,33 @@ impl TerminalWindow {
         self.coming.expect(order, self.view().pane.number);
     }
 
-    /// What was typed for the window of this order, if it was asked for here.
-    pub fn end_wait(&mut self, order: u64) -> Option<Vec<Request>> {
-        self.coming.end(order)
+    /// The window of this order is here, or never will be. None if it wasn't asked for here.
+    pub fn end_wait(&mut self, order: u64) -> Option<Ended> {
+        let shown = self.tabs.get(self.current)?.view().pane.number;
+        let ended = self.coming.end(order, shown)?;
+        self.show_notice();
+        let is_awaited = ended.is_awaited && self.is_in_terminal() && !self.prefix.is_waiting();
+        Some(Ended { is_awaited, ..ended })
     }
 
-    /// The window that shows is that one, and this is for it.
-    pub fn take_typed(&mut self, typed: &[Request]) {
-        self.coming.go_on(self.view().pane.number);
+    /// The window that shows is that one, which was awaited.
+    pub fn take_typed(&mut self, Ended { order, typed, .. }: &Ended) {
+        self.coming.go_on(*order, self.view().pane.number);
         for request in typed {
+            self.view_mut().note_typed(request);
             self.note_enter(request);
             self.send(request);
         }
     }
 
-    fn is_focused(&self) -> bool {
+    /// Says that it's on its way, if it's time.
+    pub fn look_for_coming(&mut self) {
+        if self.coming.look() && !self.is_empty() {
+            self.show_notice();
+        }
+    }
+
+    pub fn is_focused(&self) -> bool {
         self.focus == Focus::Here
     }
 
@@ -481,6 +498,7 @@ impl TerminalWindow {
     /// Leaves what shows as if the window had lost the keyboard and the mouse.
     fn let_go(&mut self) {
         self.glide.stop();
+        self.coming.leave();
         self.leave_bar();
         for button in mem::take(&mut self.held) {
             self.point(Act::Release(button));
@@ -806,6 +824,12 @@ impl TerminalWindow {
                 self.name(false);
             }
             News::Notice(notice) if !here => self.pass_on(at, &notice),
+            // They went on with something else, where the question would take what they type, and its Enter is a yes.
+            News::Risky(_) if !shows || !view.was_pasted_since(self.acted) => {
+                let why =
+                    "each line would have run as a command, and you went on before Sofya could ask: paste it again";
+                self.notices.push(notice::aside("Nothing was pasted", why));
+            }
             News::Risky(text) => {
                 let (tell, allowed) = (teller(&self.proxy), News::Allowed(text.clone()));
                 if confirm_paste(&text, move || tell(AppEvent::Link(link, allowed))) {
@@ -858,6 +882,7 @@ impl TerminalWindow {
 
     /// What was dragged into the window is for whoever has the keyboard.
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
+        self.acted = Instant::now();
         if pieces.is_empty() {
             self.remark("what you dropped here didn't come".into());
         } else if self.panel.is_typing() {
@@ -870,6 +895,7 @@ impl TerminalWindow {
 
     pub fn handle(&mut self, event: WindowEvent) -> Option<Wish> {
         self.touched = if is_by_hand(&event) { Instant::now() } else { self.touched };
+        self.acted = if is_act(&event) { self.touched } else { self.acted };
         let touch = self.chrome.touch(&event);
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
@@ -1211,7 +1237,7 @@ impl TerminalWindow {
     }
 
     /// The terminal has it.
-    fn is_in_terminal(&self) -> bool {
+    pub fn is_in_terminal(&self) -> bool {
         !self.is_in_bar() && !self.panel.is_typing()
     }
 
@@ -1303,7 +1329,9 @@ impl TerminalWindow {
     /// Why there's nothing to type in, or else what's on its way there.
     fn show_notice(&mut self) {
         let view = self.view();
-        let notice = view.notice().or_else(|| self.sendings.note(view.pane.number)).or_else(|| view.silence());
+        let pane = view.pane.number;
+        let coming = || self.coming.note(pane, view.host());
+        let notice = view.notice().or_else(|| self.sendings.note(pane)).or_else(coming).or_else(|| view.silence());
         let notice = notice.or_else(|| self.remark.as_ref().map(|(words, _)| words.clone()));
         self.chrome.show_notice(notice);
     }
@@ -1323,6 +1351,8 @@ impl TerminalWindow {
         let pressed = state == ElementState::Pressed;
         if pressed {
             self.type_in_bar(false);
+            self.coming.leave(); // it's here that they do something
+            self.show_notice();
         }
         if button == Button::Left {
             if let Some(link) = self.address.clone().filter(|_| pressed) {
@@ -1530,6 +1560,7 @@ impl TerminalWindow {
             .chain(self.panel.due())
             .chain(self.panel_ticks())
             .chain(self.sendings.due())
+            .chain(self.coming.due())
             .min()
     }
 

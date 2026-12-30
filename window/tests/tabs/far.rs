@@ -350,7 +350,7 @@ fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
 }
 
 /// All that this process began, and what those did.
-fn below(process: u32) -> Vec<u32> {
+pub fn below(process: u32) -> Vec<u32> {
     let found = sofya_kernel::output(Command::new("pgrep").arg("-P").arg(process.to_string())).unwrap().stdout;
     let children = String::from_utf8(found).unwrap().lines().map(|line| line.parse().unwrap()).collect::<Vec<u32>>();
     children.into_iter().flat_map(|child| std::iter::once(child).chain(below(child))).collect()

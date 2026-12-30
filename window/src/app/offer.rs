@@ -1,15 +1,17 @@
 //! What happens when its user goes to a machine that has no Sofya: the app offers to put it there, and with a yes the tab goes
 //! on with that machine. What goes there came with this app: see `bring` in the crate of the commands.
 
+use std::time::Instant;
+
 use sofya_cli::{Hop, TO_REMOVE};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    App, Outcome,
+    App, Arrival, Outcome,
     come::Word,
     machines::{Then, Wait, answer},
 };
-use crate::{far::Bare, missing::Missing, system::offer, tab::AppEvent, view::View};
+use crate::{far::Bare, missing::Missing, notice, system::offer, tab::AppEvent, view::View};
 
 /// What waits for an answer.
 pub(super) struct Offer {
@@ -20,7 +22,7 @@ pub(super) struct Offer {
 /// Whether what waited for a machine is for a person who can be asked.
 pub(super) const fn may_offer(wait: &Wait) -> bool {
     match &wait.then {
-        Then::Show { .. } => true,
+        Then::Show(_) => true,
         Then::Come(asker) => asker.to_nobody().is_some(),
         _ => false,
     }
@@ -36,9 +38,20 @@ impl App {
         self.come(events, from, Word::Nobody(missing), Some(&ssh))
     }
 
-    /// Asks whether to put it on this machine, for what waits for that.
+    /// Asks whether to put it on this machine, for what waits for that. Whoever went on with something else would type the rest of it
+    /// into the question.
     pub(super) fn offer(&mut self, bare: Bare, wait: Wait) {
         let host = bare.way.last().map_or_default(Hop::host);
+        if self.arrival_of(&wait) == Arrival::Aside && !self.windows.is_empty() {
+            let title = format!("There's no Sofya on {host}");
+            let why = "you went on before this one could offer to put it there: go there again for that";
+            if let Some(caller) = wait.caller {
+                caller.answer(&Err(format!("{title}, and {why}").into()));
+            } else {
+                self.board.add(notice::aside(&title, why), Instant::now());
+            }
+            return;
+        }
         let there = &bare.there;
         let question = format!("Put Sofya on {host}?");
         let details = format!(
@@ -64,6 +77,7 @@ impl App {
             return answer(Some(caller), Err(format!("there's no Sofya on {host}, and nothing changed there").into()));
         }
         // One who gave up meanwhile hears nothing, and the yes was for the app.
+        wait.asked = Some(self.asked());
         wait.caller = wait.caller.and_then(|mut caller| caller.waits().then_some(caller));
         let visit = self.list.bring(bare)?;
         self.waiting.insert(visit, wait);
