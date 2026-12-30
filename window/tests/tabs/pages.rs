@@ -28,11 +28,15 @@ impl App {
         self.press("8 c", "control");
     }
 
-    /// The first address that opens by such a click.
+    /// The address that opens by such a click. Until a slow shell clears its screen the one from before is there, and a click opens
+    /// that: only the path tells which one it was, as another port may have taken the place of its own.
     pub(super) fn open_by_click(&mut self, address: &str) -> String {
+        let path = |address: &str| address.splitn(4, '/').nth(3).map(ToOwned::to_owned);
+        let wanted = path(address);
+        let opened = |app: &Self| app.opened().into_iter().find(|opened| path(opened) == wanted);
         let _ = fs::remove_file(self.folder.join("opened"));
-        self.click_on(address, |app| !app.opened().is_empty());
-        self.opened().remove(0)
+        self.click_on(address, |app| opened(app).is_some());
+        opened(self).unwrap()
     }
 }
 
