@@ -32,7 +32,7 @@ core-foundation = "0.10.1"
 core-graphics = "0.25.0"
 core-text = "22.0.0"
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["objc2-core-foundation", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
+objc2-app-kit = { workspace = true, features = ["objc2-core-foundation", "NSAccessibility", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSResponder", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { workspace = true, features = ["NSGeometry", "NSString", "NSUserDefaults"] }
 read-fonts = "0.47.0"
 sofya-app.workspace = true

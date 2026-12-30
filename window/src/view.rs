@@ -27,7 +27,8 @@ use crate::{
     search::Search,
     sending::Way,
     shells::Shells,
-    still::{Call, Target},
+    signs::State,
+    still::Target,
     tab::one_line,
     typed::Typed,
 };
@@ -675,13 +676,18 @@ impl View {
         now.or_else(|| self.pane.folder.clone())
     }
 
+    /// What happened since somebody was there. How its agent is, is for the app to say.
+    pub fn state(&self) -> Option<State> {
+        let rang = self.rang.then_some(State::Rang);
+        rang.or_else(|| (self.printed && self.is_awake()).then_some(State::Printed))
+    }
+
     /// What it is in the row of its session.
     pub fn target(&self) -> Target {
         Target {
             id: self.pane.number.into(),
             text: self.label(),
-            printed: self.printed,
-            call: self.rang.then_some(Call::Rang), // what its agent wants is for the app to say
+            state: self.state(),
             asleep: !self.is_awake() && !self.is_owed(),
         }
     }

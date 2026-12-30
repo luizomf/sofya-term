@@ -968,6 +968,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, Ok(()));
             }
             self.windows.iter().for_each(TerminalWindow::blink);
+            self.windows.iter_mut().for_each(TerminalWindow::turn_rings);
             self.windows.iter_mut().for_each(TerminalWindow::enter_full_screen);
             self.windows.iter_mut().for_each(TerminalWindow::glide);
             self.windows.iter_mut().for_each(TerminalWindow::rest);

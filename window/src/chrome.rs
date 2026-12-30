@@ -17,7 +17,7 @@ use crate::{
     painter::Mark,
     row::{self, Look, Row, Wanted, rounded},
     search::{self, Shown},
-    settings,
+    settings, signs,
     still::{Rows, Still, Target},
     strip::{self, Lengths, Strip},
     system::{self, Grip, Piece},
@@ -496,6 +496,15 @@ impl Chrome {
         tab.or_else(|| self.strip().find(at).and_then(|index| id(windows, index)).map(Touch::Window))
     }
 
+    /// Turns what turns. False if nothing does.
+    pub fn turn(&mut self) -> bool {
+        self.marks();
+        let signs = [self.look.as_ref().map(|look| &look.signs), self.strip_look.as_ref().map(|look| &look.signs)];
+        let Some((_, marks)) = &mut self.drawn else { return false };
+        // Each of them, though the first may be enough to know.
+        signs.into_iter().flatten().filter(|signs| signs.turn(marks)).count() > 0
+    }
+
     /// What to paint over the terminal.
     pub fn marks(&mut self) -> &[Mark] {
         let row = self.row();
@@ -539,7 +548,8 @@ impl Chrome {
             marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
             marks.extend(self.thumb());
             // Without the row nobody would see its bell.
-            let calls = self.wanted == Wanted::Hidden && self.rows.shown().tabs.iter().any(|tab| tab.call.is_some());
+            let calls = self.wanted == Wanted::Hidden
+                && self.rows.shown().tabs.iter().any(|tab| tab.state.is_some_and(signs::State::calls));
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = if row.scale < 1.5 { 1 } else { 2 };

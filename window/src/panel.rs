@@ -20,8 +20,8 @@ use std::{
 };
 
 pub use folders::Found;
+pub use look::on_panel;
 use look::{Field, Frame, Look, Plan, Shown};
-pub use look::{NEEDS, halfway, needs};
 use rows::{Entry, Item, Program, Rows, Session, Step};
 use sofya_panes::{Pane, SHELLS, index, is_plain, sessions};
 use winit::{
@@ -537,6 +537,13 @@ impl Panel {
     }
 
     /// What to paint over all the rest.
+    pub fn turn(&mut self) -> bool {
+        self.marks();
+        let Some(look) = &self.look else { return false };
+        self.open.as_mut().and_then(|open| open.drawn.as_mut()).is_some_and(|marks| look.signs.turn(marks))
+    }
+
+    /// What to paint over the terminal.
     pub fn marks(&mut self) -> &[Mark] {
         let (is_there, is_beside) = (self.area().is_some(), self.is_beside());
         if self.is_stale() {

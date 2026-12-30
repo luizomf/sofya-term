@@ -258,6 +258,11 @@ pub fn soon<T: Send + 'static>(
     come.recv_timeout(SOON).ok()
 }
 
+/// Whether its user asked for less motion. Each desktop has its own place for that, and none is asked.
+pub const fn is_still() -> bool {
+    false
+}
+
 /// A desktop opens another one. That one finds this one's door, and has it open a tab.
 pub fn when_opened_again(_: impl Fn() + Send + Sync + 'static) -> bool {
     false

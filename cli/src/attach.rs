@@ -28,7 +28,9 @@ use rustix::{
 };
 use sofya_kernel::{Signal, Signals};
 use sofya_panes::{List, Pane, address, back, readable, session, sessions};
-use sofya_wire::{Act, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, pack};
+use sofya_wire::{
+    Act, Activity, Button, Frame, Inbox, Key, Pointer, Reply, Request, SCROLLED, Scroll, Scrolled, Size, Stop, pack,
+};
 
 use crate::{
     Failure, check_read,
@@ -65,7 +67,7 @@ const LINES: i32 = 3;
 /// How long a window whose shell ended may take to have another, as after `sofya respawn-window`.
 const BACK: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(20);
-/// How long to wait for the name of what runs in a window, for a list of them.
+/// How long to wait for the name of what runs in a window and for how it is, for a list of them.
 const NAMING: Duration = Duration::from_millis(200);
 
 const KEYS: &str = "\
@@ -88,6 +90,18 @@ enum End {
     Asleep,
     /// Somebody ended this program, or its terminal is gone.
     Killed,
+}
+
+/// What the app has a sign for, in a word: what an agent there does, or wants. Nothing when nobody can tell.
+fn how_it_is(list: &List, pane: u32) -> &'static str {
+    // It has nothing to say any more once somebody was there to read it.
+    let is_unseen = || list.status_within(pane, NAMING).is_ok_and(|status| status.is_some_and(|it| it.printed));
+    match list.told_within(pane, NAMING) {
+        Ok(Some(Activity::Working)) => " works",
+        Ok(Some(Activity::Stopped(Stop::Blocked { .. }))) => " needs you",
+        Ok(Some(Activity::Stopped(Stop::Done(_) | Stop::Error(_)))) if is_unseen() => " answered",
+        _ => "",
+    }
 }
 
 /// Shows this window here until its user leaves it. What it says at the end is for them.
@@ -838,9 +852,9 @@ impl Client<'_> {
                     if pane.name.is_empty() { runs().unwrap_or_else(|| pane.wakes_with()) } else { pane.name.clone() }
                 };
                 let line = |(at, pane): (usize, &&Pane)| {
-                    let [mark, sleeps] = [(pane.number == number, "*"), (!is_awake(pane.number), " sleeps")]
-                        .map(|(is, word)| if is { word } else { "" });
-                    format!("{}{mark} {}{sleeps}", at + 1, readable(&name(pane)))
+                    let mark = if pane.number == number { "*" } else { "" };
+                    let how = if is_awake(pane.number) { how_it_is(self.list, pane.number) } else { " sleeps" };
+                    format!("{}{mark} {}{how}", at + 1, readable(&name(pane)))
                 };
                 let lines: Vec<_> = all.iter().enumerate().map(line).collect();
                 self.question = Some(Question::List(lines.join("\n")));

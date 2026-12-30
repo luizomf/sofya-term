@@ -18,7 +18,7 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process},
 };
-use sofya_wire::{COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
+use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
 use crate::{Agent, List, Pane, files, own_program};
 
@@ -264,6 +264,21 @@ impl List {
             Reply::Details(details) | Reply::Reported { details, .. } => Some(*details),
             _ => None,
         })
+    }
+
+    /// What a program there says of itself, as agents do. None when none does, and as in `details`.
+    ///
+    /// # Errors
+    /// As above.
+    pub fn told_within(&self, pane: u32, patience: Duration) -> io::Result<Option<Activity>> {
+        if self.version(pane)?.is_none_or(|version| version < REPORTED) {
+            return Ok(None);
+        }
+        let told = self.ask(pane, &Request::Follow, patience, |reply| match reply {
+            Reply::Reported { details, reports, .. } => Some(reports.then_some(details.activity)),
+            _ => None,
+        })?;
+        Ok(told.flatten())
     }
 
     /// When something was last printed there, in milliseconds since 1970. None as in `details`.

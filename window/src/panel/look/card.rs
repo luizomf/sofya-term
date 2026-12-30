@@ -2,7 +2,7 @@
 //! second for what goes on there, those that sleep in a line at the bottom, and what to do when a search finds nothing.
 
 use super::{
-    ASLEEP, BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
+    BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
     TITLE_OF_CHOSEN, border, chosen, found, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
     write_mark, write_text,
 };
@@ -16,6 +16,7 @@ use crate::{
         rows::{Entry, Group, Item, Program, Row},
     },
     row::rounded,
+    signs::{State, from_line},
 };
 
 /// In logical pixels: how high one is, and what's between two.
@@ -144,7 +145,7 @@ fn names(
 /// One that sleeps, or a folder, where a search found it.
 pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let is_folder = matches!(row.item, Item::Folder(_));
-    let mut marks = if is_folder { vec![] } else { write_mark(ASLEEP, f64::from(x), [y, high], look) };
+    let mut marks = if is_folder { vec![] } else { write_mark(State::Asleep, f64::from(x), [y, high], look) };
     let colors = match (is_chosen, is_folder) {
         (true, _) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
         (_, true) => [tint(1.0), tint(DIM)],
@@ -180,7 +181,7 @@ pub fn fold(shown: &Shown<'_>, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     }
     marks.push(solid([x, top], [wide, line], shown.lines()));
     let box_of = [top + line, bottom - top - line];
-    marks.extend(write_mark(ASLEEP, f64::from(x), box_of, look));
+    marks.extend(write_mark(State::Asleep, f64::from(x), box_of, look));
     let several = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
     let text = format!("{} asleep, in {}", several(fold.windows, "window"), several(fold.sessions, "session"));
     // Closed, it's the only one to tell where its user is.
@@ -252,12 +253,6 @@ pub fn picture(program: Program, scale: f32) -> Image {
     drawn(&lines, THICK, scale)
 }
 
-/// Of who works: three dots, in the box of a picture. Those of a font are too small to see at a glance.
-pub fn works(scale: f32) -> Image {
-    // A line as short as that is a dot.
-    drawn(&[2.5, 7.0, 11.5].map(|x| [[x, 7.0], [x + 0.01, 7.0]]), 1.25, scale)
-}
-
 /// These lines, with round ends, each `thick` to either side.
 fn drawn(lines: &[[[f32; 2]; 2]], thick: f32, scale: f32) -> Image {
     let side = whole(PICTURE * scale).unsigned_abs();
@@ -270,12 +265,4 @@ fn drawn(lines: &[[[f32; 2]; 2]], thick: f32, scale: f32) -> Image {
     };
     let pixels = (0..side).flat_map(|y| (0..side).map(move |x| [x, y])).map(|[x, y]| ink(x, y)).collect();
     Image { offset: [0, 0], size: [side, side], colored: false, pixels }
-}
-
-/// How far a point is from a line between two others.
-fn from_line([x, y]: [f32; 2], [from, to]: [[f32; 2]; 2]) -> f32 {
-    let [across, down] = [to[0] - from[0], to[1] - from[1]];
-    let along = (x - from[0]).mul_add(across, (y - from[1]) * down) / across.mul_add(across, down * down);
-    let along = along.clamp(0.0, 1.0);
-    (x - along.mul_add(across, from[0])).hypot(y - along.mul_add(down, from[1]))
 }

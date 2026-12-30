@@ -49,6 +49,7 @@ mod settings;
 mod shapes;
 mod shells;
 mod shot;
+mod signs;
 mod still;
 mod strip;
 #[cfg_attr(target_os = "linux", path = "linux/system.rs")]

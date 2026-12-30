@@ -21,7 +21,7 @@ use crate::{
     quit::Fate,
     saved::{SavedTab, Spot},
     shells::Shells,
-    still::{Call, Target},
+    still::Target,
     system::Piece,
     view::View,
     window::{Found as Fetched, Place, Use},
@@ -235,10 +235,6 @@ impl Tab {
         self.views.iter().any(|view| view.pane.number == pane && !view.is_elsewhere())
     }
 
-    pub fn rang(&self) -> bool {
-        self.views.iter().any(|view| view.rang)
-    }
-
     /// Whether it's only a terminal, as far as its user knows: see `sofya_panes::is_plain`.
     pub fn is_plain(&self) -> bool {
         matches!(&self.views[..], [view] if view.pane.is_unnamed())
@@ -273,7 +269,7 @@ impl Tab {
         Target {
             id: self.id,
             text: self.label(host, is_told),
-            call: self.rang().then_some(Call::Rang),
+            state: self.views.iter().filter_map(View::state).max(),
             ..Target::default()
         }
     }

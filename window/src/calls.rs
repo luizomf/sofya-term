@@ -23,7 +23,7 @@ use std::{
 pub use follower::{Heard, follow};
 use sofya_wire::{Activity, Details, Doing, Past, Stop};
 
-use crate::{limiter::Limiter, link::News, tab::one_line};
+use crate::{limiter::Limiter, link::News, signs::State, tab::one_line};
 
 /// After an Enter, for its user to see the end by themselves: a chat goes on faster than this. A question doesn't wait.
 /// And what a rest is over for later than this has nothing to do with that Enter.
@@ -51,6 +51,15 @@ pub enum Sign {
 }
 
 impl Sign {
+    /// What shows of it. Nothing waits for its user or works in a window that sleeps, whatever was last heard of it.
+    pub fn state(self, is_awake: bool) -> Option<State> {
+        match self {
+            Self::Ended => Some(State::Answered),
+            Self::Needs => is_awake.then_some(State::Needs),
+            Self::Works => is_awake.then_some(State::Works),
+        }
+    }
+
     pub const fn calls(self) -> bool {
         matches!(self, Self::Needs | Self::Ended)
     }

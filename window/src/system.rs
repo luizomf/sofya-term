@@ -7,7 +7,9 @@ use std::{
 };
 
 use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
+use objc2_app_kit::{
+    NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+};
 use objc2_foundation::{NSRect, NSUserDefaults, ns_string};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
@@ -89,6 +91,11 @@ pub fn soon<T>(question: impl FnOnce() -> T, _: impl FnOnce(T)) -> Option<T> {
 /// Whether a program takes the screen, and whether one listens to a microphone.
 pub fn recorded() -> [bool; 2] {
     [sofya_app::is_screen_watched(), sofya_app::is_heard()]
+}
+
+/// Whether its user asked for less motion, in the settings of the system.
+pub fn is_still() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 /// Whether windows close because the desktop does. A Mac asks the app instead: see `ask_first`.

@@ -123,8 +123,8 @@ them work with the app closed too.
 With tmux, mosh, screen or zellij in front, `Ctrl+B` goes to that program. In an `ssh` it goes to the other side while something there
 has the whole screen. Anywhere else, press it twice to send one.
 
-In the row, a yellow dot marks a window whose [agent needs you](#when-an-agent-needs-you), 🔔 one that rang or whose agent answered, and ✚
-one that printed something since you were there. A dim name sleeps.
+A sign after a window's name says how it is, and a tab has the one of its windows that asks most of you. [The signs](#the-signs) are the
+same everywhere. A dim name sleeps.
 
 ## The panel
 
@@ -143,8 +143,7 @@ When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
 What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. The sessions are by name, and
 their windows by number. With [other machines](#other-machines) there, each has a heading, this one first. Whoever needs you comes
-first on its machine. The marks at the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed
-something, `Z` it sleeps. Blue is where you are.
+first on its machine. At the left is [the sign](#the-signs) of how each window is. Blue is where you are.
 
 | Key | |
 | --- | --- |
@@ -162,6 +161,22 @@ something, `Z` it sleeps. Blue is where you are.
 long. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
+
+### The signs
+
+They say how a window is, the same in the panel, on a tab and in the row of windows. Of two, you see the one that's higher here:
+
+| | |
+| --- | --- |
+| a yellow dot | its [agent needs you](#when-an-agent-needs-you) |
+| a green check | its agent answered, and you haven't been there yet |
+| a bell | it rang |
+| a blue ring that turns | its agent works |
+| a cross | it printed something since you were there |
+| a `z` | it sleeps. Only in the panel |
+
+A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
+Accessibility.
 
 ## Search, copy, paste, links
 
@@ -413,7 +428,7 @@ The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, 
 | --- | --- |
 | `c` | a new window in this session |
 | `n`, `p`, `l`, `1` to `9` | the next, the previous, the last awake one you were in, that one |
-| `w`, `s` | list the windows of this session, or all the sessions |
+| `w`, `s` | list the windows of this session, or all the sessions. A window whose agent `works`, `answered` or `needs you` says so |
 | `L` | the last awake session |
 | `<`, `>` | move the window along its session |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
@@ -536,7 +551,7 @@ do](permissions.md#images).
 
 ### Notifications and progress
 
-A program that rings gets a 🔔 on its tab until you're back. One that notifies (OSC 9 or 777) shows a notification, and a click
+A program that rings gets a bell on its tab until you're back. One that notifies (OSC 9 or 777) shows a notification, and a click
 goes to its tab. One that reports progress (OSC 9;4) gets a line along the top: blue, red when it failed, yellow when it waits.
 
 ### tmux

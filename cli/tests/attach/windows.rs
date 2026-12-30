@@ -43,6 +43,40 @@ fn the_keys_of_tmux_go_from_window_to_window() {
 }
 
 #[test]
+fn the_list_says_in_words_how_the_agent_of_each_window_is() {
+    let home = Home::new("how");
+    let own = home.open("notes", &["/bin/sh", "-c", "echo here; exec cat"]);
+    for state in ["working", "blocked", "done"] {
+        let program = format!(r"printf '\033]7501;state={state}:app=agent\a'; echo said {state}; exec cat");
+        home.open("notes", &["/bin/sh", "-c", &program]);
+    }
+    let mut outer = home.attach(&format!("%{own}"), SIZE);
+    outer.see("here");
+    let mut list = |step: &str, wanted: [&str; 4]| {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            outer.say(b"\x02w");
+            outer.until("the list", |outer| outer.text().contains("4 "));
+            let text = outer.text();
+            outer.say(b" ");
+            outer.until("no list", |outer| !outer.text().contains("4 "));
+            // `cat` may have the name of what has it in one program with others.
+            let ends =
+                |line: &str, how: &str| ["cat", "busybox"].iter().any(|name| line.ends_with(&format!("{name}{how}")));
+            let numbers = ["1* ", "2 ", "3 ", "4 "];
+            let says = |(number, how): (&str, &str)| {
+                text.lines().any(|line| line.contains(number) && ends(line.trim_end(), how))
+            };
+            if numbers.into_iter().zip(wanted).all(says) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{step}:\n{text}");
+        }
+    };
+    list("at first", ["", " works", " needs you", " answered"]);
+}
+
+#[test]
 fn a_new_window_begins_and_the_last_one_is_where_its_end_leads() {
     let home = Home::new("new");
     let [_, two, three] = three(&home);

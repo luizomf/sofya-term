@@ -10,7 +10,6 @@ use sofya_wire::{Colors, Rgb};
 use super::rows::{Entry, Group, Item, Program, Row, Rows};
 use crate::{
     block::{self, GAP, RADIUS, border},
-    calls::Sign,
     far,
     font::Image,
     keys::HINTS,
@@ -18,6 +17,7 @@ use crate::{
     painter::{Mark, Part},
     row::{disc, rounded, tint, whole},
     settings,
+    signs::{Signs, State},
     system::MACHINE,
     theme::{FOUND, mix, readable},
 };
@@ -110,11 +110,8 @@ const NAME_STANDS_OUT: f32 = 4.5;
 const MARK_STANDS_OUT: f32 = 3.0;
 
 const HINT: &str = "Session, window or folder";
-const ASLEEP: &str = "Z";
-/// Of an agent: it needs its user, it ended and they have yet to see that, and it works.
-pub const NEEDS: &str = "●";
-const ENDED: &str = "✓";
-const WORKS: &str = "…";
+/// How large the sign of how a window is.
+const SIGN: f32 = 14.0;
 
 /// What a screen's panel is drawn with. It's kept after the panel closes, or its letters would take another place
 /// among those of the terminal each time.
@@ -130,8 +127,7 @@ pub struct Look {
     words: Labels,
     /// Of each `Program`.
     pictures: [Arc<Image>; 2],
-    /// The mark of who works.
-    works: Arc<Image>,
+    pub signs: Signs,
     /// For the corners of the panel, and of a row.
     discs: [Arc<Image>; 2],
     block: block::Look,
@@ -151,7 +147,7 @@ impl Look {
             small: labels(SMALL_SIZE, Cut::Regular),
             words: labels(WORDS_SIZE, Cut::Regular),
             pictures: [Program::Any, Program::Claude].map(|program| Arc::new(card::picture(program, scale))),
-            works: Arc::new(card::works(scale)),
+            signs: Signs::new(whole(SIGN * scale).unsigned_abs()),
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),
             glass: Arc::new(glass(scale)),
@@ -251,14 +247,9 @@ impl Shown<'_> {
 
 /// A color of the theme's, to write with: as it is, or nearer to the text's where it would be lost in the panel. The light
 /// of the panel doesn't change it.
-fn on_panel(color: usize, stands_out: f32) -> Rgb {
+pub fn on_panel(color: usize, stands_out: f32) -> Rgb {
     let Colors { foreground, background, palette, .. } = settings::now().theme.colors;
     readable(palette[color], foreground, mix(background, foreground, SURFACE[1]), stands_out)
-}
-
-/// Of what needs its user, here and in the rows of tabs and windows.
-pub fn needs() -> Rgb {
-    on_panel(3, MARK_STANDS_OUT)
 }
 
 /// Of the row that Enter goes to.
@@ -534,37 +525,21 @@ fn length_in_line(entry: &Entry, all_asleep: bool, starts: bool, look: &Look) ->
 /// What goes before a window: what an agent there wants, what happened since somebody was there, or that it sleeps. Of two,
 /// the one that its user has more to do about: nothing waits for them or works in one that sleeps, whatever was last heard of
 /// it. When all of a line sleeps, that's said once, before the session's name.
-const fn mark_of(entry: &Entry, all_asleep: bool) -> Option<&'static str> {
-    match entry.sign {
-        Some(Sign::Needs) if entry.awake => Some(NEEDS),
-        Some(Sign::Ended) => Some(ENDED),
-        _ if entry.rang => Some("🔔"),
-        Some(Sign::Works) if entry.awake => Some(WORKS),
-        _ if entry.printed && entry.awake => Some("✚"),
-        _ if !entry.awake && !all_asleep => Some(ASLEEP),
-        _ => None,
-    }
+fn mark_of(entry: &Entry, all_asleep: bool) -> Option<State> {
+    let all = [
+        entry.sign.and_then(|sign| sign.state(entry.awake)),
+        entry.rang.then_some(State::Rang),
+        (entry.printed && entry.awake).then_some(State::Printed),
+        (!entry.awake && !all_asleep).then_some(State::Asleep),
+    ];
+    all.into_iter().flatten().max()
 }
 
-/// In the column of the marks that starts at `left`, halfway down by what's drawn: a sign of another font sits
-/// wherever that font likes.
+/// In the column of the marks that starts at `left`, halfway down.
 #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
-fn write_mark(mark: &str, left: f64, [y, high]: [i32; 2], look: &mut Look) -> Vec<Mark> {
-    let color = match mark {
-        NEEDS => needs(), // the only one with a color
-        ASLEEP => tint(FAINT),
-        WORKS => tint(DIM),
-        _ => tint(1.0),
-    };
-    if mark == WORKS {
-        let (image, side) = (look.works.clone(), i32::from(look.works.size[0]));
-        let at = [left.round() as i32 + (look.px(MARK) - side) / 2, y + (high - side) / 2];
-        return vec![Mark { image: Some(Part { image, from: [0, 0] }), ..solid(at, [side, side], color) }];
-    }
-    let baseline = look.small.baseline(y, high);
-    let mut marks = look.small.center(mark, [left, left + look.far(MARK)], baseline, color);
-    halfway(&mut marks, [y, high]);
-    marks
+fn write_mark(state: State, left: f64, [y, high]: [i32; 2], look: &Look) -> Vec<Mark> {
+    let side = i32::from(look.signs.side());
+    vec![look.signs.mark(state, [left.round() as i32 + (look.px(MARK) - side) / 2, y + (high - side) / 2])]
 }
 
 /// Where what's drawn ends.
@@ -670,7 +645,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
             }
             What::Lost => marks.extend(card::lost(shown, area, look)),
             What::New => marks.extend(card::new(shown, area, look)),
-            What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
+            What::Asleep(_) => marks.extend(write_mark(State::Asleep, f64::from(x), [y, *high], look)),
             What::Name(group) => {
                 let group = &shown.rows.groups()[group];
                 let shines = cursor.is_some_and(|cursor| group.has(cursor))
@@ -997,6 +972,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        calls::Sign,
         layout,
         panel::rows::{Session, Step},
     };
@@ -1225,11 +1201,11 @@ mod tests {
 
     #[test]
     fn what_sleeps_neither_works_nor_waits_for_anybody() {
-        for (sign, awake) in [(Sign::Needs, NEEDS), (Sign::Works, WORKS)] {
+        for (sign, awake) in [(Sign::Needs, State::Needs), (Sign::Works, State::Works)] {
             let mut entry = Entry { sign: Some(sign), printed: true, awake: true, ..Entry::default() };
             assert_eq!(mark_of(&entry, false), Some(awake));
             entry.awake = false;
-            assert_eq!(mark_of(&entry, false), Some(ASLEEP), "whatever was last heard of it");
+            assert_eq!(mark_of(&entry, false), Some(State::Asleep), "whatever was last heard of it");
         }
     }
 
@@ -1361,7 +1337,7 @@ mod tests {
     #[test]
     fn marks_are_at_the_left_and_move_no_name() {
         let mut look = Look::new(1.0);
-        let z = look.small.center(ASLEEP, [0.0, 20.0], 20, tint(FAINT))[0].image.clone().unwrap();
+        let z = look.signs.mark(State::Asleep, [0, 0]).image.unwrap();
         // Panes 1 and 2 are awake, in one session, and 3 to 5 sleep in another.
         let list = |first_is_awake| {
             let entry = |pane, number, awake| Entry { pane, number, name: "zsh".into(), awake, ..Entry::default() };
@@ -1405,25 +1381,20 @@ mod tests {
     fn a_window_has_the_mark_that_its_user_has_most_to_do_about() {
         let entry = |sign, rang, printed| Entry { sign, rang, printed, awake: true, ..Entry::default() };
         for (entry, mark) in [
-            (entry(Some(Sign::Needs), true, true), Some(NEEDS)),
-            (entry(Some(Sign::Ended), true, true), Some(ENDED)),
-            (entry(Some(Sign::Works), true, true), Some("🔔")),
-            (entry(Some(Sign::Works), false, true), Some(WORKS)),
-            (entry(None, false, true), Some("✚")),
+            (entry(Some(Sign::Needs), true, true), Some(State::Needs)),
+            (entry(Some(Sign::Ended), true, true), Some(State::Answered)),
+            (entry(Some(Sign::Works), true, true), Some(State::Rang)),
+            (entry(Some(Sign::Works), false, true), Some(State::Works)),
+            (entry(None, false, true), Some(State::Printed)),
             (entry(None, false, false), None),
         ] {
             assert_eq!(mark_of(&entry, false), mark);
         }
     }
 
-    /// A sign of another font is drawn with another stroke, and where that font likes. Those that the panel writes
-    /// are of the system's own font, or here with why not.
+    /// A letter of another font is drawn with another stroke, and where that font likes.
     #[test]
-    fn every_sign_is_of_the_system_font_or_says_why_not() {
-        let why_not = [
-            ("🔔", "an emoji, which only the emoji font has"),
-            ("✚", "the system's font has no such cross, and a mark is centered by what's drawn"),
-        ];
+    fn a_sign_is_in_the_middle_of_its_row_and_every_letter_is_of_the_system_font() {
         let mut look = Look::new(2.0);
         let mut rows = rows(&[(3, true), (2, false)]);
         let mut all = vec![];
@@ -1462,7 +1433,9 @@ mod tests {
             let height = look.px(ROW);
             let top = frame.list[0] + look.px(PADDING[1]);
             let column = frame.area[0] + look.px(PADDING[0]);
-            for (row, sign) in (0..).zip(["🔔", "✚", NEEDS, ENDED, WORKS, ASLEEP]) {
+            // Whoever needs its user goes to the top.
+            let states = [State::Needs, State::Rang, State::Printed, State::Answered, State::Works, State::Asleep];
+            for (row, state) in (0..).zip(states) {
                 // Those on top, the line across, and the line that sleeps.
                 let line = 5 * height + look.px(BETWEEN) + look.px(ROW_ASLEEP) / 2;
                 let middle = top + if row < 5 { row * height + height / 2 } else { line };
@@ -1472,24 +1445,16 @@ mod tests {
                     // Not the corners of the row that the cursor is on.
                     is_here && mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image))
                 });
-                let drawn = drawn.unwrap_or_else(|| panic!("no {sign}"));
+                let drawn = drawn.unwrap_or_else(|| panic!("no {state:?}"));
+                assert_eq!(drawn.color, state.color(), "{state:?}");
                 let off = i32::from(drawn.at[1]) + i32::from(drawn.size[1]) / 2 - middle;
-                assert!(off.abs() <= 1, "{sign} is {off} pixels off the middle of its row");
+                assert!(off.abs() <= 1, "{state:?} is {off} pixels off the middle of its row");
             }
         }
         let system = Labels::new(SMALL_SIZE * 2.0).font_name();
-        let mut excused = HashSet::new();
-        for (sign, why) in why_not {
-            let mut alone = Labels::new(SMALL_SIZE * 2.0);
-            alone.start(sign, [0.0, 100.0], 50, tint(1.0));
-            let glyphs: Vec<_> = alone.glyphs().map(|(font, glyph)| (font.to_owned(), glyph)).collect();
-            assert!(glyphs.iter().all(|(font, _)| *font != system), "{sign} needs no excuse: {why}");
-            excused.extend(glyphs);
-        }
         for (font, glyph) in look.small.glyphs() {
-            let is_excused = excused.contains(&(font.to_owned(), glyph));
             // Elsewhere it depends on the desktop which font that is, and what it has.
-            assert!(font == system || is_excused || !cfg!(target_os = "macos"), "glyph {glyph} of {font}");
+            assert!(font == system || !cfg!(target_os = "macos"), "glyph {glyph} of {font}");
         }
     }
 
@@ -1709,6 +1674,8 @@ mod tests {
     fn the_line_of_those_that_sleep_is_blue_while_it_has_the_window_of_its_user() {
         let mut look = Look::new(1.0);
         let blue = on_panel(4, NAME_STANDS_OUT);
+        // The sign of one that works is blue too.
+        let ring = look.signs.mark(State::Works, [0, 0]).image.unwrap().image;
         for (here, is_open) in [(1, false), (4, false), (4, true)] {
             let mut rows = cards();
             let mut sessions = rows.sessions().to_vec();
@@ -1722,7 +1689,8 @@ mod tests {
             let painted = marks(&at_rest(&rows, &Field::default()), &plan, &frame, &mut look);
             let (fold, list): (Vec<_>, Vec<_>) = painted
                 .iter()
-                .filter(|mark| mark.color == blue && mark.image.is_some())
+                .filter(|mark| mark.color == blue)
+                .filter(|mark| mark.image.as_ref().is_some_and(|part| !Arc::ptr_eq(&part.image, &ring)))
                 .partition(|mark| i32::from(mark.at[1]) >= frame.fold[0]);
             assert_eq!([!fold.is_empty(), !list.is_empty()], [here == 4 && !is_open, here == 1 || is_open], "{here}");
         }

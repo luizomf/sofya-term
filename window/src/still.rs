@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::signs::State;
+
 /// After the mouse moved, how long its user may be on the way to something.
 const MOVING: Duration = Duration::from_millis(300);
 /// The same, once it's on one of the rows.
@@ -17,19 +19,9 @@ pub struct Target {
     /// No other ever has it.
     pub id: u64,
     pub text: String,
-    /// Something was printed since somebody was there.
-    pub printed: bool,
-    pub call: Option<Call>,
+    /// Nothing moves when it's another.
+    pub state: Option<State>,
     pub asleep: bool,
-}
-
-/// How a window calls its user. Of two, what shows is the greater.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Call {
-    /// Or its agent answered.
-    Rang,
-    /// Its agent asks something.
-    Needs,
 }
 
 /// The targets of both rows, and which of them are in front.
@@ -45,11 +37,11 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// Whether each is where it was. A window has as much room as its name and its call take, and a tab as
+    /// Whether each is where it was. A window has as much room as its name takes, and a tab as
     /// much as the others.
     fn has_same_places(&self, other: &Self) -> bool {
         let tabs = |rows: &Self| rows.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
-        let window = |window: &Target| (window.id, window.text.clone(), window.call.is_some());
+        let window = |window: &Target| (window.id, window.text.clone());
         let windows = |rows: &Self| rows.windows.iter().map(window).collect::<Vec<_>>();
         tabs(self) == tabs(other) && windows(self) == windows(other)
     }
@@ -63,9 +55,7 @@ impl Rows {
         }
         for old in &mut self.windows {
             if let Some(new) = new.windows.iter().find(|new| new.id == old.id) {
-                // One takes the place of the other, and the first or the last of them moves the names.
-                let call = if old.call.is_some() == new.call.is_some() { new.call } else { old.call };
-                *old = Target { text: mem::take(&mut old.text), call, ..new.clone() };
+                *old = Target { text: mem::take(&mut old.text), ..new.clone() };
             }
         }
         self.session.clone_from(&new.session);
@@ -142,26 +132,22 @@ mod tests {
         still.set(rows(&[(1, "a"), (2, "b"), (3, "c")]), false, start);
         still.moved(true, start);
         let mut renamed = rows(&[(1, "a longer name"), (3, "c")]);
-        (renamed.windows[0].call, renamed.windows[0].printed) = (Some(Call::Rang), true);
+        renamed.windows[0].state = Some(State::Rang);
         still.set(renamed, false, start + MOVING);
         assert_eq!(ids(&still), [1, 2, 3], "the third is still where it was");
         let first = &still.shown().windows[0];
-        assert_eq!((first.text.as_str(), first.call), ("a", None), "a name moves the others, and so does a bell");
-        assert!(first.printed, "that moves nothing");
+        assert_eq!(
+            (first.text.as_str(), first.state),
+            ("a", Some(State::Rang)),
+            "a name moves the others, and a sign none"
+        );
         assert_eq!(still.due(), Some(start + CHOOSING));
         assert!(!still.settle(start + MOVING));
         still.moved(true, start + CHOOSING);
         assert!(!still.settle(start + CHOOSING), "it moved again");
         assert!(still.settle(start + 2 * CHOOSING));
         assert_eq!((ids(&still), still.due()), (vec![1, 3], None));
-        let first = &still.shown().windows[0];
-        assert_eq!((first.text.as_str(), first.call), ("a longer name", Some(Call::Rang)));
-        let mut asks = still.shown().clone();
-        asks.windows[0].call = Some(Call::Needs);
-        still.moved(true, start + 2 * CHOOSING);
-        still.set(asks, false, start + 2 * CHOOSING);
-        assert_eq!(still.shown().windows[0].call, Some(Call::Needs), "in the place of the bell");
-        assert!(!still.settle(start + 3 * CHOOSING));
+        assert_eq!(still.shown().windows[0].text, "a longer name");
     }
 
     #[test]

@@ -10,9 +10,9 @@ use crate::{
     font::Image,
     label::Labels,
     painter::{Mark, Part},
-    panel::{NEEDS, halfway, needs},
     settings,
-    still::{Call, Target},
+    signs::Signs,
+    still::Target,
     theme::mix,
 };
 
@@ -23,8 +23,9 @@ const HEIGHT: f32 = 22.0;
 const GAP: f32 = 6.0;
 const SIDE: f32 = 8.0;
 const PADDING: f32 = 8.0;
-/// For a bell, at both ends of a tab: a title doesn't move when it comes.
+/// For how it is, at both ends of a tab: a title doesn't move when that changes.
 const BELL: f32 = 20.0;
+const SIGN: f32 = 14.0;
 /// Of a corner.
 const RADIUS: f32 = 6.0;
 /// Of the titles.
@@ -66,12 +67,14 @@ pub struct Look {
     pub labels: Labels,
     /// Its quarters are the corners.
     pub disc: Arc<Image>,
+    pub signs: Signs,
 }
 
 impl Look {
     pub fn new(scale: f32) -> Self {
         let disc = Arc::new(disc(whole(RADIUS * scale).unsigned_abs()));
-        Self { scale, labels: Labels::new(FONT_SIZE * scale), disc }
+        let signs = Signs::new(whole(SIGN * scale).unsigned_abs());
+        Self { scale, labels: Labels::new(FONT_SIZE * scale), disc, signs }
     }
 }
 
@@ -110,7 +113,7 @@ impl Row {
 
     /// These tabs, the one that has the number `front` being the lighter one.
     pub fn marks(&self, tabs: &[Target], front: u64, look: &mut Look) -> Vec<Mark> {
-        let Look { labels, disc, .. } = look;
+        let Look { labels, disc, signs, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
         let baseline = labels.baseline(top.into(), height.into());
@@ -123,13 +126,13 @@ impl Row {
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
             let title = labels.center(&target.text, [left + bell, right - bell], baseline, letters);
-            if let Some(call) = target.call {
+            if let Some(state) = target.state {
                 // Right before the title, where there's room for it anyway.
                 let start = title.first().map_or(left + bell, |letter| f64::from(letter.at[0]));
-                let (sign, color) = if call == Call::Needs { (NEEDS, needs()) } else { ("🔔", letters) };
-                let mut sign = labels.center(sign, [start - bell, start], baseline, color);
-                halfway(&mut sign, [top.into(), height.into()]);
-                marks.extend(sign);
+                let side = i32::from(signs.side());
+                #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+                let at = (start - f64::midpoint(bell, f64::from(side))).round() as i32;
+                marks.push(signs.mark(state, [at, i32::from(top) + (i32::from(height) - side) / 2]));
             }
             marks.extend(title);
         }
@@ -194,6 +197,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::signs::State;
 
     fn targets(titles: &[&str]) -> Vec<Target> {
         let target = |(id, title): (u64, &&str)| Target { id, text: (*title).into(), ..Target::default() };
@@ -276,18 +280,18 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_is_before_its_title_and_moves_no_letter() {
+    fn a_sign_is_before_its_title_and_moves_no_letter() {
         let mut look = Look::new(2.0);
         for title in ["zsh", &"a very long title ".repeat(20)] {
             let mut tabs = targets(&[title; 3]);
             let before = row(3, 1920).marks(&tabs, 0, &mut look);
-            for call in [Call::Rang, Call::Needs] {
-                tabs[1].call = Some(call);
+            for state in [State::Printed, State::Works, State::Needs] {
+                tabs[1].state = Some(state);
                 let after = row(3, 1920).marks(&tabs, 0, &mut look);
                 assert_eq!(after.len(), before.len() + 1);
                 assert_eq!(before.iter().filter(|mark| !after.contains(mark)).count(), 0);
                 let sign = after.iter().find(|mark| !before.contains(mark)).unwrap();
-                assert_eq!(sign.color == needs(), call == Call::Needs);
+                assert_eq!(sign.color, state.color());
                 let [left, right] = row(3, 1920).edges(1);
                 let title = before.iter().filter(|mark| mark.color == tint(BEHIND[1]) && mark.at[0] > sign.at[0]);
                 let start = title.map(|mark| i32::from(mark.at[0])).min().unwrap();

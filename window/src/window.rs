@@ -43,7 +43,7 @@ use crate::{
     Outcome,
     app::Wish,
     back,
-    calls::{Sign, Told},
+    calls::Told,
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
     create, far,
@@ -65,7 +65,8 @@ use crate::{
     sessions::{SpawnRequest, add_window, host},
     settings,
     shells::Shells,
-    still::{Call, Rows, Target},
+    signs,
+    still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
     tab::{AppEvent, Tab, one_line},
     theme::mix,
@@ -158,6 +159,8 @@ pub struct TerminalWindow {
     focus: Focus,
     /// Nobody can see it, so nothing is drawn.
     hidden: bool,
+    /// When a sign on it that turns is to be painted again.
+    turns: Option<Instant>,
     /// Where it was before it took the whole screen, or is.
     area: Option<Area>,
     /// While it goes back to full screen: when to see whether it did, and how often it tried.
@@ -271,6 +274,7 @@ impl TerminalWindow {
             option: Side::Left,
             focus: if focused { Focus::Here } else { Focus::New },
             hidden: false,
+            turns: None,
             area: None,
             entering: saved.full_screen.then_some((now, 0)),
             last_key: now,
@@ -596,19 +600,11 @@ impl TerminalWindow {
         // Of two tabs that say where they are, one that didn't would seem to be anywhere.
         let is_told = |tab: &Tab| self.tabs.iter().any(|other| other.id != tab.id && other.tells_machine());
         let title = self.tab().label(&self.host, is_told(self.tab()));
-        self.window.set_title(&if self.view().rang { format!("{title} 🔔") } else { title });
+        self.window.set_title(&if self.view().rang { format!("{title} (rang)") } else { title });
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
-        let here = self.eyes().map(|(pane, _)| pane);
-        let call = |view: &View| {
-            let pane = Some(view.pane.number).filter(|pane| Some(*pane) != here)?;
-            match self.told.get(&pane)?.sign? {
-                Sign::Needs => Some(Call::Needs),
-                Sign::Ended => Some(Call::Rang),
-                Sign::Works => None,
-            }
-        };
+        let state = |view: &View| self.told.get(&view.pane.number)?.sign?.state(view.is_awake());
         let marked = |target: Target, views: &[View]| Target {
-            call: views.iter().filter_map(call).max().max(target.call),
+            state: views.iter().filter_map(state).max().max(target.state),
             ..target
         };
         let tab = |tab: &Tab| marked(tab.target(&self.host, is_told(tab)), &tab.views);
@@ -1510,6 +1506,8 @@ impl TerminalWindow {
             origin: self.layout.origin,
         };
         self.painter.turn_to(view.pane.number);
+        let turns = [self.chrome.turn(), self.panel.turn()];
+        self.turns = turns.contains(&true).then(signs::next_turn);
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
         });
@@ -1557,6 +1555,13 @@ impl TerminalWindow {
         }
     }
 
+    /// Paints the rings of who works a step further. What's painted says when the next one is.
+    pub fn turn_rings(&mut self) {
+        if !self.hidden && self.turns.take_if(|turns| *turns <= Instant::now()).is_some() {
+            self.window.request_redraw();
+        }
+    }
+
     /// Unless the last frame is on the screen, there's something to do about it soon.
     fn expect(&mut self, shown: bool) {
         self.refused = if shown { 0 } else { self.refused.saturating_add(1) };
@@ -1591,6 +1596,7 @@ impl TerminalWindow {
             .chain(self.calm)
             .chain(self.chrome.due())
             .chain(self.retry)
+            .chain(self.turns.filter(|_| !self.hidden))
             .chain(self.answer)
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
