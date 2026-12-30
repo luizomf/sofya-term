@@ -45,7 +45,7 @@ use wayland_protocols_plasma::server_decoration_palette::client::{
     org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager,
 };
 
-use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, with_our_ends};
+use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, read};
 
 type Taker = Arc<Mutex<dyn Fn(Dropped) + Send>>;
 
@@ -238,9 +238,9 @@ impl Events {
             }
             offer.destroy();
             let _ = connection.flush();
-            let text = with_our_ends(String::from_utf8_lossy(&came.unwrap_or_default()).into_owned());
+            let text = read(&came.unwrap_or_default());
             let dropped = match kind {
-                _ if text.is_empty() => Dropped::Nothing,
+                _ if text.is_empty() || kind == ADDRESSES && text.len() > MOST => Dropped::Nothing,
                 ADDRESSES => Dropped::Addresses(text),
                 _ => Dropped::Text(text),
             };

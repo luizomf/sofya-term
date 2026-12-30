@@ -1253,7 +1253,13 @@ impl<'a> Session<'a> {
             }
             Request::Type(typing) => client.errand = Some(Errand::Type(typing, Instant::now())),
             Request::Wait(until) => client.errand = Some(Errand::Wait(until, Instant::now())),
-            Request::Capture(wanted) => client.tell(&self.capture(&wanted, client)?)?,
+            Request::Capture(wanted) => {
+                let captured = self.capture(&wanted, client)?;
+                if client.tell(&captured).is_err() {
+                    // Or whoever asked would wait for it.
+                    client.tell(&Reply::Failed("there's more of it than fits in a message, 64 MB".into()))?;
+                }
+            }
             Request::Follow => client.follows = true,
         }
         Ok(())

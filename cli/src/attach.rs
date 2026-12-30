@@ -684,8 +684,13 @@ impl Client<'_> {
             Input::Paste(text) => {
                 self.waits = false;
                 if !self.is_answered(None)? && self.place == Place::Shown && !text.is_empty() {
-                    self.pasted = true;
-                    self.link.ask(&Request::Paste(text));
+                    match Request::paste(text) {
+                        Ok(paste) => {
+                            self.pasted = true;
+                            self.link.ask(&paste);
+                        }
+                        Err(why) => self.say(why),
+                    }
                 }
             }
             Input::Mouse(mouse) => self.point(mouse),

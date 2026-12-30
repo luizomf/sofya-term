@@ -4,13 +4,36 @@ use std::io::{self, ErrorKind, Read};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Nothing we send comes near this: it means the other side speaks something else.
+use crate::Request;
+
+/// The longest message, in bytes. Whoever hears of a longer one takes the other side for something that speaks another
+/// language, and lets go of it.
 const LONGEST: usize = 64 << 20;
+/// The longest text that fits in a message, with what says what it's for. Only a paste comes near it.
+const LONGEST_TEXT: usize = LONGEST - 16;
 const HEADER: usize = size_of::<u32>();
 
-/// Serializes `message` at the end of `out`, after its length.
+impl Request {
+    /// Has the server paste this. When no message has room for it, what to say to whoever wanted it.
+    ///
+    /// # Errors
+    /// Above 64 MB.
+    pub fn paste(text: String) -> Result<Self, &'static str> {
+        if text.len() > LONGEST_TEXT {
+            Err("nothing was pasted: that's more than 64 MB")
+        } else {
+            Ok(Self::Paste(text))
+        }
+    }
+}
+
+/// Serializes `message` at the end of `out`, after its length. One that the other side would refuse is an error, and nothing of it
+/// is there.
 pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
     let message = postcard::to_stdvec(message).map_err(invalid)?;
+    if message.len() > LONGEST {
+        return Err(invalid("it's longer than a message may be"));
+    }
     let length = u32::try_from(message.len()).map_err(invalid)?;
     out.extend_from_slice(&length.to_le_bytes());
     out.extend_from_slice(&message);
@@ -64,7 +87,6 @@ mod tests {
     use compact_str::CompactString;
 
     use super::*;
-    use crate::Request;
 
     /// The server goes on when the window is replaced by a newer one, which has to understand it.
     #[test]
@@ -93,6 +115,24 @@ mod tests {
         }
         assert_eq!(came, sent);
         assert!(!inbox.fill(&mut [].as_slice()).unwrap(), "the other side is gone");
+    }
+
+    /// The window sent it whole, and the server hung up: the window lost its shell for a paste.
+    #[test]
+    fn what_the_other_side_would_refuse_never_leaves() {
+        let text = "a".repeat(LONGEST_TEXT);
+        assert!(Request::paste(format!("{text}a")).is_err(), "and whoever wanted it hears why");
+        for request in [Request::paste(text.clone()).unwrap(), Request::PasteAnyway(text)] {
+            let mut bytes = vec![];
+            pack(&request, &mut bytes).unwrap();
+            let mut inbox = Inbox(bytes);
+            assert!(inbox.take::<Request>().unwrap() == Some(request), "the longest there can be");
+        }
+        let mut bytes = vec![];
+        pack(&Request::Copy, &mut bytes).unwrap();
+        let before = bytes.clone();
+        assert!(pack(&Request::Paste("a".repeat(LONGEST)), &mut bytes).is_err());
+        assert_eq!(bytes, before, "and what waits to be sent is as it was");
     }
 
     #[test]

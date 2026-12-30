@@ -33,6 +33,20 @@ impl App {
     }
 }
 
+/// It left whole, and the server hung up on the window that sent it.
+#[test]
+fn a_paste_that_no_message_has_room_for_is_refused_with_a_word() {
+    let mut app = App::open("large");
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.hear_labels();
+    app.say(&format!("copy {}", "a".repeat(64 << 20)));
+    app.press("9 v", "command");
+    app.until_it_says("nothing was pasted: that's more than 64 MB");
+    app.until_the_shell_answers();
+}
+
 #[test]
 fn what_a_program_copies_in_a_tab_of_another_machine_is_in_the_clipboard_of_this_one() {
     let (mut app, machines) = App::with_machines("copied", &["box"]);

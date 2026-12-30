@@ -11,14 +11,13 @@ use std::{
 
 use rustix::io::ioctl_fionbio;
 
-/// All that comes, if it ends before so long, and before there's more than this. One that hangs keeps a thread and nobody else,
-/// and one that never stops finds nobody there any more.
+/// All that comes, if it ends before so long. Of what is longer than `most` one byte more comes, and no other. One that hangs keeps
+/// a thread and nobody else, and one that never stops finds nobody there any more.
 pub fn take(from: PipeReader, most: usize, patience: Duration) -> Option<Vec<u8>> {
     let (tell, told) = channel();
     let read = move || {
         let mut all = vec![];
-        let came = from.take(most as u64 + 1).read_to_end(&mut all);
-        if came.is_ok_and(|came| came <= most) {
+        if from.take(most as u64 + 1).read_to_end(&mut all).is_ok() {
             let _ = tell.send(all); // it fails when nobody waits any more
         }
     };
@@ -66,7 +65,11 @@ mod tests {
         let (from, mut to) = io::pipe().unwrap();
         let floods = thread::spawn(move || while to.write_all(&[b'a'; 1000]).is_ok() {});
         let start = Instant::now();
-        assert_eq!(take(from, 1 << 20, Duration::from_secs(10)), None);
+        assert_eq!(
+            take(from, 1 << 20, Duration::from_secs(10)).unwrap().len(),
+            (1 << 20) + 1,
+            "and it's known to be longer"
+        );
         floods.join().unwrap();
         assert!(start.elapsed() < Duration::from_secs(5));
     }

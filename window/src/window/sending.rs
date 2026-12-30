@@ -26,7 +26,10 @@ impl TerminalWindow {
     pub(super) fn give_pieces(&mut self, pieces: Vec<Piece>) {
         match sending::loads(&pieces).filter(|_| far::machine_of(self.view().pane.number).is_some()) {
             Some(loads) => self.send_there(pieces, loads),
-            None => self.give(Request::Paste(system::typed(&pieces))),
+            None => match Request::paste(system::typed(&pieces)) {
+                Ok(paste) => self.give(paste),
+                Err(why) => self.complain(self.view().pane.number, why),
+            },
         }
     }
 

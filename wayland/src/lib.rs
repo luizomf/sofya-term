@@ -49,8 +49,8 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// The same for a picture, which may only be made once somebody asks for it.
 const PATIENCE_FOR_PICTURE: Duration = Duration::from_secs(2);
 
-/// How much of a text is taken, in bytes. The server hangs up on whoever sends it 64 MB, and nobody reads so much.
-const MOST: usize = 16 << 20;
+/// How much of a text is taken, in bytes. Of a longer one a byte more comes, which is more than a window can paste, and it says so.
+const MOST: usize = 64 << 20;
 /// The same of a picture. One of an 8K screen has half of it before it's packed.
 const MOST_OF_PICTURE: usize = 256 << 20;
 
@@ -154,14 +154,14 @@ impl Desktop {
     /// None if there's nothing there, or no text, or if whoever has it doesn't give it.
     #[must_use]
     pub fn text(&self, place: Place) -> Option<String> {
-        let text = String::from_utf8_lossy(&self.take(place, &TEXT, MOST, PATIENCE)?).into_owned();
-        Some(with_our_ends(text)).filter(|text| !text.is_empty())
+        Some(read(&self.take(place, &TEXT, MOST, PATIENCE)?)).filter(|text| !text.is_empty())
     }
 
     /// The list of files in the clipboard, or of other addresses, as a `text/uri-list`. The same.
     #[must_use]
     pub fn addresses(&self) -> Option<String> {
         let list = self.take(Place::Clipboard, &[ADDRESSES], MOST, PATIENCE)?;
+        (list.len() <= MOST).then_some(())?;
         Some(String::from_utf8_lossy(&list).into_owned())
     }
 
@@ -169,7 +169,7 @@ impl Desktop {
     #[must_use]
     pub fn picture(&self) -> Option<Vec<u8>> {
         let picture = self.take(Place::Clipboard, &[PICTURE], MOST_OF_PICTURE, PATIENCE_FOR_PICTURE);
-        picture.filter(|picture| !picture.is_empty())
+        picture.filter(|picture| (1..=MOST_OF_PICTURE).contains(&picture.len()))
     }
 
     /// In the first of these kinds that it's there in.
@@ -302,6 +302,12 @@ fn pipe_for(connection: &Connection, ask: impl FnOnce(BorrowedFd<'_>)) -> io::Re
     Ok(from)
 }
 
+/// The text in these bytes. One that was cut stays as long as it came, or it could pass for a whole one.
+fn read(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if bytes.len() > MOST { text } else { with_our_ends(text) }
+}
+
 /// A text goes from one program to another with the line ends that mail has, or those of old Macs.
 fn with_our_ends(text: String) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
@@ -329,6 +335,14 @@ mod tests {
         for text in ["a\r\nb\r\n", "a\rb\r", "a\nb\n"] {
             assert_eq!(with_our_ends(text.into()), "a\nb\n", "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_text_that_was_cut_is_never_taken_for_a_whole_one() {
+        assert_eq!(read("é\r\nb".as_bytes()), "é\nb");
+        let mut cut = "\r\n".repeat(MOST / 2);
+        cut.push('é');
+        assert!(read(&cut.as_bytes()[..=MOST]).len() > MOST);
     }
 
     /// Hears when one of its requests is done.
