@@ -13,10 +13,10 @@ use super::{
 const LINE: [&str; 2] = ["echo $SOFYA_", "PANE >> ran"];
 
 /// The way of the orders to the machines, which says nothing until this goes.
-struct Held(Vec<Pid>);
+pub struct Held(Vec<Pid>);
 
 impl Held {
-    fn new(app: &App) -> Self {
+    pub(super) fn new(app: &App) -> Self {
         let carries_orders = |process: &u32| {
             let words = sofya_kernel::arguments(*process).unwrap_or_default();
             words.first().is_some_and(|word| word.to_string_lossy().ends_with("sofya"))

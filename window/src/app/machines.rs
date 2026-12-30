@@ -55,6 +55,14 @@ impl Then {
             _ => None,
         }
     }
+
+    /// Who typed `sofya` there, if it's about that.
+    const fn asker(&self) -> Option<&Asker> {
+        match self {
+            Self::Come(asker) | Self::Turn(asker, _) => Some(asker),
+            _ => None,
+        }
+    }
 }
 
 /// Something that another machine is about to answer.
@@ -184,6 +192,9 @@ impl App {
             Told::Arrived(visit, how) => {
                 let Some(wait) = self.waiting.remove(&visit) else { return };
                 let machine = how.as_ref().map_or(wait.machine, |machine| *machine);
+                if wait.then.asker().is_some_and(|asker| self.is_given_up(asker)) {
+                    return self.forget_arrival(events, machine, None);
+                }
                 let comes_back = wait.then.closed().is_some();
                 let arrival = self.arrival_of(&wait);
                 let done = match how {
@@ -215,6 +226,12 @@ impl App {
             }
             Told::Answered(Answer { id, pane, wrong }) => {
                 let Some(wait) = self.waiting.remove(&id) else { return };
+                if let Then::Turn(asker, last) = &wait.then
+                    && self.is_given_up(asker)
+                {
+                    let begun = pane.filter(|_| last.is_none() && asker.to_nobody().is_some());
+                    return self.forget_arrival(events, wait.machine, begun);
+                }
                 let ended = self.windows.iter_mut().find_map(|window| Some((window.id(), window.end_wait(id)?)));
                 let is_used = |window| self.used().is_some_and(|used| used.id() == window);
                 let arrival = match &ended {
@@ -262,6 +279,20 @@ impl App {
                 self.let_go(machine);
             }
         }
+    }
+
+    /// Leaves it at that, for who closed the tab that was to go there. A window that has `begun` there for it ends, as one whose
+    /// tab was closed: nobody ever saw it.
+    fn forget_arrival(&mut self, events: &ActiveEventLoop, machine: Option<u32>, begun: Option<u32>) {
+        let begun = begun.filter(|pane| far::number(*pane) == *pane);
+        let ended = machine
+            .zip(begun)
+            .map_or(Ok(()), |(machine, pane)| self.list.ask(Far::pane(machine, pane), Order::Close).map(drop));
+        if let Err(error) = ended {
+            eprintln!("what began there for a closed tab stays: {error}");
+        }
+        self.settle(events, Ok(())); // the app may have waited only for this
+        self.let_go(machine);
     }
 
     /// How it comes, by when or where it was asked for.

@@ -27,6 +27,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Asker {
     from: u32,
+    /// The tab that it was typed in, which nobody wants any more once it's closed.
+    tab: Option<u64>,
     word: Word,
     /// Through an ssh that runs in it, or else in a shell of that machine that shows here.
     by_ssh: bool,
@@ -72,7 +74,8 @@ impl App {
             return Ok(());
         }
         let hop = ssh.and_then(Hop::of);
-        let asker = Asker { from, word, by_ssh: hop.is_some() };
+        let tab = self.tabs().find(|tab| tab.has(from)).map(|tab| tab.id);
+        let asker = Asker { from, tab, word, by_ssh: hop.is_some() };
         let Some(hop) = hop else { return self.receive(events, machine_of(from), asker) };
         let mut way = self.list.way(from).unwrap_or_default();
         way.push(hop);
@@ -86,6 +89,11 @@ impl App {
         };
         self.waiting.insert(visit, Wait { machine: None, then: Then::Come(asker), caller: None, asked: None });
         Ok(())
+    }
+
+    /// Whether who typed it closed the tab: they changed their mind, and what they asked for would open it again.
+    pub(super) fn is_given_up(&self, asker: &Asker) -> bool {
+        asker.tab.is_some_and(|tab| self.tabs().all(|one| one.id != tab))
     }
 
     /// Whether its user asked for the tab with the pane `from` to go this way: they went there before, or have just typed it in

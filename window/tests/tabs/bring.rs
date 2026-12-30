@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use super::{
     far::{Machine, far, until},
+    late::Held,
     *,
 };
 
@@ -300,4 +301,101 @@ fn a_question_and_a_tab_that_come_late_leave_a_line_whole() {
     app.say("text  and two > ran");
     until("the same", || ran() == "one and two\n", ran);
     assert_eq!(app.shown(), Some(1));
+}
+
+/// Its user changed their mind after the yes.
+#[test]
+fn a_tab_that_was_closed_after_the_yes_does_not_come_back() {
+    for others in [true, false] {
+        let (mut app, there) = open("bring-closed");
+        if others {
+            app.press("17 t", "command");
+            app.until_panes("another tab", &[1, 2]);
+            app.press("18 1", "command");
+            until("the first shows", || app.shown() == Some(1), || format!("{:?}", app.shown()));
+        }
+        app.ssh_to(&there);
+        app.says_yes(true);
+        let go = hold(&app, "sha256sum");
+        app.say("text sofya");
+        app.until_asked();
+        app.press("13 w", "command");
+        let left: &[u64] = if others { &[2] } else { &[] };
+        until("the tab is closed", || app.panes() == left, || format!("{:?}", app.panes()));
+        fs::write(&go, "").unwrap();
+        until("it's there all the same", || has_it(&there), || "it isn't".into());
+        if others {
+            thread::sleep(Duration::from_secs(3));
+            assert_eq!(app.panes(), left);
+        } else {
+            app.until_it_left();
+        }
+        assert!(there.numbers().is_empty(), "and nothing runs there");
+    }
+}
+
+/// The machine has just heard of it, and began one.
+#[test]
+fn a_window_that_began_for_a_closed_tab_ends() {
+    let (mut app, there) = open("bring-begun");
+    app.press("17 t", "command");
+    app.until_panes("another tab", &[1, 2]);
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    app.ssh_to(&there);
+    app.says_yes(true);
+    app.say("text sofya");
+    app.until_asked();
+    app.until_panes("the tab is of that machine", &[far(1, 1), 2]);
+    app.press("19 2", "command");
+    app.until_the_shell_answers();
+    app.ssh_to(&there);
+    app.say("text PATH=/usr/bin:/bin");
+    let held = Held::new(&app);
+    app.say("text sofya");
+    thread::sleep(Duration::from_secs(2));
+    app.press("13 w", "command");
+    app.until_panes("the tab is closed", &[far(1, 1)]);
+    drop(held);
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(app.panes(), [far(1, 1)]);
+    there.until_numbers("what began for it is over", &[1]);
+}
+
+/// Only what began for that tab may end. This one was there, and nothing else keeps it: it has a prompt, no name and no tab.
+#[test]
+fn a_window_that_was_there_before_stays_though_the_tab_that_asked_for_it_was_closed() {
+    let (mut app, there) = open("bring-last");
+    app.press("17 t", "command");
+    app.until_panes("another tab", &[1, 2]);
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    app.ssh_to(&there);
+    app.says_yes(true);
+    app.say("text sofya");
+    app.until_asked();
+    app.until_panes("the tab is of that machine", &[far(1, 1), 2]);
+    app.press("17 t", "command");
+    app.until_panes("one more of it, which goes on", &[far(1, 1), far(1, 2), 2]);
+    app.press("18 1", "command");
+    until("the first shows again", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    app.say("text until [ -e over ]; do sleep 0.1; done");
+    until("it's busy", || !there.list.is_idle_plain(1), String::new);
+    thread::sleep(Duration::from_secs(4)); // one that has just begun would go with its tab as soon as it has nothing to do
+    app.press("13 w", "command");
+    app.until_panes("it runs with no tab", &[far(1, 2), 2]);
+
+    app.press("19 2", "command");
+    app.until_the_shell_answers();
+    app.ssh_to(&there);
+    let held = Held::new(&app);
+    app.say("text sofya");
+    thread::sleep(Duration::from_secs(2));
+    fs::write(there.home().join("over"), "").unwrap();
+    until("it could end", || there.list.is_idle_plain(1) && there.list.may_end(1).unwrap(), String::new);
+    app.press("13 w", "command");
+    app.until_panes("the tab is closed", &[far(1, 2)]);
+    drop(held);
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!((app.panes(), there.numbers()), (vec![far(1, 2)], vec![1, 2]));
 }
