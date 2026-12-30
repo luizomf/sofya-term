@@ -321,13 +321,10 @@ fn has_script(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        os::unix::{net::UnixListener, process::ExitStatusExt},
-    };
+    use std::{fs, os::unix::process::ExitStatusExt};
 
     use rustix::process::Signal;
-    use sofya_panes::Pane;
+    use sofya_panes::{Pane, listen};
 
     use super::*;
     use crate::folder::Folder;
@@ -453,7 +450,7 @@ mod tests {
             fs::write(list.place(*number).lock, format!("{} 1 1", program.id())).unwrap();
         }
         // The last one's isn't there: nobody answers, and the number may be anyone's.
-        let listening = [0, 1, 2].map(|index| UnixListener::bind(list.place(numbers[index]).socket).unwrap());
+        let listening = [0, 1, 2].map(|index| listen(&list.place(numbers[index]).socket).unwrap());
         let mut listening = listening.into_iter().peekable();
         for (index, fate) in [(0, Fate::End), (1, Fate::Sleep), (3, Fate::End)] {
             let server = listening.next_if(|_| index != 3).zip(programs.get_mut(index));

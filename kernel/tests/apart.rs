@@ -4,17 +4,20 @@
 use std::{
     env, fs,
     io::Read as _,
-    os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
+    os::unix::{
+        fs::PermissionsExt as _,
+        net::{UnixListener, UnixStream},
+        process::CommandExt as _,
+    },
     process::{Command, Stdio},
     thread,
     time::Duration,
 };
 
-use sofya_kernel::{alone, output, pair, start};
+use sofya_kernel::{accept, alone, connect, output, pair, start};
 
-/// On a Mac, with `UnixStream::pair` and `Command::spawn`, a `sleep` has the other end of some of these.
-#[test]
-fn whoever_waits_for_an_end_waits_for_no_program_that_started_meanwhile() {
+/// Each of these is over at once, though programs start all the time.
+fn are_over(make: impl Fn() -> (UnixStream, UnixStream)) {
     let starts = [(); 2].map(|()| {
         thread::spawn(|| {
             let sleeps = (0..100).map(|_| start(Command::new("/bin/sleep").arg("60").stdin(Stdio::null())).unwrap());
@@ -23,7 +26,7 @@ fn whoever_waits_for_an_end_waits_for_no_program_that_started_meanwhile() {
     });
     let mut heard = true;
     while heard && starts.iter().any(|starts| !starts.is_finished()) {
-        let (mut end, other) = pair().unwrap();
+        let (mut end, other) = make();
         end.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         drop(other);
         heard = end.read_to_end(&mut vec![]).is_ok_and(|read| read == 0); // a signal may cut one read short
@@ -33,6 +36,27 @@ fn whoever_waits_for_an_end_waits_for_no_program_that_started_meanwhile() {
         sleep.wait().unwrap();
     }
     assert!(heard);
+}
+
+/// On a Mac, with `UnixStream::pair` and `Command::spawn`, a `sleep` has the other end of some of these.
+#[test]
+fn whoever_waits_for_an_end_waits_for_no_program_that_started_meanwhile() {
+    are_over(|| pair().unwrap());
+}
+
+/// The same, with `UnixListener::accept` or `UnixStream::connect`. The end that waits is made as those are: to wait for its turn
+/// would leave the other with no program that starts beside it.
+#[test]
+fn neither_side_of_a_door_waits_for_a_program_that_started_meanwhile() {
+    let door = env::temp_dir().join(format!("sofya-door-{}", std::process::id()));
+    let listener = UnixListener::bind(&door).unwrap();
+    are_over(|| (UnixStream::connect(&door).unwrap(), accept(&listener).unwrap()));
+    listener.set_nonblocking(false).unwrap(); // or on a Mac what it lets in has no patience either
+    are_over(|| {
+        let outside = connect(&door).unwrap();
+        (listener.accept().unwrap().0, outside)
+    });
+    fs::remove_file(door).unwrap();
 }
 
 /// On Linux, without the turn, some of these can't run: the file is busy.

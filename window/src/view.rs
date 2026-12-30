@@ -605,7 +605,7 @@ mod tests {
         sync::mpsc,
     };
 
-    use sofya_panes::List;
+    use sofya_panes::{List, listen};
     use sofya_wire::{Inbox, Reply, Screen, VERSIONS, pack};
 
     use super::*;
@@ -765,7 +765,7 @@ mod tests {
     fn hang(name: &str) -> (Shells, UnixListener) {
         let list = List::at(&env::temp_dir().join(format!("sofya-{name}-{}", std::process::id()))).unwrap();
         let place = list.place(1);
-        let listener = UnixListener::bind(&place.socket).unwrap();
+        let listener = listen(&place.socket).unwrap();
         listener.set_nonblocking(true).unwrap();
         fs::write(place.lock, format!("1 {} {}", VERSIONS.start(), VERSIONS.end())).unwrap();
         (list.into(), listener)
@@ -776,6 +776,7 @@ mod tests {
         let (list, listener) = hang("mute");
         let mut view = View::new(Pane { number: 1, ..Pane::default() });
         view.wake(&list, |_, _| ());
+        #[expect(clippy::disallowed_methods, reason = "it never waits, and nobody holds what it returns")]
         let knocks = || std::iter::from_fn(|| listener.accept().ok()).count();
         assert!(view.is_awake() && knocks() > 0);
         for asked in [1, 0, 0] {

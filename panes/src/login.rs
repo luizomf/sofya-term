@@ -193,7 +193,7 @@ mod tests {
         let line = script(&program, &folder.join("log"), &folder.join("started"));
         let mut job = Command::new("/bin/sh");
         job.arg("-c").arg(OsStr::from_bytes(&line)).env("TMPDIR", "/a b").env("JOB", "launchd's own");
-        assert!(job.status().unwrap().success());
+        assert!(sofya_kernel::start(&mut job).unwrap().wait().unwrap().success());
         let (said, wrong) = (folder.join("said"), folder.join("log"));
         let wanted = format!("{odd}|{odd}|/a b||{}\n", folder.canonicalize().unwrap().display());
         let is_done = || fs::read_to_string(&said).is_ok_and(|said| said == wanted);

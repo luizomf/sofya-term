@@ -3,10 +3,15 @@ allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
-# What runs here starts programs while it makes sockets, on several threads: see kernel/src/apart.rs.
+# What runs here starts programs while it makes sockets, on several threads: see kernel/src/apart.rs. The one of `panes` is
+# this same file.
 disallowed-methods = [
   { path = "std::process::Command::spawn", replacement = "sofya_kernel::start" },
   { path = "std::process::Command::status", replacement = "sofya_kernel::start" },
   { path = "std::process::Command::output", replacement = "sofya_kernel::start" },
   { path = "std::os::unix::net::UnixStream::pair", replacement = "sofya_kernel::pair" },
+  { path = "std::os::unix::net::UnixStream::connect", replacement = "sofya_kernel::connect" },
+  { path = "std::os::unix::net::UnixListener::accept", replacement = "sofya_kernel::accept" },
+  { path = "std::os::unix::net::UnixListener::incoming", replacement = "sofya_kernel::accept" },
+  { path = "std::os::unix::net::UnixListener::bind", replacement = "sofya_panes::listen" },
 ]

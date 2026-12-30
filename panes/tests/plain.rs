@@ -5,12 +5,11 @@
 use std::{
     env, fs,
     io::Error,
-    os::unix::net::UnixListener,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane, is_plain};
+use sofya_panes::{List, Pane, is_plain, listen};
 
 struct Home(PathBuf);
 
@@ -193,7 +192,7 @@ fn one_whose_server_does_not_answer_stays() {
     let (_home, list) = Home::new("silent");
     let pane = begin(&list, "docs");
     fs::write(list.place(pane).lock, format!("{} 1 99", std::process::id())).unwrap();
-    let _server = UnixListener::bind(list.place(pane).socket).unwrap();
+    let _server = listen(&list.place(pane).socket).unwrap();
     let start = Instant::now();
     assert!(!list.end_plain(pane).unwrap() && list.has(pane));
     assert!(start.elapsed() < Duration::from_secs(3));

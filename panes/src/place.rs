@@ -96,9 +96,13 @@ pub fn listen(socket: &Path) -> io::Result<UnixListener> {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
+    // A program that starts meanwhile would have the socket too, and answer there after this one left.
+    let turn = sofya_kernel::alone();
     let own = umask(Mode::RWXG | Mode::RWXO);
+    #[expect(clippy::disallowed_methods, reason = "this is where it's done")]
     let listener = UnixListener::bind(socket);
     umask(own); // a shell's is the user's business
+    drop(turn);
     let listener = listener?;
     fs::set_permissions(socket, Permissions::from_mode(0o600))?;
     Ok(listener)

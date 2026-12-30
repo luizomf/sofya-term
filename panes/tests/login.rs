@@ -8,7 +8,7 @@ use std::{
     ffi::OsString,
     fs::{self, File, Permissions},
     io::{Error, Result},
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
     thread,
@@ -16,7 +16,7 @@ use std::{
 };
 
 use rustix::fs::{FlockOperation, flock};
-use sofya_panes::{List, Pane, Start};
+use sofya_panes::{List, Pane, Start, listen};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 /// The folder of the list, for the step below.
@@ -25,8 +25,7 @@ const FOLDER: &str = "SOFYA_TEST_FOLDER";
 fn launchctl(what: &str, name: &str) -> bool {
     let job = format!("gui/{}/{name}", rustix::process::geteuid().as_raw());
     let job = job.trim_end_matches('/');
-    let told = Command::new("/bin/launchctl").args([what, job]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    told.unwrap().success()
+    sofya_kernel::output(Command::new("/bin/launchctl").args([what, job])).unwrap().status.success()
 }
 
 fn until(done: impl Fn() -> bool) -> bool {
@@ -64,7 +63,7 @@ impl Asker {
     fn new(folder: &Path) -> Self {
         let mut command = Command::new(env::current_exe().unwrap());
         command.args(["--ignored", "--exact", "step"]).env(FOLDER, folder).stdout(Stdio::null());
-        Self(command.spawn().unwrap())
+        Self(sofya_kernel::start(&mut command).unwrap())
     }
 
     fn name(&self) -> String {
@@ -126,7 +125,7 @@ fn the_job_of_one_that_was_killed_goes_with_the_next_and_no_other_does() {
         fs::write(folder.join(name), "1").unwrap();
     }
     let (ran, socket) = (folder.join(format!("ran-{answers}")), list.place(answers).socket);
-    let answer = thread::spawn(move || until(|| ran.exists()).then(|| UnixListener::bind(socket).unwrap()));
+    let answer = thread::spawn(move || until(|| ran.exists()).then(|| listen(&socket).unwrap()));
     start(&folder, answers).unwrap();
     let _listener = answer.join().unwrap().unwrap();
     let ran = fs::read_to_string(folder.join(format!("ran-{answers}"))).unwrap();

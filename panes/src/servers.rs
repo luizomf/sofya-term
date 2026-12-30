@@ -127,9 +127,7 @@ impl List {
     #[cfg(target_os = "macos")]
     fn reach(&self, pane: u32) -> io::Result<UnixStream> {
         let hangs = |error: &io::Error| error.kind() == ErrorKind::ConnectionRefused && self.is_held(pane);
-        let turn = sofya_kernel::alone();
-        let reached = UnixStream::connect(self.place(pane).socket);
-        drop(turn);
+        let reached = sofya_kernel::connect(&self.place(pane).socket);
         reached.map_err(|error| if hangs(&error) { ErrorKind::WouldBlock.into() } else { error })
     }
 
@@ -437,11 +435,12 @@ impl List {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::{net::UnixListener, process::ExitStatusExt};
+    use std::os::unix::process::ExitStatusExt;
 
     use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, bind, socket};
 
     use super::*;
+    use crate::listen;
 
     /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
     /// this one: a program that another test starts may get hold of a listener, and answer for it.
@@ -476,7 +475,7 @@ mod tests {
         abandon(&place.socket);
         assert_eq!(list.process(1), None, "it crashed, and left its socket");
         fs::remove_file(&place.socket).unwrap();
-        let _listener = UnixListener::bind(&place.socket).unwrap();
+        let _listener = listen(&place.socket).unwrap();
         assert_eq!(list.process(1), Some(123));
         fs::remove_dir_all(list.state()).unwrap();
     }
@@ -485,10 +484,10 @@ mod tests {
     fn a_server_that_lets_nobody_in_is_there_until_its_process_is_gone() {
         let list = list("hangs");
         let place = list.place(1);
-        let mut server = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let mut server = sofya_kernel::start(Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null())).unwrap();
         let waits = server.stdin.take();
         fs::write(&place.lock, format!("{} 1 1", server.id())).unwrap();
-        let listener = UnixListener::bind(&place.socket).unwrap();
+        let listener = listen(&place.socket).unwrap();
         let end = Instant::now() + PATIENCE;
         let refused = loop {
             // Those that wait already have to be as many as the system keeps.
@@ -531,10 +530,11 @@ mod tests {
         let list = list("woken");
         let place = list.place(1);
         fs::write(&place.file, "{}").unwrap();
-        let [mut first, mut second] = [(); 2].map(|()| Command::new("/bin/sleep").arg("20").spawn().unwrap());
+        let [mut first, mut second] =
+            [(); 2].map(|()| sofya_kernel::start(Command::new("/bin/sleep").arg("20")).unwrap());
         let number = second.id();
         fs::write(&place.lock, format!("{} 1 1", first.id())).unwrap();
-        let listener = UnixListener::bind(&place.socket).unwrap();
+        let listener = listen(&place.socket).unwrap();
         let ended = thread::scope(|scope| {
             let servers = scope.spawn(|| {
                 let first = first.wait().unwrap();
@@ -543,7 +543,7 @@ mod tests {
                 fs::remove_file(&place.socket).unwrap();
                 thread::sleep(Duration::from_millis(200));
                 fs::write(&place.lock, format!("{number} 1 1")).unwrap();
-                let listener = UnixListener::bind(&place.socket).unwrap();
+                let listener = listen(&place.socket).unwrap();
                 let second = second.wait().unwrap();
                 drop((listener, lock));
                 [first, second].map(|ended| ended.signal())
@@ -560,10 +560,10 @@ mod tests {
     fn one_that_ended_is_gone_though_another_took_its_place() {
         let list = list("replaced");
         let place = list.place(1);
-        let mut server = Command::new("/bin/sleep").arg("100").spawn().unwrap();
+        let mut server = sofya_kernel::start(Command::new("/bin/sleep").arg("100")).unwrap();
         fs::write(&place.lock, "1 1 1").unwrap();
-        let another = UnixListener::bind(&place.socket).unwrap();
-        thread::spawn(move || another.incoming().for_each(drop)); // or it's full in a moment, and refuses
+        let another = listen(&place.socket).unwrap();
+        thread::spawn(move || while sofya_kernel::accept(&another).is_ok() {}); // or it's full in a moment, and refuses
         list.end(1, server.id()).unwrap();
         assert!(!server.wait().unwrap().success(), "it was told to");
         fs::remove_dir_all(list.state()).unwrap();

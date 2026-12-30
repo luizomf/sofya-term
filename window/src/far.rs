@@ -894,7 +894,7 @@ impl Pace {
 fn sweep(folder: &Path) {
     let Ok(files) = fs::read_dir(folder) else { return };
     for file in files.flatten().map(|file| file.path()) {
-        if UnixStream::connect(&file).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) {
+        if sofya_kernel::connect(&file).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) {
             let _ = fs::remove_file(file); // it's only untidy
         }
     }

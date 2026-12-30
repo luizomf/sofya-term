@@ -7,7 +7,7 @@ mod linux;
 mod mac;
 mod pty;
 
-pub use apart::{alone, output, pair, start};
+pub use apart::{accept, alone, connect, output, pair, start};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys,

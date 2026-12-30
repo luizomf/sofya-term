@@ -90,7 +90,7 @@ pub fn ask_to_visit(door: &Path, way: Hop) -> Option<Result<(), String>> {
 
 /// The first wait is in silence.
 fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Result<(), String>> {
-    let mut stream = UnixStream::connect(door).ok()?;
+    let mut stream = sofya_kernel::connect(door).ok()?;
     say(&mut stream, ask).ok()?;
     if !stirs(&stream, short) {
         eprintln!("sofya: the app that runs is busy. Is there a question in one of its windows?");
@@ -122,12 +122,12 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
     let turn = File::options().create(true).truncate(false).write(true).open(door.with_file_name("door-lock"))?;
     turn.lock()?;
     let end = Instant::now() + PATIENCE;
-    if let Ok(stream) = UnixStream::connect(door) {
+    if let Ok(stream) = sofya_kernel::connect(door) {
         stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user, and so for long
         if let Ok(Some(_)) = exchange::<Answer>(stream, &Ask::Door) {
             return Ok(());
         }
-        while UnixStream::connect(door).is_ok() {
+        while sofya_kernel::connect(door).is_ok() {
             if Instant::now() > end {
                 return Ok(()); // it stays after all
             }
@@ -137,7 +137,7 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
     let listener = listen(door)?;
     drop(turn);
     thread::Builder::new().name("door".into()).spawn(move || {
-        while let Ok((mut stream, _)) = listener.accept() {
+        while let Ok(mut stream) = sofya_kernel::accept(&listener) {
             // Whoever connects and says nothing would keep the others out.
             let heard = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| hear(&mut stream));
             if let Ok(Some(ask)) = heard {
@@ -253,7 +253,7 @@ mod tests {
     fn a_stranger_costs_nothing_but_its_own_call() {
         let (_folder, door) = place();
         let told = app(&door, Some(Ok(())));
-        let mut stranger = UnixStream::connect(&door).unwrap();
+        let mut stranger = sofya_kernel::connect(&door).unwrap();
         stranger.write_all(&[3, 0, 0, 0, 99, 99, 99]).unwrap();
         let answer: Option<Answer> = hear(&mut stranger).unwrap();
         assert_eq!(answer, None, "from a build that asks for more than this one knows");
@@ -274,8 +274,8 @@ mod tests {
         let (_folder, door) = place();
         let old = listen(&door).unwrap();
         let old = thread::spawn(move || {
-            drop(old.accept().unwrap());
-            let (mut stream, _) = old.accept().unwrap();
+            drop(sofya_kernel::accept(&old).unwrap());
+            let mut stream = sofya_kernel::accept(&old).unwrap();
             let asked = hear::<Ask>(&mut stream).unwrap();
             Caller(stream).answer(&Ok(()));
             asked
@@ -301,7 +301,7 @@ mod tests {
         let (_folder, door) = place();
         let old = listen(&door).unwrap();
         let old = thread::spawn(move || {
-            let (mut stream, _) = old.accept().unwrap();
+            let mut stream = sofya_kernel::accept(&old).unwrap();
             let asked = hear::<Ask>(&mut stream).unwrap();
             drop(stream);
             thread::sleep(Duration::from_millis(100)); // and still listens meanwhile

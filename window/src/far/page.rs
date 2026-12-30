@@ -171,9 +171,11 @@ impl Port {
 /// these who asks, though another program hears on every address, and gives them what was for that one.
 fn is_free(port: u16) -> bool {
     let both = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
-    both.into_iter().all(|address| match TcpStream::connect_timeout(&(address, port).into(), MOMENT) {
-        Ok(_) => false,
-        Err(error) => error.kind() != ErrorKind::TimedOut,
+    both.into_iter().all(|address| {
+        let turn = sofya_kernel::alone();
+        let came = TcpStream::connect_timeout(&(address, port).into(), MOMENT);
+        drop(turn);
+        came.is_err_and(|error| error.kind() != ErrorKind::TimedOut)
     })
 }
 

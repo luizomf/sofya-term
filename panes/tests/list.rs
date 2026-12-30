@@ -38,7 +38,7 @@ impl Home {
         let mut other = Command::new(env::current_exe().unwrap());
         other.args(["--exact", "another_process", "--ignored", "--nocapture"]);
         other.env(ROLE, role).env("SOFYA_STATE_DIR", &self.0);
-        other.stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap()
+        sofya_kernel::start(other.stdout(Stdio::piped()).stderr(Stdio::inherit())).unwrap()
     }
 }
 
@@ -257,7 +257,7 @@ fn a_reader_that_was_there_for_all_of_a_change_of_name_reads_again() {
     let file = list.place(second).file;
     let before = fs::read(&file).unwrap();
     fs::remove_file(&file).unwrap();
-    assert!(Command::new("mkfifo").arg(&file).status().unwrap().success());
+    assert!(sofya_kernel::output(Command::new("mkfifo").arg(&file)).unwrap().status.success());
     thread::scope(|scope| {
         let reader = scope.spawn(|| list.read_all().unwrap());
         let mut pipe = File::options().write(true).open(&file).unwrap(); // once the reader is there
