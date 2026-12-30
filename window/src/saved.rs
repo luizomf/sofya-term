@@ -172,6 +172,17 @@ impl Saved {
         }
     }
 
+    /// Puts out of the way what nobody can tell what it says, for its user to look at: the next one goes in its place, even when
+    /// this one can't be kept, since a terminal that doesn't open is worse.
+    pub fn set_aside(list: &List) {
+        let (path, aside) = (path(list), path(list).with_extension("unread"));
+        match fs::rename(&path, &aside) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("{} makes no sense, and can't be kept: {error}", path.display()),
+            Ok(()) => eprintln!("{} makes no sense, and is {} now", path.display(), aside.display()),
+        }
+    }
+
     /// How things begin: each tab with a pane that is there and in one place only, the closed ones back where
     /// they were if something still runs in them, and with nothing written down, a tab for each session that
     /// is `awake`.
@@ -387,8 +398,13 @@ mod tests {
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));
         drop(keeper);
         assert!(Keeper::take(&list).unwrap().is_some());
-        fs::write(list.state().join("windows.json"), "{\"windows\": [{}").unwrap();
-        assert_eq!(Saved::read(&list).unwrap(), None);
+        let broken = "{\"windows\": [{}";
+        fs::write(list.state().join("windows.json"), broken).unwrap();
+        for _ in 0..2 {
+            assert_eq!(Saved::read(&list).unwrap(), None);
+            Saved::set_aside(&list); // the second time there's nothing to
+            assert_eq!(fs::read_to_string(list.state().join("windows.unread")).unwrap(), broken);
+        }
         fs::write(list.state().join("windows.json"), "{\"later\": 1, \"windows\": [{\"tabs\": []}]}").unwrap();
         assert_eq!(Saved::read(&list).unwrap().unwrap().windows.len(), 1, "from a build that keeps more");
     }

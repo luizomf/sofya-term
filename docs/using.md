@@ -541,6 +541,8 @@ can do. `TERM_PROGRAM` is `sofya`.
 - **Sofya says that there are no more files to open.** Nothing ended, and what's missing shows once there's room.
 - **`sofya list-windows -a` says `damaged`.** The file of that window makes no sense, and `kill-window` is all there is to do.
   `unread` only means that Sofya couldn't look right now.
+- **Your tabs aren't as you left them,** and there's a `~/.local/state/sofya/windows.unread`. The file that says which tabs you had made no
+  sense, so Sofya began with what runs, and that's the old file.
 - **To have Sofya forget the other machines,** quit it and delete `~/.local/state/sofya/machines.json`. What runs there stays.
 
 ## What Sofya keeps

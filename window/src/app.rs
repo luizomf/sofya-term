@@ -302,6 +302,9 @@ impl App {
             // What goes on elsewhere goes on without a tab too.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             let mut found = Saved::read(self.list.here())?;
+            if found.is_none() {
+                Saved::set_aside(self.list.here());
+            }
             self.keeper = keeper; // from now on: without what was read it would write that there was nothing
             if let Some(found) = &mut found {
                 let coming = self.coming_back(); // this app wrote those down too, and has them

@@ -66,6 +66,7 @@ In the code a **pane** is a shell with its server, which people call a window: `
 | `next` | the number for the next pane |
 | `ended/17` | the exit code of a pane that is gone, for a day |
 | `windows.json` | the app's windows, their tabs, and those that were closed |
+| `windows.unread` | the last `windows.json` that made no sense |
 | `tabs/` | which panes have a tab, a file for each app |
 | `machines.json`, `machine` | the other machines, and a random number that says which one this is |
 | `ssh/`, `keys/` | the connections to other machines, and the key that `ssh` took from each |
