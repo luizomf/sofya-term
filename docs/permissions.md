@@ -63,15 +63,16 @@ command that failed look as one that did well: don't let `ended 0` decide someth
 
 With a yes, the app puts [two programs](using.md#other-machines) on the machine at the end of your ssh. What it means:
 
-- **It asks only after you typed `sofya` there,** at the keyboard, and the shell said that it knows of none. Text on a screen brings no
-  question by itself. Something there can still answer so when it has a Sofya, and all that a yes gives it are two programs that anybody can have.
+- **It asks only after you typed `sofya` there,** at the keyboard, and the shell said that it knows of none, or after `sofya --host HOST` here, which
+  any program that runs as you can start. Text on a screen brings no question by itself. Something there can still answer so when it has a Sofya, and all that a yes gives it are two programs that anybody can have.
 - **It looks before it asks.** By then the app went there by the same ssh, and a few lines of shell said which machine that is, who you are, what
   Sofya it has and whether there's a place for one. That changes nothing there. What they said is what the question shows.
 - **What you typed somewhere else brings none.** A prompt such as `me@box` has to be of the same user and machine as the ssh gets to, or the
-  app says so and stops, as in a container there or after a `su`. A prompt that says neither can't warn it.
+  app says so and stops, as in a container there or after a `su`. It may be in the row above, as many themes have it. A prompt that says neither
+  can't warn it.
 - **Your yes is for that machine.** If another name, user, home or processor answers when it goes to put it there, nothing goes, and it says so.
 - **A machine can lie about its name,** as it can about all the rest: the question says what the machine calls itself, and beside it the name that you gave
-  to ssh, whose key is what tells one from another.
+  to ssh, whose key is what tells one from another. Of what it says of itself there's only a name and a user, with a `?` for whatever isn't of a name.
 - **They come from the app that you run,** where they were since it was built, and go by your ssh. Nothing is downloaded, here or there, so there's
   no other site to trust, and it works where the other machine has no way out.
 - **They run there as your user,** with no service, and open no port. If you go there as root, that's root, as in any shell of that ssh.

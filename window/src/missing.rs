@@ -53,16 +53,48 @@ pub fn missing(frame: &Frame, many: usize) -> Option<Missing> {
     (refusals(frame) > many).then(|| Missing { prompt: prompt(frame) })
 }
 
+/// The one where it was typed, which may have a row of its own above, as that of many themes.
 fn prompt(frame: &Frame) -> Option<Prompt> {
     let text = frame.text();
     let lines: Vec<_> = text.lines().collect();
     let answer = lines.iter().rposition(|line| is_refusal(line))?;
-    let typed = lines[..answer].iter().rev().find(|line| line.contains(NAME) && !is_refusal(line))?;
-    let (before, after) = typed.split_once('@')?;
-    let is_around = |one: char| !one.is_alphanumeric() && !"-_.".contains(one);
-    let user = before.rsplit(is_around).next().filter(|user| !user.is_empty())?;
-    let machine = after.split(is_around).next().filter(|machine| !machine.is_empty())?;
-    Some(Prompt { user: user.into(), machine: machine.into() })
+    let typed = lines[..answer].iter().rposition(|line| line.contains(NAME) && !is_refusal(line))?;
+    // What's after its end is of the command.
+    let line = lines[typed];
+    let end = end_of(line).or_else(|| line.find(NAME))?;
+    let here = &line[..end];
+    if here.contains(char::is_alphanumeric) {
+        return words(here).find_map(who);
+    }
+    // Only one that begins with it and has nothing typed in it, or it's a line of before, or what some program said, as
+    // `me@box: Permission denied`.
+    let above = lines.get(typed.checked_sub(1)?)?.trim_start_matches(is_around);
+    let first = words(above).next()?;
+    who(first).filter(|_| end_of(above).is_none() && !above[first.len()..].starts_with(": "))
+}
+
+/// What a prompt ends with, before what is typed.
+const ENDS: [&str; 5] = ["$ ", "# ", "% ", "> ", "\u{276f} "];
+fn end_of(line: &str) -> Option<usize> {
+    ENDS.iter().filter_map(|end| line.find(end)).min()
+}
+
+/// What Kali has for an @.
+const KALI: char = '\u{327f}';
+
+fn is_around(one: char) -> bool {
+    !one.is_alphanumeric() && one != KALI && !"-_.+@\\".contains(one)
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(is_around)
+}
+
+/// The user may be one of a domain, with an @ of its own.
+fn who(word: &str) -> Option<Prompt> {
+    let (user, machine) = word.rsplit_once(['@', KALI])?;
+    let is_whole = !user.is_empty() && !machine.is_empty();
+    is_whole.then(|| Prompt { user: user.into(), machine: machine.into() })
 }
 
 #[cfg(test)]
@@ -123,8 +155,22 @@ mod tests {
             ("$ sofya", None),
             ("box:~# sofya", None),
             ("@ sofya", None),
+            ("box:~# ssh git@github.com; sofya", None),
+            ("me@box ~> sofya", Some("me@box")),
+            ("me@box:~/of@others$ sofya", Some("me@box")),
+            ("me@corp.example@box:~$ sofya", Some("me@corp.example@box")),
         ] {
             assert_eq!(said(&["me@near:~$ ls", line, answer, "$ "]).as_deref(), name, "{line}");
+        }
+        for (above, line, name) in [
+            ("\u{250c}\u{2500}\u{2500}(me\u{327f}box)-[~]", "\u{2514}\u{2500}$ sofya", Some("me@box")),
+            ("root@3f2a9c1d0b7e /app", "# sofya", Some("root@3f2a9c1d0b7e")),
+            ("me@box in ~/deep", "\u{276f} sofya", Some("me@box")),
+            ("me@far: Permission denied (publickey).", "$ sofya", None),
+            ("mail of me@far", "$ sofya", None),
+            ("me@far ~", "box:~# sofya", None),
+        ] {
+            assert_eq!(said(&[above, line, answer, "$ "]).as_deref(), name, "{above}");
         }
         let twice = ["me@box:~$ sofya", answer, "me@box:~$ docker exec -it web bash", "root@web:/# sofya", answer];
         assert_eq!(said(&twice).as_deref(), Some("root@web"), "the last one");
