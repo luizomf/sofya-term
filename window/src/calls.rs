@@ -10,7 +10,8 @@
 //! always calls: nobody else can answer it.
 //!
 //! An agent that left something running says that it works until all of that is done, though its answer is there. So a
-//! bell or a notification of one that works is taken for an answer.
+//! bell or a notification of one that works is taken for an answer. Claude Code also reports when its turn is over and only
+//! commands go on, as a server or a watcher that may never end: that's an answer too, and nobody works there.
 
 mod follower;
 
@@ -39,6 +40,18 @@ const MOMENT: Duration = Duration::from_secs(1);
 /// An agent that says that it's done so soon after its first answer had nothing else to do: it may only have waited for its
 /// hooks to end.
 const LAG: Duration = Duration::from_secs(10);
+
+/// Whether an agent that says that it works, in these words, only left commands behind. They're those of Claude Code in its own
+/// report (`1 shell, 2 monitors still running`), once its turn is over. While a subagent works it has none, so its turn goes on.
+/// The reports of the parts wouldn't do: a subagent there looks as a shell does. If the words change, it works as before.
+fn only_left_commands(words: &str) -> bool {
+    let is_command = |one: &str| {
+        one.split_once(' ').is_some_and(|(count, what)| {
+            count.parse::<u32>().is_ok() && ["shell", "shells", "monitor", "monitors"].contains(&what)
+        })
+    };
+    words.strip_suffix(" still running").is_some_and(|all| all.split(", ").all(is_command))
+}
 
 /// What there is to say of a window, the most pressing first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +150,8 @@ struct Agent {
     word: String,
     /// What its server says of that. None if it's of a build that doesn't.
     doing: Option<Doing>,
+    /// Its turn is over, and only commands go on.
+    is_waiting: bool,
     /// Its user got what it said by itself, for as long as nobody knows whose it is.
     has_told: bool,
     unseen: Option<Unseen>,
@@ -161,6 +176,7 @@ impl Agent {
             answered: None,
             word: String::new(),
             doing: None,
+            is_waiting: false,
             has_told: false,
             unseen: None,
             due: None,
@@ -205,7 +221,9 @@ impl Agent {
     /// marks before them.
     fn meet(&mut self, now: Instant) {
         let is_theirs = self.owner == Owner::User;
-        let is_unseen = is_theirs && !self.seen && matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
+        self.is_waiting = self.waits();
+        let has_ended = self.is_waiting || matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
+        let is_unseen = is_theirs && !self.seen && has_ended;
         self.unseen = is_unseen.then_some(Unseen { since: now, call: None, alone: true });
         // What it goes on with came of an Enter, and nobody knows of when.
         self.enter = self.enter.or_else(|| (is_theirs && (self.stop.is_none() || self.is_blocked())).then_some(now));
@@ -216,6 +234,24 @@ impl Agent {
         self.take(details, says, now);
         if mem::take(&mut self.is_met) {
             self.meet(now);
+        }
+        self.look_for_a_wait(now);
+    }
+
+    /// Whether nobody works there, though something that it began does.
+    fn waits(&self) -> bool {
+        self.stop.is_none() && self.tells() && self.doing.as_ref().is_some_and(|doing| only_left_commands(&doing.words))
+    }
+
+    /// It has an answer when that begins. What it does and in what words come one by one, so this is looked at after both.
+    fn look_for_a_wait(&mut self, now: Instant) {
+        if self.is_met {
+            return;
+        }
+        let waits = self.waits();
+        let waited = mem::replace(&mut self.is_waiting, waits);
+        if self.is_waiting && !waited {
+            self.answer(false, now);
         }
     }
 
@@ -371,7 +407,7 @@ impl Agent {
 
     const fn sign(&self) -> Option<Sign> {
         // That it works calls nobody, so it's said of one that may be theirs too.
-        let works_for_them = self.tells() && self.may_ask_them();
+        let works_for_them = self.tells() && self.may_ask_them() && !self.is_waiting;
         match (&self.stop, self.unseen) {
             (Some(Stop::Blocked { .. }), _) if self.tells() && self.may_ask_them() => Some(Sign::Needs),
             (_, Some(Unseen { alone: true, .. })) => Some(Sign::Ended),
@@ -455,7 +491,11 @@ impl Calls {
     pub fn hear(&mut self, pane: u32, heard: Heard, now: Instant) {
         match heard {
             Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
-            Heard::Doing(doing) => self.agent(pane, now).doing = Some(doing),
+            Heard::Doing(doing) => {
+                let agent = self.agent(pane, now);
+                agent.doing = Some(doing);
+                agent.look_for_a_wait(now);
+            }
             Heard::Past(past) => self.agent(pane, now).learn(past),
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
@@ -592,6 +632,14 @@ mod tests {
             self.hear(Some(false), Activity::Working)
         }
 
+        /// It works, and says so in these words.
+        fn does(&mut self, words: &str) -> &mut Self {
+            let doing = Doing { words: words.into(), since: 0 };
+            self.calls.hear(PANE, Heard::Doing(doing), self.now);
+            self.look();
+            self
+        }
+
         /// It rings, or notifies.
         fn speaks(&mut self, word: &str) -> &mut Self {
             self.calls.hear(PANE, Heard::Word(word.into()), self.now);
@@ -681,6 +729,60 @@ mod tests {
         all.remove(&4);
         assert_eq!(next_call(&all, 9), None, "work calls nobody");
         assert_eq!(next_call(&HashMap::new(), 9), None);
+    }
+
+    #[test]
+    fn only_commands_are_no_work() {
+        for (words, wanted) in [
+            ("1 shell still running", true),
+            ("2 shells still running", true),
+            ("1 shell, 12 monitors still running", true),
+            ("1 background agent still running", false),
+            ("1 shell, 1 background agent still running", false),
+            ("the shell still running", false),
+            (" still running", false),
+            ("Run the tests", false),
+            ("", false),
+        ] {
+            assert_eq!(only_left_commands(words), wanted, "{words:?}");
+        }
+    }
+
+    /// As Claude Code reports a turn that leaves a server running, and then the end of that.
+    #[test]
+    fn an_answer_with_only_a_command_left_behind_is_an_answer() {
+        const LEFT: &str = "1 shell still running";
+        let mut stage = Stage::new();
+        stage.give().does("Serve the docs").wait(300);
+        assert_eq!(stage.sign(), Some(Sign::Works), "its turn goes on, whatever has begun");
+        assert_eq!(stage.does(LEFT).wait(2).sign(), Some(Sign::Ended));
+        assert_eq!(stage.heard(), ["Answered, and something of it still runs"]);
+        assert_eq!(stage.touch().leave().wait(9000).sign(), None, "nobody works there");
+        assert_eq!(stage.calls.told()[&PANE].words, LEFT);
+        assert_eq!(stage.does("").sign(), Some(Sign::Works), "it goes on by itself");
+        stage.wait(20).says(done());
+        assert_eq!((stage.sign(), stage.wait(2).heard()), (Some(Sign::Ended), vec!["Done".into()]));
+
+        // What it says and that it works come in any order, and with a hook of its own it's the same answer.
+        let mut stage = Stage::new();
+        stage.does(LEFT).give().speaks("At rest").wait(300);
+        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Ended), vec!["At rest".into()]));
+        stage.does("1 shell").wait(20);
+        assert_eq!(stage.touch().leave().sign(), Some(Sign::Works), "in other words it's work");
+
+        let mut stage = Stage::new();
+        stage.works().does(LEFT).wait(300);
+        assert_eq!((stage.sign(), stage.heard()), (None, vec![]), "somebody else gave it that");
+    }
+
+    #[test]
+    fn after_a_restart_a_command_left_behind_is_no_work_either() {
+        for (seen, sign) in [(false, Some(Sign::Ended)), (true, None)] {
+            let mut stage = Stage::again(true);
+            stage.calls.hear(PANE, Heard::Past(Past { by_hand: true, seen }), stage.now);
+            stage.does("1 monitor still running").told(Some(false), Activity::Working, Some(true));
+            assert_eq!((stage.sign(), stage.wait(300).heard()), (sign, vec![]), "the app before called");
+        }
     }
 
     /// The app may begin, or a way there come back, while it works.

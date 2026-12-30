@@ -171,7 +171,7 @@ They say how a window is, the same in the panel, on a tab and in the row of wind
 | | |
 | --- | --- |
 | a yellow dot | its [agent needs you](#when-an-agent-needs-you) |
-| a green check | its agent answered, and you haven't been there yet |
+| a green check | its agent answered, and you haven't been there yet. It may have left a command running, such as a server |
 | a bell | it rang |
 | a blue ring that turns | its agent works |
 | a cross | it printed something since you were there |
@@ -283,8 +283,9 @@ your Focus decide the rest.
 Claude Code says how it is by itself, with [OSC 7501](https://mitchellh.com/writing/program-status-osc7501). Any program that sends it gets
 the same. For a build, ring the bell yourself: `just test; printf '\a'`.
 
-**When it answers but leaves something running in the background,** Claude Code only says that it still works. One hook makes it tell
-Sofya at the end of each turn. In `~/.claude/settings.json`:
+**When it answers but leaves something running in the background,** and that's only commands, such as a server or a watcher, it counts
+as an answer: the ring stops, and Sofya calls you. While a subagent works the ring goes on, and Claude Code says nothing of what it
+answered meanwhile. One hook makes it tell Sofya at the end of each turn. In `~/.claude/settings.json`:
 
 ```json
 {
