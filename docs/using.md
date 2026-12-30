@@ -107,6 +107,9 @@ other key.
 When a window sleeps or ends, or you close its tab, you go to the last window you were in that is awake, whatever its session or
 machine. `Ctrl+B` `x` and `&` ask first if something runs there. The commands don't ask.
 
+`Ctrl+B` `d` leaves the session running and gives you back the prompt where you typed `sofya`. When the shell of that prompt ends, the tab
+closes, as after a tmux that you left. The panel still has the session.
+
 A session shows in one tab at a time: `sofya attach` takes you to the tab that has it, if there is one.
 
 `-t` takes a session (`notes`), a window by number or name (`notes:2`, `notes:draft`), or an id (`%17`), always exact. Without it, a
@@ -336,7 +339,7 @@ The exit code of `sofya` itself says whether the wait went well:
 | 1 | it couldn't do it, or can't be sure that this is the answer to your command |
 | 2 | wrong usage |
 | 3 | somebody was typing there, or in a menu |
-| 124 | the `--timeout` is over. Without one it waits as long as it takes |
+| 124 | the `--timeout` is over, or the program there didn't read all that was typed within a minute. Without a `--timeout` it waits as long as the work takes |
 
 For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
 `--no-wait`. The text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
@@ -355,7 +358,11 @@ this: `wait-window` says how it ended, for a day.
 
 What a command types never mixes with what you type. If you have a line half written in a shell, it waits
 until you send it or let go of it with `Ctrl+C` or `Ctrl+U`. In Claude Code it waits until the input box is empty. After 10 seconds, or
-the `--timeout`, it gives up with 3. `--anyway` doesn't wait.
+sooner with a shorter `--timeout`, it gives up with 3 and types nothing. An Enter by itself that would send your line gives up at once. `--anyway`
+doesn't wait.
+
+So an agent that works while you sleep doesn't hang on a line that you left, and doesn't lose it either. In a shell it can open another window. In
+Claude Code, `sofya send-keys -t %17 C-s` sets your draft aside, and it comes back once the agent's message is sent.
 
 `type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. Text
 can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window that sleeps wakes it.
@@ -412,7 +419,11 @@ same by itself. If it isn't enough, `sofya` tells you what to do. [Why](permissi
 **When the network drops,** the tab dims and says that it's reconnecting, and comes back by itself. What you type meanwhile is lost.
 A tab that you close meanwhile ends its idle shell there if the network is back within ten minutes. After that the shell stays, and
 `sofya --host studio ls` shows it.
+
 If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or you'd be banned. Enter tries at once.
+
+**When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
+[Claude Code's line](#claude-code-where-you-left-it) if you were in a conversation.
 
 **A window of `studio` can be open on two Macs.** The last one to go there has it, and Enter brings it back to the other.
 

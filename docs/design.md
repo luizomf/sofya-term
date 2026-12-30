@@ -87,8 +87,9 @@ prompt with nothing in the background. Whatever can't be found out keeps it.
 A shell waits when it's alone on its terminal and reads each key as it comes, as zsh, bash and fish do at a prompt. The marks of the
 shell can only keep a pane, and never end it.
 
-A Mac that shuts down ends a shell and its server a moment apart, and many programs then exit with 0. So a server whose shell ended
-waits 3 seconds before it deletes the file. If it's killed meanwhile, the pane is there again, asleep.
+**A shell may end because its machine goes down,** and zsh, for one, then says that it ended well. So its server waits 3 seconds before it
+deletes the file. If the machine goes down it's ended meanwhile, and the pane is there after the restart, asleep. After an `exit` or a `Ctrl+D`
+the tab closes at once, and after something like `make; exit` it closes when the 3 seconds are over.
 
 ## From the shell to the screen
 
