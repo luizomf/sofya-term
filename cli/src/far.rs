@@ -8,12 +8,12 @@ use std::{
     io::{self, Seek as _, Write as _},
     os::unix::{fs::OpenOptionsExt as _, process::CommandExt as _},
     path::Path,
-    process::{self, Command, Stdio},
+    process::{Command, Stdio},
 };
 
 use serde::{Deserialize, Serialize};
 use sofya_panes::{
-    readable,
+    chance, readable,
     text::{quote, words},
 };
 
@@ -215,7 +215,8 @@ pub fn through(way: &[Hop], more: &[OsString], first: &[OsString], mut line: OsS
 /// All that comes in, in a file that is on no folder any more, and its size. An ssh that's cut looks like the end of the
 /// text at the other side, and half of a command could run: there it's only typed when all of it came.
 fn whole(mut from: impl io::Read) -> io::Result<(File, u64)> {
-    let path = env::temp_dir().join(format!("sofya-text-{}", process::id()));
+    // On Linux everybody has the same folder for these, and could take a name that they guess.
+    let path = env::temp_dir().join(format!("sofya-text-{}", chance()?));
     let mut file = File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
     fs::remove_file(path)?;
     let size = io::copy(&mut from, &mut file)?;
@@ -229,6 +230,16 @@ mod tests {
 
     fn words(line: &str) -> Vec<OsString> {
         line.split_whitespace().map(Into::into).collect()
+    }
+
+    /// On Linux the folder of these is everybody's.
+    #[test]
+    fn a_text_goes_by_no_name_that_another_user_could_have_taken() {
+        let guessed = env::temp_dir().join(format!("sofya-text-{}", std::process::id()));
+        fs::write(&guessed, "").unwrap();
+        let (mut file, size) = whole(&b"a text"[..]).unwrap();
+        fs::remove_file(guessed).unwrap();
+        assert_eq!((io::read_to_string(&mut file).unwrap().as_str(), size), ("a text", 6));
     }
 
     #[test]
