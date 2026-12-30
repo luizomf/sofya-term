@@ -361,6 +361,9 @@ When the network goes, the tab keeps what it showed, dimmed, and says that it's 
 comes back by itself, with everything still running there. A tab that you go to while its machine doesn't answer says that it's waiting for that
 machine, and what you type there may be lost too.
 
+When that machine restarts the tab waits too, however it went there. A restart ends what runs, so once the machine is back the window is
+asleep: Enter begins a shell in the same folder, with the line that brings Claude Code back if you were talking with it.
+
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
 - A machine that refuses the key, or that is another one by now, is asked again after 5 minutes and then less often, up to an hour: one that
   counts refused logins would ban your address. The tab says what `ssh` said, and Enter there asks at once.

@@ -4,6 +4,7 @@
 
 mod bare;
 mod printed;
+mod restart;
 
 use std::{
     io::{self, Read as _, Write as _},
@@ -138,7 +139,7 @@ fn open(name: &str) -> (App, Way) {
         let ssh = bin.join("ssh");
         // The way back isn't cut.
         let line = format!(
-            "#!/bin/sh\ncase \" $* \" in *' here '* | *' bash-second '* | *' bare'*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *' here '* | *' bash-second '* | *' again '* | *' bare'*) ;; *) set -- -o Port={near} \"$@\";; esac\nexec {}/ssh \"$@\"\n",
             real().display()
         );
         fs::write(&ssh, line).unwrap();

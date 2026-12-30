@@ -50,6 +50,10 @@ have yet to read what came of it. No app may have a tab with it, in front or not
 whose tab came by it, and ends by itself only when that ssh is over. It has to be out of sight too, with a shell that is seen to wait: whatever can't be read or found out keeps it, and so does a file from before there was
 an `automatic`. Whoever gives it a name at that moment waits for the list, and finds it gone or as it was. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
 
+A shell may end because its machine goes down, and some, as zsh, then say that they ended well. So its server waits 3 seconds before it deletes
+the file, and is ended meanwhile: the pane is there after the restart, asleep. For those seconds it's out of sight only if a key ended the shell, with no
+prompt in between, or an app on another machine would close its tab.
+
 Not being able to look is no answer. A pane is gone when its file isn't there, damaged when what the file says makes no sense, and
 asleep when nobody has its lock. Anything else that goes wrong, with no files left to open, no memory or no permission, leaves it as it was
 known, and whoever asked tries again or says why. The app keeps a few files open for nothing, for the question before it quits: macOS can't

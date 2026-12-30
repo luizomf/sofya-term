@@ -141,6 +141,8 @@ const OTHERS: [&str; 25] = [
 /// Between the end of a shell and that of its pane. A Mac that's turned off ends the two programs a few
 /// milliseconds apart, or more if it's busy, and nobody sees this wait.
 const GRACE: Duration = Duration::from_secs(3);
+/// Between the last key and the end of a shell, if it was that key that ended it.
+const JUST_NOW: Duration = Duration::from_secs(2);
 /// Between two tries at what the machine, or this program, had nothing left for.
 const PAUSE: Duration = Duration::from_millis(100);
 /// For a window to come, while nothing has begun: whoever starts a server for one connects again a moment later.
@@ -174,8 +176,11 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         }
     }
     session.say_goodbye(command.is_empty());
-    // While the clients are still here: they look at the list as soon as they hear that it's over.
-    if let Err(error) = session.kept.list.retire(session.kept.pane) {
+    // While the clients are still here: they look at the list as soon as they hear that it's over. A shell that ends with nobody at it
+    // may be the first of a machine that goes down, and its tab, which may be of another machine, would close. So that one stays in sight
+    // until it leaves the list.
+    let is_asked = !command.is_empty() || session.is_ended_by_a_key();
+    if is_asked && let Err(error) = session.kept.list.retire(session.kept.pane) {
         eprintln!("the window seems asleep until it goes: {error}");
     }
     drop(session);
@@ -670,6 +675,8 @@ struct Session<'a> {
     /// For those who don't look.
     watched: Watched,
     talk: Talk,
+    /// When somebody typed here last, or a command did.
+    typed_at: Instant,
     kept: &'a mut Kept,
 }
 
@@ -767,6 +774,7 @@ impl<'a> Session<'a> {
             too_many: false,
             shut_until: None,
             watched: Watched::default(),
+            typed_at: now,
             talk: Talk::default(),
             kept,
         };
@@ -1363,9 +1371,15 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Whether what was typed last is what ended the shell: soon after it, and with no prompt in between. A `reboot` gives one.
+    fn is_ended_by_a_key(&self) -> bool {
+        self.typed_at > self.prompt && self.typed_at.elapsed() < JUST_NOW
+    }
+
     /// Whoever types looks at the prompt, and is done with the selection. Often neither changes a thing,
     /// and a frame for nothing would hold back the next one, with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
+        self.typed_at = Instant::now();
         self.front(); // it has yet to run what this tells it to, and may be gone by the next look
         self.watched.hurry();
         self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();
