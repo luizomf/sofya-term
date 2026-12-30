@@ -6,7 +6,22 @@ use std::fmt::{self, Display, Formatter};
 use sofya_wire::Frame;
 
 const NAME: &str = "sofya";
-const NOT_FOUND: [&str; 2] = ["command not found", "comando não encontrado"];
+/// What Ubuntu says after the name, with no shell before it: in English, and as its translations have it.
+const NOT_FOUND: [&str; 13] = [
+    "command not found",
+    "befehl nicht gefunden",
+    "comando não encontrado",
+    "comando non trovato",
+    "commande introuvable",
+    "nie znaleziono polecenia",
+    "no se encontró la orden",
+    "opdracht niet gevonden",
+    "команда не найдена",
+    "команду не знайдено",
+    "コマンドが見つかりません",
+    "명령을 찾을 수 없습니다",
+    "未找到命令",
+];
 
 /// The shell knows of none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +57,9 @@ fn is_refusal(line: &str) -> bool {
     let before = line.rsplit_once(": ").map_or("", |(before, _)| before);
     let as_most = before.split(": ").skip(1).any(|part| part == NAME);
     // With no shell before it, as Ubuntu and csh have it, it may also be the `sofya` that is there which says something.
-    let alone = line.strip_prefix("sofya: ").map(str::to_lowercase);
+    // French has a space before the colon, and Chinese a colon of its own with none after it.
+    let said = line.strip_prefix(NAME).and_then(|rest| rest.trim_start().strip_prefix([':', '\u{ff1a}']));
+    let alone = said.map(|said| said.trim_start().to_lowercase());
     let is_alone = alone.is_some_and(|said| NOT_FOUND.iter().any(|words| said.starts_with(words)));
     // `zsh: command not found: sofya`, `fish: Unknown command: sofya`.
     let at_the_end = ["zsh: ", "fish: "].iter().any(|shell| line.starts_with(shell)) && line.ends_with(": sofya");
@@ -122,6 +139,9 @@ mod tests {
             "-bash: sofya: Befehl nicht gefunden",
             "sofya: command not found",
             "sofya: comando não encontrado",
+            "sofya: Befehl nicht gefunden.",
+            "sofya : commande introuvable",
+            "sofya\u{ff1a}未找到命令",
             "sofya: Command not found.",
             "sh: 1: sofya: not found",
             "-ash: sofya: not found",
@@ -137,6 +157,7 @@ mod tests {
             "~: sofya",
             "sofya-server: command not found",
             "I like sofya",
+            "sofya command not found",
             "sofya: the first time on a machine, type sofya and press Enter here",
             "sofya: ssh: connect to host box port 22: Connection refused",
             "",
