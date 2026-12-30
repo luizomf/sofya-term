@@ -6,6 +6,7 @@
 //! Everything here is in one thread that sleeps in `poll`, and nothing in it waits for a slow link: a frame that comes meanwhile
 //! takes the place of the one before.
 
+mod candle;
 mod draw;
 mod input;
 mod terminal;
@@ -39,6 +40,7 @@ use crate::{
     in_sight, is_inside,
     orders::{Beginning, begin},
 };
+pub use candle::light;
 use draw::Painter;
 use input::{Answer, Input, Mouse};
 use terminal::Terminal;

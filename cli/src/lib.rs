@@ -211,6 +211,18 @@ send-prefix server-access set-hook set-option set set-window-option setw show-bu
 show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
 source suspend-client suspendc swap-pane swapp unbind-key unbind unlink-window unlinkw";
 
+/// In no list, so that whoever finds it does so by themselves: the beginning of it is nothing.
+const CANDLE: &str = "candle";
+
+/// Where nobody would see it there's nothing to say.
+fn candle() -> Result<(), Failure> {
+    if has_terminal() {
+        let said = attach::light()?;
+        writeln!(io::stdout(), "{said}")?;
+    }
+    Ok(())
+}
+
 fn elsewhere(name: &OsStr) -> Option<&'static str> {
     let instead = OTHERS.iter().find(|(names, _)| names.iter().any(|one| *one == name)).map(|(_, why)| *why);
     instead.or_else(|| MISSING.split_whitespace().any(|one| one == name).then_some(""))
@@ -254,7 +266,10 @@ fn is_from_afar() -> bool {
 /// Whether `sofya` was given one of the commands, or the beginning of some, or where to run one.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| !commands(name).is_empty()) || elsewhere(name).is_some() || is_far(name)
+    name.to_str().is_some_and(|name| !commands(name).is_empty())
+        || elsewhere(name).is_some()
+        || is_far(name)
+        || name == CANDLE
 }
 
 /// Runs the first word as a command, with the others. What goes wrong it says by itself.
@@ -281,6 +296,8 @@ pub fn run(words: &[OsString]) -> Outcome {
             Ok(None) => Ok(None),
             Err(failure) => Err(failure),
         }
+    } else if words == [CANDLE] {
+        candle().map(|()| None)
     } else {
         named(name).and_then(here)
     };
@@ -958,7 +975,10 @@ mod tests {
             assert!(is_command(name.as_ref()));
         }
         assert!(is_command("--host".as_ref()) && is_command("--host=there".as_ref()));
-        for name in ["", "lss", "x", "-", "-e", "--help", "--hosts", "swapww", "new-session-"] {
+        assert!(is_command(CANDLE.as_ref()) && !USAGE.contains(CANDLE));
+        for name in
+            ["", "lss", "x", "can", "candl", "candles", "-", "-e", "--help", "--hosts", "swapww", "new-session-"]
+        {
             assert!(!is_command(name.as_ref()), "{name:?}");
         }
         for (long, short, _) in COMMANDS {

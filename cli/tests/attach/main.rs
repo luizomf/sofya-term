@@ -27,6 +27,7 @@ use rustix::{
 use sofya_panes::{List, Pane, Start};
 use sofya_wire::{Colors, Frame, Inbox, Reply, Request, Rgb, Size, pack};
 
+mod candle;
 mod ends;
 mod keys;
 mod links;
