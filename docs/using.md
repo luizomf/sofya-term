@@ -383,7 +383,7 @@ PS0='\e]133;C\a'
 PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
 ```
 
-Without it, `type --enter` types nothing and says so, and `sofya --help` has these lines too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
+Without it, `type --enter` types nothing and says so, and `sofya type --help` has these lines too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this: `wait-window` says how it ended, for a day.
 
 ### When you're typing there too

@@ -229,7 +229,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
         let mut value = || arguments.next().ok_or_else(|| format!("{} needs a value", argument.display()));
         match argument.to_str() {
             Some("--help" | "-h" | "help") => {
-                options.print = Some(format!("{}\n{}", include_str!("usage.txt"), sofya_cli::USAGE));
+                options.print = Some(format!("{}\n{}", sofya_cli::USAGE, include_str!("usage.txt")));
             }
             Some("--version" | "-V" | "-v") => {
                 options.print = Some(name_and_version("sofya", option_env!("SOFYA_COMMIT")));
@@ -286,7 +286,11 @@ mod tests {
     fn help_and_version_are_answered_unless_the_command_gets_them() {
         let printed = |line: &str| parsed(line).unwrap().print;
         let help = printed("--help").unwrap();
-        assert!(help.contains("sofya -e COMMAND") && help.contains("new-window"));
+        assert!(help.contains("  -e COMMAND ARGS...    ") && help.contains("  new-window            "));
+        for line in include_str!("usage.txt").lines().skip(1) {
+            let (name, does) = line.split_at(24); // the columns of the commands
+            assert!(line.len() <= 80 && name.ends_with("  ") && !does.starts_with(' '), "{line}");
+        }
         assert_eq!(printed("--font-size 11 --version"), Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))));
         for (short, long) in [("-h", "--help"), ("help", "--help"), ("-V", "--version"), ("-v", "--version")] {
             assert_eq!(printed(short), printed(long), "{short}");

@@ -4,45 +4,71 @@ use std::ffi::OsStr;
 
 use crate::USAGE;
 
+/// A page for each command: how it's typed, its other names, and its options. What it does is in `USAGE`.
+const PAGES: &str = include_str!("commands.txt");
+/// Where what a line is about ends, and what it says of that begins.
+const COLUMN: usize = 24;
+
+const WAITS: &str = "\
+How a wait ends, as it prints it
+  ended CODE            a command ended with this exit code
+  idle                  the shell is at its prompt
+  done                  an agent finished its turn, and what it left running
+  error WHY             a program says that it failed
+  blocked WHY           a program asks something, and says so itself, as Claude
+                        Code does: look, and answer with send-keys. One that
+                        only reads, such as read, less or an editor, is a
+                        command that still runs
+  found                 the text of --text came";
+
+const FORMATS: &str = "\
+A FORMAT has these names of tmux, as in '#{pane_id} #{pane_title}':
+session_name (#S), session_windows, session_attached, window_id, window_index
+(#I), window_name (#W), window_active, window_activity, pane_id (#D), pane_index
+(#P), pane_active, pane_pid, pane_tty, pane_current_command, pane_current_path
+and pane_title (#T). Two are Sofya's: window_asleep, and pane_status, which is
+working, or how a wait there would end. There are no conditions.";
+
+const BEGINS: &str = "\
+Without a COMMAND, -d leaves the window asleep until somebody uses it. With one,
+wait-window says how it ended, for a day. A program in a window here that has no
+terminal to type in shows it to nobody, even without -d. Few variables go with
+it: -e adds one.";
+
 /// Whether this asks for it. No command has an option called so.
 pub fn asks(argument: &OsStr) -> bool {
     argument == "--help" || argument == "-h"
 }
 
-/// Its lines, and where the rest is.
+/// Its page, and where the rest is.
 pub fn about(command: &str) -> String {
-    let blocks = blocks();
-    let begins = |block: &&String| header(block).any(|name| name == command);
-    // One that is another name of a command is only mentioned there.
-    let mentions = |block: &&String| words(block).any(|word| word == command);
-    let block = blocks.iter().find(begins).or_else(|| blocks.iter().find(mentions));
-    format!("{}\nsofya --help has the other commands, and says what a WINDOW is.\n", block.map_or("", String::as_str))
-}
-
-/// What there is of each command: a line, and those below it that begin further in.
-fn blocks() -> Vec<String> {
-    let mut blocks: Vec<String> = vec![];
-    for line in USAGE.lines() {
-        let deep = line.len() - line.trim_start().len();
-        match blocks.last_mut() {
-            _ if deep == 4 => blocks.push([line, "\n"].concat()),
-            Some(block) if deep > 4 => block.extend([line, "\n"]),
-            _ => {}
-        }
+    let (head, rest) = page(command).unwrap_or_default();
+    // Of a command with two names, one says only that it's the other, which is the one that this page is typed with.
+    let mut names =
+        head.split_whitespace().skip(1).filter(|word| word.starts_with(|first: char| first.is_ascii_lowercase()));
+    let does = names.find_map(summary).unwrap_or_default();
+    let (first, others) = does.split_at_checked(1).unwrap_or_default();
+    let codes = USAGE.split("\n\n").find(|part| part.starts_with("Exit codes")).unwrap_or_default();
+    let mut said = format!("{}\n\n{}{others}.\n\n{}\n\n", head.trim_end(), first.to_uppercase(), rest.trim_end());
+    for (name, text) in [("<waits>", WAITS), ("<codes>", codes), ("<formats>", FORMATS), ("<begins>", BEGINS)] {
+        said = said.replace(name, text);
     }
-    blocks.retain(|block| !block.trim_start().starts_with("sofya ")); // the examples
-    blocks
+    let end = "sofya --help has the other commands, and says what a WINDOW is.";
+    format!("{}\n\n{end}\n", said.trim_end())
 }
 
-/// The names that a command has: all but the last have a comma.
-fn header(block: &str) -> impl Iterator<Item = &str> {
-    let mut goes_on = true;
-    let names = block.split_whitespace().take_while(move |word| std::mem::replace(&mut goes_on, word.ends_with(',')));
-    names.map(|name| name.trim_end_matches(','))
+/// The names of a command, with how it's typed, and the rest.
+fn page(command: &str) -> Option<(&'static str, &'static str)> {
+    let mut pages = PAGES.split("---\n").map(|page| page.split_once("\n\n").unwrap_or((page, "")));
+    pages.find(|(head, _)| head.split_whitespace().any(|word| word.trim_end_matches(',') == command))
 }
 
-fn words(block: &str) -> impl Iterator<Item = &str> {
-    block.split(|character: char| !(character.is_ascii_lowercase() || character == '-'))
+/// What `USAGE` says that it does.
+fn summary(command: &str) -> Option<&'static str> {
+    let mut lines = USAGE.lines().filter_map(|line| line.split_at_checked(COLUMN));
+    lines
+        .find(|(name, _)| name.starts_with("  ") && name.split_whitespace().last() == Some(command))
+        .map(|(_, does)| does)
 }
 
 #[cfg(test)]
@@ -50,23 +76,77 @@ mod tests {
     use super::*;
     use crate::COMMANDS;
 
-    #[test]
-    fn the_lines_for_bash_are_those_of_the_docs() {
-        let docs = include_str!("../../docs/using.md");
-        let ours: Vec<_> = USAGE.lines().map(str::trim_start).filter(|line| line.starts_with("PS")).collect();
-        assert!(ours.len() == 2 && docs.contains(&format!("\n{}\n", ours.join("\n"))), "{ours:?}");
+    /// Everything begins at the same two columns, and fits in the narrowest window that people have.
+    fn check_shape(text: &str) {
+        let mut is_example = false;
+        for line in text.lines() {
+            assert!(line.is_ascii() && line.len() <= 80 && line.trim_end() == line, "{line:?}");
+            is_example = line.starts_with("  $ ") || is_example && !line.is_empty();
+            if is_example || !line.starts_with(' ') {
+                continue;
+            }
+            let (name, does) = line.split_at_checked(COLUMN).expect(line);
+            let is_name = name.starts_with("  ") && !name.starts_with("   ") && name.ends_with("  ");
+            assert!((is_name || name.trim().is_empty()) && !does.starts_with(' ') && !does.is_empty(), "{line:?}");
+        }
     }
 
     #[test]
-    fn each_command_has_lines_of_its_own() {
-        for (long, short, _) in COMMANDS {
-            let said = about(long);
-            let block = said.split("\nsofya --help").next().unwrap();
-            assert!(words(block).any(|word| word == long), "{long}: {said}");
-            assert!(short.is_empty() || words(block).any(|word| word == short), "{short}: {said}");
+    fn all_of_it_has_one_shape() {
+        check_shape(USAGE);
+        for (long, ..) in COMMANDS {
+            check_shape(&about(long));
         }
-        assert!(about("type").starts_with("    type ") && about("type").contains("--anyway"));
-        assert!(about("kill-pane").starts_with("    killw, kill-window "));
-        assert_eq!(about("new-window").lines().count(), 3, "and nothing of the others");
+    }
+
+    #[test]
+    fn each_command_says_what_it_does_and_has_a_page() {
+        for (long, short, _) in COMMANDS {
+            assert!(summary(long).is_some_and(|does| !does.is_empty()), "{long} is in sofya --help");
+            let (head, _) = page(long).expect(long);
+            assert!(short.is_empty() || page(short).is_some_and(|(other, _)| other == head), "{short} is {long}");
+            assert!(!about(long).contains("<waits>") && !about(long).contains("\n\n\n"), "{long}");
+        }
+        assert!(about("type").starts_with("sofya type -t WINDOW") && about("type").contains("  --anyway "));
+        assert_eq!(about("kill-pane"), about("kill-window"));
+        assert!(!about("new-window").contains("new-session"), "and nothing of the others");
+    }
+
+    /// Whoever writes a script reads it there, and nowhere else.
+    #[test]
+    fn what_waits_says_how_that_ends_and_with_which_code() {
+        for command in ["type", "wait-window"] {
+            let said = about(command);
+            for how in [
+                "ended CODE",
+                "idle",
+                "done",
+                "error WHY",
+                "blocked WHY",
+                crate::drive::FOUND,
+                "0",
+                "1",
+                "2",
+                "3",
+                "124",
+            ] {
+                assert!(said.contains(&format!("\n  {how} ")), "{command}: {how}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_format_says_all_its_names() {
+        for name in crate::format::names() {
+            assert!(FORMATS.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_lines_for_bash_are_those_of_the_docs() {
+        let docs = include_str!("../../docs/using.md");
+        let said = about("type");
+        let ours: Vec<_> = said.lines().filter(|line| line.starts_with("PS")).collect();
+        assert!(ours.len() == 2 && docs.contains(&format!("\n{}\n", ours.join("\n"))), "{ours:?}");
     }
 }

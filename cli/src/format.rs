@@ -75,6 +75,11 @@ const LETTERS: [(char, &str); 6] = [
     ('P', "pane_index"),
 ];
 
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    VALUES.iter().map(|(name, _)| *name)
+}
+
 fn flag(is: bool) -> String {
     u8::from(is).to_string()
 }

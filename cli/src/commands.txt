@@ -1,0 +1,221 @@
+sofya type -t WINDOW [OPTIONS] [TEXT...]
+
+  -t WINDOW             where to type; one that sleeps wakes for it
+  --enter               press Enter after the text, and wait until it's done
+  --no-wait             don't wait, for what doesn't end, such as a server
+  --text TEXT           wait until the window prints TEXT, for a program that
+                        doesn't say when it's done, such as Python or an ssh
+  --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
+                        long as the work does
+  --anyway              type even if somebody has a line begun there, or if the
+                        program there asks something
+  TEXT                  what to type, after all the options, or after a -- if it
+                        begins with one. Without it, what comes in: < FILE
+
+<waits>
+
+<codes>
+
+If somebody left a line begun there, it's theirs: don't erase it. What you type
+waits 10 seconds for them, or less with a shorter --timeout, and then types
+nothing and exits with 3. In Claude Code, send-keys -t WINDOW C-s sets their
+draft aside, and it comes back once your message is sent. In a shell, use a
+new-window.
+
+bash says when a command is done only with these two lines at the end of
+~/.bashrc, from version 4.4 on. zsh and fish 4 need nothing.
+
+PS0='\e]133;C\a'
+PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
+---
+sofya send-keys -t WINDOW [-l] KEY...
+also send
+
+  -t WINDOW             where to press them; one that sleeps wakes for it
+  -l                    take every word for a text, and none for a key
+  KEY                   Enter, Escape, Tab, BSpace, Up, PageUp, F5, C-c for
+                        Control C, M-x for Alt X, or a text to type as it is
+
+If somebody left a line begun there, a text waits 10 seconds for them, and an
+Enter that would send it doesn't wait. Both then do nothing, and exit with 3.
+Other keys go at once. In Claude Code, C-s sets that draft aside, and it comes
+back once your message is sent.
+---
+sofya wait-window -t WINDOW [OPTIONS]
+
+  -t WINDOW             which one; its %17 says how a command ended even after
+                        the window is gone, for a day
+  --text TEXT           wait until it prints TEXT
+  --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
+                        long as the work does
+
+<waits>
+
+<codes>
+
+bash says when a command is done only with two lines in ~/.bashrc:
+sofya type --help shows them.
+---
+sofya capture-pane [-t WINDOW] [OPTIONS]
+also capturep
+
+  -t WINDOW             which one
+  --output              only what the last command there printed
+  -S ROW                from this row: 0 is the first of the screen, -5 five
+                        above it, and - the first of all that is kept
+  -E ROW                to this row; without it, the last
+  -e                    keep the colors, as escape sequences
+  -J                    join the lines that were wrapped, as --output does
+  -p                    nothing: it always prints, and tmux wants a -p
+
+bash marks where an output begins only with two lines in ~/.bashrc:
+sofya type --help shows them.
+---
+sofya display-message -p [-t WINDOW] [FORMAT]
+also display
+
+  -p                    print it here; nothing shows in a window, so it's needed
+  -t WINDOW             which one
+  -F FORMAT             the same as the FORMAT alone
+  FORMAT                what to print, such as '#{pane_status}'
+
+<formats>
+---
+sofya list-windows [-a] [-t SESSION] [-F FORMAT]
+also lsw
+
+  -a                    those of all the sessions
+  -t SESSION            which session; without it, the one where you type this
+  -F FORMAT             what to print of each
+
+Without -F it prints where it is, its id, how it is, the program, the folder,
+and its name if it has one: notes:2 %17 awake vim ~/notes (draft)
+
+<formats>
+---
+sofya list-panes [-as] [-t WINDOW] [-F FORMAT]
+also lsp
+
+  -t WINDOW             which window; it has one pane
+  -s                    those of its whole session
+  -a                    those of all the sessions
+  -F FORMAT             what to print of each
+
+<formats>
+---
+sofya new-window [OPTIONS] [COMMAND...]
+also neww
+
+  -d                    open it without showing it
+  -P                    print which one it is, as notes:2
+  -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
+  -t SESSION            where it opens; without it, the session where you type
+                        this, or a new one if there's none yet
+  -n NAME               its name
+  -c FOLDER             where it begins; without it, this folder
+  -e NAME=VALUE         a variable for it. It may come more than once
+  COMMAND               what to run there instead of your shell. A single word
+                        goes to your shell as it is: 'make && ls'
+
+<begins>
+---
+sofya new-session [OPTIONS] [COMMAND...]
+also new
+
+  -s SESSION            its name; without it, that of the folder
+  -d                    open it without showing it
+  -P                    print which window it has, as notes:1
+  -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
+  -n NAME               the name of its window
+  -c FOLDER             where it begins; without it, this folder
+  -e NAME=VALUE         a variable for it. It may come more than once
+  COMMAND               what to run there instead of your shell. A single word
+                        goes to your shell as it is: 'make && ls'
+
+<begins>
+---
+sofya attach-session [-t WINDOW]
+also attach, switch-client, switchc
+
+  -t WINDOW             which one; without it, the last session you were in, and
+                        a tab that is only a terminal comes after any session
+  -d                    nothing: the last to come always has the window alone
+
+It's for a person: an agent that types it sees nothing.
+In a terminal that isn't Sofya's the window shows right there, as with tmux.
+Control B d leaves it, and Control B ? has the other keys.
+---
+sofya rename-window [-t WINDOW] NAME
+also renamew
+
+  -t WINDOW             which one
+  NAME                  its new name; '' goes back to what runs there
+---
+sofya swap-window [-s WINDOW] [-t WINDOW]
+also swapw
+
+  -s WINDOW             one of them; without it, the one where you type this
+  -t WINDOW             the other, or +1 and -1 for the next and the previous
+  -d                    nothing: you always stay in the window where you are
+---
+sofya sleep-window [-t WINDOW]
+
+  -t WINDOW             which one
+
+What runs there ends. The window stays in the list, and gets a new shell when
+somebody goes there or something is typed in it.
+---
+sofya respawn-window [-k] [-t WINDOW]
+also respawnw, respawn-pane, respawnp
+
+  -t WINDOW             which one
+  -k                    even if something runs there, which ends
+---
+sofya kill-window [-t WINDOW]
+also killw, kill-pane, killp
+
+  -t WINDOW             which one
+
+What runs there ends, and it doesn't ask first.
+---
+sofya list-sessions [-F FORMAT]
+also ls
+
+  -F FORMAT             what to print of each
+
+<formats>
+---
+sofya rename-session [-t SESSION] NAME
+also rename
+
+  -t SESSION            which one; without it, the one where you type this
+  NAME                  its new name
+---
+sofya has-session [-t WINDOW]
+also has
+
+  -t WINDOW             the session, or a window of it
+
+It prints nothing when it's there, and exits with 0. Otherwise with 1.
+---
+sofya kill-session [-t SESSION]
+
+  -t SESSION            which one; without it, the one where you type this
+
+What runs in its windows ends, and it doesn't ask first.
+---
+sofya list-keys
+also lsk
+---
+sofya --host HOST install
+
+HOST is a name that your ssh knows. Two programs go to ~/.local/bin there, sofya
+and sofya-server, and how to take them out again is printed at the end.
+---
+sofya relay [--orders | --files | WINDOW]
+
+  WINDOW                pass on what that window sends and takes
+  --orders              print how all of them are, and do what the input says
+  --files               take files for this machine
+
+Without any, it prints how all the windows are, each time that one changes.

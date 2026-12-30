@@ -1,62 +1,77 @@
-Commands for sessions and windows, with the names that tmux gives them. To use another window from a script or an agent:
+Sofya Term: a terminal whose shells keep running when its window closes.
 
-    sofya new-window -dP -F '#{pane_id}'      opens one that nobody sees, and prints which: %17
-    sofya type -t %17 --enter 'just test'     types it, waits until it's done and says how that went: ended 0
-    sofya capture-pane -t %17 --output        what that printed
+  sofya                 go back to where you were, or begin
+  sofya COMMAND         do one of the things below
+  sofya COMMAND --help  the options of that command, one by one
+  sofya --version       which version this is
 
-new-window adds one to the session where it's typed, or to that of -t. While ls shows none, it begins one, as new-session does.
+To use another window, from a script or an agent, and know how it went:
 
-    type                -t WINDOW [--enter [--no-wait] [--text TEXT]] [--timeout SECONDS] [--anyway]
-                        [TEXT...]             or a text from the input. --no-wait is for what doesn't end, as a server
-    wait-window         -t WINDOW [--text TEXT] [--timeout SECONDS]   until it's done, or says TEXT
-    send, send-keys     [-l] -t WINDOW KEY...   Enter, C-c, Up, or a text; -l takes no word for a key
-    capturep, capture-pane [-eJ] [-t WINDOW] [-S ROW] [-E ROW] [--output]   the screen; -S - for all that scrolled away
-    display, display-message -p [-t WINDOW] [-F] FORMAT   prints what it says of the window: '#{pane_status}'
+  $ sofya new-window -dP -F '#{pane_id}'
+  %17
+  $ sofya type -t %17 --enter 'just test'
+  ended 0
+  $ sofya capture-pane -t %17 --output
+  12 tests passed
 
-    ls, list-sessions   [-F FORMAT]
-    lsw, list-windows   [-a] [-t SESSION] [-F FORMAT]
-    lsp, list-panes     [-as] [-t WINDOW] [-F FORMAT]   the same: a window has one pane
-    has, has-session    [-t WINDOW]
-    new, new-session    [-dP] [-F FORMAT] [-s SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
-    neww, new-window    [-dP] [-F FORMAT] [-t SESSION] [-n NAME] [-c FOLDER] [-e NAME=VALUE] [COMMAND...]
-    attach, attach-session [-t WINDOW]        shows it; alone, the last session you were in; also switchc, switch-client
-                                              (a tab that is only a terminal comes after any session).
-                                              A terminal that isn't Sofya's shows the window itself, as tmux does:
-                                              Control B d leaves it, and Control B ? has the other keys.
-                                              With tmux's -d too: the last to come has the window alone
-    rename, rename-session [-t SESSION] NAME
-    renamew, rename-window [-t WINDOW] NAME   an empty one goes back to what runs there
-    swapw, swap-window  [-s WINDOW] [-t WINDOW]   they change places, and you stay in the one where you are
-    sleep-window        [-t WINDOW]           its shell ends, and it stays in the list
-    respawnw, respawn-window [-k] [-t WINDOW]   a new shell in the same window, if nothing runs there or with -k;
-                                              also respawnp, respawn-pane
-    killw, kill-window  [-t WINDOW]           also killp, kill-pane
-    kill-session        [-t SESSION]
+Work in another window
+  type                  type a text in a window; --enter waits until it's done
+  send-keys             press keys in a window, such as Enter, C-c or Up
+  wait-window           wait until a window is done, or prints a text
+  capture-pane          print a window's screen, or its last command's output
+  display-message       print one thing about a window, such as how it is
 
-    lsk, list-keys                            the keys of the app, those after Control B too
-    COMMAND --help                            its lines of these, alone
+Windows
+  list-windows          list the windows of a session, or with -a of all
+  new-window            open a window, in this session or another
+  attach-session        show you a window, or the last session you were in
+  rename-window         name a window; an empty name goes back to what runs
+  swap-window           have two windows of a session change places
+  sleep-window          end a window's shell, and keep its name and folder
+  respawn-window        give a window a new shell
+  kill-window           end a window's shell, and take it off the list
 
-    --host HOST [COMMAND...]                  any of these on another machine, by your ssh, if it has sofya too;
-                                              alone, a tab that shows that machine
-    --host HOST install                       puts Sofya on that machine, a Linux one that has none, or brings a newer one
-    relay               [--orders | --files | WINDOW]   for a program: what a window sends and takes, how all of them are,
-                                              or files for this machine
+Sessions
+  list-sessions         list the sessions, and how many windows are awake
+  new-session           begin a session, with a window
+  rename-session        give a session another name
+  has-session           tell by the exit code whether a session is there
+  kill-session          end all the windows of a session
 
-WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
-session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
-A .0 after a window, as tmux has for a pane, changes nothing.
-A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY, and found when TEXT came. Without a --timeout it lasts as long
-as the work does. blocked is for a program that says itself that it asks something, as Claude Code does: answer with send-keys. One that
-only reads, as read, less or an editor, is a command that still runs.
-The codes are 0, 1 for what failed, here or in what a wait was for (error, blocked, or ended with anything but 0), 2 for a wrong usage,
-3 if somebody was typing there or in a menu, and 124 when the time is up, or when the program there doesn't read what you type.
-A line that somebody left begun there is theirs, so don't erase it: what you type waits 10 seconds for them, and ends with 3, and an
-Enter that would send it ends with 3 at once. In Claude Code, send-keys -t WINDOW C-s sets a draft aside, and it comes back once your
-message is sent. In a shell, use a new-window.
-With -d nothing is shown, nor when a program in a window here opens it with no terminal to type in. Without a COMMAND the window sleeps until somebody uses it.
-A COMMAND of one word goes to your shell as it is, and few variables go with it: -e adds one.
-bash says when a command is done, for type, wait-window and capture-pane --output, only with these two lines at the end of ~/.bashrc
-(version 4.4 or newer; zsh and fish 4 need nothing):
-  PS0='\e]133;C\a'
-  PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
-The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.
+Other machines
+  --host HOST COMMAND   any of these there, by your ssh, if it has sofya too
+  --host HOST           a tab that shows that machine
+  --host HOST install   put Sofya on a Linux there, or bring a newer one
+
+And also
+  list-keys             print the keys of the app, those after Control B too
+  list-panes            the same as list-windows, as a window has one pane
+  kill-pane             the same as kill-window
+  respawn-pane          the same as respawn-window
+  switch-client         the same as attach-session
+  relay                 for a program that shows windows of another machine
+
+WINDOW, for -t
+  %17                   its id: it never changes, nor goes to another window
+  SESSION               the window where that session is now
+  SESSION:2             the second in its row
+  SESSION:NAME          the one with this name
+  2, :NAME              the same, in the session where you type this
+
+Without -t it's the window where you type this, but type, send-keys and
+wait-window want a -t. Names are exact. A .0 after a window, as tmux has for a
+pane, changes nothing.
+
+Exit codes
+  0                     it went well
+  1                     it failed, here or in what a wait was for
+  2                     wrong usage
+  3                     somebody was typing there, or in a menu
+  124                   the time is up, or nothing there read what you typed
+  255                   with --host, the ssh failed
+
+The short names of tmux work too, such as neww for new-window, and so does the
+beginning of a name when no other has it: sofya a -t notes. A command that ends
+a shell wants its whole name or a -t.
+In bash, type can't tell when a command is done until ~/.bashrc has two lines:
+sofya type --help shows them. zsh and fish 4 need nothing.

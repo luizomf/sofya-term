@@ -472,7 +472,7 @@ fn the_beginning_of_a_command_is_enough_and_an_unclear_one_says_what_it_may_be()
     let (code, why) = home.run(&["kill", "-t", "a"]).unwrap_err();
     assert!(code == 2 && why.contains("kill may be any of these: kill-session, kill-window, kill-pane"), "{why}");
     assert_eq!(home.panes().len(), 1);
-    assert!(home.run(&["lss"]).unwrap_err().1.starts_with("Commands for sessions"));
+    assert!(home.run(&["lss"]).unwrap_err().1.starts_with("Sofya Term: "));
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
     home.run(&["new", "-d", "-s", "a"]).unwrap();
     for help in ["--help", "-h"] {
         let said = home.run_in(Some(1), &["kill-window", help]).unwrap();
-        assert!(said.starts_with("    killw, kill-window  [-t WINDOW]") && !said.contains("rename"), "{said}");
+        assert!(said.starts_with("sofya kill-window [-t WINDOW]") && !said.contains("rename"), "{said}");
     }
     home.run(&["sl", "--help"]).unwrap(); // and that is no way to end a shell
     assert_eq!(home.panes().len(), 1);
