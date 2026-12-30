@@ -75,7 +75,7 @@ mod tests {
             let (mut end, other) = pair().unwrap();
             end.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             drop(other);
-            heard = end.read(&mut [0]).is_ok_and(|read| read == 0);
+            heard = end.read_to_end(&mut vec![]).is_ok_and(|read| read == 0); // a signal may cut one read short
         }
         for mut sleep in starts.into_iter().flat_map(|starts| starts.join().unwrap()) {
             sleep.kill().unwrap();

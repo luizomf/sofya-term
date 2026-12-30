@@ -210,7 +210,7 @@ fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
     assert_ne!(scope(1), scope(2), "each has its own");
     // Or it would take that of the machine.
     let limit = ["--user", "set-property", "--runtime", &scope(1), "MemoryMax=100M", "MemorySwapMax=0"];
-    assert!(Command::new("systemctl").args(limit).status().unwrap().success());
+    assert!(sofya_kernel::output(Command::new("systemctl").args(limit)).unwrap().status.success());
     home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "tail /dev/zero; echo it is $?"]).unwrap();
     let screen = || home.run(&["capture-pane", "-t", "greedy"]).unwrap_or_default();
     home.until("its end", || screen().contains("\nit is 137"));
