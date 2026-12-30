@@ -23,11 +23,11 @@ impl App {
     pub(super) fn refresh(&mut self, asked: bool) {
         let taken = self.take_list(asked);
         self.stale |= mem::take(&mut self.unsaved);
-        let Err(error) = taken else {
-            self.again = None;
-            return;
-        };
-        if self.again.replace(Instant::now() + SOON).is_none() {
+        let was_short = mem::replace(&mut self.is_short, taken.is_err());
+        self.again = taken.is_err().then(|| Instant::now() + SOON);
+        if let Err(error) = taken
+            && !was_short
+        {
             self.tell_short(&*error);
         }
     }

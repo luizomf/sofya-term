@@ -165,6 +165,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         error: None,
         damaged: HashMap::new(),
         again: None,
+        is_short: false,
         unsaved: false,
         calls: Calls::default(),
         board: Board::default(),
@@ -208,8 +209,10 @@ struct App {
     error: Option<Box<dyn std::error::Error>>,
     /// The panes that can't be read, and that the user was told of.
     damaged: HashMap<u32, Damage>,
-    /// When to look again at what couldn't be opened.
+    /// When to look again at what couldn't be opened, or to write down what couldn't be.
     again: Option<Instant>,
+    /// The last look at the list wasn't all of it, and its user was told.
+    is_short: bool,
     /// How things are couldn't be written down.
     unsaved: bool,
     /// What agents do for the user, in any window.

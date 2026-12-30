@@ -83,6 +83,18 @@ fn no_tab_closes_and_no_shell_ends_because_the_app_has_no_files_left() {
     app.until_in_list("and it goes on as before", 7);
 }
 
+/// What fails first may be only that another tab in front isn't written down.
+#[test]
+fn whoever_only_goes_to_another_tab_is_told_too() {
+    let (mut app, said) = open("told");
+    app.with_room_for(0, |app| {
+        app.press("19 2", "command");
+        let words = || fs::read_to_string(&said).unwrap();
+        until("a word", || words().contains("sofya can't open more now"), words);
+    });
+    until("it's written down", || app.shown() == Some(2), || format!("{:?}", app.shown()));
+}
+
 #[test]
 fn a_tab_that_there_are_no_files_for_ends_no_other() {
     let (mut app, said) = open("no-tab");
