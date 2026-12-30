@@ -222,6 +222,11 @@ impl TerminalWindow {
         // Without this a dead key loses its accent.
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
+        let (tell, id) = (teller(proxy), window.id());
+        let mut chrome = Chrome::new(Arc::clone(&window), move |pieces| tell(AppEvent::Dropped(id, pieces)));
+        if saved.other_bar {
+            chrome.toggle_bar(); // before anything goes by how large the inside is
+        }
 
         let gpu = match gpu {
             Some(gpu) => gpu,
@@ -242,10 +247,9 @@ impl TerminalWindow {
         };
         let focused = window.has_focus();
         let now = Instant::now();
-        let (tell, id) = (teller(proxy), window.id());
         let mut opened = Self {
             born,
-            chrome: Chrome::new(Arc::clone(&window), move |pieces| tell(AppEvent::Dropped(id, pieces))),
+            chrome,
             window,
             canvas,
             calm: None,
@@ -753,6 +757,7 @@ impl TerminalWindow {
             full_screen: self.entering.is_some() || self.window.fullscreen().is_some(),
             pinned: self.panel.is_pinned(),
             unfolded: self.panel.is_unfolded(),
+            other_bar: self.chrome.has_other_bar(),
             front: self.current,
             tabs: self.tabs.iter().map(Tab::saved).collect(),
         }
@@ -1221,7 +1226,10 @@ impl TerminalWindow {
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(settings::now().size),
-            Shortcut::Bar => self.chrome.toggle_bar(),
+            Shortcut::Bar => {
+                self.chrome.toggle_bar();
+                self.stale = true;
+            }
             Shortcut::Row => {
                 self.chrome.toggle_row();
                 self.fit();

@@ -1503,6 +1503,37 @@ fn a_new_window_of_the_app_lists_what_sleeps_if_the_last_one_did() {
 }
 
 #[test]
+fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
+    let mut app = App::open_with("bar", |folder| fs::write(folder.join("stays"), "").unwrap());
+    app.until_the_shell_answers();
+    let lines = app.size()[0];
+    app.press("2 d", "shift+command");
+    let end = Instant::now() + PATIENCE;
+    let fewer = loop {
+        let now = app.size()[0];
+        if now < lines {
+            break now;
+        }
+        assert!(Instant::now() < end, "the bar takes no room");
+    };
+    app.open_again();
+    app.until_the_shell_answers();
+    app.until_lines("the next time", fewer);
+    // With no window nobody hears that the key is up.
+    for (what, ends) in [("one that was closed", "down 13 w command"), ("one whose shell ended", "text exit")] {
+        app.say(ends);
+        app.say("without-window dock");
+        app.until_the_shell_answers();
+        app.until_lines(what, fewer);
+    }
+    app.press("2 d", "shift+command");
+    app.until_lines("it goes", lines);
+    app.open_again();
+    app.until_the_shell_answers();
+    app.until_lines("and stays so", lines);
+}
+
+#[test]
 fn the_bar_that_looks_for_something_has_the_keyboard_until_its_user_leaves_it() {
     let mut app = App::open("search");
     let first = sofya_panes::name_after(Some(&app.folder));

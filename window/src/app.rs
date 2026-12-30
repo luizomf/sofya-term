@@ -156,6 +156,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         proxy: events.create_proxy(),
         gpu: None,
         windows: vec![],
+        last: None,
         used: None,
         rising: None,
         saved: Saved::default(),
@@ -193,6 +194,8 @@ struct App {
     /// it along: it's half of the memory.
     gpu: Option<Gpu>,
     windows: Vec<TerminalWindow>,
+    /// How the last one of them was, also when nothing of it can come back.
+    last: Option<SavedWindow>,
     /// The window that had the keyboard last.
     used: Option<WindowId>,
     /// The one that comes out of the Dock, to be in front once it's there.
@@ -239,9 +242,11 @@ impl App {
         // As in the one where its user is.
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
-            // Its panel lists what that one's did.
-            let closed = || self.saved.closed.last().is_some_and(|closed| closed.window.unfolded);
-            saved.unfolded = used.map_or_else(closed, |window| window.saved().unfolded);
+            // Its panel lists what that one's did, and its title bar shows if that one's did.
+            let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
+            let like =
+                like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
+            (saved.unfolded, saved.other_bar) = (like.unfolded, like.other_bar);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let mut window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, &self.list, tabs, &saved, font_size)?;
@@ -815,7 +820,9 @@ impl App {
     /// wrong, and otherwise says what did while the others go on.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
         if let Some(last) = self.windows.last() {
-            self.options.font_size = Some(last.font_size()); // for the one after it
+            // For the one after it.
+            self.options.font_size = Some(last.font_size());
+            self.last = Some(last.saved());
         }
         self.drop_empty();
         // On a busy machine many events come before `about_to_wait`, and one may close a tab that nobody took note of yet:

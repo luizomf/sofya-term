@@ -19,7 +19,7 @@ use crate::Outcome;
 /// How long an app that's leaving may take to let go of the file.
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// Where a window is, with its title bar if that shows: the next one has none, and the same size. In
+/// Where a window is, with its title bar if that shows: one with a bar is as large as one with none. In
 /// physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Area {
@@ -166,6 +166,7 @@ impl From<&Pane> for SavedTab {
 }
 
 /// The state of a window of the app.
+#[expect(clippy::struct_excessive_bools, reason = "each is written down by its name")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedWindow {
@@ -181,6 +182,9 @@ pub struct SavedWindow {
     /// There it lists the windows that sleep, and not only how many they are.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unfolded: bool,
+    /// Its title bar shows where windows open with none, or doesn't where they open with one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub other_bar: bool,
     /// Which of the tabs is.
     pub front: usize,
     pub tabs: Vec<SavedTab>,

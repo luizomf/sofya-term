@@ -738,6 +738,9 @@ def quit_and_return(desk: Desk) -> None:
     app = desk.start()
     desk.until("each tab is where it was", lambda: tabs() == before)
     desk.until("with what runs there", lambda: "$ cat" in desk.screen(desk.panes("pane_id")[0]))
+    rows = desk.rows()
+    hands.shortcut("d", ALT)
+    desk.until("it has no bar", lambda: desk.rows() > rows)
     # The part of KDE that knows of a logout. It reaches nothing outside of here.
     ends = desk.run("ksmserver", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no/such/bus")
     desk.until("a desktop with a session", lambda: desk.bus.name_has_owner("org.kde.ksmserver"))
@@ -751,6 +754,9 @@ def quit_and_return(desk: Desk) -> None:
     desk.until("and it's back the next time", lambda: tabs() == before)
     app, first = desk.running, desk.panes("pane_id")[0]
     desk.until("and what ran goes on", lambda: "$ cat" in desk.screen(first))
+    desk.until("still with no bar", lambda: desk.rows() > rows)
+    hands.shortcut("d", ALT)
+    desk.until("until it's asked for", lambda: desk.rows() == rows)
     hands.shortcut("q")
     desk.until("it asks once more", lambda: desk.windows("kdialog"))
     time.sleep(0.7)

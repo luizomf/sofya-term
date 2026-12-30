@@ -364,6 +364,11 @@ impl Chrome {
         }
     }
 
+    /// Whether its user changed that.
+    pub const fn has_other_bar(&self) -> bool {
+        self.bar != system::BAR
+    }
+
     /// Shows the row of tabs, or hides it. The terminal has its room then.
     pub fn toggle_row(&mut self) {
         self.wanted = self.wanted.toggled(self.rows.shown().tabs.len());
