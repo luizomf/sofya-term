@@ -544,7 +544,7 @@ impl TerminalWindow {
             list.visit(view.pane.number);
         }
         view.rang &= !focused;
-        self.answer = self.view().is_owed().then(|| Instant::now() + SILENCE);
+        self.answer = (self.view().is_owed() || self.view().is_awaited()).then(|| Instant::now() + SILENCE);
     }
 
     /// Says that the server of the window that shows doesn't answer, if it's time and that's so, and goes on trying if it
@@ -554,11 +554,17 @@ impl TerminalWindow {
         if !is_time || self.is_empty() {
             return;
         }
-        if !self.view().is_late() {
-            return self.show_notice();
-        }
         let (list, tell) = (self.list.clone(), teller(&self.proxy));
         let view = self.view_mut();
+        if !view.is_late() {
+            // The way there may be known to be gone since before it was asked for.
+            if view.is_awaited()
+                && let Err(error) = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)))
+            {
+                eprintln!("%{} can't be heard: {error}", view.pane.number);
+            }
+            return self.follow();
+        }
         let found = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)));
         if let Err(error) = found.or_else(|error| if view.is_late() { Ok(()) } else { Err(error) }) {
             view.end(Some(one_line(&error.to_string())));

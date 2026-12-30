@@ -36,6 +36,13 @@ impl Held {
         let below = below(app.process.id());
         self.0.iter().all(|process| !below.contains(&process.as_raw_nonzero().get().cast_unsigned()))
     }
+
+    /// The way is gone, and not only silent.
+    pub(super) fn end(self) {
+        for process in &self.0 {
+            kill_process(*process, Signal::KILL).unwrap();
+        }
+    }
 }
 
 impl Drop for Held {
@@ -47,11 +54,11 @@ impl Drop for Held {
 }
 
 /// Each `sofya` that a machine begins from now on waits until this goes.
-struct Gate([PathBuf; 2]);
+pub struct Gate([PathBuf; 2]);
 
 impl Gate {
     /// Only for those with this word among theirs.
-    fn new(app: &App, there: &Machine, word: &str) -> Self {
+    pub(super) fn new(app: &App, there: &Machine, word: &str) -> Self {
         let files = ["asked-for", "go"].map(|name| app.folder.join(name));
         let [asked, go] = files.each_ref().map(|file| file.display());
         there.take_over(&format!(
@@ -64,7 +71,7 @@ impl Gate {
         until("the machine is asked", || self.0[0].exists(), String::new);
     }
 
-    fn open(self) {
+    pub(super) fn open(self) {
         fs::write(&self.0[1], "").unwrap();
     }
 }

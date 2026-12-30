@@ -87,6 +87,8 @@ pub struct View {
     is_mute: bool,
     /// Since when its server owes it a frame, or a way in. None for one on another machine, where the way takes its time.
     owed: Option<Instant>,
+    /// The same for one on another machine, as long as the way there seems open. It says nothing of whether that sleeps.
+    awaited: Option<Instant>,
     /// Its server is there, as far as anyone knows, and there's no way to it.
     is_unreached: bool,
     /// Because this program or the machine had no files or memory left, if that's why. It may in a moment.
@@ -164,6 +166,7 @@ impl View {
             status: None,
             is_mute: false,
             owed: None,
+            awaited: None,
             is_unreached: false,
             short: None,
             begins: false,
@@ -306,6 +309,10 @@ impl View {
         if let Some(status) = known.status.filter(|_| self.link.is_none()) {
             self.note(status);
         }
+        // One that never answered has nobody to tell it that its way is gone: a machine that hangs closes nothing.
+        if known.trouble.is_some() && self.is_unanswered() {
+            self.lose_way(String::new());
+        }
         match (known.trouble, &mut self.cut) {
             (_, None) => {}
             (Some(said), Some(cut)) => (*cut, self.cuts) = (said, 0),
@@ -367,15 +374,26 @@ impl View {
         self.owed.is_some()
     }
 
+    /// Whether it waits for another machine to show it.
+    pub const fn is_awaited(&self) -> bool {
+        self.awaited.is_some()
+    }
+
+    /// The same, for longer than a machine takes that is well.
+    fn is_unanswered(&self) -> bool {
+        self.awaited.is_some_and(|since| since.elapsed() >= SILENCE)
+    }
+
     /// The way to its machine is gone. What it showed stays, and what's typed meanwhile goes nowhere.
     pub fn lose_way(&mut self, said: String) {
+        self.awaited = None;
         (self.link, self.next, self.cut) = (None, None, Some(said));
         self.cuts += 1;
     }
 
     /// The first frame of a link takes the place of what showed until then.
     pub fn renew(&mut self) {
-        (self.cuts, self.owed) = (0, None);
+        (self.cuts, self.owed, self.awaited) = (0, None, None);
         if let Some(next) = self.next.take() {
             self.frame = next;
         }
@@ -405,14 +423,15 @@ impl View {
         };
         link.attach(grid);
         (self.grid, self.taken, self.printed, self.left) = (Some(grid), false, false, None);
-        self.owed = self.there.is_none().then(Instant::now);
+        let now = Instant::now();
+        (self.owed, self.awaited) = if self.there.is_none() { (Some(now), None) } else { (None, Some(now)) };
         if let Some(search) = &self.search {
             link.send(&Request::Search(search.text().into())); // the server forgot it
         }
     }
 
     pub fn detach(&mut self) {
-        (self.owed, self.left) = (None, None);
+        (self.owed, self.awaited, self.left) = (None, None, None);
         if self.grid.take().is_some() {
             self.send(&Request::Detach);
         }
@@ -428,7 +447,7 @@ impl View {
 
     /// Another window has it now.
     pub const fn lose(&mut self) {
-        (self.grid, self.taken, self.owed) = (None, true, None);
+        (self.grid, self.taken, self.owed, self.awaited) = (None, true, None, None);
     }
 
     /// Its server left, and not by what somebody did here. It may have another in a moment, as after `sofya respawn-window`.
@@ -445,7 +464,7 @@ impl View {
         if let Some(there) = &mut self.there {
             there.awake = false;
         }
-        (self.grid, self.status, self.owed) = (None, None, None);
+        (self.grid, self.status, self.owed, self.awaited) = (None, None, None, None);
         (self.is_unreached, self.short) = (false, None);
         (self.taken, self.trouble) = (false, trouble);
         (self.printed, self.search) = (false, None);
@@ -493,6 +512,9 @@ impl View {
 
     /// What to say while its server owes a frame for too long. What's typed goes there all the same.
     pub fn silence(&self) -> Option<String> {
+        if let Some(host) = self.host().filter(|_| self.is_unanswered()) {
+            return Some(format!("waiting for {host}"));
+        }
         let is_long = self.grid.is_some() && self.owed.is_some_and(|since| since.elapsed() >= SILENCE);
         is_long.then(|| "not answering, and gets what you type once it does".into())
     }
@@ -889,6 +911,33 @@ mod tests {
         view.owed = Instant::now().checked_sub(SILENCE);
         view.detach();
         assert!(!view.is_owed(), "nobody waits for it");
+    }
+
+    #[test]
+    fn a_window_of_a_machine_that_hangs_says_so_though_it_never_showed_anything() {
+        let (mut view, _server, _told) = open();
+        view.there = Some(There { host: "studio".into(), awake: true });
+        let long_ago = Instant::now().checked_sub(SILENCE);
+        view.attach(GRID);
+        assert!(view.is_awaited() && !view.is_owed());
+        assert_eq!((view.notice(), view.silence()), (None, None), "it may only be far");
+        view.awaited = long_ago;
+        assert_eq!((view.notice(), view.silence()), (None, Some("waiting for studio".into())));
+        assert!(!view.target().asleep);
+        view.renew();
+        assert_eq!(view.silence(), None);
+
+        for leaves in
+            [View::detach, View::lose, |view: &mut View| view.end(None), |view: &mut View| view.lose_way(String::new())]
+        {
+            view.link = open().0.link;
+            (view.taken, view.cut) = (false, None);
+            view.attach(GRID);
+            view.awaited = long_ago;
+            leaves(&mut view);
+            assert_eq!(view.silence(), None, "{:?} says it all", view.notice());
+        }
+        assert_eq!(view.notice().unwrap(), "reconnecting to studio");
     }
 
     #[test]

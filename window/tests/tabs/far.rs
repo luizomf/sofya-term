@@ -1,7 +1,10 @@
 //! Tabs of other machines. Here a machine is a folder, and a program stands for ssh: see machines.c. `just test-far` has
 //! real ones.
 
-use super::*;
+use super::{
+    late::{Gate, Held},
+    *,
+};
 
 /// The windows of a machine come after this in the list of the app.
 const SHIFT: u64 = 20;
@@ -646,4 +649,42 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     );
     machines[1].mend();
     assert_eq!(app.place(), machines[1].home(), "and it's there once there's a way");
+}
+
+/// It closes nothing, as a Mac that sleeps, and a tab that nobody looked at since the app opened has nothing to show.
+#[test]
+fn a_tab_that_was_never_seen_says_that_its_machine_does_not_answer() {
+    let (mut app, machines) = App::with_machines("hangs", &["box"]);
+    app.until_panes("it opens", &[1]);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_panes("a tab there", &[1, far(1, 1)]);
+    app.place();
+    fs::write(app.folder.join("leave"), "").unwrap();
+    app.press("18 1", "command");
+    app.place();
+    app.quit();
+    app.process = App::start(&app.folder);
+    app.until_the_shell_answers();
+    until("the machine is there", || !below(app.process.id()).is_empty(), String::new);
+    thread::sleep(Duration::from_secs(2));
+
+    let held = Held::new(&app);
+    let gate = Gate::new(&app, &machines[0], "");
+    app.hear_labels();
+    app.press("19 2", "command");
+    app.until_it_says("waiting for box");
+    held.end(); // as an ssh does by itself after a while
+    app.until_it_says("reconnecting to box");
+    gate.open();
+    assert_eq!(app.place(), machines[0].home(), "it's back by itself");
+
+    // One that was seen, and whose machine answers, has something new for whoever comes back to it.
+    app.press("18 1", "command");
+    app.place();
+    app.hear_labels();
+    app.press("19 2", "command");
+    thread::sleep(Duration::from_secs(3));
+    let said = fs::read_to_string(app.folder.join("labels")).unwrap();
+    assert!(!said.contains("waiting for"), "{said}");
 }

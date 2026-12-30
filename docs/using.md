@@ -351,7 +351,8 @@ the tab goes on with it by its own name, typed out each time. If there's no way 
 `~/.ssh/config` with a `ProxyJump`, and go by `sofya --host` and that name.
 
 When the network goes, the tab keeps what it showed, dimmed, and says that it's reconnecting. What you type meanwhile is lost, and it
-comes back by itself, with everything still running there.
+comes back by itself, with everything still running there. A tab that you go to while its machine doesn't answer says that it's waiting for that
+machine, and what you type there may be lost too.
 
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
 - A machine that refuses the key, or that is another one by now, is asked again after 5 minutes and then less often, up to an hour: one that
