@@ -19,17 +19,24 @@ use std::{
 /// # Errors
 /// When nobody can tell now.
 pub fn child(pid: u32) -> io::Result<Option<u32>> {
-    let mut found: [c_int; 16] = [0; 16];
-    let room = c_int::try_from(size_of_val(&found)).map_err(io::Error::other)?;
-    // SAFETY: it writes no more than the room there is.
-    let written =
-        unsafe { libc::proc_listchildpids(pid.try_into().map_err(io::Error::other)?, found.as_mut_ptr().cast(), room) };
-    let error = io::Error::last_os_error();
-    if written < 0 && error.raw_os_error() != Some(libc::ESRCH) {
-        return Err(error);
-    }
-    // What it returns is a count or a size, depending on whom you ask. Those it didn't fill are 0.
+    let mut found = [0; 16];
+    children(pid, &mut found)?;
     Ok(found.into_iter().find(|child| *child > 0).and_then(|child| child.try_into().ok()))
+}
+
+/// As many as there's room for. The rest of it stays as it was.
+fn children(pid: u32, found: &mut [c_int]) -> io::Result<()> {
+    let pid = pid.try_into().map_err(io::Error::other)?;
+    let room = c_int::try_from(size_of_val(found)).map_err(io::Error::other)?;
+    // It returns 0 both when there's none and when it failed, and only `errno` tells which.
+    // SAFETY: it's this thread's own, and always there.
+    let errno = unsafe { libc::__error() };
+    // SAFETY: as above.
+    unsafe { *errno = 0 };
+    // SAFETY: it writes no more than the room there is.
+    let written = unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), room) };
+    let error = io::Error::last_os_error();
+    if written > 0 || [Some(0), Some(libc::ESRCH)].contains(&error.raw_os_error()) { Ok(()) } else { Err(error) }
 }
 
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
@@ -301,6 +308,15 @@ impl Notices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// That there's no child is why a shell may be ended.
+    #[test]
+    fn a_failure_is_not_taken_for_no_child() {
+        let own = std::process::id();
+        assert!(children(own, &mut [0; 16]).is_ok());
+        let error = children(own, &mut []).unwrap_err(); // as when the kernel has no memory
+        assert_eq!(error.raw_os_error(), Some(libc::ENOMEM));
+    }
 
     #[test]
     fn an_answer_cut_short_is_none() {

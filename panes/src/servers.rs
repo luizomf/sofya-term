@@ -31,7 +31,7 @@ const HELP: Duration = Duration::from_secs(2);
 /// What the system says to who talks to a server that has just left. A Mac says the last to who only wants to change how to wait.
 const HAS_LEFT: [ErrorKind; 3] = [ErrorKind::BrokenPipe, ErrorKind::ConnectionReset, ErrorKind::InvalidInput];
 /// That there's no more of something now, which says nothing of what was asked for.
-const SPENT: [Errno; 4] = [Errno::MFILE, Errno::NFILE, Errno::NOMEM, Errno::AGAIN];
+const SPENT: [Errno; 5] = [Errno::MFILE, Errno::NFILE, Errno::NOMEM, Errno::NOBUFS, Errno::AGAIN];
 
 /// Whether this program or the machine has no more files, memory or processes to give now. It may in a moment, and nothing
 /// ended or is damaged for that.

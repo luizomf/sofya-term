@@ -43,10 +43,11 @@ fn stat(pid: u32) -> Option<Stat> {
 /// The same, or why nobody can tell now, as when this program has no files left to open. None of one that's gone, or is not for
 /// this user to see.
 fn look(pid: u32) -> io::Result<Option<Stat>> {
-    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+    match fs::read(format!("/proc/{pid}/stat")) {
         Err(error) if [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied].contains(&error.kind()) => Ok(None),
         Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(None), // it left while this read it
-        stat => Ok(parse(&stat?)),
+        // The kernel cuts a long name after so many bytes, which may leave half a letter.
+        stat => Ok(parse(&String::from_utf8_lossy(&stat?))),
     }
 }
 
@@ -299,7 +300,11 @@ impl Notices {
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::process::CommandExt as _, process::Command, thread};
+    use std::{
+        os::unix::process::CommandExt as _,
+        process::{Command, Stdio},
+        thread,
+    };
 
     use super::*;
 
@@ -320,6 +325,21 @@ mod tests {
         assert_eq!(members(group), [group, second.id()], "their numbers are there");
         first.wait().unwrap();
         second.wait().unwrap();
+    }
+
+    /// Any user of the machine may have one, and to look for a child is to read of them all.
+    #[test]
+    fn one_with_half_a_letter_in_its_name_hides_no_other() {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", r"printf 'a long name \303' > /proc/$$/comm; echo; read -r line"]);
+        let mut shell = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        shell.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+        assert!(fs::read_to_string(format!("/proc/{}/stat", shell.id())).is_err(), "it's a name like any other");
+        assert_eq!(stat(shell.id()).unwrap().parent, std::process::id());
+        assert_eq!(child(shell.id()).unwrap(), None);
+        assert!(child(std::process::id()).unwrap().is_some());
+        drop(shell.stdin.take());
+        shell.wait().unwrap();
     }
 
     #[test]
