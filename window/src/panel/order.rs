@@ -221,3 +221,22 @@ fn a_tab_has_its_windows_together_and_a_new_one_goes_to_its_own() {
     let after = [(0, "attic"), (0, "gate"), (1, "barn"), (1, "shed"), (0, "yard"), (1, "well")];
     assert_eq!(order(&rows), named(&after));
 }
+
+#[test]
+fn what_sleeps_on_two_machines_is_not_mixed_in_a_group() {
+    let session = |pane: u32, name: &str, host: Option<&str>| {
+        let entry = Entry { pane, number: 1, ..Entry::default() };
+        let (key, name, host) = (pane.to_string(), name.into(), host.map(Into::into));
+        Session { key, name, host, entries: vec![entry], ..Session::default() }
+    };
+    let mut rows = Rows::default();
+    rows.follow(vec![
+        session(1, "barn · studio", Some("studio")),
+        session(2, "shed", None),
+        session(3, "attic · studio", Some("studio")),
+        session(4, "barn", None),
+    ]);
+    rows.sort();
+    let panes = rows.groups().iter().map(|group| group.rows[0].entry.pane);
+    assert_eq!(panes.collect::<Vec<_>>(), [4, 2, 3, 1], "this one first");
+}

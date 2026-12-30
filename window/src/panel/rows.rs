@@ -252,10 +252,13 @@ impl Rows {
     }
 
     /// Those awake by tab, in each the ones that need their user first and then by last use, and below them those that
-    /// sleep, by tab, session and name. What a program prints changes nothing of this.
+    /// sleep, by tab, machine, session and name. What a program prints changes nothing of this.
     pub fn order(&mut self) {
         self.tabs = self.sessions.iter().map(|session| (session.key.clone(), session.tab)).collect();
-        self.sessions.sort_by_cached_key(|session| (session.tab, session.name.to_lowercase(), session.name.clone()));
+        // Those of two machines often have the same names.
+        self.sessions.sort_by_cached_key(|session| {
+            (session.tab, session.host.clone(), session.name.to_lowercase(), session.name.clone())
+        });
         let all =
             self.sessions.iter().flat_map(|session| session.entries.iter().map(move |entry| (session.tab, entry)));
         let mut awake: Vec<_> = all.filter(|(_, entry)| entry.awake).collect();
