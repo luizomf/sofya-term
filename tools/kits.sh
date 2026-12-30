@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes target/kits: the server and the commands for Linux, for each kind of processor, which an app takes along to put on machines
 # that have none. They are linked with all that they need, so one runs on any distribution. `about` says of which commit they
-# are, by its date, and the sum of each file. The same commit makes the same files.
+# are, by its date, and the sum of each file. The same commit makes the same files on the same system.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v zig > /dev/null || { echo "zig isn't here: the README says which one" >&2; exit 1; }

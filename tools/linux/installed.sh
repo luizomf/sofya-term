@@ -41,6 +41,11 @@ echo "a session stays"
 # It says so before it looks for an ssh, which isn't here.
 went=$(as 'sofya --host nowhere install' 2>&1) || true
 [[ $went != *"came without"* ]] || { echo "$went" >&2; exit 1; }
+# And what it would put on another machine runs, on one like this.
+mkdir kit
+tar -xzf "/usr/share/sofya-term/kits/$(uname -m).tar.gz" -C kit
+kit/sofya --version
+kit/sofya-server --version
 
 # A desktop that nobody sees, and a driver that needs no GPU. The driver is what the package recommends.
 fetch weston mesa-vulkan-drivers $ps
