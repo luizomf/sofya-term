@@ -10,6 +10,7 @@ use std::{
     io::{Error, Write},
     os::unix::{fs::DirBuilderExt, net::UnixStream},
     path::{Path, PathBuf},
+    process::Command,
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -100,6 +101,18 @@ impl Home {
                 .and_then(|server| sofya_kernel::child(server).unwrap())
                 .is_some_and(sofya_kernel::takes_keys)
         });
+    }
+
+    /// What stands for an ssh, by its name, until there's a file called so.
+    fn ssh(&self, over: &str) -> String {
+        const WAITS: &str =
+            "#include <unistd.h>\nint main(int n, char **over) { while (access(over[n - 1], F_OK)) usleep(10000); }";
+        let (source, ssh) = (self.path.join("ssh.c"), self.path.join("ssh"));
+        if !ssh.exists() {
+            fs::write(&source, WAITS).unwrap();
+            assert!(sofya_kernel::output(Command::new("cc").arg("-o").arg(&ssh).arg(source)).unwrap().status.success());
+        }
+        format!("./ssh {over}")
     }
 
     fn is_awake(&self, pane: u32) -> bool {
@@ -343,7 +356,7 @@ fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
     let home = Home::new("way");
     let begin = |name: &str| {
         let pane = home.begin(name);
-        home.run(pane, "touch it; sleep 100", "it");
+        home.run(pane, &format!("touch it; {}", home.ssh("never")), "it");
         assert!(home.list.cover(pane, true).unwrap());
         thread::sleep(Duration::from_millis(10));
         pane
@@ -376,7 +389,7 @@ fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
     let home = Home::new("found");
     let begin = |name: &str| {
         let pane = home.begin(name);
-        home.run(pane, "touch it; sleep 100", "it");
+        home.run(pane, &format!("touch it; {}", home.ssh("never")), "it");
         assert!(home.list.cover(pane, true).unwrap());
         home.list.let_show(pane).unwrap();
         pane
@@ -402,7 +415,7 @@ fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
 
     // Whoever had it was killed, and by the clock, which went back since, that was yet to be.
     let early = begin("early");
-    let mut gone = sofya_kernel::start(&mut std::process::Command::new("true")).unwrap();
+    let mut gone = sofya_kernel::start(&mut Command::new("true")).unwrap();
     gone.wait().unwrap();
     let file = home.list.place(early).file;
     let said = fs::read_to_string(&file).unwrap();
@@ -421,4 +434,74 @@ fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
     home.start(&read(again), &[], "/bin/bash");
     home.run(again, "touch anew; sleep 100", "anew");
     is_theirs(again, "it's another shell, as after a restart of the machine");
+}
+
+/// Whoever typed the ssh may have had more to do there than that, and nobody has to have been in it since.
+#[test]
+fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
+    let home = Home::new("jobs");
+    let cover = |name: &str, line: &str| {
+        let pane = home.begin(name);
+        home.run(pane, line, "it");
+        assert!(home.list.cover(pane, true).unwrap());
+        pane
+    };
+    let is_covered = |pane| home.list.read().unwrap().iter().any(|one| one.number == pane && one.covered);
+    let ssh = home.ssh("never");
+    for (turn, line) in [
+        format!("sleep 100 & touch it; {ssh}"),
+        "sleep 100 & touch it".into(),
+        "touch it; sleep 100".into(),
+        "touch it; exec sleep 100".into(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let pane = cover(&format!("s{turn}"), line);
+        assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "{line}");
+        assert!(!is_covered(pane), "nobody goes back to it: {line}");
+    }
+    let whole = cover("whole", &format!("touch it; {ssh} | cat"));
+    assert!(home.list.close(whole, true, || false).unwrap(), "that's all of the same line");
+
+    // With its tab still there, once the ssh is over.
+    let over = home.ssh("over");
+    let busy = cover("busy", &format!("sleep 100 & touch it; {over}"));
+    let next = cover("next", &format!("touch it; {over}; sleep 100"));
+    let only = cover("only", &format!("touch it; {over}"));
+    let ends = [busy, next, only].map(|pane| {
+        let list = home.list.clone();
+        thread::spawn(move || list.end_after_ssh(pane).unwrap())
+    });
+    fs::write(home.path.join("over"), "").unwrap();
+    until(|| !home.list.has(only).unwrap());
+    thread::sleep(Duration::from_secs(3)); // longer than it took to look at the others
+    assert!(home.is_awake(busy) && home.is_awake(next));
+    for pane in [busy, next] {
+        home.list.cover(pane, false).unwrap();
+    }
+    for one in ends {
+        one.join().unwrap();
+    }
+}
+
+/// To give it a name is to want it, though nobody went there.
+#[test]
+fn one_that_got_a_name_or_a_second_window_while_its_tab_was_away_stays_in_the_lists() {
+    let home = Home::new("wanted");
+    for name in ["named", "called", "joined"] {
+        let pane = home.begin(name);
+        home.run(pane, &format!("touch it; {}", home.ssh("never")), "it");
+        assert!(home.list.cover(pane, true).unwrap());
+        home.list.let_show(pane).unwrap();
+        match name {
+            "named" => home.list.rename_session(name, "garden").unwrap().unwrap(),
+            "called" => drop(home.list.edit(pane, |pane| pane.name = "logs".into()).unwrap()),
+            _ => drop(home.list.add(|_| Ok::<_, Error>(Pane { session: name.into(), ..Pane::default() })).unwrap()),
+        }
+        assert!(!home.list.cover_again(pane).unwrap(), "{name}");
+        let read = home.list.read().unwrap().into_iter().find(|one| one.number == pane).unwrap();
+        assert!(!read.covered && !read.way, "{name}");
+        assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "{name}");
+    }
 }

@@ -205,9 +205,9 @@ impl List {
         self.may_go(number).unwrap_or_default() && self.is_idle(number)
     }
 
-    /// Whether nothing would be lost with its shell. That of a covered one has only an ssh, which its user left by another way.
+    /// Whether nothing would be lost with its shell. Nor is anything with the ssh of a covered one, which its user left by another way.
     fn is_idle(&self, number: u32) -> bool {
-        self.is_way(number).unwrap_or_default() || self.waits(number)
+        self.is_way(number).unwrap_or_default() && self.has_only_its_ssh(number) || self.waits(number)
     }
 
     /// Whether what it ran in front is over, or its shell is.
@@ -327,7 +327,7 @@ impl List {
 
 /// Whether this is a shell with nothing to do but what its user types. Another program may have taken the place of
 /// the one that was started (`exec`).
-fn is_shell(process: u32) -> bool {
+pub fn is_shell(process: u32) -> bool {
     let program = sofya_kernel::program(process);
     let name = program.as_deref().and_then(|program| program.file_name()).and_then(OsStr::to_str);
     let arguments = sofya_kernel::arguments(process);

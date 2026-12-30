@@ -92,8 +92,10 @@ shell can only keep a pane, and never end it.
 **A window where an `ssh` went on to another machine is covered:** its tab is of that machine now, so no list has it. Its file says who
 covered it, by the number of a process: the app, or the `sofya relay` that listens to an app elsewhere. Whoever reads the list looks if
 that process still runs, and shows the window if it doesn't, so one that crashed hides nothing (`panes/src/covered.rs`). While nobody was
-in the window since, it ends with the tab even though its `ssh` runs. After that it's like any other, also for the app that comes back:
-that one only covers again what nobody used. Nor does a tab whose shell ended go by itself to one that nobody used.
+in the window since, it ends with the tab even though its `ssh` runs, and by itself once that `ssh` is over. Anything else that runs there,
+as a job in the background or the `make` of `ssh box; make`, keeps it. Once somebody was in it, or gave it a name or another window, it's like
+any other, also for the app that comes back: that one only covers again what nobody used. Nor does a tab whose shell ended go by itself to
+one that nobody used.
 
 **A shell may end because its machine goes down,** and zsh, for one, then says that it ended well. So its server waits 3 seconds before it
 deletes the file. If the machine goes down it's ended meanwhile, and the pane is there after the restart, asleep. After an `exit` or a `Ctrl+D`
