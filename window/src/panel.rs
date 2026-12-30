@@ -363,17 +363,17 @@ impl Panel {
     /// Changes what's listed. The mouse may be over something else then.
     fn change(&mut self, change: impl FnOnce(&mut Rows)) -> bool {
         let Some(open) = &mut self.open else { return false };
-        let before = open.rows.groups().to_vec();
+        let (before, slept) = (open.rows.groups().to_vec(), open.rows.fold());
         change(&mut open.rows);
         open.rows.set_folders(self.folders.without(&folders_of(&open.panes)));
-        let after = open.rows.groups();
-        if after == before {
+        let (after, sleep) = (open.rows.groups(), open.rows.fold());
+        if after == before && sleep == slept {
             return false;
         }
         let items = |groups: &[rows::Group]| -> Vec<Item> {
             groups.iter().flat_map(|group| &group.rows).map(|row| row.item.clone()).collect()
         };
-        if items(after) != items(&before) {
+        if items(after) != items(&before) || sleep.is_some() != slept.is_some() {
             (open.hover, open.unsure) = (None, true);
         }
         self.settle();
@@ -1187,6 +1187,25 @@ mod tests {
         assert_eq!(count(&stage), 0);
         assert_eq!(stage.enter(), Wish::Nothing);
         assert_eq!(count(&stage), 12);
+    }
+
+    /// Those behind that line are in no row, and one of them may end or come, as all those of another machine do at once.
+    #[test]
+    fn the_line_of_those_that_sleep_says_how_many_there_are_by_now() {
+        let mut stage = Stage::new("count", 4);
+        stage.open([true, false]);
+        let fold = |stage: &Stage| stage.panel.open.as_ref().unwrap().rows.fold().map(|fold| fold.windows);
+        stage.panel.marks();
+        assert_eq!((fold(&stage), stage.panel.is_stale()), (Some(12), false));
+        for left in [11, 0] {
+            stage.panes.truncate(left);
+            stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
+            assert!(stage.panel.follow(&[], 0, &HashMap::new()), "it says another number");
+            assert_eq!((fold(&stage), stage.panel.is_stale()), (Some(left).filter(|left| *left > 0), true));
+            stage.panel.marks();
+        }
+        let [top, bottom] = stage.panel.open.as_ref().unwrap().frame.fold;
+        assert_eq!(top, bottom, "and it goes with the last of them");
     }
 
     #[test]

@@ -263,19 +263,28 @@ impl Rows {
         }
         self.sessions = now.into_iter().chain(kept).flatten().collect();
         self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
-        let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake);
-        let is_more = |pane: &u32| !self.top.contains(pane) && (self.beside || !known.contains(pane));
-        let more: Vec<_> = entries.map(|entry| entry.pane).filter(is_more).collect();
-        self.top.extend(more);
+        self.raise(|rows, pane| rows.beside || !known.contains(&pane));
         self.rearrange();
     }
 
-    /// Whether it's beside the terminal from now on.
+    /// Has these of those awake be on top, after the ones that are.
+    fn raise(&mut self, is_one: impl Fn(&Self, u32) -> bool) {
+        let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake);
+        let is_more = |pane: &u32| !self.top.contains(pane) && is_one(self, *pane);
+        let more: Vec<_> = entries.map(|entry| entry.pane).filter(is_more).collect();
+        self.top.extend(more);
+    }
+
+    /// Whether it's beside the terminal from now on. One that woke before that, and stayed where it was, would be behind the
+    /// line of those that sleep.
     pub fn set_beside(&mut self, beside: bool) {
         if beside == self.beside {
             return;
         }
         self.beside = beside;
+        if beside {
+            self.raise(|_, _| true);
+        }
         self.arrange();
         if self.chosen().is_none() && self.cursor.is_some() {
             self.cursor = if self.is_searching() { self.best() } else { self.before_this() };
@@ -495,11 +504,10 @@ impl Rows {
         rows.min_by_key(|row| row.entry.use_order()).map(|row| row.item.clone())
     }
 
-    /// The window where the user was before the one that shows.
+    /// The window where the user was before the one that shows, which may be none of these: it may sleep.
     fn before_this(&self) -> Option<Item> {
-        let mut used: Vec<_> = self.entries().collect();
-        used.sort_by_key(|row| row.entry.use_order());
-        used.get(1).or_else(|| used.first()).map(|row| row.item.clone())
+        let before = self.entries().min_by_key(|row| (row.entry.here, row.entry.use_order()));
+        before.map(|row| row.item.clone())
     }
 
     /// The window of this group that somebody was in last: where a click goes on what's said of all of them.
@@ -670,6 +678,33 @@ mod tests {
         rows.follow(now);
         assert_eq!(panes(&rows), [before, vec![pane]].concat());
         assert_eq!(rows.fold().unwrap().windows, asleep - 1);
+    }
+
+    /// It woke while the panel was over the terminal, where each stays in its place.
+    #[test]
+    fn one_that_woke_before_the_panel_was_pinned_is_not_behind_those_that_sleep() {
+        let mut rows = rows();
+        let mut now = sessions();
+        now[1].entries[1].awake = true;
+        rows.follow(now);
+        assert_eq!(order(&rows), ["garden", "garden-shed", "garden", "attic -", "Barn -", "garden -"]);
+        rows.set_beside(true);
+        assert_eq!(order(&rows), ["garden", "garden-shed", "garden", "Barn"]);
+        assert_eq!(rows.fold().unwrap().windows, 5);
+    }
+
+    #[test]
+    fn enter_goes_back_to_the_last_one_though_the_window_that_shows_sleeps() {
+        for beside in [false, true] {
+            let mut rows = rows();
+            rows.set_beside(beside);
+            let mut now = sessions();
+            let here = now.iter_mut().flat_map(|session| &mut session.entries).find(|entry| entry.here).unwrap();
+            here.awake = false;
+            rows.follow(now);
+            rows.sort();
+            assert_eq!(at(&rows), "garden-shed:1", "{beside}");
+        }
     }
 
     #[test]
