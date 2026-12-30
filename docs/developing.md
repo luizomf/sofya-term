@@ -2,72 +2,68 @@
 
 ## Build
 
-On a Mac it takes the following, and [on Linux](linux.md#install) what its page says:
+On a Mac, and [on Linux](linux.md#install) what its page says:
 
-- Rust, by [rustup](https://rustup.rs), which gets the version in `rust-toolchain.toml` by itself.
-- [Zig](https://ziglang.org/download/) 0.17, which `brew install zig` has today.
-- Xcode's command line tools (`xcode-select --install`).
-
-The first build downloads the source of libghostty-vt from ghostty.org, checks its hash and compiles it.
+- Rust, by [rustup](https://rustup.rs), which gets the version in `rust-toolchain.toml` by itself
+- Zig 0.17, `cargo-about` and `just`: `brew install cargo-about just zig`
+- Xcode's command line tools: `xcode-select --install`
 
 ```sh
-cargo build --release    # both programs, which stay side by side in target/release
-just app                 # target/Sofya.app, with both in it; takes `brew install just`, and `just setup` once
+just app                 # target/Sofya.app, in about three minutes the first time
+cargo build --release    # only the two programs, in target/release
 ```
 
-What `just app`, `just packages` and `just rpm` make says its commit too, as in `sofya 0.1.0 (29bd557)`, with `-dirty` when a file isn't as in that commit.
+The first build downloads the source of libghostty-vt from ghostty.org and checks its hash.
 
-A copy outside an Applications folder has sessions of its own, so what you build doesn't touch the shells of
-the app that you use. On Linux that's what is in a folder named `target`.
+What `just app` makes says its commit in `sofya --version`, with `-dirty` when a file isn't as in that commit. A copy outside an Applications folder
+has sessions of its own, so what you build doesn't touch the shells of the app that you use. On Linux that's a copy in a folder named
+`target`.
 
-## Test
+## Change something
 
-To change something, start with [CLAUDE.md](../CLAUDE.md): it's for people as much as for agents.
+[CLAUDE.md](../CLAUDE.md) says where things go and what the code should be like. It's for people as much as for agents.
 
 ```sh
-just setup                      # once: the tools, and the hook that checks before each push
-just check                      # format, lints, tests, licenses, spelling and secrets
-just test-slow                  # with the tmux and vim that are installed, 200 MB of output, and 500 waits of each kind
-just test-desktop               # on Linux: the app itself, in a KWin that nobody sees
-just test-linux                 # the servers, the list and the commands, in Docker
-just test-packages              # what `just packages` made, in a clean container of each Debian, Ubuntu and Fedora that it's for
-just test-kits                  # what the app puts on other machines, on each system that people have there, and that a failure leaves nothing
-just test-far                   # the commands and the tabs of other machines: a real ssh to a container, and its link cut
-bench/letters.zsh               # in this terminal and in another, side by side
-python3 bench/widths.py FILE    # where the cursor ends after each character: diff two terminals
+just setup               # once: the tools, by brew, and a hook that runs `just check` before each push
+just check               # format, lints, tests, licenses, spelling and secrets
+just fix                 # what can be fixed by itself
 ```
 
-In `just check` a script stands in for ssh, and a folder for the other machine. It can't show what a real sshd does with
-its pipes, nor a link that goes silent: after a change to `relay.rs`, `come.rs`, `far.rs` or `talk.rs`, or to what the app has under `far/`, run `just test-far` too. It prints how long the first
-screen and a key take. On a Mac it also goes through each way that two or three machines may be around a tab, with an sshd of its own, open
-only to this machine, for the container to come back by.
+On a Mac the tests know which letter comes from which font: `brew install --cask font-fira-code-nerd-font font-jetbrains-mono`.
 
-On a Mac the tests know which letter comes from which font, and take FiraCode Nerd Font and JetBrains Mono: `brew install --cask
-font-fira-code-nerd-font font-jetbrains-mono`, if you have neither.
+`just check` runs on both systems, and each leaves out what only the other has. After a change to `window/src/system.rs`, `typeface.rs` or
+`linux/`, run it on both. These are slower, and have their moment:
 
-`just check` runs on both systems, and each leaves out what only the other has: after a change to `window/src/system.rs`, `typeface.rs` or what is in
-`linux/`, run it on both, and `just test-desktop` on Linux. That one has a desktop, a bus and a home of its own, types and clicks there, and looks at what comes of it.
+| | When |
+| --- | --- |
+| `just test-far` | after a change to `relay.rs`, `come.rs`, `far.rs`, `talk.rs` or `far/`: a real `ssh` to a container, with its link cut |
+| `just test-desktop` | after a change to `linux/`: the app in a KWin that nobody sees |
+| `just test-linux` | the servers, the list and the commands, in Docker |
+| `just test-packages` | what `just packages` made, installed in each Debian, Ubuntu and Fedora that it's for |
+| `just test-kits` | what the app puts on other machines, on each system people have there |
+| `just test-slow` | with your tmux and vim, 200 MB of output, and 500 waits of each kind |
 
-What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs`), with a window that never
-reaches the screen: `hide.m`, beside it, is loaded into the app, hides it and types. Its other machines are folders, and `machines.c` stands for ssh.
+What keys and commands do to the tabs is tested in the app itself (`window/tests/tabs`), with a window that never reaches the screen:
+`hide.m` is loaded into the app, hides it and types. Its other machines are folders, and `machines.c` stands for `ssh`.
+
+For letters, run `bench/letters.zsh` here and in another terminal, side by side. `python3 bench/widths.py FILE` says where the cursor ends after
+each character: diff two terminals.
 
 ## Measure
 
 ```sh
-FILM="film --loop" TERMBENCH=path/to/termbench just bench sofya sofya-tabs ghostty
+just bench sofya sofya-tabs ghostty
 ```
 
-It opens each terminal with a window of the same size, runs the same things in it, and reads the
-memory and the CPU time of its processes from outside: still, with a blinking cursor, printing
-1 GB, with a full scrollback, with a program that draws 30 times a second, with the scenes of
-a benchmark, and one minute later. Those two programs are yours, and optional. The numbers go to
-`bench/results.jsonl`, and what got worse since the last run is marked. The window must stay
-visible, and the machine quiet. `sofya-tabs` does it in one of ten tabs, with a shell in each of
-the others.
+It opens each terminal with a window of the same size, runs the same things in it, and reads the memory and the CPU time of its processes from
+outside: still, with a blinking cursor, printing 1 GB, with a full scrollback, and one minute later. `sofya-tabs` does it in one of ten
+tabs. The numbers go to `bench/results.jsonl`, and what got worse since the last run is marked. Keep the window visible and the
+machine quiet.
 
-`bench/replay.py` replays recorded output frame by frame and times how the terminal keeps
-up. `--pace FILE` logs when sofya drew each frame, and what parsing and painting took.
+Two more measures run if you name a program for each: `FILM="…"` for one that draws 30 times a second, and `TERMBENCH=…` for a benchmark with
+scenes.
 
-## Release
+`bench/replay.py` replays recorded output frame by frame and times how the terminal keeps up. `sofya --pace FILE` logs when it drew each
+frame, and what parsing and painting took.
 
 [Releasing](releasing.md) says how a build gets to those who don't make their own.

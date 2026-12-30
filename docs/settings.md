@@ -1,7 +1,6 @@
 # Settings
 
-There are two, the theme and the font, in `~/.config/sofya/settings.json` (or in `$XDG_CONFIG_HOME`). With
-no file, or without one of them, Sofya has its own.
+There are two, the theme and the font, in `~/.config/sofya/settings.json` (or in `$XDG_CONFIG_HOME`):
 
 ```json
 {
@@ -10,7 +9,9 @@ no file, or without one of them, Sofya has its own.
 }
 ```
 
-A theme is a file with 21 colors, and its path starts at home, or in the folder of the settings:
+Without a font there, Sofya takes FiraCode Nerd Font if you have it, and then Menlo. [Linux](linux.md#fonts) has others. The size goes from 4 to 100.
+
+A theme is a file with 21 colors. This one is what you get without any:
 
 ```json
 {
@@ -25,7 +26,7 @@ A theme is a file with 21 colors, and its path starts at home, or in the folder 
 }
 ```
 
-The size of the font goes from 4 to 100, and each of the files has at most 64 KB.
+Its path starts at your home, or in the folder of the settings. Each of the two files has at most 64 KB.
 
-Shift Command , reads them again, for the shells that are open too. Sofya never writes in these files. It
-says which field is wrong, and goes on without that one.
+`Shift+Cmd+,` (`Ctrl+Shift+,` on Linux) reads them again, for the shells that are open too. Sofya never writes in them. If a field is
+wrong, it says which one and goes on without it.
