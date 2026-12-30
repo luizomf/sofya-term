@@ -257,3 +257,37 @@ fn only_the_app_where_they_typed_calls() {
     far::until("a key goes there, on another machine", || other.shown() == there, || format!("{:?}", other.shown()));
     assert_eq!(other.tabs(), shown, "in the tab that it had");
 }
+
+/// The machine is at the end, after the number, as in the panel: `-t` takes what's before it.
+#[test]
+fn a_window_with_a_name_there_is_called_by_its_address() {
+    let (mut app, machines) = App::with_machines("address", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_panes("a tab there", &[1, far(1, 1)]);
+    app.place(); // it's there
+    app.type_in("new -d -s garden");
+    app.type_in("neww -d -t garden");
+    far::until("two more", || machines[0].numbers() == [1, 2, 3], || format!("{:?}", machines[0].numbers()));
+    app.type_in("attach -t garden:2");
+    app.until_panes("in that one", &[1, far(1, 3)]);
+    app.place();
+    app.say("text sleep 1; printf '\\033]777;notify;Oven;Ready\\a'");
+    app.press("18 1", "command");
+    // What runs comes after that, and it may be the next one by then.
+    let call = format!("{}|Oven|garden:2 · box · ", far(1, 3));
+    let is_so = || app.called().iter().any(|called| called.starts_with(&call));
+    far::until("a program there", is_so, || format!("{:?}", app.called()));
+    app.place();
+    let printed = app.folder.join("printed");
+    let machines = app.folder.join("far");
+    app.say(&format!(
+        "text FAR={0} PATH={0}/bin:$PATH {SOFYA} --host box capture-pane -p -t garden:2 > {1} 2>&1",
+        machines.display(),
+        printed.display()
+    ));
+    let printed = || fs::read_to_string(&printed).unwrap_or_default();
+    far::until("the same window", || printed().contains("notify;Oven"), printed);
+}

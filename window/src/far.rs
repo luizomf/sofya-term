@@ -91,6 +91,13 @@ pub fn name(session: &str) -> &str {
     session.split_once(MARK).map_or(session, |(name, _)| name)
 }
 
+/// What a window is called wherever it's named: `home:1`, as `-t` takes it, and `home:1 · garden` if it's on another machine,
+/// where it's `sofya --host garden` that takes it.
+pub fn address(session: &str, number: usize, host: Option<&str>) -> String {
+    let host = host.map_or_default(|host| format!(" · {host}"));
+    format!("{}:{number}{host}", name(session))
+}
+
 /// The machine that this session is of. None for this one.
 pub fn machine_of_session(session: &str) -> Option<u32> {
     session.split_once(MARK)?.1.parse().ok()

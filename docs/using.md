@@ -387,8 +387,8 @@ The letters have to be in that order, with anything between them, and words in a
 back to the window where you were before. The name of a session alone goes to the window of it that you used last and
 that is awake, other than the one where you are.
 
-The windows of each machine that has a tab are in it too, under `garden · studio`: letters of the machine's name find them, and going to one goes to
-the tab of that machine. While there's no way there they're dim, as they were the last time, and nothing waits for them.
+The windows of each machine that has a tab are in it too, as `garden:1 · studio`: letters of the machine's name find them, and going to one goes to
+the tab of that machine. A notification calls them the same, and a command takes the two parts apart: `sofya --host studio capture-pane -t garden:1`. While there's no way there they're dim, as they were the last time, and nothing waits for them.
 
 An `ssh` window is found by the host where it goes too. A window that isn't found by those is found by its folder, by
 the last part of it: `docs` finds a window that is in `~/work/docs`, and shows the folder where its title goes. There

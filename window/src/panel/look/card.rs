@@ -2,9 +2,9 @@
 //! second for what goes on there, those that sleep in a line at the bottom, and what to do when a search finds nothing.
 
 use super::{
-    ASLEEP, BEFORE_SESSION, DIM, EDGE, FAINT, Frame, HOST_AT_MOST, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT,
-    PADDING, Shown, TITLE_OF_CHOSEN, border, chosen, ends, found, halfway, mark_of, on_panel, solid, tint, whole,
-    write_end, write_mark, write_text,
+    ASLEEP, BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
+    TITLE_OF_CHOSEN, border, chosen, found, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
+    write_mark, write_text,
 };
 use crate::{
     calls::Sign,
@@ -120,8 +120,7 @@ fn says(row: &Row) -> (&str, &[usize]) {
     }
 }
 
-/// `session:number · machine  name`, in one line. Of what doesn't fit the name goes first, then the end of the session's, and
-/// the number and the machine stay.
+/// `session:number · machine  name`, in one line. Of what doesn't fit the name goes first.
 fn names(
     group: &Group,
     row: &Row,
@@ -132,19 +131,8 @@ fn names(
 ) -> Vec<Mark> {
     let Entry { name, tells, .. } = &row.entry;
     let baseline = look.text.baseline(y, high);
-    let (session, host) = group.parts();
-    let (lit_session, lit_host) = group.lit_parts();
-    let digits = if row.entry.number == 0 { String::new() } else { format!(":{}", row.entry.digits()) };
-    let width = look.medium.width(&digits);
-    let of_host = look.text.width(&host).min((to - from) * HOST_AT_MOST);
-    let end = from + look.medium.width(session).min((to - from - width - of_host).max(0.0));
-    let mut marks = look.medium.start_lit(session, [from, end + 1.0], baseline, [color, found()], &lit_session);
-    let lit: Vec<_> = row.lit.number.iter().map(|place| place + 1).collect(); // after the colon
-    let end = if marks.is_empty() { end } else { end.min(ends(&marks)) }; // where it was cut
-    marks.extend(look.medium.start_lit(&digits, [end, end + width + 1.0], baseline, [color, found()], &lit));
-    let mut end = end + width;
-    marks.extend(look.text.start_lit(&host, [end, end + of_host + 1.0], baseline, [dim, found()], &lit_host));
-    end += of_host + look.far(BETWEEN);
+    let (mut marks, end) = write_address(group, row, [from, to], baseline, [color, dim], look);
+    let end = end + look.far(BETWEEN);
     if *tells && to - end > look.far(LEAST_NAME) {
         marks.extend(write_text(name, &row.lit.name, [end, to], baseline, [dim, found()], &mut look.text));
     }

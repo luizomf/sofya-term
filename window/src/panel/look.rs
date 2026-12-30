@@ -11,6 +11,7 @@ use super::rows::{Entry, Group, Item, Program, Row, Rows};
 use crate::{
     block::{self, GAP, RADIUS, border},
     calls::Sign,
+    far,
     font::Image,
     keys::HINTS,
     label::{Cut, Labels},
@@ -646,7 +647,7 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
     if let Some(mark) = mark_of(&row.entry, false).filter(|_| !is_folder) {
         marks.extend(write_mark(mark, left, [y, high], look));
     }
-    marks.extend(write_place(group, row, place, baseline, [color, ink], look));
+    marks.extend(write_address(group, row, place, baseline, [color, dim], look).0);
     marks.extend(write_text(name, &row.lit.name, named, baseline, [color, ink], &mut look.text));
     if !row.lit.folder.is_empty() {
         marks.extend(write_end(folder, &row.lit.folder, rest, baseline, [dim, ink], &mut look.text));
@@ -681,30 +682,29 @@ fn write_session(group: &Group, [from, to]: [f64; 2], baseline: i16, color: Rgb,
     marks
 }
 
-/// `session:number`. A long name is cut, and the number stays: it's what tells two windows apart.
-fn write_place(
+/// `session:number · machine`, and where it ends. Of what doesn't fit the end of the session's name goes: the number and the machine
+/// are what tells two windows apart.
+fn write_address(
     group: &Group,
     row: &Row,
     [from, to]: [f64; 2],
     baseline: i16,
-    colors: [Rgb; 2],
+    [color, dim]: [Rgb; 2],
     look: &mut Look,
-) -> Vec<Mark> {
-    if row.entry.number == 0 {
-        return look.medium.start_lit(&group.name, [from, to], baseline, colors, &group.lit);
-    }
-    let number = format!(":{}", row.entry.digits());
-    let end = to - look.text.width(&number);
-    let mut marks = look.medium.start_lit(&group.name, [from, end], baseline, colors, &group.lit);
-    let long = look.medium.width(&group.name);
-    let after = if long <= end - from {
-        from + long
-    } else {
-        marks.last().map_or(from, |last| f64::from(last.at[0]) + f64::from(last.size[0]) + 1.0)
-    };
+) -> (Vec<Mark>, f64) {
+    let (session, host) = group.parts();
+    let (lit_session, lit_host) = group.lit_parts();
+    let digits = if row.entry.number == 0 { String::new() } else { format!(":{}", row.entry.digits()) };
+    let width = look.medium.width(&digits);
+    let of_host = look.text.width(&host).min((to - from) * HOST_AT_MOST);
+    let end = from + look.medium.width(session).min((to - from - width - of_host).max(0.0));
+    let mut marks = look.medium.start_lit(session, [from, end + 1.0], baseline, [color, found()], &lit_session);
     let lit: Vec<_> = row.lit.number.iter().map(|place| place + 1).collect(); // after the colon
-    marks.extend(look.text.start_lit(&number, [after, to + 1.0], baseline, colors, &lit));
-    marks
+    let end = if marks.is_empty() { end } else { end.min(ends(&marks)) }; // where it was cut
+    marks.extend(look.medium.start_lit(&digits, [end, end + width + 1.0], baseline, [color, found()], &lit));
+    let end = end + width;
+    marks.extend(look.text.start_lit(&host, [end, end + of_host + 1.0], baseline, [dim, found()], &lit_host));
+    (marks, end + of_host)
 }
 
 /// The same as `start_lit`, but a path that doesn't fit loses its start: its last part says which one it is.
@@ -791,6 +791,14 @@ fn window_in_line(
     marks
 }
 
+/// What the window that's chosen is called, in one line.
+fn called(group: &Group, row: &Row) -> String {
+    let Entry { number, name, .. } = &row.entry;
+    // Nobody would know what `zsh:1` is.
+    let address = || far::address(group.parts().0, *number, group.host.as_deref());
+    if *number == 0 { format!("{} · {name}", group.name) } else { address() }
+}
+
 fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
     let [left, _, width, _] = frame.area;
     let [top, bottom] = frame.foot;
@@ -815,12 +823,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
             right = start - look.far(gap);
         }
     }
-    let place = shown.place.clone().or_else(|| {
-        let (group, row) = shown.rows.chosen()?;
-        let Entry { number, name, .. } = &row.entry;
-        // Nobody would know what `zsh:1` is.
-        Some(if *number == 0 { format!("{} · {name}", group.name) } else { format!("{}:{number}", group.name) })
-    });
+    let place = shown.place.clone().or_else(|| shown.rows.chosen().map(|(group, row)| called(group, row)));
     let Some(place) = place.filter(|_| shown.field.typing) else { return };
     // Enter is in the column of the marks, and where it goes starts with the names.
     let column = left + look.px(PADDING[0]);
@@ -1304,6 +1307,38 @@ mod tests {
         rows.follow(vec![Session { key: "0".into(), name, host, entries }]);
         rows.sort();
         rows
+    }
+
+    /// The foot says where Enter goes as the row does, in both panels: `notes:1 · attic`, with the machine at the end.
+    #[test]
+    fn a_window_of_another_machine_has_one_address() {
+        let mut look = Look::new(1.0);
+        let (name, host) = ("notes · attic".to_owned(), Some("attic".to_owned()));
+        let entries = vec![Entry { pane: 1, number: 1, ..Entry::default() }];
+        for beside in [false, true] {
+            let mut rows = Rows::default();
+            rows.set_beside(beside);
+            rows.follow(vec![Session {
+                key: "0".into(),
+                name: name.clone(),
+                host: host.clone(),
+                entries: entries.clone(),
+            }]);
+            rows.look_for("notes");
+            let (group, row) = rows.chosen().unwrap();
+            let area = [0, 0, 800, 40];
+            let in_row = if beside {
+                card::line(group, row, area, false, &mut look)
+            } else {
+                window_row(group, row, area, false, &mut look)
+            };
+            // By its height: how wide a letter is depends on where it falls. A digit is higher.
+            let last = |marks: &[Mark]| marks.last().unwrap().size[1];
+            let wanted = look.text.start("attic", [0.0, 200.0], 20, tint(1.0));
+            assert_eq!(last(&in_row), last(&wanted), "{beside}");
+
+            assert_eq!(called(group, row), "notes:1 · attic", "in the foot");
+        }
     }
 
     #[test]

@@ -122,10 +122,12 @@ impl App {
         if let Some(status) = self.list.status(pane.number) {
             view.note(status);
         }
-        let named = || format!("{}:{} · {}", far::name(&pane.session), index(&panes, pane), view.label());
-        let place = if is_plain(&panes, &pane.session) { view.place() } else { named() };
-        let place =
-            self.list.known(pane.number).map_or_else(|| place.clone(), |known| format!("{place} · {}", known.host));
+        let host = self.list.known(pane.number).map(|known| known.host);
+        let place = if is_plain(&panes, &pane.session) {
+            view.place() + &host.map_or_default(|host| format!(" · {host}"))
+        } else {
+            format!("{} · {}", far::address(&pane.session, index(&panes, pane), host.as_deref()), view.label())
+        };
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
     }

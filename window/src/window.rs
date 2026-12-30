@@ -872,7 +872,8 @@ impl TerminalWindow {
         if self.focus == Focus::New || !view.limiter.may_say(&what, Instant::now()) {
             return;
         }
-        let place = if is_plain { view.place() } else { format!("{} · {}", far::name(session), view.label()) };
+        let address = || far::address(session, index + 1, view.host());
+        let place = if is_plain { view.place() } else { format!("{} · {}", address(), view.label()) };
         let own = view.own_title().unwrap_or(&place);
         // Which window it was says more than nothing, and is said once.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
