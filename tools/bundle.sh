@@ -2,7 +2,7 @@
 # Make target/Sofya.app, to open from the Dock or the Finder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
+command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
 tools/build.sh
 tools/kits.sh
 # Made beside the last one, which may be running, and takes its place when it's whole.

@@ -3,7 +3,7 @@
 # LICENSES is the folder where that system has those of a package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
+command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
 tools/build.sh -p sofya -p sofya-server
 tools/kits.sh
 name=io.github.luizomf.sofya-term

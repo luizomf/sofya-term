@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v zig > /dev/null || { echo "zig isn't here: the README says which one" >&2; exit 1; }
-command -v cargo-about > /dev/null || { echo "cargo-about isn't here: run just setup" >&2; exit 1; }
+command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
 commit() { git describe --always --dirty --exclude='*' 2> /dev/null || true; }
 SOFYA_COMMIT=$(commit)
 export SOFYA_COMMIT
@@ -40,7 +40,9 @@ for kind in x86_64 aarch64; do
   # Nor what only a Mac knows of a file.
   COPYFILE_DISABLE=1 tar -c --format ustar --numeric-owner "${owner[@]}" -C $new/$kind sofya sofya-server | gzip -9n > $new/$kind.tar.gz
   rm -r ${new:?}/$kind
-  echo "$kind $(shasum -a 256 $new/$kind.tar.gz | cut -d ' ' -f 1)" >> $new/about
+  # Fedora has only the first of these, and a Mac may have only the second. By itself on its line, or `echo` would hide that it failed.
+  if command -v sha256sum > /dev/null; then sum=$(sha256sum $new/$kind.tar.gz); else sum=$(shasum -a 256 $new/$kind.tar.gz); fi
+  echo "$kind ${sum%% *}" >> $new/about
 done
 [[ $(commit) == "$SOFYA_COMMIT" ]] || { echo "it was $SOFYA_COMMIT when the build began, and is $(commit): build again" >&2; exit 1; }
 # Those of the app are for what a Mac has. What isn't a crate is in the folder `licenses`, for both.
