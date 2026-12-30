@@ -409,6 +409,38 @@ fn a_session_that_another_window_of_the_app_shows_gets_the_keyboard() {
     until("it's in front", || which() == "another", which);
 }
 
+/// They would come between it and its user, whose Enter would be for a shell behind it.
+#[test]
+fn what_comes_while_the_app_asks_whether_to_quit_leaves_the_keyboard_to_the_question() {
+    let (mut app, there, [here, home]) = open("asking");
+    app.press("18 1", "command");
+    app.keep_busy();
+    app.press("19 2", "command");
+    assert_eq!(app.place(), there.home());
+    let held = Held::new(&app);
+    app.say("focus");
+    app.press("45 n", "command");
+    app.say("keys echo");
+    app.press("18 1", "command");
+    app.press("19 2", "command");
+    app.open_tab();
+    app.until_composing("no", "all that"); // the app did all of it
+    let [keeps, asked, raised] = ["keeps", "asked", "raised"].map(|name| app.folder.join(name));
+    fs::write(&keeps, "").unwrap();
+    let _ = fs::remove_file(&raised); // there may be none
+    app.say("quit");
+    until("it asks", || asked.exists(), String::new);
+    drop(held);
+    there.until_awake("they began", &[1, 2, 3]);
+    app.run(&["attach", "-t", "%1"]); // from another terminal
+    thread::sleep(Duration::from_millis(500));
+    assert!(!raised.exists(), "a window took the keyboard");
+    fs::remove_file(&keeps).unwrap();
+    app.until_there_are(4);
+    assert_eq!(app.shown(), Some(far(1, 1)), "where they were");
+    assert!(app.tabs().starts_with(&[here, home]));
+}
+
 /// The question would take the rest of the line, and its Enter is a yes.
 #[test]
 fn a_question_about_a_paste_that_comes_late_is_not_asked() {

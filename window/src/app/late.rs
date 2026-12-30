@@ -1,13 +1,14 @@
 //! What comes late: a window that another machine began, or one that a command wants to show. Its user may be doing something
 //! else by then, and the end of a line would run where they never looked. So it comes to the front only for who still waits for
-//! it. For anybody else it takes its place among the tabs, with a mark, and the keyboard stays where it is.
+//! it. For anybody else it takes its place among the tabs, with a mark, and the keyboard stays where it is. While a question of the
+//! app is open that has the keyboard, whatever they wait for: behind it an Enter would be for a shell.
 
 use std::time::Instant;
 
 use winit::event_loop::ActiveEventLoop;
 
 use super::{App, Outcome, SavedTab, Tab, TerminalWindow};
-use crate::notice;
+use crate::{notice, system};
 
 /// How a window comes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,7 +57,7 @@ impl App {
     pub(super) fn arrival_since(&self, Asked { when, here }: Asked) -> Arrival {
         let went_on = self.windows.iter().any(|window| window.acted() > when);
         let left = here && !self.windows.iter().any(TerminalWindow::is_focused);
-        if went_on || left { Arrival::Aside } else { Arrival::Raised }
+        if went_on || left || system::is_asking() { Arrival::Aside } else { Arrival::Raised }
     }
 
     /// The same for what a command asks for, from the pane `from` if it says so. Nobody knows when its user ran it: a script may
@@ -65,6 +66,7 @@ impl App {
         let from = from.filter(|from| self.tabs().any(|tab| tab.has(*from)));
         let Some(window) = self.used() else { return Arrival::Raised };
         match from {
+            _ if system::is_asking() => Arrival::Aside,
             // From another app, where they typed it.
             None if !window.is_focused() => Arrival::Raised,
             _ if !window.is_at_rest() => Arrival::Aside,

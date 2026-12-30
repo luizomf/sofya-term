@@ -19,6 +19,7 @@ use crate::{
     far::{self, Far, NoWay, Told, machine_of},
     notice::{self, Notice},
     quit::may_end,
+    system,
     tab::{AppEvent, Tab},
     view::View,
 };
@@ -217,7 +218,9 @@ impl App {
                 let ended = self.windows.iter_mut().find_map(|window| Some((window.id(), window.end_wait(id)?)));
                 let is_used = |window| self.used().is_some_and(|used| used.id() == window);
                 let arrival = match &ended {
-                    Some((window, ended)) if ended.is_awaited && is_used(*window) => Arrival::InFront,
+                    Some((window, ended)) if ended.is_awaited && is_used(*window) && !system::is_asking() => {
+                        Arrival::InFront
+                    }
                     Some(_) => Arrival::Aside,
                     None => self.arrival_of(&wait),
                 };

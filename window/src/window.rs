@@ -825,7 +825,7 @@ impl TerminalWindow {
             }
             News::Notice(notice) if !here => self.pass_on(at, &notice),
             // They went on with something else, where the question would take what they type, and its Enter is a yes.
-            News::Risky(_) if !shows || !view.was_pasted_since(self.acted) => {
+            News::Risky(_) if !shows || !view.was_pasted_since(self.acted) || system::is_asking() => {
                 let why =
                     "each line would have run as a command, and you went on before Sofya could ask: paste it again";
                 self.notices.push(notice::aside("Nothing was pasted", why));

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     far::{Far, machine_of},
     missing::Missing,
+    system,
     tab::Tab,
 };
 
@@ -157,7 +158,7 @@ impl App {
         }
         let waits =
             self.used().is_some_and(|window| window.view().pane.number == asker.from && window.is_in_terminal());
-        if waits { Arrival::InFront } else { Arrival::Aside }
+        if waits && !system::is_asking() { Arrival::InFront } else { Arrival::Aside }
     }
 
     /// What shows is out of sight no more, however its user came back to it.

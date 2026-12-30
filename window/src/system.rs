@@ -17,7 +17,7 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-pub use sofya_app::{Question, ask, ask_first, untouched, watch_keys, when_it_wakes, when_opened_again};
+pub use sofya_app::{Question, ask, ask_first, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again};
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
 pub use sofya_notify::{notify, when_clicked};

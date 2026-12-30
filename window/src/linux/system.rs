@@ -22,6 +22,7 @@ use std::{
     process::{Command, ExitStatus, Output, Stdio},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicUsize, Ordering::Relaxed},
         mpsc::{SendError, sync_channel},
     },
     thread,
@@ -322,13 +323,23 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     }
 }
 
+/// How many boxes wait for an answer.
+static ASKING: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether one does.
+pub fn is_asking() -> bool {
+    ASKING.load(Relaxed) > 0
+}
+
 /// What the box says of the first of these two that is here, the one of this desktop before the other, and whether it's KDE's.
 fn first_here(kde: Command, gnome: Command) -> Option<(bool, Output)> {
     let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
     let boxes = if is_kde { [(true, kde), (false, gnome)] } else { [(false, gnome), (true, kde)] };
     let mut answers =
         boxes.into_iter().filter_map(|(is_kde, mut one)| Some((is_kde, sofya_kernel::output(&mut one).ok()?)));
+    ASKING.fetch_add(1, Relaxed);
     let answer = answers.next();
+    ASKING.fetch_sub(1, Relaxed);
     if answer.is_none() {
         show_error("Nothing was done: to ask first, Sofya needs kdialog or zenity.");
     }

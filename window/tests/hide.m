@@ -14,6 +14,7 @@
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here, and `blur`
 // that another app does. Of a window that asks to be in front a file, `raised`, says whether it's the `first`,
 // which is where all of this is typed, or `another`.
+// With a file `keeps` a question waits until that goes, and then the answer is the last one, which is Cancel.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
@@ -265,6 +266,7 @@ __attribute__((constructor)) static void start(void) {
     NSString *asked = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"asked"];
     NSString *leave = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"leave"];
     NSString *enter = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"enter"];
+    NSString *keeps = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"keeps"];
     void (^nothing)(id) = ^(id window) {};
     void (^nothing_for)(id, id) = ^(id window, id sender) {};
     NSString *raised = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"raised"];
@@ -286,6 +288,12 @@ __attribute__((constructor)) static void start(void) {
             if ([one.keyEquivalent isEqual:@"\r"] && !(one.keyEquivalentModifierMask & NSEventModifierFlagCommand))
                 [one.title writeToFile:enter atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         [[alert messageText] writeToFile:asked atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        BOOL waits = NO;
+        while (access(keeps.fileSystemRepresentation, F_OK) == 0) {
+            waits = YES;
+            [NSRunLoop.currentRunLoop runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+        if (waits) return NSAlertFirstButtonReturn + (NSInteger)alert.buttons.count - 1;
         return access(leave.fileSystemRepresentation, F_OK) == 0 ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
     });
     // It takes a bundle to have notifications, and here there's none.

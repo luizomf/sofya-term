@@ -97,7 +97,7 @@ terminal, a tmux, a script.
 What you type stays where you are. A window that takes its time to come, from [another machine](#other-machines) or from a script, comes to the
 front only if you still wait for it: you typed nothing since, and are in the tab where you asked for it. If you went on with something else, it
 takes its place among the tabs with a 🔔, and shows when you go there. One that you wanted in a window of its own is a tab then too. If it
-never comes, a notification says why.
+never comes, a notification says why. While Sofya asks you something, such as whether to quit, nothing that comes takes the keyboard from the question.
 
 Control B `d` leaves the session for the prompt where you typed that, however many sessions the tab went through since. A
 tab that never was a terminal, or whose terminal ended, gets a new one in the same folder. The session goes on.

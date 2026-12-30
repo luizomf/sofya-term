@@ -122,6 +122,12 @@ fn with_command(flags: Flags) -> Option<bool> {
     (held.difference(Flags::Shift) == Flags::Command).then_some(shift)
 }
 
+/// Whether a question of this app is open, or about to be.
+#[must_use]
+pub fn is_asking() -> bool {
+    ASKING.load(Relaxed) || question::is_open()
+}
+
 /// Gives the delegate a method that it doesn't have. `types` is what it returns and takes.
 fn add(selector: Sel, method: Imp, types: &CStr) -> bool {
     let Some(main) = MainThreadMarker::new() else { return false };

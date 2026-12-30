@@ -77,7 +77,7 @@ fn alert(main: MainThreadMarker, question: &str, details: &str, answers: &[&str]
 }
 
 fn show(main: MainThreadMarker, alert: &NSAlert) -> NSModalResponse {
-    OPEN.store(true, Relaxed);
+    let before = OPEN.swap(true, Relaxed);
     let answer = loop {
         // The Dock tells an app to quit without bringing it to the front, and nobody would see this.
         #[expect(deprecated, reason = "what came after it only asks, and may hear no")]
@@ -87,7 +87,7 @@ fn show(main: MainThreadMarker, alert: &NSAlert) -> NSModalResponse {
             break answer;
         }
     };
-    OPEN.store(false, Relaxed);
+    OPEN.store(before, Relaxed); // one may be over another
     answer
 }
 
