@@ -23,10 +23,10 @@ mod target;
 pub mod text;
 
 pub use conversation::{Agent, Conversation};
-pub use list::{List, Pane, current, entry, index, last, replace, session, sessions};
+pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions};
 pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, is_installed, listen, make_private, own_program, state};
 pub use plain::{SHELLS, gives_way, is_plain};
-pub use servers::Start;
+pub use servers::{Start, is_spent};
 pub use target::{address, find, find_beside, find_from, only_session};

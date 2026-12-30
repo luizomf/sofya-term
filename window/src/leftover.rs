@@ -94,6 +94,10 @@ impl Leftovers {
         self.endings.retain(|ending| !ending.thread.is_finished());
         // Another machine does it by itself, and has to be told while there's still a way to it, or as soon as there's one again.
         if machine_of(pane).is_some() {
+            // One that it says it hasn't any more is no tab that somebody closed. It may have been wrong, and would end it.
+            if !list.is_there(pane) {
+                return;
+            }
             let told = if asleep_too { list.close_plain(pane) } else { list.end_plain(pane) };
             if let Err(error) = told {
                 eprintln!("a shell stays there, though its tab is closed: {error}");

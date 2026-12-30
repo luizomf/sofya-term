@@ -49,12 +49,15 @@ impl From<List> for Shells {
 }
 
 impl Shells {
-    pub fn new(here: List, tell: impl Fn(Told) + Send + Sync + 'static) -> Self {
-        let far = Far::new(&here, tell);
-        let far = far.inspect_err(|error| eprintln!("no other machine can be shown: {error}")).ok();
-        let visited = here.read().into_iter().flatten().map(|pane| pane.visited);
-        let visited = visited.chain(far.as_ref().map(Far::last_visit)).max().unwrap_or(0);
-        Self { far, visited: Arc::new(visited.into()), ..here.into() }
+    /// Without the other machines nobody would know which tabs were of them, and the app would write down that there are none.
+    ///
+    /// # Errors
+    /// When what's known of them can't be read, or the list.
+    pub fn new(here: List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
+        let far = Far::new(&here, tell)?;
+        let visited = here.read()?.into_iter().map(|pane| pane.visited);
+        let visited = visited.chain([far.last_visit()]).max().unwrap_or(0);
+        Ok(Self { far: Some(far), visited: Arc::new(visited.into()), ..here.into() })
     }
 
     /// When somebody goes to a window now, in milliseconds since 1970: later than any time before, for the windows of every
@@ -191,15 +194,22 @@ impl Shells {
         Self { here: self.here.without_waiting(), ..self.clone() }
     }
 
+    /// One of here counts as awake while nobody can tell: see `List::is_awake`.
     pub fn is_awake(&self, pane: u32) -> bool {
         match machine_of(pane) {
-            None => self.here.process(pane).is_some(),
+            None => self.here.is_awake(pane),
             Some(_) => self.known(pane).is_some_and(|known| known.awake),
         }
     }
 
-    pub fn is_damaged(&self, pane: u32) -> bool {
-        machine_of(pane).is_none() && self.here.is_damaged(pane)
+    /// Whether one that isn't in what was read ended: see `List::is_gone`. What another machine said last is all that there is.
+    pub fn is_gone(&self, pane: u32) -> bool {
+        machine_of(pane).is_some() || self.here.is_gone(pane)
+    }
+
+    /// Whether the machine of this one still says that it has it.
+    pub fn is_there(&self, pane: u32) -> bool {
+        self.far.as_ref().is_some_and(|far| far.is_there(pane))
     }
 
     /// Notes that somebody is in this one now, as soon as nobody else changes the list. With no way to its machine nobody is.
@@ -306,7 +316,7 @@ impl Shells {
 
     /// How a shell here is, if it says so in time.
     pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
-        machine_of(pane).is_none().then(|| self.here.status_within(pane, patience)).flatten()
+        machine_of(pane).is_none().then(|| self.here.status_within(pane, patience).ok()).flatten().flatten()
     }
 
     /// See `List::is_new`. Nobody knows that of one on another machine.
@@ -336,8 +346,8 @@ impl Shells {
             return if goes { self.link_far(pane, frame, tell).map(Some) } else { Ok(None) };
         }
         let Some(stream) = self.here.knock(pane)? else { return Ok(None) };
-        let Some(version) = self.here.version(pane) else {
-            let end = self.here.how_to_end(pane);
+        let Some(version) = self.here.version(pane)? else {
+            let end = self.here.how_to_end(pane)?;
             return Err(format!("it's from another version of Sofya. To end it, and what runs in it: {end}").into());
         };
         Link::open(stream, version, frame, tell).map(Some)

@@ -82,7 +82,7 @@ fn whoever_wants_a_far_tab_back_with_no_window_and_no_way_has_a_window_of_here()
 fn a_far_tab_on_its_way_back_when_the_app_quits_can_still_be_brought_back() {
     let (mut app, there, [here, home]) = open("quits");
     app.keep_busy();
-    let server = there.list.process(1);
+    let server = there.list.process(1).unwrap();
     app.close_tab();
     app.until_tabs("closed", &[&here]);
     app.open_again(); // and nobody goes to that machine
@@ -102,7 +102,7 @@ fn a_far_tab_on_its_way_back_when_the_app_quits_can_still_be_brought_back() {
     assert_eq!(app.tabs(), [&*here]);
     app.reopen_tab();
     app.until_tabs("back", &[&here, &home]);
-    assert_eq!((there.numbers(), there.list.process(1)), (vec![1], server), "with what ran in it");
+    assert_eq!((there.numbers(), there.list.process(1).unwrap()), (vec![1], server), "with what ran in it");
 }
 
 /// It says that it began one, and not which. What was closed is there for another try.

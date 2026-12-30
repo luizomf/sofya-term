@@ -82,7 +82,7 @@ fn run() -> Outcome<()> {
     if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
         return Ok(()); // another one got here first, and will do
     }
-    if !list.has(pane) {
+    if !list.has(pane)? {
         // Of what's here now, which nobody would take away.
         let _ = (fs::remove_file(&place.lock), fs::remove_file(&place.log));
         return Err(format!("there's no pane %{pane}").into()); // and nobody would find its shell

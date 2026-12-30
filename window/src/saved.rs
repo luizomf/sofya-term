@@ -3,7 +3,8 @@
 
 use std::{
     collections::HashSet,
-    fs::{self, File},
+    fs::{self, File, TryLockError},
+    io,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -158,8 +159,14 @@ pub struct Saved {
 
 impl Saved {
     /// None when there's no such file, or nobody can tell what it says.
-    pub fn read(list: &List) -> Option<Self> {
-        serde_json::from_slice(&fs::read(path(list)).ok()?).ok()
+    ///
+    /// # Errors
+    /// When it can't be read. Whoever takes that for nothing writes it down.
+    pub fn read(list: &List) -> io::Result<Option<Self>> {
+        match fs::read(path(list)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => Ok(serde_json::from_slice(&read?).ok()),
+        }
     }
 
     /// How things begin: each tab with a pane that is there and in one place only, the closed ones back where
@@ -245,7 +252,10 @@ impl Keeper {
         let path = path(list);
         let lock = File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
         let end = Instant::now() + PATIENCE;
-        while lock.try_lock().is_err() {
+        while let Err(error) = lock.try_lock() {
+            if let TryLockError::Error(error) = error {
+                return Err(error.into());
+            }
             if Instant::now() > end {
                 return Ok(None);
             }
@@ -363,7 +373,7 @@ mod tests {
     fn one_app_writes_at_a_time_and_what_is_written_reads_the_same() {
         let folder = Folder::new();
         let list = List::at(&folder).unwrap();
-        assert_eq!(Saved::read(&list), None);
+        assert_eq!(Saved::read(&list).unwrap(), None);
         let mut keeper = Keeper::take(&list).unwrap().unwrap();
         assert!(Keeper::take(&list).unwrap().is_none());
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
@@ -371,13 +381,13 @@ mod tests {
         window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true });
         let saved = Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }] };
         keeper.save(&saved).unwrap();
-        assert_eq!(Saved::read(&list), Some(saved));
+        assert_eq!(Saved::read(&list).unwrap(), Some(saved));
         drop(keeper);
         assert!(Keeper::take(&list).unwrap().is_some());
         fs::write(list.state().join("windows.json"), "{\"windows\": [{}").unwrap();
-        assert_eq!(Saved::read(&list), None);
+        assert_eq!(Saved::read(&list).unwrap(), None);
         fs::write(list.state().join("windows.json"), "{\"later\": 1, \"windows\": [{\"tabs\": []}]}").unwrap();
-        assert_eq!(Saved::read(&list).unwrap().windows.len(), 1, "from a build that keeps more");
+        assert_eq!(Saved::read(&list).unwrap().unwrap().windows.len(), 1, "from a build that keeps more");
     }
 
     #[test]

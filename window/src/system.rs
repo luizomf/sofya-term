@@ -17,12 +17,12 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-pub use sofya_app::{Question, ask, ask_first, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again};
+pub use sofya_app::{Question, ask_first, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again};
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
 pub use sofya_notify::{notify, when_clicked};
 
-use crate::{Outcome, open::Target, painter::Gpu, settings, tab::AppEvent};
+use crate::{Outcome, open::Target, painter::Gpu, reserve, settings, tab::AppEvent};
 
 /// What to call this machine.
 pub const MACHINE: &str = "this Mac";
@@ -222,8 +222,13 @@ fn arguments(target: Target) -> Vec<OsString> {
 pub fn show_error(error: &str) {
     if std::env::current_exe().is_ok_and(|path| path.components().any(|part| part.as_os_str() == "Contents")) {
         let script = "on run argv\ndisplay alert \"Sofya\" message (item 1 of argv)\nend run";
-        let _ = sofya_kernel::start(Command::new("/usr/bin/osascript").args(["-e", script, error]));
+        let _ = reserve::with(|| sofya_kernel::start(Command::new("/usr/bin/osascript").args(["-e", script, error])));
     }
+}
+
+/// Asks, and waits for one of these answers. Enter is the first, and Escape none of them.
+pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
+    reserve::with(|| sofya_app::ask(question, details, answers))
 }
 
 /// Asks, and whether the answer is yes. The app stops for it here. Where it can't, that's a no for now, and `later` is
@@ -235,7 +240,7 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
 
 /// Asks something that comes by itself, maybe in the middle of what its user types, so Enter is a no. `tell` gets whether it's a yes.
 pub fn offer(question: &str, details: &str, yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
-    tell(sofya_app::offer(question, details, yes));
+    tell(reserve::with(|| sofya_app::offer(question, details, yes)));
 }
 
 /// The window's own, which shows through the bar.

@@ -11,7 +11,7 @@ use super::*;
 fn a_window_that_hangs_is_awake_for_another_machine_and_says_the_rest_once_it_goes_on() {
     let home = Home::new("hung");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
-    let server = Pid::from_raw(home.list.process(1).unwrap().try_into().unwrap()).unwrap();
+    let server = Pid::from_raw(home.list.process(1).unwrap().unwrap().try_into().unwrap()).unwrap();
     // Not while it changes the list, or that would wait for it too.
     let stop = |_: &mut [Pane]| {
         kill_process(server, Signal::STOP).unwrap();

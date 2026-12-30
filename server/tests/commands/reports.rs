@@ -104,13 +104,13 @@ fn when_something_was_last_printed_can_be_asked() {
     let before = since_1970();
     let pane = home.open(&["/bin/sh", "-c", "echo ready; read -r _; echo more; sleep 60"]);
     home.wait_to_see(pane, "ready");
-    let first = home.list.printed(pane).unwrap();
+    let first = home.list.printed(pane).unwrap().unwrap();
     assert!((before..=since_1970()).contains(&first), "{first}");
     thread::sleep(Duration::from_millis(300));
-    assert_eq!(home.list.printed(pane), Some(first), "to ask prints nothing");
+    assert_eq!(home.list.printed(pane).unwrap(), Some(first), "to ask prints nothing");
     let before = since_1970();
     home.talk(pane).write(Typing { awaited: false, ..line_of("go") });
     home.wait_to_see(pane, "more");
-    let last = home.list.printed(pane).unwrap();
+    let last = home.list.printed(pane).unwrap().unwrap();
     assert!((before..=since_1970()).contains(&last), "{last}");
 }

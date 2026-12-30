@@ -261,7 +261,7 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
     };
     assert!(status.success(), "so that whoever was starting it tries again");
     while looks.hear().is_some() {}
-    assert!(left.list.has(7) && left.list.knock(7).unwrap().is_none() && !left.home.join("began").exists());
+    assert!(left.list.has(7).unwrap() && left.list.knock(7).unwrap().is_none() && !left.home.join("began").exists());
     thread::sleep(Duration::from_secs(1));
     window.ask(&attach());
     window.see("ready"); // this one was there all the time

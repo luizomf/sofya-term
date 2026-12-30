@@ -124,7 +124,7 @@ fn a_tab_that_closes_and_an_app_that_quits_leave_no_ssh_behind() {
     app.until_panes("there again", &[far(1, 2)]);
     app.until_seen("out of sight", &[], &[1]);
     app.quit();
-    assert_eq!(app.list.process(1), None, "it was asked nothing about that ssh");
+    assert_eq!(app.list.process(1).unwrap(), None, "it was asked nothing about that ssh");
     app.process = App::start(&app.folder);
     app.until_panes("the tab is still of that machine", &[far(1, 2)]);
     assert_eq!(app.place(), there.home());

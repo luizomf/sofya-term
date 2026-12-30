@@ -64,7 +64,7 @@ fn a_tab_whose_server_is_slow_to_say_that_nobody_shows_it_goes_once_it_does() {
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(3)); // it's new no more
-    let server = app.list.process(2).unwrap();
+    let server = app.list.process(2).unwrap().unwrap();
     signal("-STOP", server);
     app.close_tab();
     app.until_panes("closed", &[1]);
@@ -82,7 +82,7 @@ fn a_command_that_ran_when_its_tab_closed_keeps_its_window_though_its_server_is_
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(3)); // it's new no more
     app.keep_busy_for("3");
-    let server = app.list.process(2).unwrap();
+    let server = app.list.process(2).unwrap().unwrap();
     signal("-STOP", server);
     app.close_tab();
     app.until_panes("closed", &[1]);
@@ -100,7 +100,7 @@ fn a_line_typed_into_a_shell_that_has_yet_to_read_it_runs_though_its_tab_closed(
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(3)); // it's new no more
-    let shell = app.list.process(2).and_then(sofya_kernel::child).unwrap();
+    let shell = app.list.process(2).unwrap().and_then(sofya_kernel::child).unwrap();
     let ran = app.folder.join("ran");
     signal("-STOP", shell);
     app.say(&format!("text : > {}", ran.display()));
@@ -184,17 +184,21 @@ fn a_window_on_the_way_to_a_third_machine_stays_when_the_app_of_the_second_opens
     let covered = || there.list.read().unwrap().iter().map(|pane| (pane.number, pane.covered)).collect::<Vec<_>>();
     until("the one on the way is out of sight there", || covered() == [(1, true)], || format!("{:?}", covered()));
     until("and that machine knows that it has a tab", || there.list.has_tab(1).unwrap(), String::new);
-    let way = there.list.process(1);
+    let way = there.list.process(1).unwrap();
     assert!(way.is_some());
 
     let mut other = there.open_app();
     until("the app of the second is there", || there.numbers().len() > 1, || format!("{:?}", there.numbers()));
     thread::sleep(Duration::from_secs(2)); // longer than it takes to go
-    assert_eq!((there.list.process(1), covered()[0]), (way, (1, true)), "its ssh goes on, and its tab is elsewhere");
+    assert_eq!(
+        (there.list.process(1).unwrap(), covered()[0]),
+        (way, (1, true)),
+        "its ssh goes on, and its tab is elsewhere"
+    );
     // Whoever quits there is asked about it, as about anything that runs, and leaves it. With nothing to ask it would sleep.
     fs::write(there.home().parent().unwrap().join("state/leave"), "").unwrap();
     other.quit();
-    assert_eq!((there.list.process(1), covered()[0]), (way, (1, true)), "and it goes on");
+    assert_eq!((there.list.process(1).unwrap(), covered()[0]), (way, (1, true)), "and it goes on");
 
     app.press("11 b", "control");
     app.press("2 d", "");

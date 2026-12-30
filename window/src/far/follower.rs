@@ -57,8 +57,11 @@ pub fn keep(far: Far, machine: &mut Machine) {
     let Ok((nudge, nudged)) = pair() else { return };
     let (slot, way) = (machine.slot, machine.way.clone());
     let follower = Follower { far, way, nudged, id: Some(machine.id.clone()), turn: next() };
-    machine.reach = Reach { turn: follower.turn, nudge: Some(nudge), ..Reach::default() };
-    let _ = thread::Builder::new().name("machine".into()).spawn(move || follower.follow(slot, None));
+    let turn = follower.turn;
+    // It waits for whoever has the machine now.
+    if thread::Builder::new().name("machine".into()).spawn(move || follower.follow(slot, None)).is_ok() {
+        machine.reach = Reach { turn, nudge: Some(nudge), ..Reach::default() };
+    }
 }
 
 /// Goes to one that nobody may know, and follows it if nobody does.

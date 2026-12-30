@@ -537,7 +537,7 @@ impl TerminalWindow {
         let view = self.view_mut();
         view.attach(grid);
         view.learn(&list);
-        if view.is_awake() {
+        if view.is_reached() {
             if focused {
                 view.send(&Request::Focus(true));
             }
@@ -615,7 +615,7 @@ impl TerminalWindow {
         let saved = self.saved();
         let mut stays = true;
         for tab in &mut self.tabs {
-            let same = tab.follow(panes, |pane| self.list.is_damaged(pane));
+            let same = tab.follow(panes, |pane| !self.list.is_gone(pane));
             if tab.views.is_empty()
                 && let Some(other) = back(tab).and_then(|other| Tab::new(&other, panes))
             {

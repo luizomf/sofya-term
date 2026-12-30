@@ -38,8 +38,8 @@ pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
 use respawn::respawn_window;
 use sofya_panes::text::quote;
 use sofya_panes::{
-    List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session, gives_way,
-    is_plain, last, name_after, only_session, readable, session, sessions,
+    Damage, List, Pane, Start, address, check_session, current, entry, find, find_beside, find_from, free_session,
+    gives_way, is_plain, last, name_after, only_session, readable, session, sessions,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -418,16 +418,32 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     let panes = in_sight(list.read()?);
     if let Some(format) = format {
         let current = sessions(&panes).into_iter().filter_map(|name| current(&panes, name));
-        return say(current.map(|pane| format.say(list, &panes, pane)));
+        return say_all(current.map(|pane| format.say(list, &panes, pane)));
     }
     let line = |name| {
-        let all = session(&panes, name).count();
-        let awake: Vec<_> = session(&panes, name).filter_map(|pane| list.status(pane.number)).collect();
+        let (mut all, mut awake, mut is_shown) = (0, 0, false);
+        for pane in session(&panes, name) {
+            all += 1;
+            awake += usize::from(list.process(pane.number)?.is_some());
+            is_shown |= answered(list.status(pane.number))?.is_some_and(|status| status.shown);
+        }
         let windows = if all == 1 { "window" } else { "windows" };
-        let shown = if awake.iter().any(|status| status.shown) { " (attached)" } else { "" };
-        format!("{name}: {all} {windows}, {} awake{shown}", awake.len())
+        Ok(format!("{name}: {all} {windows}, {awake} awake{}", if is_shown { " (attached)" } else { "" }))
     };
-    say(sessions(&panes).into_iter().map(line))
+    say_all(sessions(&panes).into_iter().map(line))
+}
+
+/// The same as `say`, or why nobody can tell what one of them is.
+fn say_all(lines: impl Iterator<Item = io::Result<String>>) -> Done {
+    say(lines.collect::<io::Result<Vec<_>>>()?)
+}
+
+/// What a server said. None for one that hangs too: it's awake, and says nothing more.
+fn answered<T>(said: io::Result<Option<T>>) -> io::Result<Option<T>> {
+    match said {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        said => said,
+    }
 }
 
 /// Without those that their user can't see in the app either, unless one is asked for.
@@ -443,7 +459,7 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
     let only = if all { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
     // One that can't be read may be of this session too.
     let wanted = |pane: &&Pane| pane.damage.is_some() || only.is_none_or(|only| pane.session == only);
-    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
+    say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
 fn list_panes(list: &List, arguments: &[OsString]) -> Done {
@@ -455,25 +471,27 @@ fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     let wanted = |pane: &&Pane| {
         target.is_none_or(|one| if given.has('s') { pane.session == one.session } else { pane.number == one.number })
     };
-    say(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
+    say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
 /// `notes:2 %17 awake vim ~/notes`, and the name of the window if somebody gave it one. Of one that can't be
 /// read, its number and its file.
-fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> String {
+fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> io::Result<String> {
     if let Some(format) = format {
         return format.say(list, panes, pane);
     }
     if let Some(damage) = &pane.damage {
-        return format!("- %{} damaged - {} ({damage})", pane.number, short(&list.place(pane.number).file));
+        let how = if matches!(damage, Damage::Broken(_)) { "damaged" } else { "unread" };
+        return Ok(format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file)));
     }
-    let status = list.status(pane.number);
+    let is_awake = list.process(pane.number)?.is_some();
+    let status = answered(list.status(pane.number))?;
     let program = status.as_ref().and_then(|status| status.programs.first()).map_or("-", String::as_str);
     let folder = status.as_ref().and_then(|status| status.folder.as_ref()).map(PathBuf::from);
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
-    let awake = if status.is_some() { "awake" } else { "asleep" };
+    let awake = if is_awake { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    format!("{} %{} {awake} {program} {folder}{name}", address(panes, pane), pane.number)
+    Ok(format!("{} %{} {awake} {program} {folder}{name}", address(panes, pane), pane.number))
 }
 
 fn short(folder: &Path) -> String {
@@ -540,7 +558,7 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
         let panes = list.read_all()?;
         let address = address(&panes, &pane);
         let short = || if address.ends_with('-') { format!("%{}", pane.number) } else { address };
-        say([format.map_or_else(short, |format| format.say(list, &panes, &pane))])?;
+        say([format.map_or_else(|| Ok(short()), |format| format.say(list, &panes, &pane))?])?;
     }
     Ok(comes.then_some(pane.number))
 }
@@ -588,12 +606,25 @@ fn rename_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn rename_window(list: &List, arguments: &[OsString]) -> Done {
     let (given, name) = parse_name("rename-window", arguments)?;
-    let number = window(list, &list.read_all()?, &given, 't')?.number;
-    if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(unreadable(number)) }
+    let panes = list.read_all()?;
+    let pane = window(list, &panes, &given, 't')?;
+    check_read(pane)?;
+    let number = pane.number;
+    if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(format!("%{number} has just ended").into()) }
 }
 
-fn unreadable(pane: u32) -> Failure {
-    format!("%{pane} can't be read: all there is to do with it is kill-window").into()
+/// Whether what the list says of it could be read. Only one that's known to be damaged is good for nothing.
+fn check_read(pane: &Pane) -> Result<(), Failure> {
+    let number = pane.number;
+    match &pane.damage {
+        None => Ok(()),
+        Some(Damage::Broken(_)) => {
+            Err(format!("%{number} can't be read: all there is to do with it is kill-window").into())
+        }
+        Some(Damage::Unread(why)) => {
+            Err(format!("%{number} can't be read now, and may be as good as ever: {why}").into())
+        }
+    }
 }
 
 fn kill_session(list: &List, arguments: &[OsString]) -> Done {
@@ -622,9 +653,7 @@ fn swap_window(list: &List, arguments: &[OsString]) -> Done {
         beside.map_or_else(|| window(list, &panes, &given, option), |found| Ok(found?))
     };
     let [one, other] = [find('s')?, find('t')?];
-    if let Some(damaged) = [one, other].iter().find(|pane| pane.damage.is_some()) {
-        return Err(unreadable(damaged.number));
-    }
+    [one, other].into_iter().try_for_each(check_read)?;
     if one.session != other.session {
         let [one, other] = [one, other].map(|pane| address(&panes, pane));
         return Err(format!("{one} and {other} are in two sessions, and a window stays in its own").into());
@@ -662,9 +691,9 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
         let found = last(named()).or_else(|| named().next()).or_else(|| last(others())).or_else(|| others().next());
         Some(found.ok_or_else(none)?.session.as_str())
     };
-    let entry = session.and_then(|name| entry(&panes, name, |pane| list.process(pane).is_some()));
+    let entry = session.and_then(|name| entry(&panes, name, |pane| list.is_awake(pane)));
     let pane = entry.map_or_else(|| window(list, &panes, &given, 't'), Ok)?;
-    if pane.damage.is_some() { Err(unreadable(pane.number)) } else { Ok(Some(pane.number)) }
+    check_read(pane).map(|()| Some(pane.number))
 }
 
 fn has_session(list: &List, arguments: &[OsString]) -> Done {
@@ -698,7 +727,7 @@ fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let format = Format::parse(wanted).map_err(Failure::Usage)?;
     let panes = list.read_all()?;
     let pane = window(list, &panes, &given, 't')?;
-    say([format.say(list, &panes, pane)])
+    say([format.say(list, &panes, pane)?])
 }
 
 #[cfg(test)]

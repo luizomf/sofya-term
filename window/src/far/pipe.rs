@@ -112,7 +112,8 @@ pub fn open(There { ssh, id, host }: There) -> io::Result<Pipe> {
     thread::Builder::new().name("pipe".into()).spawn(move || {
         let ended = carry(ssh, &app, &id, &host);
         let _ = app.shutdown(Shutdown::Both); // it fails when the app has closed it
-        let _ = tell.send(ended.unwrap_or_else(|error| Verdict::Refused(error.to_string())));
+        // What went wrong is at this side, and the shell goes on there.
+        let _ = tell.send(ended.unwrap_or_else(|error| Verdict::Cut(error.to_string())));
     })?;
     Ok(Pipe { stream, verdict })
 }

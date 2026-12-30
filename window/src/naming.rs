@@ -79,7 +79,7 @@ impl Naming {
             list.name_session(pane, &name)
         } else {
             // One that ended has no name to keep.
-            let is_lost = |there: bool| !there && list.is_damaged(pane.number);
+            let is_lost = |there: bool| !there && !list.is_gone(pane.number);
             list.name_window(pane.number, &name).map(|there| is_lost(there).then_some("can't be read"))
         };
         self.wrong = renamed.unwrap_or_else(|error| {

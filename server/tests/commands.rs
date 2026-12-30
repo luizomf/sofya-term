@@ -326,7 +326,7 @@ fn five_hundred_waits_of_each_kind_and_none_is_early() {
             match how {
                 Some(Reply::Waited { how: How::Stopped(Stop::Ended(ended)), .. }) => assert_eq!(ended, code),
                 Some(other) => panic!("{other:?}"),
-                None => assert_eq!(home.list.end_of(pane), Some(code), "{number}"),
+                None => assert_eq!(home.list.end_of(pane).unwrap(), Some(code), "{number}"),
             }
             let _ = home.list.sleep(pane);
         }
@@ -387,11 +387,11 @@ fn how_a_window_with_a_command_ended_is_known_before_and_after_it_goes() {
     let pane = home.open(&["/bin/sh", "-c", "sleep 0.3"]);
     assert_eq!(home.talk(pane).stop(), Stop::Ended(0));
     let end = Instant::now() + PATIENCE;
-    while home.list.has(pane) {
+    while home.list.has(pane).unwrap() {
         assert!(Instant::now() < end, "it never left the list");
         thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(home.list.end_of(pane), Some(0));
+    assert_eq!(home.list.end_of(pane).unwrap(), Some(0));
 
     let pane = home.open(&["/bin/sh", "-c", "exit 3"]);
     let mut talk = home.talk(pane);

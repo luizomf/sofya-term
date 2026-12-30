@@ -37,7 +37,7 @@ pub fn follow(
     keep: impl Fn(Option<Status>) + Send + 'static,
     tell: impl Fn(Option<Heard>) + Send + 'static,
 ) -> io::Result<bool> {
-    let Some(version) = list.version(pane).filter(|version| *version >= COMMANDS) else { return Ok(false) };
+    let Some(version) = list.version(pane)?.filter(|version| *version >= COMMANDS) else { return Ok(false) };
     let Some(mut server) = list.knock(pane)? else { return Ok(false) };
     let mut hello = vec![];
     pack(&Request::Hello(version), &mut hello)?;

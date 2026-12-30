@@ -109,7 +109,9 @@ impl Machine {
     }
 
     pub(super) fn until_awake(&self, what: &str, wanted: &[u32]) {
-        let awake = || self.numbers().into_iter().filter(|pane| self.list.process(*pane).is_some()).collect::<Vec<_>>();
+        let awake = || {
+            self.numbers().into_iter().filter(|pane| self.list.process(*pane).unwrap().is_some()).collect::<Vec<_>>()
+        };
         until(what, || awake() == wanted, || format!("{:?} of {:?}", awake(), self.numbers()));
     }
 
@@ -200,7 +202,7 @@ fn a_window_with_a_tab_in_two_apps_ends_with_the_last_of_them() {
         near.until_panes("a second tab", &[1, pane.into()]);
         near.until("where somebody is", &near.tabs().iter().map(String::as_str).collect::<Vec<_>>(), pane);
         near.until_the_shell_answers();
-        let server = near.list.process(pane);
+        let server = near.list.process(pane).unwrap();
         other.type_in("--host box");
         other.until_panes("it's the last where somebody was", &[1, far(1, pane.into())]);
         assert_eq!(other.place(), near.folder);
@@ -217,7 +219,7 @@ fn a_window_with_a_tab_in_two_apps_ends_with_the_last_of_them() {
         closes.close_tab();
         closes.until_panes("one of them closed it", &[1]);
         thread::sleep(Duration::from_millis(1500));
-        assert_eq!(near.list.process(pane), server, "it has a tab in the other: {closes_there}");
+        assert_eq!(near.list.process(pane).unwrap(), server, "it has a tab in the other: {closes_there}");
         let last = if closes_there { &mut near } else { &mut other };
         last.press("19 2", "command");
         last.place();
@@ -240,13 +242,13 @@ fn a_far_tab_that_comes_back_at_once_has_the_same_shell() {
     app.keep_busy_for("2");
     app.close_tab();
     app.until_tabs("closed", &[&here]);
-    let server = there.list.process(1);
+    let server = there.list.process(1).unwrap();
     app.reopen_tab();
     app.until_tabs("back", &[&here, &home]);
     app.press("18 1", "command");
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(4));
-    assert_eq!((there.numbers(), there.list.process(1)), (vec![1], server), "out of sight, and with a tab");
+    assert_eq!((there.numbers(), there.list.process(1).unwrap()), (vec![1], server), "out of sight, and with a tab");
 }
 
 #[test]
@@ -383,7 +385,7 @@ fn a_tab_of_another_machine_has_its_windows_and_stays_its_own() {
     app.until_the_shell_answers();
     app.type_in(&format!("rename-session -t {here} home"));
     app.until_tabs("the name that the other one will have", &["home"]);
-    let mine = app.list.process(1);
+    let mine = app.list.process(1).unwrap();
 
     app.type_in("--host box");
     let home = App::there(1, "home");
@@ -411,10 +413,10 @@ fn a_tab_of_another_machine_has_its_windows_and_stays_its_own() {
     app.until_tabs("the tab is still of that machine", &["home", &home]);
     assert_eq!(app.place(), there.home().join("deep"));
     assert_eq!(app.panes(), [1, far(1, 2)]);
-    assert_eq!(app.list.process(1), mine, "nothing happened to the one of here");
+    assert_eq!(app.list.process(1).unwrap(), mine, "nothing happened to the one of here");
     app.quit();
     assert_eq!((there.numbers(), app.list()), (vec![1, 2], vec![1]));
-    assert!(there.list.process(2).is_some(), "what runs there goes on");
+    assert!(there.list.process(2).unwrap().is_some(), "what runs there goes on");
 }
 
 #[test]
@@ -566,7 +568,7 @@ fn a_tab_whose_link_is_cut_comes_back_by_itself_with_what_ran_there() {
     app.say("text cat > typed");
     let typed = there.home().join("typed");
     until("a program there", || typed.exists(), String::new);
-    let server = there.list.process(1);
+    let server = there.list.process(1).unwrap();
 
     for round in ["one", "two"] {
         there.cut();
@@ -584,7 +586,7 @@ fn a_tab_whose_link_is_cut_comes_back_by_itself_with_what_ran_there() {
     }
     let typed = fs::read_to_string(typed).unwrap();
     assert!(typed.starts_with("one\n") && !typed.contains("lost"), "{typed:?}");
-    assert_eq!(there.list.process(1), server, "nothing ended there");
+    assert_eq!(there.list.process(1).unwrap(), server, "nothing ended there");
 
     // What ends there meanwhile takes its tab with it.
     there.cut();

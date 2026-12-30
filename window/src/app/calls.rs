@@ -4,10 +4,11 @@
 
 use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
-use sofya_panes::{Pane, index, is_plain};
+use sofya_panes::{Pane, index, is_plain, is_spent};
 
 use super::{App, TerminalWindow};
 use crate::{
+    Outcome,
     calls::Heard,
     far::{self, machine_of},
     notice::{self, Notice, Room},
@@ -18,7 +19,10 @@ use crate::{
 
 impl App {
     /// Hears what the program in each window that is awake does, with a tab or without one.
-    pub(super) fn follow_agents(&mut self, panes: &[Pane]) {
+    ///
+    /// # Errors
+    /// When there's nothing left to follow the rest with.
+    pub(super) fn follow_agents(&mut self, panes: &[Pane]) -> Outcome<()> {
         for (pane, details) in self.list.details() {
             let was_there = || panes.iter().any(|one| one.number == pane && one.visited > 0);
             if details.is_some() {
@@ -48,10 +52,12 @@ impl App {
                     self.calls.meet(number, visited > 0, Instant::now());
                 }
                 Ok(false) => {}
+                Err(error) if is_spent(&error) => return Err(error.into()),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {} // the next time, if it answers by then
                 Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
             }
         }
+        Ok(())
     }
 
     pub(super) fn hear_agent(&mut self, pane: u32, heard: Option<Heard>) {

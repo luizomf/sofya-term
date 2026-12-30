@@ -5,7 +5,9 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    error::Error,
     ffi::OsString,
+    io::ErrorKind,
     mem,
     path::Path,
     process::Command,
@@ -19,7 +21,7 @@ use std::{
 use sofya_panes::{List, SHELLS};
 
 use crate::{
-    Outcome, report,
+    Outcome, report, reserve,
     saved::{Saved, SavedTab},
     system::{Question, ask, confirm},
 };
@@ -49,16 +51,20 @@ pub fn is_quitting() -> bool {
 
 /// All that run, of whatever version.
 fn servers(list: &List) -> Outcome<Vec<Server>> {
-    let panes = list.read()?;
+    let panes = list.read_all()?; // those that can't be read run too
     let tabs: Vec<_> =
-        Saved::read(list).unwrap_or_default().windows.into_iter().flat_map(|window| window.tabs).collect();
+        Saved::read(list)?.unwrap_or_default().windows.into_iter().flat_map(|window| window.tabs).collect();
     let mut found = vec![];
     for pane in &panes {
-        if let Some(process) = list.process(pane.number) {
+        if let Some(process) = list.process(pane.number)? {
             // The terminal that a tab was before its session is a part of it.
             let is_in = |tab: &SavedTab| tab.is_of(pane) || tab.session == pane.session || tab.has_behind(pane);
             let has_tab = tabs.iter().any(is_in) || list.has_tab(pane.number)?;
-            let seen = has_tab || list.status(pane.number).is_some_and(|status| status.shown);
+            let shown = match list.status(pane.number) {
+                Err(error) if error.kind() == ErrorKind::WouldBlock => false, // it hangs, and says nothing
+                status => status?.is_some_and(|status| status.shown),
+            };
+            let seen = has_tab || shown;
             // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits. One that a tab
             // of this app came by goes with the others, and its ssh is no question. That of another machine's app is
             // theirs: it has a tab, and something runs in it.
@@ -76,23 +82,39 @@ const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 /// What to ask before the app quits. With nothing to ask its shells end, and it may.
 pub fn before_quitting() -> Option<Question> {
     QUITS.store(true, Relaxed);
-    let asked = List::open().map_err(Into::into).and_then(|list| servers(&list)).and_then(|found| {
+    // With what's kept for the question it knows more of what to ask.
+    let look = || {
+        let found = List::open().map_err(Into::into).and_then(|list| servers(&list))?;
         let (leftovers, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|server| server.is_leftover);
-        let Some((question, details)) = what_to_ask(&found, &what_runs(&found)) else {
-            leave(leftovers);
-            return end_all(&found).map(|()| None);
-        };
-        let ask: Question = Box::new(move || {
-            let quits = may_quit(&question, &details, &found, leftovers);
-            QUITS.store(quits, Relaxed);
-            quits
-        });
-        Ok(Some(ask))
-    });
-    asked.unwrap_or_else(|error| {
-        report(&*error);
-        None // the shells are safe, and come back with the next window
-    })
+        let asked = what_to_ask(&found, &what_runs(&found));
+        Ok::<_, Box<dyn Error>>((leftovers, found, asked))
+    };
+    let (leftovers, found, asked) = match reserve::with(look) {
+        Ok(looked) => looked,
+        Err(error) => {
+            let trouble = error.to_string(); // on Linux the question is asked in another thread
+            return Some(Box::new(move || note_quits(may_quit_blindly(&trouble))));
+        }
+    };
+    let Some((question, details)) = asked else {
+        leave(leftovers);
+        if let Err(error) = end_all(&found) {
+            report(&*error); // the shells are safe, and come back with the next window
+        }
+        return None;
+    };
+    Some(Box::new(move || note_quits(may_quit(&question, &details, &found, leftovers))))
+}
+
+fn note_quits(quits: bool) -> bool {
+    QUITS.store(quits, Relaxed);
+    quits
+}
+
+/// The same when nobody can tell what runs. It could be anything, so nothing ends.
+fn may_quit_blindly(trouble: &str) -> bool {
+    let details = format!("{trouble}\n\nWhatever runs goes on, and is there when you open Sofya again.");
+    ask("Quit Sofya? It can't tell now what runs in your windows.", &details, &["Quit and Leave Them"]).is_some()
 }
 
 /// Has them end as the app leaves.
@@ -112,7 +134,7 @@ pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
     let leftovers = mem::take(&mut *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner));
     let end = |server: &Server| {
         let is_gone = !tabs.contains(&server.pane) && list.end_plain(server.pane)?;
-        let sleeps = !is_gone && list.process(server.pane) == Some(server.process) && list.is_idle_plain(server.pane);
+        let sleeps = !is_gone && list.process(server.pane)? == Some(server.process) && list.is_idle_plain(server.pane);
         if sleeps { list.sleep(server.pane).map(drop) } else { Ok(()) }
     };
     thread::scope(|scope| {
@@ -148,7 +170,7 @@ fn may_quit(question: &str, details: &str, found: &[Server], leftovers: Vec<Serv
 /// came meanwhile.
 fn end_all(found: &[Server]) -> Outcome<()> {
     let list = List::open()?;
-    let asked = found.iter().filter(|server| list.process(server.pane) == Some(server.process));
+    let asked = found.iter().filter(|server| list.process(server.pane).is_ok_and(|now| now == Some(server.process)));
     // All at once, or the last would wait for the slowest of each of the others.
     #[expect(clippy::needless_collect, reason = "or each would begin after the one before it ended")]
     let ended: Vec<_> = thread::scope(|scope| {
@@ -201,7 +223,7 @@ pub fn may_end(fate: Fate, busy: &[String], later: impl FnOnce() + Send + 'stati
 
 /// Does it, if its user doesn't mind. `later` is as in `confirm`, and gets the process of its server.
 pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32>) + Send + 'static) -> Outcome<()> {
-    let process = list.process(pane);
+    let process = list.process(pane)?;
     if let Some(process) = process {
         let busy = what_runs(&[Server { pane, process, seen: true, is_leftover: false }]);
         if !may_end(fate, &busy, move || later(Some(process))) {
@@ -213,7 +235,7 @@ pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32
 
 /// The answer may have taken long, and what runs there now may be something else: then it's left alone, and this is false.
 pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Outcome<bool> {
-    if list.process(pane) != process {
+    if list.process(pane)? != process {
         return Ok(false);
     }
     match fate {

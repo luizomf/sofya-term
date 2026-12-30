@@ -20,6 +20,11 @@ use crate::{
 };
 
 impl TerminalWindow {
+    /// What there was no more of, if that's why something in its panel has no way to its server.
+    pub fn shortage(&self) -> Option<&str> {
+        self.panel.shortage()
+    }
+
     /// Somebody types in its panel.
     pub fn is_choosing(&self) -> bool {
         self.is_focused() && self.panel.is_typing()

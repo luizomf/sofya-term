@@ -19,7 +19,8 @@ pub struct Frozen(Pid);
 
 impl Frozen {
     pub fn new(app: &App, pane: u32) -> Self {
-        let server = app.list.process(pane).and_then(|process| Pid::from_raw(process.try_into().unwrap())).unwrap();
+        let server =
+            app.list.process(pane).unwrap().and_then(|process| Pid::from_raw(process.try_into().unwrap())).unwrap();
         kill_process(server, Signal::STOP).unwrap();
         Self(server)
     }
@@ -84,7 +85,7 @@ fn a_server_that_lets_nobody_in_holds_nothing_and_shows_once_it_does() {
     assert!(longest < AT_ONCE, "the app was held for {longest:?}");
     assert_eq!(app.panes(), [2]);
     assert_eq!(app.list.knock(2).unwrap_err().kind(), ErrorKind::WouldBlock);
-    assert_eq!(app.list.process(2), Some(frozen.0.as_raw_nonzero().get().cast_unsigned()), "it's awake");
+    assert_eq!(app.list.process(2).unwrap(), Some(frozen.0.as_raw_nonzero().get().cast_unsigned()), "it's awake");
 
     app.open_tab();
     app.until_the_shell_answers();

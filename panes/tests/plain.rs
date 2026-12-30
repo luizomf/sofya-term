@@ -63,7 +63,7 @@ fn a_session_is_plain_until_somebody_gives_a_name_or_a_second_window() {
     list.rename_session("work", "two").unwrap().unwrap();
     list.rename_session("one", "one").unwrap().unwrap();
     assert_eq!(plain(&list), ["four", "three"], "a name that somebody gave, even if it's the same");
-    assert!(list.has(one) && list.has(two));
+    assert!(list.has(one).unwrap() && list.has(two).unwrap());
 }
 
 /// Its tab looks as it did: it's only the list that knows.
@@ -78,8 +78,8 @@ fn one_that_a_command_uses_stays_with_its_name() {
         list.free_name(name).unwrap();
     }
     assert_eq!(plain(&list), ["code-2", "docs"], "what's typed in `docs` next would go to somebody else");
-    assert!(!list.close_plain(used).unwrap() && list.has(used));
-    assert!(list.close_plain(other).unwrap() && !list.has(other));
+    assert!(!list.close_plain(used).unwrap() && list.has(used).unwrap());
+    assert!(list.close_plain(other).unwrap() && !list.has(other).unwrap());
     list.remove(used).unwrap();
     assert!(!list.keep(&pane).unwrap(), "and nobody brings it back");
 }
@@ -93,7 +93,7 @@ fn a_window_that_a_command_opened_out_of_sight_stays_when_it_is_the_last() {
     let window = list.add(|_| Ok::<_, Error>(window)).unwrap().number;
     assert!(!list.close_plain(tab).unwrap(), "there are two");
     list.remove(tab).unwrap();
-    assert!(!list.close_plain(window).unwrap() && list.has(window));
+    assert!(!list.close_plain(window).unwrap() && list.has(window).unwrap());
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn what_an_older_build_made_or_named_has_a_name() {
     assert!(named.contains(r#""automatic": "code""#), "{named}");
     assert_eq!(plain(&list), ["docs"]);
     for number in [9, second] {
-        assert!(!list.end_plain(number).unwrap() && list.has(number));
+        assert!(!list.end_plain(number).unwrap() && list.has(number).unwrap());
     }
     list.visit(9).unwrap();
     list.rename_session("work", "code").unwrap().unwrap();
@@ -150,7 +150,7 @@ fn a_name_that_is_not_in_its_file_yet_counts() {
 fn one_that_sleeps_stays() {
     let (_home, list) = Home::new("sleeps");
     let pane = begin(&list, "docs");
-    assert!(!list.end_plain(pane).unwrap() && list.has(pane));
+    assert!(!list.end_plain(pane).unwrap() && list.has(pane).unwrap());
     assert!(!list.end_plain(99).unwrap());
 }
 
@@ -165,13 +165,13 @@ fn one_that_sleeps_goes_when_its_tab_is_closed_and_only_if_it_is_plain() {
     let second = add(&list, "d");
     list.edit(command, |pane| pane.command = vec!["/bin/sh".into()]).unwrap();
     for pane in [old, session, window, two, second, command, 99] {
-        assert!(!list.close_plain(pane).unwrap() && list.has(pane) == (pane != 99), "%{pane}");
+        assert!(!list.close_plain(pane).unwrap() && list.has(pane).unwrap() == (pane != 99), "%{pane}");
     }
     let starting = fs::File::create(list.place(plain).lock).unwrap();
     starting.lock().unwrap();
-    assert!(!list.close_plain(plain).unwrap() && list.has(plain), "a server that is only starting has it");
+    assert!(!list.close_plain(plain).unwrap() && list.has(plain).unwrap(), "a server that is only starting has it");
     starting.unlock().unwrap();
-    assert!(list.close_plain(plain).unwrap() && !list.has(plain));
+    assert!(list.close_plain(plain).unwrap() && !list.has(plain).unwrap());
     assert_eq!(fs::read_dir(list.folder()).unwrap().count(), 6, "nor anything else of it");
 }
 
@@ -181,7 +181,7 @@ fn one_that_was_there_as_its_mac_was_turned_off_stays() {
     let (_home, list) = Home::new("off");
     let pane = begin(&list, "docs");
     list.edit(pane, |pane| pane.ended = Some(999_999)).unwrap();
-    assert!(!list.close_plain(pane).unwrap() && list.has(pane));
+    assert!(!list.close_plain(pane).unwrap() && list.has(pane).unwrap());
     list.wake(pane).unwrap();
     assert!(list.close_plain(pane).unwrap(), "it was awake since");
 }
@@ -194,6 +194,6 @@ fn one_whose_server_does_not_answer_stays() {
     fs::write(list.place(pane).lock, format!("{} 1 99", std::process::id())).unwrap();
     let _server = listen(&list.place(pane).socket).unwrap();
     let start = Instant::now();
-    assert!(!list.end_plain(pane).unwrap() && list.has(pane));
+    assert!(!list.end_plain(pane).unwrap() && list.has(pane).unwrap());
     assert!(start.elapsed() < Duration::from_secs(3));
 }

@@ -68,7 +68,7 @@ pub fn add_window(list: &List, session: &str, folder: Option<PathBuf>) -> Outcom
 
 /// Where the user of a pane is, to begin something else there: with a tmux in front, in the pane that it shows.
 pub fn folder_in_sight(list: &List, pane: &Pane) -> Option<PathBuf> {
-    let shell = list.process(pane.number).and_then(sofya_kernel::child);
+    let shell = list.process(pane.number).ok().flatten().and_then(sofya_kernel::child);
     let front = shell.and_then(sofya_kernel::foreground).and_then(tmux::folder);
     front.or_else(|| list.folder_of(pane))
 }

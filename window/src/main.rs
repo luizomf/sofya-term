@@ -39,6 +39,7 @@ mod pictures;
 mod prefix;
 mod question;
 mod quit;
+mod reserve;
 mod row;
 mod saved;
 mod search;

@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_wire::COMMANDS;
+use sofya_wire::{COMMANDS, Details, Status};
 
 use crate::{List, Pane, free_session, list::Turn, session};
 
@@ -121,11 +121,11 @@ impl List {
             return Ok(false);
         }
         thread::sleep(PAUSE);
-        let Some(process) = self.process(number) else { return Ok(false) };
+        let Some(process) = self.process(number)? else { return Ok(false) };
         self.keep_folder(number, process)?; // if this program ends half way it's asleep, and still in the list
         // Whoever gives it a name now waits, and then finds that it went, or that it's as it was.
         let turn = self.lock()?;
-        if !may(self, number)? || self.process(number) != Some(process) || !self.is_idle(number) {
+        if !may(self, number)? || self.process(number)? != Some(process) || !self.is_idle(number) {
             return Ok(false);
         }
         self.end(number, process)?;
@@ -167,9 +167,10 @@ impl List {
                 return Ok(true);
             }
             let waited = waits;
-            had_shell |= self.process(number).and_then(sofya_kernel::child).is_some();
+            let server = self.process(number)?;
+            had_shell |= server.and_then(sofya_kernel::child).is_some();
             // One whose server is gone by now starts nothing.
-            let starts = !had_shell || self.process(number).is_some() && self.is_new(number);
+            let starts = !had_shell || server.is_some() && self.is_new(number);
             // Only for one whose shell has nothing to do: one that was busy when its tab closed stays, whatever it does later.
             let leaves =
                 || (self.is_covered(number).unwrap_or_default() || self.rests(number)) && self.may_be_shown(number);
@@ -185,7 +186,8 @@ impl List {
 
     /// Whether a window may still show it: its server says so, or doesn't say in time.
     fn may_be_shown(&self, number: u32) -> bool {
-        self.process(number).is_some() && self.status_within(number, AGAIN).is_none_or(|status| status.shown)
+        let is_out_of_sight = |status: Option<Status>| status.is_some_and(|status| !status.shown);
+        !matches!(self.process(number), Ok(None)) && !self.status_within(number, AGAIN).is_ok_and(is_out_of_sight)
     }
 
     /// Whether its server has just begun. Until its shell is at its first prompt it runs what its user has it run
@@ -225,7 +227,7 @@ impl List {
     /// When the list can't be read or changed.
     pub fn end_after_ssh(&self, number: u32) -> io::Result<()> {
         while self.is_covered(number)? {
-            let shell = self.process(number).and_then(sofya_kernel::child);
+            let shell = self.process(number)?.and_then(sofya_kernel::child);
             if shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)) {
                 // The tab that came by it has it still, and finds it gone: its way back is one step shorter.
                 let may: fn(&Self, u32) -> _ = |list, number| Ok(list.may_go(number)? && list.is_covered(number)?);
@@ -293,8 +295,8 @@ impl List {
         let end = Instant::now() + PATIENCE;
         loop {
             match self.status_within(number, PATIENCE) {
-                Some(status) if !status.shown => return true,
-                Some(_) if Instant::now() < end => thread::sleep(MOMENT),
+                Ok(Some(status)) if !status.shown => return true,
+                Ok(Some(_)) if Instant::now() < end => thread::sleep(MOMENT),
                 _ => return false, // it's another app's, or nobody can tell
             }
         }
@@ -311,7 +313,7 @@ impl List {
 
     /// The same, as far as the system alone can tell: its server may be slow to answer, and this asks it nothing.
     fn rests(&self, number: u32) -> bool {
-        let shell = self.process(number).and_then(sofya_kernel::child);
+        let shell = self.process(number).ok().flatten().and_then(sofya_kernel::child);
         shell.is_some_and(|shell| {
             is_shell(shell)
                 && sofya_kernel::foreground(shell) == Some(shell)
@@ -325,7 +327,8 @@ impl List {
     /// somebody typed that.
     #[must_use]
     pub fn is_at_rest(&self, number: u32, own: Option<u32>) -> bool {
-        let Some(shell) = self.process(number).and_then(sofya_kernel::child) else { return true };
+        let Ok(server) = self.process(number) else { return false };
+        let Some(shell) = server.and_then(sofya_kernel::child) else { return true };
         let name = |process| sofya_kernel::program(process)?.file_name().map(OsStr::to_owned);
         let this = name(std::process::id());
         let is_nothing = |process: &u32| {
@@ -344,8 +347,10 @@ impl List {
     /// background, nor of what it does before each prompt, so they're never enough to say that it waits. It's asked last:
     /// its server knows of an Enter before the shell does.
     fn is_busy_by_its_marks(&self, number: u32) -> bool {
-        let knows = self.version(number).is_some_and(|version| version >= COMMANDS);
-        knows && self.details_within(number, PATIENCE).is_none_or(|details| details.at_prompt == Some(false))
+        let Ok(version) = self.version(number) else { return true };
+        let may_be_busy = |details: Option<Details>| details.is_none_or(|details| details.at_prompt == Some(false));
+        version.is_some_and(|version| version >= COMMANDS)
+            && self.details_within(number, PATIENCE).map_or(true, may_be_busy)
     }
 }
 

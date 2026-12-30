@@ -15,6 +15,7 @@
 // that another app does. Of a window that asks to be in front a file, `raised`, says whether it's the `first`,
 // which is where all of this is typed, or `another`.
 // With a file `keeps` a question waits until that goes, and then the answer is the last one, which is Cancel.
+// `hoard 3` opens files until there's room for three more, and `hoard none` lets go of them all.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
@@ -187,9 +188,20 @@ static BOOL press_without_window(NSString *letter, NSString *held) {
     return YES;
 }
 
+// The system says no to whatever opens a file next, as it does to an app with many windows.
+static void hoard(NSString *left) {
+    static int hoarded[1 << 16], count;
+    while (count > 0) close(hoarded[--count]);
+    if ([left isEqual:@"none"]) return;
+    int most = sizeof hoarded / sizeof *hoarded;
+    while (count < most && (hoarded[count] = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 0)) >= 0) count++;
+    for (int room = left.intValue; room > 0 && count > 0; room--) close(hoarded[--count]);
+}
+
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
+    if ([words[0] isEqual:@"hoard"]) return hoard(words[1]), YES;
     if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words.lastObject);
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;

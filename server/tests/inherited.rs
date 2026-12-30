@@ -40,7 +40,7 @@ fn whoever_waits_for_the_end_of_a_pipe_gets_it_while_the_window_lives() {
         drop((open, far));
 
         let ended = poll(&mut [PollFd::new(&end, PollFlags::IN)], Some(&Timespec { tv_sec: 5, tv_nsec: 0 })).unwrap();
-        let lives = list.status(pane.number).is_some();
+        let lives = list.status(pane.number).unwrap().is_some();
         list.kill(pane.number).unwrap();
         assert!(lives, "{}", program.display());
         assert_eq!(ended, 1, "{} has it open", program.display());

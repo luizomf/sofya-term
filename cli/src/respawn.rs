@@ -14,7 +14,7 @@ use std::{
 use rustix::process::{getpgrp, setsid};
 use sofya_panes::{List, own_program};
 
-use crate::{Done, Failure, SIZE, check_alone, drive::start, parse_with, unreadable, window};
+use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, parse_with, window};
 
 /// For the one that finishes the job, with the process group of who asked.
 const APART: &str = "apart=";
@@ -28,9 +28,7 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
     check_alone("respawn-window", &given)?;
     let panes = list.read_all()?;
     let pane = window(list, &panes, &given, 't')?;
-    if pane.damage.is_some() {
-        return Err(unreadable(pane.number));
-    }
+    check_read(pane)?;
     if let Some(own) = given.word("apart").map_err(Failure::Usage)? {
         setsid().map_err(io::Error::from)?;
         // Now, and not when it was asked: something may have begun since then.

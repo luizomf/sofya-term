@@ -76,7 +76,7 @@ impl Home {
         let colors = Colors { foreground: color, background: color, cursor: color, palette: [color; 16] };
         say(&stream, &Request::Hello(*VERSIONS.end()));
         say(&stream, &Request::Attach { size: Size { cols: 80, rows: 24, cell: [10, 20] }, colors: Box::new(colors) });
-        until(|| self.list.status(pane).is_some_and(|status| status.shown));
+        until(|| self.list.status(pane).unwrap().is_some_and(|status| status.shown));
         stream
     }
 
@@ -93,11 +93,11 @@ impl Home {
 
     /// Until its shell is back at its prompt, which on a busy machine is a while after what it ran has left a file.
     fn until_it_waits(&self, pane: u32) {
-        until(|| self.list.process(pane).and_then(sofya_kernel::child).is_some_and(sofya_kernel::takes_keys));
+        until(|| self.list.process(pane).unwrap().and_then(sofya_kernel::child).is_some_and(sofya_kernel::takes_keys));
     }
 
     fn is_awake(&self, pane: u32) -> bool {
-        self.list.status(pane).is_some()
+        self.list.status(pane).unwrap().is_some()
     }
 }
 
@@ -137,7 +137,7 @@ fn a_plain_session_whose_shell_waits_ends_and_leaves_nothing() {
     let other = home.begin("other");
     leave(home.show(pane));
     assert!(home.list.end_plain(pane).unwrap());
-    assert!(!home.list.has(pane) && home.list.process(pane).is_none());
+    assert!(!home.list.has(pane).unwrap() && home.list.process(pane).unwrap().is_none());
     let left = fs::read_dir(home.list.folder()).unwrap();
     let of_it = |name: &str| name.split('.').next() == Some(&pane.to_string());
     assert_eq!(left.filter(|file| of_it(&file.as_ref().unwrap().file_name().to_string_lossy())).count(), 0);
@@ -171,7 +171,7 @@ fn whatever_runs_there_goes_on_and_stays_in_the_list() {
         for _ in 0..3 {
             assert!(!home.list.end_plain(pane).unwrap(), "{line}");
         }
-        assert!(home.is_awake(pane) && home.list.has(pane), "{line}");
+        assert!(home.is_awake(pane) && home.list.has(pane).unwrap(), "{line}");
     }
 }
 
@@ -225,7 +225,7 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     let home = Home::new("marks");
     fs::write(home.path.join(".zshrc"), "unset HISTFILE\n").unwrap();
     let pane = home.begin_in("docs", &[], "/bin/zsh");
-    let details = || home.list.details(pane).unwrap();
+    let details = || home.list.details(pane).unwrap().unwrap();
     for (line, keys) in [("vared -c answer", "\r"), ("read -sk1 answer", "x")] {
         let window = home.show(pane);
         say(&window, &Request::Text(format!("touch it; {line}; touch over\r")));
@@ -248,7 +248,7 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     thread::sleep(Duration::from_millis(200)); // for the shell to read it
     until(|| details().at_prompt == Some(true));
     leave(window);
-    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
+    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane).unwrap());
 }
 
 /// Something that was left on purpose, out of the terminal, as the helpers of some prompts are.
@@ -264,7 +264,7 @@ fn what_has_no_terminal_keeps_nothing() {
     };
     home.run(pane, helper, "it");
     home.until_it_waits(pane);
-    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane));
+    assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane).unwrap());
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn whatever_has_a_name_or_a_second_window_stays_awake() {
     assert!(!home.list.end_plain(beside).unwrap() && home.is_awake(beside), "nobody can tell where that one is");
     fs::remove_file(damaged).unwrap();
     assert!(home.list.end_plain(beside).unwrap());
-    assert!(home.list.has(session) && home.list.has(window));
+    assert!(home.list.has(session).unwrap() && home.list.has(window).unwrap());
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
             thread::sleep(Duration::from_millis(u64::from(turn / 3) * 5));
             let found = match turn % 3 {
                 0 => home.list.edit(pane, |pane| pane.name = "mine".into()).unwrap(),
-                1 => home.list.rename_session("docs", "work").unwrap().is_ok() && home.list.has(pane),
+                1 => home.list.rename_session("docs", "work").unwrap().is_ok() && home.list.has(pane).unwrap(),
                 _ => {
                     let program = Path::new(env!("CARGO_BIN_EXE_sofya-server"));
                     let sleeping = Pane { number: pane, ..Pane::default() };
@@ -323,8 +323,8 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
             assert!(!found || home.is_awake(pane), "turn {turn}: it had a name, and lost its shell");
             went
         });
-        assert_eq!(home.list.has(pane), !went, "turn {turn}");
-        assert!(!went || home.list.process(pane).is_none(), "turn {turn}: no shell is on no list");
+        assert_eq!(home.list.has(pane).unwrap(), !went, "turn {turn}");
+        assert!(!went || home.list.process(pane).unwrap().is_none(), "turn {turn}: no shell is on no list");
         stayed += u32::from(!went);
         home.list.kill(pane).unwrap();
     }

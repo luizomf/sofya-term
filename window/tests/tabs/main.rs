@@ -9,6 +9,7 @@ mod come;
 mod conversations;
 mod copied;
 mod ends;
+mod exhausted;
 mod far;
 mod fence;
 mod files;
@@ -120,6 +121,10 @@ impl App {
     }
 
     fn start(folder: &Path) -> Child {
+        sofya_kernel::start(&mut Self::program(folder)).unwrap()
+    }
+
+    fn program(folder: &Path) -> Command {
         let mut sofya = Command::new(SOFYA);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
         sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
@@ -128,7 +133,8 @@ impl App {
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
         sofya.env("FAR", far).env("PATH", path.unwrap()).env("SOFYA_KITS", folder.join("kits"));
         sofya.env_remove("TMUX").env_remove("SOFYA_PANE").env_remove("SOFYA_LIST").env_remove("SSH_CONNECTION");
-        sofya_kernel::start(sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped())).unwrap()
+        sofya.env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::piped());
+        sofya
     }
 
     /// The app of another machine, to which the one of this one is `box`.
@@ -195,7 +201,7 @@ impl App {
     /// Until the shell of this window is there.
     fn until_folder(&self, pane: u32, folder: &Path) {
         let end = Instant::now() + PATIENCE;
-        let now = || self.list.process(pane).and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        let now = || self.list.process(pane).unwrap().and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
         while now().as_deref() != Some(folder) {
             assert!(Instant::now() < end, "%{pane} is in {:?}", now());
             thread::sleep(Duration::from_millis(20));
@@ -272,7 +278,7 @@ impl App {
         loop {
             let last = self.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
             let is_here = last == Some(pane) && self.shown() == Some(pane.into());
-            if self.tabs() == tabs && is_here && self.list.process(pane).is_some() {
+            if self.tabs() == tabs && is_here && self.list.process(pane).unwrap().is_some() {
                 return;
             }
             assert!(Instant::now() < end, "{what}: {:?}, in {last:?} and {:?}", self.tabs(), self.shown());
@@ -405,7 +411,7 @@ impl App {
     fn servers(&self) -> Vec<Option<u32>> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
-        panes.into_iter().map(|pane| self.list.process(pane)).collect()
+        panes.into_iter().map(|pane| self.list.process(pane).unwrap()).collect()
     }
 
     /// Has the window that shows write down what it's told.
@@ -520,10 +526,10 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until_the_shell_answers();
     app.say("prefix 7 x");
     app.until("the last that is awake, in the same tab", &[first, "b"], 1);
-    assert!(app.list.process(4).is_none() && app.list.has(4));
+    assert!(app.list.process(4).unwrap().is_none() && app.list.has(4).unwrap());
     app.say("prefix 37 L");
     app.until("the one before that is awake, in its own tab", &[first, "b"], 3);
-    assert!(app.list.process(4).is_none(), "and that one sleeps on");
+    assert!(app.list.process(4).unwrap().is_none(), "and that one sleeps on");
 
     // Whoever types fast doesn't wait for the tab to change.
     app.until_the_shell_answers();
@@ -533,7 +539,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.say("prefix 7 x");
     app.say("prefix 37 L");
     app.until("to the one before, and from there to the one before that", &[first, "b"], 1);
-    assert!(app.list.process(4).is_none());
+    assert!(app.list.process(4).unwrap().is_none());
 }
 
 /// A tmux at the other side has to hear it, and there's nobody else for it while an ssh only shows a prompt.
@@ -546,7 +552,7 @@ fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     let far = app.folder.join("far");
     app.say(&format!("text {} > {}", ssh.display(), far.display()));
     let end = Instant::now() + PATIENCE;
-    while app.list.status(1).is_none_or(|status| status.programs != ["ssh"]) {
+    while app.list.status(1).unwrap().is_none_or(|status| status.programs != ["ssh"]) {
         assert!(Instant::now() < end, "no ssh");
         thread::sleep(Duration::from_millis(20));
     }
@@ -1077,7 +1083,7 @@ fn close_one_that_ends_later(app: &mut App, pane: u32) {
     app.close_tab();
     let end = Instant::now() + PATIENCE;
     while !app.list.is_idle_plain(pane) {
-        assert!(app.list.has(pane) && Instant::now() < end, "something ran there");
+        assert!(app.list.has(pane).unwrap() && Instant::now() < end, "something ran there");
         thread::sleep(Duration::from_millis(50));
     }
 }

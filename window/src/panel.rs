@@ -200,6 +200,11 @@ impl Panel {
         self.open = None;
     }
 
+    /// See `View::shortage`.
+    pub fn shortage(&self) -> Option<&str> {
+        self.open.iter().flat_map(|open| &open.others).find_map(|other| other.view.shortage())
+    }
+
     pub fn pin(&mut self, pinned: bool) {
         if let Some(open) = &mut self.open {
             open.pinned = pinned;

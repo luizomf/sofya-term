@@ -100,6 +100,7 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Damage;
 
     #[test]
     fn a_window_is_found_by_its_exact_name() {
@@ -184,14 +185,16 @@ mod tests {
     #[test]
     fn a_place_names_nothing_while_one_that_cannot_be_read_may_have_been_before_it() {
         let pane = |number, session: &str| Pane { number, session: session.into(), ..Pane::default() };
-        let panes = [pane(1, "a"), pane(3, "a"), Pane { damage: Some("half of it".into()), ..pane(2, "") }];
+        let panes =
+            [pane(1, "a"), pane(3, "a"), Pane { damage: Some(Damage::Broken("half of it".into())), ..pane(2, "") }];
         for (target, number) in [("a:2", None), ("%2", Some(2)), ("%3", Some(3)), ("a", Some(1)), ("", None)] {
             assert_eq!(find(&panes, target).ok().map(|pane| pane.number), number, "{target}");
         }
         assert_eq!(address(&panes, &panes[1]), "a:-");
         assert_eq!(find_beside(&panes, "+1", &panes[0]).unwrap().ok(), None);
         // The number of a window here is no reason to end another session's.
-        let panes = [pane(1, "a"), pane(4, "2"), Pane { damage: Some("half of it".into()), ..pane(5, "") }];
+        let panes =
+            [pane(1, "a"), pane(4, "2"), Pane { damage: Some(Damage::Broken("half of it".into())), ..pane(5, "") }];
         assert_eq!(find_from(&panes, "2", Some("a")).ok(), None);
     }
 

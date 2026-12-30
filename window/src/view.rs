@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{Pane, readable};
+use sofya_panes::{Pane, is_spent, readable};
 use sofya_wire::{Frame, OUTPUTS, Request, Size, Status};
 
 use crate::{
@@ -87,6 +87,10 @@ pub struct View {
     is_mute: bool,
     /// Since when its server owes it a frame, or a way in. None for one on another machine, where the way takes its time.
     owed: Option<Instant>,
+    /// Its server is there, as far as anyone knows, and there's no way to it.
+    is_unreached: bool,
+    /// Because this program or the machine had no files or memory left, if that's why. It may in a moment.
+    short: Option<String>,
     /// Its server has only just started, with no command: until that says what runs there it's a shell.
     begins: bool,
     /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
@@ -158,6 +162,8 @@ impl View {
             status: None,
             is_mute: false,
             owed: None,
+            is_unreached: false,
+            short: None,
             begins: false,
             alternate: None,
             left: None,
@@ -202,7 +208,12 @@ impl View {
     }
 
     pub fn is_awake(&self) -> bool {
-        self.link.is_some() || self.there.as_ref().is_some_and(|there| there.awake)
+        self.link.is_some() || self.is_unreached || self.there.as_ref().is_some_and(|there| there.awake)
+    }
+
+    /// The same, and nothing keeps this app from it.
+    pub fn is_reached(&self) -> bool {
+        self.is_awake() && !self.is_unreached
     }
 
     /// Whether what this link brings is for it.
@@ -257,7 +268,7 @@ impl View {
         if machine_of(self.pane.number).is_some() {
             return self.follow(list, tell);
         }
-        self.open(list, false, tell).inspect_err(|error| self.note_late(&**error))
+        self.open(list, false, tell).inspect_err(|error| self.note_unreached(list.is_awake(self.pane.number), &**error))
     }
 
     fn open(&mut self, list: &Shells, goes: bool, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
@@ -268,7 +279,7 @@ impl View {
         let (id, frame) = (COUNT.fetch_add(1, Ordering::Relaxed), Shared::default());
         let link = list.link(self.pane.number, goes, &frame, move |news| tell(id, news))?;
         let Some(link) = link else {
-            self.owed = None; // it sleeps
+            (self.owed, self.is_unreached, self.short) = (None, false, None); // it sleeps
             return Ok(());
         };
         // The frame from before was of another shell, or of another link's pictures.
@@ -278,7 +289,7 @@ impl View {
             (self.frame, self.next) = (frame, None);
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
-        (self.hears, self.is_mute) = (false, false);
+        (self.hears, self.is_mute, self.is_unreached, self.short) = (false, false, false, None);
         (self.owes_selected, self.owes_output, self.after_selected) = (None, None, 0);
         self.finds.set(0);
         self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
@@ -323,18 +334,27 @@ impl View {
             self.cut = Some(known.and_then(|known| known.trouble).unwrap_or_default());
             list.hurry(self.pane.number);
         } else {
-            self.note_late(&*error);
+            self.note_unreached(list.is_awake(self.pane.number), &*error);
             self.trouble = (!self.is_late()).then(|| one_line(&error.to_string()));
         }
     }
 
-    /// Its server is there and lets nobody in, if that's why this failed.
-    fn note_late(&mut self, error: &(dyn Error + 'static)) {
-        let is_so = error.downcast_ref().is_some_and(|error: &io::Error| error.kind() == io::ErrorKind::WouldBlock);
-        self.owed = is_so.then(|| self.owed.unwrap_or_else(Instant::now));
+    /// Its server may be there all the same. Whether that one lets nobody in, or there's nothing left here to go there with, it
+    /// may be another way in a moment.
+    fn note_unreached(&mut self, is_there: bool, error: &(dyn Error + 'static)) {
+        let error = error.downcast_ref::<io::Error>();
+        self.is_unreached = is_there;
+        self.short = error.filter(|error| is_spent(error)).map(ToString::to_string);
+        let is_late = self.short.is_some() || error.is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock);
+        self.owed = (is_late && self.is_unreached).then(|| self.owed.unwrap_or_else(Instant::now));
     }
 
-    /// Whether its server is there and lets nobody in, or did until now.
+    /// What there was no more of, if that's why nothing goes to its server.
+    pub fn shortage(&self) -> Option<&str> {
+        self.short.as_deref()
+    }
+
+    /// Whether its server is there and there's no way in, or wasn't until now.
     pub const fn is_late(&self) -> bool {
         self.grid.is_none() && self.owed.is_some()
     }
@@ -423,6 +443,7 @@ impl View {
             there.awake = false;
         }
         (self.grid, self.status, self.owed) = (None, None, None);
+        (self.is_unreached, self.short) = (false, None);
         (self.taken, self.trouble) = (false, trouble);
         (self.printed, self.search) = (false, None);
         self.frame = Shared::default();
@@ -453,14 +474,18 @@ impl View {
         if self.grid.is_some() {
             return None;
         }
+        if let Some(short) = &self.short {
+            return Some(format!("can't be shown yet, and shows here as soon as it can: {short}"));
+        }
         if self.is_owed() {
             return Some("not answering, and shows here as soon as it does".into());
         }
+        let unreached = || self.is_unreached.then(|| "it runs, and can't be shown: Enter tries again".into());
         let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
         // Its shell may be another since it was taken, as after a respawn there.
         let is_elsewhere = self.taken || self.link.is_some();
         let taken = || is_elsewhere.then(|| "open in another window, Enter brings it back".into());
-        self.trouble.clone().or_else(taken).or_else(asleep)
+        self.trouble.clone().or_else(taken).or_else(unreached).or_else(asleep)
     }
 
     /// What to say while its server owes a frame for too long. What's typed goes there all the same.
@@ -877,11 +902,16 @@ mod tests {
         view.end(Some("vim didn't start".into()));
         assert_eq!(view.notice().unwrap(), "vim didn't start");
         view.end(None);
-        view.note_late(&io::Error::from(io::ErrorKind::WouldBlock));
+        view.note_unreached(true, &io::Error::from(io::ErrorKind::WouldBlock));
         assert!(view.is_late() && !view.target().asleep);
         assert!(view.notice().unwrap().starts_with("not answering"));
-        view.note_late(&io::Error::other("it's from another version"));
-        assert!(!view.is_late() && view.notice().unwrap().starts_with("asleep"));
+        view.note_unreached(true, &io::Error::other("it's from another version"));
+        assert!(!view.is_late() && view.notice().unwrap().starts_with("it runs"));
+        view.note_unreached(true, &io::Error::from_raw_os_error(24));
+        assert!(view.is_late() && view.shortage().is_some() && !view.target().asleep);
+        assert!(view.notice().unwrap().starts_with("can't be shown yet"));
+        view.end(None);
+        assert!(view.shortage().is_none() && view.notice().unwrap().starts_with("asleep"));
     }
 
     #[test]

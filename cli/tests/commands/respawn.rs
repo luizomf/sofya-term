@@ -15,7 +15,7 @@ impl Home {
 
     /// Once the window has another server than this one, with a shell in it.
     fn until_another(&self, before: Option<u32>) {
-        let shell = || self.list.process(1).filter(|now| Some(*now) != before).and_then(sofya_kernel::child);
+        let shell = || self.list.process(1).unwrap().filter(|now| Some(*now) != before).and_then(sofya_kernel::child);
         self.until("another shell", || shell().is_some());
         let panes = self.panes();
         assert_eq!((panes.len(), panes[0].number, names(&panes)), (1, 1, vec!["a:code".into()]));
@@ -27,12 +27,12 @@ impl Home {
 #[test]
 fn a_window_gets_another_shell_in_its_place() {
     let home = Home::with_a_shell("respawn");
-    let before = home.list.process(1);
+    let before = home.list.process(1).unwrap();
     // What it runs before its prompt, as people have it do, holds it only for a moment.
     assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "precmd() { sleep 0.5 }"]).1, "ended 0");
     assert_eq!(home.with_zsh(&["respawn-window", "-t", "%1"]), (0, String::new()));
     home.until_another(before);
-    let before = home.list.process(1);
+    let before = home.list.process(1).unwrap();
     home.run(&["sleep-window", "-t", "%1"]).unwrap();
     assert_eq!(home.with_zsh(&["respawnp", "-t", "a:code"]), (0, String::new()), "one that sleeps wakes");
     home.until_another(before);
@@ -41,13 +41,13 @@ fn a_window_gets_another_shell_in_its_place() {
 #[test]
 fn what_runs_in_a_window_holds_it_unless_it_is_told_to_end() {
     let home = Home::with_a_shell("respawn-busy");
-    let before = home.list.process(1);
+    let before = home.list.process(1).unwrap();
     for line in ["sleep 100", "sleep 100 & cat"] {
         home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", line]);
         home.until_a_command_runs("%1");
         let (code, why) = home.run(&["respawn-window", "-t", "%1"]).unwrap_err();
         assert!(code == 1 && why.contains("something runs in %1: -k"), "{code}: {why}");
-        assert_eq!(home.list.process(1), before);
+        assert_eq!(home.list.process(1).unwrap(), before);
         home.with_zsh(&["send-keys", "-t", "%1", "C-c"]);
         home.with_zsh(&["wait-window", "-t", "%1"]);
     }
@@ -67,13 +67,13 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     let script = home.folder.join("again");
     fs::write(&script, format!("{sofya} respawn-window")).unwrap();
     for line in [format!("{sofya} respawn-window"), format!("zsh -f {}", script.display())] {
-        let before = home.list.process(1);
+        let before = home.list.process(1).unwrap();
         types(&line);
         home.until_another(before);
         home.until("a prompt", || home.with_zsh(&["type", "-t", "%1", "--enter", "true"]).1 == "ended 0");
     }
     // Not with something else there.
-    let before = home.list.process(1);
+    let before = home.list.process(1).unwrap();
     let said = home.folder.join("said");
     types(&format!("sleep 100 & {sofya} respawn-window 2> {}", said.display()));
     home.until("why not", || home.file("said").contains("something runs in %1"));
@@ -84,7 +84,7 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     // While it waits for the other it hears of no Control C.
     home.until("why not from there", || home.run(&["capture-pane", "-p", "-t", "%1"]).unwrap().contains("\n42"));
     assert!(home.file("said").contains("something runs in %1"));
-    assert_eq!(home.list.process(1), before);
+    assert_eq!(home.list.process(1).unwrap(), before);
     home.with_zsh(&["send-keys", "-t", "%1", "C-c"]);
     home.with_zsh(&["wait-window", "-t", "%1"]);
     types(&format!("{sofya} respawn-window -k"));

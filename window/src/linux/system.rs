@@ -50,7 +50,7 @@ use pieces::listed;
 pub use pieces::{Piece, typed};
 pub use recorded::recorded;
 
-use crate::{Outcome, open::Target, painter::Gpu, settings, tab::AppEvent};
+use crate::{Outcome, open::Target, painter::Gpu, reserve, settings, tab::AppEvent};
 
 /// What to call this machine.
 pub const MACHINE: &str = "this computer";
@@ -312,7 +312,7 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     let mut gnome = Command::new("zenity");
     gnome.args(["--question", "--no-markup", "--title", "Sofya", "--ok-label", yes, "--cancel-label", "Cancel"]);
     gnome.args(others.iter().flat_map(|other| ["--extra-button", other])).arg("--text").arg(text);
-    let (is_kde, done) = first_here(kde, gnome)?;
+    let (is_kde, done) = reserve::with(|| first_here(kde, gnome))?;
     match done.status.code() {
         Some(0) => Some(0),
         Some(1) if is_kde && !others.is_empty() => Some(1),

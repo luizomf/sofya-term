@@ -178,7 +178,7 @@ impl Tab {
         SavedTab { folder: now.or(saved.folder), ..saved }
     }
 
-    /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since one that can't be read is no
+    /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since only one that's known to be gone is a
     /// reason to close it. False if another window shows now, because the one that did ended.
     pub fn follow(&mut self, panes: &[Pane], is_there: impl Fn(u32) -> bool) -> bool {
         let front = self.views.get(self.front).map(|view| view.pane.number);

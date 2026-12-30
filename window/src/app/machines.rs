@@ -178,8 +178,8 @@ impl App {
     pub(super) fn hear_far(&mut self, events: &ActiveEventLoop, told: Told) {
         match told {
             Told::Listed => {
-                let followed = self.refresh(false);
-                self.settle(events, followed);
+                self.refresh(false);
+                self.settle(events, Ok(()));
             }
             Told::Arrived(visit, how) => {
                 let Some(wait) = self.waiting.remove(&visit) else { return };

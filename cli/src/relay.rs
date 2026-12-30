@@ -36,13 +36,12 @@ use sofya_panes::{List, Pane, find, text};
 use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Reply, Request, Status, pack};
 
 use crate::{
-    Done, Failure,
+    Done, Failure, check_read,
     drive::start,
     files,
     orders::{Answer, obey},
     parse_with,
     talk::wait,
-    unreadable,
 };
 
 /// More changes may come right after one, as when a server starts.
@@ -196,15 +195,13 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
 
 /// Until the server hangs up, or whoever is at the other side does.
 fn pass(list: &List, pane: &Pane) -> Done {
-    if pane.damage.is_some() {
-        return Err(unreadable(pane.number));
-    }
+    check_read(pane)?;
     let mut server = match list.knock(pane.number)? {
         Some(server) => server,
         // With no size: it begins with the one of the window that is about to show it.
         None => start(list, pane, None)?,
     };
-    let versions = list.versions(pane.number).ok_or_else(|| format!("%{} doesn't say what it speaks", pane.number))?;
+    let versions = list.versions(pane.number)?.ok_or_else(|| format!("%{} doesn't say what it speaks", pane.number))?;
     say(&Greeting { machine: list.machine()?, versions }, true)?;
     // Not by `io::stdout`, which keeps some of it for later.
     let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
@@ -300,33 +297,44 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     let mut answers = vec![];
     // Those that are awake, with what they say of themselves once they do.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
-    // Those whose server is there and lets nobody in.
+    // Those whose server is there and lets nobody in, or that nobody can tell more of now.
     let mut hung = HashSet::new();
     let mut details: HashMap<u32, (Details, Option<bool>)> = HashMap::new();
     let mut doing: HashMap<u32, Doing> = HashMap::new();
     let mut words: HashMap<u32, Word> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
-    let mut stale = true;
+    // Whether to read the list, and whether to do that again though nothing tells of a change.
+    let (mut stale, mut looks_again) = (true, false);
     // Until when the servers may take to answer, and until when it's too soon for another line.
     let (mut late, mut soon) = (Instant::now(), Instant::now());
     loop {
         if mem::take(&mut stale) {
-            panes = list.read_all()?;
-            panes.retain(|pane| pane.damage.is_none()); // nobody can show it, here or there
+            looks_again = false;
+            match list.read_all() {
+                Ok(read) => panes = keep_known(read, said.as_ref()),
+                Err(error) if said.is_none() => return Err(error.into()),
+                Err(_) => looks_again = true, // this program may have no files left for a moment, and nothing ended for that
+            }
             hung.clear();
             for number in panes.iter().map(|pane| pane.number) {
                 if awake.contains_key(&number) {
                     continue;
                 }
-                match list.knock(number) {
-                    Ok(Some(server)) => {
-                        follow(number, server, list.version(number), tell.clone());
+                match reach(list, number, tell) {
+                    Ok(true) => {
                         awake.insert(number, None);
                         late = Instant::now() + MOMENT;
                     }
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => drop(hung.insert(number)),
-                    _ => {}
+                    Ok(false) => {}
+                    Err(error) => {
+                        looks_again = true;
+                        // One that slept goes on sleeping, as far as anyone knows.
+                        let was_awake = said.as_ref().and_then(|said| said.get(&number)).is_none_or(|was| was.awake);
+                        if was_awake || error.kind() == ErrorKind::WouldBlock {
+                            hung.insert(number);
+                        }
+                    }
                 }
             }
         }
@@ -355,7 +363,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         }
         let event = match waits {
             true => told.recv_timeout(left),
-            false if hung.is_empty() => told.recv().map_err(Into::into),
+            false if !looks_again => told.recv().map_err(Into::into),
             false => told.recv_timeout(AGAIN),
         };
         let first = match event {
@@ -392,6 +400,13 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             }
         }
     }
+}
+
+/// What was read of each. One whose file can't be read is as it was before, and it's in no list if nobody ever knew more of it:
+/// whoever hears that it's gone closes its tab.
+fn keep_known(read: Vec<Pane>, before: Option<&BTreeMap<u32, Window>>) -> Vec<Pane> {
+    let known = |number: u32| before.and_then(|before| before.get(&number)).map(|window| window.pane.clone());
+    read.into_iter().filter_map(|pane| if pane.damage.is_none() { Some(pane) } else { known(pane.number) }).collect()
 }
 
 /// What's another by now.
@@ -442,9 +457,15 @@ fn watch(list: &List, tell: &Sender<Event>) -> io::Result<()> {
     Ok(())
 }
 
+/// Has a thread hear of this window, if it's awake.
+fn reach(list: &List, pane: u32, tell: &Sender<Event>) -> io::Result<bool> {
+    let Some(server) = list.knock(pane)? else { return Ok(false) };
+    follow(pane, server, list.version(pane)?, tell.clone()).map(|()| true)
+}
+
 /// Tells how the shell of a pane is, each time that it changes. One of another version says nothing, until it's gone.
-fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<Event>) {
-    thread::spawn(move || {
+fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<Event>) -> io::Result<()> {
+    let follows = move || {
         let mut hello = vec![];
         if let Some(version) = version {
             pack(&Request::Hello(version), &mut hello)?;
@@ -475,7 +496,8 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
         }
         drop(tell.send(Event::Over(pane)));
         Ok::<_, io::Error>(())
-    });
+    };
+    thread::Builder::new().spawn(follows).map(drop)
 }
 
 #[cfg(test)]

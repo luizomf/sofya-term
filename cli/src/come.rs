@@ -70,7 +70,7 @@ pub fn come(list: &List, pane: Option<u32>) -> Result<bool, Failure> {
     ask()?;
     let (mut end, hint) = (Instant::now() + LONGEST, Instant::now() + SOON);
     let (mut gave_up, mut hinted) = (false, false);
-    while file.exists() && !gave_up && Instant::now() < end {
+    while file.try_exists().unwrap_or(true) && !gave_up && Instant::now() < end {
         let typed = terminal.read(MOMENT)?;
         gave_up = typed.contains(&CONTROL_C);
         if !hinted && Instant::now() >= hint {
@@ -99,7 +99,10 @@ pub fn receive(list: &List, token: &str, begins: bool) -> io::Result<Option<u32>
         return Err(nobody());
     }
     let file = folder(list).join(token);
-    let asked = fs::read(&file).map_err(|_| nobody())?;
+    let asked = match fs::read(&file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(nobody()),
+        asked => asked?,
+    };
     let age = fs::metadata(&file)?.modified()?;
     fs::remove_file(&file)?; // whoever does it is the one that comes
     if SystemTime::now().duration_since(age).is_ok_and(|age| age > LONGEST) {

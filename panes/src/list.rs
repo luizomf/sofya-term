@@ -5,6 +5,9 @@
 //! itself, or that its user wants gone, and `List::end_plain`, for a tab with nothing in it that was closed. One
 //! that can't be read is left where it is.
 //!
+//! To read it takes files, and a program or a whole machine may have no more of them, or no memory, for a moment. Then nobody
+//! gets a list, not even one with fewer panes: that a pane isn't there is only what its folder says. See `List::is_gone`.
+//!
 //! A session's name is in the file of each of its panes, so another name is written down once in `renaming`,
 //! with their numbers, before any of them has it. From then on everybody reads the new one, and whoever changes
 //! the list next finishes what was left. It goes once they all have it.
@@ -14,6 +17,7 @@ use std::{
     collections::HashSet,
     env,
     ffi::OsString,
+    fmt::{self, Display, Formatter},
     fs::{self, File, TryLockError},
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
@@ -21,6 +25,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -93,12 +98,28 @@ pub struct Pane {
     /// isn't, and if it's made to end before that, the pane is asleep: see `List::retire`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<u32>,
-    /// Why its file can't be read. Then nothing else is known of it but its number.
+    /// Why nothing else is known of it but its number.
     #[serde(skip)]
-    pub damage: Option<String>,
+    pub damage: Option<Damage>,
     /// What a later build wrote.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+/// What's the matter with the file of a pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Damage {
+    /// It was read, and says nothing that anyone understands.
+    Broken(String),
+    /// It's there, and this program can't read it. What it says may be as good as ever, and what runs there too.
+    Unread(String),
+}
+
+impl Display for Damage {
+    fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
+        let (Self::Broken(why) | Self::Unread(why)) = self;
+        to.write_str(why)
+    }
 }
 
 impl Pane {
@@ -244,10 +265,10 @@ impl List {
 
     /// The same, with those that can't be read after the others, in no session.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
-        let mut renamed = self.renamed();
+        let mut renamed = self.renamed()?;
         for _ in 1..TRIES {
             let panes = self.read_once()?;
-            let now = self.renamed();
+            let now = self.renamed()?;
             if now == renamed {
                 return Ok(panes);
             }
@@ -262,9 +283,9 @@ impl List {
 
     fn read_once(&self) -> io::Result<Vec<Pane>> {
         // Before and after: one that began meanwhile may be in some of the files only.
-        let before = self.renaming();
+        let before = self.renaming()?;
         let mut panes = self.files()?;
-        for renaming in before.into_iter().chain(self.renaming()) {
+        for renaming in before.into_iter().chain(self.renaming()?) {
             let late = panes.iter_mut().filter(|pane| renaming.is_late(pane));
             late.for_each(|pane| renaming.give(pane));
         }
@@ -273,39 +294,48 @@ impl List {
         Ok(panes)
     }
 
-    /// Whether its server is about to delete it, or did since it was read.
+    /// Whether its server is about to delete it, or did since it was read. While nobody can tell it isn't.
     fn is_over(&self, pane: &Pane) -> bool {
-        pane.ended
-            .is_some_and(|server| self.process(pane.number) == Some(server) || !self.place(pane.number).file.exists())
+        pane.ended.is_some_and(|server| {
+            self.process(pane.number).is_ok_and(|process| process == Some(server))
+                || self.has(pane.number).is_ok_and(|is_there| !is_there)
+        })
     }
 
     /// Whether it's in the list, awake or not.
-    #[must_use]
-    pub fn has(&self, number: u32) -> bool {
-        self.place(number).file.exists()
+    ///
+    /// # Errors
+    /// When nobody can tell.
+    pub fn has(&self, number: u32) -> io::Result<bool> {
+        self.place(number).file.try_exists()
     }
 
-    /// Whether it's there, but nobody can tell what it is.
+    /// Whether it's known to be in the list no more. That it can't be read, or that somebody couldn't look, is no reason to
+    /// think so.
     #[must_use]
-    pub fn is_damaged(&self, number: u32) -> bool {
-        self.file(number).is_some_and(|pane| pane.damage.is_some())
+    pub fn is_gone(&self, number: u32) -> bool {
+        match self.file(number) {
+            Ok(None) => true,
+            Ok(Some(pane)) => pane.damage.is_none() && self.is_over(&pane),
+            Err(_) => false,
+        }
     }
 
     /// What the file of a pane says. None if it has none.
-    fn file(&self, number: u32) -> Option<Pane> {
+    fn file(&self, number: u32) -> io::Result<Option<Pane>> {
         let read = match fs::read(self.place(number).file) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return None,
-            Err(error) => Err(error.to_string()),
-            Ok(bytes) => serde_json::from_slice::<Pane>(&bytes).map_err(|error| error.to_string()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if is_of_this_file(&error) => Err(Damage::Unread(error.to_string())),
+            read => serde_json::from_slice::<Pane>(&read?).map_err(|error| Damage::Broken(error.to_string())),
         };
         let pane = read.unwrap_or_else(|damage| Pane { damage: Some(damage), ..Pane::default() });
-        Some(Pane { number, ..pane })
+        Ok(Some(Pane { number, ..pane }))
     }
 
     /// What there is to go on with in this one.
     #[must_use]
     pub fn conversation(&self, number: u32) -> Option<Conversation> {
-        self.file(number)?.conversation
+        self.file(number).ok()??.conversation
     }
 
     /// What they all say.
@@ -316,25 +346,28 @@ impl List {
             let Some(number) = number(&path).filter(|_| path.extension().is_some_and(|kind| kind == "json")) else {
                 continue;
             };
-            panes.extend(self.file(number)); // it may have just ended
+            panes.extend(self.file(number)?); // it may have just ended
         }
         Ok(panes)
     }
 
-    fn renaming(&self) -> Option<Renaming> {
-        let read = fs::read(self.panes.join(RENAMING)).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
+    fn renaming(&self) -> io::Result<Option<Renaming>> {
+        let bytes = match fs::read(self.panes.join(RENAMING)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if is_of_this_file(&error) => Err(error.to_string()),
+            read => Ok(read?),
+        };
+        let read = bytes.and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()));
         // Without it the panes have the names that they say.
-        read.inspect_err(|error: &io::Error| {
-            if error.kind() != ErrorKind::NotFound {
-                eprintln!("which session got another name can't be read: {error}");
-            }
-        })
-        .ok()
+        Ok(read.inspect_err(|error| eprintln!("which session got another name can't be read: {error}")).ok())
     }
 
     /// How many times a session got another name, for who reads without a turn. It's in the file of the lock.
-    fn renamed(&self) -> Vec<u8> {
-        fs::read(self.state.join(LOCK)).unwrap_or_default()
+    fn renamed(&self) -> io::Result<Vec<u8>> {
+        match fs::read(self.state.join(LOCK)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(vec![]),
+            read => read,
+        }
     }
 
     /// Lets go of what says so, for who has the lock, when none of its panes needs it any more. One that can't be
@@ -344,7 +377,7 @@ impl List {
         if its.any(|pane| pane.damage.is_some() || renaming.is_late(pane)) {
             return Ok(());
         }
-        let count: u64 = String::from_utf8_lossy(&self.renamed()).parse().unwrap_or(0);
+        let count: u64 = String::from_utf8_lossy(&self.renamed()?).parse().unwrap_or(0);
         fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())?; // before it's gone
         fs::remove_file(self.panes.join(RENAMING))
     }
@@ -358,7 +391,7 @@ impl List {
     /// The same, for who has the lock. It also finishes a new name that some of them didn't get.
     fn change_in_turn<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
         let mut panes = self.files()?;
-        if let Some(renaming) = self.renaming() {
+        if let Some(renaming) = self.renaming()? {
             let mut done = true;
             for pane in panes.iter_mut().filter(|pane| renaming.is_late(pane)) {
                 renaming.give(pane);
@@ -380,7 +413,14 @@ impl List {
 
     /// Changes this one. False if it isn't there any more: nobody brings it back.
     pub fn edit(&self, number: u32, change: impl FnOnce(&mut Pane)) -> io::Result<bool> {
-        self.change(|panes| panes.iter_mut().find(|pane| pane.number == number).map(change).is_some())
+        let is_there =
+            self.change(|panes| panes.iter_mut().find(|pane| pane.number == number).map(change).is_some())?;
+        match self.file(number).map(|pane| pane?.damage) {
+            Ok(Some(Damage::Unread(why))) if !is_there => {
+                Err(io::Error::other(format!("%{number} can't be read: {why}")))
+            }
+            _ => Ok(is_there),
+        }
     }
 
     /// Has it be there for a command that is about to use it: see `Pane::kept`. False if it isn't any more.
@@ -405,7 +445,7 @@ impl List {
             return Ok(Err(format!("there's a session {new} already")));
         }
         let files = self.files()?;
-        if let Some(renaming) = self.renaming().filter(|renaming| files.iter().any(|pane| renaming.is_late(pane))) {
+        if let Some(renaming) = self.renaming()?.filter(|renaming| files.iter().any(|pane| renaming.is_late(pane))) {
             return Err(io::Error::other(format!("the session {} is still getting that name", renaming.new)));
         }
         let its = |pane: &&Pane| pane.damage.is_none() && pane.session == old;
@@ -505,7 +545,7 @@ impl List {
     /// Takes back what a server said that was made to end just after its shell, for the next one, before that
     /// answers: it may have the same number.
     pub fn wake(&self, number: u32) -> io::Result<()> {
-        if self.file(number).is_some_and(|pane| pane.ended.is_some()) {
+        if self.file(number)?.is_some_and(|pane| pane.ended.is_some()) {
             self.edit(number, |pane| pane.ended = None)?;
         }
         Ok(())
@@ -544,9 +584,14 @@ impl List {
     }
 
     /// How the command of one that left the list by itself ended, for a day.
-    #[must_use]
-    pub fn end_of(&self, number: u32) -> Option<i32> {
-        fs::read_to_string(self.state.join(ENDED).join(number.to_string())).ok()?.parse().ok()
+    ///
+    /// # Errors
+    /// When nobody can tell.
+    pub fn end_of(&self, number: u32) -> io::Result<Option<i32>> {
+        match fs::read_to_string(self.state.join(ENDED).join(number.to_string())) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            code => Ok(code?.parse().ok()),
+        }
     }
 
     /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
@@ -586,6 +631,13 @@ impl List {
     fn write(&self, pane: &Pane) -> io::Result<()> {
         replace(&self.place(pane.number).file, &serde_json::to_vec_pretty(pane)?)
     }
+}
+
+/// Whether what went wrong is a matter of the file that was read, and the others say what they say. Anything else is of this
+/// program or of the machine, as having no more files to open, and may be over in a moment.
+fn is_of_this_file(error: &io::Error) -> bool {
+    [ErrorKind::PermissionDenied, ErrorKind::IsADirectory].contains(&error.kind())
+        || Errno::from_io_error(error) == Some(Errno::IO)
 }
 
 /// In milliseconds.

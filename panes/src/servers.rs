@@ -15,6 +15,7 @@ use std::{
 
 use rustix::{
     fs::{FlockOperation, flock},
+    io::Errno,
     process::{Pid, Signal, kill_process},
 };
 use sofya_wire::{COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
@@ -27,6 +28,17 @@ const MOMENT: Duration = Duration::from_millis(5);
 /// How long whoever starts one for us may take. The login of a Mac takes a third of a second, unless macOS holds it, and
 /// systemd a few hundredths, unless its bus hangs.
 const HELP: Duration = Duration::from_secs(2);
+/// What the system says to who talks to a server that has just left. A Mac says the last to who only wants to change how to wait.
+const HAS_LEFT: [ErrorKind; 3] = [ErrorKind::BrokenPipe, ErrorKind::ConnectionReset, ErrorKind::InvalidInput];
+/// That there's no more of something now, which says nothing of what was asked for.
+const SPENT: [Errno; 4] = [Errno::MFILE, Errno::NFILE, Errno::NOMEM, Errno::AGAIN];
+
+/// Whether this program or the machine has no more files, memory or processes to give now. It may in a moment, and nothing
+/// ended or is damaged for that.
+#[must_use]
+pub fn is_spent(error: &io::Error) -> bool {
+    Errno::from_io_error(error).is_some_and(|error| SPENT.contains(&error))
+}
 
 /// What a server starts with.
 #[derive(Clone, Copy, Debug, Default)]
@@ -126,18 +138,23 @@ impl List {
     /// A Mac never waits, and refuses it as if nobody was there. A program that had this too would seem a window that never leaves.
     #[cfg(target_os = "macos")]
     fn reach(&self, pane: u32) -> io::Result<UnixStream> {
-        let hangs = |error: &io::Error| error.kind() == ErrorKind::ConnectionRefused && self.is_held(pane);
-        let reached = sofya_kernel::connect(&self.place(pane).socket);
-        reached.map_err(|error| if hangs(&error) { ErrorKind::WouldBlock.into() } else { error })
+        match sofya_kernel::connect(&self.place(pane).socket) {
+            Err(error) if error.kind() == ErrorKind::ConnectionRefused && self.is_held(pane)? => {
+                Err(ErrorKind::WouldBlock.into())
+            }
+            reached => reached,
+        }
     }
 
     /// Whether the process that said last that it's the server of this pane is still there. Another that got its number
     /// began after it said so.
     #[cfg(target_os = "macos")]
-    fn is_held(&self, pane: u32) -> bool {
-        let said = fs::metadata(self.place(pane).lock).and_then(|lock| lock.modified());
-        let began = self.said(pane).0.and_then(sofya_kernel::began);
-        began.zip(said.ok()).is_some_and(|(began, said)| began <= said)
+    fn is_held(&self, pane: u32) -> io::Result<bool> {
+        let said = match fs::metadata(self.place(pane).lock) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            lock => lock?.modified()?,
+        };
+        Ok(self.said(pane)?.0.and_then(sofya_kernel::began).is_some_and(|began| began <= said))
     }
 
     /// Whether it has a server, even if that answers nobody.
@@ -149,47 +166,77 @@ impl List {
     }
 
     /// The process of a server that is there: one that left leaves its number, which may be another program's
-    /// by now. To try its lock would tell too, and make one that is just starting give up.
+    /// by now. To try its lock would tell too, and make one that is just starting give up. None when the pane is asleep.
+    ///
+    /// # Errors
+    /// When nobody can tell. It may be awake then, and whoever decides something about it has to count on that.
+    pub fn process(&self, pane: u32) -> io::Result<Option<u32>> {
+        if !self.has_server(pane)? {
+            return Ok(None);
+        }
+        let process = self.said(pane)?.0;
+        // One that has just left the list takes along what it said.
+        if process.is_none() && self.place(pane).lock.try_exists()? {
+            return Err(io::Error::other(format!("the server of %{pane} doesn't say which one it is")));
+        }
+        Ok(process)
+    }
+
+    /// Whether a pane is awake, for who shows it or chooses among them. One counts as awake while nobody can tell.
     #[must_use]
-    pub fn process(&self, pane: u32) -> Option<u32> {
-        self.has_server(pane).unwrap_or_default().then(|| self.said(pane).0).flatten()
+    pub fn is_awake(&self, pane: u32) -> bool {
+        !matches!(self.process(pane), Ok(None))
     }
 
     /// Of a process that is there: which one, and the versions of the messages that it speaks, as it wrote them
     /// down.
-    fn said(&self, pane: u32) -> (Option<u32>, Option<RangeInclusive<u32>>) {
-        let said = fs::read_to_string(self.place(pane).lock).unwrap_or_default();
+    fn said(&self, pane: u32) -> io::Result<(Option<u32>, Option<RangeInclusive<u32>>)> {
+        let said = match fs::read_to_string(self.place(pane).lock) {
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            said => said?,
+        };
         let mut numbers = said.split_whitespace().map_while(|word| word.parse().ok());
-        (numbers.next(), numbers.next().zip(numbers.next()).map(|(oldest, newest)| oldest..=newest))
+        Ok((numbers.next(), numbers.next().zip(numbers.next()).map(|(oldest, newest)| oldest..=newest)))
     }
 
     /// Which versions of the messages the server of a pane speaks, known here or not. None if it never said.
-    #[must_use]
-    pub fn versions(&self, pane: u32) -> Option<RangeInclusive<u32>> {
-        self.said(pane).1
+    ///
+    /// # Errors
+    /// When what it said can't be read.
+    pub fn versions(&self, pane: u32) -> io::Result<Option<RangeInclusive<u32>>> {
+        Ok(self.said(pane)?.1)
     }
 
     /// In which version to talk to the server of a pane. None if it knows none of ours.
-    #[must_use]
-    pub fn version(&self, pane: u32) -> Option<u32> {
-        sofya_wire::shared(&self.versions(pane)?)
+    ///
+    /// # Errors
+    /// As above.
+    pub fn version(&self, pane: u32) -> io::Result<Option<u32>> {
+        Ok(self.versions(pane)?.and_then(|versions| sofya_wire::shared(&versions)))
     }
 
     /// For a server of another version, which can't be asked to.
-    #[must_use]
-    pub fn how_to_end(&self, pane: u32) -> String {
-        self.said(pane).0.map_or_else(|| "pkill sofya-server".into(), |process| format!("kill {process}"))
+    ///
+    /// # Errors
+    /// As above.
+    pub fn how_to_end(&self, pane: u32) -> io::Result<String> {
+        let process = self.said(pane)?.0;
+        Ok(process.map_or_else(|| "pkill sofya-server".into(), |process| format!("kill {process}")))
     }
 
     /// How a pane is now. None when it's asleep, or when its server is of another version.
-    #[must_use]
-    pub fn status(&self, pane: u32) -> Option<Status> {
+    ///
+    /// # Errors
+    /// When nobody can tell, or when its server doesn't answer in time.
+    pub fn status(&self, pane: u32) -> io::Result<Option<Status>> {
         self.status_within(pane, PATIENCE)
     }
 
     /// The same, for who has something better to do than to wait for a server that hangs.
-    #[must_use]
-    pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
+    ///
+    /// # Errors
+    /// As above.
+    pub fn status_within(&self, pane: u32, patience: Duration) -> io::Result<Option<Status>> {
         self.ask(pane, &Request::Watch, patience, |reply| match reply {
             Reply::Status(status) => Some(*status),
             _ => None,
@@ -197,13 +244,17 @@ impl List {
     }
 
     /// How its shell is, for who wants to know more. None when it's asleep, or its server doesn't know how to say.
-    #[must_use]
-    pub fn details(&self, pane: u32) -> Option<Details> {
+    ///
+    /// # Errors
+    /// As above.
+    pub fn details(&self, pane: u32) -> io::Result<Option<Details>> {
         self.details_within(pane, PATIENCE)
     }
 
-    pub(crate) fn details_within(&self, pane: u32, patience: Duration) -> Option<Details> {
-        self.version(pane).filter(|version| *version >= COMMANDS)?;
+    pub(crate) fn details_within(&self, pane: u32, patience: Duration) -> io::Result<Option<Details>> {
+        if self.version(pane)?.is_none_or(|version| version < COMMANDS) {
+            return Ok(None);
+        }
         self.ask(pane, &Request::Follow, patience, |reply| match reply {
             Reply::Details(details) | Reply::Reported { details, .. } => Some(*details),
             _ => None,
@@ -211,38 +262,45 @@ impl List {
     }
 
     /// When something was last printed there, in milliseconds since 1970. None as in `details`.
-    #[must_use]
-    pub fn printed(&self, pane: u32) -> Option<u64> {
-        self.version(pane).filter(|version| *version >= REPORTED)?;
+    ///
+    /// # Errors
+    /// As above.
+    pub fn printed(&self, pane: u32) -> io::Result<Option<u64>> {
+        if self.version(pane)?.is_none_or(|version| version < REPORTED) {
+            return Ok(None);
+        }
         self.ask(pane, &Request::Follow, PATIENCE, |reply| match reply {
             Reply::Reported { printed, .. } => Some(printed),
             _ => None,
         })
     }
 
-    /// The first answer that is one to this.
+    /// The first answer that is one to this. None if there's nobody to ask, or nobody who understands, or if it leaves.
     fn ask<T>(
         &self,
         pane: u32,
         request: &Request,
         patience: Duration,
         answer: impl Fn(Reply) -> Option<T>,
-    ) -> Option<T> {
-        let mut stream = self.knock(pane).ok()??;
-        stream.set_read_timeout(Some(patience)).ok()?;
+    ) -> io::Result<Option<T>> {
+        let Some(mut stream) = self.knock(pane)? else { return Ok(None) };
+        let Some(version) = self.version(pane)? else { return Ok(None) };
         let mut question = vec![];
-        pack(&Request::Hello(self.version(pane)?), &mut question).ok()?;
-        pack(request, &mut question).ok()?;
-        stream.write_all(&question).ok()?;
+        pack(&Request::Hello(version), &mut question)?;
+        pack(request, &mut question)?;
+        match stream.set_read_timeout(Some(patience)).and_then(|()| stream.write_all(&question)) {
+            Err(error) if HAS_LEFT.contains(&error.kind()) => return Ok(None),
+            sent => sent?,
+        }
         let mut inbox = Inbox::default();
         loop {
-            match inbox.take().ok()? {
+            match inbox.take()? {
                 Some(reply) => {
                     if let Some(answer) = answer(reply) {
-                        return Some(answer);
+                        return Ok(Some(answer));
                     }
                 }
-                None if !inbox.fill(&mut stream).ok()? => return None,
+                None if !inbox.fill(&mut stream)? => return Ok(None),
                 None => {}
             }
         }
@@ -251,7 +309,7 @@ impl List {
     /// Where the shell of a pane is, or whatever it runs instead. Where it was, if it's asleep.
     #[must_use]
     pub fn folder_of(&self, pane: &Pane) -> Option<PathBuf> {
-        let now = self.process(pane.number).and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
+        let now = self.process(pane.number).ok().flatten().and_then(sofya_kernel::child).and_then(sofya_kernel::cwd);
         now.or_else(|| pane.folder.clone())
     }
 
@@ -266,22 +324,23 @@ impl List {
         let mut end = Instant::now() + PATIENCE;
         let mut helped = true;
         let mut server = self.spawn(program, pane, how, helped)?;
+        let mut trouble = None;
         loop {
             match self.knock(pane.number) {
                 Ok(Some(stream)) => {
                     server.let_go();
                     return Ok(stream);
                 }
-                Ok(None) => {}
+                Ok(None) => trouble = None,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {} // it may only be about to listen
-                Err(error) => return Err(error),
+                Err(error) => trouble = Some(error),                      // it may be there, for who looks in a moment
             }
             let left = server.left()?;
             let failed = left.is_some_and(|status| !status.success());
             // A late one that has the lock is only slow. While it's ended nobody else gets it, so there are never two.
             if let Some(asked) = server.asked()
                 && (failed || asked.elapsed() > HELP)
-                && let Some(lock) = self.idle(pane.number)?
+                && let Ok(Some(lock)) = self.idle(pane.number)
             {
                 server.give_up();
                 drop(lock);
@@ -291,12 +350,16 @@ impl List {
                 end = Instant::now() + PATIENCE;
                 continue;
             }
+            if let Some(trouble) = trouble.take_if(|_| Instant::now() > end) {
+                server.let_go();
+                return Err(trouble);
+            }
             if failed || Instant::now() > end {
                 let said = fs::read_to_string(self.place(pane.number).log).unwrap_or_default();
                 return Err(io::Error::other(format!("sofya-server didn't answer: {}", said.trim())));
             }
             thread::sleep(MOMENT);
-            if left.is_some() && !self.has_server(pane.number)? {
+            if left.is_some() && matches!(self.has_server(pane.number), Ok(false)) {
                 // It gave way to another, which has yet to answer or was on its way out.
                 server = self.spawn(program, pane, how, helped)?;
             }
@@ -312,8 +375,8 @@ impl List {
     /// `helped` tells whether to ask somebody else for it, where that's better.
     fn spawn(&self, program: &Path, pane: &Pane, how: Start<'_>, helped: bool) -> io::Result<Started> {
         let path = self.place(pane.number).log;
-        let log = fs::File::create(&path)
-            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+        let tell = |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()));
+        let log = fs::File::create(&path).map_err(|error| if is_spent(&error) { error } else { tell(error) })?;
         // Out of the app it has no name or reasons to show in a request for permission.
         let responsible = program.parent().is_some_and(|parent| parent.ends_with("Contents/MacOS"));
         #[cfg(target_os = "linux")]
@@ -353,18 +416,21 @@ impl List {
             return Ok(Started::There { job, since: Instant::now() });
         }
         let spawn = |folder: Option<&Path>| sofya_kernel::start(command(folder).stderr(log.try_clone()?));
-        // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none.
-        let server = spawn(pane.folder.as_deref()).or_else(|_| spawn(env::home_dir().as_deref()));
+        // A folder may be gone, or not ours to enter any more, and a shell elsewhere is better than none. But not when the
+        // folder is as good as ever, and whoever asks again gets a shell there.
+        let server = spawn(pane.folder.as_deref())
+            .or_else(|error| if is_spent(&error) { Err(error) } else { spawn(env::home_dir().as_deref()) });
         if apart && server.is_err() {
             return self.spawn(program, pane, how, false); // there's no systemd-run, or it can't run
         }
         let server = server.map(|server| Started::Here(server, apart.then(Instant::now)));
-        server.map_err(|error| io::Error::new(error.kind(), format!("sofya-server didn't start: {error}")))
+        let tell = |error: io::Error| io::Error::new(error.kind(), format!("sofya-server didn't start: {error}"));
+        server.map_err(|error| if is_spent(&error) { error } else { tell(error) })
     }
 
     /// Puts a pane to sleep: its shell ends, and it stays in the list. False if it slept already.
     pub fn sleep(&self, number: u32) -> io::Result<bool> {
-        let Some(process) = self.process(number) else { return Ok(false) };
+        let Some(process) = self.process(number)? else { return Ok(false) };
         self.keep_folder(number, process)?;
         self.keep_conversation(number)?;
         self.end(number, process)?;
@@ -374,7 +440,7 @@ impl List {
     /// Writes down the conversation that somebody has there now. Its server does so too, as it goes, unless it's from
     /// before there was such a thing.
     pub fn keep_conversation(&self, number: u32) -> io::Result<()> {
-        let shell = self.process(number).and_then(sofya_kernel::child);
+        let shell = self.process(number)?.and_then(sofya_kernel::child);
         let front = shell.and_then(sofya_kernel::foreground);
         let agent = front.and_then(|front| Some((Agent::of(front)?, front)));
         if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process)) {
@@ -403,7 +469,7 @@ impl List {
         // Somebody may wake it meanwhile. One that has only begun answers nobody yet, but it has the lock already, and
         // while that's held here none begins.
         let _lock = loop {
-            if let Some(process) = self.process(number) {
+            if let Some(process) = self.process(number)? {
                 self.end(number, process)?;
             } else if let Some(lock) = self.idle(number)? {
                 break lock;
@@ -423,13 +489,16 @@ impl List {
         let _ = kill_process(process, Signal::TERM); // it fails when that one has just left
         let end = Instant::now() + PATIENCE;
         // Somebody may wake it right then, and the one that answers is another.
-        while self.has_server(number)? && self.said(number).0.is_none_or(|said| said == server) {
-            if Instant::now() > end {
-                return Err(io::Error::other(format!("%{number} doesn't want to end")));
+        let is_there = || Ok(self.has_server(number)? && self.said(number)?.0.is_none_or(|said| said == server));
+        loop {
+            let late = Instant::now() > end;
+            match is_there() {
+                Ok(false) => return Ok(()),
+                Ok(true) if late => return Err(io::Error::other(format!("%{number} doesn't want to end"))),
+                Err(error) if late => return Err(error),
+                _ => thread::sleep(MOMENT / 5), // it was told to, and whoever can't look now may in a moment
             }
-            thread::sleep(MOMENT / 5);
         }
-        Ok(())
     }
 }
 
@@ -460,9 +529,13 @@ mod tests {
             [("", (None, None)), ("123", (Some(123), None)), ("123 800 900", (Some(123), Some(800..=900)))]
         {
             fs::write(list.place(1).lock, said).unwrap();
-            assert_eq!(list.said(1), understood, "{said:?}");
+            assert_eq!(list.said(1).unwrap(), understood, "{said:?}");
         }
-        assert_eq!((list.version(1), list.how_to_end(1)), (None, "kill 123".into()), "from a day that has yet to come");
+        assert_eq!(
+            (list.version(1).unwrap(), list.how_to_end(1).unwrap()),
+            (None, "kill 123".into()),
+            "from a day that has yet to come"
+        );
         fs::remove_dir_all(list.state()).unwrap();
     }
 
@@ -471,12 +544,12 @@ mod tests {
         let list = list("answers");
         let place = list.place(1);
         fs::write(&place.lock, "123 1 1").unwrap();
-        assert_eq!(list.process(1), None);
+        assert_eq!(list.process(1).unwrap(), None);
         abandon(&place.socket);
-        assert_eq!(list.process(1), None, "it crashed, and left its socket");
+        assert_eq!(list.process(1).unwrap(), None, "it crashed, and left its socket");
         fs::remove_file(&place.socket).unwrap();
         let _listener = listen(&place.socket).unwrap();
-        assert_eq!(list.process(1), Some(123));
+        assert_eq!(list.process(1).unwrap(), Some(123));
         fs::remove_dir_all(list.state()).unwrap();
     }
 
@@ -496,7 +569,7 @@ mod tests {
                 Ok(stream) => assert!(stream.is_some() && Instant::now() < end, "it's there, and hangs"),
             }
         };
-        assert_eq!((refused.kind(), list.process(1)), (ErrorKind::WouldBlock, Some(server.id())));
+        assert_eq!((refused.kind(), list.process(1).unwrap()), (ErrorKind::WouldBlock, Some(server.id())));
         let ended = thread::scope(|scope| {
             let ended = scope.spawn(move || {
                 let ended = server.wait();
@@ -508,7 +581,7 @@ mod tests {
             ended.join().unwrap().unwrap()
         });
         assert_eq!(ended.signal(), Some(Signal::TERM.as_raw()));
-        assert!(list.knock(1).unwrap().is_none() && list.process(1).is_none());
+        assert!(list.knock(1).unwrap().is_none() && list.process(1).unwrap().is_none());
         fs::remove_dir_all(list.state()).unwrap();
     }
 
@@ -521,7 +594,7 @@ mod tests {
         fs::write(&place.lock, format!("{} 1 1", std::process::id())).unwrap();
         let before = std::time::SystemTime::now() - Duration::from_hours(1);
         fs::File::options().write(true).open(&place.lock).unwrap().set_modified(before).unwrap();
-        assert!(list.knock(1).unwrap().is_none() && list.process(1).is_none());
+        assert!(list.knock(1).unwrap().is_none() && list.process(1).unwrap().is_none());
         fs::remove_dir_all(list.state()).unwrap();
     }
 
@@ -549,7 +622,7 @@ mod tests {
                 [first, second].map(|ended| ended.signal())
             });
             list.kill(1).unwrap();
-            assert!(!list.has(1) && list.process(1).is_none());
+            assert!(!list.has(1).unwrap() && list.process(1).unwrap().is_none());
             servers.join().unwrap()
         });
         assert_eq!(ended, [Some(Signal::TERM.as_raw()); 2], "or its shell would go on, in no list");

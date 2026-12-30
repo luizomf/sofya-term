@@ -64,7 +64,7 @@ impl Talk {
     }
 
     pub fn over(list: &List, pane: u32, stream: UnixStream) -> Result<Self, Failure> {
-        let version = list.version(pane).filter(|version| *version >= COMMANDS);
+        let version = list.version(pane)?.filter(|version| *version >= COMMANDS);
         let version = version.ok_or_else(|| {
             format!("%{pane} was opened by another version of Sofya, which doesn't know this: it will after it sleeps and wakes")
         })?;

@@ -59,7 +59,7 @@ impl Place {
 
     /// Somebody goes there, and it wakes if it sleeps.
     fn go(&self) -> Talk {
-        if self.home.list.process(self.pane).is_none() {
+        if self.home.list.process(self.pane).unwrap().is_none() {
             self.wake(None);
         }
         let mut hand = self.home.talk(self.pane);
@@ -185,8 +185,9 @@ fn it_waits_for_an_agent_that_takes_a_moment_to_leave() {
 #[test]
 fn it_is_there_after_a_crash_and_after_a_mac_that_ends_one_program_after_another() {
     let place = Place::new("crash");
-    let server =
-        |place: &Place| Pid::from_raw(place.home.list.process(place.pane).unwrap().try_into().unwrap()).unwrap();
+    let server = |place: &Place| {
+        Pid::from_raw(place.home.list.process(place.pane).unwrap().unwrap().try_into().unwrap()).unwrap()
+    };
     place.converse(&mut place.go(), "claude");
     for pause in [None, Some(0), Some(50), Some(500), Some(4000)] {
         if let Some(pause) = pause {
@@ -194,7 +195,7 @@ fn it_is_there_after_a_crash_and_after_a_mac_that_ends_one_program_after_another
             thread::sleep(Duration::from_millis(pause));
         }
         kill_process(server(&place), if pause.is_some() { Signal::TERM } else { Signal::KILL }).unwrap();
-        place.until("it's still there", |place| place.home.list.process(place.pane).is_none());
+        place.until("it's still there", |place| place.home.list.process(place.pane).unwrap().is_none());
         let mut hand = place.go();
         assert!(place.offered().starts_with("claude --resume "), "{pause:?}");
         hand.ask(&Request::Key(enter()));
@@ -530,7 +531,7 @@ fn a_plain_window_that_has_one_stays_when_its_tab_is_closed() {
     let mut hand = place.go();
     place.converse(&mut hand, "claude");
     place.sleep();
-    assert!(!place.home.list.close_plain(place.pane).unwrap() && place.home.list.has(place.pane));
+    assert!(!place.home.list.close_plain(place.pane).unwrap() && place.home.list.has(place.pane).unwrap());
     let mut hand = place.go();
     place.offered();
     hand.ask(&letter('x'));

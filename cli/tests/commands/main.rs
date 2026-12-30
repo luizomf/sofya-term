@@ -206,7 +206,7 @@ fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
     }
     assert!(as_a_job(&["--scope"], &both));
     let scope = |pane: u32| {
-        let process = home.list.process(pane).unwrap();
+        let process = home.list.process(pane).unwrap().unwrap();
         fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap().trim_end().rsplit('/').next().unwrap().to_owned()
     };
     assert_ne!(scope(1), scope(2), "each has its own");
@@ -431,7 +431,7 @@ fn a_number_or_a_slip_ends_no_window_but_the_one_that_it_says() {
         let (found, why) = home.run_in(Some(1), line).unwrap_err();
         assert!(found == code && why.contains(wanted), "{line:?}: {found}, {why}");
         let left: Vec<_> = home.list.read_all().unwrap().iter().map(|pane| pane.number).collect();
-        assert!(left.len() == 3 && home.list.process(1).is_some(), "{line:?}: {left:?}");
+        assert!(left.len() == 3 && home.list.process(1).unwrap().is_some(), "{line:?}: {left:?}");
     };
     refused(&["kill-window", "-t", "2"], 1, "there's no window 2 in the session a; the session 2 is 2:");
     refused(&["killw", "-t", "a:+1"], 1, "there's no window +1");
@@ -452,7 +452,7 @@ fn a_number_or_a_slip_ends_no_window_but_the_one_that_it_says() {
         refused(line, 2, wanted);
     }
     home.run_in(Some(1), &["sl", "-t", "a:1"]).unwrap();
-    assert_eq!(home.list.process(1), None);
+    assert_eq!(home.list.process(1).unwrap(), None);
     home.run_in(Some(1), &["kill-w", "-t2:"]).unwrap();
     home.run_in(Some(1), &["killw"]).unwrap();
     assert_eq!(names(&home.panes()).len(), 1);
@@ -839,7 +839,7 @@ fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     home.run(&["kill-window", "-t", &at(alone)]).unwrap();
     let beside = beside.trim_start_matches('%').parse().unwrap();
     for pane in [typed, pressed, waited, beside] {
-        assert!(!home.list.close_plain(pane).unwrap() && home.list.has(pane), "%{pane}");
+        assert!(!home.list.close_plain(pane).unwrap() && home.list.has(pane).unwrap(), "%{pane}");
     }
     assert_eq!(home.run(&["list-windows", "-t", "alone", "-F", "#W"]).unwrap(), "sh", "as its row says");
     home.run(&["has-session", "-t", "typed"]).unwrap();

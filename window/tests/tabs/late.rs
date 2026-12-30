@@ -468,7 +468,7 @@ fn a_question_about_a_paste_that_comes_late_is_not_asked() {
     app.press("9 v", "command");
     until("a shell that can't tell a paste is asked about", || asked.exists(), String::new);
     fs::remove_file(&asked).unwrap();
-    let server = Pid::from_raw(there.list.process(1).unwrap().try_into().unwrap()).unwrap();
+    let server = Pid::from_raw(there.list.process(1).unwrap().unwrap().try_into().unwrap()).unwrap();
     kill_process(server, Signal::STOP).unwrap();
     app.press("9 v", "command");
     app.say(&format!("keys {}", LINE[0]));

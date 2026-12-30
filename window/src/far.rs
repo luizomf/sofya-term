@@ -246,8 +246,11 @@ impl Far {
     pub fn new(list: &List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
         let state = list.state().to_owned();
         let _ = fs::remove_dir_all(state.join("keys")); // of an app that crashed, if there's one
-        let read = fs::read(state.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let read: Vec<Value> = read.unwrap_or_default();
+        let read = match fs::read(state.join(FILE)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
+            read => read.map_err(|error| io::Error::new(error.kind(), format!("{FILE}: {error}")))?,
+        };
+        let read: Vec<Value> = serde_json::from_slice(&read).unwrap_or_default();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
         let now = u64::try_from(now).unwrap_or(u64::MAX);
         let unsaved = Arc::new(AtomicBool::new(false));
@@ -298,6 +301,12 @@ impl Far {
             (&one.session, one.order, one.number).cmp(&(&other.session, other.order, other.number))
         });
         panes
+    }
+
+    /// Whether its machine says that it has it.
+    pub fn is_there(&self, pane: u32) -> bool {
+        let has = |machine: &mut Machine| machine.windows.contains_key(&number(pane));
+        machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
     }
 
     /// None if it's of this machine, or of none that is known.

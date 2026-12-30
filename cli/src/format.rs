@@ -1,17 +1,18 @@
 //! What to say of a window, in tmux's words: `#{pane_id} #{pane_current_path}`, or `#S:#I`.
 
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use sofya_panes::{List, Pane, index, readable, session};
 use sofya_wire::{Activity, Details, Status};
 
-use crate::drive::describe;
+use crate::{answered, drive::describe};
 
 /// A window, and what its server says of it, if it's awake.
 struct Window<'a> {
     list: &'a List,
     panes: &'a [Pane],
     pane: &'a Pane,
+    is_awake: bool,
     status: Option<Status>,
     details: Option<Details>,
 }
@@ -24,7 +25,7 @@ const VALUES: [(&str, Value); 18] = [
     ("session_windows", |window| session(window.panes, &window.pane.session).count().to_string()),
     ("session_attached", |window| {
         let mut others = session(window.panes, &window.pane.session);
-        flag(others.any(|pane| window.list.status(pane.number).is_some_and(|status| status.shown)))
+        flag(others.any(|pane| matches!(window.list.status(pane.number), Ok(Some(status)) if status.shown)))
     }),
     ("window_id", |window| format!("%{}", window.pane.number)),
     ("window_index", |window| index(window.panes, window.pane).to_string()),
@@ -38,9 +39,10 @@ const VALUES: [(&str, Value); 18] = [
     }),
     ("window_active", |window| flag(window.status.as_ref().is_some_and(|status| status.shown))),
     ("window_activity", |window| {
-        window.list.printed(window.pane.number).map_or_default(|printed| (printed / 1000).to_string())
+        let printed = window.list.printed(window.pane.number).ok().flatten();
+        printed.map_or_default(|printed| (printed / 1000).to_string())
     }),
-    ("window_asleep", |window| flag(window.status.is_none())),
+    ("window_asleep", |window| flag(!window.is_awake)),
     ("pane_id", |window| format!("%{}", window.pane.number)),
     ("pane_index", |_| "1".into()),
     ("pane_active", |_| flag(true)),
@@ -120,15 +122,19 @@ impl<'a> Format<'a> {
     }
 
     /// On one line, whatever a folder or a title has in it.
-    pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> String {
-        let status = list.status(pane.number);
-        let details = status.as_ref().and_then(|_| list.details(pane.number));
-        let window = Window { list, panes, pane, status, details };
+    ///
+    /// # Errors
+    /// When nobody can tell how the window is.
+    pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> io::Result<String> {
+        let is_awake = list.process(pane.number)?.is_some();
+        let status = answered(list.status(pane.number))?;
+        let details = if status.is_some() { answered(list.details(pane.number))? } else { None };
+        let window = Window { list, panes, pane, is_awake, status, details };
         let pieces = self.0.iter().map(|piece| match piece {
             Piece::Plain(text) => (*text).to_owned(),
             Piece::Value(value) => readable(&value(&window)),
         });
-        pieces.collect()
+        Ok(pieces.collect())
     }
 }
 
@@ -156,7 +162,7 @@ mod tests {
             ..Pane::default()
         };
         let panes = [pane(3, "one"), pane(9, "two\nlines")];
-        let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]));
+        let say = |format: &str| Format::parse(format).map(|format| format.say(&list, &panes, &panes[1]).unwrap());
         assert_eq!(say("#{pane_id}").unwrap(), "%9");
         assert_eq!(say("#S:#I #D ##é").unwrap(), "notes:2 %9 #é");
         assert_eq!(

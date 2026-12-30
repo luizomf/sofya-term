@@ -149,6 +149,10 @@ With its last window closed the app stays in the Dock. A click there is the same
 if the app was replaced meanwhile. The keys that open a tab or a window of the app work there too. Started by hand from a
 terminal, it leaves with its last window.
 
+When there are no more files that Sofya may open, or no more memory, a line over the terminal says so, and what can't be shown yet shows as
+soon as it can. Nothing ends or closes for that. `sofya list-windows -a` says `unread` of a window that it can't look at now, which may be as good
+as ever, and `damaged` of one whose file makes no sense: all there is to do with that one is `kill-window`.
+
 A command that fails keeps its window open, with what it said: Enter runs it again, and Control D ends
 the window. An ssh from before the network was up is one Enter away.
 

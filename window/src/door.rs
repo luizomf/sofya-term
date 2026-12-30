@@ -24,6 +24,8 @@ use crate::{Outcome, sessions::SpawnRequest};
 
 /// How long either side waits for what the other has ready.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// Before it tries again to let somebody in, when the app or the machine has no more files or memory for that.
+const PAUSE: Duration = Duration::from_millis(100);
 /// How long a command waits for the app to take it: enough to answer a question in one of its windows.
 const LONGEST: Duration = Duration::from_secs(30);
 
@@ -90,7 +92,11 @@ pub fn ask_to_visit(door: &Path, way: Hop) -> Option<Result<(), String>> {
 
 /// The first wait is in silence.
 fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Result<(), String>> {
-    let mut stream = sofya_kernel::connect(door).ok()?;
+    let mut stream = match sofya_kernel::connect(door) {
+        Err(error) if is_shut(&error) => return None,
+        Err(error) => return Some(Err(format!("nobody can tell whether the app runs: {error}"))),
+        Ok(stream) => stream,
+    };
     say(&mut stream, ask).ok()?;
     if !stirs(&stream, short) {
         eprintln!("sofya: the app that runs is busy. Is there a question in one of its windows?");
@@ -101,6 +107,11 @@ fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Re
     }
     let answer: Answer = hear(&mut stream).ok()??;
     Some(answer.map_or(Ok(()), Err))
+}
+
+/// Whether that's what a door with nobody behind it says. Of any other error it's not known.
+fn is_shut(error: &io::Error) -> bool {
+    [ErrorKind::NotFound, ErrorKind::ConnectionRefused].contains(&error.kind())
 }
 
 /// Whether the other side says something, or leaves, before so long.
@@ -122,12 +133,13 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
     let turn = File::options().create(true).truncate(false).write(true).open(door.with_file_name("door-lock"))?;
     turn.lock()?;
     let end = Instant::now() + PATIENCE;
-    if let Ok(stream) = sofya_kernel::connect(door) {
+    let there = sofya_kernel::connect(door).map(Some);
+    if let Some(stream) = there.or_else(|error| if is_shut(&error) { Ok(None) } else { Err(error) })? {
         stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user, and so for long
         if let Ok(Some(_)) = exchange::<Answer>(stream, &Ask::Door) {
             return Ok(());
         }
-        while sofya_kernel::connect(door).is_ok() {
+        while !sofya_kernel::connect(door).is_err_and(|error| is_shut(&error)) {
             if Instant::now() > end {
                 return Ok(()); // it stays after all
             }
@@ -136,8 +148,12 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
     }
     let listener = listen(door)?;
     drop(turn);
-    thread::Builder::new().name("door".into()).spawn(move || {
-        while let Ok(mut stream) = sofya_kernel::accept(&listener) {
+    thread::Builder::new().name("door".into()).spawn(move || -> ! {
+        loop {
+            let Ok(mut stream) = sofya_kernel::accept(&listener) else {
+                thread::sleep(PAUSE); // whoever knocks waits until there are files again
+                continue;
+            };
             // Whoever connects and says nothing would keep the others out.
             let heard = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| hear(&mut stream));
             if let Ok(Some(ask)) = heard {

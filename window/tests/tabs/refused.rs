@@ -13,7 +13,7 @@ fn a_tab_of_a_machine_that_says_no_asks_again_when_its_user_does_and_not_every_f
     app.type_in("--host box");
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     assert_eq!(app.place(), there.home());
-    let server = there.list.process(1);
+    let server = there.list.process(1).unwrap();
 
     there.deny(true);
     until("it asked once more, as for a link that was cut", || there.asked() == 1, || there.asked().to_string());
@@ -23,7 +23,7 @@ fn a_tab_of_a_machine_that_says_no_asks_again_when_its_user_does_and_not_every_f
     there.deny(false);
     app.enter();
     assert_eq!(app.place(), there.home(), "Enter there is to ask at once");
-    assert_eq!((there.asked(), there.list.process(1)), (1, server), "and what ran there goes on");
+    assert_eq!((there.asked(), there.list.process(1).unwrap()), (1, server), "and what ran there goes on");
 
     there.deny(true);
     until("refused again", || there.asked() == 2, || there.asked().to_string());

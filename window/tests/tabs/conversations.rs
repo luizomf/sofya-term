@@ -38,7 +38,7 @@ fn end(process: u32, signal: Signal) {
 
 /// As a Mac that is turned off: first the programs and then the servers.
 fn turn_off(list: &List) {
-    let servers: Vec<_> = list.read().unwrap().iter().filter_map(|pane| list.process(pane.number)).collect();
+    let servers: Vec<_> = list.read().unwrap().iter().filter_map(|pane| list.process(pane.number).unwrap()).collect();
     for server in &servers {
         let shell = sofya_kernel::child(*server).unwrap();
         let front = sofya_kernel::foreground(shell).unwrap();
@@ -50,7 +50,11 @@ fn turn_off(list: &List) {
     for server in servers {
         end(server, Signal::TERM);
     }
-    until("they're gone", || list.read().unwrap().iter().all(|pane| list.process(pane.number).is_none()), String::new);
+    until(
+        "they're gone",
+        || list.read().unwrap().iter().all(|pane| list.process(pane.number).unwrap().is_none()),
+        String::new,
+    );
 }
 
 impl App {
@@ -150,7 +154,7 @@ fn so_is_one_on_another_machine() {
     app.process = App::start(&app.folder);
     // One that sleeps there says so, and an Enter wakes it.
     let end = Instant::now() + PATIENCE;
-    while there.list.process(1).is_none() {
+    while there.list.process(1).unwrap().is_none() {
         assert!(Instant::now() < end, "it sleeps on");
         app.press("36 enter", "");
         thread::sleep(Duration::from_millis(500));

@@ -179,7 +179,7 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
         }
         Some(Reply::Failed(why)) => return Err(why.into()),
         Some(_) => return Err("its server answered something else".to_owned().into()),
-        None => How::Stopped(list.end_of(pane).map_or(Stop::Gone, Stop::Ended)),
+        None => How::Stopped(list.end_of(pane)?.map_or(Stop::Gone, Stop::Ended)),
     };
     let How::Stopped(stop) = how else {
         return crate::say(["found".into()]);
@@ -218,9 +218,9 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
     // One whose command did well is gone with it, and what's asked is how that went.
     let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
-    let over = |number| list.end_of(number).map(|code| describe(&Stop::Ended(code)));
+    let over = |number| Ok::<_, io::Error>(list.end_of(number)?.map(|code| describe(&Stop::Ended(code))));
     let (pane, from) = match other(list, &given, "wait-window") {
-        Err(failure) => return number.and_then(over).map_or(Err(failure), |how| crate::say([how])),
+        Err(failure) => return number.map_or(Ok(None), over)?.map_or(Err(failure), |how| crate::say([how])),
         Ok(found) => found,
     };
     if from == Some(pane.number) {
@@ -228,10 +228,10 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     }
     let Some(mut talk) = Talk::to(list, pane.number)? else {
         let asleep = || Err(format!("%{} is asleep, and nothing runs there", pane.number).into());
-        return over(pane.number).map_or_else(asleep, |how| crate::say([how]));
+        return over(pane.number)?.map_or_else(asleep, |how| crate::say([how]));
     };
     if let Err(gone) = keep(list, &pane) {
-        return over(pane.number).map_or(Err(gone), |how| crate::say([how]));
+        return over(pane.number)?.map_or(Err(gone), |how| crate::say([how]));
     }
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
     finish(list, pane.number, &mut talk, until.as_ref(), late)

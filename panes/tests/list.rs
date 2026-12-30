@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane, current, index, session, sessions};
+use sofya_panes::{Damage, List, Pane, current, index, session, sessions};
 
 /// Says to a process of these tests that it's one of many, and what to do.
 const ROLE: &str = "SOFYA_TEST_ROLE";
@@ -411,11 +411,32 @@ fn a_file_that_cannot_be_read_stays_and_so_does_what_a_newer_build_wrote() {
     let all = list.read_all().unwrap();
     let damaged = |pane: &Pane| (pane.number, pane.damage.is_some());
     assert_eq!(all.iter().map(damaged).collect::<Vec<_>>(), [(second, false), (first, true)], "and is told of");
-    assert!(list.is_damaged(first) && !list.is_damaged(second) && !list.is_damaged(9));
+    assert!(!list.is_gone(first) && !list.is_gone(second) && list.is_gone(9));
     let now: serde_json::Value = serde_json::from_slice(&fs::read(list.place(second).file).unwrap()).unwrap();
     assert_eq!((&now["colour"]["of"], &now["name"]), (&"a tab".into(), &"x".into()));
     assert_eq!(now["folder"], serde_json::json!([47, 255]), "a folder that isn't text");
     assert_eq!(add(&list, "a").number, 3);
+}
+
+/// A folder in its place is the same to everybody, and who runs this may be allowed to read any file.
+#[test]
+fn a_file_that_this_program_may_not_read_is_no_reason_to_say_that_its_window_is_damaged_or_gone() {
+    let home = Home::new("unread");
+    let list = home.list();
+    let [first, second] = [(); 2].map(|()| add(&list, "a").number);
+    let good = fs::read(list.place(first).file).unwrap();
+    fs::remove_file(list.place(first).file).unwrap();
+    fs::create_dir(list.place(first).file).unwrap();
+    let all = list.read_all().unwrap();
+    let damage: Vec<_> = all.iter().map(|pane| (pane.number, pane.damage.as_ref())).collect();
+    assert!(matches!(damage[..], [(_, None), (_, Some(Damage::Unread(_)))]), "{damage:?}");
+    assert!(!list.is_gone(first));
+    let edited = list.edit(first, |pane| pane.name = "x".into());
+    assert!(edited.is_err(), "it isn't one that ended: {edited:?}");
+    assert!(list.edit(second, |pane| pane.name = "x".into()).unwrap(), "and the others are as they were");
+    fs::remove_dir(list.place(first).file).unwrap();
+    fs::write(list.place(first).file, good).unwrap();
+    assert_eq!(list.read().unwrap().len(), 2);
 }
 
 #[test]
