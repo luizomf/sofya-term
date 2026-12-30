@@ -34,7 +34,7 @@ impl TerminalWindow {
     }
 
     /// Says this where the window says why there's nothing to type in, for a moment.
-    pub(super) fn remark(&mut self, words: String) {
+    pub fn remark(&mut self, words: String) {
         self.remark = Some((words, Instant::now() + READING));
         self.show_notice();
     }

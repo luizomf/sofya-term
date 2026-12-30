@@ -65,6 +65,17 @@ pub struct Told {
     pub since: Option<u64>,
 }
 
+/// Where to go from the window `here`: to who needs its user, the one that waits for longest first, and then to who
+/// answered. From one of them it's to the one after it, and after the last to the first, so nobody stays between two.
+pub fn next_call(told: &HashMap<u32, Told>, here: u32) -> Option<u32> {
+    let mut all: Vec<_> = told.iter().filter(|(_, told)| told.sign.is_some_and(Sign::calls)).collect();
+    // With no time it's of an older build, and who knows for how long.
+    all.sort_by_key(|(pane, told)| (told.sign != Some(Sign::Needs), told.since, **pane));
+    let after = all.iter().position(|(pane, _)| **pane == here).map_or(0, |at| at + 1);
+    let next = all.iter().cycle().skip(after).take(all.len()).map(|(pane, _)| **pane);
+    next.into_iter().find(|pane| *pane != here)
+}
+
 /// For whom it does what it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
@@ -591,6 +602,36 @@ mod tests {
         stage.wait(300).speaks("Two of three are done").wait(600);
         let answered = Told { sign: Some(Sign::Ended), words: "Two of three are done".into(), since: None };
         assert_eq!(told(&stage), answered, "that it works since long ago isn't since when that waits");
+    }
+
+    #[test]
+    fn the_next_that_calls_is_who_needs_its_user_for_longest_and_then_who_answered() {
+        let told = |sign, since| Told { sign: Some(sign), words: String::new(), since };
+        let mut all = HashMap::from([
+            (1, told(Sign::Ended, Some(10))),
+            (2, told(Sign::Needs, Some(40))),
+            (3, told(Sign::Works, Some(5))),
+            (4, told(Sign::Needs, Some(30))),
+            (5, Told::default()),
+        ]);
+        assert_eq!([3, 9, 4, 2, 1].map(|here| next_call(&all, here)), [4, 4, 2, 1, 4].map(Some));
+        all.retain(|pane, _| *pane != 2 && *pane != 1);
+        assert_eq!((next_call(&all, 9), next_call(&all, 4)), (Some(4), None), "they're there already");
+        all.remove(&4);
+        assert_eq!(next_call(&all, 9), None, "work calls nobody");
+        assert_eq!(next_call(&HashMap::new(), 9), None);
+    }
+
+    /// The app may begin, or a way there come back, while it works.
+    #[test]
+    fn an_agent_found_at_work_is_an_agent() {
+        let mut stage = Stage { calls: Calls::default(), ..Stage::new() };
+        stage.told(None, Activity::Working, Some(true));
+        stage.calls.hear(PANE, Heard::Doing(Doing { words: "Tests".into(), since: 100 }), stage.now);
+        let told = stage.calls.told().remove(&PANE).unwrap();
+        assert_eq!(told, Told { sign: None, words: "Tests".into(), since: Some(100) }, "nobody here gave it that");
+        stage.give();
+        assert_eq!(stage.sign(), Some(Sign::Works));
     }
 
     fn done() -> Stop {

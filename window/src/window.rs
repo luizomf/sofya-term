@@ -1124,6 +1124,7 @@ impl TerminalWindow {
             Shortcut::Close => return Some(Wish::Close),
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
+            Shortcut::NextCall => return Some(Wish::NextCall),
             Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Quit => return Some(Wish::Quit),
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),

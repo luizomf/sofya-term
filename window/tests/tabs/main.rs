@@ -803,7 +803,7 @@ fn what_the_panel_has_no_use_for_reaches_no_shell() {
     app.until_the_shell_answers();
     app.say(r"text printf '\033[>3u'");
     let there = app.write_down("first");
-    let heard = app.until_heard(&there, &["down 38 j command", "up 38 j command"], "[106;9");
+    let heard = app.until_heard(&there, &["down 34 i command", "up 34 i command"], "[105;9");
     let keys = [
         "48 \t", // Tab
         "48 \u{19} shift",
@@ -831,7 +831,7 @@ fn what_the_panel_has_no_use_for_reaches_no_shell() {
         "3 f option",
         "36 enter control",
         "40 k command",
-        "38 j command",
+        "34 i command",
         "9 v command",
     ];
     app.say("copy pasted");
@@ -861,7 +861,7 @@ fn the_key_that_pins_the_panel_is_told_to_no_program() {
     app.until_the_shell_answers();
     app.say(r"text printf '\033[>3u'"); // it hears of the keys with Command that nobody else takes, held ones too
     let there = app.write_down("first");
-    let heard = app.until_heard(&there, &["down 38 j command", "up 38 j command"], "[106;9");
+    let heard = app.until_heard(&there, &["down 34 i command", "up 34 i command"], "[105;9");
     app.say("down 35 p shift+command");
     app.say("again 35 p shift+command"); // held a little long
     app.say("up 35 p shift+command");

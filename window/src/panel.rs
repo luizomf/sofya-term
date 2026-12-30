@@ -796,6 +796,7 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
         shortcut,
         Shortcut::Panel
             | Shortcut::Pin
+            | Shortcut::NextCall
             | Shortcut::Paste
             | Shortcut::Bigger
             | Shortcut::Smaller
@@ -825,6 +826,7 @@ pub const fn goes_elsewhere(shortcut: Shortcut) -> bool {
             | Shortcut::Tab(_)
             | Shortcut::NextTab
             | Shortcut::PreviousTab
+            | Shortcut::NextCall
     )
 }
 

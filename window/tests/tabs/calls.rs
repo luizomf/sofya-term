@@ -196,6 +196,38 @@ fn an_answer_calls_though_something_of_it_still_runs() {
 
 /// Both know of the window, and each has a tab of it.
 #[test]
+fn a_key_goes_to_the_next_window_that_needs_them_wherever_it_is() {
+    let mut app = App::open("jump");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    app.press("38 j", "command");
+    app.until("nobody calls, so they stay", &[&first], 1);
+    let log = app.begin_agent();
+    app.say("text ask gone");
+    app.call_panel();
+    app.say("text garden");
+    app.until("they went away", &["garden"], 2);
+    let_go(&log, "gone");
+    let call = format!("1|bash · {first}||Needs you: tea?");
+    app.until_called("it needs them", &[&call]);
+    app.press("38 j", "command");
+    app.until("there, in the same tab, by one key", &[&first], 1);
+    app.press("38 j", "command");
+    app.until("there's no other", &[&first], 1);
+    app.call_panel();
+    app.say("text garden");
+    app.until("away again", &["garden"], 2);
+    app.call_panel();
+    app.press("38 j", "command");
+    app.until("from the panel too", &[&first], 1);
+    app.say("text go now");
+    until_logged(&log, "go now"); // the keyboard is in the terminal
+}
+
+#[test]
 fn only_the_app_where_they_typed_calls() {
     let (mut near, _machines) = App::with_machines("call", &[]);
     let first = sofya_panes::name_after(Some(&near.folder));
@@ -218,4 +250,10 @@ fn only_the_app_where_they_typed_calls() {
     let call = format!("{}|bash · {first} · box||Needs you: tea?", far(1, 1));
     other.until_called("it needs them", &[&call]);
     assert_eq!(near.called(), [""; 0], "nobody typed here");
+    let shown = other.tabs();
+    other.press("18 1", "command");
+    other.press("38 j", "command");
+    let there = Some(far(1, 1));
+    far::until("a key goes there, on another machine", || other.shown() == there, || format!("{:?}", other.shown()));
+    assert_eq!(other.tabs(), shown, "in the tab that it had");
 }

@@ -45,6 +45,8 @@ pub enum Shortcut {
     Panel,
     /// Opens it to stay there, or has the open one stay, or closes one that stays.
     Pin,
+    /// To the next window whose agent needs its user, or answered.
+    NextCall,
     /// Opens the list of emoji and symbols.
     Emoji,
     Minimize,
@@ -80,11 +82,17 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 }
 
 /// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the
-/// panel come and go.
+/// panel come and go, nor pass by a window that calls.
 const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
-        Shortcut::End | Shortcut::CloseAll | Shortcut::Quit | Shortcut::Panel | Shortcut::Pin | Shortcut::CopyOutput
+        Shortcut::End
+            | Shortcut::CloseAll
+            | Shortcut::Quit
+            | Shortcut::Panel
+            | Shortcut::Pin
+            | Shortcut::NextCall
+            | Shortcut::CopyOutput
     )
 }
 
@@ -146,6 +154,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("n") => Shortcut::Open,
         Logical::Character("t") => Shortcut::OpenTab,
         Logical::Character("p") => Shortcut::Panel,
+        // J as in jump.
+        Logical::Character("j") => Shortcut::NextCall,
         Logical::Character("9") => Shortcut::Tab(usize::MAX),
         Logical::Character(key) if matches!(key.as_bytes(), [b'1'..=b'8']) => {
             Shortcut::Tab(usize::from(key.as_bytes()[0] - b'1'))
@@ -440,6 +450,7 @@ mod tests {
             ("t", Shortcut::OpenTab),
             ("w", Shortcut::Close),
             ("p", Shortcut::Panel),
+            ("j", Shortcut::NextCall),
             ("f", Shortcut::Search),
             ("=", Shortcut::Bigger),
             (",", Shortcut::Reload),

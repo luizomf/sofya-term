@@ -1,4 +1,7 @@
-//! Where its user goes by something else than a tab or a row: to a session that they name as it begins.
+//! Where its user goes by something else than a tab or a row: to a session that begins in a folder or by a
+//! name of theirs, or to whoever calls them.
+
+use std::path::PathBuf;
 
 use sofya_cli::Beginning;
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
@@ -6,10 +9,27 @@ use winit::{event_loop::ActiveEventLoop, window::WindowId};
 use super::{App, HERE, Then};
 use crate::{
     Outcome,
-    sessions::{Named, begin},
+    calls::{Sign, next_call},
+    sessions::{Named, SpawnRequest, begin},
 };
 
 impl App {
+    /// Begins a session in this folder of this machine, in the tab that shows if it's one of here, or in a new one.
+    pub(super) fn begin_in(
+        &mut self,
+        events: &ActiveEventLoop,
+        id: WindowId,
+        folder: PathBuf,
+        new_tab: bool,
+    ) -> Outcome<()> {
+        let Some(window) = self.windows.iter().find(|window| window.id() == id) else { return Ok(()) };
+        let from = window.view().pane.number;
+        let from = (!new_tab).then(|| self.tab_for(HERE, from));
+        let request = SpawnRequest { folder: Some(folder), ..SpawnRequest::default() };
+        let pane = begin(self.list.here(), request, Named::ByItsUser)?;
+        self.show(events, pane.number, from)
+    }
+
     /// Begins a session with this name in the tab that shows, in the folder of the window there and on its machine.
     pub(super) fn begin_as(&mut self, events: &ActiveEventLoop, id: WindowId, name: String) -> Outcome<()> {
         let Some(window) = self.windows.iter().find(|window| window.id() == id) else { return Ok(()) };
@@ -20,5 +40,20 @@ impl App {
         }
         let pane = begin(self.list.here(), window.spawn_request(), Named::As(name))?;
         self.show(events, pane.number, Some(self.tab_for(HERE, from)))
+    }
+
+    /// Goes to the next window whose agent needs its user, or answered them, on any machine. With none, it says so.
+    pub(super) fn go_to_call(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
+        let panes = self.list.read()?;
+        let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return Ok(()) };
+        let here = window.view().pane.number;
+        let mut told = self.calls.told();
+        told.retain(|number, _| panes.iter().any(|pane| pane.number == *number)); // it may have just ended
+        let Some(next) = next_call(&told, here) else {
+            let is_here = told.get(&here).and_then(|told| told.sign) == Some(Sign::Needs);
+            window.remark(if is_here { "no other window needs you" } else { "no window needs you" }.into());
+            return Ok(());
+        };
+        self.show(events, next, Some(self.tab_for(next, here)))
     }
 }

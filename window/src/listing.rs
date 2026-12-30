@@ -43,7 +43,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 43] = [
+const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -62,6 +62,7 @@ const SHORTCUTS: [(Shortcut, &str); 43] = [
     (Shortcut::Scroll(Scroll::PromptDown), "to where the command below began"),
     (Shortcut::Panel, "the panel, with every session and window"),
     (Shortcut::Pin, "the panel, beside the terminal"),
+    (Shortcut::NextCall, "to the next window whose agent needs you, or answered"),
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),
     (Shortcut::Reopen, "bring back the last tab that was closed"),

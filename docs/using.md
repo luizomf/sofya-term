@@ -402,6 +402,7 @@ those after Control B, as they are on the machine where you type it; so says the
 | Command F | look for something, on the screen and in what scrolled away |
 | Enter or Command G, Shift Enter or Shift Command G | to the match above, to the one below |
 | Command P, Shift Command S | [the panel](#the-panel): open or close it, the same with it pinned |
+| Command J | to the next window [that needs you](#when-an-agent-needs-you), or that answered |
 | Command E | look for what's selected |
 | Escape, Shift Command F | close the search; a click on the terminal leaves it open and types there again, and then only the second closes it |
 | Command Home, Command End | to the beginning of what scrolled away, back to the end |
@@ -615,6 +616,9 @@ first answer and for the end of all that came of it:
 | You stopped it with Escape | nothing |
 
 With the same window in a tab on two Macs, the one where you typed calls.
+
+Command J goes to the next one that calls, on any machine, with a tab or without one: first those that need you, by how long they've waited, and
+then those that answered. Again, and it's the one after that. When there's none, the window says so.
 
 **No sound** comes while a program listens to a microphone, as in a recording or a call, nor on a Mac that nobody touched for half an hour. While
 the screen is recorded or shared, by any app, nothing shows but the marks, and when that's over the newest of what came meanwhile does, if you

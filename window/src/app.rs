@@ -116,6 +116,8 @@ pub enum Wish {
     },
     /// The same, called this, in the folder of the window that shows and on its machine.
     BeginAs(String),
+    /// The next window whose agent needs its user, or answered.
+    NextCall,
     /// To read the settings again.
     Reload,
     Quit,
@@ -965,6 +967,10 @@ impl ApplicationHandler<AppEvent> for App {
                 let left = slept.and_then(|sleeps| if sleeps { self.leave(events, pane) } else { Ok(()) });
                 self.settle(events, left);
             }
+            Some(Wish::NextCall) => {
+                let went = self.go_to_call(events, id);
+                self.settle(events, went);
+            }
             Some(Wish::GoBack) => {
                 let pane = window.view().pane.number;
                 let went = self.go_back(events, pane);
@@ -982,12 +988,8 @@ impl ApplicationHandler<AppEvent> for App {
                 self.settle(events, went);
             }
             Some(Wish::Begin { folder, new_tab }) => {
-                let from = window.view().pane.number;
-                let from = (!new_tab).then(|| self.tab_for(HERE, from));
-                let request = SpawnRequest { folder: Some(folder), ..SpawnRequest::default() };
-                let begun = begin(self.list.here(), request, Named::ByItsUser);
-                let went = begun.and_then(|pane| self.show(events, pane.number, from));
-                self.settle(events, went);
+                let begun = self.begin_in(events, id, folder, new_tab);
+                self.settle(events, begun);
             }
             Some(Wish::BeginAs(name)) => {
                 let begun = self.begin_as(events, id, name);
