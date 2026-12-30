@@ -467,9 +467,9 @@ impl Rows {
         // awake was used last.
         // A folder with no session comes after every window, however it was found: Enter never begins a session by
         // surprise.
-        found.sort_by_key(|((rank, [all, _]), group)| {
-            let is_folder = matches!(group.rows[0].item, Item::Folder(_));
-            (is_folder, *rank, *all)
+        found.sort_by_cached_key(|((rank, [all, _]), group)| {
+            let Row { item, entry, .. } = &group.rows[0];
+            (matches!(item, Item::Folder(_)), *rank, *all, !has_all_of(&self.query, &entry.name))
         });
         found.into_iter().map(|(_, group)| group).collect()
     }
@@ -931,6 +931,31 @@ mod tests {
         {
             rows.look_for(query);
             assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}: the last used of those that match alike");
+        }
+        // In another session too.
+        rows.follow(vec![
+            session(1, "attic", &[("site-docs2", true, 9)]),
+            session(2, "garden", &[("site-docs", false, 0)]),
+        ]);
+        rows.sort();
+        for (query, wanted) in [("site docs", 2), ("site doc", 1)] {
+            rows.look_for(query);
+            assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_number_is_that_of_a_window_and_not_one_in_the_name_of_its_machine() {
+        let mut far = session(1, "notes · box12", &[("code", true, 8), ("term", true, 9)]);
+        far.host = Some("box12".into());
+        let mut rows = Rows::default();
+        rows.follow(vec![far, session(5, "notes", &[("code", false, 0), ("term", false, 0)])]);
+        rows.sort();
+        for (query, found) in [("notes 1", [1, 5, 2]), ("notes 2", [2, 6, 1]), ("notes box 1", [1, 2, 0])] {
+            rows.look_for(query);
+            let panes: Vec<_> = rows.entries().map(|row| row.entry.pane).collect();
+            assert_eq!(panes[..], found[..panes.len()], "{query}");
+            assert_eq!(rows.cursor(), Some(&Item::Window(found[0])), "{query}: of two, the last used");
         }
     }
 

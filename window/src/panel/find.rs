@@ -1,6 +1,8 @@
 //! What a search finds in a row of the panel: the letters of each word in order, whatever comes between them,
 //! as fzf does.
 
+use std::ops::Range;
+
 /// How well a row matches, the best first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
@@ -29,15 +31,21 @@ pub struct Match {
 }
 
 /// Looks for each word of `query` in `text`, whose first characters, `session` of them, are the session's
-/// name. None if any of them isn't there.
+/// name. None if any of them isn't there. Beside another word a number is that of the window, if it has that one: `notes 1`
+/// isn't about the `1` in the name of a machine.
 pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     let text: Vec<_> = text.chars().map(small).collect();
     let mut found = Match { order: (Rank::Start, [0; 2]), hits: vec![] };
+    let number = number(&text, session).filter(|_| query.split_whitespace().nth(1).is_some());
     for word in query.split_whitespace() {
-        let places = closest(&word.chars().map(small).collect::<Vec<_>>(), &text)?;
+        let word: Vec<_> = word.chars().map(small).collect();
+        let is_number = number.as_ref().is_some_and(|number| text[number.clone()] == word);
+        let places =
+            number.clone().filter(|_| is_number).map_or_else(|| closest(&word, &text), |n| Some(n.collect()))?;
         let (first, last) = (*places.first()?, *places.last()?);
         let between = last + 1 - first - places.len();
         let rank = match first {
+            _ if is_number => Rank::Start,
             _ if between > 0 => Rank::Scattered,
             0 => Rank::Start,
             _ if first < session => Rank::Session,
@@ -52,7 +60,14 @@ pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     Some(found)
 }
 
-/// The same, where `find` found nothing, with the folder of a window to look in too: a word that isn't in `text` has
+/// Where the number of a window is, after its session's name and a colon.
+fn number(text: &[char], session: usize) -> Option<Range<usize>> {
+    let rest = text.get(session + 1..)?;
+    let long = rest.iter().position(|one| !one.is_ascii_digit()).unwrap_or(rest.len());
+    (long > 0).then(|| session + 1..session + 1 + long)
+}
+
+/// The same as `find`, where that found nothing, with the folder of a window to look in too: a word that isn't in `text` has
 /// to be in `folder` with nothing between its letters, or it would be in nearly any. The places in the folder come
 /// after the match, and of two that would do it's the one nearer to its end.
 pub fn find_with_folder(query: &str, text: &str, session: usize, folder: &str) -> Option<(Match, Vec<usize>)> {
@@ -126,7 +141,10 @@ mod tests {
             ("garden2", "garden:2 term", Some(Rank::Scattered)),
             ("gterm", "garden:2 term", Some(Rank::Scattered)),
             ("mret", "garden:2 term", None),
-            ("garden 2", "garden:2 term", Some(Rank::Together)),
+            ("garden 2", "garden:2 term", Some(Rank::Start)),
+            ("garden 2", "garden:12 term", Some(Rank::Together)),
+            ("garden 2", "garden-2:1 term", Some(Rank::Session)),
+            ("2", "garden:2 term", Some(Rank::Together)),
             ("term garden", "garden:2 term", Some(Rank::Together)),
             ("term garden", "garden:1 code", None),
             ("", "garden:1 code", Some(Rank::Start)),
