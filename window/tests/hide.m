@@ -9,7 +9,7 @@
 // `point 100 18` holds Command over that place, and `click 100 18 command` clicks there with it down. What the app would open in another one
 // goes to a file, `opened`, a line for each, and nothing opens.
 // `without-window t shift+command` waits until there's no window, and presses that. With a file `stays` the app is as one that was opened
-// from the Dock, and goes on then.
+// from the Dock, and goes on then. `without-window dock` is a click on it there.
 // What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
 // click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here.
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
@@ -166,6 +166,7 @@ static BOOL takes_keys(NSWindow *window) {
 // The app hears of these from macOS, and not from a window.
 static BOOL press_without_window(NSString *letter, NSString *held) {
     for (NSWindow *window in NSApp.windows) if (takes_keys(window)) return NO;
+    if ([letter isEqual:@"dock"]) return [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO], YES;
     BOOL shift = [held containsString:@"shift"];
     NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
                                       location:NSZeroPoint
@@ -184,7 +185,7 @@ static BOOL press_without_window(NSString *letter, NSString *held) {
 // Whether there was a window to take it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
-    if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words[2]);
+    if ([words[0] isEqual:@"without-window"]) return press_without_window(words[1], words.lastObject);
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;
         if (!takes_keys(window)) continue;

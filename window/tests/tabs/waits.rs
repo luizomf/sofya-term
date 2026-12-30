@@ -104,3 +104,44 @@ fn a_far_tab_on_its_way_back_when_the_app_quits_can_still_be_brought_back() {
     app.until_tabs("back", &[&here, &home]);
     assert_eq!((there.numbers(), there.list.process(1)), (vec![1], server), "with what ran in it");
 }
+
+/// It says that it began one, and not which. What was closed is there for another try.
+#[test]
+fn a_far_tab_whose_machine_says_nothing_of_the_new_window_can_be_brought_back_later() {
+    let (mut app, there, tabs) = open("mute");
+    close_both(&mut app, &there, &tabs);
+    // Only an answer has a number there. What a window is has more.
+    there.take_over(r#"$REAL "$@" | sed -l "s/\"pane\":[0-9][0-9]*/\"pane\":null/g""#);
+    app.say("without-window t shift+command");
+    app.until_tabs("one of here", &[&tabs[0]]);
+    app.until_the_shell_answers();
+    there.take_over("exec $REAL \"$@\"");
+    app.reopen_both(&App::there(1, "home-2")); // the first of them is still there
+}
+
+/// Whoever sees nothing come clicks on the app in the Dock, which reads what was written down: the tab was there too.
+#[test]
+fn a_far_tab_on_its_way_back_is_there_once_though_a_window_opens_meanwhile() {
+    let (mut app, there, tabs) = open("dock");
+    close_both(&mut app, &there, &tabs);
+    let [asked, go] = ["asked-for", "go"].map(|name| app.folder.join(name));
+    there.take_over(&format!(
+        ": > {}; until [ -e {} ]; do sleep 0.05; done; exec $REAL \"$@\"",
+        asked.display(),
+        go.display()
+    ));
+    app.say("without-window t shift+command");
+    until("the machine is asked", || asked.exists(), String::new);
+    app.say("without-window dock");
+    app.until_tabs("one of here", &[&tabs[0]]);
+    app.until_the_shell_answers();
+    let closed = || {
+        let saved = fs::read(app.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let closed = saved["closed"].as_array().cloned().unwrap_or_default();
+        closed.iter().filter(|closed| closed["window"]["tabs"][0]["session"] == *tabs[1]).count()
+    };
+    assert_eq!(closed(), 1, "it has yet to come");
+    fs::write(go, "").unwrap();
+    until("it came", || closed() == 0, || closed().to_string());
+}
