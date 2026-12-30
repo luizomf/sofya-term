@@ -16,6 +16,7 @@ mod follower;
 
 use std::{
     collections::HashMap,
+    mem,
     time::{Duration, Instant},
 };
 
@@ -99,6 +100,8 @@ struct Unseen {
 struct Agent {
     /// The program there says how it is.
     reports: bool,
+    /// It was at work already when it began to say so, and hasn't rested since.
+    found: bool,
     /// Since when it doesn't any more, though for all that its server knows something goes on: it left an ssh, or it's between
     /// two screens, and then it soon speaks again.
     left: Option<Instant>,
@@ -129,6 +132,7 @@ impl Agent {
     fn new(owner: Owner, now: Instant) -> Self {
         Self {
             reports: false,
+            found: false,
             left: None,
             owner,
             stop: None,
@@ -186,6 +190,8 @@ impl Agent {
         };
         let is_another = left.is_some_and(|left| self.enter.is_some_and(|enter| enter > left));
         let begins = reports && (!self.reports || is_another);
+        let is_first_stop = stop.is_some() && mem::take(&mut self.found);
+        self.found |= begins && stop.is_none();
         self.reports = reports;
         // What it was asked, or asked, was over when it fell silent. So what it says now is new, though it's the same.
         if let Some(left) = left.filter(|_| self.is_blocked() || self.enter.is_some_and(|enter| enter >= self.since)) {
@@ -198,7 +204,11 @@ impl Agent {
                 self.answer(true, now);
             }
         }
-        if begins && self.stop == Some(Stop::Idle) {
+        // It has something to do since before it could rest, and that's what they typed.
+        if begins && self.stop.is_none() && self.enter.is_some() {
+            self.owner = Owner::User;
+        }
+        if (begins || is_first_stop) && self.stop == Some(Stop::Idle) {
             self.enter = self.enter.map(|_| now); // it began by that one, however long it took
         }
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
@@ -565,7 +575,7 @@ mod tests {
         }
 
         fn heard(&mut self) -> Vec<String> {
-            std::mem::take(&mut self.heard)
+            mem::take(&mut self.heard)
         }
     }
 
@@ -852,6 +862,27 @@ mod tests {
             assert_eq!(stage.heard(), ["Done"], "{slow}");
             stage.hear(None, Activity::Untold).wait(300).give().wait(100).says(done());
             assert_eq!(stage.heard(), ["Done"], "in a shell that says nothing of itself");
+        }
+    }
+
+    /// As by `agent "do this"`, where the first that it says may be that it works.
+    #[test]
+    fn an_agent_at_work_from_its_first_word_works_for_whoever_typed_that() {
+        for slow in [1, 90] {
+            let at_work = || {
+                let mut stage = Stage::new();
+                stage.told(Some(true), Activity::Stopped(Stop::Ended(0)), Some(false));
+                stage.calls.give(PANE, stage.now);
+                stage.told(Some(false), Activity::Working, Some(false)).wait(slow);
+                stage.told(Some(false), Activity::Working, Some(true)).wait(2);
+                stage
+            };
+            assert_eq!(at_work().sign(), Some(Sign::Works), "{slow}");
+            assert_eq!(at_work().wait(100).speaks("on it").wait(60).heard(), ["on it"], "{slow}: it isn't lost");
+            // It may rest for a moment before what it was given.
+            let mut stage = at_work();
+            stage.says(Stop::Idle).wait(1).works_again().wait(100).says(done());
+            assert_eq!(stage.heard(), ["Done"], "{slow}");
         }
     }
 
