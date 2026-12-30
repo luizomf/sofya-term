@@ -48,6 +48,47 @@ impl Area {
         };
         inside(self.x, self.width, corner.x, size.width) && inside(self.y, self.height, corner.y, size.height)
     }
+
+    const fn sides(&self) -> [i32; 4] {
+        let [right, bottom] = [self.x.saturating_add_unsigned(self.width), self.y.saturating_add_unsigned(self.height)];
+        [self.x, self.y, right, bottom]
+    }
+
+    /// For a new window like this one, all of it in the `room` of its screen: a `step` to the right and below, or back at the edge of
+    /// the room where there's no more of it. When it would hide this one there, or be where one of the `others` is, it's smaller by
+    /// the step. This one is among those.
+    pub fn beside(self, others: &[Self], step: u32, room: Self) -> Self {
+        let next = |at: i32, length: u32, from: i32, all: u32| {
+            let at = at.saturating_add_unsigned(step);
+            if (from..=from.saturating_add_unsigned(all - length)).contains(&at) { at } else { from }
+        };
+        let [left, top, right, bottom] = room.sides();
+        let least = (step / 2).cast_signed();
+        let is_free = |new: &Self| {
+            let new = new.sides();
+            // How far what can be seen of another one comes out from under this, at each side.
+            let out = |other: &Self| {
+                let other = other.sides();
+                let [before, above] = [new[0] - other[0].max(left), new[1] - other[1].max(top)];
+                [before, above, other[2].min(right) - new[2], other[3].min(bottom) - new[3]]
+            };
+            let is_same = |other: &Self| out(other).iter().all(|by| by.abs() < least);
+            out(&self).iter().any(|by| *by >= least) && !others.iter().any(is_same)
+        };
+        let mut new = Self { width: self.width.min(room.width), height: self.height.min(room.height), ..self };
+        for _ in 0..=others.len() {
+            (new.x, new.y) = (self.x, self.y);
+            for _ in 0..=others.len() {
+                new.x = next(new.x, new.width, room.x, room.width);
+                new.y = next(new.y, new.height, room.y, room.height);
+                if is_free(&new) {
+                    return new;
+                }
+            }
+            (new.width, new.height) = (new.width.saturating_sub(step), new.height.saturating_sub(step));
+        }
+        new
+    }
 }
 
 /// A session, and the window of it that is in front.
@@ -349,6 +390,45 @@ mod tests {
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
         let alone = Saved { windows: vec![], ..saved };
         assert_eq!(shown(&Saved::begin(Some(alone), &panes(), |_| true).windows), ["b%3 c%4 1"]);
+    }
+
+    /// As somebody who opens a window from the last one, over and over.
+    #[test]
+    fn a_new_window_is_all_on_the_screen_and_hides_no_other() {
+        let area = |x, y, width, height| Area { x, y, width, height };
+        // Under a menu bar and beside a Dock, on a screen to the left of the main one.
+        let room = area(-1800, 40, 1700, 1000);
+        let is_in = |new: &Area| {
+            let ([left, top, right, bottom], room) = (new.sides(), room.sides());
+            left >= room[0] && top >= room[1] && right <= room[2] && bottom <= room[3]
+        };
+        for (first, second) in [
+            (area(-1700, 100, 800, 600), area(-1670, 130, 800, 600)),
+            (area(-900, 440, 800, 600), area(-1800, 40, 800, 600)), // in the last corner
+            (area(-1500, 40, 800, 1000), area(-1470, 40, 800, 1000)), // as high as there is
+            (room, area(-1770, 70, 1670, 970)),
+            (area(-1810, 0, 1800, 1100), area(-1780, 40, 1670, 970)), // under the edges
+            (area(-1800, 200, 1700, 1000), area(-1770, 40, 1670, 970)), // down from the screen, and it would be hidden whole
+        ] {
+            let mut all = vec![first];
+            for _ in 0..12 {
+                let new = all.last().unwrap().beside(&all, 30, room);
+                assert!(is_in(&new), "{new:?} of {all:?}");
+                // Of each of the others some of a side shows.
+                let differs = |other: &Area| {
+                    let by = [new.x.abs_diff(other.x), new.y.abs_diff(other.y)];
+                    by.iter().any(|by| *by >= 30) || other.width >= new.width + 30 || new.width >= other.width + 30
+                };
+                assert!(all.iter().all(differs), "{new:?} of {all:?}");
+                all.push(new);
+            }
+            assert_eq!(all[1], second, "beside {first:?}");
+            let narrowest = all.iter().map(|area| area.width).min().unwrap();
+            assert!(narrowest + 4 * 30 >= first.width.min(room.width), "{narrowest} after twelve of {first:?}");
+        }
+        // Somebody went back to the first one, and opened another there.
+        let (first, second) = (area(-1700, 100, 800, 600), area(-1670, 130, 800, 600));
+        assert_eq!(first.beside(&[first, second], 30, room), area(-1640, 160, 800, 600));
     }
 
     /// Another session may have the name that it had.

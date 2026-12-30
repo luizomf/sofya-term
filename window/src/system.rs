@@ -8,9 +8,9 @@ use std::{
 
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
-use objc2_foundation::{NSUserDefaults, ns_string};
+use objc2_foundation::{NSRect, NSUserDefaults, ns_string};
 use winit::{
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
     platform::macos::{ActiveEventLoopExtMacOS, OptionAsAlt, WindowAttributesExtMacOS},
@@ -192,6 +192,22 @@ pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>
     Some((window.outer_position().ok()?, window.outer_size()))
 }
 
+/// The same of what its screen has for windows, without the menu bar and the Dock.
+pub fn room(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    let (native, scale) = (native(window)?, window.scale_factor());
+    let room = native.screen()?.visibleFrame();
+    let [right, down] = from_top_left(native.frame(), room);
+    let at = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let corner = LogicalPosition::new(at.x + right, at.y + down).to_physical(scale);
+    Some((corner, LogicalSize::new(room.size.width, room.size.height).to_physical(scale)))
+}
+
+/// How far to the right and below the top left of `one` that of the `other` is. macOS counts from the bottom, and winit from the top.
+fn from_top_left(one: NSRect, other: NSRect) -> [f64; 2] {
+    let top = |area: NSRect| area.origin.y + area.size.height;
+    [other.origin.x - one.origin.x, top(one) - top(other)]
+}
+
 /// What was kept by these names between one window and the next. What nobody wrote down is zero.
 pub fn kept(names: [&str; 2]) -> [f32; 2] {
     let defaults = NSUserDefaults::standardUserDefaults();
@@ -258,7 +274,16 @@ fn native(window: &Window) -> Option<Retained<NSWindow>> {
 
 #[cfg(test)]
 mod tests {
+    use objc2_foundation::{NSPoint, NSSize};
+
     use super::*;
+
+    #[test]
+    fn the_room_for_windows_is_told_from_the_top() {
+        let area = |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+        // Of a screen of 1000 by 800, a menu bar of 30 and a Dock of 70: 130 above the window begins what's under the bar.
+        assert_eq!(from_top_left(area(20.0, 140.0, 500.0, 500.0), area(0.0, 70.0, 1000.0, 700.0)), [-20.0, -130.0]);
+    }
 
     #[test]
     fn a_file_is_shown_and_not_opened() {

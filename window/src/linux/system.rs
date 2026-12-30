@@ -191,6 +191,11 @@ pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>
     Some((PhysicalPosition::default(), window.inner_size()))
 }
 
+/// Nor how much of the screen there is for one: it finds the place for each by itself.
+pub const fn room(_: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+    None
+}
+
 /// The files in the clipboard, or its text. Empty when it has none.
 pub fn copied() -> Vec<Piece> {
     let Some(desktop) = DESKTOP.get() else { return vec![] };

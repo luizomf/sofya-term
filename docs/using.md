@@ -100,7 +100,7 @@ other key.
 
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
 - `Ctrl+B` `<` and `>` move the window along the row, where tmux opens a menu.
-- There are no splits yet. `Cmd+N` opens an app window to put beside this one.
+- There are no splits yet. `Cmd+N` opens an app window as large as this one, a little to the side, or a little smaller where the screen is full.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
 - `sofya new-session -d` starts no shell until somebody uses the window, and `sofya ls` says `1 window, 0 awake`.

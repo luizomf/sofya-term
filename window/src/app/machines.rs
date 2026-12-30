@@ -8,8 +8,8 @@ use sofya_panes::SHELLS;
 use winit::event_loop::ActiveEventLoop;
 
 use super::{
-    App, Area, Arrival, Asked, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, Spot, TerminalWindow,
-    begin,
+    App, Arrival, Asked, Closed, Fate, Named, Outcome, SavedTab, SavedWindow, SpawnRequest, Spot, TerminalWindow,
+    WindowId, begin,
     come::{Asker, give_up},
     offer::may_offer,
 };
@@ -29,7 +29,7 @@ pub(super) enum Then {
     Show(Spot),
     /// In a window of the app, here, which was asked for in the tab with the pane `from`.
     Open {
-        area: Option<Area>,
+        beside: Option<WindowId>,
         from: u32,
     },
     /// It went to sleep, and its user goes on to another.
@@ -395,7 +395,7 @@ impl App {
             (Then::Open { from, .. }, Some(pane)) if arrival == Arrival::Aside => {
                 self.bring(events, pane, Spot { from: Some(from), new_tab: true }, arrival)
             }
-            (Then::Open { area, .. }, Some(pane)) => self.open_there(events, pane, area),
+            (Then::Open { beside, .. }, Some(pane)) => self.open_there(events, pane, beside),
             (Then::Turn(asker, last), pane) => return self.turn(events, pane.or(last), &asker),
             (Then::Come(_), _) => Ok(()),
             (Then::Replace { mut closed, ended }, Some(pane)) => {
@@ -413,7 +413,8 @@ impl App {
         answer(caller, done)
     }
 
-    fn open_there(&mut self, events: &ActiveEventLoop, pane: u32, area: Option<Area>) -> Outcome<()> {
+    fn open_there(&mut self, events: &ActiveEventLoop, pane: u32, beside: Option<WindowId>) -> Outcome<()> {
+        let area = self.area_beside(beside);
         let panes = self.list.read()?;
         let found = panes.iter().find(|one| one.number == pane).ok_or("it ended already")?;
         let window = SavedWindow { area, tabs: vec![SavedTab::from(found)], ..SavedWindow::default() };

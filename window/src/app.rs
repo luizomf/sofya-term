@@ -352,12 +352,17 @@ impl App {
     /// A new session, in a window beside this one if there's one, and in the same folder.
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
-        let area = beside.and_then(TerminalWindow::area_beside);
         if let Some(pane) = beside.and_then(Self::elsewhere) {
-            return self.begin_there(pane, false, Then::Open { area, from: pane });
+            return self.begin_there(pane, false, Then::Open { beside: id, from: pane });
         }
         let request = beside.map_or_default(TerminalWindow::spawn_request);
-        self.open_new(events, area, request)
+        self.open_new(events, self.area_beside(id), request)
+    }
+
+    /// Where a new window goes that somebody asked for in this one.
+    fn area_beside(&self, id: Option<WindowId>) -> Option<Area> {
+        let areas: Vec<_> = self.windows.iter().filter_map(TerminalWindow::own_area).collect();
+        self.windows.iter().find(|window| Some(window.id()) == id)?.area_beside(&areas)
     }
 
     /// Shows a pane where its session has a tab. If it has none, the tab with the pane `from` shows it, or a new one

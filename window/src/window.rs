@@ -31,7 +31,7 @@ use calls::{is_act, is_by_hand};
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
-    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -763,16 +763,17 @@ impl TerminalWindow {
     }
 
     /// None in full screen, where it's the screen's and not its own.
-    fn own_area(&self) -> Option<Area> {
+    pub fn own_area(&self) -> Option<Area> {
         let (position, size) = system::area(&self.window).filter(|_| self.window.fullscreen().is_none())?;
         Some(Area::new(position, size))
     }
 
-    /// The same size and a little to the right and below, not to hide this one.
-    pub fn area_beside(&self) -> Option<Area> {
+    /// For a new one that hides neither this one nor `others`: see `Area::beside`.
+    pub fn area_beside(&self, others: &[Area]) -> Option<Area> {
         let area = self.own_area()?;
-        let step = LogicalPosition::new(STEP, STEP).to_physical::<i32>(self.window.scale_factor());
-        Some(Area { x: area.x + step.x, y: area.y + step.y, ..area })
+        let Some((position, size)) = system::room(&self.window) else { return Some(area) };
+        let step = LogicalSize::new(STEP, STEP).to_physical::<u32>(self.window.scale_factor()).width;
+        Some(area.beside(others, step, Area::new(position, size)))
     }
 
     /// macOS takes one window there at a time, and refuses the others: they ask again.
