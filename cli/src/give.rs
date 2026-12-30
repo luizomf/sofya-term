@@ -47,7 +47,7 @@ impl Order {
             );
             self.typing.patience = Some(milliseconds(whole.saturating_sub(began.elapsed())));
         }
-        self.ask(list, pane, end)?.ok_or_else(|| Failure::Held(self.held(pane.number, whole.unwrap_or_default())))
+        self.ask(list, pane, end)?.ok_or_else(|| Failure::Held(self.held(pane.number, whole)))
     }
 
     /// None if somebody was typing there until its patience was over.
@@ -77,14 +77,17 @@ impl Order {
     }
 
     /// What happened, and then the ways out: whoever began that line may be asleep, and what they wrote is not to be lost or sent.
-    fn held(&self, pane: u32, patience: Duration) -> String {
+    fn held(&self, pane: u32, patience: Option<Duration>) -> String {
+        let why = patience.map_or_else(
+            || "a line there, and this Enter would send it".into(),
+            |patience| format!("a line there, or opened a menu, and after {} it's still so", seconds(patience)),
+        );
         let anyway = if self.typing.anyway { "" } else { ", and type --anyway types all the same" };
         format!(
-            "nothing was typed in %{pane}: somebody has begun a line there, or opened a menu, and after {} it's still so\n\
+            "nothing was typed in %{pane}: somebody has begun {why}\n\
              If it isn't yours, leave it as it is, since an Enter would send it. new-window -dP opens a window to work in. In Claude Code, \
              send-keys -t %{pane} C-s sets a draft aside, and it comes back once your message is sent. If it's yours, \
-             send-keys -t %{pane} C-c lets go of it{anyway}",
-            seconds(patience),
+             send-keys -t %{pane} C-c lets go of it{anyway}"
         )
     }
 

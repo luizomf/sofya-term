@@ -235,7 +235,8 @@ ssh, `type --enter` types nothing and says so, and there's `--text`, for somethi
 send it or let go of it with Control C or Control U. In a terminal it says so after half a second, and Control C there gives up, with nothing typed.
 After 10 seconds it gives up by itself, with 3: a `--timeout` is for the work, and only makes this shorter. Texts from many at once arrive whole, one
 after the other. In a program that reads each key by itself, such as `less`, Sofya can't tell a line begun from a key pressed,
-and there it lasts until the program leaves. `--anyway` waits for nobody.
+and there it lasts until the program leaves. `--anyway` waits for nobody. An Enter by itself, as in `send-keys Enter`, doesn't wait: where it would send a line that you
+began in a shell, or your draft in Claude Code, nothing is typed and it leaves with 3. It answers a menu or a question as ever.
 
 So an agent that works while you sleep never hangs on a line that you left, and what it hears says how to go on without losing it. In a shell that's
 in another window (`new-window`). In Claude Code it's `sofya send-keys -t %17 C-s`, which sets your draft aside: the agent's message goes,

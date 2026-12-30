@@ -22,7 +22,7 @@ use crate::{
     client::{Client, Errand},
     draft::{self, Draft, Shown},
     hands::Hands,
-    keys::gives,
+    keys::{encode, gives},
     outgoing::Given,
     turn::{Mark, Runs, Verdict},
     words::{self, Printed},
@@ -283,6 +283,37 @@ impl Session<'_> {
         })
     }
 
+    /// Whether these are keys with an Enter among them, and no text of whoever sends them.
+    fn is_only_an_enter(&mut self, steps: &[Step]) -> Outcome<bool> {
+        let mut has_enter = false;
+        for step in steps {
+            let Step::Key(key) = step else { return Ok(false) };
+            let mut bytes = vec![];
+            encode(&mut self.encoder, &self.terminal, key.clone(), false, &mut bytes)?;
+            has_enter |= gives(key, &bytes);
+        }
+        Ok(has_enter)
+    }
+
+    /// Whether an Enter would send what somebody else has begun: a line, or a draft in a box that is known. In any other program
+    /// it may be for a menu, and it's how a question is answered.
+    fn has_a_line_to_send(&self, now: Instant) -> Outcome<bool> {
+        if self.turn.is_blocked() {
+            return Ok(false);
+        }
+        if !self.knows_box() {
+            return Ok(self.line == Line::Begun);
+        }
+        let is_by_hand = self.line != Line::None;
+        // It may have yet to show.
+        let is_new = |typed: Instant| now.saturating_duration_since(typed) < SETTLED;
+        if is_by_hand && self.draft.by_hand.is_some_and(is_new) {
+            return Ok(true);
+        }
+        // What a command left there is for another to send.
+        Ok((is_by_hand || !self.has_text) && draft::look(&self.terminal)? == Shown::Text)
+    }
+
     /// Whether this key leaves no line begun, if there was none: an Escape has a program stop.
     pub(super) fn begins_nothing(&self, key: &Key) -> bool {
         let is_plain = !(key.shift || key.ctrl || key.alt);
@@ -359,6 +390,9 @@ impl Session<'_> {
         };
         if let Some(trouble) = trouble {
             return Ok(Progress::Done(Reply::Failed(trouble)));
+        }
+        if typing.patience.is_none() && self.is_only_an_enter(&typing.steps)? && self.has_a_line_to_send(now)? {
+            return Ok(Progress::Done(Reply::Held));
         }
         let wait = if typing.patience.is_some() { self.is_held(typing.anyway, now)? } else { None };
         if let (Some(patience), Some(wait)) = (typing.patience, wait) {

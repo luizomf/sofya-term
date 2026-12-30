@@ -161,6 +161,62 @@ fn a_draft_that_comes_back_with_no_key_is_nobody_elses() {
     boxed.takes("another's");
 }
 
+fn keys(keys: impl IntoIterator<Item = Key>) -> Typing {
+    let steps = keys.into_iter().map(Step::Key).collect();
+    Typing { steps, patience: None, anyway: true, awaited: false }
+}
+
+/// As `send-keys Enter`, which has no text to wait with. It's still what answers a menu, and what sends a text that a command left.
+#[test]
+fn an_enter_by_itself_sends_no_draft_of_somebody_else() {
+    let mut boxed = Boxed::new("enter", "claude-code");
+    let presses = |boxed: &Boxed, them: &[Key]| boxed.home.talk(boxed.pane).write(keys(them.iter().cloned()));
+    boxed.press(letters("mine"));
+    assert_eq!(presses(&boxed, &[enter()]), Reply::Held, "it may have yet to show");
+    boxed.see("❯\u{a0}mine");
+    thread::sleep(Duration::from_millis(1200));
+    for them in [&[enter()][..], &[named("ArrowUp"), enter()]] {
+        assert_eq!(presses(&boxed, them), Reply::Held, "{them:?}");
+    }
+    // One that comes back when an agent's own message is sent is theirs too.
+    assert!(matches!(presses(&boxed, &[control('s')]), Reply::Typed(_)));
+    boxed.takes("an agent's");
+    boxed.see("❯\u{a0}mine");
+    assert_eq!(presses(&boxed, &[enter()]), Reply::Held);
+    assert_eq!(boxed.sent(), ["an agent's"]);
+    boxed.press([enter()]);
+    boxed.wait_for_last("mine");
+
+    let part = Typing { steps: vec![Step::Paste("one".into())], ..typing("", 10_000) };
+    assert!(matches!(boxed.home.talk(boxed.pane).write(part), Reply::Typed(_)));
+    boxed.see("❯\u{a0}one");
+    assert!(matches!(presses(&boxed, &[enter()]), Reply::Typed(_)));
+    boxed.wait_for_last("one");
+    boxed.press(letters("/menu").chain([enter()]));
+    boxed.see("Pick one");
+    thread::sleep(Duration::from_millis(1200));
+    assert!(matches!(presses(&boxed, &[enter()]), Reply::Typed(_)));
+    boxed.wait_for_last("picked ");
+}
+
+/// Half of what somebody was about to run is no command of theirs.
+#[test]
+fn an_enter_by_itself_runs_no_line_that_somebody_began() {
+    let home = Home::new("enter-shell");
+    let pane = home.open(&[]);
+    assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
+    home.talk(pane).see_prompt();
+    let mut hand = home.talk(pane);
+    hand.attach(SIZE);
+    hand.ask(&Request::Text("touch half".into()));
+    home.wait_to_see(pane, "touch half");
+    assert_eq!(home.talk(pane).write(keys([enter()])), Reply::Held);
+    assert!(matches!(home.talk(pane).write(keys([control('c')])), Reply::Typed(_)), "which lets go of it");
+    assert!(matches!(home.talk(pane).write(keys([enter()])), Reply::Typed(_)));
+    assert_eq!(home.talk(pane).give("true"), Stop::Ended(0));
+    assert!(!home.folder.join("half").exists());
+}
+
 /// Somebody has a line begun in a program that shows nothing of it, under a box that one before it drew.
 #[test]
 fn a_box_that_a_program_left_behind_says_nothing() {

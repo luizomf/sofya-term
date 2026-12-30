@@ -43,8 +43,9 @@ WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always e
 session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
 A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys).
 The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there or in a menu, and 124 when the time is up.
-A line that somebody left begun there is theirs, so don't erase it: what you type waits 10 seconds for them, and ends with 3. In
-Claude Code, send-keys -t WINDOW C-s sets a draft aside, and it comes back once your message is sent. In a shell, use a new-window.
+A line that somebody left begun there is theirs, so don't erase it: what you type waits 10 seconds for them, and ends with 3, and an
+Enter that would send it ends with 3 at once. In Claude Code, send-keys -t WINDOW C-s sets a draft aside, and it comes back once your
+message is sent. In a shell, use a new-window.
 With -d nothing is shown, nor when a program in a window here opens it with no terminal to type in. Without a COMMAND the window sleeps until somebody uses it.
 A COMMAND of one word goes to your shell as it is, and few variables go with it: -e adds one.
 The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.

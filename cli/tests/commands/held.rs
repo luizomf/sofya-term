@@ -208,6 +208,11 @@ fn an_agent_works_in_another_window_when_a_line_was_left_in_the_first() {
     let (code, why) = zsh(&["type", "-t", "%1", "--enter", "--timeout", "1", "touch theirs"]);
     assert!(code == 3 && why.contains("new-window -dP opens a window to work in"), "{code}: {why}");
     assert_eq!(why.lines().count(), 2, "{why}");
+    let (code, why) = zsh(&["send-keys", "-t", "%1", "Enter"]);
+    assert!(
+        code == 3 && why.contains("%1: somebody has begun a line there, and this Enter would send it"),
+        "{code}: {why}"
+    );
     let (_, other) = zsh(&["new-window", "-dP", "-t", "a", "-F", "#{pane_id}"]);
     assert_eq!(zsh(&["type", "-t", &other, "--enter", "touch theirs"]), (0, "ended 0".into()));
     assert!(home.folder.join("theirs").exists());
