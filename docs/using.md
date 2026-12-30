@@ -462,6 +462,10 @@ finds no Sofya that works, after a few quick tries, since each one is a login th
 **When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
 [Claude Code's line](#claude-code-where-you-left-it) if you were in a conversation.
 
+**When you go on from `studio` to a third machine,** and the tab goes along, the window on `studio` where you typed that `ssh` is in no list:
+`Ctrl+B` `d` takes you back to it. If the app is away for more than half a minute, as when your laptop sleeps, `sofya ls` on `studio`
+shows that window until it's back.
+
 **A window of `studio` can be open on two Macs.** The last one to go there has it, and Enter brings it back to the other.
 
 ### Commands on another machine

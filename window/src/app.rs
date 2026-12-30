@@ -298,7 +298,10 @@ impl App {
     fn remember(&mut self) -> Outcome<()> {
         let keeper = if self.keeper.is_none() { Keeper::take(self.list.here())? } else { self.keeper.take() };
         if keeper.is_some() {
-            let panes = self.list.read()?;
+            let mut panes = self.list.read()?;
+            // The last app had these out of sight, and they're for `sweep`.
+            let ways = self.list.here().ways()?;
+            panes.iter_mut().filter(|pane| ways.contains(&pane.number)).for_each(|pane| pane.covered = true);
             // What goes on elsewhere goes on without a tab too.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             let mut found = Saved::read(self.list.here())?;

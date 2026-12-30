@@ -63,10 +63,10 @@ fn parse(stat: &str) -> Option<Stat> {
     Some(Stat { ended, parent, group, terminal, foreground, began })
 }
 
-/// When a process began, to a second or so.
+/// When a process began, to a second or so. None once it ended, though its number may still be there: see `all_ended`.
 #[must_use]
 pub fn began(pid: u32) -> Option<SystemTime> {
-    let ticks = stat(pid)?.began;
+    let ticks = stat(pid).filter(|stat| !stat.ended)?.began;
     // SAFETY: it only answers with a number.
     let in_a_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     let machine = fs::read_to_string("/proc/stat").ok()?;

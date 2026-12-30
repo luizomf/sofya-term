@@ -37,3 +37,33 @@ fn the_last_tab_of_a_machine_that_closes_in_the_silence_ends_there_once_there_is
         println!("silent for {lasts} s: over {:.0?} after there was a way again", mended.elapsed());
     }
 }
+
+/// The app that went by it never comes back, and nobody hears it leave. Its list of tabs says for ever that the window has one.
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn a_window_on_the_way_to_a_third_machine_shows_there_once_nobody_is_left_to_go_back_to_it() {
+    let (mut app, way) = open("m-lost");
+    app.go(true, "bash", "bash");
+    app.until_names("the second", &["home@1"]);
+    app.heard("bash", "true");
+    app.go(true, "zsh", "zsh");
+    app.until_names("the third", &["home@2"]);
+    app.heard("zsh", "true");
+    until_there("the one on the way is out of sight", &(vec![], 1));
+    way.cut(Cut::Silent);
+    app.process.kill().unwrap();
+    app.process.wait().unwrap();
+    let began = Instant::now();
+    until_there("a window that runs an ssh is in no list", &(vec!["home".into()], 1));
+    println!("it shows {:.0?} after the app went", began.elapsed());
+    assert_eq!(running("bash", "[s]sh zsh"), 1, "and nothing ended");
+
+    way.mend();
+    app.process = App::start(&app.folder);
+    until_there("it's as it was once the app is back", &(vec![], 1));
+    app.heard("zsh", "true");
+    app.back();
+    app.until_names("one step back", &["home@1"]);
+    until_there("where it shows", &(vec!["home".into()], 1));
+    assert_eq!(app.heard("zsh", "echo $SOFYA_PANE"), "", "at the prompt of the ssh there");
+}

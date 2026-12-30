@@ -336,3 +336,36 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
     }
     assert!((1..48).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
 }
+
+/// Its shell has an ssh that goes on for as long as nobody ends it. Once somebody is there, that may be anything.
+#[test]
+fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
+    let home = Home::new("way");
+    let begin = |name: &str| {
+        let pane = home.begin(name);
+        home.run(pane, "touch it; sleep 100", "it");
+        assert!(home.list.cover(pane, true).unwrap());
+        thread::sleep(Duration::from_millis(10));
+        pane
+    };
+    let is_covered = |pane| home.list.read().unwrap().iter().any(|one| one.number == pane && one.covered);
+    let way = begin("way");
+    assert!(is_covered(way));
+    assert!(home.list.close(way, true, || false).unwrap(), "it goes with its tab, though that runs");
+
+    let visited = begin("visited");
+    home.list.visit(visited).unwrap();
+    let typed_in = begin("typed-in");
+    home.list.keep(&home.list.read().unwrap().into_iter().find(|pane| pane.number == typed_in).unwrap()).unwrap();
+    for pane in [visited, typed_in] {
+        assert!(!is_covered(pane), "it's in the lists again");
+        assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "and what runs there goes on");
+    }
+
+    // It has a tab in an app that nobody hears of any more.
+    let lost = begin("lost");
+    home.list.note_tabs("a1", &[lost].into()).unwrap();
+    assert!(!home.list.close(lost, true, || false).unwrap() && is_covered(lost), "its user may be back");
+    home.list.let_show(lost).unwrap();
+    assert!(!is_covered(lost) && home.is_awake(lost));
+}

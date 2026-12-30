@@ -129,11 +129,10 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
     for ending in endings {
         let _ = ending.join(); // one that panicked said so
     }
-    // Whoever goes back to these is gone, and nobody else could see them. After a silence it may be here again by another way.
-    if ended.is_ok() {
-        for number in covered {
-            list.cover(number, false)?;
-        }
+    // Whoever goes back to these is gone, and nobody else could see them. After a silence it may be here again by another way, which has
+    // them by now, or covers them again.
+    for number in covered {
+        list.let_show(number)?;
     }
     ended
 }

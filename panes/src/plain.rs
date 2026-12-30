@@ -31,9 +31,6 @@ const MOMENT: Duration = Duration::from_millis(5);
 /// Between two looks at a shell: one that goes through many programs has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
 
-/// Between two looks at an ssh that may be over.
-const BETWEEN: Duration = Duration::from_secs(1);
-
 /// How long a shell may take to its first prompt.
 const TO_START: Duration = Duration::from_secs(3);
 
@@ -116,7 +113,7 @@ impl List {
     }
 
     /// Ends one that `may` go, by what the list says of it, if nobody sees it and its shell has nothing to do.
-    fn end_if(&self, number: u32, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
+    pub(crate) fn end_if(&self, number: u32, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
         if !may(self, number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
             return Ok(false);
         }
@@ -173,13 +170,17 @@ impl List {
             let starts = !had_shell || server.is_some() && self.is_new(number);
             // Only for one whose shell has nothing to do: one that was busy when its tab closed stays, whatever it does later.
             let leaves =
-                || (self.is_covered(number).unwrap_or_default() || self.rests(number)) && self.may_be_shown(number);
+                || (self.is_way(number).unwrap_or_default() || self.rests(number)) && self.may_be_shown(number);
             waits = Instant::now() < late && !gives_up() && (starts || leaves());
             // What it waited for may be over since the last try.
             if !(waits || waited) {
                 break;
             }
             thread::sleep(AGAIN);
+        }
+        // It stays, and no tab goes back to it any more.
+        if !gives_up() && self.is_way(number)? && !self.has_tab(number)? {
+            self.cover(number, false)?;
         }
         Ok(false)
     }
@@ -204,46 +205,15 @@ impl List {
         self.may_go(number).unwrap_or_default() && self.is_idle(number)
     }
 
-    /// Takes a plain one out of sight, as another machine has its tab now, or back. What it has is a prompt at the end of an ssh,
-    /// so from then on it may end though that ssh runs. False if it's no plain one: that stays as it is.
-    ///
-    /// # Errors
-    /// When the list can't be read or changed.
-    pub fn cover(&self, number: u32, is_covered: bool) -> io::Result<bool> {
-        self.change(|panes| {
-            let may = !is_covered || {
-                let of = panes.iter().find(|pane| pane.number == number);
-                of.is_some_and(|pane| !pane.kept && is_plain(panes, &pane.session))
-            };
-            let pane = panes.iter_mut().find(|pane| pane.number == number).filter(|_| may);
-            pane.map(|pane| pane.covered = is_covered).is_some()
-        })
-    }
-
-    /// Waits until the ssh of one that is covered is over, and ends it: its user went on by another way, and what's left is a
-    /// prompt that they never see. It returns when that's not so any more, too.
-    ///
-    /// # Errors
-    /// When the list can't be read or changed.
-    pub fn end_after_ssh(&self, number: u32) -> io::Result<()> {
-        while self.is_covered(number)? {
-            let shell = self.shell(number)?;
-            if shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)) {
-                // The tab that came by it has it still, and finds it gone: its way back is one step shorter.
-                let may: fn(&Self, u32) -> _ = |list, number| Ok(list.may_go(number)? && list.is_covered(number)?);
-                return self.end_if(number, may).map(drop);
-            }
-            thread::sleep(BETWEEN);
-        }
-        Ok(())
-    }
-
-    fn is_covered(&self, number: u32) -> io::Result<bool> {
-        Ok(self.read()?.iter().any(|pane| pane.number == number && pane.covered))
-    }
-
+    /// Whether nothing would be lost with its shell. That of a covered one has only an ssh, which its user left by another way.
     fn is_idle(&self, number: u32) -> bool {
-        self.is_covered(number).unwrap_or_default() || self.waits(number)
+        self.is_way(number).unwrap_or_default() || self.waits(number)
+    }
+
+    /// Whether what it ran in front is over, or its shell is.
+    pub(crate) fn is_back_at_its_prompt(&self, number: u32) -> io::Result<bool> {
+        let shell = self.shell(number)?;
+        Ok(shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)))
     }
 
     /// Whether this one could go, and is in no tab of any app. One that is covered counts as any other: the tab that goes
@@ -258,13 +228,14 @@ impl List {
     /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
     /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it. And a
     /// conversation that somebody didn't go on with yet is something to lose.
-    fn may_go(&self, number: u32) -> io::Result<bool> {
+    pub(crate) fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
+        let is_way = self.is_way(number)?;
         Ok(panes.iter().all(|pane| pane.damage.is_none())
             && pane.is_some_and(|pane| {
                 let is_shell = pane.command.is_empty() && !pane.kept;
-                (is_shell || pane.covered)
+                (is_shell || is_way)
                     && pane.ended.is_none()
                     && pane.conversation.is_none()
                     && is_plain(&panes, &pane.session)

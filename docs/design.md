@@ -89,6 +89,11 @@ prompt with nothing in the background. Whatever can't be found out keeps it.
 A shell waits when it's alone on its terminal and reads each key as it comes, as zsh, bash and fish do at a prompt. The marks of the
 shell can only keep a pane, and never end it.
 
+**A window where an `ssh` went on to another machine is covered:** its tab is of that machine now, so no list has it. Its file says who
+covered it, by the number of a process: the app, or the `sofya relay` that listens to an app elsewhere. Whoever reads the list looks if
+that process still runs, and shows the window if it doesn't, so one that crashed hides nothing (`panes/src/covered.rs`). While nobody was
+in the window since, it ends with the tab even though its `ssh` runs. After that it's like any other.
+
 **A shell may end because its machine goes down,** and zsh, for one, then says that it ended well. So its server waits 3 seconds before it
 deletes the file. If the machine goes down it's ended meanwhile, and the pane is there after the restart, asleep. After an `exit` or a `Ctrl+D`
 the tab closes at once, and after something like `make; exit` it closes when the 3 seconds are over.

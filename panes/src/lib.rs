@@ -9,6 +9,7 @@
 
 pub mod back;
 mod conversation;
+mod covered;
 pub mod files;
 mod list;
 #[cfg(target_os = "macos")]
@@ -25,6 +26,7 @@ mod target;
 pub mod text;
 
 pub use conversation::{Agent, Conversation};
+pub use covered::Holder;
 pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions};
 pub use machine::chance;
 pub use names::{check_session, free_session, name_after, readable};

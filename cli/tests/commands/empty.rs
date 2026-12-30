@@ -31,7 +31,9 @@ fn with_no_session_yet_it_says_how_to_begin_one_and_that_works() {
 fn a_window_that_nobody_sees_is_no_session_to_add_to() {
     let home = Home::new("empty-covered");
     home.run(&["new-session", "-d"]).unwrap();
-    assert!(home.list.edit(1, |pane| pane.covered = true).unwrap());
+    // As one of a tab.
+    home.list.edit(1, |pane| (pane.kept, pane.automatic) = (false, Some(pane.session.clone()))).unwrap();
+    assert!(home.list.cover(1, true).unwrap());
     assert_eq!(home.run(&["ls"]).unwrap(), "");
     assert_eq!(home.run(&["new-window", "-d"]), Err((1, BEGIN.into())));
 }

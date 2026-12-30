@@ -18,6 +18,7 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod bring;
+mod covered;
 mod empty;
 mod exhausted;
 mod far;

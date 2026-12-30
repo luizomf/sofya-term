@@ -1,0 +1,107 @@
+//! Windows that are out of sight: the shell where an ssh went to another machine, which has its tab since. Its user goes back to it by
+//! that tab, and meanwhile it's no more than a prompt at the end of an ssh, so no list has it.
+//!
+//! It's so only while the program that has it for that user is there, which is the app, or the `sofya relay` that listens to the app of
+//! another machine. That one writes down who it is, and whoever reads the list looks if it still runs: one that was killed says nothing
+//! any more, and what nobody goes back to shows again, where its user finds it.
+
+use std::{
+    io, process, thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{List, Pane, is_plain};
+
+/// Between two looks at an ssh that may be over.
+const BETWEEN: Duration = Duration::from_secs(1);
+
+/// By how much the start of a process may be off, as Linux tells it to a second or so.
+const ABOUT: Duration = Duration::from_secs(2);
+
+/// The program that goes back to a covered window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    process: u32,
+    /// When it said so, in milliseconds since 1970. A process that began later only got the same number.
+    pub(crate) since: u64,
+}
+
+impl Holder {
+    fn this() -> Self {
+        Self { process: process::id(), since: crate::list::since_1970(SystemTime::now()) }
+    }
+
+    fn is_there(self) -> bool {
+        let began = sofya_kernel::began(self.process).and_then(|began| began.duration_since(UNIX_EPOCH).ok());
+        began.is_some_and(|began| began <= Duration::from_millis(self.since) + ABOUT)
+    }
+}
+
+impl Pane {
+    /// Whether whoever covered it is still there to go back to it.
+    pub(crate) fn is_held(&self) -> bool {
+        self.holder.is_some_and(Holder::is_there)
+    }
+}
+
+impl List {
+    /// Takes a plain one out of sight for as long as this program is there, as another machine has its tab now, or back. What it has is a
+    /// prompt at the end of an ssh, so from then on it may end though that ssh runs. False if it's no plain one: that stays as it is.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn cover(&self, number: u32, is_covered: bool) -> io::Result<bool> {
+        self.change(|panes| {
+            let may = !is_covered || {
+                let of = panes.iter().find(|pane| pane.number == number);
+                of.is_some_and(|pane| !pane.kept && is_plain(panes, &pane.session))
+            };
+            let pane = panes.iter_mut().find(|pane| pane.number == number).filter(|_| may);
+            let holder = is_covered.then(Holder::this);
+            pane.map(|pane| (pane.covered, pane.holder) = (is_covered, holder)).is_some()
+        })
+    }
+
+    /// Has it show again, as the user of this program won't go back to it, unless another one covered it since. It's still only the way of
+    /// an ssh until somebody is in it, and ends as such when the tab that it's of closes.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn let_show(&self, number: u32) -> io::Result<()> {
+        let is_own = |holder: &Holder| holder.process == process::id();
+        self.edit(number, |pane| pane.holder = pane.holder.filter(|holder| !is_own(holder))).map(drop)
+    }
+
+    /// Those that an ssh went from and where nobody was since, out of sight or not.
+    ///
+    /// # Errors
+    /// When the list can't be read.
+    pub fn ways(&self) -> io::Result<Vec<u32>> {
+        let ways = self.files()?.into_iter().filter(|pane| pane.covered);
+        Ok(ways.map(|pane| pane.number).collect())
+    }
+
+    /// Whether this is one of those.
+    pub(crate) fn is_way(&self, number: u32) -> io::Result<bool> {
+        Ok(self.file(number)?.is_some_and(|pane| pane.covered))
+    }
+
+    /// Waits until the ssh of one that is covered is over, and ends it: its user went on by another way, and what's left is a
+    /// prompt that they never see. It returns when that's not so any more, too.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn end_after_ssh(&self, number: u32) -> io::Result<()> {
+        while self.is_way(number)? {
+            if self.is_back_at_its_prompt(number)? {
+                // The tab that came by it has it still, and finds it gone: its way back is one step shorter.
+                let may: fn(&Self, u32) -> _ = |list, number| Ok(list.may_go(number)? && list.is_way(number)?);
+                return self.end_if(number, may).map(drop);
+            }
+            thread::sleep(BETWEEN);
+        }
+        Ok(())
+    }
+}

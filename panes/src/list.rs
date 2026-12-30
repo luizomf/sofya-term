@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    Conversation,
+    Conversation, Holder,
     names::{check_session, name_after, readable},
     place::{Place, make_private, state},
     plain::automatic,
@@ -71,9 +71,12 @@ pub struct Pane {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
     /// It's the shell where an ssh went to another machine, which took its tab since. No list shows it until its user is back,
-    /// and it ends with that ssh or with the tab. See `List::cover`.
+    /// and it ends with that ssh or with the tab. As it's read, only while its holder is there. See `List::cover`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub covered: bool,
+    /// Who has it for that user, for this module and the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder: Option<Holder>,
     /// Empty for the name of its folder.
     pub name: String,
     /// It grows from one window of a session to the next.
@@ -290,6 +293,10 @@ impl List {
             late.for_each(|pane| renaming.give(pane));
         }
         panes.retain(|pane| !self.is_over(pane));
+        for pane in &mut panes {
+            pane.covered = pane.covered && pane.is_held();
+            pane.holder = None; // of no use to anybody else, nor to another machine
+        }
         sort(&mut panes);
         Ok(panes)
     }
@@ -322,7 +329,7 @@ impl List {
     }
 
     /// What the file of a pane says. None if it has none.
-    fn file(&self, number: u32) -> io::Result<Option<Pane>> {
+    pub(crate) fn file(&self, number: u32) -> io::Result<Option<Pane>> {
         let read = match fs::read(self.place(number).file) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) if is_of_this_file(&error) => Err(Damage::Unread(error.to_string())),
@@ -339,7 +346,7 @@ impl List {
     }
 
     /// What they all say.
-    fn files(&self) -> io::Result<Vec<Pane>> {
+    pub(crate) fn files(&self) -> io::Result<Vec<Pane>> {
         let mut panes = vec![];
         for entry in fs::read_dir(&self.panes)? {
             let path = entry?.path();
@@ -425,7 +432,11 @@ impl List {
 
     /// Has it be there for a command that is about to use it: see `Pane::kept`. False if it isn't any more.
     pub fn keep(&self, pane: &Pane) -> io::Result<bool> {
-        if pane.kept { Ok(true) } else { self.edit(pane.number, |pane| pane.kept = true) }
+        if pane.kept {
+            return Ok(true);
+        }
+        // What it's used for from now on is more than the way of an ssh.
+        self.edit(pane.number, |pane| (pane.kept, pane.covered, pane.holder) = (true, false, None))
     }
 
     /// Gives a session another name, which no other has. It has it from one moment to the next.
@@ -523,13 +534,20 @@ impl List {
         self.change(|panes| {
             let (now, mut before, mut all) = (since_1970(SystemTime::now()), 0, true);
             for (number, at) in visits {
-                let (at, last) = (since_1970(*at), panes.iter().map(|pane| pane.visited).max().unwrap_or(0));
+                let (then, last) = (since_1970(*at), panes.iter().map(|pane| pane.visited).max().unwrap_or(0));
                 // The clock may have gone back, and this is later than the others all the same.
-                let at = if last > now || last == at { last.saturating_add(1) } else { at };
+                let at = if last > now || last == then { last.saturating_add(1) } else { then };
                 let at = at.max(before);
                 before = at.saturating_add(1);
-                let pane = panes.iter_mut().find(|pane| pane.number == *number);
-                all &= pane.map(|pane| pane.visited = pane.visited.max(at)).is_some();
+                let Some(pane) = panes.iter_mut().find(|pane| pane.number == *number) else {
+                    all = false;
+                    continue;
+                };
+                pane.visited = pane.visited.max(at);
+                // Somebody is in it again, unless this is from before.
+                if pane.holder.is_none_or(|holder| holder.since < then) {
+                    (pane.covered, pane.holder) = (false, None);
+                }
             }
             all
         })
@@ -641,7 +659,7 @@ fn is_of_this_file(error: &io::Error) -> bool {
 }
 
 /// In milliseconds.
-fn since_1970(time: SystemTime) -> u64 {
+pub fn since_1970(time: SystemTime) -> u64 {
     let time = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }

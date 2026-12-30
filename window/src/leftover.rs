@@ -79,12 +79,17 @@ impl Leftovers {
         }
     }
 
-    /// Ends those that are out of sight for a tab that is no more: the app left with no time to do it. One that the app of
-    /// another machine came by stays, as `List::may_end` has it: that one has a tab with it.
+    /// Has those that are the way of a tab out of sight again, as the app that did it is no more, and ends those of a tab that is no
+    /// more: that one left with no time to do it. One that the app of another machine came by stays, as `List::may_end` has it: that one
+    /// has a tab with it.
     pub fn sweep(&mut self, list: &Shells, panes: &[Pane], saved: &Saved) {
         let has = |pane: &Pane| saved.windows.iter().flat_map(|window| &window.tabs).any(|tab| tab.has_behind(pane));
-        for pane in panes.iter().filter(|pane| pane.covered && machine_of(pane.number).is_none() && !has(pane)) {
-            self.end(list, pane.number, true);
+        for pane in panes.iter().filter(|pane| pane.covered && machine_of(pane.number).is_none()) {
+            if !has(pane) {
+                self.end(list, pane.number, true);
+            } else if let Err(error) = list.cover(pane.number, true) {
+                eprintln!("%{} shows in the lists, though a tab goes back to it: {error}", pane.number);
+            }
         }
     }
 

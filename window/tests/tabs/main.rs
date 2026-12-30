@@ -10,6 +10,7 @@ mod calls;
 mod come;
 mod conversations;
 mod copied;
+mod crashed;
 mod ends;
 mod exhausted;
 mod far;
