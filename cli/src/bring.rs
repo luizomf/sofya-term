@@ -18,8 +18,10 @@ use visit::{TO_LEAVE, TO_TAKE, Visit};
 
 use crate::far::Hop;
 
-/// Of a name that a machine says, in letters: people read it in a question.
-const LONGEST_NAME: usize = 128;
+/// Of a name that a machine says, in letters: Linux takes no longer one for itself.
+const LONGEST_NAME: usize = 64;
+/// Of a folder.
+const LONGEST_PATH: usize = 128;
 /// Another folder with kits, for tests.
 const ELSEWHERE: &str = "SOFYA_KITS";
 /// What takes it out again, once nothing of it runs, in any shell.
@@ -111,6 +113,13 @@ pub fn can_bring() -> bool {
     Kits::own().is_some()
 }
 
+/// A name as people read it in a question. A machine says what it likes there, and with a blank of another kind, or a letter that shows
+/// nothing, it could be a sentence.
+fn plain(name: &str) -> String {
+    let is_of_a_name = |one: &char| one.is_ascii_alphanumeric() || "._-+@\\$".contains(*one);
+    name.chars().take(LONGEST_NAME).map(|one| if is_of_a_name(&one) { one } else { '?' }).collect()
+}
+
 /// What a machine says of itself, and of who comes to it by this way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct There {
@@ -151,8 +160,8 @@ impl There {
             "homeless" => Has::Homeless,
             date => Has::Brought(date.parse().ok()?),
         };
-        let [system, kind, user, name, home] =
-            [system, kind, user, name, home].map(|word| readable(word).chars().take(LONGEST_NAME).collect());
+        let [system, kind, user, name] = [system, kind, user, name].map(|word| plain(word));
+        let home = readable(home).chars().take(LONGEST_PATH).collect();
         Some(Self { system, kind, has, user, name, home })
     }
 
@@ -166,7 +175,7 @@ impl There {
     #[must_use]
     pub fn is_called(&self, user: &str, name: &str) -> bool {
         let first = |name: &str| name.split('.').next().unwrap_or_default().to_lowercase();
-        user == self.user && first(name) == first(&self.name)
+        plain(user) == self.user && first(&plain(name)) == first(&self.name)
     }
 
     fn is_same(&self, other: &Self) -> bool {
@@ -295,5 +304,10 @@ mod tests {
         }
         let hostile = There::read(&format!("sofya Linux x86_64 none me {}\u{202e} /", "a".repeat(900))).unwrap();
         assert_eq!(hostile.name, "a".repeat(LONGEST_NAME));
+        let blanks = "me\u{a0}there.\u{3000}Click\u{2800}Put\u{200b}It(There)";
+        let hostile = There::read(&format!("sofya Linux x86_64 none {blanks} b\u{3164}x /home/me")).unwrap();
+        assert_eq!([&*hostile.user, &*hostile.name], ["me?there.?Click?Put?It?There?", "b?x"]);
+        let of_a_domain = There::read("sofya Linux x86_64 none me@corp.example box /home/me").unwrap();
+        assert!(of_a_domain.is_called("me@corp.example", "box"));
     }
 }

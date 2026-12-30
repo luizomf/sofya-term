@@ -43,10 +43,10 @@ impl App {
         let question = format!("Put Sofya on {host}?");
         let details = format!(
             "It isn't there yet. That machine calls itself {}, and you are {} there.\n\n\
-             Two programs, sofya and sofya-server, go to {}/.local/bin, some 5 MB. They came with this app, which brings newer ones when \
+             Two programs, sofya and sofya-server, go to ~/.local/bin there, some 5 MB. They came with this app, which brings newer ones when \
              it has them. Nothing runs there until you open a window, and no port opens.\n\n\
              To take it out again: {TO_REMOVE}",
-            there.name, there.user, there.home
+            there.name, there.user
         );
         let (proxy, asked) = (self.proxy.clone(), bare.way.clone());
         self.offered.push(Offer { bare, wait });
