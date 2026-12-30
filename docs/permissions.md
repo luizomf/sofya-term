@@ -108,7 +108,8 @@ before by the same `ssh`.
 - **An `ssh` that you only logged in by stays an `ssh`.** That machine sees what you type and paste, as in any terminal, and no more.
 - **A machine where a tab went once is trusted from then on.** If somebody takes it over, your next `ssh` to it can become its tab without
   you typing `sofya`. Then what you paste or drop there goes there, and Sofya connects to it at each start while it has a tab. The tab says
-  which machine it's of, by the name that you typed.
+  which machine it's of, by the name that you typed. One that you went to from there is `box via cave`: that it's `box` is only
+  what `cave` says.
 - **One machine can't pass for another that Sofya knows.** Each has a number of its own, which isn't secret, so Sofya goes by its own way to
   a machine that it knows, and believes a new name only with the key that `ssh` took from it. **It can't check that key** with an OpenSSH older than
   8.5, where your `~/.ssh/config` has a `KnownHostsCommand` for that host, or for a machine that it only reached through another. There, a
@@ -126,8 +127,9 @@ any program in a terminal may, and nothing tells you. It never hears what was th
 ## In a terminal that isn't Sofya's
 
 [`sofya attach`](using.md#in-any-other-terminal) asks that terminal to put in its clipboard what you select, and what a program in the window
-copies. A program can set its title and ring its bell too. Nothing else that it prints gets out of the window. The terminal, and whoever has that
-machine, sees all that you see and type, as with any `ssh`.
+copies. A program can set its title, ring its bell, and choose the shape and the color of its cursor too. The address of a link under your mouse
+goes to that terminal, which may open it when you click: only `http`, `https` and `mailto`. Nothing else that a program prints gets out of the
+window. The terminal, and whoever has that machine, sees all that you see and type, as with any `ssh`.
 
 ## Files for another machine
 

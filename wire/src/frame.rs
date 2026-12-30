@@ -155,6 +155,8 @@ fn whole(size: [u32; 2]) -> Option<usize> {
 const MOST_CELLS: usize = 1 << 20;
 /// Of the text of a cell, in bytes. A character with all that may go over and around it has far less.
 const LONGEST_TEXT: usize = 128;
+/// Of the title of a screen, in bytes: as much as a server of another machine may say in a message of its own.
+const LONGEST_TITLE: usize = 1 << 16;
 /// Of a screen, and of those that wait for one.
 const MOST_PICTURES: usize = 1 << 12;
 /// Of what a search found, in sight.
@@ -254,6 +256,10 @@ impl Frame {
     pub fn apply(&mut self, mut screen: Screen) {
         if usize::from(screen.cols) * usize::from(screen.rows) > MOST_CELLS {
             return; // no window has so many
+        }
+        if screen.title.len() > LONGEST_TITLE {
+            screen.title.truncate(screen.title.floor_char_boundary(LONGEST_TITLE));
+            screen.title.shrink_to_fit();
         }
         screen.placements.truncate(MOST_PICTURES);
         if let Some(matches) = &mut screen.matches {
@@ -415,12 +421,15 @@ mod tests {
                 overlines: [vec![[0, 1], [1, 2], [3, 2], [3, 3], [2, 9]], vec![[0, 3]; 100_000]].concat(),
                 cells,
             }],
+            title: "é".repeat(LONGEST_TITLE),
             placements: (0..100_000).map(placement).collect(),
             matches: Some(Matches { spans: [vec![span(9)], vec![span(0); 100_000]].concat(), ..Matches::default() }),
             ..Screen::default()
         });
         assert_eq!(frame.overlines, [[[0, 1], [3, 3]]], "each cell has one line over it at most");
         assert_eq!(frame.cells[0].text, "é".repeat(LONGEST_TEXT / 2));
+        assert_eq!(frame.title, "é".repeat(LONGEST_TITLE / 2));
+        assert!(frame.title.capacity() <= 2 * LONGEST_TITLE, "the rest of it isn't kept either");
         assert_eq!((frame.placements.len(), frame.pictures.len()), (MOST_PICTURES, MOST_PICTURES));
         let spans = frame.matches.take().unwrap().spans;
         assert!(spans.len() == MOST_SPANS && spans.iter().all(|span| span.row == 0));

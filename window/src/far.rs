@@ -68,6 +68,8 @@ const LONGEST_ID: usize = 64;
 const LONGEST_HOME: usize = 1 << 10;
 /// How many other ways to a machine are kept, the last ones that its user took.
 const MOST_WAYS: usize = 8;
+/// Of the name of a machine that another one led to, in letters: a tab has room for some forty.
+const LONGEST_LED: usize = 24;
 /// Before the number of the machine, in the name of a session.
 const MARK: char = '\u{1f}';
 /// What the path of a socket may have, less what ssh puts after it while it makes one.
@@ -106,6 +108,20 @@ pub fn machine_of_session(session: &str) -> Option<u32> {
 /// The name that a session of the machine of this window has here.
 pub fn session_like(pane: u32, name: &str) -> String {
     machine_of(pane).map_or_else(|| name.into(), |slot| format!("{name}{MARK}{slot}"))
+}
+
+/// What the machine at the end of this way is called for whoever looks at its tabs: by the name that they gave to `ssh`. The name of
+/// one that is reached through another came from that one, which may say what it likes. So it goes with the name of the first, the
+/// only one that was typed here, and has nothing in it that hides that.
+fn called(way: &[Hop]) -> String {
+    let host = way.last().map_or_default(Hop::host);
+    let [first, _, ..] = way else { return host };
+    let mut name: String = host.chars().map(|letter| if letter.is_ascii_graphic() { letter } else { '?' }).collect();
+    if name.len() > LONGEST_LED {
+        name.truncate(LONGEST_LED);
+        name.push('\u{2026}');
+    }
+    format!("{name} via {}", first.host())
 }
 
 /// A command that is about to run on a machine.
@@ -323,7 +339,7 @@ impl Far {
             let window = machine.windows.get(&number(pane));
             let status = window.and_then(|window| window.status.clone());
             Known {
-                host: machine.host(),
+                host: called(&machine.way),
                 awake: window.is_some_and(|window| window.awake),
                 status: status.map(Into::into),
                 home: machine.home.clone(),
@@ -1122,6 +1138,18 @@ mod tests {
         again.save(true);
         let third = Far::new(&list, |_| ()).unwrap();
         assert_eq!(third.last_visit(), 7, "only once: nobody was in those any more");
+    }
+
+    #[test]
+    fn a_machine_that_another_one_led_to_says_through_which() {
+        let named = |hosts: &[&str]| called(&through(hosts));
+        assert_eq!(named(&["me@cave"]), "cave");
+        assert_eq!(named(&["caverna-á"]), "caverna-á", "typed here");
+        assert_eq!(named(&["me@cave", "box"]), "box via cave");
+        assert_eq!(named(&["cave", "den", "box"]), "box via cave", "that one led to both");
+        assert_eq!(named(&["cave", "box\u{a0}\u{3164}\u{202e}"]), "box??? via cave");
+        let long = named(&["cave", &"box.".repeat(100)]);
+        assert!(long.starts_with("box.box.") && long.ends_with("… via cave") && long.len() < 40, "{long}");
     }
 
     /// A name that nobody called before was taken at its word, with the tabs of the machine that it said it was.
