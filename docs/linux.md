@@ -33,7 +33,7 @@ sudo dnf install target/rpm/*.rpm
 **Only the programs,** elsewhere. On Ubuntu the libraries are `build-essential libpango1.0-dev`, and it takes Rust and Zig as above:
 
 ```sh
-cargo build --release -p sofya -p sofya-server
+tools/build.sh -p sofya -p sofya-server
 mkdir -p ~/.local/bin
 install -m 755 target/release/sofya target/release/sofya-server ~/.local/bin/
 ```
@@ -46,7 +46,7 @@ two files in `tools/linux`, and name both `io.github.luizomf.sofya-term`.
 ### A machine with no desktop
 
 A server needs no package. Type `sofya` at the end of an `ssh`, and [the app puts it there](using.md#other-machines). It was tried on Debian 12 and
-13, Ubuntu 22.04 and 24.04, Fedora and Alpine, on ARM and on an emulated x86-64. To build it there instead: `cargo build --release -p sofya-cli -p
+13, Ubuntu 22.04 and 24.04, Fedora and Alpine, on ARM and on an emulated x86-64. To build it there instead: `tools/build.sh -p sofya-cli -p
 sofya-server`, and `sofya-cli` goes in `~/.local/bin` with the name `sofya`, beside `sofya-server`.
 Those two also show your windows [in any terminal](using.md#in-any-other-terminal), by `ssh` or at the console.
 

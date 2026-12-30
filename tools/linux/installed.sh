@@ -47,6 +47,10 @@ tar -xzf "/usr/share/sofya-term/kits/$(uname -m).tar.gz" -C kit
 kit/sofya --version
 kit/sofya-server --version
 
+# With no desktop it says what to do, and nothing of who built it.
+went=$(as sofya 2>&1) && exit 1
+[[ $went == *"sofya a "* && $went != *.rs:* && $went != *$'\n'* ]] || { echo "with no desktop: $went" >&2; exit 1; }
+
 # A desktop that nobody sees, and a driver that needs no GPU. The driver is what the package recommends.
 fetch weston mesa-vulkan-drivers $ps
 mkdir -m 700 /tmp/desk

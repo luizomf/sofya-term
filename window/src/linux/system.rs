@@ -84,7 +84,10 @@ fn take_word() -> Option<String> {
 
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
     let made = EventLoop::with_user_event().with_wayland().build();
-    made.map_err(|error| format!("a window needs a desktop on Wayland: {error}").into())
+    // What it says begins with the place in its source.
+    made.map_err(|_| {
+        "no desktop on Wayland answers here, and a window needs one. In a terminal, sofya a shows your windows".into()
+    })
 }
 
 /// Before the first window.
