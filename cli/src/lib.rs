@@ -9,6 +9,7 @@ mod drive;
 mod far;
 mod files;
 mod format;
+mod give;
 mod help;
 mod keys;
 mod options;
@@ -94,14 +95,16 @@ enum Failure {
     /// Whoever is at the other end of an ssh says nothing any more.
     Silent,
     /// Somebody has a line begun there.
-    Held,
+    Held(String),
+    /// The program there didn't read all that was typed.
+    Unread(String),
     /// The time for it is up.
     Late,
 }
 
 /// As ssh leaves when a link is cut.
 const CUT: u8 = 255;
-/// The codes for those two, which whoever asked may try again. The second is the one of `timeout`.
+/// The codes for those, which whoever asked may try again. The second is the one of `timeout`.
 const HELD: u8 = 3;
 const LATE: u8 = 124;
 
@@ -260,12 +263,13 @@ pub fn run(words: &[OsString]) -> Outcome {
         }
         Err(Failure::Unheard) => Outcome::Over(ExitCode::FAILURE),
         Err(Failure::Silent) => Outcome::Over(ExitCode::from(CUT)),
-        Err(Failure::Held) => {
-            eprintln!(
-                "sofya: nothing was typed, since somebody has begun a line there, or opened a menu. --timeout waits longer for \
-                 it. Only if that's yours: send-keys C-c lets go of it, and --anyway types all the same"
-            );
+        Err(Failure::Held(why)) => {
+            eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::from(HELD))
+        }
+        Err(Failure::Unread(why)) => {
+            eprintln!("sofya: {why}");
+            Outcome::Over(ExitCode::from(LATE))
         }
         Err(Failure::Late) => {
             eprintln!("sofya: the time is up");

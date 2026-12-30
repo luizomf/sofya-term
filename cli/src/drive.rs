@@ -12,11 +12,18 @@ use sofya_panes::{List, Pane, Start, readable};
 use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
-    Done, Failure, SIZE, environment, is_from_afar, keys::key, options::Given, own, parse, parse_with, talk::Talk,
+    Done, Failure, SIZE, environment,
+    give::{Order, milliseconds},
+    is_from_afar,
+    keys::key,
+    options::Given,
+    own, parse, parse_with,
+    talk::Talk,
     unsaid, window,
 };
 
-/// How long to wait while somebody has a line begun there.
+/// How long to wait while somebody has a line begun there. A `--timeout` is for the work, which may take an hour, and whoever left
+/// that line may be asleep: it only makes this shorter.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// What `type` has of its own. How many bytes its input has is for `--host` to say, which knows that all of it left.
 const WORDS: [&str; 7] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet=", "bytes="];
@@ -46,15 +53,12 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if steps.is_empty() {
         return Err(Failure::Usage("type needs something to type, in its words or in its input".into()));
     }
-    let patience = (!anyway && !text.is_empty()).then(|| timeout.unwrap_or(PATIENCE));
-    let typing = Typing { steps, patience: patience.map(milliseconds), anyway, awaited: waits && until.is_none() };
-    let mut requests = vec![Request::Type(Box::new(typing))];
-    requests.extend(waits.then(|| Request::Wait(until.clone().unwrap_or(Until::Stop))));
-    let mut talk = wake(list, &pane)?;
-    talk.ask(&requests)?;
+    let patience =
+        (!anyway && !text.is_empty()).then(|| milliseconds(timeout.map_or(PATIENCE, |timeout| timeout.min(PATIENCE))));
+    let typing = Typing { steps, patience, anyway, awaited: waits && until.is_none() };
+    let then = waits.then(|| until.clone().unwrap_or(Until::Stop));
     let late = timeout.map(|timeout| Instant::now() + timeout);
-    // A little more, for a server that is about to say that somebody else was typing.
-    typed(&mut talk, late.map(|late| late + Duration::from_millis(500)))?;
+    let mut talk = Order { typing, then, timeout }.give(list, &pane)?;
     if waits { finish(list, pane.number, &mut talk, until.as_ref(), late) } else { Ok(None) }
 }
 
@@ -123,10 +127,6 @@ fn seconds(given: &Given, name: &str) -> Result<Option<Duration>, Failure> {
     given.seconds(name).map_err(Failure::Usage)
 }
 
-fn milliseconds(time: Duration) -> u64 {
-    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
-}
-
 /// The window that `-t` names, which has to: whoever forgets it would type where they are. And the one where this was
 /// typed, if it was in one.
 fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>), Failure> {
@@ -144,7 +144,7 @@ fn keep(list: &List, pane: &Pane) -> Result<(), Failure> {
 }
 
 /// Its server, which starts if it's asleep, with a shell of few variables.
-fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
+pub fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
     keep(list, pane)?;
     if let Some(talk) = Talk::to(list, pane.number)? {
         return Ok(talk);
@@ -157,16 +157,6 @@ pub fn start(list: &List, pane: &Pane, size: Option<[u16; 2]>) -> Result<UnixStr
     let environment = environment(&Given::default())?;
     let how = Start { command: pane.runs(), environment: Some(&environment), size, from_afar: is_from_afar() };
     Ok(list.start(pane, how)?)
-}
-
-fn typed(talk: &mut Talk, late: Option<Instant>) -> Result<(), Failure> {
-    match talk.hear(late)? {
-        Some(Reply::Typed(_)) => Ok(()),
-        Some(Reply::Held) => Err(Failure::Held),
-        Some(Reply::Failed(why)) => Err(why.into()),
-        Some(_) => Err("its server answered something else".to_owned().into()),
-        None => Err("it ended before that was typed".to_owned().into()),
-    }
 }
 
 /// Hears how it went, and says it.
@@ -254,10 +244,7 @@ pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
     let has_text = steps.iter().any(|step| matches!(step, Step::Text(_)));
     let patience = has_text.then(|| milliseconds(PATIENCE));
     let typing = Typing { steps, patience, anyway: true, awaited: false };
-    let mut talk = wake(list, &pane)?;
-    talk.ask(&[Request::Type(Box::new(typing))])?;
-    typed(&mut talk, None)?;
-    Ok(None)
+    Order { typing, then: None, timeout: None }.give(list, &pane).map(|_| None)
 }
 
 pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {

@@ -200,7 +200,8 @@ it, even if it was in a tab that is closed: `sofya kill-window -t $pane` when th
 the window stopped without the `--text`, and when it can't be sure that this is the answer: somebody else gave the window
 something to do meanwhile, even an answer to the command that runs, or the shell ran nothing of what was typed, as when a quote
 is never closed (`send-keys C-c` lets go of that line, and nothing else is typed there before). It leaves with 2 for a
-wrong usage, 3 when somebody was typing there or in a menu, and 124 when the `--timeout` is over. Without a `--timeout` it waits for as long as it takes.
+wrong usage, 3 when somebody was typing there or in a menu, and 124 when the `--timeout` is over, or when the program there didn't read
+all of what was typed in a minute. Without a `--timeout` it waits for as long as the work takes.
 
 None of this is a guess. zsh says when each command begins and ends, with its code, since
 [Sofya asks it to](permissions.md#a-file-for-zsh), and fish does it by itself. A window that began with a command of
@@ -229,9 +230,14 @@ ssh, `type --enter` types nothing and says so, and there's `--text`, for somethi
   30,000 lines, it says so in its errors. It ends with a `%` when the command printed no line break at its end: that's zsh's.
 
 **Nobody's line is mixed with yours.** While you have a line begun in a window, what a command would type there waits until you
-send it or let go of it with Control C or Control U, for 10 seconds or for the `--timeout`, and then it gives up with 3. Texts from many at once arrive whole, one
+send it or let go of it with Control C or Control U. In a terminal it says so after half a second, and Control C there gives up, with nothing typed.
+After 10 seconds it gives up by itself, with 3: a `--timeout` is for the work, and only makes this shorter. Texts from many at once arrive whole, one
 after the other. In a program that reads each key by itself, such as `less`, Sofya can't tell a line begun from a key pressed,
 and there it lasts until the program leaves. `--anyway` waits for nobody.
+
+So an agent that works while you sleep never hangs on a line that you left, and what it hears says how to go on without losing it. In a shell that's
+in another window (`new-window`). In Claude Code it's `sofya send-keys -t %17 C-s`, which sets your draft aside: the agent's message goes,
+and your draft is back in the box.
 
 Sofya doesn't look at what the keys did: at a prompt any of them begins a line, an Escape too, and one that you erased is still
 there. An Escape in a program, as to stop an agent, begins nothing, and an Enter after a `\` in one, or a Control J in an agent, only
