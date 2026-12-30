@@ -68,6 +68,8 @@ impl App {
             // From another app, where they typed it.
             None if !window.is_focused() => Arrival::Raised,
             _ if !window.is_at_rest() => Arrival::Aside,
+            // What an editor runs by itself says where.
+            None if window.view().is_whole() => Arrival::Aside,
             None => Arrival::Raised,
             Some(from) if window.view().pane.number == from => Arrival::InFront,
             Some(_) => Arrival::Aside,

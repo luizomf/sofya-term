@@ -318,7 +318,9 @@ seconds: nobody knows then whether the command ran, and trying again may do it t
 Alone, `sofya --host studio` opens a tab that shows that machine: the window where you were last there, or a new one. From
 then on that tab is of that machine, as if you sat at it. Its new windows and the tabs that you open from it begin there, in the
 same folder, and get what you type before that machine answers. If that takes a moment, the tab where you are says that a new window is on
-its way. Go to another tab, or click, and what you type from then on is for what you see. Names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
+its way. Go to another tab, or click, and what you type from then on is for what you see. What you had typed for the new one still gets there, and
+runs if the window comes within 10 seconds. After that it waits at the prompt without its Enter, and a notification says so: you may have given up on
+it. If the window never comes, what you typed for it is gone, and that is said too. Names and everything else work as they do here, and it says at the end which machine it is: `garden · studio`. It's still of
 that machine when you open the app again. What runs there goes on when you quit: only the tab was here.
 
 With `ssh studio`, and `sofya` typed at that prompt, the tab goes on with that machine, by the way that this ssh took, options and

@@ -380,8 +380,8 @@ impl TerminalWindow {
     }
 
     /// The window that shows is that one, which was awaited.
-    pub fn take_typed(&mut self, Ended { order, typed, .. }: &Ended) {
-        self.coming.go_on(*order, self.view().pane.number);
+    pub fn take_typed(&mut self, order: u64, typed: &[Request]) {
+        self.coming.go_on(order, self.view().pane.number);
         for request in typed {
             self.view_mut().note_typed(request);
             self.note_enter(request);
@@ -833,10 +833,10 @@ impl TerminalWindow {
             News::Risky(text) => {
                 let (tell, allowed) = (teller(&self.proxy), News::Allowed(text.clone()));
                 if confirm_paste(&text, move || tell(AppEvent::Link(link, allowed))) {
-                    view.send(&Request::PasteAnyway(text));
+                    view.paste_anyway(text);
                 }
             }
-            News::Allowed(text) => view.send(&Request::PasteAnyway(text)),
+            News::Allowed(text) => view.paste_anyway(text),
             News::Selected(text) if shows => self.take_selected(&text),
             News::Found(link) if view.hears_of_link() && shows => self.point_out(link),
             // What a program copies nobody asked for.

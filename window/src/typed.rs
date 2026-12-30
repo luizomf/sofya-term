@@ -10,6 +10,8 @@ use sofya_wire::{Action, Key, Request};
 
 /// The command, however its file was reached.
 const NAME: &str = "sofya";
+/// The keys that send a line.
+const ENTERS: [&str; 2] = ["Enter", "NumpadEnter"];
 /// Of a line, in bytes. One that's longer had the name near its beginning, or it's of no use.
 const LONGEST: usize = 512;
 /// How long what was asked for by a line may take to come: a `sofya` at the end of an ssh waits less than this for its window.
@@ -51,8 +53,7 @@ impl Typed {
         self.named.is_some_and(|(when, to)| to == front && now.saturating_duration_since(when) <= PATIENCE)
     }
 
-    /// Whether its user is in the middle of something. A key with Control may be what a shell runs a command by, and nothing
-    /// comes after it.
+    /// Whether its user is in the middle of something.
     pub const fn goes_on(&self) -> bool {
         self.goes_on
     }
@@ -91,16 +92,35 @@ impl Typed {
     }
 }
 
-/// Whether something comes after this, as far as anyone can tell. None if it says nothing of that.
-fn goes_on(request: &Request) -> Option<bool> {
+/// Whether something comes after this, as far as anyone can tell. None if it says nothing of that: what completes a word, or moves in
+/// a line, leaves its user where they were.
+pub fn goes_on(request: &Request) -> Option<bool> {
     match request {
-        Request::Text(text) | Request::Paste(text) | Request::PasteAnyway(text) => Some(!text.ends_with(['\r', '\n'])),
-        Request::Key(key) if key.action != Action::Release && !is_held(&key.code) => {
+        // Its line breaks are only typed: a program that would run them asks first.
+        Request::Paste(_) => Some(true),
+        Request::Text(text) | Request::PasteAnyway(text) => Some(!text.ends_with(['\r', '\n'])),
+        Request::Key(key) if key.action != Action::Release => {
+            // With another key down, Enter is a line break for the agents.
+            let is_plain = !key.ctrl && !key.alt;
+            let ends = is_plain && !key.shift && ENTERS.contains(&key.code.as_str())
+                || key.ctrl && ["KeyC", "KeyJ", "KeyM", "KeyU"].contains(&key.code.as_str());
             let is_letter = key.text.as_ref().is_some_and(|text| !text.contains(char::is_control));
             let edits = key.code.starts_with("Arrow") || key.code == "Backspace";
-            Some(!key.ctrl && !key.alt && (is_letter || edits))
+            if ends { Some(false) } else { (is_plain && (is_letter || edits)).then_some(true) }
         }
         _ => None,
+    }
+}
+
+/// Whether a shell may run something by this. A paste asks first, where it could.
+pub fn runs(request: &Request) -> bool {
+    match request {
+        Request::Text(text) | Request::PasteAnyway(text) => text.contains(['\r', '\n']),
+        Request::Key(key) if key.action != Action::Release => {
+            let code = key.code.as_str();
+            ENTERS.contains(&code) || key.ctrl && ["KeyJ", "KeyM"].contains(&code)
+        }
+        _ => false,
     }
 }
 
@@ -123,6 +143,14 @@ mod tests {
     fn key(code: &str, text: Option<&str>, ctrl: bool) -> Request {
         let (action, text) = (Action::Press, text.map(Into::into));
         Request::Key(Key { code: code.into(), action, shift: false, ctrl, alt: false, plain: None, text })
+    }
+
+    fn changed(code: &str, change: impl FnOnce(&mut Key)) -> Request {
+        let mut request = key(code, None, false);
+        if let Request::Key(key) = &mut request {
+            change(key);
+        }
+        request
     }
 
     fn letters(word: &str) -> Vec<Request> {
@@ -192,9 +220,36 @@ mod tests {
         assert!(after(Request::Focus(false)), "which says nothing of it");
         assert!(!after(key("Enter", Some("\r"), false)));
         assert!(after(key("ArrowUp", None, false)), "a line of the history, to change");
-        assert!(!after(key("KeyF", Some("\u{6}"), true)), "a command of its user");
-        assert!(after(Request::Paste("one".into())));
-        assert!(!after(Request::Paste("one\n".into())));
+        for (code, text, ctrl) in
+            [("Tab", None, false), ("Home", None, false), ("Escape", None, false), ("KeyA", Some("a"), true)]
+        {
+            assert!(after(key(code, text, ctrl)), "{code} is in the middle of a line too");
+        }
+        assert!(after(changed("ArrowLeft", |key| key.alt = true)), "to the word before");
+        assert!(after(changed("Enter", |key| key.shift = true)), "a line break, for an agent");
+        assert!(!after(key("KeyC", Some("c"), true)));
+        for (code, ctrl) in [("Tab", false), ("KeyF", true)] {
+            assert!(!after(key(code, None, ctrl)), "{code} where nothing was typed may be a command of its user");
+        }
+        assert!(after(Request::Paste("one\n".into())), "which waits at the prompt");
+        assert!(!after(Request::PasteAnyway("one\n".into())));
+    }
+
+    #[test]
+    fn an_enter_runs_what_was_typed_however_it_is_written() {
+        for request in [
+            key("Enter", None, false),
+            changed("Enter", |key| key.shift = true),
+            key("NumpadEnter", None, false),
+            key("KeyJ", Some("j"), true),
+            Request::Text("ls\r".into()),
+        ] {
+            assert!(runs(&request), "{request:?}");
+        }
+        let up = changed("Enter", |key| key.action = Action::Release);
+        for request in [key("KeyJ", Some("j"), false), Request::Paste("ls\n".into()), up] {
+            assert!(!runs(&request), "{request:?}");
+        }
     }
 
     #[test]

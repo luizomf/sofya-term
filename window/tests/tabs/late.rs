@@ -112,6 +112,29 @@ fn a_far_tab_that_comes_late_leaves_the_keyboard_where_its_user_went() {
     until("it's as any other", || said() == "%2\n", said);
 }
 
+/// They may have given up on it, or have run the same elsewhere by then.
+#[test]
+fn a_command_typed_for_a_far_tab_that_comes_long_after_waits_for_an_enter() {
+    let (mut app, there, _) = open("stale");
+    let held = Held::new(&app);
+    app.open_tab();
+    app.say("text echo $SOFYA_PANE >> stale");
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    thread::sleep(Duration::from_secs(11));
+    drop(held);
+    let called = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
+    until("it says so", || called().contains("ran nothing"), called);
+    app.until_there_are(3);
+    assert_eq!(app.shown(), Some(1));
+    thread::sleep(Duration::from_secs(1));
+    let said = || fs::read_to_string(there.home().join("stale")).unwrap_or_default();
+    assert_eq!(said(), "", "it ran by itself");
+    app.press("20 3", "command");
+    app.say("text ");
+    until("it's there, whole, for who goes there", || said() == "%2\n", said);
+}
+
 /// In a window of the app, and for the tabs that were asked for one after the other too.
 #[test]
 fn what_was_typed_for_a_far_tab_gets_there_though_its_user_left_and_what_comes_after_does_not() {
@@ -196,6 +219,26 @@ fn a_closed_far_tab_that_comes_back_late_leaves_the_keyboard_where_it_is() {
     app.until_there_are(2);
     assert_eq!(app.shown(), Some(1));
     app.ends_the_line_in(1, &there);
+}
+
+/// Its window would open over the one where they type.
+#[test]
+fn a_closed_far_window_of_the_app_that_comes_back_late_is_a_tab() {
+    let (mut app, there, [_, home]) = open("closed-window");
+    app.press("18 1", "command");
+    app.press("45 n", "command");
+    app.until_in_list("another window of the app", 2);
+    app.close_tab();
+    app.until_tabs("the far one is alone", &[&home]);
+    let held = Held::new(&app);
+    app.close_tab();
+    app.until_panes("the other window is the only one", &[2]);
+    app.reopen_tab();
+    app.say(&format!("keys {}", LINE[0]));
+    drop(held);
+    app.until_there_are(2);
+    assert_eq!((app.panes(), app.shown()), (vec![2, far(1, 1)], Some(2)));
+    app.ends_the_line_in(2, &there);
 }
 
 #[test]
@@ -284,6 +327,42 @@ fn a_script_that_shows_a_session_waits_for_the_end_of_a_line() {
     app.until("where it was typed", &["barn", "shed"], 4);
 }
 
+/// The last key was no letter, and yet something comes after it.
+#[test]
+fn a_script_that_shows_a_session_takes_nobody_who_is_in_the_middle_of_something() {
+    let (mut app, machines, _, _) = begin("middle", &["box"]);
+    let show = |app: &mut App, name: &str, first: &str, begin: &[&str]| {
+        let go = app.folder.join(name);
+        app.say(&format!("text (until [ -e {} ]; do sleep 0.05; done; {first} {SOFYA} new -s {name}) &", go.display()));
+        app.until_the_shell_answers();
+        for line in begin {
+            app.say(line);
+        }
+        app.until_composing(if begin.iter().any(|line| line.starts_with("compose")) { "yes" } else { "no" }, name);
+        fs::write(go, "").unwrap();
+        until("beside it", || app.tabs().contains(&name.to_owned()), || format!("{:?}", app.tabs()));
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(app.shown(), Some(1), "after {begin:?}");
+    };
+    let line = format!("keys {}", LINE[0]);
+    show(&mut app, "moves", "", &[&line, "down 0 a control", "up 0 a control", "down 14 e control", "up 14 e control"]);
+    app.ends_the_line_in(1, &machines[0]);
+    fs::remove_file(app.folder.join("ran")).unwrap();
+
+    // An accent, and nothing before it.
+    show(&mut app, "accent", "", &["compose \u{b4}"]);
+    app.say("keys e");
+    app.say("text ");
+    app.until_the_shell_answers();
+
+    // An editor, after an Enter in it. This script says nothing of where it is.
+    let editor = "text printf '\\033[?1049h'; cat > written";
+    show(&mut app, "editor", "env -u SOFYA_PANE", &["focus", editor, "text one"]);
+    app.say("text two");
+    let written = || fs::read_to_string(app.folder.join("written")).unwrap_or_default();
+    until("all of it is there", || written() == "one\ntwo\n", written);
+}
+
 /// The new tab is in front once they are back, and nothing takes them from where they are. A closed one that came back is no tab
 /// that they typed for, so it only has a mark.
 #[test]
@@ -358,12 +437,14 @@ fn a_far_tab_that_never_comes_says_so_without_the_keyboard() {
     let (mut app, there, [here, home]) = open("never");
     let held = Held::new(&app);
     app.open_tab();
+    app.say("keys lost");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
     there.cut();
     drop(held);
     let called = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
-    until("it says so", || called().contains("was cut before it answered"), called);
+    let says = "was cut before it answered, and what you typed for the new window is gone";
+    until("it says so", || called().contains(says), called);
     there.mend();
     app.ends_the_line_in(1, &there);
     assert_eq!(app.tabs(), [here, home]);

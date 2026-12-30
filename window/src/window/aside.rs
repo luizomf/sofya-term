@@ -3,11 +3,10 @@
 
 use std::time::Instant;
 
+use sofya_wire::Request;
+
 use super::{TerminalWindow, teller};
-use crate::{
-    coming::Ended,
-    tab::{AppEvent, Tab},
-};
+use crate::tab::{AppEvent, Tab};
 
 impl TerminalWindow {
     /// When its user last did something here.
@@ -15,11 +14,12 @@ impl TerminalWindow {
         self.acted
     }
 
-    /// Whether what they type next is for nothing that they began here. What's typed in the panel stays there, whatever shows.
+    /// Whether what they type next is for nothing that they began here, be it a line or an accent that waits for its letter. What's
+    /// typed in the panel stays there, whatever shows.
     pub fn is_at_rest(&self) -> bool {
         let is_for_another = || self.coming.takes(self.view().pane.number);
-        let is_done =
-            || !self.is_in_bar() && !self.prefix.is_waiting() && !self.view().is_typed_in() && !is_for_another();
+        let is_begun = || !self.composing.is_empty() || self.view().is_typed_in() || is_for_another();
+        let is_done = || !self.is_in_bar() && !self.prefix.is_waiting() && !is_begun();
         self.panel.is_typing() || is_done()
     }
 
@@ -59,7 +59,7 @@ impl TerminalWindow {
     }
 
     /// Has this pane begin, which doesn't show, and gives it what was typed for it.
-    pub fn give_aside(&mut self, pane: u32, Ended { typed, .. }: &Ended) {
+    pub fn give_aside(&mut self, pane: u32, typed: &[Request]) {
         let (list, tell, grid) = (self.list.clone(), teller(&self.proxy), self.layout.grid);
         let Some(view) = self.view_of(pane) else { return };
         view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));

@@ -1,7 +1,7 @@
 //! What the app does with other machines: it goes to one, begins windows there, and does what was asked for once that
 //! machine answers. Nothing here waits.
 
-use std::{cmp::Reverse, io};
+use std::{cmp::Reverse, io, time::Instant};
 
 use sofya_cli::{Answer, Beginning, Hop, Order, can_bring};
 use sofya_panes::SHELLS;
@@ -17,6 +17,7 @@ use crate::{
     coming::Ended,
     door::Caller,
     far::{self, Far, NoWay, Told, machine_of},
+    notice::{self, Notice},
     quit::may_end,
     tab::{AppEvent, Tab},
     view::View,
@@ -240,9 +241,16 @@ impl App {
                         answer(wait.caller, Err(wrong.into()))
                     }
                 };
-                if let Some((pane, (_, ended))) = pane.zip(ended) {
-                    self.give_typed(pane, &ended, arrival);
-                }
+                let done = match (pane, ended) {
+                    (Some(pane), Some((_, ended))) => {
+                        self.give_typed(pane, &ended, arrival);
+                        done
+                    }
+                    (None, Some((_, ended))) if ended.has_typed() => {
+                        done.map_err(|why| format!("{why}, and what you typed for the new window is gone").into())
+                    }
+                    _ => done,
+                };
                 if comes_back {
                     self.open_if_nothing_comes(events);
                 }
@@ -261,14 +269,22 @@ impl App {
         }
     }
 
-    /// Gives a window that has just begun what was typed for it.
+    /// Gives a window that has just begun what was typed for it. A command that begins long after, with nobody there, may be one that
+    /// they gave up on: it waits for their Enter.
     fn give_typed(&mut self, pane: u32, ended: &Ended, arrival: Arrival) {
+        let is_aside = arrival == Arrival::Aside;
+        let is_there = !is_aside && self.windows.iter().any(TerminalWindow::is_focused);
+        let typed = if is_there { &ended.typed } else { ended.typed_for_nobody() };
         for window in self.windows.iter_mut().filter(|window| !window.is_empty()) {
-            if arrival == Arrival::Aside {
-                window.give_aside(pane, ended);
+            if is_aside {
+                window.give_aside(pane, typed);
             } else if window.view().pane.number == pane {
-                window.take_typed(ended);
+                window.take_typed(ended.order, typed);
             }
+        }
+        if typed.len() < ended.typed.len() {
+            let why = "what you typed for it is there up to its first Enter, and ran nothing: go there and press it";
+            self.board.add(Notice { pane, ..notice::aside("A window came late", why) }, Instant::now());
         }
     }
 

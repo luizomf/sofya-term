@@ -239,6 +239,13 @@ impl View {
         self.was_asked().then_some(missing)
     }
 
+    /// Pastes what its user was asked about.
+    pub fn paste_anyway(&mut self, text: String) {
+        let request = Request::PasteAnyway(text);
+        self.note_typed(&request);
+        self.send(&request);
+    }
+
     /// Whether something was pasted here since then, or at that moment.
     pub fn was_pasted_since(&self, then: Instant) -> bool {
         self.pasted.get().is_some_and(|pasted| pasted >= then)
@@ -563,6 +570,12 @@ impl View {
     /// Whether what runs there may have windows of its own, here or on another machine.
     pub fn may_have_its_own_windows(&self) -> bool {
         self.fronts(|_| true)
+    }
+
+    /// Whether a program that has no windows of its own has the whole screen, such as an editor. Nothing here tells what its user is
+    /// in the middle of there: an Enter may only begin another line.
+    pub fn is_whole(&self) -> bool {
+        self.alternate == Some(true) && !self.may_have_its_own_windows()
     }
 
     /// Whether Control B is for what runs there. An ssh alone may only show a shell: what has windows at the other side
