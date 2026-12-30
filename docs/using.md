@@ -362,7 +362,8 @@ comes back by itself, with everything still running there. A tab that you go to 
 machine, and what you type there may be lost too.
 
 When that machine restarts the tab waits too, however it went there. A restart ends what runs, so once the machine is back the window is
-asleep: Enter begins a shell in the same folder, with the line that brings Claude Code back if you were talking with it.
+asleep: Enter begins a shell in the same folder, with the line that brings Claude Code back if you were talking with it. Sofya can't tell the first moment of
+that from a shell that ends by itself, so after something like `make; exit` a tab closes 3 seconds later. After `exit` or Control D it closes at once.
 
 - It takes a key, as nobody would see a question for a password. What `ssh` says when it can't get in is what `sofya` says.
 - A machine that refuses the key, or that is another one by now, is asked again after 5 minutes and then less often, up to an hour: one that

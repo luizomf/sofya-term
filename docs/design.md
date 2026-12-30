@@ -52,7 +52,8 @@ an `automatic`. Whoever gives it a name at that moment waits for the list, and f
 
 A shell may end because its machine goes down, and some, as zsh, then say that they ended well. So its server waits 3 seconds before it deletes
 the file, and is ended meanwhile: the pane is there after the restart, asleep. For those seconds it's out of sight only if a key ended the shell, with no
-prompt in between, or an app on another machine would close its tab.
+prompt in between and no other program in front, or an app on another machine would close its tab. When it stays in sight its windows hear nothing until the server is gone:
+sent away earlier they would find it there and come back, over and over.
 
 Not being able to look is no answer. A pane is gone when its file isn't there, damaged when what the file says makes no sense, and
 asleep when nobody has its lock. Anything else that goes wrong, with no files left to open, no memory or no permission, leaves it as it was

@@ -176,16 +176,21 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
         }
     }
     session.say_goodbye(command.is_empty());
-    // While the clients are still here: they look at the list as soon as they hear that it's over. A shell that ends with nobody at it
-    // may be the first of a machine that goes down, and its tab, which may be of another machine, would close. So that one stays in sight
-    // until it leaves the list.
-    let is_asked = !command.is_empty() || session.is_ended_by_a_key();
-    if is_asked && let Err(error) = session.kept.list.retire(session.kept.pane) {
+    // A shell that ends with nobody at it may be the first of a machine that goes down, and its tab, which may be of another machine, would
+    // close. So that one stays in sight until it leaves the list. Its windows hear nothing before that: they would find its server still
+    // here, come back, and be sent away again, without end.
+    let mut clients = vec![];
+    if command.is_empty() && !session.is_ended_by_a_key() {
+        clients = mem::take(&mut session.clients);
+    } else if let Err(error) = session.kept.list.retire(session.kept.pane) {
+        // While the clients are still here: they look at the list as soon as they hear that it's over.
         eprintln!("the window seems asleep until it goes: {error}");
     }
     drop(session);
     wait_for_the_end(listener);
-    Ok(kept.list.remove(kept.pane)?)
+    let removed = kept.list.remove(kept.pane);
+    drop(clients); // they look at the list too
+    Ok(removed?)
 }
 
 /// Whoever knocks hears that somebody is here, and nothing else: that's how the pane is known to be over, and how
@@ -677,6 +682,8 @@ struct Session<'a> {
     talk: Talk,
     /// When somebody typed here last, or a command did.
     typed_at: Instant,
+    /// Whether another program than the shell was in front, when one last was.
+    is_busy: bool,
     kept: &'a mut Kept,
 }
 
@@ -775,6 +782,7 @@ impl<'a> Session<'a> {
             shut_until: None,
             watched: Watched::default(),
             typed_at: now,
+            is_busy: false,
             talk: Talk::default(),
             kept,
         };
@@ -1039,6 +1047,9 @@ impl<'a> Session<'a> {
         if front != self.fronts[0] {
             let [last, before] = self.fronts;
             self.fronts = [front, last.filter(|last| !is_gone(*last)).or(before)];
+        }
+        if front.is_some() {
+            self.is_busy = front != self.leader;
         }
         front
     }
@@ -1371,9 +1382,10 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Whether what was typed last is what ended the shell: soon after it, and with no prompt in between. A `reboot` gives one.
+    /// Whether what was typed last is what ended the shell: soon after it, with no prompt in between, and with nothing else in front. A
+    /// `reboot` gives a prompt, or is there until the machine takes both.
     fn is_ended_by_a_key(&self) -> bool {
-        self.typed_at > self.prompt && self.typed_at.elapsed() < JUST_NOW
+        self.typed_at > self.prompt && self.typed_at.elapsed() < JUST_NOW && !self.is_busy
     }
 
     /// Whoever types looks at the prompt, and is done with the selection. Often neither changes a thing,
