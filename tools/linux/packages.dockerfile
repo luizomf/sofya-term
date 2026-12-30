@@ -21,4 +21,10 @@ RUN case $(uname -m) in \
 ENV PATH=/usr/local/cargo/bin:/usr/local/zig:$PATH RUSTUP_HOME=/usr/local/rustup
 COPY rust-toolchain.toml /
 # The first cargo that runs beside that file brings the version that it asks for.
-RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/usr/local/cargo sh -s -- -y --profile minimal --default-toolchain none && cargo --version
+RUN case $(uname -m) in \
+    x86_64) sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;; \
+    aarch64) sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;; \
+  esac && \
+  curl -sSfLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/$(uname -m)-unknown-linux-gnu/rustup-init" && \
+  echo "$sum /tmp/rustup-init" | sha256sum --check --quiet && chmod +x /tmp/rustup-init && \
+  CARGO_HOME=/usr/local/cargo /tmp/rustup-init -y --profile minimal --default-toolchain none && rm /tmp/rustup-init && cargo --version
