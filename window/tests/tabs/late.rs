@@ -87,6 +87,18 @@ impl App {
         assert_eq!((self.ran(), elsewhere.exists()), (format!("%{pane}\n"), false), "in {:?}", self.shown());
     }
 
+    /// Until the app did all that was typed so far, which on a busy machine takes longer than what comes next.
+    fn until_it_did_all(&mut self) {
+        let _ = fs::remove_file(self.folder.join("composing")); // what it said before, if it did
+        self.until_composing("no", "all that");
+    }
+
+    /// Has the machines answer, and not before the app asked.
+    fn let_go(&mut self, held: Held) {
+        self.until_it_did_all();
+        drop(held);
+    }
+
     fn until_there_are(&self, tabs: usize) {
         until("another tab", || self.tabs().len() == tabs, || format!("{:?}", self.tabs()));
         thread::sleep(Duration::from_millis(300)); // for whatever else comes with it
@@ -100,7 +112,7 @@ fn a_far_tab_that_comes_late_leaves_the_keyboard_where_its_user_went() {
     app.open_tab();
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     app.until_there_are(3);
     assert_eq!(app.shown(), Some(1), "nobody went to the new one");
     app.ends_the_line_in(1, &there);
@@ -122,7 +134,7 @@ fn a_command_typed_for_a_far_tab_that_comes_long_after_waits_for_an_enter() {
     app.press("18 1", "command");
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(11));
-    drop(held);
+    app.let_go(held);
     let called = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
     until("it says so", || called().contains("ran nothing"), called);
     app.until_there_are(3);
@@ -148,7 +160,7 @@ fn what_was_typed_for_a_far_tab_gets_there_though_its_user_left_and_what_comes_a
     app.press("19 2", "command");
     app.say("text echo $SOFYA_PANE > back");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     app.until_there_are(4);
     assert_eq!(app.shown(), Some(far(1, 1)));
     app.say(&format!("text {}", LINE[1]));
@@ -170,7 +182,7 @@ fn a_far_window_that_comes_late_shows_when_its_user_goes_back_to_its_tab() {
     app.say("prefix 8 c");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     there.until_awake("it began", &[1, 2]);
     until("the tab has it", || app.panes() == [1, far(1, 2)], || format!("{:?}", app.panes()));
     app.ends_the_line_in(1, &there);
@@ -186,7 +198,7 @@ fn a_far_session_that_comes_late_is_in_the_tab_where_it_was_asked_for() {
     app.press("36 enter", "command");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     there.until_awake("it began", &[1, 2]);
     until("the tab has it", || app.panes() == [1, far(1, 2)], || format!("{:?}", app.panes()));
     app.ends_the_line_in(1, &there);
@@ -201,7 +213,7 @@ fn a_far_window_of_the_app_that_comes_late_is_a_tab() {
     app.press("45 n", "command");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     app.until_there_are(3);
     app.ends_the_line_in(1, &there);
     assert_eq!((app.tabs(), app.shown()), (vec![here, home, App::there(1, "home-2")], Some(1)));
@@ -215,7 +227,7 @@ fn a_closed_far_tab_that_comes_back_late_leaves_the_keyboard_where_it_is() {
     app.until_tabs("closed", &[&here]);
     app.reopen_tab();
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     app.until_there_are(2);
     assert_eq!(app.shown(), Some(1));
     app.ends_the_line_in(1, &there);
@@ -235,7 +247,7 @@ fn a_closed_far_window_of_the_app_that_comes_back_late_is_a_tab() {
     app.until_panes("the other window is the only one", &[2]);
     app.reopen_tab();
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     app.until_there_are(2);
     assert_eq!((app.panes(), app.shown()), (vec![2, far(1, 1)], Some(2)));
     app.ends_the_line_in(2, &there);
@@ -247,7 +259,7 @@ fn a_far_window_that_sleeps_late_takes_nobody_away_in_the_middle_of_a_line() {
     let held = Held::new(&app);
     app.say("prefix 7 x");
     app.say(&format!("keys {}", LINE[0]));
-    drop(held);
+    app.let_go(held);
     there.until_awake("it sleeps", &[]);
     thread::sleep(Duration::from_millis(500));
     app.say(&format!("text {}", LINE[1]));
@@ -372,7 +384,7 @@ fn whoever_went_to_another_app_finds_a_far_tab_where_it_was_asked_for() {
     app.open_tab();
     app.say("text echo $SOFYA_PANE > one");
     app.say("blur");
-    drop(held);
+    app.let_go(held);
     app.until_there_are(3);
     assert_eq!(app.shown(), Some(far(1, 2)), "nobody types here");
     app.say("focus");
@@ -388,7 +400,7 @@ fn whoever_went_to_another_app_finds_a_far_tab_where_it_was_asked_for() {
     let raised = app.folder.join("raised");
     let _ = fs::remove_file(&raised); // there may be none
     app.say("blur");
-    drop(held);
+    app.let_go(held);
     app.until_there_are(3);
     assert_eq!(app.shown(), Some(far(1, 1)));
     assert!(!raised.exists(), "they are in another app");
@@ -472,6 +484,7 @@ fn a_far_tab_that_never_comes_says_so_without_the_keyboard() {
     app.say("keys lost");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
+    app.until_it_did_all(); // or there's no way to ask by
     there.cut();
     drop(held);
     let called = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
@@ -498,7 +511,7 @@ fn what_is_known_of_a_far_window_shows_at_once() {
     assert_eq!(app.tabs(), [here, App::there(1, "garden")]);
     app.press("18 1", "command");
     app.until_the_shell_answers();
-    drop(held);
+    app.let_go(held);
 
     let gate = Gate::new(&app, &there, "relay");
     app.open_again();
