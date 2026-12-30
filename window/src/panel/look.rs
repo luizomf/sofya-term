@@ -1555,6 +1555,29 @@ mod tests {
     }
 
     #[test]
+    fn the_line_of_those_that_sleep_is_blue_while_it_has_the_window_of_its_user() {
+        let mut look = Look::new(1.0);
+        let blue = on_panel(4, NAME_STANDS_OUT);
+        for (here, is_open) in [(1, false), (4, false), (4, true)] {
+            let mut rows = cards();
+            let mut sessions = rows.sessions().to_vec();
+            sessions[0].entries.iter_mut().for_each(|entry| entry.here = entry.pane == here);
+            rows.follow(sessions);
+            if is_open {
+                rows.toggle_fold();
+            }
+            let plan = Plan::new(&rows, 360, &look);
+            let frame = Frame::new([1200, 800], 0, plan.height, Some(33), true, &look);
+            let painted = marks(&at_rest(&rows, &Field::default()), &plan, &frame, &mut look);
+            let (fold, list): (Vec<_>, Vec<_>) = painted
+                .iter()
+                .filter(|mark| mark.color == blue && mark.image.is_some())
+                .partition(|mark| i32::from(mark.at[1]) >= frame.fold[0]);
+            assert_eq!([!fold.is_empty(), !list.is_empty()], [here == 4 && !is_open, here == 1 || is_open], "{here}");
+        }
+    }
+
+    #[test]
     fn a_search_that_finds_nothing_says_so_and_what_can_be_done() {
         let mut look = Look::new(2.0);
         let mut rows = cards();

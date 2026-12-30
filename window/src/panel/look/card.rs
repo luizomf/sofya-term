@@ -183,7 +183,12 @@ pub fn fold(shown: &Shown<'_>, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     marks.extend(write_mark(ASLEEP, f64::from(x), box_of, look));
     let several = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
     let text = format!("{} asleep, in {}", several(fold.windows, "window"), several(fold.sessions, "session"));
-    let ink = tint(if is_chosen { 1.0 } else { DIM });
+    // Closed, it's the only one to tell where its user is.
+    let ink = match (is_chosen, fold.has_here && !fold.is_open) {
+        (true, _) => tint(1.0),
+        (_, true) => on_panel(4, NAME_STANDS_OUT),
+        _ => tint(DIM),
+    };
     let baseline = look.words.baseline(box_of[0], box_of[1]);
     let end = f64::from(left + width) - look.far(EDGE);
     let arrow = if fold.is_open { "⌄" } else { "›" };

@@ -157,7 +157,7 @@ you are.
 | `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
 
 **Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and after a minute for how long. What
-sleeps is folded into one line at the bottom. A click opens it, and it stays open, the next time too, until another click there.
+sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the next time too, until another click there.
 The order follows what you do, except while the mouse or the keyboard is in the panel: then every window keeps its place. Enter, `Esc` or a click on the terminal gives the keyboard back,
 and `Cmd+P` searches again.
 

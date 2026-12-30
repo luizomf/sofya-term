@@ -118,6 +118,8 @@ pub struct Fold {
     pub windows: usize,
     pub sessions: usize,
     pub is_open: bool,
+    /// The user is in one of them.
+    pub has_here: bool,
 }
 
 /// The letters that matched, in each part of a row.
@@ -339,7 +341,8 @@ impl Rows {
     pub fn fold(&self) -> Option<Fold> {
         let below: Vec<_> =
             self.sessions.iter().map(|session| self.below(session).count()).filter(|n| *n > 0).collect();
-        let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded };
+        let has_here = self.here().is_some_and(|here| !self.top.contains(&here.pane));
+        let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded, has_here };
         (self.beside && !self.is_searching() && fold.windows > 0).then_some(fold)
     }
 
@@ -665,7 +668,7 @@ mod tests {
         rows.set_beside(true);
         assert_eq!(order(&rows), ["garden", "garden-shed", "garden"]);
         assert!(rows.groups().iter().all(|group| group.is_card));
-        assert_eq!(rows.fold(), Some(Fold { windows: 6, sessions: 3, is_open: false }));
+        assert_eq!(rows.fold(), Some(Fold { windows: 6, sessions: 3, is_open: false, has_here: false }));
         assert_eq!(at(&rows), "garden-shed:1", "where the user was before, of those that show");
         assert_eq!(after(&mut rows, &[Step::Last]), [""]);
         assert_eq!(rows.cursor(), Some(&Item::Fold), "it's the last of them");
