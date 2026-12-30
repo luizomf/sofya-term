@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/pictures/goes-on.webp" width="838" alt="A candle burns in a terminal. The window closes, opens again, and the candle has burned down meanwhile.">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/pictures/goes-on-still.webp">
+    <img src="docs/pictures/goes-on.webp" width="838" alt="A candle burns in a terminal. Somebody clicks the red button and the window closes: “Window closed. Still running.” A click on Sofya Term in the Dock opens it again, and the candle, still burning, is much shorter.">
+  </picture>
 </p>
 
 # Sofya Term
