@@ -23,6 +23,7 @@ name of Sofya, as in other terminals. What a yes means:
   fully prevent this, but here nothing would show. Think of that before you give Sofya Full Disk Access.
 - macOS asks about `sofya-server`, or a shell would lose its permissions when its window closed. There's no public way to arrange that, so
   Sofya uses the private one that iTerm2, Chromium and LLDB use, and goes on without it if it's ever gone.
+- `ssh` to a machine in your own network needs [a yes too](install.md#on-a-mac), or it fails without saying why.
 - In tmux, the permissions are those of whoever started its server.
 - [The panel](using.md#the-panel) looks for Git repositories beside the folders of your sessions. If one is in the Desktop, Documents or
   Downloads, macOS may ask. Sofya only reads names there, and a no is fine.
