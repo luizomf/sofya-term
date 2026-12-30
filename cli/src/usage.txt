@@ -4,7 +4,7 @@ Commands for sessions and windows, with the names that tmux gives them. To use a
     sofya type -t %17 --enter 'just test'     types it, waits until it's done and says how that went: ended 0
     sofya capture-pane -t %17 --output        what that printed
 
-new-window adds one to a session. While ls shows none, new-session begins one, and takes -dP -F too.
+new-window adds one to the session where it's typed, or to that of -t. While ls shows none, it begins one, as new-session does.
 
     type                -t WINDOW [--enter [--no-wait] [--text TEXT]] [--timeout SECONDS] [--anyway]
                         [TEXT...]             or a text from the input. --no-wait is for what doesn't end, as a server

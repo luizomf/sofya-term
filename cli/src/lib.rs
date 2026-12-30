@@ -505,9 +505,14 @@ fn is_inside(list: &List) -> bool {
     env::var_os("SOFYA_LIST").is_some_and(same)
 }
 
+/// Whether there's no session, as far as `ls` shows.
+fn has_none(panes: &[Pane]) -> bool {
+    panes.iter().all(|pane| pane.covered)
+}
+
 /// Somebody has to say which window it is, and no `-t` can while `ls` shows none.
 fn unsaid(panes: &[Pane], why: &str) -> Failure {
-    if panes.iter().all(|pane| pane.covered) {
+    if has_none(panes) {
         return "there's no session yet: new-session begins one".to_owned().into();
     }
     Failure::Usage(why.into())
@@ -623,13 +628,22 @@ fn new_session(list: &List, arguments: &[OsString]) -> Done {
     make(list, &given, |panes, folder| match name {
         Some(name) if session(panes, name).next().is_some() => Err(format!("there's a session {name} already").into()),
         Some(name) => Ok(name.to_owned()),
-        None => Ok(free_session(&name_after(Some(folder)), panes)),
+        None => Ok(unnamed(panes, folder)),
     })
 }
 
+/// What a session is called that begins in this folder, when nobody says.
+fn unnamed(panes: &[Pane], folder: &Path) -> String {
+    free_session(&name_after(Some(folder)), panes)
+}
+
+/// With no session yet, and none named, it begins one: it's the first command of many, and there's nothing else that they could mean.
 fn new_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("new-window", arguments, "dP", "tnceF")?;
-    make(list, &given, |panes, _| Ok(target(list, panes, &given)?.session.clone()))
+    make(list, &given, |panes, folder| match target(list, panes, &given) {
+        Err(_) if !given.has('t') && has_none(panes) => Ok(unnamed(panes, folder)),
+        found => Ok(found?.session.clone()),
+    })
 }
 
 /// Adds a window to the session that `choose` names. It starts if there's something to run in it.
