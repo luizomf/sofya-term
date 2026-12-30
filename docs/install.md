@@ -38,8 +38,8 @@ What runs in Sofya goes on. Quit the app, leaving everything running, and open i
 **If you download it with a browser,** macOS blocks it at first: Apple checks only the apps of developers who pay for that each year, and I
 don't. The command above avoids this. To open it all the same, with each version:
 
-1. Open the file, and `Sofya` appears beside it. In the Finder, drag it to Applications before you open it. Opened from anywhere else, it's a copy
-   for trying things out, with sessions of its own.
+1. Open the file, and `Sofya` appears beside it. In the Finder, drag it to Applications before you open it. Until you do, macOS runs it
+   from a temporary place, and Sofya only says so and leaves. In any other folder it's a copy for trying things out, with sessions of its own.
 2. Open it. macOS says "Sofya" Not Opened: choose Done.
 3. In System Settings, Privacy & Security, go down to Security. Beside "Sofya" was blocked to protect your Mac, choose Open Anyway. The button is
    there for about an hour.

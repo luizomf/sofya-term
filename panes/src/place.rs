@@ -29,6 +29,19 @@ pub fn is_installed() -> bool {
     *DIRECTORY == INSTALLED
 }
 
+/// Whether macOS runs a copy of the app, in a folder with another name each time.
+///
+/// It does that to one that came by a browser, until somebody moves it with the Finder. The copy is in no Applications folder, wherever
+/// the app itself is.
+#[must_use]
+pub fn is_a_passing_copy() -> bool {
+    own_program().is_ok_and(|program| is_passing(&program))
+}
+
+fn is_passing(program: &Path) -> bool {
+    cfg!(target_os = "macos") && program.components().any(|part| part.as_os_str() == "AppTranslocation")
+}
+
 /// This program, wherever it really is, whatever link it was started by.
 ///
 /// An update may have put another file in the place of the one that runs. Then it's that one.
@@ -157,6 +170,21 @@ mod tests {
         assert!(is_among_those_of(&state, own) && !is_among_those_of(&state, own + 1));
         assert!(is_among_those_of(Path::new("/sofya"), 0), "of root");
         fs::remove_dir(&home).unwrap();
+    }
+
+    #[test]
+    fn macos_runs_a_copy_of_what_nobody_moved_by_hand() {
+        let runs_from = |place: &str| is_passing(&Path::new(place).join("Sofya.app/Contents/MacOS/sofya"));
+        assert_eq!(runs_from("/private/var/folders/x1/y2/X/AppTranslocation/0A1B-2C3D/d"), cfg!(target_os = "macos"));
+        for stays in [
+            "/Applications",
+            "/Users/a/Applications",
+            "/Users/a/sofya/target",
+            "/Volumes/Sofya",
+            "/opt/homebrew/Caskroom/a/1",
+        ] {
+            assert!(!runs_from(stays), "{stays}");
+        }
     }
 
     #[test]

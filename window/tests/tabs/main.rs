@@ -26,6 +26,7 @@ mod logins;
 mod matrix;
 mod output;
 mod pages;
+mod passing;
 mod refused;
 mod respawn;
 mod said;
@@ -149,7 +150,12 @@ impl App {
 
     fn program(folder: &Path) -> Command {
         let installed = folder.join(INSTALLED);
-        let mut sofya = if installed.exists() { Command::new(installed) } else { Command::new(SOFYA) };
+        Self::prepared(if installed.exists() { &installed } else { Path::new(SOFYA) }, folder)
+    }
+
+    /// This one, for whoever has this folder.
+    fn prepared(program: &Path, folder: &Path) -> Command {
+        let mut sofya = Command::new(program);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
         sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
         let far = folder.join("far");

@@ -159,6 +159,11 @@ fn report(error: &dyn std::error::Error) {
     system::show_error(&error.to_string());
 }
 
+/// To an app that a browser brought. What somebody opened in there would be gone from sight once the app is where it belongs, since a
+/// copy for trying things out has sessions of its own.
+const MOVE_IT: &str = "Nothing was opened, since macOS runs this copy from a temporary place. In the Finder, drag Sofya to Applications, \
+and open it there. If that's where it is, drag it out and in again.";
+
 /// What a command wants to see.
 enum Wanted {
     /// This pane, asked for in that one.
@@ -181,6 +186,9 @@ fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
     if let Some(path) = &options.shot {
         settings::load();
         return shot::take(&options, path);
+    }
+    if sofya_panes::is_a_passing_copy() {
+        return Err(MOVE_IT.into());
     }
     let list = List::open()?;
     let request = || {
