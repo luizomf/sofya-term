@@ -280,7 +280,7 @@ A window slept, or the Mac restarted, with a Claude Code in the middle of someth
 already typed:
 
 ```
-% claude --dangerously-skip-permissions --effort high --resume 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+% claude --model opus --effort high --resume 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
 ```
 
 Enter resumes the conversation. Nothing runs before that, and there's nothing to install. If you want something else, type it: the
