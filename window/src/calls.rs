@@ -21,7 +21,7 @@ use std::{
 };
 
 pub use follower::{Heard, follow};
-use sofya_wire::{Activity, Details, Doing, Stop};
+use sofya_wire::{Activity, Details, Doing, Past, Stop};
 
 use crate::{limiter::Limiter, link::News, tab::one_line};
 
@@ -83,8 +83,11 @@ enum Owner {
     /// The user of this app, who gave it something since it began.
     User,
     Others,
-    /// It was there before this app, so what it says to its user by itself is all that anyone knows.
+    /// It was there before this app, and its server is of a build that doesn't say. Its question may be for them, and one that
+    /// nobody sees costs more than a mark too many. What it says to its user by itself tells of the rest.
     Unknown,
+    /// The same, and it began something else since then that nobody here gave it: only a question may be for them.
+    Unsure,
 }
 
 /// An end that nobody has seen.
@@ -97,7 +100,12 @@ struct Unseen {
     alone: bool,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 struct Agent {
+    /// It was there before this app, which has yet to hear how it is.
+    is_met: bool,
+    /// Whether somebody saw how it is before this app did, if its server tells.
+    seen: bool,
     /// The program there says how it is.
     reports: bool,
     /// It was at work already when it began to say so, and hasn't rested since.
@@ -131,6 +139,8 @@ struct Agent {
 impl Agent {
     fn new(owner: Owner, now: Instant) -> Self {
         Self {
+            is_met: owner == Owner::Unknown,
+            seen: true,
             reports: false,
             found: false,
             left: None,
@@ -154,6 +164,11 @@ impl Agent {
         self.reports && self.left.is_none()
     }
 
+    /// Whether a question of it is for its user, as far as anyone knows.
+    const fn may_ask_them(&self) -> bool {
+        !matches!(self.owner, Owner::Others)
+    }
+
     const fn is_blocked(&self) -> bool {
         matches!(self.stop, Some(Stop::Blocked { .. }))
     }
@@ -169,8 +184,33 @@ impl Agent {
         }
     }
 
+    /// Its server knows what came before this app.
+    const fn learn(&mut self, Past { by_hand, seen }: Past) {
+        if matches!(self.owner, Owner::Unknown) {
+            self.owner = if by_hand { Owner::User } else { Owner::Others };
+            self.seen = seen;
+        }
+    }
+
+    /// The first that this app hears of it is no news: the one before called for that, or its user has just come and has the
+    /// marks before them.
+    fn meet(&mut self, now: Instant) {
+        let is_theirs = self.owner == Owner::User;
+        let is_unseen = is_theirs && !self.seen && matches!(self.stop, Some(Stop::Done(_) | Stop::Error(_)));
+        self.unseen = is_unseen.then_some(Unseen { since: now, call: None, alone: true });
+        // What it goes on with came of an Enter, and nobody knows of when.
+        self.enter = self.enter.or_else(|| (is_theirs && (self.stop.is_none() || self.is_blocked())).then_some(now));
+    }
+
     /// `says` tells whether a program there says how it is. None if its server doesn't tell.
-    fn hear(&mut self, Details { at_prompt, activity }: Details, says: Option<bool>, now: Instant) {
+    fn hear(&mut self, details: Details, says: Option<bool>, now: Instant) {
+        self.take(details, says, now);
+        if mem::take(&mut self.is_met) {
+            self.meet(now);
+        }
+    }
+
+    fn take(&mut self, Details { at_prompt, activity }: Details, says: Option<bool>, now: Instant) {
         if self.reports && says == Some(false) && activity == Activity::Working {
             return self.leave(now);
         }
@@ -230,7 +270,7 @@ impl Agent {
         if self.stop.is_some() && !self.is_blocked() {
             self.enter = self.enter.filter(|enter| *enter + MOMENT >= self.since && now <= *enter + CHAT);
             if self.enter.is_none() && self.owner == Owner::Unknown {
-                self.owner = Owner::Others;
+                self.owner = Owner::Unsure;
             }
         }
         if self.reports && self.enter.is_some() && stop != Some(Stop::Idle) {
@@ -242,7 +282,7 @@ impl Agent {
         (self.stop, self.since) = (stop, now);
         match &self.stop {
             None => return self.began = now,
-            Some(Stop::Blocked { .. }) if self.owner == Owner::User => self.miss(Some(now), now),
+            Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
             Some(Stop::Done(_) | Stop::Error(_)) => self.answer(true, now),
             Some(Stop::Idle | Stop::Ended(_) | Stop::Gone) => self.unseen = None,
             Some(Stop::Blocked { .. }) => {}
@@ -253,7 +293,7 @@ impl Agent {
     /// It rang, or notified, with these words if it gave any.
     fn speak(&mut self, word: String, now: Instant) {
         let is_unknown = self.owner == Owner::Unknown;
-        if self.stop.is_some() && !(is_unknown && (self.is_blocked() || !self.has_told)) {
+        if self.stop.is_some() && (!is_unknown || self.is_blocked() || self.has_told) {
             return; // that's known
         }
         if !word.is_empty() {
@@ -323,7 +363,7 @@ impl Agent {
     const fn sign(&self) -> Option<Sign> {
         let is_theirs = self.tells() && matches!(self.owner, Owner::User);
         match (&self.stop, self.unseen) {
-            (Some(Stop::Blocked { .. }), _) if is_theirs => Some(Sign::Needs),
+            (Some(Stop::Blocked { .. }), _) if self.tells() && self.may_ask_them() => Some(Sign::Needs),
             (_, Some(Unseen { alone: true, .. })) => Some(Sign::Ended),
             (None, _) if is_theirs => Some(Sign::Works),
             _ => None,
@@ -406,6 +446,7 @@ impl Calls {
         match heard {
             Heard::Does(details, says) => self.agent(pane, now).hear(details, says, now),
             Heard::Doing(doing) => self.agent(pane, now).doing = Some(doing),
+            Heard::Past(past) => self.agent(pane, now).learn(past),
             Heard::Word(word) if self.takes_words(pane) => self.agent(pane, now).speak(word, now),
             Heard::Word(_) => {}
         }
@@ -886,17 +927,84 @@ mod tests {
         }
     }
 
-    /// Nothing tells whose it is what goes on by then, but for what the agent says to its user.
+    /// What a server says to an app that starts, by its build: whether a program there reports, and what came before.
+    const BUILDS: [(Option<bool>, Option<Past>); 3] =
+        [(None, None), (Some(true), None), (Some(true), Some(Past { by_hand: true, seen: true }))];
+
+    impl Stage {
+        /// An app that starts, and hears first that this goes on there.
+        fn found(activity: Activity, (reports, past): (Option<bool>, Option<Past>)) -> Self {
+            let mut stage = Self::again(true);
+            if let Some(past) = past {
+                stage.calls.hear(PANE, Heard::Past(past), stage.now);
+            }
+            stage.told(Some(false), activity, reports);
+            stage
+        }
+    }
+
+    #[test]
+    fn after_a_restart_a_question_is_one_whatever_its_server_tells() {
+        let call = ["Needs you: run it"];
+        for build in BUILDS {
+            // It works as the app starts, and asks later.
+            let mut stage = Stage::found(Activity::Working, build);
+            stage.wait(300).says(asks());
+            assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Needs), call.map(Into::into).into()), "{build:?}");
+            stage.wait(6).speaks("It waits for you").wait(300);
+            assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Needs), vec![]), "{build:?}: that's known");
+            // It asked before: the app that was there called.
+            let mut stage = Stage::found(Activity::Stopped(asks()), build);
+            assert_eq!(stage.sign(), Some(Sign::Needs), "{build:?}");
+            stage.wait(6).speaks("It waits for you").wait(300);
+            assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Needs), vec![]), "{build:?}: at once");
+            stage.works().wait(100).says(asks());
+            assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Needs), call.map(Into::into).into()), "{build:?}");
+            // It was done, or is, and goes on by itself.
+            for found in [Activity::Working, Activity::Stopped(done())] {
+                let mut stage = Stage::found(found, build);
+                stage.wait(300).says(done()).wait(300).heard();
+                stage.works().wait(300).says(asks());
+                let is = (stage.sign(), stage.heard());
+                assert_eq!(is, (Some(Sign::Needs), call.map(Into::into).into()), "{build:?}: the next thing");
+            }
+        }
+        // One that works for somebody else asks them.
+        let others = (Some(true), Some(Past { by_hand: false, seen: false }));
+        for found in [Activity::Working, Activity::Stopped(asks())] {
+            let mut stage = Stage::found(found, others);
+            stage.wait(300).works().says(asks()).wait(6).speaks("It waits for you").wait(300);
+            assert_eq!((stage.sign(), stage.heard()), (None, vec![]));
+        }
+    }
+
+    #[test]
+    fn after_a_restart_an_answer_is_what_it_was_if_its_server_tells() {
+        let by_hand = |seen| (Some(true), Some(Past { by_hand: true, seen }));
+        let mut stage = Stage::found(Activity::Working, by_hand(false));
+        assert_eq!(stage.sign(), Some(Sign::Works));
+        stage.wait(300).says(done());
+        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Ended), vec!["Done".into()]));
+        for (seen, sign) in [(false, Some(Sign::Ended)), (true, None)] {
+            let mut stage = Stage::found(Activity::Stopped(done()), by_hand(seen));
+            assert_eq!((stage.sign(), stage.wait(300).heard()), (sign, vec![]), "the app before called");
+            assert_eq!(stage.touch().sign(), None);
+        }
+        let mut stage = Stage::found(Activity::Stopped(done()), (Some(true), None));
+        assert_eq!((stage.sign(), stage.wait(300).heard()), (None, vec![]), "one from before doesn't say whose it was");
+    }
+
+    /// Where its server doesn't tell whose it was, an answer calls by what the agent says to its user.
     #[test]
     fn after_a_restart_the_agent_speaks_for_itself() {
-        for (stop, said) in [(done(), "Done"), (asks(), "Needs you: run it")] {
+        let mut stage = Stage::again(true);
+        stage.works().wait(300).says(done()).wait(60);
+        assert_eq!((stage.heard(), stage.calls.takes_words(PANE)), (vec![], true));
+        assert_eq!(stage.speaks("It waits for you").wait(300).heard(), ["Done"]);
+        assert_eq!(stage.speaks("It still does").wait(300).heard(), NOBODY);
+        for stop in [done(), asks()] {
             let mut stage = Stage::again(true);
-            stage.works().wait(300).says(stop.clone()).wait(60);
-            assert_eq!((stage.heard(), stage.calls.takes_words(PANE)), (vec![], true));
-            assert_eq!(stage.speaks("It waits for you").wait(300).heard(), [said]);
-            if stop == done() {
-                assert_eq!(stage.speaks("It still does").wait(300).heard(), NOBODY);
-            }
+            stage.works().wait(300).says(stop.clone()).wait(60).heard();
             stage.touch().give().leave().wait(300).says(done()).wait(60).speaks("It waits for you").wait(300);
             assert_eq!(stage.heard(), ["Done"], "and from their next Enter on it's as always");
             // One where nobody ever was is of whoever began it.

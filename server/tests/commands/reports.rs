@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sofya_wire::REPORTED;
+use sofya_wire::{DOING, PAST, Past, REPORTED};
 
 use super::*;
 
@@ -113,4 +113,54 @@ fn when_something_was_last_printed_can_be_asked() {
     home.wait_to_see(pane, "more");
     let last = home.list.printed(pane).unwrap().unwrap();
     assert!((before..=since_1970()).contains(&last), "{last}");
+}
+
+impl Talk {
+    /// What whoever comes now hears of what came before, and then of what goes on.
+    fn past(&mut self) -> (Past, Activity) {
+        let Reply::Past(past) = self.hear() else { panic!("it comes first") };
+        loop {
+            if let Reply::Reported { details, .. } = self.hear() {
+                return (past, details.activity);
+            }
+        }
+    }
+}
+
+/// As an app that starts while its agents are at work.
+#[test]
+fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_it_ended() {
+    let home = Home::new("past");
+    let pane = agent(&home);
+    let done = Activity::Stopped(Stop::Done(String::new()));
+    let until = |wanted: Past, activity: &Activity| {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let (past, is) = follow(&home, pane, PAST).past();
+            if (past, &is) == (wanted, activity) {
+                return;
+            }
+            assert!(Instant::now() < end, "{past:?} and {is:?}, and not {wanted:?} and {activity:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(Past { by_hand: false, seen: false }, &Activity::Stopped(Stop::Idle));
+    home.talk(pane).write(Typing { awaited: false, ..line_of("one") });
+    until(Past { by_hand: false, seen: false }, &done);
+
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    until(Past { by_hand: false, seen: true }, &done);
+    window.ask(&Request::Text("two".into()));
+    window.ask(&Request::Key(enter()));
+    until(Past { by_hand: true, seen: true }, &done);
+    drop(window);
+    until(Past { by_hand: true, seen: true }, &done);
+    home.talk(pane).write(Typing { awaited: false, ..line_of("ask") });
+    let asks = Activity::Stopped(Stop::Blocked { kind: "permission".into(), why: "let me".into() });
+    until(Past { by_hand: true, seen: false }, &asks);
+
+    // One from before this hears what it always did.
+    let mut old = follow(&home, pane, DOING);
+    assert!(matches!(old.hear(), Reply::Doing(_)));
 }

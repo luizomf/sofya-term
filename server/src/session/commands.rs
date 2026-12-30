@@ -14,13 +14,14 @@ use rustix::{
     process::Pid,
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
-use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Reply, Step, Stop, Typing, Until};
+use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
     client::{Client, Errand},
     draft::{self, Draft, Shown},
+    hands::Hands,
     keys::gives,
     outgoing::Given,
     turn::{Mark, Runs, Verdict},
@@ -95,6 +96,7 @@ impl Session<'_> {
                         self.draft.program = self.who_reports().filter(|_| app == draft::PROGRAM);
                     }
                     self.turn.report(report, now);
+                    self.hands.follow(&self.turn, now);
                 }
                 Told::Clear(id) => self.turn.clear(&id, now),
                 Told::Expands => self.expands = true,
@@ -124,6 +126,7 @@ impl Session<'_> {
                 self.before = mem::replace(&mut self.output, output);
             }
             Mark::End(code) => {
+                self.hands = Hands::default();
                 self.talk.end(code);
                 self.kept.note_conversation(self.talk.conversation.as_ref());
                 self.expands = false; // until it says so again
@@ -175,7 +178,8 @@ impl Session<'_> {
     fn follow_given(&mut self, given: Given) -> Outcome<()> {
         let now = Instant::now();
         match given {
-            Given::Enter { has_text } => {
+            Given::Enter { has_text, by_hand } => {
+                self.hands.enter(by_hand, &self.turn, now);
                 self.given = words::mark(&self.terminal)?;
                 self.turn.enter(has_text, now);
             }
@@ -516,7 +520,10 @@ impl Session<'_> {
             self.so = (since, since_1970(SystemTime::now() - now.saturating_duration_since(since)));
         }
         let doing = Doing { words, since: self.so.1 };
+        self.note_shown();
+        let past = Past { by_hand: self.hands.theirs, seen: self.shown.is_some_and(|shown| shown >= since) };
         for client in &mut self.clients {
+            client.inform_of_past(past);
             client.inform_of_doing(&doing);
             client.inform_of_details(&details, reports, printed);
         }

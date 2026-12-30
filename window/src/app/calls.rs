@@ -28,11 +28,12 @@ impl App {
             if details.is_some() {
                 self.calls.meet(pane, was_there(), Instant::now());
             }
-            let Some((details, reports, doing)) = details else {
+            let Some((details, reports, doing, past)) = details else {
                 self.hear_agent(pane, None);
                 continue;
             };
-            for heard in doing.map(Heard::Doing).into_iter().chain([Heard::Does(details, reports)]) {
+            let before = past.map(Heard::Past).into_iter().chain(doing.map(Heard::Doing));
+            for heard in before.chain([Heard::Does(details, reports)]) {
                 self.hear_agent(pane, Some(heard));
             }
         }

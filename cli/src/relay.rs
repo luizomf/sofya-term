@@ -33,7 +33,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sofya_kernel::Changes;
 use sofya_panes::{List, Pane, find, text};
-use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, Status, pack};
 
 use crate::{
     Done, Failure, check_read,
@@ -102,6 +102,9 @@ pub struct Window {
     /// More of what goes on there. None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub doing: Option<Doing>,
+    /// What only somebody who was there would know of that. None if its server doesn't tell.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    pub past: Option<Past>,
     /// What its program had to say last, to a user who may be elsewhere. Not while a window shows it, which hears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Word>,
@@ -270,6 +273,7 @@ enum Event {
     Status(u32, Box<Status>),
     Details(u32, Box<Details>, Option<bool>),
     Doing(u32, Doing),
+    Past(u32, Past),
     /// It rang, or notified with this.
     Word(u32, String),
     /// Its server is gone.
@@ -277,6 +281,24 @@ enum Event {
     Answered(Answer),
     /// Whoever was told all this is.
     Left,
+}
+
+/// What the server of a window said since it let this in.
+#[derive(Clone, Default)]
+struct Heard {
+    details: Option<Details>,
+    reports: Option<bool>,
+    doing: Option<Doing>,
+    past: Option<Past>,
+    word: Option<Word>,
+}
+
+impl Heard {
+    /// All that there is to tell of the window.
+    fn of(self, pane: &Pane, awake: bool, status: Option<WindowStatus>) -> Window {
+        let Self { details, reports, doing, past, word } = self;
+        Window { number: pane.number, pane: pane.clone(), awake, status, details, reports, doing, past, word }
+    }
 }
 
 /// Until whoever reads it leaves, or says that there are no more orders. With `silent` it takes them, and that hears if
@@ -300,9 +322,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
     // Those whose server is there and lets nobody in, or that nobody can tell more of now.
     let mut hung = HashSet::new();
-    let mut details: HashMap<u32, (Details, Option<bool>)> = HashMap::new();
-    let mut doing: HashMap<u32, Doing> = HashMap::new();
-    let mut words: HashMap<u32, Word> = HashMap::new();
+    let mut heard: HashMap<u32, Heard> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
     // Whether to read the list, and whether to do that again though nothing tells of a change.
@@ -343,15 +363,10 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         let left = until.saturating_duration_since(Instant::now());
         let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
         if !waits {
-            let window = |pane: &Pane| Window {
-                number: pane.number,
-                pane: pane.clone(),
-                awake: awake.contains_key(&pane.number) || hung.contains(&pane.number),
-                status: awake.get(&pane.number).cloned().flatten(),
-                details: details.get(&pane.number).map(|(details, _)| details.clone()),
-                reports: details.get(&pane.number).and_then(|(_, reports)| *reports),
-                doing: doing.get(&pane.number).cloned(),
-                word: words.get(&pane.number).cloned(),
+            let window = |pane: &Pane| {
+                let is_awake = awake.contains_key(&pane.number) || hung.contains(&pane.number);
+                let status = awake.get(&pane.number).cloned().flatten();
+                heard.get(&pane.number).cloned().unwrap_or_default().of(pane, is_awake, status)
             };
             let now = panes.iter().map(|pane| (pane.number, window(pane))).collect();
             let home = if said.is_none() { env::home_dir() } else { None };
@@ -379,17 +394,19 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             match event {
                 Event::Listed => stale = true,
                 Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
-                Event::Details(number, news, reports) => drop(details.insert(number, (*news, reports))),
-                Event::Doing(number, news) => drop(doing.insert(number, news)),
+                Event::Details(number, news, reports) => {
+                    let heard = heard.entry(number).or_default();
+                    (heard.details, heard.reports) = (Some(*news), reports);
+                }
+                Event::Doing(number, news) => heard.entry(number).or_default().doing = Some(news),
+                Event::Past(number, news) => heard.entry(number).or_default().past = Some(news),
                 Event::Word(number, text) => {
-                    let before = words.get(&number).map_or(0, |word| word.number);
-                    words.insert(number, Word { number: before + 1, text });
+                    let word = &mut heard.entry(number).or_default().word;
+                    *word = Some(Word { number: word.as_ref().map_or(0, |word| word.number) + 1, text });
                 }
                 Event::Over(number) => {
                     awake.remove(&number);
-                    details.remove(&number);
-                    doing.remove(&number);
-                    words.remove(&number);
+                    heard.remove(&number);
                     stale = true;
                 }
                 // The system may tell of what it did only later, and the answer would come first.
@@ -485,6 +502,7 @@ fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<
                     drop(tell.send(Event::Details(pane, details, Some(reports))));
                 }
                 Ok(Some(Reply::Doing(doing))) => drop(tell.send(Event::Doing(pane, doing))),
+                Ok(Some(Reply::Past(past))) => drop(tell.send(Event::Past(pane, past))),
                 Ok(Some(Reply::Bell)) => drop(tell.send(Event::Word(pane, String::new()))),
                 Ok(Some(Reply::Notice(Notice { title, body }))) => {
                     let text = if body.is_empty() { title } else { body };
@@ -542,6 +560,7 @@ mod tests {
             details: None,
             reports: None,
             doing: None,
+            past: None,
             word: None,
         };
         let mut news = News { machine: "a1".into(), windows: vec![window], gone: vec![3], home: None, answers: vec![] };
@@ -570,7 +589,11 @@ mod tests {
         let line = line.replace(r#","word""#, r#","reports":false,"word""#);
         assert_eq!(serde_json::to_string(&news).unwrap(), line);
         assert_eq!(serde_json::from_str::<News>(&line).unwrap(), news);
-        news.windows[0].details = None;
+        news.windows[0].past = Some(Past { by_hand: true, seen: false });
+        let told = line.replace(r#","word""#, r#","past":{"by_hand":true,"seen":false},"word""#);
+        assert_eq!(serde_json::to_string(&news).unwrap(), told);
+        assert_eq!(serde_json::from_str::<News>(&told).unwrap(), news);
+        (news.windows[0].past, news.windows[0].details) = (None, None);
         let newer = line.replace("Blocked", "Asleep");
         assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from one that stops in other ways");
         news.windows[0].reports = None;

@@ -4,7 +4,7 @@ use super::{far::far, *};
 
 /// Says how it is as an agent does, and when it stops it also rings and notifies, a little later. `ask gone` waits until
 /// somebody lets it go on, by that name. After a `tell` something that it left goes on.
-const AGENT: &str = r#"
+pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
 echo > "$1"
@@ -31,7 +31,7 @@ impl App {
         said.lines().map(ToOwned::to_owned).collect()
     }
 
-    fn until_called(&self, what: &str, wanted: &[&str]) {
+    pub(super) fn until_called(&self, what: &str, wanted: &[&str]) {
         far::until(what, || self.called() == wanted, || format!("{:?}", self.called()));
         thread::sleep(LONG_ENOUGH);
         assert_eq!(self.called(), wanted, "{what}, and nothing else");
@@ -70,11 +70,11 @@ impl App {
 }
 
 /// Whatever waits for this goes on.
-fn let_go(log: &Path, name: &str) {
+pub fn let_go(log: &Path, name: &str) {
     fs::write(log.with_extension(name), "").unwrap();
 }
 
-fn until_logged(log: &Path, line: &str) {
+pub fn until_logged(log: &Path, line: &str) {
     let read = || fs::read_to_string(log).unwrap_or_default();
     far::until(line, || read().ends_with(&format!("{line}\n")), read);
 }

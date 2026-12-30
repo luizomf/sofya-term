@@ -8,7 +8,7 @@ use std::{
 };
 
 use sofya_panes::List;
-use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Reply, Request, Status, pack};
+use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, Status, pack};
 
 /// What comes of a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub enum Heard {
     Does(Details, Option<bool>),
     /// More of what the next of those tells, if its server does. What came last stands.
     Doing(Doing),
+    /// What came before this app, if its server tells that. It comes before the first of those.
+    Past(Past),
     /// Its program rang, or notified, with these words if it gave any. While somebody has it in front of them, that comes
     /// only to the link that shows it.
     Word(String),
@@ -62,6 +64,7 @@ fn hear(server: &mut UnixStream, keep: &impl Fn(Option<Status>), tell: &impl Fn(
             Some(Reply::Details(details)) => tell(Some(Heard::Does(*details, None))),
             Some(Reply::Reported { details, reports, .. }) => tell(Some(Heard::Does(*details, Some(reports)))),
             Some(Reply::Doing(doing)) => tell(Some(Heard::Doing(doing))),
+            Some(Reply::Past(past)) => tell(Some(Heard::Past(past))),
             Some(Reply::Bell) => tell(Some(Heard::Word(String::new()))),
             Some(Reply::Notice(notice)) => tell(Some(Heard::notice(notice))),
             None if !inbox.fill(server)? => return Ok(()),

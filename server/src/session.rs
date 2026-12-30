@@ -63,6 +63,7 @@ use crate::{
     client::{Client, Errand},
     conversation::Talk,
     draft::Draft,
+    hands::Hands,
     image_files::ImageFiles,
     kept::Kept,
     keys::{chooses, encode, gives, lets_go, takes_command, types},
@@ -610,6 +611,9 @@ struct Session<'a> {
     /// Since when the next of it waits for the program.
     waits_since: Option<Instant>,
     turn: Turn,
+    hands: Hands,
+    /// When a window last showed it, if one did.
+    shown: Option<Instant>,
     /// When something was last printed.
     printed: Instant,
     /// The same, for people: the other clock stands still while a computer sleeps. Nothing is decided by it.
@@ -726,6 +730,8 @@ impl<'a> Session<'a> {
             outgoing: Outgoing::default(),
             waits_since: None,
             turn: Turn::new(runs, now),
+            hands: Hands::default(),
+            shown: None,
             printed: now,
             printed_at: SystemTime::now(),
             given: None,
@@ -799,6 +805,7 @@ impl<'a> Session<'a> {
         if !command.is_empty() {
             let code = status.code().or_else(|| status.signal().map(|signal| 128 + signal));
             self.turn.end(code.unwrap_or(NOT_FOUND), Instant::now());
+            self.hands = Hands::default();
         }
         let name = Path::new(&program_name).file_name().unwrap_or(&program_name).display();
         match status.code() {
@@ -1089,6 +1096,7 @@ impl<'a> Session<'a> {
 
     /// Hears the clients that stirred, and forgets the ones that left.
     fn serve(&mut self, stirred: &[bool]) {
+        self.note_shown(); // a window may be about to leave
         // Someone who just came in isn't among those `poll` told about.
         let stirred = stirred.iter().copied().chain(iter::repeat(false));
         for (mut client, stirred) in mem::take(&mut self.clients).into_iter().zip(stirred) {
@@ -1257,7 +1265,8 @@ impl<'a> Session<'a> {
         let breaks = who == Giver::Window && types && self.breaks_line(key, &bytes)?;
         let gives = !breaks && gives(key, &bytes);
         if gives {
-            self.outgoing.then(Given::Enter { has_text: mem::take(&mut self.has_text) });
+            let has_text = mem::take(&mut self.has_text);
+            self.outgoing.then(Given::Enter { has_text, by_hand: who == Giver::Window });
         } else if chooses(key) {
             self.outgoing.then(Given::Choice);
         }
@@ -1306,7 +1315,7 @@ impl<'a> Session<'a> {
     /// Text gives something to do too, when it has a line break and goes as if it was typed.
     fn follow_text(&mut self, text: &str, whole: bool, who: Giver) -> Outcome<()> {
         let gives = !whole && text.contains(['\r', '\n']);
-        let enter = Given::Enter { has_text: self.has_text };
+        let enter = Given::Enter { has_text: self.has_text, by_hand: who == Giver::Window };
         self.outgoing.then(if gives { enter } else { Given::Choice });
         self.has_text &= !gives;
         if who == Giver::Window {
@@ -1449,6 +1458,12 @@ impl<'a> Session<'a> {
             self.search = None;
         }
         Ok(())
+    }
+
+    fn note_shown(&mut self) {
+        if self.is_shown() {
+            self.shown = Some(Instant::now());
+        }
     }
 
     fn is_shown(&self) -> bool {

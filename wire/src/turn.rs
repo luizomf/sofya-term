@@ -106,6 +106,15 @@ pub struct Doing {
     pub since: u64,
 }
 
+/// Of what goes on in a shell, or went on last, what only somebody who was there would know.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Past {
+    /// It came of an Enter that somebody pressed in a window, and not of a command. An answer to a question makes nothing theirs.
+    pub by_hand: bool,
+    /// A window showed the shell since it's as it is.
+    pub seen: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Activity {
     /// Something goes on, and its end will be known.

@@ -12,8 +12,8 @@ use crate::client::write_some;
 /// What comes to be when all that went before it was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
-    /// Whoever is in front has something to do.
-    Enter { has_text: bool },
+    /// Whoever is in front has something to do, given `by_hand` in a window or by a command.
+    Enter { has_text: bool, by_hand: bool },
     /// It's an answer, if there was a question.
     Choice,
     /// All that this client had to type.
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn it_goes_in_order_and_tells_what_came_to_be() {
-        let enter = Given::Enter { has_text: false };
+        let enter = Given::Enter { has_text: false, by_hand: true };
         let (mut outgoing, mut written) = (Outgoing::default(), vec![]);
         outgoing.push(b"by ");
         outgoing.push(b"hand\r");

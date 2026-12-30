@@ -20,7 +20,7 @@ pub use frame::{
     State, Underline,
 };
 pub use post::{Inbox, pack};
-pub use turn::{Activity, Capture, Details, Doing, How, Part, Step, Stop, Typing, Until};
+pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, Typing, Until};
 
 /// The versions of the messages that this build speaks.
 ///
@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Step, Stop, Typing,
 ///
 /// What was said once keeps its bytes. New messages go after the others, in a new version, and none
 /// that's here changes.
-pub const VERSIONS: RangeInclusive<u32> = 1..=6;
+pub const VERSIONS: RangeInclusive<u32> = 1..=7;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;
@@ -52,6 +52,9 @@ pub const OUTPUTS: u32 = 5;
 
 /// The first version with `Reply::Doing`.
 pub const DOING: u32 = 6;
+
+/// The first version with `Reply::Past`.
+pub const PAST: u32 = 7;
 
 /// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
@@ -213,6 +216,9 @@ pub enum Reply {
     /// More of what goes on there. It comes to one that asked for the details and speaks `DOING`, right before those that it's
     /// about, and also when only this changed.
     Doing(Doing),
+    /// What an app that has just begun missed of it. It comes to one that asked for the details and speaks `PAST`, right before
+    /// those that it's about, and also when only this changed.
+    Past(Past),
 }
 
 /// How a shell is, for whoever doesn't look at it.

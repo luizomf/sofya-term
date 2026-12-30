@@ -56,7 +56,7 @@ enum Kind {
 }
 
 /// What the first byte of a message says that it is, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 22] = [
+const KINDS: [Kind; 23] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -80,6 +80,7 @@ const KINDS: [Kind; 22] = [
     Kind::Other, // Scrolled
     Kind::None,  // Reported, for the commands too
     Kind::None,  // Doing, the same
+    Kind::None,  // Past, too
 ];
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;

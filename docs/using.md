@@ -710,8 +710,11 @@ Some things to know:
   of any program. One that's killed there says nothing, and seems to work until the ssh ends. So does any that leaves, in a window from
   before Sofya knew of this, until that sleeps and wakes.
 - An agent whose window ends in the middle of its work, or whose machine does, calls nobody: most of the time that was you.
-- An app that starts, as after an update, doesn't know for whom the agents that it finds at work do that. Until your next Enter there it calls
-  when they notify by themselves, which Claude Code does a few seconds after a question and a minute after an answer.
+- An app that starts, as after an update, goes on as the one before it: it asks each window whether what runs there is yours, and whether you saw how it
+  ended. What was already so has its mark, and calls nobody again. It can't tell on which Mac you typed, so with the same window on two of them both call.
+- A window whose shell began before Sofya knew of that can't say it, until it sleeps and wakes. There an app that starts takes every question for one
+  that's yours, also that of an agent that only commands gave something to, if you ever were in that window. The rest it doesn't know until your next
+  Enter there: an agent at work has no mark, and an answer calls when the agent notifies by itself, which Claude Code does a minute after it.
 - A window from before Sofya had [commands for scripts](#scripts-and-agents) says nothing until it sleeps and wakes, and another machine needs a
   Sofya that knows of this too.
 

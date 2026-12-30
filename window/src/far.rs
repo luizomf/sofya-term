@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
-use sofya_wire::{Details, Doing, Status};
+use sofya_wire::{Details, Doing, Past, Status};
 
 use crate::{Outcome, missing::Prompt, open::open};
 pub use courier::{Courier, Load};
@@ -142,8 +142,8 @@ pub struct Bare {
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
-/// What a window does, and whether its program says so by itself, and more of it, if its server tells that.
-pub type Does = (Details, Option<bool>, Option<Doing>);
+/// What a window does, and whether its program says so by itself, more of it, and what came before, if its server tells that.
+pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>);
 
 /// How a window is, as its machine said last.
 #[derive(Clone, Debug, Default)]
@@ -887,9 +887,9 @@ impl Machine {
     /// Keeps a window that is fine, and what it has that isn't written down.
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
-        let (reports, doing) = (window.reports.take(), window.doing.take());
+        let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
         match window.details.take() {
-            Some(details) => self.details.insert(window.number, (details, reports, doing)),
+            Some(details) => self.details.insert(window.number, (details, reports, doing, past)),
             None => self.details.remove(&window.number),
         };
         if let Some(mut word) = window.word.take()
