@@ -18,6 +18,7 @@ use crate::{
     painter::{Mark, Part},
     row::{disc, rounded, tint, whole},
     settings,
+    system::MACHINE,
     theme::{FOUND, mix, readable},
 };
 
@@ -43,6 +44,14 @@ const PADDING: [f32; 2] = [8.0, 6.0];
 const ROW: f32 = 26.0;
 const ROW_ASLEEP: f32 = 22.0;
 const BETWEEN: f32 = 14.0;
+/// The name of a machine over what's of it, no higher than a row: see `Plan::follow`. Then what's before it, under another
+/// machine, and where it starts.
+const HEADING: f32 = 24.0;
+const BEFORE_HEADING: f32 = 8.0;
+/// The same over a card, which has air of its own. Most machines have one or two of them, and the names are not to weigh as much.
+const HEADING_OF_CARDS: f32 = 18.0;
+const BEFORE_HEADING_OF_CARDS: f32 = 4.0;
+const START_OF_HEADING: f32 = 4.0;
 /// Beside the terminal those on top stay in sight while the others go by under them, if this much is left for those.
 const LEAST_BELOW: f32 = 8.0 * ROW_ASLEEP;
 const SIZE: f32 = 14.0;
@@ -173,8 +182,10 @@ struct Spot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
-    /// The line across, between those on top and those below, and in each a shorter one between two machines.
+    /// The line across, between those on top and those below.
     Divider,
+    /// The machine of this group and of those after it, over a card or over a line.
+    Heading { group: usize, is_card: bool },
     /// The mark of a group that sleeps, before its name.
     Asleep(usize),
     /// The name of this group.
@@ -340,18 +351,21 @@ impl Plan {
         for (group, one) in rows.groups().iter().enumerate() {
             let over = group.checked_sub(1).map(|over| &rows.groups()[over]);
             let is_first_below = over.is_some_and(|over| over.is_line != one.is_line);
-            // What a search finds is by how well it matches.
-            let is_of_another = !rows.is_searching() && over.is_some_and(|over| over.host != one.host);
-            if is_first_below || is_of_another {
+            if is_first_below {
                 let line = border(look.scale);
-                // Between two machines it starts where their names do.
-                let from = if is_first_below { side } else { side + look.px(BEFORE_SESSION) };
-                let area = [from, y + (look.px(BETWEEN) - line) / 2, right - from, line];
+                let area = [side, y + (look.px(BETWEEN) - line) / 2, right - side, line];
                 plan.spots.push(Spot { what: What::Divider, area });
-                if is_first_below && rows.is_beside() {
+                if rows.is_beside() {
                     plan.fixed = area[1] + line;
                 }
                 y += look.px(BETWEEN);
+            }
+            if one.is_headed && (is_first_below || over.is_none_or(|over| over.host != one.host)) {
+                let [before, height] = heading(one.is_card, look);
+                y += if is_first_below || over.is_none() { 0 } else { before };
+                let what = What::Heading { group, is_card: one.is_card };
+                plan.spots.push(Spot { what, area: [side, y, right - side, height] });
+                y += height;
             }
             if !one.is_line {
                 let what = What::Window { group, row: 0, starts: true };
@@ -415,9 +429,27 @@ impl Plan {
         (self.fixed - view + look.px(LEAST_BELOW).min(view / 2)).max(0)
     }
 
-    /// How far up what's here in the list goes, when the list is this far down.
-    fn moved(&self, y: i32, scroll: i32, view: i32, look: &Look) -> i32 {
-        if y < self.fixed { scroll.min(self.over(view, look)) } else { scroll }
+    /// Those that stay in sight, and the others, when the list is this far down.
+    fn stretches(&self, scroll: i32, view: i32, look: &Look) -> [Stretch; 2] {
+        let start = self.start(scroll, view, look);
+        let part = |is_below: bool, up: i32, shows: Range<i32>| {
+            // All of them are over cards, or all over lines.
+            let air = |spot: &Spot| match spot.what {
+                What::Heading { is_card, .. } if (spot.area[1] >= self.fixed) == is_below => {
+                    Some((spot.area[1], heading(is_card, look)))
+                }
+                _ => None,
+            };
+            let (headings, air): (Vec<_>, Vec<_>) = self.spots.iter().filter_map(air).unzip();
+            let [before, high] = air.first().copied().unwrap_or_default();
+            let gone = headings.partition_point(|y| y - up < shows.start);
+            // The next one pushes it out once none of its rows shows.
+            let at = headings.get(gone).map_or(shows.start, |next| shows.start.min(next - up - before - high));
+            let heading = gone.checked_sub(1).map(|last| [headings[last], at]);
+            let rows = heading.map_or(shows.start, |_| at + high).max(shows.start)..shows.end;
+            Stretch { up, shows, heading, rows }
+        };
+        [part(false, scroll.min(self.over(view, look)), 0..start.min(view)), part(true, scroll, start.min(view)..view)]
     }
 
     /// Where those that go by under the others show from.
@@ -425,21 +457,22 @@ impl Plan {
         self.fixed - scroll.min(self.over(view, look)).min(self.fixed)
     }
 
-    /// What's this far down what shows, from the corner of the list.
-    pub fn under(&self, y: i32, scroll: i32, view: i32, look: &Look) -> i32 {
-        y + if y < self.start(scroll, view, look) { scroll.min(self.over(view, look)) } else { scroll }
+    /// What's this far down what shows, from the corner of the list. None where a heading is over it.
+    pub fn under(&self, y: i32, scroll: i32, view: i32, look: &Look) -> Option<i32> {
+        self.stretches(scroll, view, look).into_iter().find(|part| part.rows.contains(&y)).map(|part| y + part.up)
     }
 
     /// How far down the list has to be for this one to show, being this far down now: no more than it takes. The
     /// first one brings what's above it, and the last one what's below.
     pub fn follow(&self, rows: &Rows, wanted: &Item, scroll: i32, view: i32, look: &Look) -> i32 {
         let Some([top, bottom]) = self.place(rows, wanted) else { return scroll };
-        let (more, over) = (look.px(ROW), self.over(view, look));
-        let hidden = if top < self.fixed { 0 } else { self.fixed - over };
-        if top < self.fixed && over == 0 {
-            return scroll; // it's always in sight
+        let (more, over) = (look.px(ROW), self.over(view, look)); // a heading may be over the first of them
+        if top < self.fixed {
+            let now = scroll.min(over);
+            let wanted = now.max(bottom + more - view).min(top - more).clamp(0, over);
+            return if wanted == now { scroll } else { wanted }; // the others may be anywhere
         }
-        let scroll = scroll.min(top - more - hidden).max(bottom + more - view);
+        let scroll = scroll.max(bottom + more - view).min(top - more - (self.fixed - over));
         self.limit(scroll, view, look)
     }
 
@@ -452,6 +485,24 @@ impl Plan {
     fn whole(&self, look: &Look) -> i32 {
         self.height + self.above + look.px(PADDING[1])
     }
+}
+
+/// What goes up and down together.
+struct Stretch {
+    /// How far up it is by now.
+    up: i32,
+    /// From where to where it shows, from the top of the list.
+    shows: Range<i32>,
+    /// Where in the plan the heading is that stays at its top, for what shows under it to have one, and where that shows.
+    heading: Option<[i32; 2]>,
+    /// From where to where all the rest of it shows.
+    rows: Range<i32>,
+}
+
+/// How much air there is before the name of a machine, and how high that is.
+fn heading(is_card: bool, look: &Look) -> [i32; 2] {
+    let sizes = if is_card { [BEFORE_HEADING_OF_CARDS, HEADING_OF_CARDS] } else { [BEFORE_HEADING, HEADING] };
+    sizes.map(|size| look.px(size))
 }
 
 fn item(rows: &Rows, what: What) -> Option<&Item> {
@@ -596,22 +647,27 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
 
 fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
     let [left, _, width, _] = frame.area;
-    let view = frame.view();
-    let below = frame.list[0] + plan.start(shown.scroll, view, look);
+    let (top, view) = (frame.list[0], frame.view());
     let cursor = shown.rows.cursor().filter(|_| shown.field.typing);
-    let mut fixed = None;
+    let stretches = plan.stretches(shown.scroll, view, look);
     for Spot { what, area: [x, y, wide, high] } in &plan.spots {
-        let is_below = *y >= plan.fixed;
-        let (x, y) = (left + x, frame.list[0] + y - plan.moved(*y, shown.scroll, view, look));
-        if y >= frame.list[1] || y + high <= if is_below { below } else { frame.list[0] } {
+        let part = &stretches[usize::from(*y >= plan.fixed)];
+        let (y, room) = match part.heading {
+            Some([heading, at]) if heading == *y => (at, &part.shows),
+            _ => (y - part.up, &part.rows),
+        };
+        if y >= room.end || y + high <= room.start {
             continue;
         }
-        if is_below && fixed.is_none() {
-            fixed = Some(marks.len());
-        }
+        let (x, y, from) = (left + x, top + y, marks.len());
         let area = [x, y, *wide, *high];
         match *what {
             What::Divider => marks.push(solid([x, y], [*wide, *high], shown.lines())),
+            What::Heading { group, .. } => {
+                let name = shown.rows.groups()[group].host.clone().unwrap_or_else(|| capitalized(MACHINE));
+                let room = [f64::from(x) + look.far(START_OF_HEADING), f64::from(x + wide)];
+                marks.extend(look.small.start(&name, room, look.small.baseline(y, *high), tint(DIM)));
+            }
             What::Lost => marks.extend(card::lost(shown, area, look)),
             What::New => marks.extend(card::new(shown, area, look)),
             What::Asleep(_) => marks.extend(write_mark(ASLEEP, f64::from(x), [y, *high], look)),
@@ -647,10 +703,9 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
                 }
             }
         }
+        let drawn = marks.split_off(from);
+        marks.extend(drawn.into_iter().filter_map(|mark| clip(mark, top + room.start..top + room.end)));
     }
-    // They go by under those on top.
-    let list = marks.split_off(fixed.unwrap_or(marks.len()));
-    marks.extend(list.into_iter().filter_map(|mark| clip(mark, below..frame.list[1])));
     // The bar is beside what goes up and down.
     let top = if plan.over(view, look) > 0 { 0 } else { plan.fixed };
     let (whole, view) = (plan.whole(look) - top, view - top);
@@ -661,6 +716,11 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         let down = (room - long) * shown.scroll / (whole - view);
         marks.push(solid([left + width - edge - thick, frame.list[0] + top + edge + down], [thick, long], chosen()));
     }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_default(|first| first.to_uppercase().chain(letters).collect())
 }
 
 /// The ink of the letters that a search found. On a light background yellow can't be read.
@@ -1007,7 +1067,7 @@ mod tests {
         rows.sort();
         let (plan, view) = (Plan::new(&rows, 400, &look), 500);
         let find = |plan: &Plan, rows: &Rows, y, scroll| {
-            (0..400).find_map(|x| plan.find(rows, [x, plan.under(y, scroll, view, &look)]))
+            (0..400).find_map(|x| plan.find(rows, [x, plan.under(y, scroll, view, &look)?]))
         };
         let far = plan.limit(i32::MAX, view, &look);
         assert!(far > 0);
@@ -1037,37 +1097,129 @@ mod tests {
             for from in [0, far] {
                 let scroll = plan.follow(&rows, &item, from, view, &look);
                 let [top, bottom] = plan.place(&rows, &item).unwrap();
-                let [top, bottom] = [top, bottom].map(|y| y - plan.moved(top, scroll, view, &look));
+                let up = plan.stretches(scroll, view, &look)[usize::from(top >= plan.fixed)].up;
+                let [top, bottom] = [top, bottom].map(|y| y - up);
                 let from_top = if matches!(item, Item::Window(..20)) { 0 } else { plan.start(scroll, view, &look) };
                 assert!(top >= from_top && bottom <= view, "{item:?} from {from}: {top} to {bottom}");
             }
         }
     }
 
-    #[test]
-    fn a_line_is_between_two_machines_and_none_is_in_a_search() {
-        let look = Look::new(1.0);
-        let lines = |rows: &Rows| {
-            let plan = Plan::new(rows, 400, &look);
-            let lines = plan.spots.iter().filter(|spot| matches!(spot.what, What::Divider)).map(|spot| spot.area[0]);
-            lines.collect::<Vec<_>>()
-        };
-        for (hosts, inner) in [([None, None], 0), ([None, Some("attic")], 1)] {
-            let session = |(pane, awake): (u32, bool)| {
-                let entry = Entry { pane, number: 1, name: "code".into(), awake, ..Entry::default() };
-                let (key, name, host) = (pane.to_string(), format!("garden-{pane}"), hosts[pane as usize % 2]);
-                let place = usize::from(host.is_some());
-                Session { key, name, host: host.map(Into::into), place, tab: 0, entries: vec![entry] }
+    /// So many windows on each machine, the first of them awake, this one first and all in one session.
+    fn machines(beside: bool, all: &[(Option<&str>, [u32; 2])]) -> Rows {
+        let mut rows = Rows::new(true);
+        rows.set_beside(beside);
+        let mut pane = 0;
+        let mut session = |&(host, [awake, asleep]): &(Option<&str>, [u32; 2])| {
+            let entry = |number: u32| {
+                pane += 1;
+                let name = "a-name-to-have-a-line-of-its-own".into();
+                Entry { pane, number: number as usize, name, awake: number <= awake, ..Entry::default() }
             };
-            let mut rows = Rows::default();
-            rows.follow([(0, true), (1, true), (2, false), (3, false)].map(session).into());
-            rows.sort();
-            let all = lines(&rows);
-            let longest = all.iter().min().unwrap();
-            assert_eq!(all.len(), 1 + 2 * inner, "{hosts:?}: the other one is over what sleeps");
-            assert_eq!(all.iter().filter(|left| *left == longest).count(), 1, "which goes further to the left");
-            rows.look_for("garden");
-            assert_eq!((rows.count(), lines(&rows)), (4, vec![]));
+            let entries = (1..=awake + asleep).map(entry).collect();
+            let name = host.map_or_else(|| "docs".into(), |host| format!("docs · {host}"));
+            Session { key: format!("{host:?}"), name, host: host.map(Into::into), entries }
+        };
+        rows.follow(all.iter().map(&mut session).collect());
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn each_machine_has_a_heading_if_there_are_more_than_one_and_a_search_has_none() {
+        let look = Look::new(1.0);
+        let headings = |rows: &Rows| {
+            let plan = Plan::new(rows, 400, &look);
+            let of = |spot: &Spot| match spot.what {
+                What::Heading { group, .. } => Some(rows.groups()[group].host.clone().unwrap_or_default()),
+                What::Divider => Some("-".into()),
+                _ => None,
+            };
+            plan.spots.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let says_machine = |rows: &Rows| rows.groups().iter().filter(|group| !group.parts().1.is_empty()).count();
+        for beside in [false, true] {
+            let mut rows = machines(beside, &[(None, [2, 1]), (Some("attic"), [0, 1]), (Some("well"), [2, 1])]);
+            assert_eq!(headings(&rows), ["", "well", "-", "", "attic", "well"], "of each of the two lists");
+            assert_eq!(says_machine(&rows), 0);
+            rows.look_for("docs");
+            assert_eq!((headings(&rows), says_machine(&rows)), (vec![], 4), "it's in the rows");
+            for host in [None, Some("attic")] {
+                let rows = machines(beside, &[(host, [2, 1])]);
+                assert_eq!(headings(&rows), ["-"]);
+                assert_eq!(says_machine(&rows), host.map_or(0, |_| rows.groups().len()));
+            }
+        }
+    }
+
+    /// Whatever is under the mouse is what a click finds, and each row has the heading of its machine over it.
+    #[test]
+    fn what_shows_is_what_a_click_finds_wherever_the_list_is() {
+        const X: i32 = 210; // on a card, and on a window of a line
+        let (look, mut pen) = (Look::new(1.0), Look::new(1.0));
+        let field = Field::default();
+        let few: &[_] = &[(None, [2, 9]), (Some("attic"), [1, 9]), (Some("well"), [1, 9])];
+        let many: &[_] = &[(None, [9, 4]), (Some("attic"), [9, 30]), (Some("well"), [2, 5])];
+        for (beside, all) in [(true, few), (true, many), (false, many), (true, &many[..1])] {
+            let rows = machines(beside, all);
+            let plan = Plan::new(&rows, 360, &look);
+            for height in [210, 260, 420, 900] {
+                let foot = beside.then_some(33);
+                let frame = Frame::new([1200, height], 0, plan.height, foot, beside, &look);
+                let (view, left) = (frame.view(), frame.area[0]);
+                let mut seen = [0; 2];
+                let most = plan.limit(i32::MAX, view, &look);
+                for scroll in (0..=most).step_by(97).chain([most]) {
+                    let find = |y| plan.find(&rows, [X, plan.under(y, scroll, view, &look)?]);
+                    for (y, hover) in (0..view).step_by(23).filter_map(|y| Some((y, find(y)?))) {
+                        let is_asleep = rows.groups().iter().any(|group| group.is_line && group.has(&hover));
+                        seen[usize::from(is_asleep)] += 1;
+                        let shown = Shown { scroll, hover: Some(&hover), ..at_rest(&rows, &field) };
+                        let is_under = |mark: &Mark| {
+                            let [x, top] = mark.at.map(i32::from);
+                            let [wide, high] = mark.size.map(i32::from);
+                            mark.color == shown.lines()
+                                && (x..x + wide).contains(&(left + X))
+                                && (top..top + high).contains(&(frame.list[0] + y))
+                        };
+                        let painted = marks(&shown, &plan, &frame, &mut pen);
+                        assert!(painted.iter().any(is_under), "{hover:?} at {y} of {view}, {scroll} down");
+                    }
+                    if all.len() > 1 {
+                        let host =
+                            |item: &Item| rows.groups().iter().find(|group| group.has(item)).unwrap().host.clone();
+                        for part in plan.stretches(scroll, view, &look) {
+                            if let Some([heading, at]) = part.heading
+                                && (at == part.shows.start && !part.rows.is_empty() && heading >= plan.fixed)
+                            {
+                                let start = part.rows.start + part.up; // where the last of its rows may just have ended
+                                let row = [start, start - 1].iter().find_map(|y| plan.find(&rows, [X, *y]));
+                                assert!(row.is_some(), "a heading with nothing under it, {scroll} down");
+                            }
+                            let Some(first) = part.rows.clone().find_map(find) else { continue };
+                            let over = |spot: &&Spot| match spot.what {
+                                What::Heading { group, .. } => {
+                                    let is_there = part.heading.is_some_and(|[y, _]| y == spot.area[1])
+                                        || part.rows.contains(&(spot.area[1] - part.up));
+                                    is_there && rows.groups()[group].host == host(&first)
+                                }
+                                _ => false,
+                            };
+                            assert!(plan.spots.iter().any(|spot| over(&spot)), "{first:?} has none, {scroll} down");
+                        }
+                    }
+                }
+                assert!(seen.iter().all(|seen| *seen > 0), "none awake or none asleep in {height}: {seen:?}");
+                // The cursor goes to each of them, and it's all in sight.
+                for (item, from) in rows.groups().iter().flat_map(|group| &group.rows).zip([0, most].iter().cycle()) {
+                    let scroll = plan.follow(&rows, &item.item, *from, view, &look);
+                    let [top, bottom] = plan.place(&rows, &item.item).unwrap();
+                    let part = &plan.stretches(scroll, view, &look)[usize::from(top >= plan.fixed)];
+                    let fits = part.shows.end - part.shows.start >= bottom - top + 2 * look.px(ROW);
+                    let is_seen = part.rows.start <= top - part.up && bottom - part.up <= part.rows.end;
+                    assert!(is_seen || !fits, "{:?} from {from}, {scroll} down of {view}", item.item);
+                }
+            }
         }
     }
 
@@ -1435,7 +1587,7 @@ mod tests {
         let mut rows = Rows::default();
         rows.set_beside(true);
         let (name, host) = ("notes · attic".into(), Some("attic".into()));
-        rows.follow(vec![Session { key: "0".into(), name, host, entries, ..Session::default() }]);
+        rows.follow(vec![Session { key: "0".into(), name, host, entries }]);
         rows.sort();
         rows
     }
@@ -1454,7 +1606,6 @@ mod tests {
                 name: name.clone(),
                 host: host.clone(),
                 entries: entries.clone(),
-                ..Session::default()
             }]);
             rows.look_for("notes");
             let (group, row) = rows.chosen().unwrap();

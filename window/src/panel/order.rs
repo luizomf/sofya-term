@@ -6,13 +6,12 @@ use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
-    Machine, Wish, in_order,
+    Wish,
     rows::{Entry, Item, Rows, Session},
     tests::Stage,
 };
 use crate::{
     calls::{Sign, Told},
-    far::{self, Far},
     saved::SavedTab,
     tab::Tab,
 };
@@ -103,52 +102,48 @@ fn tab(panes: &[Pane], session: &str) -> Tab {
 }
 
 #[test]
-fn a_pinned_panel_follows_what_its_user_does_with_nobody_in_it() {
+fn a_window_is_where_it_was_unless_it_needs_its_user() {
     let mut pinned = Pinned::new("live", 1);
-    assert_eq!(pinned.panes(), [3, 2, 1]);
-    pinned.go(1);
-    assert_eq!(pinned.panes(), [1, 3, 2], "the last used first");
-    pinned.sign(2, Some(Sign::Needs));
-    assert_eq!(pinned.panes(), [2, 1, 3], "and before it who needs them");
-    pinned.sign(2, Some(Sign::Works));
-    assert_eq!(pinned.panes(), [1, 3, 2]);
-    pinned.stage.tabs[0].views[1].printed = true;
+    assert_eq!(pinned.panes(), [1, 2, 3], "by number, and they're in the third");
+    pinned.go(2);
+    assert_eq!(pinned.panes(), [1, 2, 3], "to go somewhere moves nothing");
+    pinned.sign(3, Some(Sign::Needs));
+    assert_eq!(pinned.panes(), [3, 1, 2], "with nobody in the panel");
     pinned.sign(3, Some(Sign::Works));
+    assert_eq!(pinned.panes(), [1, 2, 3]);
+    pinned.stage.tabs[0].views[1].printed = true;
     pinned.sign(2, Some(Sign::Ended));
-    assert_eq!(pinned.panes(), [1, 3, 2], "nothing moves for what a program prints or says that it did");
+    assert_eq!(pinned.panes(), [1, 2, 3], "nor what a program prints or says that it did");
 }
 
 #[test]
 fn nothing_moves_under_the_hand_of_its_user_and_all_of_it_does_when_they_leave() {
     let mut pinned = Pinned::new("still", 1);
     pinned.point();
-    pinned.go(1);
     pinned.sign(2, Some(Sign::Needs));
-    assert_eq!(pinned.panes(), [3, 2, 1], "the mouse is in it");
+    assert_eq!(pinned.panes(), [1, 2, 3], "the mouse is in it");
     assert!(pinned.stage.panel.forget_mouse());
     assert_eq!(pinned.panes(), [2, 1, 3]);
     pinned.stage.panel.begin_typing();
-    pinned.go(3);
     pinned.sign(2, None);
     assert_eq!(pinned.panes(), [2, 1, 3], "the keyboard is");
     pinned.point();
     pinned.stage.panel.leave();
     assert_eq!(pinned.panes(), [2, 1, 3], "and the mouse still is");
     pinned.stage.panel.forget_mouse();
-    assert_eq!(pinned.panes(), [3, 1, 2]);
+    assert_eq!(pinned.panes(), [1, 2, 3]);
 }
 
 /// Whoever types in the terminal may have left the mouse over the panel.
 #[test]
-fn a_click_of_a_mouse_that_rests_goes_nowhere_once_the_rows_have_moved() {
+fn a_click_of_a_mouse_that_rests_goes_nowhere_once_what_is_under_it_moved() {
     for moves_later in [false, true] {
         let mut pinned = Pinned::new(&format!("rests-{moves_later}"), 1);
         pinned.point();
         if moves_later {
             pinned.stage.panel.forget_mouse();
-            assert_eq!(pinned.click(), Wish::Go { pane: 3, new_tab: false }, "nothing has moved");
+            assert_eq!(pinned.click(), Wish::Go { pane: 1, new_tab: false }, "nothing has moved");
         }
-        pinned.go(1);
         pinned.sign(2, Some(Sign::Needs));
         pinned.stage.panel.forget_mouse();
         assert_eq!(pinned.panes(), [2, 1, 3]);
@@ -157,15 +152,14 @@ fn a_click_of_a_mouse_that_rests_goes_nowhere_once_the_rows_have_moved() {
     }
     let mut pinned = Pinned::new("rests-aside", 1);
     pinned.point();
-    pinned.stage.panes[0].visited = 3;
-    pinned.list();
+    pinned.sleep(2);
     pinned.stage.panel.forget_mouse();
-    assert_eq!(pinned.panes(), [3, 1, 2]);
-    assert_eq!(pinned.click(), Wish::Go { pane: 3, new_tab: false }, "only others have moved");
+    assert_eq!(pinned.panes(), [1, 3]);
+    assert_eq!(pinned.click(), Wish::Go { pane: 1, new_tab: false }, "only others have moved");
     pinned.stage.panel.forget_mouse();
-    pinned.go(2);
+    pinned.sign(3, Some(Sign::Needs));
     pinned.point_at(61);
-    assert_eq!(pinned.stage.panel.click(false), Wish::Go { pane: 2, new_tab: false }, "the mouse moved after they did");
+    assert_eq!(pinned.stage.panel.click(false), Wish::Go { pane: 3, new_tab: false }, "the mouse moved after they did");
 }
 
 #[test]
@@ -183,17 +177,17 @@ fn the_wheel_stays_where_it_was_when_the_order_changes() {
 fn one_put_to_sleep_leaves_those_awake_at_once() {
     let mut pinned = Pinned::new("sleeps", 2);
     let asleep = |pinned: &Pinned| pinned.rows().fold().unwrap().windows;
-    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![3, 2, 1, 6, 5, 4], 6));
+    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![1, 2, 3, 4, 5, 6], 6));
     pinned.told.insert(2, Told { sign: Some(Sign::Works), ..Told::default() });
     pinned.sleep(2);
-    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![3, 1, 6, 5, 4], 7));
+    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![1, 3, 4, 5, 6], 7));
     pinned.point();
     pinned.sleep(5);
-    assert_eq!(pinned.panes(), [3, 1, 6, 5, 4], "it stays under the mouse");
+    assert_eq!(pinned.panes(), [1, 3, 4, 5, 6], "it stays under the mouse");
     let group = pinned.rows().groups().iter().find(|group| group.has(&Item::Window(5))).unwrap();
     assert!(group.asleep && !group.rows[0].entry.awake, "but it shows that it sleeps");
     pinned.stage.panel.forget_mouse();
-    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![3, 1, 6, 4], 8));
+    assert_eq!((pinned.panes(), asleep(&pinned)), (vec![1, 3, 4, 6], 8));
 }
 
 #[test]
@@ -223,64 +217,46 @@ fn what_sleeps_stays_listed_until_its_user_closes_it() {
 }
 
 #[test]
-fn this_machine_comes_first_then_those_with_a_tab_and_then_the_others_by_name() {
-    let there = |slot: u32| far::session_like(Far::pane(slot, 1), "docs");
-    let begin = |names: &[&str]| {
-        let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
-        let panes: Vec<_> = (1..).zip(names.iter().copied()).map(pane).collect();
-        names.iter().map(|name| tab(&panes, name)).collect::<Vec<_>>()
-    };
-    let machine = |(slot, host): (u32, &str)| (slot, Machine { host: host.into(), ..Machine::default() });
-    let machines = [(1, "studio"), (2, "attic"), (3, "well"), (4, "barn")].map(machine).into();
-    let order = |tabs: &[&str]| in_order(&machines, &begin(tabs)).into_iter().map(Option::unwrap_or_default);
-    let [studio, well] = [there(1), there(3)];
-    assert_eq!(order(&["docs"]).collect::<Vec<_>>(), [0, 2, 4, 1, 3]);
-    for tabs in [&[&well, "docs", &studio][..], &[&well, &studio], &[&well, "docs", &studio, "garden", "shed"]] {
-        assert_eq!(order(tabs).collect::<Vec<_>>(), [0, 3, 1, 2, 4], "{tabs:?}");
-    }
-}
-
-#[test]
-fn a_machine_has_who_needs_its_user_first_and_then_each_tab_with_its_windows() {
-    let session = |name: &str, [place, tab]: [usize; 2], entries: &[(u32, bool, u64)]| {
-        let entry = |(pane, awake, visited): &(u32, bool, u64)| Entry {
-            pane: *pane,
-            number: 1,
-            awake: *awake,
-            visited: *visited,
+fn machines_are_apart_and_in_each_all_goes_by_name_and_number() {
+    let session = |key: &str, name: &str, host: Option<&str>, entries: &[(u32, usize, bool)]| {
+        let entry = |&(pane, number, awake): &(u32, usize, bool)| Entry {
+            pane,
+            number,
+            awake,
+            visited: pane.into(),
             ..Entry::default()
         };
-        let host = (place > 0).then(|| "attic".into());
-        Session { key: name.into(), name: name.into(), host, place, tab, entries: entries.iter().map(entry).collect() }
+        let name = host.map_or_else(|| name.into(), |host| format!("{name} · {host}"));
+        Session { key: key.into(), name, host: host.map(Into::into), entries: entries.iter().map(entry).collect() }
     };
     let panes = |rows: &Rows| -> Vec<u32> {
         rows.groups().iter().flat_map(|group| &group.rows).map(|row| row.entry.pane).collect()
     };
-    const NO_TAB: usize = usize::MAX;
     let mut all = vec![
-        session("yard", [1, NO_TAB], &[(1, true, 30), (2, false, 0)]),
-        session("shed", [0, NO_TAB], &[(3, true, 20), (4, false, 0)]),
-        session("well", [0, 2], &[(5, true, 1), (6, true, 9)]),
-        session("barn", [0, 0], &[(7, true, 8), (8, true, 3), (9, false, 0)]),
-        session("gate", [1, 1], &[(10, true, 2)]),
+        session("1/barn", "barn", Some("studio"), &[(1, 1, true), (2, 2, false)]),
+        session("work", "vim", None, &[(3, 0, true)]),
+        session("shed", "shed", None, &[(4, 1, true), (5, 2, false), (6, 3, true)]),
+        session("2/barn", "barn", Some("Attic"), &[(7, 1, false), (8, 2, true)]),
+        session("Barn", "Barn", None, &[(9, 1, false), (10, 2, true)]),
+        session("den", "zsh", None, &[(11, 0, true)]),
     ];
     let mut rows = Rows::default();
     rows.follow(all.clone());
     rows.sort();
-    assert_eq!(panes(&rows), [7, 8, 6, 5, 3, 10, 1, /* asleep */ 9, 4, 2]);
-    assert_eq!(rows.cursor(), Some(&Item::Window(1)), "Enter goes to the last one, wherever it is");
-    all[1].entries[0].sign = Some(Sign::Needs);
+    let still = [10, 4, 6, 11, 3, 8, 1, /* asleep */ 9, 5, 7, 2];
+    assert_eq!(panes(&rows), still, "those that nobody named come last, whatever runs there");
+    assert_eq!(rows.cursor(), Some(&Item::Window(11)), "Enter goes to the last one, wherever it is");
+    all[1].name = "a program".into();
+    all[0].entries[0].sign = Some(Sign::Needs);
+    all[2].entries[2].sign = Some(Sign::Needs);
     rows.follow(all.clone());
+    assert_eq!(panes(&rows), still, "nothing moves by itself");
     rows.order();
-    assert_eq!(panes(&rows)[..6], [3, 7, 8, 6, 5, 10], "it waits for them, and has no tab");
-    // The machines change places while its user is there, and windows come: only the new ones look for their place.
-    for session in &mut all {
-        session.place = 1 - session.place;
-    }
-    all.push(session("dock", [1, NO_TAB], &[(11, true, 0), (12, false, 0)]));
-    all.last_mut().unwrap().host = None;
+    assert_eq!(panes(&rows)[..7], [6, 10, 4, 11, 3, 8, 1], "who needs them comes first on its machine");
+    // One that comes meanwhile goes to its machine.
+    all.push(session("dock", "dock", None, &[(12, 1, true), (13, 2, false)]));
     rows.follow(all);
-    assert_eq!(panes(&rows), [3, 7, 8, 6, 5, 11, 10, 1, /* asleep */ 12, 9, 4, 2]);
+    assert_eq!(panes(&rows), [6, 10, 4, 11, 3, 12, 8, 1, /* asleep */ 13, 9, 5, 7, 2]);
     rows.order();
-    assert_eq!(panes(&rows), [10, 1, 3, 7, 8, 6, 5, 11, /* asleep */ 2, 9, 12, 4]);
+    assert_eq!(panes(&rows), [6, 10, 12, 4, 11, 3, 8, 1, /* asleep */ 9, 13, 5, 7, 2]);
 }

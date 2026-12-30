@@ -138,11 +138,10 @@ It also finds:
 
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
-What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. With [other machines](#other-machines) there, a
-shorter line parts the windows of each: this one first, then the others in the order of their first tabs, and then those without a
-tab. Within each machine, first comes who needs you, and then what each tab has, side by side and the last used first. The marks at
-the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed something, `Z` it sleeps. Blue is where
-you are.
+What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. The sessions are by name, and
+their windows by number. With [other machines](#other-machines) there, each has a heading, this one first. Whoever needs you comes
+first on its machine. The marks at the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed
+something, `Z` it sleeps. Blue is where you are.
 
 | Key | |
 | --- | --- |
@@ -156,10 +155,10 @@ you are.
 | `Esc`, `Cmd+P`, `Cmd+W`, a click outside | close it |
 | `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
 
-**Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and after a minute for how long. What
-sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the next time too, until another click there.
-The order follows what you do, except while the mouse or the keyboard is in the panel: then every window keeps its place. Enter, `Esc` or a click on the terminal gives the keyboard back,
-and `Cmd+P` searches again.
+**Pinned,** it stays beside the terminal and says more: what each agent asks or does, in its own words, and after a minute for how
+long. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
+next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
+`Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
 ## Search, copy, paste, links
 
@@ -432,7 +431,7 @@ sofya
 ```
 
 The tab now belongs to `studio`. New windows and tabs that you open from it begin there, and what runs there stays when the network
-drops, when you quit, and when your laptop sleeps. Its windows are in your panel, as `garden:1 · studio`. `Ctrl+B` `d` goes back to the
+drops, when you quit, and when your laptop sleeps. Its windows are in your panel, under `studio`. `Ctrl+B` `d` goes back to the
 prompt of that `ssh`, which its tab and the panel call `ssh studio`. If you go on from `studio` to `box` and type `sofya` there, that
 one is `box via studio`.
 

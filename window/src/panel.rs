@@ -391,7 +391,6 @@ impl Panel {
                 visited: pane.visited,
             }
         };
-        let machines = in_order(&open.machines, tabs);
         let session = |key: &str| {
             let is_plain = is_plain(&open.panes, key);
             let panes = || sofya_panes::session(&open.panes, key);
@@ -401,13 +400,10 @@ impl Panel {
             let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
             // Its machine is a part of what it's called: another may have one of the same name.
             let host = panes().next().and_then(machine).map(|machine| machine.host.clone());
-            let slot = panes().next().and_then(|pane| far::machine_of(pane.number));
             Session {
                 key: key.into(),
                 name: host.as_ref().map_or_else(|| name.clone(), |host| format!("{name} · {host}")),
                 host,
-                place: machines.iter().position(|machine| *machine == slot).unwrap_or_default(),
-                tab: tabs.iter().position(|tab| tab.session == key).unwrap_or(usize::MAX),
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
@@ -762,7 +758,7 @@ impl Panel {
         }
         let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
         let look = self.look.as_ref().filter(|_| shows)?;
-        let y = open.plan.under(y - open.frame.list[0], open.scroll, open.frame.view(), look);
+        let y = open.plan.under(y - open.frame.list[0], open.scroll, open.frame.view(), look)?;
         open.plan.find(&open.rows, [x - left, y])
     }
 
@@ -792,14 +788,6 @@ impl Panel {
         let is_late = |open: &Open| open.ticks.is_some_and(|ticks| ticks <= Instant::now());
         self.open.as_ref().is_some_and(|open| open.drawn.is_none() || is_late(open))
     }
-}
-
-/// This machine, which has no number, then the others by where their first tab is, and then those with no tab, by name.
-fn in_order(machines: &HashMap<u32, Machine>, tabs: &[Tab]) -> Vec<Option<u32>> {
-    let first_tab = |slot: u32| tabs.iter().position(|tab| far::machine_of_session(&tab.session) == Some(slot));
-    let mut others: Vec<_> = machines.iter().map(|(slot, machine)| (*slot, &machine.host)).collect();
-    others.sort_by_key(|(slot, host)| (first_tab(*slot).unwrap_or(usize::MAX), *host, *slot));
-    iter::once(None).chain(others.into_iter().map(|(slot, _)| Some(slot))).collect()
 }
 
 impl Open {
