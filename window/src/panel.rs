@@ -391,6 +391,7 @@ impl Panel {
                 visited: pane.visited,
             }
         };
+        let machines = in_order(&open.machines, tabs);
         let session = |key: &str| {
             let is_plain = is_plain(&open.panes, key);
             let panes = || sofya_panes::session(&open.panes, key);
@@ -400,11 +401,13 @@ impl Panel {
             let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
             // Its machine is a part of what it's called: another may have one of the same name.
             let host = panes().next().and_then(machine).map(|machine| machine.host.clone());
+            let slot = panes().next().and_then(|pane| far::machine_of(pane.number));
             Session {
                 key: key.into(),
                 name: host.as_ref().map_or_else(|| name.clone(), |host| format!("{name} · {host}")),
                 host,
-                tab: place(tabs, key),
+                place: machines.iter().position(|machine| *machine == slot).unwrap_or_default(),
+                tab: tabs.iter().position(|tab| tab.session == key).unwrap_or(usize::MAX),
                 entries: panes().map(|pane| entry(pane, is_plain)).collect(),
             }
         };
@@ -428,9 +431,8 @@ impl Panel {
         if after == before && sleep == slept {
             return false;
         }
-        // A line between two tabs moves what's under it.
-        let items = |groups: &[rows::Group]| -> Vec<(usize, Item)> {
-            groups.iter().flat_map(|group| group.rows.iter().map(|row| (group.tab, row.item.clone()))).collect()
+        let items = |groups: &[rows::Group]| -> Vec<Item> {
+            groups.iter().flat_map(|group| &group.rows).map(|row| row.item.clone()).collect()
         };
         if items(after) != items(&before) || sleep.is_some() != slept.is_some() {
             (open.hover, open.unsure) = (None, true);
@@ -791,17 +793,12 @@ impl Panel {
     }
 }
 
-/// The tab where a session is or would open, by its place in the row. Each machine keeps to its own tabs, so one without a
-/// tab is with the only one of its machine. With more of those, or none, it would open in the one that's in front by then,
-/// and it comes after all of them.
-fn place(tabs: &[Tab], session: &str) -> usize {
-    if tabs.len() == 1 {
-        return 0;
-    }
-    let machine = far::machine_of_session(session);
-    let mut of_machine = (0..).zip(tabs).filter(|(_, tab)| far::machine_of_session(&tab.session) == machine);
-    let only = of_machine.next().filter(|_| of_machine.next().is_none()).map(|(place, _)| place);
-    tabs.iter().position(|tab| tab.session == session).or(only).unwrap_or(tabs.len())
+/// This machine, which has no number, then the others by where their first tab is, and then those with no tab, by name.
+fn in_order(machines: &HashMap<u32, Machine>, tabs: &[Tab]) -> Vec<Option<u32>> {
+    let first_tab = |slot: u32| tabs.iter().position(|tab| far::machine_of_session(&tab.session) == Some(slot));
+    let mut others: Vec<_> = machines.iter().map(|(slot, machine)| (*slot, &machine.host)).collect();
+    others.sort_by_key(|(slot, host)| (first_tab(*slot).unwrap_or(usize::MAX), *host, *slot));
+    iter::once(None).chain(others.into_iter().map(|(slot, _)| Some(slot))).collect()
 }
 
 impl Open {

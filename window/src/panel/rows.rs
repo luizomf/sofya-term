@@ -4,8 +4,7 @@
 //! what sleeps, by session and by name, the windows of each side by side. A search gives each window that it finds a
 //! row of its own.
 //!
-//! Both are in groups, one for each tab, in the order of the row of tabs: what goes together opens in the same place. Last
-//! comes what has no tab.
+//! Both are by machine, this one first. Those of two often have the same names.
 //!
 //! Beside the terminal it's something to look at while one works, so there it has what's awake alone, and how many
 //! sleep is said in a line, which opens. It stays open until its user closes it.
@@ -15,7 +14,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
 };
 
@@ -88,7 +87,9 @@ pub struct Session {
     /// What it says here: the same, if somebody gave it. On another machine it ends with that one's name.
     pub name: String,
     pub host: Option<String>,
-    /// The place in the row of the tab where it is, or would open. What has none comes after all of them.
+    /// Where its machine comes among the others: 0 for this one.
+    pub place: usize,
+    /// The place in the row of the tab that shows it. What has none comes after all of them.
     pub tab: usize,
     pub entries: Vec<Entry>,
 }
@@ -153,8 +154,6 @@ pub struct Group {
     pub is_line: bool,
     /// Its only one has two lines, the second for what goes on there.
     pub is_card: bool,
-    /// As in its `Session`: there's a line between those of two tabs. A search has them all together, by how well they match.
-    pub tab: usize,
     pub rows: Vec<Row>,
 }
 
@@ -215,8 +214,6 @@ pub struct Rows {
     beside: bool,
     /// Those that sleep show there too.
     unfolded: bool,
-    /// The tab of each session, by its key, as of when all was put in order.
-    tabs: HashMap<String, usize>,
 }
 
 impl Rows {
@@ -251,30 +248,22 @@ impl Rows {
         self.cursor = self.before_this();
     }
 
-    /// Those awake by tab, in each the ones that need their user first and then by last use, and below them those that
-    /// sleep, by tab, machine, session and name. What a program prints changes nothing of this.
+    /// Those awake by machine, in each the ones that need their user first, and then by tab and by last use. Below them those
+    /// that sleep, by machine, session and name. What a program prints changes nothing of this.
     pub fn order(&mut self) {
-        self.tabs = self.sessions.iter().map(|session| (session.key.clone(), session.tab)).collect();
-        // Those of two machines often have the same names.
-        self.sessions.sort_by_cached_key(|session| {
-            (session.tab, session.host.clone(), session.name.to_lowercase(), session.name.clone())
-        });
-        let all =
-            self.sessions.iter().flat_map(|session| session.entries.iter().map(move |entry| (session.tab, entry)));
+        self.sessions.sort_by_cached_key(|session| (session.place, session.name.to_lowercase(), session.name.clone()));
+        let all = self.sessions.iter().flat_map(|session| session.entries.iter().map(move |entry| (session, entry)));
         let mut awake: Vec<_> = all.filter(|(_, entry)| entry.awake).collect();
-        awake.sort_by_key(|(tab, entry)| (*tab, entry.sign != Some(Sign::Needs), entry.use_order()));
+        awake.sort_by_key(|(Session { place, tab, .. }, entry)| {
+            (*place, entry.sign != Some(Sign::Needs), *tab, entry.use_order())
+        });
         self.top = awake.iter().map(|(_, entry)| entry.pane).collect();
         self.arrange();
     }
 
-    /// The tab that this one is listed with. While nothing may move, it's the one that it had.
-    fn tab(&self, session: &Session) -> usize {
-        self.tabs.get(&session.key).copied().unwrap_or(session.tab)
-    }
-
-    /// Takes the sessions as they are now, each window where it was. A new one that is awake goes after those on top,
-    /// and a new session below goes first, each of those of its tab. Beside the terminal one that wakes goes after those on
-    /// top too: it would be behind the line of those that sleep, and it may be the one where its user is.
+    /// Takes the sessions as they are now, each window where it was. Of those of its machine, a new one that is awake goes
+    /// after those on top, and a new session below goes first. Beside the terminal one that wakes goes after those on top
+    /// too: it would be behind the line of those that sleep, and it may be the one where its user is.
     pub fn follow(&mut self, now: Vec<Session>) {
         let known: HashSet<_> =
             self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
@@ -289,28 +278,26 @@ impl Rows {
                 *after = take(&|one| before.entries.iter().any(|entry| one.has(entry.pane)));
             }
         }
-        let new = now.iter().flatten().map(|one| (one.key.clone(), one.tab));
-        let known_tab =
-            |(before, after): (&Session, &Option<Session>)| Some((after.as_ref()?.key.clone(), self.tab(before)));
-        let tabs: HashMap<_, _> = new.chain(self.sessions.iter().zip(&kept).filter_map(known_tab)).collect();
-        self.sessions = now.into_iter().chain(kept).flatten().collect();
-        self.sessions.sort_by_key(|session| tabs[&session.key]); // each stays where it was among those of its tab
-        self.tabs = tabs;
+        self.sessions = kept.into_iter().flatten().collect();
+        for new in now.into_iter().flatten().rev() {
+            let first = self.sessions.iter().position(|session| session.host == new.host);
+            self.sessions.insert(first.unwrap_or(self.sessions.len()), new);
+        }
         self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
         self.raise(|rows, pane| rows.beside || !known.contains(&pane));
         self.rearrange();
     }
 
-    /// Has these of those awake be on top, after the ones that are.
+    /// Has these of those awake be on top, after the ones of their machine that are.
     fn raise(&mut self, is_one: impl Fn(&Self, u32) -> bool) {
         let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake);
         let is_more = |pane: &u32| !self.top.contains(pane) && is_one(self, *pane);
         let more: Vec<_> = entries.map(|entry| entry.pane).filter(is_more).collect();
-        self.top.extend(more);
-        let mut top = std::mem::take(&mut self.top);
-        let tab = |pane: &u32| self.sessions.iter().find(|session| session.has(*pane)).map(|session| self.tab(session));
-        top.sort_by_cached_key(tab);
-        self.top = top;
+        for pane in more {
+            let host = |pane: u32| self.sessions.iter().find(|one| one.has(pane)).map(|one| &one.host);
+            let last = self.top.iter().rposition(|one| host(*one) == host(pane));
+            self.top.insert(last.map_or(self.top.len(), |last| last + 1), pane);
+        }
     }
 
     /// Whether it's beside the terminal from now on. One that woke before that, and stayed where it was, would be behind the
@@ -433,16 +420,7 @@ impl Rows {
                 |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
             let rows = entries.iter().map(row).collect();
             let (name, host) = (session.name.clone(), session.host.clone());
-            Group {
-                name,
-                host,
-                lit: vec![],
-                asleep,
-                is_line,
-                is_card: self.beside && !is_line,
-                tab: self.tab(session),
-                rows,
-            }
+            Group { name, host, lit: vec![], asleep, is_line, is_card: self.beside && !is_line, rows }
         };
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
@@ -494,7 +472,7 @@ impl Rows {
         let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
         let (name, host) = (session.name.clone(), session.host.clone());
         let (lit, asleep, is_card) = (part(0, long), !entry.awake, self.beside && entry.awake);
-        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, tab: 0, rows: vec![row] }))
+        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, rows: vec![row] }))
     }
 
     /// Where a session could begin.
@@ -503,8 +481,8 @@ impl Rows {
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        let (host, asleep, is_line, is_card, rows) = (None, false, false, false, vec![row]);
-        Some((order, Group { name, host, lit, asleep, is_line, is_card, tab: 0, rows }))
+        let group = Group { name, host: None, lit, asleep: false, is_line: false, is_card: false, rows: vec![row] };
+        Some((order, group))
     }
 
     /// The best of what was found: of the session of the first one, the window that matches best, and then one whose whole

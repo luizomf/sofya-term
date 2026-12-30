@@ -6,7 +6,7 @@ use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
-    Wish, place,
+    Machine, Wish, in_order,
     rows::{Entry, Item, Rows, Session},
     tests::Stage,
 };
@@ -202,72 +202,64 @@ fn what_sleeps_stays_listed_until_its_user_closes_it() {
 }
 
 #[test]
-fn each_window_is_with_the_tab_where_it_is_or_would_open() {
-    let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
+fn this_machine_comes_first_then_those_with_a_tab_and_then_the_others_by_name() {
+    let there = |slot: u32| far::session_like(Far::pane(slot, 1), "docs");
     let begin = |names: &[&str]| {
+        let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
         let panes: Vec<_> = (1..).zip(names.iter().copied()).map(pane).collect();
         names.iter().map(|name| tab(&panes, name)).collect::<Vec<_>>()
     };
-    let there = |name: &str, slot: u32| far::session_like(Far::pane(slot, 1), name);
-    let [one, other, third] = [String::from("docs"), there("docs", 1), there("docs", 2)];
-    let tabs = begin(&[&one, &other, &third]);
-    assert_eq!([&one, &other, &third].map(|name| place(&tabs, name)), [0, 1, 2]);
-    let loose = [String::from("notes"), there("notes", 1), there("notes", 2), there("notes", 3)];
-    let places = |tabs: &[Tab]| loose.iter().map(|name| place(tabs, name)).collect::<Vec<_>>();
-    assert_eq!(places(&tabs), [0, 1, 2, 3], "each machine has one tab, and the last has none");
-    let tabs = begin(&[&other, "garden", &one]);
-    assert_eq!(places(&tabs), [3, 0, 3, 3], "it would open in either, and is in none");
-    assert_eq!(places(&begin(&["garden"])), [0; 4], "there's nowhere else");
+    let machine = |(slot, host): (u32, &str)| (slot, Machine { host: host.into(), ..Machine::default() });
+    let machines = [(1, "studio"), (2, "attic"), (3, "well"), (4, "barn")].map(machine).into();
+    let order = |tabs: &[&str]| in_order(&machines, &begin(tabs)).into_iter().map(Option::unwrap_or_default);
+    let [studio, well] = [there(1), there(3)];
+    assert_eq!(order(&["docs"]).collect::<Vec<_>>(), [0, 2, 4, 1, 3]);
+    for tabs in [&[&well, "docs", &studio][..], &[&well, &studio], &[&well, "docs", &studio, "garden", "shed"]] {
+        assert_eq!(order(tabs).collect::<Vec<_>>(), [0, 3, 1, 2, 4], "{tabs:?}");
+    }
 }
 
 #[test]
-fn a_tab_has_its_windows_together_and_a_new_one_goes_to_its_own() {
-    let session = |pane: u32, name: &str, tab, awake, visited| {
-        let entry = Entry { pane, number: 1, awake, visited, ..Entry::default() };
-        Session { key: name.into(), name: name.into(), tab, entries: vec![entry], ..Session::default() }
+fn a_machine_has_who_needs_its_user_first_and_then_each_tab_with_its_windows() {
+    let session = |name: &str, [place, tab]: [usize; 2], entries: &[(u32, bool, u64)]| {
+        let entry = |(pane, awake, visited): &(u32, bool, u64)| Entry {
+            pane: *pane,
+            number: 1,
+            awake: *awake,
+            visited: *visited,
+            ..Entry::default()
+        };
+        let host = (place > 0).then(|| "attic".into());
+        Session { key: name.into(), name: name.into(), host, place, tab, entries: entries.iter().map(entry).collect() }
     };
-    let order = |rows: &Rows| rows.groups().iter().map(|group| (group.tab, group.name.clone())).collect::<Vec<_>>();
-    let named = |all: &[(usize, &str)]| all.iter().map(|(tab, name)| (*tab, (*name).into())).collect::<Vec<_>>();
+    let panes = |rows: &Rows| -> Vec<u32> {
+        rows.groups().iter().flat_map(|group| &group.rows).map(|row| row.entry.pane).collect()
+    };
+    const NO_TAB: usize = usize::MAX;
     let mut all = vec![
-        session(1, "shed", 0, true, 1),
-        session(2, "attic", 1, true, 9),
-        session(3, "barn", 0, true, 5),
-        session(4, "yard", 1, false, 0),
-        session(5, "well", 0, false, 0),
+        session("yard", [1, NO_TAB], &[(1, true, 30), (2, false, 0)]),
+        session("shed", [0, NO_TAB], &[(3, true, 20), (4, false, 0)]),
+        session("well", [0, 2], &[(5, true, 1), (6, true, 9)]),
+        session("barn", [0, 0], &[(7, true, 8), (8, true, 3), (9, false, 0)]),
+        session("gate", [1, 1], &[(10, true, 2)]),
     ];
     let mut rows = Rows::default();
     rows.follow(all.clone());
     rows.sort();
-    assert_eq!(order(&rows), named(&[(0, "barn"), (0, "shed"), (1, "attic"), (0, "well"), (1, "yard")]));
-    assert_eq!(rows.cursor(), Some(&Item::Window(2)), "Enter goes to the last one, whatever its tab");
-    // The tabs change places, and a window comes: only the new one looks for its place.
-    for session in &mut all {
-        session.tab = 1 - session.tab;
-    }
-    all.push(session(6, "gate", 0, true, 0));
-    rows.follow(all);
-    let still = [(0, "barn"), (0, "shed"), (0, "gate"), (1, "attic"), (0, "well"), (1, "yard")];
-    assert_eq!(order(&rows), named(&still));
+    assert_eq!(panes(&rows), [7, 8, 6, 5, 3, 10, 1, /* asleep */ 9, 4, 2]);
+    assert_eq!(rows.cursor(), Some(&Item::Window(1)), "Enter goes to the last one, wherever it is");
+    all[1].entries[0].sign = Some(Sign::Needs);
+    rows.follow(all.clone());
     rows.order();
-    let after = [(0, "attic"), (0, "gate"), (1, "barn"), (1, "shed"), (0, "yard"), (1, "well")];
-    assert_eq!(order(&rows), named(&after));
-}
-
-#[test]
-fn what_sleeps_on_two_machines_is_not_mixed_in_a_group() {
-    let session = |pane: u32, name: &str, host: Option<&str>| {
-        let entry = Entry { pane, number: 1, ..Entry::default() };
-        let (key, name, host) = (pane.to_string(), name.into(), host.map(Into::into));
-        Session { key, name, host, entries: vec![entry], ..Session::default() }
-    };
-    let mut rows = Rows::default();
-    rows.follow(vec![
-        session(1, "barn · studio", Some("studio")),
-        session(2, "shed", None),
-        session(3, "attic · studio", Some("studio")),
-        session(4, "barn", None),
-    ]);
-    rows.sort();
-    let panes = rows.groups().iter().map(|group| group.rows[0].entry.pane);
-    assert_eq!(panes.collect::<Vec<_>>(), [4, 2, 3, 1], "this one first");
+    assert_eq!(panes(&rows)[..6], [3, 7, 8, 6, 5, 10], "it waits for them, and has no tab");
+    // The machines change places while its user is there, and windows come: only the new ones look for their place.
+    for session in &mut all {
+        session.place = 1 - session.place;
+    }
+    all.push(session("dock", [1, NO_TAB], &[(11, true, 0), (12, false, 0)]));
+    all.last_mut().unwrap().host = None;
+    rows.follow(all);
+    assert_eq!(panes(&rows), [3, 7, 8, 6, 5, 11, 10, 1, /* asleep */ 12, 9, 4, 2]);
+    rows.order();
+    assert_eq!(panes(&rows), [10, 1, 3, 7, 8, 6, 5, 11, /* asleep */ 2, 9, 12, 4]);
 }

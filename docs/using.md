@@ -138,9 +138,9 @@ It also finds:
 
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
-What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. With several tabs, shorter lines
-part the windows by the tab where each one is or would open, in the order of the row of tabs. A session without a tab is with
-the only tab of its machine. If its machine has more tabs, or none, it comes last, machine by machine. Within each tab, first comes who needs you, and then the last used. The marks at
+What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. With [other machines](#other-machines) there, a
+shorter line parts the windows of each: this one first, then the others in the order of their first tabs, and then those without a
+tab. Within each machine, first comes who needs you, and then what each tab has, side by side and the last used first. The marks at
 the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed something, `Z` it sleeps. Blue is where
 you are.
 

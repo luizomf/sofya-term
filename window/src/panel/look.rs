@@ -173,7 +173,7 @@ struct Spot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
-    /// The line across, between those on top and those below.
+    /// The line across, between those on top and those below, and in each a shorter one between two machines.
     Divider,
     /// The mark of a group that sleeps, before its name.
     Asleep(usize),
@@ -339,10 +339,12 @@ impl Plan {
         }
         for (group, one) in rows.groups().iter().enumerate() {
             let over = group.checked_sub(1).map(|over| &rows.groups()[over]);
-            if let Some(over) = over.filter(|over| (over.is_line, over.tab) != (one.is_line, one.tab)) {
-                let is_first_below = one.is_line != over.is_line;
+            let is_first_below = over.is_some_and(|over| over.is_line != one.is_line);
+            // What a search finds is by how well it matches.
+            let is_of_another = !rows.is_searching() && over.is_some_and(|over| over.host != one.host);
+            if is_first_below || is_of_another {
                 let line = border(look.scale);
-                // Between two tabs it starts where their names do.
+                // Between two machines it starts where their names do.
                 let from = if is_first_below { side } else { side + look.px(BEFORE_SESSION) };
                 let area = [from, y + (look.px(BETWEEN) - line) / 2, right - from, line];
                 plan.spots.push(Spot { what: What::Divider, area });
@@ -1043,25 +1045,26 @@ mod tests {
     }
 
     #[test]
-    fn a_line_is_between_two_tabs_and_none_is_in_a_search() {
+    fn a_line_is_between_two_machines_and_none_is_in_a_search() {
         let look = Look::new(1.0);
         let lines = |rows: &Rows| {
             let plan = Plan::new(rows, 400, &look);
             let lines = plan.spots.iter().filter(|spot| matches!(spot.what, What::Divider)).map(|spot| spot.area[0]);
             lines.collect::<Vec<_>>()
         };
-        for (tabs, inner) in [([0, 0], 0), ([0, 1], 1)] {
+        for (hosts, inner) in [([None, None], 0), ([None, Some("attic")], 1)] {
             let session = |(pane, awake): (u32, bool)| {
                 let entry = Entry { pane, number: 1, name: "code".into(), awake, ..Entry::default() };
-                let (key, name) = (pane.to_string(), format!("garden-{pane}"));
-                Session { key, name, tab: tabs[pane as usize % 2], entries: vec![entry], ..Session::default() }
+                let (key, name, host) = (pane.to_string(), format!("garden-{pane}"), hosts[pane as usize % 2]);
+                let place = usize::from(host.is_some());
+                Session { key, name, host: host.map(Into::into), place, tab: 0, entries: vec![entry] }
             };
             let mut rows = Rows::default();
             rows.follow([(0, true), (1, true), (2, false), (3, false)].map(session).into());
             rows.sort();
             let all = lines(&rows);
             let longest = all.iter().min().unwrap();
-            assert_eq!(all.len(), 1 + 2 * inner, "{tabs:?}: the other one is over what sleeps");
+            assert_eq!(all.len(), 1 + 2 * inner, "{hosts:?}: the other one is over what sleeps");
             assert_eq!(all.iter().filter(|left| *left == longest).count(), 1, "which goes further to the left");
             rows.look_for("garden");
             assert_eq!((rows.count(), lines(&rows)), (4, vec![]));
