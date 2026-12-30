@@ -18,18 +18,21 @@ pub fn address(panes: &[Pane], pane: &Pane) -> String {
     format!("{}:{index}", pane.session)
 }
 
+/// How tmux calls the first pane of a window, which here is the window.
+const PANE: &str = ".0";
+
 /// The same as `find`, for who may leave the session out: from a window of `notes`, `3` and `:3` are `notes:3`, as
 /// the row says it.
 ///
 /// It's never the session `3` instead, which is `3:`, or a window that nobody meant would end.
 pub fn find_from<'a>(panes: &'a [Pane], target: &str, session: Option<&str>) -> Result<&'a Pane, String> {
     let window = target.strip_prefix(':').filter(|window| !window.is_empty());
-    let window = window.or_else(|| number::<usize>(target).map(|_| target));
+    let is_session = || panes.iter().any(|pane| pane.session == target);
+    let alone = target.strip_suffix(PANE).filter(|_| !is_session()).unwrap_or(target);
+    let window = window.or_else(|| number::<usize>(alone).map(|_| alone));
     let Some((session, window)) = session.zip(window) else { return find(panes, target) };
-    find(panes, &format!("{session}:{window}")).map_err(|why| {
-        let is_session = panes.iter().any(|pane| pane.session == target);
-        if is_session { format!("{why}; the session {target} is {target}:") } else { why }
-    })
+    find(panes, &format!("{session}:{window}"))
+        .map_err(|why| if is_session() { format!("{why}; the session {target} is {target}:") } else { why })
 }
 
 /// The window so many places after this one, for `+1`, or before it, for `-1`. The row ends at both sides. None if
@@ -76,7 +79,7 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
     }
     let (name, window) = target.split_once(':').map_or((target, ""), |(name, window)| (name, window));
     let current = (!name.is_empty()).then(|| current(panes, name)).flatten();
-    let current = current.ok_or_else(|| format!("there's no session {name}"))?;
+    let current = current.ok_or_else(|| no_session(panes, name, window))?;
     if window.is_empty() {
         return Ok(current);
     }
@@ -88,13 +91,33 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
     }
     let found: Vec<&Pane> = session(panes, name).filter(|pane| pane.label() == window).collect();
     match found.as_slice() {
-        [] => Err(format!("there's no window {window} in the session {name}")),
+        [] => {
+            let none = || Err(format!("there's no window {window} in the session {name}"));
+            let whole = window.strip_suffix(PANE).filter(|window| !window.is_empty());
+            whole.map_or_else(none, |window| find(panes, &format!("{name}:{window}")))
+        }
         [pane] => Ok(pane),
         all => {
-            let all: Vec<_> = all.iter().map(|pane| format!("{} (%{})", address(panes, pane), pane.number)).collect();
+            let all: Vec<_> = all.iter().map(|pane| address_and_number(panes, pane)).collect();
             Err(format!("{target} is more than one window: {}", all.join(", ")))
         }
     }
+}
+
+/// Why there's none, and where a window is that somebody gave this name, for who left its session out.
+fn no_session(panes: &[Pane], name: &str, window: &str) -> String {
+    let (why, wanted) = if name.is_empty() {
+        (format!(":{window} is for the session where it's typed, and this is in none: say SESSION:{window}"), window)
+    } else {
+        (format!("there's no session {name}"), if window.is_empty() { name } else { "" })
+    };
+    let has_name = |pane: &&Pane| !(wanted.is_empty() || pane.covered) && pane.name == wanted;
+    let found: Vec<_> = panes.iter().filter(has_name).map(|pane| address_and_number(panes, pane)).collect();
+    if found.is_empty() { why } else { format!("{why}; there's a window {wanted}: {}", found.join(", ")) }
+}
+
+fn address_and_number(panes: &[Pane], pane: &Pane) -> String {
+    format!("{} (%{})", address(panes, pane), pane.number)
 }
 
 #[cfg(test)]
@@ -124,6 +147,10 @@ mod tests {
             ("a:1", Some(4)),
             ("a:3", Some(9)),
             ("a:7", Some(12)),
+            ("a:1.0", Some(4)),
+            ("a:x.0", Some(4)),
+            ("a:1.1", None),
+            ("a:.0", None),
             ("a:0", None),
             ("a:+1", None),
             ("a:-1", None),
@@ -138,6 +165,12 @@ mod tests {
             assert_eq!(find(&panes, target).ok().map(|pane| pane.number), number, "{target}");
         }
         assert_eq!(find(&panes, "a:y").unwrap_err(), "a:y is more than one window: a:2 (%5), a:3 (%9)");
+        assert_eq!(find(&panes, "x").unwrap_err(), "there's no session x; there's a window x: a:1 (%4)");
+        assert_eq!(find(&panes, "y").unwrap_err(), "there's no session y; there's a window y: a:2 (%5), a:3 (%9)");
+        assert_eq!(find(&panes, "b:x").unwrap_err(), "there's no session b");
+        let why =
+            ":x is for the session where it's typed, and this is in none: say SESSION:x; there's a window x: a:1 (%4)";
+        assert_eq!(find(&panes, ":x").unwrap_err(), why);
     }
 
     #[test]

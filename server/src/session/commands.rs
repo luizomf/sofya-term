@@ -51,13 +51,19 @@ const SILENT: &str = "the program there doesn't say when it's done: --text waits
                       type --no-wait only types";
 const UNHEARD: &str = "the program there got it, and said nothing of it: it may have been a command of its own, and \
                        capture-pane shows what it did";
+const BASH: &str = "bash there doesn't say when a command is done, until its ~/.bashrc has the two lines that sofya --help shows. \
+                    Until then --text waits for something that it prints, type --no-wait only types, and capture-pane -S - has all \
+                    that was printed";
+const UNMARKED: &str =
+    "nothing there marks where a command's output begins: capture-pane -S - has all that the window printed";
+const ONLY: &str = "this window runs one command, and all there is comes from it: capture-pane -S - has it";
 const OVER: &str = "its command ended, and an Enter there runs it again: send-keys Enter does that, and new-window \
                     opens another";
 const ASKS: &str = "the program there asks something, and an Enter would answer: look with capture-pane, and answer \
                     with send-keys, or with type --anyway";
 
-const BUSY: &str = "a command still runs there, and would get this: wait-window first. If it's one that reads what you \
-                    type, as Python does, --text waits for what it prints";
+const BUSY: &str = "a command still runs there, and would get this: wait-window waits for it, and --text is for one that reads \
+                    what you type, as Python does";
 const OPEN: &str = "the shell there waits for the rest of a line, as after a quote that nothing closes: send-keys C-c \
                     lets go of it, and type --anyway goes on with it";
 const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: capture-pane shows what became of it, \
@@ -112,11 +118,11 @@ impl Session<'_> {
 
     /// The window finds the way by the ssh that it sees here, and not by what was printed, which any file may have.
     fn pass_on(&mut self, token: String) {
+        let front = self.in_front();
         let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some() && client.speaks(COMING))
         else {
             return;
         };
-        let front = tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok());
         let is_ssh = |process: &u32| sofya_kernel::program(*process).is_some_and(|program| program.ends_with("ssh"));
         let ssh = front.and_then(|front| sofya_kernel::members(front).into_iter().find(is_ssh));
         window.mention(&Reply::Asks { token, ssh: ssh.and_then(sofya_kernel::arguments) });
@@ -400,11 +406,11 @@ impl Session<'_> {
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
             () if typing.awaited && self.turn.is_running() => Some(BUSY.into()),
-            () if typing.awaited && !self.turn.will_tell() => Some(SILENT.to_owned()),
+            () if typing.awaited && !self.turn.will_tell() => Some(self.why_silent(SILENT).to_owned()),
             () => None,
         };
         if let Some(trouble) = trouble {
-            return Ok(Progress::Done(Reply::Failed(trouble)));
+            return Ok(Progress::Done(Reply::Failed(format!("nothing was typed: {trouble}"))));
         }
         if typing.patience.is_none() && self.is_only_an_enter(&typing.steps)? && self.has_a_line_to_send(now)? {
             return Ok(Progress::Done(Reply::Held));
@@ -515,7 +521,7 @@ impl Session<'_> {
                 Verdict::Later(left) => Ok(Progress::Going(Errand::Wait(until, next), left)),
                 Verdict::Open => Ok(Progress::Going(Errand::Wait(until, next), None)),
                 Verdict::Untold => {
-                    let why = if self.turn.reports().is_empty() { SILENT } else { UNHEARD };
+                    let why = if self.turn.reports().is_empty() { self.why_silent(SILENT) } else { UNHEARD };
                     Ok(Progress::Done(Reply::Failed(why.into())))
                 }
             },
@@ -542,14 +548,26 @@ impl Session<'_> {
             None if self.terminal.active_screen()? == Screen::Alternate && wanted.part == Part::Output => {
                 Reply::Failed("a program has the whole screen, and not a command's output".into())
             }
-            None => Reply::Failed("the shell there didn't mark where a command's output begins".into()),
+            None if self.turn.runs == Runs::Command => Reply::Failed(ONLY.into()),
+            None => Reply::Failed(self.why_silent(UNMARKED).into()),
         })
+    }
+
+    /// This, or what to do about it where the shell is a bash, which only its user can have say more.
+    fn why_silent(&self, why: &'static str) -> &'static str {
+        let program = self.in_front().and_then(sofya_kernel::program);
+        let is_bash = self.turn.runs != Runs::Command && program.is_some_and(|program| program.ends_with("bash"));
+        if is_bash { BASH } else { why }
+    }
+
+    /// The program that has the keys.
+    fn in_front(&self) -> Option<u32> {
+        tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok())
     }
 
     /// Whether whoever asks is the program in front here, or a part of it.
     fn is_in_front(&self, client: &Client) -> bool {
-        let front = tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok());
-        let front = front.map_or_default(sofya_kernel::members);
+        let front = self.in_front().map_or_default(sofya_kernel::members);
         sofya_kernel::peer(&client.stream).is_some_and(|peer| front.contains(&peer))
     }
 

@@ -51,6 +51,13 @@ mod tests {
     use crate::COMMANDS;
 
     #[test]
+    fn the_lines_for_bash_are_those_of_the_docs() {
+        let docs = include_str!("../../docs/using.md");
+        let ours: Vec<_> = USAGE.lines().map(str::trim_start).filter(|line| line.starts_with("PS")).collect();
+        assert!(ours.len() == 2 && docs.contains(&format!("\n{}\n", ours.join("\n"))), "{ours:?}");
+    }
+
+    #[test]
     fn each_command_has_lines_of_its_own() {
         for (long, short, _) in COMMANDS {
             let said = about(long);

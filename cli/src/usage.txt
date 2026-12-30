@@ -44,13 +44,19 @@ new-window adds one to the session where it's typed, or to that of -t. While ls 
 
 WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
 session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
-A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys),
-and found when TEXT came.
-The codes are 0, 1 for what failed, here or in what a wait was for (so for error, blocked, and all but ended 0), 2 for a wrong usage,
+A .0 after a window, as tmux has for a pane, changes nothing.
+A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY, and found when TEXT came. Without a --timeout it lasts as long
+as the work does. blocked is for a program that says itself that it asks something, as Claude Code does: answer with send-keys. One that
+only reads, as read, less or an editor, is a command that still runs.
+The codes are 0, 1 for what failed, here or in what a wait was for (error, blocked, or ended with anything but 0), 2 for a wrong usage,
 3 if somebody was typing there or in a menu, and 124 when the time is up, or when the program there doesn't read what you type.
 A line that somebody left begun there is theirs, so don't erase it: what you type waits 10 seconds for them, and ends with 3, and an
 Enter that would send it ends with 3 at once. In Claude Code, send-keys -t WINDOW C-s sets a draft aside, and it comes back once your
 message is sent. In a shell, use a new-window.
 With -d nothing is shown, nor when a program in a window here opens it with no terminal to type in. Without a COMMAND the window sleeps until somebody uses it.
 A COMMAND of one word goes to your shell as it is, and few variables go with it: -e adds one.
+bash says when a command is done, for type, wait-window and capture-pane --output, only with these two lines at the end of ~/.bashrc
+(version 4.4 or newer; zsh and fish 4 need nothing):
+  PS0='\e]133;C\a'
+  PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
 The beginning of a command is enough when no other has it: sofya a -t notes. One that ends a shell wants -t then.

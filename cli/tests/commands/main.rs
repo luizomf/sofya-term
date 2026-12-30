@@ -349,7 +349,7 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
 fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     let home = Home::new("last");
     let shown = |pane, line: &[&str]| home.by_hand(pane, line);
-    assert_eq!(shown(None, &["a"]), (1, "sofya: there are no sessions".into()));
+    assert_eq!(shown(None, &["a"]), (1, "sofya: there's no session yet: new-session begins one".into()));
     home.run(&["new", "-d", "-s", "a"]).unwrap();
     assert_eq!(shown(Some(1), &["a"]), (1, "sofya: a is the only session".into()));
     home.run(&["neww", "-d", "-t", "a"]).unwrap();
@@ -486,7 +486,10 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         (&["list-windows", "-t", "abc", "-x"], 2, "sofya: list-windows doesn't know -x; "),
         (&["list-windows", "-F", "#{pane_sync}"], 2, "sofya: "),
         (&["split-window", "-t", "abc"], 2, "sofya: "),
-        (&["wait-for", "built"], 2, "sofya: wait-for: nobody has to signal here: wait-window"),
+        (&["wait-for", "built"], 2, "sofya: there's no wait-for here: wait-window"),
+        (&["kill-window", "-t", ""], 2, "sofya: -t takes a window, as %17, and is empty"),
+        (&["type", "-t", "--enter", "x"], 2, "sofya: -t takes a window, as %17, and --enter came instead"),
+        (&["kill-window", "-t", ":x"], 1, "sofya: :x is for the session where it's typed"),
         (&["wait-window", "-t", "abc", "--quiet", "2"], 2, "sofya: there's no --quiet"),
         (&["display-message", "-t", "abc", "hi"], 2, "sofya: display-message shows nothing in a window"),
         (&["type", "x"], 2, "sofya: "),
@@ -670,6 +673,20 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
 }
 
+/// tmux's own, for whoever knows that.
+#[test]
+fn a_command_that_only_tmux_has_is_said_to_be_missing_with_what_there_is() {
+    let home = Home::new("tmux");
+    let refused = |line: &[&str]| home.run(line).unwrap_err();
+    let (code, why) = refused(&["bind-key", "x", "kill-window"]);
+    assert_eq!((code, &*why), (2, "sofya: there's no bind-key here; sofya --help lists what there is"));
+    let (code, why) = refused(&["move-window", "-t", "3"]);
+    assert!(
+        code == 2 && why.starts_with("sofya: there's no move-window here: ") && why.contains("swap-window"),
+        "{why}"
+    );
+}
+
 /// As in a container, where nobody logged in.
 #[test]
 fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
@@ -682,6 +699,27 @@ fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
     let said = home.file("shell");
     let [name, runs] = said.lines().collect::<Vec<_>>()[..] else { panic!("{said}") };
     assert!(name == shell && runs.trim_start_matches('-').starts_with(&shell), "{said}");
+}
+
+/// Whoever is refused knows whether something went there, and what to do.
+#[test]
+fn what_a_window_cannot_tell_is_said_with_the_way_out() {
+    let home = Home::new("way-out");
+    let mut command = home.command(None, &["new", "-dP", "-F", "#{pane_id}", "-s", "bash"]);
+    finish(command.env("SHELL", "/bin/bash"));
+    let mut wake = home.command(None, &["type", "-t", "bash", "--enter", "--no-wait", "echo it-$((6 * 7))"]);
+    finish(wake.env("SHELL", "/bin/bash"));
+    assert_eq!(home.run(&["wait-window", "-t", "bash", "--text", "it-42"]).unwrap(), "found");
+    let refused = |line: &[&str]| home.run(line).unwrap_err().1;
+    let why = refused(&["type", "-t", "bash", "--enter", "echo no-$((6 * 7))"]);
+    assert!(why.starts_with("sofya: nothing was typed: bash there ") && why.contains("~/.bashrc"), "{why}");
+    let why = refused(&["capture-pane", "-t", "bash", "--output"]);
+    assert!(why.contains("~/.bashrc"), "{why}");
+    assert!(!home.run(&["capture-pane", "-t", "bash"]).unwrap().contains("no-"));
+    home.run(&["new", "-d", "-s", "serves", "echo ready; sleep 60"]).unwrap();
+    home.run(&["wait-window", "-t", "serves", "--text", "ready"]).unwrap();
+    let why = refused(&["capture-pane", "-t", "serves", "--output"]);
+    assert!(why.contains("capture-pane -S -"), "{why}");
 }
 
 /// Or `sofya type … 'just test' && git push` would push what is broken.

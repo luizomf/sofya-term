@@ -349,7 +349,7 @@ Keep the `%17`. It never changes and is never used again, while `notes:2` is ano
 | `ended 1` | the command ended with this exit code |
 | `idle` | the shell is at its prompt |
 | `done` | an agent finished its turn, and what it left in the background |
-| `blocked permission approve …` | a program asks something. Look, and answer with `send-keys` |
+| `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |
 
@@ -380,7 +380,7 @@ PS0='\e]133;C\a'
 PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
 ```
 
-Without it, `type --enter` types nothing and says so. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
+Without it, `type --enter` types nothing and says so, and `sofya --help` has these lines too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this: `wait-window` says how it ended, for a day.
 
 ### When you're typing there too

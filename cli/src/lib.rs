@@ -91,6 +91,8 @@ pub enum Outcome {
 enum Failure {
     /// It wasn't asked right.
     Usage(String),
+    /// There's no such command.
+    Unknown(String),
     /// It couldn't be done.
     Other(String),
     /// What was waited for ended badly, as its words said already.
@@ -159,26 +161,59 @@ const COMMANDS: [(&str, &str, Command); 25] = [
     ("relay", "", relay),
 ];
 
-/// What tmux has and Sofya does otherwise, for the fingers and the agents that know it from there.
-const OTHERS: [(&[&str], &str); 8] = [
-    (&["wait-for"], "nobody has to signal here: wait-window waits until a window is done, and says how that went"),
-    (&["split-window", "splitw"], "there are no splits here: new-window opens another window"),
+/// What tmux has and Sofya hasn't, for the fingers and the agents that know it from there, with what there is instead.
+const OTHERS: [(&[&str], &str); 12] = [
+    (&["wait-for"], "wait-window waits until a window is done, and says how that went"),
+    (&["split-window", "splitw"], "there are no splits, and new-window opens another window"),
     (
-        &["select-window", "selectw", "select-pane", "selectp", "next-window", "next", "previous-window", "prev"],
-        "attach -t WINDOW goes to one, for a person: -t alone is enough for any other command",
+        &[
+            "select-window",
+            "selectw",
+            "select-pane",
+            "selectp",
+            "next-window",
+            "next",
+            "previous-window",
+            "prev",
+            "last-window",
+            "last",
+            "find-window",
+            "findw",
+            "choose-tree",
+        ],
+        "every other command takes the window by -t, with no need to go there; for a person, attach -t WINDOW shows one",
     ),
     (
         &["paste-buffer", "pasteb", "load-buffer", "loadb", "set-buffer", "setb"],
-        "there are no buffers here: type takes a text of any size from its input, as in: sofya type -t %17 < FILE",
+        "type takes a text of any size from its input, as in: sofya type -t %17 < FILE",
     ),
     (&["pipe-pane", "pipep"], "capture-pane -S - says all that a window printed"),
-    (&["move-window", "movew"], "swap-window has two of a session change places: sofya swap-window -s 4 -t 2"),
-    (&["kill-server"], "each window has a server of its own: kill-window or kill-session"),
+    (
+        &["move-window", "movew"],
+        "a window stays in its session, and swap-window -s 4 -t 2 has two of them change places",
+    ),
+    (&["kill-server"], "each window has a server of its own, and kill-window or kill-session ends it"),
+    (&["start-server", "start"], "each window has a server of its own, which begins with it"),
     (&["resize-pane", "resizep", "resize-window", "resizew"], "a window has the size of the tab that shows it"),
+    (&["detach-client", "detach"], "Control B d leaves a window that shows in another terminal"),
+    (&["list-clients", "lsc"], "list-sessions says which sessions somebody sees"),
+    (&["set-environment", "setenv"], "new-window -e NAME=VALUE gives one to a window"),
 ];
 
+/// The rest of what tmux has. A person or an agent that types one learns that it isn't here, and not that it was misspelt.
+const MISSING: &str = "
+bind-key bind break-pane breakp choose-buffer choose-client clear-history clearhist clear-prompt-history clearphist
+clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete-buffer deleteb display-menu menu
+display-panes displayp display-popup popup if-shell if join-pane joinp last-pane lastp link-window linkw list-buffers
+lsb list-commands lscm lock-client lockc lock-server lock lock-session locks move-pane movep next-layout nextl
+previous-layout prevl refresh-client refresh rotate-window rotatew run-shell run save-buffer saveb select-layout selectl
+send-prefix server-access set-hook set-option set set-window-option setw show-buffer showb show-environment showenv
+show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
+source suspend-client suspendc swap-pane swapp unbind-key unbind unlink-window unlinkw";
+
 fn elsewhere(name: &OsStr) -> Option<&'static str> {
-    OTHERS.iter().find(|(names, _)| names.iter().any(|one| *one == name)).map(|(_, why)| *why)
+    let instead = OTHERS.iter().find(|(names, _)| names.iter().any(|one| *one == name)).map(|(_, why)| *why);
+    instead.or_else(|| MISSING.split_whitespace().any(|one| one == name).then_some(""))
 }
 
 /// The command with this name, or with this short one, or else those whose name begins so.
@@ -194,9 +229,9 @@ fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
 /// The only one with this name.
 fn named(name: &OsStr) -> Result<&'static (&'static str, &'static str, Command), Failure> {
     match name.to_str().map_or_default(commands).as_slice() {
-        [] => Err(Failure::Usage(elsewhere(name).map_or_else(
-            || format!("unknown command {}", name.display()),
-            |why| format!("{}: {why}", name.display()),
+        [] => Err(Failure::Unknown(elsewhere(name).map_or_else(
+            || format!("there's no command {}", name.display()),
+            |why| format!("there's no {} here{}{why}", name.display(), if why.is_empty() { "" } else { ": " }),
         ))),
         [one] => Ok(one),
         several => {
@@ -354,6 +389,10 @@ fn fail(failure: Failure, help: &str) -> Outcome {
             eprintln!("sofya: {why}; {help} says how");
             Outcome::Over(ExitCode::from(2))
         }
+        Failure::Unknown(why) => {
+            eprintln!("sofya: {why}; sofya --help lists what there is");
+            Outcome::Over(ExitCode::from(2))
+        }
         Failure::Other(why) => {
             eprintln!("sofya: {why}");
             Outcome::Over(ExitCode::FAILURE)
@@ -505,6 +544,9 @@ fn is_inside(list: &List) -> bool {
     env::var_os("SOFYA_LIST").is_some_and(same)
 }
 
+/// What to do where Sofya was just installed.
+const NONE: &str = "there's no session yet: new-session begins one";
+
 /// Whether there's no session, as far as `ls` shows.
 fn has_none(panes: &[Pane]) -> bool {
     panes.iter().all(|pane| pane.covered)
@@ -513,7 +555,7 @@ fn has_none(panes: &[Pane]) -> bool {
 /// Somebody has to say which window it is, and no `-t` can while `ls` shows none.
 fn unsaid(panes: &[Pane], why: &str) -> Failure {
     if has_none(panes) {
-        return "there's no session yet: new-session begins one".to_owned().into();
+        return NONE.to_owned().into();
     }
     Failure::Usage(why.into())
 }
@@ -807,7 +849,7 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     let session = if let Some(target) = given.text('t').map_err(Failure::Usage)? {
         only_session(target, own.is_some())
     } else {
-        let none = || own.map_or_else(|| "there are no sessions".into(), |own| format!("{own} is the only session"));
+        let none = || own.map_or_else(|| NONE.into(), |own| format!("{own} is the only session"));
         Some(last_session(&panes, own).ok_or_else(none)?)
     };
     let entry = session.and_then(|name| entry(&panes, name, |pane| list.is_awake(pane)));
@@ -939,8 +981,10 @@ mod tests {
     fn whoever_comes_from_tmux_is_told_what_there_is_instead() {
         for (names, why) in OTHERS {
             assert!(names.iter().all(|name| elsewhere(name.as_ref()) == Some(why)), "{names:?}");
+            let has = |name: &&&str| COMMANDS.iter().any(|(long, short, _)| [long, short].contains(name));
+            assert_eq!(names.iter().find(has), None, "it's here");
             let ours = COMMANDS.iter().any(|(long, ..)| why.contains(long)) || why.contains("attach -t");
-            assert!(ours || names[0] == "resize-pane", "{names:?}: {why}");
+            assert!(ours || ["resize-pane", "start-server", "detach-client"].contains(&names[0]), "{names:?}: {why}");
         }
         assert!(elsewhere("movew".as_ref()).unwrap().contains("swap-window"));
     }

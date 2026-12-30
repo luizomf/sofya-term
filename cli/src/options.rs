@@ -62,7 +62,11 @@ impl Given {
                 } else if valued.contains(letter) {
                     let here = letters.get(at + letter.len_utf8()..).filter(|rest| !rest.is_empty());
                     let value = here.map(OsString::from).or_else(|| arguments.next().cloned());
-                    given.set.push((letter, Some(value.ok_or_else(|| format!("-{letter} needs a value"))?)));
+                    let value = value.ok_or_else(|| format!("-{letter} needs a value"))?;
+                    if letter == 't' {
+                        check_target(&value)?;
+                    }
+                    given.set.push((letter, Some(value)));
                     break;
                 } else {
                     return Err(format!("{command} doesn't know -{letter}"));
@@ -104,6 +108,19 @@ impl Given {
     }
 }
 
+/// A script whose variable is empty says no window, or the option that comes next.
+fn check_target(value: &OsStr) -> Result<(), String> {
+    let value = value.as_bytes();
+    if value.is_empty() {
+        return Err("-t takes a window, as %17, and is empty, as from a variable that isn't set".into());
+    }
+    if value.starts_with(b"--") {
+        let value = OsStr::from_bytes(value).display();
+        return Err(format!("-t takes a window, as %17, and {value} came instead, as after a variable that isn't set"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +128,14 @@ mod tests {
     fn parse(line: &str) -> Result<Given, String> {
         let words: Vec<_> = line.split(' ').map(OsString::from).collect();
         Given::parse("new", &words, "dP", "tn")
+    }
+
+    #[test]
+    fn a_window_that_was_left_empty_is_said_to_be() {
+        for line in ["-d -t ", "-t --enter x", "-dt --enter"] {
+            assert!(parse(line).unwrap_err().ends_with("a variable that isn't set"), "{line}");
+        }
+        assert_eq!(parse("-n ").unwrap().text('n'), Ok(Some("")), "a name may be");
     }
 
     #[test]
