@@ -11,6 +11,8 @@ const NOT_FOUND: [&str; 2] = ["command not found", "comando não encontrado"];
 /// The shell knows of none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
+    /// See `Typed::is_alone`.
+    pub is_alone: bool,
     /// None if the prompt where it was typed says nothing like that.
     pub prompt: Option<Prompt>,
 }
@@ -49,8 +51,8 @@ fn is_refusal(line: &str) -> bool {
 }
 
 /// What the shell said since there were so `many` of those, if it did.
-pub fn missing(frame: &Frame, many: usize) -> Option<Missing> {
-    (refusals(frame) > many).then(|| Missing { prompt: prompt(frame) })
+pub fn missing(frame: &Frame, many: usize, is_alone: bool) -> Option<Missing> {
+    (refusals(frame) > many).then(|| Missing { is_alone, prompt: prompt(frame) })
 }
 
 /// The one where it was typed, which may have a row of its own above, as that of many themes.

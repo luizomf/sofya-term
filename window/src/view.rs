@@ -245,7 +245,7 @@ impl View {
         if self.there.is_some() || self.program() != Some("ssh") || self.alternate == Some(true) {
             return None;
         }
-        let missing = missing(&look(&self.frame), before)?;
+        let missing = missing(&look(&self.frame), before, self.typed.is_alone())?;
         self.refusals = None;
         self.was_asked().then_some(missing)
     }

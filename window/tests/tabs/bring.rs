@@ -11,7 +11,7 @@ use super::{
 const LONGEST: Duration = Duration::from_secs(60);
 
 /// With a machine that says it's a Linux one, and has none of it. What the app brings is what the tests run.
-fn open(name: &str) -> (App, Machine) {
+pub fn open(name: &str) -> (App, Machine) {
     let (mut app, mut machines) = App::with_machines(name, &["box"]);
     let kits = app.folder.join("kits");
     let bin = app.folder.join("far/bin");
@@ -55,7 +55,7 @@ fn open(name: &str) -> (App, Machine) {
 }
 
 impl App {
-    fn says_yes(&self, yes: bool) {
+    pub(super) fn says_yes(&self, yes: bool) {
         let leave = self.folder.join("leave");
         if yes {
             fs::write(leave, "").unwrap();
@@ -65,7 +65,7 @@ impl App {
         let _ = fs::remove_file(self.folder.join("asked"));
     }
 
-    fn until_asked(&self) {
+    pub(super) fn until_asked(&self) {
         let asked = || fs::read_to_string(self.folder.join("asked")).unwrap_or_default();
         let shows = || {
             let mut line = Command::new(SOFYA);
@@ -75,7 +75,7 @@ impl App {
         until("it asks", || asked() == "Put Sofya on box?", shows);
     }
 
-    fn ssh_to(&mut self, there: &Machine) {
+    pub(super) fn ssh_to(&mut self, there: &Machine) {
         let machines = self.folder.join("far");
         self.say(&format!("text FAR={0} {0}/bin/ssh box", machines.display()));
         assert_eq!(self.place(), there.home());

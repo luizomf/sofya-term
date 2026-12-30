@@ -30,11 +30,12 @@ pub(super) const fn may_offer(wait: &Wait) -> bool {
 
 impl App {
     /// Somebody typed `sofya` in this window, at the end of an ssh, and the shell there knows of none. It may still be there,
-    /// out of what that shell looks through.
+    /// out of what that shell looks through. A line that has it do something, as `sofya ls`, isn't done by going there: that
+    /// one ends at what the shell said.
     pub(super) fn come_to_nobody(&mut self, events: &ActiveEventLoop, from: u32, missing: Missing) -> Outcome<()> {
         let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.pane.number == from);
         let ssh = view.and_then(View::front).and_then(sofya_kernel::arguments);
-        let Some(ssh) = ssh.filter(|ssh| Hop::of(ssh).is_some()) else { return Ok(()) };
+        let Some(ssh) = ssh.filter(|ssh| missing.is_alone && Hop::of(ssh).is_some()) else { return Ok(()) };
         self.come(events, from, Word::Nobody(missing), Some(&ssh))
     }
 

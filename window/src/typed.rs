@@ -25,11 +25,13 @@ pub struct Typed {
     named: Option<(Instant, Option<u32>)>,
     /// The last key is a part of something longer, as a letter is.
     goes_on: bool,
+    /// That line asked for a window there, and for nothing that only a `sofya` can do.
+    is_alone: bool,
 }
 
 impl Default for Typed {
     fn default() -> Self {
-        Self { line: Some(String::new()), named: None, goes_on: false }
+        Self { line: Some(String::new()), named: None, is_alone: false, goes_on: false }
     }
 }
 
@@ -58,6 +60,12 @@ impl Typed {
         self.goes_on
     }
 
+    /// Whether the last of those lines asked for a window there, as `sofya` alone does. The others, such as `sofya ls`, have
+    /// something else to do, which one that isn't there does nothing of.
+    pub const fn is_alone(&self) -> bool {
+        self.is_alone
+    }
+
     fn add(&mut self, text: &str) {
         if let Some(line) = &mut self.line {
             line.push_str(text);
@@ -71,7 +79,10 @@ impl Typed {
         let is_plain = !key.ctrl && !key.alt;
         match key.code.as_str() {
             "Enter" | "NumpadEnter" => {
-                if self.line.replace(String::new()).is_some_and(|line| names(&line)) {
+                let line = self.line.replace(String::new());
+                let mut asked = line.iter().flat_map(|line| given_in(line)).peekable();
+                if asked.peek().is_some() {
+                    self.is_alone = asked.all(|words| sofya_cli::goes_to_last(&words));
                     self.named = Some((now, front()));
                     return true;
                 }
@@ -129,11 +140,14 @@ fn is_held(code: &str) -> bool {
     ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|held| code.starts_with(held))
 }
 
-/// Whether a line runs the command, as a shell would read it: the first word of one of its parts.
-fn names(line: &str) -> bool {
-    let runs =
-        |part: &str| part.split_whitespace().next().and_then(|word| Path::new(word).file_name()) == Some(NAME.as_ref());
-    line.split(|one| ";&|()".contains(one)).any(runs)
+/// The words that a line gives to the command each time that it runs it, as a shell would read it: it's the first word of one of
+/// its parts.
+fn given_in(line: &str) -> impl Iterator<Item = Vec<&str>> {
+    line.split(|one| ";&|()".contains(one)).filter_map(|part| {
+        let mut words = part.split_whitespace();
+        let name = Path::new(words.next()?).file_name()?;
+        (name == NAME).then(|| words.collect())
+    })
 }
 
 #[cfg(test)]
@@ -249,6 +263,25 @@ mod tests {
         let up = changed("Enter", |key| key.action = Action::Release);
         for request in [key("KeyJ", Some("j"), false), Request::Paste("ls\n".into()), up] {
             assert!(!runs(&request), "{request:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_with_something_else_to_do_asks_for_no_window() {
+        let is_alone = |line: &str| {
+            let mut typed = Typed::default();
+            for request in [letters(line), vec![key("Enter", None, false)]].iter().flatten() {
+                typed.note(request, Instant::now(), || Some(7));
+            }
+            typed.is_alone()
+        };
+        for line in ["sofya", "cd deep; sofya", "~/.local/bin/sofya", "sofya a", "sofya attach"] {
+            assert!(is_alone(line), "{line}");
+        }
+        for line in
+            ["sofya ls", "sofya lsw -a", "sofya kill-session -t home", "sofya attach -t notes", "sofya; sofya ls"]
+        {
+            assert!(!is_alone(line), "{line}");
         }
     }
 

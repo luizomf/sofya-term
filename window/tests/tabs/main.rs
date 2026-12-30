@@ -23,6 +23,7 @@ mod output;
 mod pages;
 mod refused;
 mod respawn;
+mod said;
 mod trust;
 mod waits;
 

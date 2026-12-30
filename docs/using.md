@@ -292,7 +292,7 @@ it began with. [What that yes means](permissions.md#sofya-on-another-machine).
 - If you went on with something else before the app could ask, it doesn't: a notification says that there's no Sofya there, and you go there again
   for the question. It may still come just as you type, so Enter is a no, as Escape is, and no key is a yes: that takes a click. On Linux keys go from
   one button to the next, so there you write `install` in the box, and whatever else is in it is a no.
-- It comes when you typed `sofya` in an ssh of a tab of here, letter by letter, and the shell there knows of none. A paste or a line of the
+- It comes when you typed `sofya` alone in an ssh of a tab of here, letter by letter, and the shell there knows of none. A paste or a line of the
   history doesn't count, as [below](#where-you-typed-it).
 - The app goes there by itself, by the same ssh, to look and to put it there. That takes a key, as nobody would see a question for a password. Where
   ssh wants a password, `sofya --host studio install` puts it there with no question from the app, and asks for the password in your terminal. It's also what a
@@ -304,8 +304,9 @@ it began with. [What that yes means](permissions.md#sofya-on-another-machine).
   `rm -rf ~/.local/bin/sofya ~/.local/bin/sofya-server ~/.local/share/sofya ~/.local/state/sofya`
 - One that came another way, as with a package, or that somebody changed, stays as it is: update it as you installed it. On a Mac it's the app that
   has to be there.
-- What you left there is in `sofya ls`, typed there or as `sofya --host studio ls`. As root on some systems, such as Debian and Alpine, or in a shell that
-  was open before, `~/.local/bin` isn't in the `PATH`: there it's `~/.local/bin/sofya`. The app finds it all the same.
+- What you left there is in `sofya --host studio ls`, typed here, or in `sofya ls`, typed there. As root on some systems, such as Debian and Alpine, or in
+  a shell that was open before, such as that of the ssh where you said yes, `~/.local/bin` isn't in the `PATH`. There `sofya` alone, or `sofya a`, takes
+  you back all the same, since the app finds it. Any other line ends at the shell's own "command not found", and does nothing: write `~/.local/bin/sofya ls`.
 
 `--host` runs a command on another machine, which has its own sessions:
 

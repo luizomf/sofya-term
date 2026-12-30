@@ -287,6 +287,16 @@ pub fn is_called_from_afar() -> bool {
     is_from_afar() && io::stdin().is_terminal() && io::stdout().is_terminal()
 }
 
+/// Whether these words after `sofya` ask for the last window where somebody was, whichever that is, and for nothing else.
+#[must_use]
+pub fn goes_to_last(words: &[&str]) -> bool {
+    match words {
+        [] => true,
+        [name] => matches!(commands(name).as_slice(), [("attach-session", ..)]),
+        _ => false,
+    }
+}
+
 /// Has the window that shows this terminal come here, to this pane or to where somebody was last. None if it's no window of
 /// Sofya.
 #[must_use]
