@@ -3,6 +3,7 @@
 //! `just test-far` prepares all that.
 
 mod bare;
+mod lost;
 mod printed;
 mod restart;
 
