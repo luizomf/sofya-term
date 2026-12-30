@@ -3,6 +3,7 @@
 use std::{
     ffi::OsString,
     io::{self, BufRead, BufReader, Read as _, Write as _},
+    iter,
     process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -40,9 +41,31 @@ pub fn longest_wait(way: &[Hop]) -> Duration {
 }
 
 /// Has a shell there run the script, which comes in, and isn't on the line: csh takes no line break between quotes. dd reads no byte
-/// more than that.
+/// more than that. When something there read the first of it, the rest would do anything: it runs whole or not at all.
 fn line() -> String {
-    format!("eval \"$(dd bs=1 count={} 2> /dev/null)\"", SCRIPT.len())
+    let script = script();
+    let (size, sum) = (script.len(), cksum(script.as_bytes()));
+    format!(
+        "script=\"$(dd bs=1 count={size} 2> /dev/null)\"; \
+         if [ \"$(printf %s \"$script\" | cksum)\" = \"{sum} {size}\" ]; then eval \"$script\"; \
+         else echo \"A file that the shell there runs first, such as ~/.bashrc, read what was for Sofya\" >&2; exit 1; fi"
+    )
+}
+
+/// A shell takes the line breaks from the end of what it keeps.
+fn script() -> &'static str {
+    SCRIPT.trim_end()
+}
+
+/// What `cksum` says of this, on any system that has POSIX's programs.
+fn cksum(bytes: &[u8]) -> u32 {
+    let size = iter::successors(Some(bytes.len()), |left| Some(left >> 8)).take_while(|left| *left > 0);
+    let size = size.map(|left| left.to_le_bytes()[0]);
+    let add = |sum: u32, byte: u8| {
+        let first = sum ^ u32::from(byte) << 24;
+        (0..8).fold(first, |sum, _| if sum >> 31 == 1 { sum << 1 ^ 0x04c1_1db7 } else { sum << 1 })
+    };
+    !bytes.iter().copied().chain(size).fold(0, add)
 }
 
 /// The first line that says which machine it is. A shell may say something of its own before.
@@ -69,33 +92,35 @@ pub struct Visit {
 }
 
 impl Visit {
-    /// `more` and `first` are as in `ssh`.
-    pub fn begin(way: &[Hop], more: &[OsString], first: &[OsString]) -> Result<Self, String> {
+    /// `more` and `first` are as in `ssh`. When nothing goes there after the script, whoever waits for more there hears that at once.
+    pub fn begin(way: &[Hop], more: &[OsString], first: &[OsString], gives: bool) -> Result<Self, String> {
         let mut runs = OsString::from("exec sh -c ");
         runs.push(quote(line().as_ref()));
         let mut ssh = through(way, more, first, runs);
         if more.is_empty() {
             // A person who typed this reads what ssh says, and may have to answer, in their own time.
-            return Self::of(ssh.stderr(Stdio::inherit()), None);
+            return Self::of(ssh.stderr(Stdio::inherit()), None, gives);
         }
-        Self::of(ssh.stderr(Stdio::piped()), Some(longest_wait(way)))
+        Self::of(ssh.stderr(Stdio::piped()), Some(longest_wait(way)), gives)
     }
 
     /// Runs this, which gets there.
-    fn of(ssh: &mut Command, limit: Option<Duration>) -> Result<Self, String> {
+    fn of(ssh: &mut Command, limit: Option<Duration>, gives: bool) -> Result<Self, String> {
         let mut child = sofya_kernel::start(ssh.stdin(Stdio::piped()).stdout(Stdio::piped()))
             .map_err(|error| format!("ssh: {error}"))?;
         let (to, from) = (child.stdin.take(), child.stdout.take());
         let errors = child.stderr.take().map(overhear);
-        let mut visit = Self { ssh: Mutex::new(child), to, errors, there: None };
-        let (to, from) = visit.to.as_mut().zip(from).ok_or("ssh has no pipes")?;
+        let mut visit = Self { ssh: Mutex::new(child), to: None, errors, there: None };
+        let (mut to, from) = to.zip(from).ok_or("ssh has no pipes")?;
         let hears = || {
-            let _ = to.write_all(SCRIPT.as_bytes()); // it fails when there's no way, which ssh says
-            hear(BufReader::new(from))
+            let _ = to.write_all(script().as_bytes()); // it fails when there's no way, which ssh says
+            let to = gives.then_some(to);
+            (hear(BufReader::new(from)), to)
         };
-        let there = within(&visit.ssh, limit, hears).ok_or(
+        let (there, to) = within(&visit.ssh, limit, hears).ok_or(
             "it took too long to answer. A file that its shell runs, such as ~/.bashrc, may be waiting for something",
         )?;
+        visit.to = to;
         visit.there = there.map_err(|error| error.to_string())?;
         Ok(visit)
     }
@@ -208,10 +233,38 @@ mod tests {
     fn a_machine_that_never_answers_is_given_up() {
         for does in ["exec sleep 60", &format!("cat > /dev/null; {}", line()), "echo Welcome; exec sleep 60"] {
             let began = Instant::now();
-            let why = Visit::of(&mut machine(does), Some(SOON)).err().unwrap();
+            let why = Visit::of(&mut machine(does), Some(SOON), true).err().unwrap();
             assert!(why.contains("took too long to answer"), "{does}: {why}");
             assert!((SOON..LATE).contains(&began.elapsed()), "{does}: {:?}", began.elapsed());
         }
+    }
+
+    #[test]
+    fn a_script_that_a_shell_there_read_a_part_of_does_nothing() {
+        for eaten in [1, 2, 700, script().len()] {
+            let eats = format!("dd bs=1 count={eaten} > /dev/null 2>&1; {}", line());
+            let visit = Visit::of(&mut machine(&eats), Some(LATE), false).unwrap();
+            assert_eq!(visit.there, None, "{eaten}");
+            let why = visit.end(LATE, |_| Ok(())).unwrap_err();
+            assert!(why.contains("read what was for Sofya"), "{eaten}: {why}");
+            // With a kit on its way there's more to read, and nothing of that is a script.
+            let visit = Visit::of(&mut machine(&eats), Some(SOON), true);
+            assert!(visit.err().unwrap().contains("took too long"), "{eaten}");
+        }
+    }
+
+    #[test]
+    fn a_sum_is_what_the_program_of_every_system_says() {
+        let long = "sofya\n".repeat(20_000);
+        for text in ["", "a", script(), &long] {
+            let mut sums = Command::new("cksum");
+            let mut sums = sofya_kernel::start(sums.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
+            sums.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            let said = String::from_utf8(sums.wait_with_output().unwrap().stdout).unwrap();
+            let said: Vec<_> = said.split_whitespace().collect();
+            assert_eq!(said, [cksum(text.as_bytes()).to_string(), text.len().to_string()]);
+        }
+        assert!(script().is_ascii(), "or a shell may count it in letters");
     }
 
     /// It answers, and then neither takes what comes nor leaves.
@@ -219,7 +272,7 @@ mod tests {
     fn a_machine_that_never_leaves_is_given_up_with_what_it_does_not_take() {
         let gives = |mut to: ChildStdin| to.write_all(&vec![0; 1 << 22]);
         for given in [true, false] {
-            let visit = Visit::of(&mut machine(&format!("{SAYS}; exec sleep 60")), Some(LATE)).unwrap();
+            let visit = Visit::of(&mut machine(&format!("{SAYS}; exec sleep 60")), Some(LATE), true).unwrap();
             let (process, began) = (lock(&visit.ssh).id(), Instant::now());
             assert!(visit.there.is_some());
             let why = visit.end(SOON, |to| if given { gives(to) } else { Ok(()) }).unwrap_err();
@@ -232,12 +285,12 @@ mod tests {
     #[test]
     fn a_machine_that_never_stops_talking_takes_no_more_room_than_it_may() {
         let floods = "trap '' PIPE; while :; do echo no no no no no no no no; done";
-        let visit = Visit::of(&mut machine(&format!("{SAYS}; exec >&2; {floods}")), Some(LATE)).unwrap();
+        let visit = Visit::of(&mut machine(&format!("{SAYS}; exec >&2; {floods}")), Some(LATE), true).unwrap();
         let said = visit.errors.as_ref().unwrap().recv_timeout(LATE).unwrap();
         assert_eq!(said.len() as u64, LONGEST_NOISE);
         assert!(visit.end(SOON, |_| Ok(())).unwrap_err().contains("took too long"));
 
-        let visit = Visit::of(&mut machine(floods), Some(LATE)).unwrap();
+        let visit = Visit::of(&mut machine(floods), Some(LATE), true).unwrap();
         assert_eq!(visit.there, None);
         assert!(visit.end(SOON, |_| Ok(())).is_err());
     }
@@ -246,11 +299,11 @@ mod tests {
     #[test]
     fn what_a_shell_complains_of_first_holds_nothing_back() {
         let complains = "head -c 300000 /dev/zero | tr '\\0' x >&2";
-        let visit = Visit::of(&mut machine(&format!("{complains}; {}", line())), Some(LATE)).unwrap();
+        let visit = Visit::of(&mut machine(&format!("{complains}; {}", line())), Some(LATE), true).unwrap();
         assert!(visit.there.is_some());
         assert_eq!(visit.end(LATE, |_| Ok(())), Ok(()));
 
-        let visit = Visit::of(&mut machine("echo first >&2; echo ' no room ' >&2; exit 3"), Some(LATE)).unwrap();
+        let visit = Visit::of(&mut machine("echo first >&2; echo ' no room ' >&2; exit 3"), Some(LATE), true).unwrap();
         assert_eq!(visit.end(LATE, |_| Ok(())), Err("no room".into()));
 
         let visit = Visit::of(&mut machine(&format!("{complains}; exit 3")), Some(LATE), true).unwrap();

@@ -181,7 +181,7 @@ impl There {
 /// When there's no way, in words for the user.
 pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
     let host = way.last().map_or_default(Hop::host);
-    let found = Visit::begin(way, more, &[]).and_then(|visit| {
+    let found = Visit::begin(way, more, &[], false).and_then(|visit| {
         let there = visit.there.clone();
         visit.end(TO_LEAVE, |_| Ok(())).and_then(|()| there.ok_or_else(String::new))
     });
@@ -209,7 +209,7 @@ const NO_KITS: &str = "this copy of Sofya came without the programs for other ma
 pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> Result<(There, bool), String> {
     let host = way.last().map_or_default(Hop::host);
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
-    let visit = Visit::begin(way, more, first).map_err(|why| format!("{host}: {why}"))?;
+    let visit = Visit::begin(way, more, first, true).map_err(|why| format!("{host}: {why}"))?;
     let there = visit.there.clone();
     let takes = there.as_ref().map(|there| kits.takes(there, why)).transpose();
     let is_taken = matches!(takes, Ok(Some(true)));
