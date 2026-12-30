@@ -133,6 +133,12 @@ fn at(waits: &[Duration], tries: usize) -> Duration {
     waits.get(tries).or_else(|| waits.last()).copied().unwrap_or_default()
 }
 
+/// How long after a try its user may ask for another. Nobody is banned for logins that go well, and one that got in and still was told no
+/// is none of those: what ran there may be another ssh.
+fn floor(is_in: bool, said: &str, asked: usize) -> Duration {
+    if is_in && !is_refusal(said) { Duration::ZERO } else { at(&FLOORS, asked) }
+}
+
 /// Whether ssh got there and was told no, by its last words. To ask again changes nothing until somebody does something
 /// about it, and counts against the address that asks.
 fn is_refusal(said: &str) -> bool {
@@ -549,6 +555,7 @@ impl Follower {
             vain = if is_in { vain + 1 } else { 0 };
             let refused = refusals.checked_sub(1).or_else(|| vain.checked_sub(WAITS.len() + 1));
             let refused = refused.map(|times| at(&WAITS_REFUSED, times));
+            let floor = floor(is_in, &said, asked);
             // The way out first: a tab has room for little more.
             let said = match refused {
                 Some(wait) => format!("Enter asks again, or wait {} min · {said}", wait.as_secs() / 60),
@@ -576,9 +583,7 @@ impl Follower {
             }
             // Those that wait for the same network come to it each at its time.
             let rested = match refused {
-                // Nobody is banned for logins that go well.
-                Some(wait) if is_in => rest_refused(&self.nudged, wait, Duration::ZERO),
-                Some(wait) => rest_refused(&self.nudged, wait, at(&FLOORS, asked)),
+                Some(wait) => rest_refused(&self.nudged, wait, floor),
                 None => stirs(None, &self.nudged, Some(Instant::now() + at(&WAITS, tries))),
             };
             match rested {
@@ -730,6 +735,14 @@ mod tests {
             "Connection closed by remote host",
         ] {
             assert!(!is_refusal(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_machine_that_lets_its_user_in_may_be_asked_again_at_once_unless_something_said_no() {
+        assert_eq!(floor(true, "there's no Sofya on box", 9), Duration::ZERO);
+        for is_in in [true, false] {
+            assert_eq!(floor(is_in, "box: me@cave: Permission denied (publickey).", 1), FLOORS[1]);
         }
     }
 
