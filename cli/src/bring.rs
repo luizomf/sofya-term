@@ -114,9 +114,10 @@ pub fn can_bring() -> bool {
 }
 
 /// A name as people read it in a question. A machine says what it likes there, and with a blank of another kind, or a letter that shows
-/// nothing, it could be a sentence.
+/// nothing, it could be a sentence. With a `\`, as a domain has before its user, it could be lines: the boxes of Linux make a new
+/// one of `\n`.
 fn plain(name: &str) -> String {
-    let is_of_a_name = |one: &char| one.is_ascii_alphanumeric() || "._-+@\\$".contains(*one);
+    let is_of_a_name = |one: &char| one.is_ascii_alphanumeric() || "._-+@$".contains(*one);
     name.chars().take(LONGEST_NAME).map(|one| if is_of_a_name(&one) { one } else { '?' }).collect()
 }
 
@@ -309,5 +310,8 @@ mod tests {
         assert_eq!([&*hostile.user, &*hostile.name], ["me?there.?Click?Put?It?There?", "b?x"]);
         let of_a_domain = There::read("sofya Linux x86_64 none me@corp.example box /home/me").unwrap();
         assert!(of_a_domain.is_called("me@corp.example", "box"));
+        let lines = There::read("sofya Linux x86_64 none CORP\\me box.\\n\\nWrite.install\\tbelow /home/me").unwrap();
+        assert_eq!([&*lines.user, &*lines.name], ["CORP?me", "box.?n?nWrite.install?tbelow"]);
+        assert!(lines.is_called("CORP\\me", "box"));
     }
 }
