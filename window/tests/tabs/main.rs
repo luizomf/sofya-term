@@ -1443,6 +1443,65 @@ fn a_closed_window_of_the_app_comes_back_with_its_tabs_each_in_its_folder() {
     assert_eq!(folders, [Some(app.folder.clone()), Some(b), Some(c)]);
 }
 
+/// `docs/permissions.md` says that what's typed at a prompt is never written down, and an ssh is typed there.
+#[test]
+fn the_host_of_an_ssh_is_said_and_never_written_down() {
+    const HOST: &str = "anvil-that-nobody-else-has";
+    let mut app = App::open("typed");
+    let ssh = made("ssh.c", "ssh", &[]);
+    app.open_tab();
+    app.until_list("with a row of tabs", &[1, 2]);
+    app.until_the_shell_answers();
+    app.hear_labels();
+    app.say(&format!("text {} me@{HOST}", ssh.display()));
+    app.until_it_says(&format!("ssh {HOST}"));
+    app.pin_panel();
+    app.until_pinned(true);
+    let is_in = |folder: &Path| -> Vec<PathBuf> {
+        let mut folders = vec![folder.to_owned()];
+        let mut found = vec![];
+        while let Some(folder) = folders.pop() {
+            for file in fs::read_dir(folder).unwrap().flatten() {
+                let kind = file.file_type().unwrap();
+                if kind.is_dir() {
+                    folders.push(file.path());
+                } else if file.file_name() != "labels" {
+                    let written = fs::read(file.path()).unwrap_or_default();
+                    found.extend(written.windows(HOST.len()).any(|part| part == HOST.as_bytes()).then(|| file.path()));
+                }
+            }
+        }
+        found
+    };
+    let written = is_in(&app.folder);
+    assert!(written.is_empty(), "while it runs: {written:?}");
+    app.process.kill().unwrap();
+    app.process.wait().unwrap();
+    let written = is_in(&app.folder);
+    assert!(written.is_empty(), "once the app is gone: {written:?}");
+}
+
+#[test]
+fn a_new_window_of_the_app_lists_what_sleeps_if_the_last_one_did() {
+    let mut app = App::open("unfolded");
+    app.until_the_shell_answers();
+    app.run(&["new-session", "-d", "-s", "garden"]);
+    app.until_list("one that sleeps", &[1, 2]);
+    let unfolded = |app: &App| -> Vec<bool> {
+        let saved = fs::read(app.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().map(|window| window["unfolded"].as_bool().unwrap_or_default()).collect()
+    };
+    app.pin_panel();
+    app.until_pinned(true);
+    app.press("119 end", "");
+    app.enter();
+    far::until("it's open", || unfolded(&app) == [true], || format!("{:?}", unfolded(&app)));
+    app.press("45 n", "command");
+    far::until("in the new one too", || unfolded(&app) == [true, true], || format!("{:?}", unfolded(&app)));
+}
+
 #[test]
 fn the_bar_that_looks_for_something_has_the_keyboard_until_its_user_leaves_it() {
     let mut app = App::open("search");
