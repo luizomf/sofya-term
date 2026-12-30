@@ -6,7 +6,10 @@ use std::{
     io::Write,
     net::Shutdown,
     os::unix::net::UnixStream,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
     thread,
     time::Duration,
 };
@@ -23,18 +26,18 @@ pub struct Writer {
     queue: Option<Sender<Vec<u8>>>,
     /// Nothing comes: it only ends, when the thread does. None once it's closed.
     end: Option<Receiver<Infallible>>,
-    stream: UnixStream,
+    stream: Arc<UnixStream>,
 }
 
 impl Writer {
-    pub fn new(mut stream: UnixStream) -> Outcome<Self> {
-        let own = stream.try_clone()?;
+    pub fn new(stream: Arc<UnixStream>) -> Outcome<Self> {
+        let own = Arc::clone(&stream);
         let (queue, messages) = mpsc::channel::<Vec<u8>>();
         let (ends, end) = mpsc::channel();
         thread::Builder::new().name("writer".into()).spawn(move || {
             let _ends = ends;
             // It fails when the server is gone, and the thread that reads is already saying so.
-            let _ = messages.iter().try_for_each(|message| stream.write_all(&message));
+            let _ = messages.iter().try_for_each(|message| (&*stream).write_all(&message));
         })?;
         Ok(Self { queue: Some(queue), end: Some(end), stream: own })
     }
@@ -55,7 +58,7 @@ impl Writer {
             let _ = self.stream.shutdown(Shutdown::Write); // it fails when the server is gone
             return;
         }
-        let Ok(stream) = self.stream.try_clone() else { return };
+        let stream = Arc::clone(&self.stream);
         let cut = move || {
             let _ = end.recv_timeout(PATIENCE);
             let _ = stream.shutdown(Shutdown::Write); // it fails when the server is gone

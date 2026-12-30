@@ -60,7 +60,8 @@ pub enum News {
 
 /// A connection to a server that hears how its shell is, and gets frames while it's attached.
 pub struct Link {
-    stream: UnixStream,
+    /// One file for all of the link: an app may have a hundred of these.
+    stream: Arc<UnixStream>,
     writer: Writer,
     /// The one to speak to its server.
     pub version: u32,
@@ -74,13 +75,14 @@ impl Link {
         frame: &Shared,
         tell: impl Fn(News) + Send + 'static,
     ) -> Outcome<Self> {
-        let writer = Writer::new(stream.try_clone()?)?;
+        let stream = Arc::new(stream);
+        let writer = Writer::new(Arc::clone(&stream))?;
         let link = Self { stream, writer, version };
         link.send(&Request::Hello(version));
         link.send(&Request::Watch);
-        let (stream, frame) = (link.stream.try_clone()?, Arc::clone(frame));
+        let (stream, frame) = (Arc::clone(&link.stream), Arc::clone(frame));
         thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(stream, &frame, &tell).map_err(|error| error.to_string());
+            let news = follow(&stream, &frame, &tell).map_err(|error| error.to_string());
             tell(News::Over(news));
         })?;
         Ok(link)
@@ -112,7 +114,7 @@ impl Drop for Link {
 }
 
 /// Until either side hangs up.
-fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Result<()> {
+fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
@@ -135,7 +137,7 @@ fn follow(mut stream: UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::R
             Some(Reply::Link(link)) => tell(News::Found(link)),
             Some(Reply::Asks { token, ssh }) => tell(News::Asks { token, ssh }),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
-            None if !inbox.fill(&mut stream)? => return Ok(()),
+            None if !inbox.fill(&mut &*stream)? => return Ok(()),
             // Those are for the commands, which ask for them.
             None
             | Some(

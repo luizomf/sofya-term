@@ -305,7 +305,12 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
         match poll(&mut waiting, left.as_ref()) {
             Ok(0) => return Stirred::Late,
             Ok(_) => {}
-            Err(_) => continue,
+            Err(rustix::io::Errno::INTR) => continue,
+            // It has no memory for that now, and would say so again at once.
+            Err(_) => {
+                thread::sleep(MOMENT);
+                continue;
+            }
         }
         if waiting.first().is_some_and(|nudged| nudged.revents().is_empty()) {
             return Stirred::From;
