@@ -361,11 +361,12 @@ impl Agent {
     }
 
     const fn sign(&self) -> Option<Sign> {
-        let is_theirs = self.tells() && matches!(self.owner, Owner::User);
+        // That it works calls nobody, so it's said of one that may be theirs too.
+        let works_for_them = self.tells() && self.may_ask_them();
         match (&self.stop, self.unseen) {
             (Some(Stop::Blocked { .. }), _) if self.tells() && self.may_ask_them() => Some(Sign::Needs),
             (_, Some(Unseen { alone: true, .. })) => Some(Sign::Ended),
-            (None, _) if is_theirs => Some(Sign::Works),
+            (None, _) if works_for_them => Some(Sign::Works),
             _ => None,
         }
     }
@@ -992,6 +993,18 @@ mod tests {
         }
         let mut stage = Stage::found(Activity::Stopped(done()), (Some(true), None));
         assert_eq!((stage.sign(), stage.wait(300).heard()), (None, vec![]), "one from before doesn't say whose it was");
+    }
+
+    /// A server lives as long as its shell, and may be of a build from before it could tell whose the work is.
+    #[test]
+    fn after_a_restart_one_that_works_has_its_mark_whether_or_not_its_server_tells_whose_it_is() {
+        let mut stage = Stage::found(Activity::Working, (Some(true), None));
+        assert_eq!((stage.sign(), stage.wait(300).heard()), (Some(Sign::Works), vec![]));
+        stage.says(done()).wait(9);
+        assert_eq!(stage.sign(), None);
+        assert_eq!(stage.works().sign(), Some(Sign::Works), "what it goes on with by itself, too");
+        let others = (Some(true), Some(Past { by_hand: false, seen: false }));
+        assert_eq!(Stage::found(Activity::Working, others).sign(), None, "it's known to be of somebody else");
     }
 
     /// Where its server doesn't tell whose it was, an answer calls by what the agent says to its user.
