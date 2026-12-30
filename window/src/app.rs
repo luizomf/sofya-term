@@ -405,7 +405,7 @@ impl App {
         let mut back = |tab: &Tab| {
             let before = tab.before.as_ref().filter(|spot| !spot.left);
             let goes = is_alone && (is_only || before.is_some());
-            let awake = |pane| list.is_awake(pane);
+            let awake = |pane| list.is_free(pane);
             // A tab goes on in its own machine, or back to where it came from.
             let machine = far::machine_of_session(&tab.session);
             let is_near = |pane: &&Pane| {
@@ -421,6 +421,11 @@ impl App {
         self.windows.iter_mut().for_each(|window| window.sync(panes, asked, &mut back));
     }
 
+    /// Whether what ends or sleeps may lead there by itself: it's awake, and shows here or nowhere.
+    fn may_lead_to(&self, pane: u32) -> bool {
+        self.tabs().any(|tab| tab.is_here(pane)) && self.list.is_awake(pane) || self.list.is_free(pane)
+    }
+
     /// Goes to where somebody was before this window, which went to sleep. With nothing awake it stays there.
     fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
         let mut panes = self.list.read()?;
@@ -428,7 +433,7 @@ impl App {
         if self.keeper.is_none() {
             panes.retain(|pane| pane.session == slept.session); // another app may show the others
         }
-        let next = back::after_sleep(&panes, &slept, |pane| self.list.is_awake(pane));
+        let next = back::after_sleep(&panes, &slept, |pane| self.may_lead_to(pane));
         next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, slept.number))))
     }
 
@@ -469,7 +474,7 @@ impl App {
             return;
         }
         let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.has(pane.number));
-        if let Some(next) = back::last_awake(panes, is_beside, |pane| self.list.is_awake(pane)) {
+        if let Some(next) = back::last_awake(panes, is_beside, |pane| self.list.is_free(pane)) {
             window.go_to(next.number);
         }
     }
@@ -995,7 +1000,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let shown = window.tab().id;
                 let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.id != shown && tab.has(pane.number));
                 let panes = self.list.read().unwrap_or_default(); // without it, the tab beside this one
-                let next = back::last_awake(&panes, is_beside, |pane| self.list.is_awake(pane));
+                let next = back::last_awake(&panes, is_beside, |pane| self.list.is_free(pane));
                 let closed = window.close(next.map(|pane| pane.number));
                 self.keep_closed(closed);
                 self.settle(events, Ok(()));

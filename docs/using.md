@@ -106,7 +106,7 @@ other key.
 - `sofya new-session -d` starts no shell until somebody uses the window, and `sofya ls` says `1 window, 0 awake`.
 
 When a window sleeps or ends, or you close its tab, you go to the last window you were in that is awake, whatever its session or
-machine. `Ctrl+B` `x` and `&` ask first if something runs there. The commands don't ask.
+machine, unless [another terminal](#in-any-other-terminal) shows it. `Ctrl+B` `x` and `&` ask first if something runs there. The commands don't ask.
 
 `Ctrl+B` `d` leaves the session running and gives you back the prompt where you typed `sofya`. When the shell of that prompt ends, the tab
 closes, as after a tmux that you left. The panel still has the session.

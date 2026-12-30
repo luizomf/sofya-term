@@ -319,6 +319,16 @@ impl Shells {
         machine_of(pane).is_none().then(|| self.here.status_within(pane, patience).ok()).flatten().flatten()
     }
 
+    /// Whether it's awake, and no window shows it, such as `sofya attach` in some terminal where somebody may be typing. It's asked
+    /// only when it last said that one does, since a tab here may have just left it. One of another machine can't be asked, and what
+    /// it said last may be of that tab, so it counts as free.
+    pub fn is_free(&self, pane: u32) -> bool {
+        const MOMENT: Duration = Duration::from_millis(200);
+        let is_shown = |status: Option<Status>| status.is_some_and(|status| status.shown);
+        let is_elsewhere = || is_shown(self.status(pane)) && is_shown(self.status_within(pane, MOMENT));
+        self.is_awake(pane) && !is_elsewhere()
+    }
+
     /// See `List::is_new`. Nobody knows that of one on another machine.
     pub fn is_new(&self, pane: u32) -> bool {
         machine_of(pane).is_none() && self.here.is_new(pane)

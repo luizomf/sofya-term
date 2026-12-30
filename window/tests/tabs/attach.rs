@@ -64,3 +64,55 @@ fn what_is_typed_in_another_terminal_changes_that_one_and_not_the_app() {
     app.until("the tab goes", &["b"], 2);
     app.until_the_shell_answers();
 }
+
+/// Its user may be typing there, or somebody else: what ends or sleeps in the app leads to the last one that nobody shows.
+#[test]
+fn what_ends_in_the_app_takes_no_window_from_another_terminal() {
+    let mut app = App::open("theirs");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.run(&["new", "-d", "-s", "b"]);
+    let mut terminal = Terminal::attach(&app, "b");
+    assert_eq!(terminal.place(&app), "%2");
+    for (name, pane, end) in [("c", 3, "text exit"), ("d", 4, "prefix 7 x")] {
+        app.type_in(&format!("new -s {name}"));
+        app.until("a session", &[name], pane);
+        app.until_the_shell_answers();
+        app.list.visit(2).unwrap(); // somebody just came to it there
+        app.say(end);
+        app.until("back where it was", &[&first], 1);
+        app.until_the_shell_answers();
+        assert_eq!(terminal.place(&app), "%2", "after {end}");
+    }
+}
+
+/// The same, for the tab beside the one that closes: the app stays out of the one that says that it's open elsewhere.
+#[test]
+fn a_tab_that_closes_leads_to_one_that_no_other_terminal_took() {
+    let mut app = App::open("beside");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.open_tab();
+    until("a second tab", || app.shown() == Some(2), || format!("{:?}", app.tabs()));
+    app.until_the_shell_answers();
+    let mut terminal = Terminal::attach(&app, "%1");
+    assert_eq!(terminal.place(&app), "%1");
+    // The last time there's no other tab to go to, and it says who has it.
+    for (pane, end, next) in [(3, "down 13 w command", 2), (4, "text exit", 2), (2, "text exit", 1)] {
+        if pane > 2 {
+            app.open_tab();
+            until("a third tab", || app.shown() == Some(pane), || format!("{:?}", app.tabs()));
+        }
+        app.until_the_shell_answers();
+        app.list.visit(1).unwrap(); // somebody just came to it there
+        let tabs = app.tabs().len();
+        app.say(end);
+        until("a tab less", || app.tabs().len() < tabs, || format!("{:?}", app.tabs()));
+        thread::sleep(Duration::from_millis(500)); // it would have taken it by then
+        assert_eq!((app.shown(), terminal.place(&app)), (Some(next), "%1".into()), "after {end} in {pane}");
+    }
+    app.say("text "); // Enter
+    app.until_the_shell_answers();
+}

@@ -521,7 +521,7 @@ impl TerminalWindow {
     }
 
     /// What there is to do in a window of a session that begins to show. One that sleeps wakes when its user
-    /// went there, and not when they only came to it because another ended.
+    /// went there, and not when they only came to it because another ended. Nor does that take it from another terminal.
     fn enter(&mut self, wakes: bool) {
         // One of another machine has no link until it shows, awake or not.
         let wakes = wakes || self.view().host().is_some() && self.view().is_awake();
@@ -532,7 +532,12 @@ impl TerminalWindow {
             let (list, tell) = (self.list.clone(), teller(&self.proxy));
             self.view_mut().wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         }
-        self.begin_to_show();
+        let pane = self.view().pane.number;
+        if !wakes && self.view().is_elsewhere() && !self.list.is_free(pane) {
+            self.view_mut().lose();
+        } else {
+            self.begin_to_show();
+        }
         self.wheel = [0.0; 2];
         self.last_key = Instant::now(); // so that the cursor shows at once
         self.touched = self.last_key;
