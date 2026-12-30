@@ -120,6 +120,46 @@ is_cut() {
   echo "  $user: nothing is left when $1"
 }
 
+# Two bring one at the same time, and the first gives up: it takes the folders that it made, and the other is whole all the same.
+# Something else has their turn until both wait for it, or it would be by luck.
+one_gives_up() {
+  local before said first second
+  before=$(home "$user" | grep -vx './\.local\(/bin\|/share\|/state\)\{0,1\}')
+  on "$user" 'touch ~/.theirs && exec flock ~ sh -c "while [ -e ~/.theirs ]; do sleep 0.1; done"' &
+  is_taken() { [[ $(on "$user" 'flock -n ~ true; echo $?') == 1 ]]; }
+  until_it is_taken
+  # shellcheck disable=SC2016 # that's for the container
+  wait_there() {
+    [[ $(docker exec $box sh -c 'for one in /proc/[0-9]*; do tr "\0" " " < $one/cmdline; echo; done 2> /dev/null' | grep -cx 'flock 0 ') -eq $1 ]]
+  }
+  sofya "$user" install > /dev/null 2>&1 &
+  first=$!
+  until_it wait_there 1
+  sofya "$user" install > "$folder/second" 2>&1 &
+  second=$!
+  until_it wait_there 2
+  # The oldest is of the first. Its shell hears of the end once what it waits for is over.
+  # shellcheck disable=SC2016 # that's for the container
+  docker exec $box sh -c 'for one in $(ls -d /proc/[0-9]* | sort -t / -k 3 -n); do
+    [ "$(tr "\0" " " < $one/cmdline)" = "flock 0 " ] || continue
+    shell=${one#/proc/}
+    until case $(tr "\0" " " < /proc/$shell/cmdline) in "sh -c script="*) true ;; *) false ;; esac; do
+      shell=$(awk "{ print \$4 }" /proc/$shell/stat)
+    done
+    kill -TERM $shell && kill -9 ${one#/proc/}
+    break
+  done 2> /dev/null'
+  wait "$first" && fail "the first went well?"
+  on "$user" 'rm ~/.theirs'
+  wait "$second" || fail "the other one: $(< "$folder/second")"
+  said=$(< "$folder/second")
+  [[ $said == "$user: Sofya is there now"* ]] || fail "$said"
+  wait
+  sed -n '$s/^[^:]*: //p' <<< "$said" | on "$user" sh
+  [[ $(home "$user" | grep -vx './\.local\(/bin\|/share\|/state\)\{0,1\}') == "$before" ]] || fail "it's still there: $(home "$user")"
+  echo "  $user: one that gives up leaves the other whole"
+}
+
 for system; do
   echo "$system"
   # Any small image tells.
@@ -138,8 +178,9 @@ for system; do
   for user in "${full[@]}"; do refuses "full\|No space left"; done
   for user in root me; do
     is_cut "whoever sent it ends" pkill -9 -f "ssh -F $folder/config"
-    # An emulated one doesn't show whose it is.
+    # An emulated one doesn't show whose it is, nor what waits there.
     [[ ${system#*/} == "$(docker version -f '{{.Server.Arch}}')" ]] || continue
+    one_gives_up
     # shellcheck disable=SC2016 # that's for the container
     is_cut "its sshd ends" docker exec $box sh -c 'for one in /proc/[0-9]*; do
       case $(tr "\0" " " < $one/cmdline) in "sshd-session: '$user'"* | "sshd: '$user'"*) kill -9 ${one#/proc/} ;; esac; done 2> /dev/null'

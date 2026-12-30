@@ -5,7 +5,7 @@
 bin=$HOME/.local/bin
 share=$HOME/.local/share/sofya
 # What this made, the last one first: a folder for the new ones, and others in the home that weren't there.
-new='' made='' stage=before
+new='' made='' stage=before turn=''
 left='Nothing changed there'
 
 die() {
@@ -46,24 +46,41 @@ look
 echo "sofya $(uname -s) $(uname -m) $has $(id -un 2> /dev/null || id -u) $(uname -n) $HOME"
 read -r date sum || exit 0
 
-# The folders go too, while there's nothing in them.
+# Another app may bring one at the same time. From here on they take turns, for as long as each runs, and what the other did counts. A
+# system or a home where nobody can wait for that goes on without.
+turn() {
+  [ -z "$turn" ] || return 0
+  turn=taken
+  if [ -r "$HOME" ]; then
+    exec 9< "$HOME"
+    timeout -s KILL 30 flock 0 <&9 # whoever leaves hears of no other end
+  fi 2> /dev/null
+}
+# The folders go too, while there's nothing in them, and in its turn: another one may count on them until it's over.
 leave() {
+  trap '' HUP INT TERM PIPE # it may wait for that turn, and whatever ends it then would leave them
   [ -z "$new" ] || rm -rf "$new"
   [ "$stage" != half ] || rm -f "$bin/sofya" "$bin/sofya-server" "$share/brought"
-  [ "$stage" = over ] || for folder in $made; do rmdir "$HOME/$folder" 2> /dev/null; done
+  [ "$stage" = over ] || {
+    turn
+    for folder in $made; do rmdir "$HOME/$folder" 2> /dev/null; done
+  }
+}
+folders() {
+  for folder in .local .local/bin .local/share .local/share/sofya; do
+    if [ -d "$HOME/$folder" ]; then
+      continue
+    elif said=$(mkdir "$HOME/$folder" 2>&1); then
+      made="$folder $made"
+    elif [ ! -d "$HOME/$folder" ]; then # and no other of these made it meanwhile
+      die "$said"
+    fi
+  done
 }
 trap leave EXIT
 trap 'exit 1' HUP INT TERM PIPE
 umask 022
-for folder in .local .local/bin .local/share .local/share/sofya; do
-  if [ -d "$HOME/$folder" ]; then
-    continue
-  elif said=$(mkdir "$HOME/$folder" 2>&1); then
-    made="$folder $made"
-  elif [ ! -d "$HOME/$folder" ]; then # and no other of these made it meanwhile
-    die "$said"
-  fi
-done
+folders
 # Of one that was cut off with no time to clean up, as by a machine that went down.
 find "$bin" -maxdepth 1 -type d -name '.sofya.??????' -mmin +60 -exec rm -rf {} + 2> /dev/null
 new=$(mktemp -d "$bin/.sofya.XXXXXX" 2>&1) || { said=$new new='' && die "$said"; }
@@ -75,12 +92,9 @@ for program in sofya sofya-server; do
   said=$("$new/$program" --version 2>&1) || die "It doesn't run from $bin: $said"
 done
 
-# Another app may bring one at the same time. From here on they take turns, for as long as each runs, and what the other did counts. A
-# system or a home where nobody can wait for that goes on without.
-if [ -r "$HOME" ]; then
-  exec 9< "$HOME"
-  timeout 30 flock 0 <&9
-fi 2> /dev/null
+turn
+# One that gave up meanwhile took the folders that it had made.
+folders
 look
 case $has in
   none) ;;
