@@ -651,6 +651,29 @@ fn a_command_that_failed_stays_until_its_user_decides() {
     assert!(!server.place.file.exists(), "its user is done with it");
 }
 
+/// A Mac has nowhere to put what comes once the program is gone, and the window went too, with the reason.
+#[test]
+fn whoever_types_on_as_a_program_ends_sees_how_it_ended() {
+    for round in 0..20 {
+        let script = "stty raw -echo; echo ready; dd bs=1 count=30 > /dev/null 2>&1; exit 7";
+        let server = Server::start(&format!("types-on-{round}"), &sh(script));
+        let mut window = server.window();
+        window.see("ready");
+        let mut hand = window.stream.try_clone().unwrap();
+        let mut letter = vec![];
+        pack(&Request::Text("a".into()), &mut letter).unwrap();
+        let hand = thread::spawn(move || {
+            for _ in 0..300 {
+                if std::io::Write::write_all(&mut hand, &letter).is_err() {
+                    return; // the server left, which the window hears too
+                }
+                thread::sleep(Duration::from_micros(50));
+            }
+        });
+        window.see("ended with status 7");
+        hand.join().unwrap();
+    }
+}
 /// It isn't the end of a shell, which closes the window and says nothing.
 #[test]
 fn a_window_hears_that_a_shell_did_not_start_and_why() {

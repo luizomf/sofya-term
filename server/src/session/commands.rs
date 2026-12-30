@@ -10,7 +10,7 @@ use std::{
 use libghostty_vt::{mode::Mode, screen::Screen};
 use rustix::{
     fs::OFlags,
-    io::ioctl_fionread,
+    io::{Errno, ioctl_fionread},
     process::Pid,
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
@@ -138,7 +138,15 @@ impl Session<'_> {
     /// Writes what the program has room for, up to where something waits until it has read the rest.
     pub(super) fn write(&mut self) -> Outcome<()> {
         loop {
-            for given in self.outgoing.write(&mut self.pty)? {
+            let given = match self.outgoing.write(&mut self.pty) {
+                // So says a Mac once the program is gone. How it ended comes next, and whoever was typing hears it then.
+                Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
+                    self.outgoing.clear();
+                    vec![]
+                }
+                written => written?,
+            };
+            for given in given {
                 self.follow_given(given)?;
             }
             if !self.outgoing.waits() {
