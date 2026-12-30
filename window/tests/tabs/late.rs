@@ -30,6 +30,12 @@ impl Held {
         }
         Self(held)
     }
+
+    /// Whether the ssh that they came by have ended.
+    fn is_cut_off(&self, app: &App) -> bool {
+        let below = below(app.process.id());
+        self.0.iter().all(|process| !below.contains(&process.as_raw_nonzero().get().cast_unsigned()))
+    }
 }
 
 impl Drop for Held {
@@ -486,6 +492,7 @@ fn a_far_tab_that_never_comes_says_so_without_the_keyboard() {
     app.say(&format!("keys {}", LINE[0]));
     app.until_it_did_all(); // or there's no way to ask by
     there.cut();
+    until("its ssh is over", || held.is_cut_off(&app), String::new); // or it could still answer
     drop(held);
     let called = || fs::read_to_string(app.folder.join("called")).unwrap_or_default();
     let says = "was cut before it answered, and what you typed for the new window is gone";

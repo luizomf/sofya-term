@@ -18,6 +18,8 @@
 // What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
+#import <crt_externs.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import <spawn.h>
 
@@ -275,7 +277,14 @@ __attribute__((constructor)) static void start(void) {
         NSString *which = first != NSNotFound && NSApp.windows[first] == window ? @"first" : @"another";
         [which writeToFile:raised atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     });
-    replace(NSWindow.class, @selector(isVisible), ^BOOL(id window) { return YES; }); // or nobody asks it to be in front
+    // Or the app asks none to be in front. Only the app hears that: AppKit would tell other apps of a window that they can't find, and
+    // now and then macOS ends whoever does.
+    BOOL (*is_visible)(id, SEL) = (void *)[NSWindow instanceMethodForSelector:@selector(isVisible)];
+    replace(NSWindow.class, @selector(isVisible), ^BOOL(id window) {
+        Dl_info asks;
+        BOOL is_app = dladdr(__builtin_return_address(0), &asks) && asks.dli_fbase == _NSGetMachExecuteHeader();
+        return is_app || is_visible(window, @selector(isVisible));
+    });
     replace(NSWindow.class, @selector(orderFront:), nothing_for);
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});
