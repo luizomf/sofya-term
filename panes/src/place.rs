@@ -65,8 +65,26 @@ pub fn state() -> io::Result<PathBuf> {
     Ok(home.join(".local/state").join(*DIRECTORY))
 }
 
+/// Who typed the `sudo` that this runs by, as root. A root with none may well have a home that another user owns, as in a container
+/// that got it from outside.
+fn sudoer() -> Option<u32> {
+    let user = env::var("SUDO_UID").ok()?.parse().ok()?;
+    (user != 0 && rustix::process::geteuid().is_root()).then_some(user)
+}
+
+/// Whether this is there, or would be, among the files of this user. A `sudo` may keep the home of who types it, who could do
+/// nothing with what root leaves there, nor have a Sofya from then on.
+fn is_among_those_of(directory: &Path, user: u32) -> bool {
+    let nearest = directory.ancestors().find_map(|folder| folder.metadata().ok());
+    nearest.is_some_and(|found| found.uid() == user)
+}
+
 /// Makes the directory, or refuses one that others can enter.
 pub fn make_private(directory: &Path) -> io::Result<()> {
+    if sudoer().is_some_and(|user| is_among_those_of(directory, user)) {
+        let message = format!("{} is yours, and this is root: try it without sudo", directory.display());
+        return Err(io::Error::new(ErrorKind::PermissionDenied, message));
+    }
     DirBuilder::new().recursive(true).mode(0o700).create(directory)?;
     let found = directory.symlink_metadata()?;
     if !found.is_dir() || found.uid() != rustix::process::geteuid().as_raw() || found.mode() & 0o077 != 0 {
@@ -129,6 +147,16 @@ mod tests {
         fs::set_permissions(&directory, Permissions::from_mode(0o755)).unwrap();
         assert_eq!(make_private(&directory).unwrap_err().kind(), ErrorKind::PermissionDenied);
         fs::remove_dir(&directory).unwrap();
+    }
+
+    #[test]
+    fn whose_a_folder_would_be_is_known_before_it_is_there() {
+        let home = env::temp_dir().join(format!("sofya-home-{}", process::id()));
+        fs::create_dir(&home).unwrap();
+        let (state, own) = (home.join(".local/state/sofya"), fs::metadata(&home).unwrap().uid());
+        assert!(is_among_those_of(&state, own) && !is_among_those_of(&state, own + 1));
+        assert!(is_among_those_of(Path::new("/sofya"), 0), "of root");
+        fs::remove_dir(&home).unwrap();
     }
 
     #[test]
