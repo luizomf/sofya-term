@@ -142,7 +142,8 @@ It also finds:
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
 What's awake is on top, in a search too, and below the line is what sleeps, which stays asleep until you go there. Enter goes to what
-matches best, even if that sleeps. What you typed has a line under it. The sessions are by name, and
+matches best, even if that sleeps: the start of a word counts more than its middle, and of two that match as well, the one that is
+awake wins. You can skip letters, `gdn` for `garden`, but not mix two names in one word: put a space between them. What you typed has a line under it. The sessions are by name, and
 their windows by number. With [other machines](#other-machines) there, each has a heading, this one first. Whoever needs you comes
 first on its machine. At the left is [the sign](#the-signs) of how each window is. Blue is where you are.
 

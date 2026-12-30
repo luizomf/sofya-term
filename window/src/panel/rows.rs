@@ -489,7 +489,8 @@ impl Rows {
         let Entry { name, title, host, folder, .. } = entry;
         let number = entry.digits();
         let host = if *host { title.as_str() } else { "" };
-        let text = format!("{}:{number} {name} {host}", session.name);
+        // A name in each line, the machine's too: a dot is as long as another.
+        let text = format!("{}:{number}\n{name}\n{host}", session.name.replace(" · ", "\n·\n"));
         let (Match { order, hits }, in_folder) = find(&self.query, &text, long)
             .map(|found| (found, vec![]))
             .or_else(|| find_with_folder(&self.query, &text, long, folder))?;
@@ -890,7 +891,7 @@ mod tests {
             ("shed", "garden-shed:1", 1),
             ("gar", "garden:1", 4), // the last used one where nobody is yet
             ("garden2", "garden:2", 1),
-            ("bterm", "Barn:2", 1),
+            ("bterm", "", 0),
             ("pi", "Barn:3", 1),
             ("attic", "attic:2", 2),
             ("code", "garden-shed:1", 4),
@@ -984,17 +985,55 @@ mod tests {
     }
 
     #[test]
-    fn scattered_letters_find_the_last_used_session_first_and_its_closest_window() {
+    fn scattered_letters_find_the_last_used_session_first() {
         let mut rows = Rows::default();
         rows.follow(vec![
-            session(1, "a-tm", &[("x", false, 0)]),
+            session(1, "a-tic", &[("x", false, 0)]),
             session(10, "attic", &[("time", true, 5), ("term", true, 4)]),
         ]);
         rows.sort();
-        rows.look_for("atm");
-        assert_eq!((order(&rows), at(&rows)), (vec!["attic".into(), "attic".into(), "a-tm".into()], "attic:1".into()));
+        rows.look_for("atc");
+        assert_eq!(order(&rows), ["attic", "attic", "a-tic"]);
+        assert_eq!(at(&rows), "attic:1");
+        rows.look_for("attic tm");
+        assert_eq!(at(&rows), "attic:1", "it was used last");
+        rows.look_for("attic trm");
+        assert_eq!((at(&rows).as_str(), rows.count()), ("attic:2", 1));
         rows.look_for("aterm");
-        assert_eq!(at(&rows), "attic:2");
+        assert_eq!(rows.count(), 0, "letters of two names are no word");
+    }
+
+    #[test]
+    fn a_few_letters_put_the_obvious_one_on_top() {
+        let far = |first, name: &str, windows: &[(&str, bool, u64)]| {
+            let mut far = session(first, &format!("{name} · meadow"), windows);
+            far.host = Some("meadow".into());
+            far
+        };
+        let mut rows = Rows::default();
+        rows.follow(vec![
+            session(1, "dotfiles", &[("code", false, 0), ("term", false, 0)]),
+            session(10, "docs", &[("garden-docs", true, 5)]),
+            session(20, "hugo", &[("dev", false, 9), ("term", false, 9)]),
+            far(30, "garden", &[("code", false, 9), ("term", false, 9)]),
+            far(40, "dotfiles", &[("code", false, 0), ("term", true, 1)]),
+        ]);
+        rows.sort();
+        let mut found = |query| {
+            rows.look_for(query);
+            (at(&rows), rows.count())
+        };
+        // `do` ends the machine's name and `t` begins `term`, but no name has the three.
+        assert_eq!(
+            found("dot"),
+            ("dotfiles · meadow:2".into(), 4),
+            "of those that match as well, the one that is awake"
+        );
+        // `do` begins a word there, and is only the end of the machine's name in the ones called `garden`.
+        assert_eq!(found("garden do"), ("docs:1".into(), 3));
+        assert_eq!(found("garden"), ("garden · meadow:1".into(), 3), "the name of a session comes first");
+        assert_eq!(found("garden2"), ("garden · meadow:2".into(), 1), "the number, with the machine's name between");
+        assert_eq!(found("meadow"), ("dotfiles · meadow:2".into(), 4));
     }
 
     #[test]
@@ -1014,11 +1053,11 @@ mod tests {
     #[test]
     fn a_folder_shows_only_in_a_search_and_after_the_windows_that_match() {
         let mut rows = rows();
-        rows.set_folders(vec!["/x/term".into(), "/x/gate".into(), "/x/shed-2".into()]);
+        rows.set_folders(vec!["/x/term".into(), "/x/gdn".into(), "/x/shed-2".into()]);
         assert_eq!(rows.count(), 9);
-        rows.look_for("gate");
+        rows.look_for("gdn");
         let last = order(&rows).pop().unwrap();
-        assert_eq!((at(&rows).as_str(), rows.count(), last.as_str()), ("garden:2", 3, "gate"), "however they match");
+        assert_eq!((at(&rows).as_str(), rows.count(), last.as_str()), ("garden:1", 5, "gdn"), "however they match");
         rows.look_for("term");
         assert_eq!((at(&rows).as_str(), order(&rows).last().unwrap().as_str()), ("attic:2", "term"));
         rows.look_for("shed");
