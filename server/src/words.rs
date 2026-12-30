@@ -80,14 +80,6 @@ pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> R
     Ok(Some((text, is_cut)))
 }
 
-/// What's above the cursor, and before it in its row, with its colors.
-pub fn before_cursor(terminal: &Terminal<'_>) -> Result<String> {
-    let above = Capture { part: Part::Rows([Some(0), None]), joined: true, colored: true };
-    let end = cursor(terminal)?;
-    let start = Coordinate { x: 0, y: end.y - u32::from(terminal.cursor_y()?) };
-    up_to(terminal, start, end)?.map_or_else(|| Ok(String::new()), |part| read(terminal, part, &above))
-}
-
 /// All that's from one cell to another.
 fn read(terminal: &Terminal<'_>, [start, end]: [Coordinate; 2], how: &Capture) -> Result<String> {
     let [start, end] = [terminal.grid_ref(Point::Screen(start))?, terminal.grid_ref(Point::Screen(end))?];

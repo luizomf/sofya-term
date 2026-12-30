@@ -854,6 +854,7 @@ impl<'a> Session<'a> {
             }
         };
         self.pty = pty;
+        let reason = self.last_words();
         (self.askers, self.taken) = ([None; REPORTS.len()], Taken::default()); // they were on the other one
         self.tty = tty_name(&pts);
         self.leader = None;
@@ -862,6 +863,7 @@ impl<'a> Session<'a> {
         let question = "Enter runs it again, and Control D ends this window.";
         self.leave_screen()?;
         self.tidy()?;
+        self.say_last(&reason)?;
         self.terminal.vt_write(format!("\r\n{trouble}. {question}\r\n").as_bytes());
         self.stale = true;
         // The PTY itself makes a line of what is typed until Enter, and an end of Control D.
@@ -984,10 +986,11 @@ impl<'a> Session<'a> {
                         self.linger.ends(true);
                     }
                     let arrived = Instant::now();
-                    let mut bytes = buffer.get(..read).unwrap_or_default();
-                    if arrived.duration_since(self.printed) > STILL {
-                        self.give_back(Some(bytes))?;
-                    }
+                    let words = buffer.get(..read).unwrap_or_default();
+                    let is_still = arrived.duration_since(self.printed) > STILL;
+                    self.note_words(words, is_still);
+                    let words = if is_still { self.give_back(Some(words))? } else { words.into() };
+                    let mut bytes = &*words;
                     while !bytes.is_empty() {
                         bytes = self.image_files.write(&mut self.terminal, bytes)?;
                         self.hear(arrived)?;
@@ -998,6 +1001,7 @@ impl<'a> Session<'a> {
                     self.parsing += last - arrived;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    self.taken.is_all_read = true;
                     if !lingers && !self.linger.begins() {
                         break;
                     }
@@ -1024,6 +1028,7 @@ impl<'a> Session<'a> {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
+        self.own_words();
         self.note_askers()?;
         self.note_taken()?;
         Ok(true)
@@ -1517,6 +1522,7 @@ impl<'a> Session<'a> {
             self.front(); // which may be another since the last thing that was printed
             self.watched.look(self.leader, tcgetpgrp(&self.pty).ok(), title, shown);
             self.follow_talk(Instant::now());
+            self.forget_words();
             let folder = self.watched.status.folder.as_deref().map(Path::new);
             self.kept.note(folder, [self.size.cols, self.size.rows], self.talk.conversation.as_ref());
             if !shown {

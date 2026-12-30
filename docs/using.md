@@ -538,6 +538,8 @@ can do. `TERM_PROGRAM` is `sofya`.
   same place, and what it showed is gone.
 - **`Ctrl+C` does nothing after a program was killed.** `stty sane` fixes it. Sofya cleans up what it can when a program is killed, in
   its own windows. Inside tmux or an `ssh` that's for what runs there.
+- **What an editor or an `ssh` showed is gone after it was killed or cut.** The window goes back to what it had before, as when they end
+  by themselves, and keeps only their last words, such as `Connection to host closed by remote host.`
 - **Sofya says that there are no more files to open.** Nothing ended, and what's missing shows once there's room.
 - **`sofya list-windows -a` says `damaged`.** The file of that window makes no sense, and `kill-window` is all there is to do.
   `unread` only means that Sofya couldn't look right now.

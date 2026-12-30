@@ -34,6 +34,27 @@ fn a_pager_goes_up_and_down() {
     }
 }
 
+/// The server goes back to the screen of the shell by itself, with no word of the program that it does.
+#[test]
+fn a_program_that_is_killed_leaves_what_was_there_before_it() {
+    let home = Home::new("killed");
+    file(&home);
+    let pane = home.open("a", &[]);
+    let mut outer = home.attach("a", SIZE);
+    outer.see("$");
+    // Not every `less` takes the whole screen, and what counts here is that something did.
+    let pager =
+        r"echo $$ > number; stty raw -echo; printf '\033[?1049h\033[H'; cat some.rs; printf ':\033[K'; read -r line";
+    fs::write(home.folder.join("pager"), pager).unwrap();
+    outer.say(b"echo bef''ore; sh pager\r");
+    outer.see("number_399()");
+    let number = fs::read_to_string(home.folder.join("number")).unwrap();
+    kill_process(Pid::from_raw(number.trim().parse().unwrap()).unwrap(), Signal::KILL).unwrap();
+    outer.until("the screen of the shell", |outer| outer.text().contains("\nbefore\n"));
+    assert!(!outer.text().contains("number_399()"), "{}", outer.text());
+    home.compare(pane, &mut outer, "after it");
+}
+
 #[test]
 fn an_editor_looks_as_it_should() {
     let Some(()) = found("nvim") else { return };

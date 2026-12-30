@@ -16,8 +16,9 @@ const MANY: u8 = 10;
 /// A look waits so long for something else to wake the server, which a film does at each frame: to wake up
 /// only for this costs more than the look.
 const SLACK: Duration = Duration::from_millis(50);
-/// A program may start, or a folder change, after the last thing that was printed.
-const LAST_LOOK: Duration = Duration::from_millis(500);
+/// A program may start, or a folder change, after the last thing that was printed. By then it also had time to end after its last
+/// words: see `Session::forget_words`.
+pub const LAST_LOOK: Duration = Duration::from_millis(500);
 
 /// The status, and when to look at it again.
 #[derive(Default)]

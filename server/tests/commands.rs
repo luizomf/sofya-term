@@ -26,6 +26,8 @@ mod conversations;
 mod downs;
 #[path = "commands/drafts.rs"]
 mod drafts;
+#[path = "commands/killed.rs"]
+mod killed;
 #[path = "commands/outputs.rs"]
 mod outputs;
 #[path = "commands/reports.rs"]

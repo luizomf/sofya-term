@@ -125,9 +125,8 @@ impl Session<'_> {
     fn follow_mark(&mut self, mark: Mark, now: Instant) -> Outcome<()> {
         match mark {
             Mark::Output => {
-                self.given = words::mark(&self.terminal)?;
-                let output = Printed { from: words::mark(&self.terminal)?, to: None };
-                self.before = mem::replace(&mut self.output, output);
+                self.before = mem::take(&mut self.output);
+                self.place_mark(mark)?;
             }
             Mark::End(code) => {
                 self.hands = Hands::default();
@@ -135,15 +134,31 @@ impl Session<'_> {
                 self.kept.note_conversation(self.talk.conversation.as_ref());
                 self.expands = false; // until it says so again
                 self.draft.was_seen = false;
-                if self.output.from.is_some() && self.output.to.is_none() {
-                    self.output.to = words::mark(&self.terminal)?;
-                }
+                self.place_mark(mark)?;
                 if self.line == Line::Taken {
                     self.line = Line::None;
                 }
             }
             Mark::Prompt => self.prompt = now,
             Mark::Rest => {}
+        }
+        Ok(())
+    }
+
+    /// Where the output of a command begins and ends. On the whole screen that's nowhere, until what came there goes to
+    /// the screen of the shell.
+    pub(super) fn place_mark(&mut self, mark: Mark) -> Outcome<()> {
+        match mark {
+            Mark::Output => {
+                self.given = words::mark(&self.terminal)?;
+                self.output = Printed { from: words::mark(&self.terminal)?, to: None };
+            }
+            Mark::End(_) => {
+                if self.output.from.is_some() && self.output.to.is_none() {
+                    self.output.to = words::mark(&self.terminal)?;
+                }
+            }
+            Mark::Prompt | Mark::Rest => {}
         }
         Ok(())
     }

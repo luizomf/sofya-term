@@ -6,12 +6,15 @@
 //! programs there are. By their end alone it would be wrong, though: `tput smcup` changes the screen for the function of a
 //! shell that called it, and ends. So what counts is a program that read the keys by itself when it took something.
 //!
-//! What was on the whole screen goes to that of the shell, above the prompt: the reason why an ssh ended is there, and the
-//! prompt too, if it came before anybody could tell. To stay there would be worse than it looks: the next program that has
-//! the whole screen takes away all that was printed since.
+//! The shell has its screen as it was, as when a program leaves by itself. Of what was on the whole one, only the last words
+//! of the program go there, as the reason why an ssh ended, and what came after them: a prompt, if it came before anybody
+//! could tell. `last_words.rs` tells these from the picture. To stay on the whole screen would be worse than it looks: the
+//! next program that has it takes away all that was printed since.
 //!
 //! Who took it is who is in front when the server looks. With every core busy that may be late: a function that calls
 //! `tput smcup` and then a program that reads keys may lose its screen when that one ends.
+
+use std::{borrow::Cow, mem};
 
 use libghostty_vt::{key::KittyKeyFlags, mode::Mode, screen::Screen};
 use rustix::{
@@ -19,8 +22,12 @@ use rustix::{
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
 
-use super::{Asker, Session, TIDY};
-use crate::{Outcome, words};
+use super::{Asker, Effects, Session, TIDY, Told};
+use crate::{
+    Outcome,
+    last_words::{LastWords, Left, at_the_left, to_show_again},
+    watched::LAST_LOOK,
+};
 
 /// Who took each, if it's known. Each of the two screens has its own keys, and here they are those of the shell's: the
 /// others go with the whole screen.
@@ -30,6 +37,10 @@ pub(super) struct Taken {
     keys: Option<Asker>,
     /// The whole screen was somebody's at the last look.
     is_whole: bool,
+    /// What was printed there since then.
+    words: LastWords,
+    /// There was nothing more to read after the last of it.
+    pub(super) is_all_read: bool,
 }
 
 impl Session<'_> {
@@ -39,7 +50,7 @@ impl Session<'_> {
         let takes_screen = is_whole && !self.taken.is_whole;
         self.taken.is_whole = is_whole;
         if !is_whole {
-            self.taken.screen = None;
+            (self.taken.screen, self.taken.words) = (None, LastWords::default());
         }
         let has_keys = self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED;
         if !is_whole && !has_keys {
@@ -61,50 +72,116 @@ impl Session<'_> {
     }
 
     /// Gives the shell back what a program took and is no longer there to give. If it can, before the first words of the
-    /// shell, which then go below what the program left: `next` are those that have yet to be shown, if they were read.
-    pub(super) fn give_back(&mut self, next: Option<&[u8]>) -> Outcome<()> {
+    /// shell: `next` are those that have yet to be shown, if they were read. Returns what's left of them to show.
+    pub(super) fn give_back<'b>(&mut self, next: Option<&'b [u8]>) -> Outcome<Cow<'b, [u8]>> {
+        let words = next.unwrap_or_default();
+        let as_they_are = Ok(words.into());
         if self.taken.screen.is_none() && self.taken.keys.is_none() {
-            return Ok(());
+            return as_they_are;
         }
         let is_whole = self.terminal.active_screen()? == Screen::Alternate;
         let taker = if is_whole { self.taken.screen } else { self.taken.keys };
-        let Some(taker) = taker.filter(|taker| self.has_ended(taker.group)) else { return Ok(()) };
+        let Some(taker) = taker.filter(|taker| self.has_ended(taker.group)) else { return as_they_are };
         // The last words of the program may be there too, and give it all back.
         let may_leave = next.map_or_else(|| self.has_words(), |words| is_whole && leaves(words));
         if may_leave {
-            return Ok(());
+            return as_they_are;
         }
-        let heir = self.heir(taker);
+        // The next program has the whole screen only if it asked for it too.
+        let heir = if is_whole && !self.taken.words.is_taken_again() { None } else { self.heir(taker) };
         if is_whole {
             self.taken.screen = heir;
         } else {
             self.taken.keys = heir;
         }
         if heir.is_some() {
-            return Ok(());
+            return as_they_are;
         }
-        let left = if is_whole { words::before_cursor(&self.terminal)? } else { String::new() };
-        let (column, is_full) = (self.terminal.cursor_x()?, self.terminal.is_cursor_pending_wrap()?);
+        let Left { reason, rest } = self.taken.words.take(self.size.rows.into());
         self.leave_screen()?;
         // Who had the keys before it, if it's still there, has the rest too.
         if self.taken.keys.is_none_or(|taker| self.has_ended(taker.group)) {
             self.tidy()?;
         }
-        if !left.is_empty() {
-            let begin = if self.terminal.cursor_x()? == 0 { "" } else { "\r\n" };
-            // A prompt goes on where it was.
-            let end = if column == 0 || next.is_some() {
-                "\r\n".into()
-            } else if is_full {
-                String::new()
-            } else {
-                format!("\x1b[{}G", column + 1)
-            };
-            self.terminal.vt_write(format!("{begin}{}\x1b[0m{end}", left.replace('\n', "\r\n")).as_bytes());
-        }
         self.stale = true;
         self.watched.stir();
+        if !is_whole {
+            return as_they_are;
+        }
+        self.say_last(&reason)?;
+        // Some of it was on the whole screen already, and some may have yet to be seen for the first time.
+        let seen = rest.len().saturating_sub(words.len());
+        let (seen, new) = rest.split_at_checked(seen).unwrap_or_default();
+        self.say_again(&at_the_left(seen))?;
+        Ok(at_the_left(new).into())
+    }
+
+    /// Writes the last words of a program on the screen of the shell, in lines of their own.
+    pub(super) fn say_last(&mut self, reason: &[u8]) -> Outcome<()> {
+        if !reason.is_empty() {
+            self.go_to_new_line()?;
+            self.terminal.vt_write(reason);
+            self.terminal.vt_write(b"\x1b[0m");
+            self.go_to_new_line()?;
+        }
         Ok(())
+    }
+
+    fn go_to_new_line(&mut self) -> Outcome<()> {
+        if self.terminal.cursor_x()? > 0 {
+            self.terminal.vt_write(b"\r\n");
+        }
+        Ok(())
+    }
+
+    /// Shows what was on the whole screen on that of the shell, with the marks at their places there. What they say was heard then.
+    fn say_again(&mut self, bytes: &[u8]) -> Outcome<()> {
+        let bytes = to_show_again(bytes);
+        let mut bytes = &*bytes;
+        while !bytes.is_empty() {
+            bytes = self.image_files.write(&mut self.terminal, bytes)?;
+            for told in mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.told) {
+                if let Told::Mark(mark) = told {
+                    self.place_mark(mark)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps what's printed on the whole screen, before it's shown there. See `LastWords::add`.
+    pub(super) fn note_words(&mut self, bytes: &[u8], is_still: bool) {
+        let starts = mem::take(&mut self.taken.is_all_read);
+        if self.taken.is_whole {
+            self.taken.words.add(bytes, starts, is_still);
+        }
+    }
+
+    /// Whether the program that has the whole screen is still the one in front.
+    fn is_taker_there(&self) -> bool {
+        let taker = self.taken.screen.map(|taker| taker.group).or(self.leader);
+        self.taken.is_whole && tcgetpgrp(&self.pty).ok() == taker
+    }
+
+    /// If the program is still there after something was read, that's its own. Not asked for each thing that's read: that takes
+    /// longer than to read it.
+    pub(super) fn own_words(&mut self) {
+        if self.is_taker_there() {
+            self.taken.words.own();
+        }
+    }
+
+    /// What a program said and then went on for a while weren't its last words.
+    pub(super) fn forget_words(&mut self) {
+        if self.printed.elapsed() >= LAST_LOOK && self.is_taker_there() {
+            self.taken.words = LastWords::default();
+        }
+    }
+
+    /// Those of the command that ran instead of a shell, which has ended.
+    pub(super) fn last_words(&mut self) -> Vec<u8> {
+        self.taken.words.own();
+        self.taken.words.take(self.size.rows.into()).reason
     }
 
     /// Back to the screen of the shell. The one that had it whole keeps no keys for the next program there.
@@ -115,7 +192,7 @@ impl Session<'_> {
             self.terminal.vt_write(format!("\x1b[=0u\x1b[?{modes}l").as_bytes());
             self.bring_title_back()?;
         }
-        self.taken.is_whole = false;
+        (self.taken.is_whole, self.taken.words) = (false, LastWords::default());
         Ok(())
     }
 
