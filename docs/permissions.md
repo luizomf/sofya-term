@@ -79,7 +79,10 @@ With a yes, the app puts [two programs](using.md#other-machines) on the machine 
 - **All of it or nothing.** That machine compares what came with its SHA-256, runs both programs once, and only then puts them in their place. What
   goes wrong before that, as a full disk, a home where nothing may run or a link that is cut, leaves what was there and takes away the
   rest. A machine that doesn't say which one it is within half a minute is given up, and a network that goes silent halfway after 10 minutes. Only a machine that goes down right then may keep a folder
-  `~/.local/bin/.sofya.` and six letters, which the next time takes away.
+  `~/.local/bin/.sofya.` and six letters, which the next time takes away. An update that fails between one program and the other says so, and the
+  next time ends it.
+- **Two apps that bring one at the same time take turns,** and the newer one stays, by a lock on that home (`flock`). Where a home can't be locked, as on
+  some network disks, two in the same moment may leave it with the older one, or with one that the next app takes for somebody else's.
 - **That yes counts for the next ones.** A newer app replaces what an app brought, never what came another way or was changed since,
   and never with something older. Remove the programs, and the next time it asks again.
 - Whoever has that machine can change what's in it, these programs too, as with the shell that you type in. What they say gets no more

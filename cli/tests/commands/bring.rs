@@ -1,6 +1,12 @@
 //! `sofya --host HOST install`: in each shell that a machine may have, on a Linux, where what goes there is what it's for.
 
-use std::{io::Write as _, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    process::Child,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 use super::{far::Far, *};
 
@@ -217,4 +223,98 @@ fn only_the_whole_word_puts_anything_on_a_machine() {
     let output = finish(far.command("bash", &["install", "--help"]).env("SOFYA_KITS", home.join("kits")));
     assert!(output.status.success() && str::from_utf8(&output.stdout).unwrap().contains("install"));
     assert_eq!(names(&home.join(".local/bin")), [""; 0]);
+}
+
+/// What comes in for the script: a kit of this date, with programs that say so.
+fn stream(home: &Path, date: u32) -> Vec<u8> {
+    let _ = fs::remove_dir_all(home.join("made"));
+    let says = format!("echo of {date}");
+    pack(home, [&says, &says]);
+    let kit = fs::read(home.join("kits/x86_64.tar.gz")).unwrap();
+    let about = fs::read_to_string(home.join("kits/about")).unwrap();
+    let sum = about.lines().last().unwrap().split_once(' ').unwrap().1;
+    [format!("{date} {sum}\n").as_bytes(), &kit].concat()
+}
+
+/// Runs the script with all of that, and a `mv` that does this first.
+fn run(home: &Path, stream: &[u8], moves: &str) -> Child {
+    static RUNS: AtomicU32 = AtomicU32::new(0);
+    let own = home.join("state").join(format!("bin-{}", RUNS.fetch_add(1, Ordering::Relaxed)));
+    fs::create_dir_all(&own).unwrap();
+    let turn = sofya_kernel::alone();
+    fs::write(own.join("mv"), format!("#!/bin/sh\n{moves}\nPATH=/usr/bin:/bin exec mv \"$@\"\n")).unwrap();
+    drop(turn);
+    fs::set_permissions(own.join("mv"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut there = Command::new("sh");
+    there.args(["-c", SCRIPT]).env("HOME", home).env("PATH", format!("{}:/usr/bin:/bin", own.display()));
+    there.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut there = sofya_kernel::start(&mut there).unwrap();
+    there.stdin.take().unwrap().write_all(stream).unwrap();
+    there
+}
+
+/// The date of both programs, when they and what is written of them are of the same one.
+fn date_there(home: &Path) -> String {
+    let brought = fs::read_to_string(home.join(".local/share/sofya/brought")).unwrap();
+    let date = brought.lines().next().unwrap().to_owned();
+    for program in ["sofya", "sofya-server"] {
+        let said = finish(&mut Command::new(home.join(".local/bin").join(program))).stdout;
+        assert_eq!(str::from_utf8(&said).unwrap(), format!("of {date}\n"), "{program}");
+    }
+    let looks = finish(Command::new("sh").args(["-c", SCRIPT]).env("HOME", home).stdin(Stdio::null())).stdout;
+    assert_eq!(str::from_utf8(&looks).unwrap().split(' ').nth(3), Some(&*date), "it knows them for its own");
+    date
+}
+
+/// As from two apps, of which one is older. Whichever begins to put it in its place first, the other comes in the middle of that.
+#[test]
+fn of_two_that_come_at_once_the_newer_stays() {
+    let (_far, home) = prepare("bring-two", "100");
+    let streams = [100, 150, 200].map(|date| stream(&home, date));
+    let [before, older, newer] = &streams;
+    let moving = home.join("state/moving");
+    let slow = format!("echo >> {}; sleep 0.3", moving.display());
+    for (first, second) in [(older, newer), (newer, older), (newer, newer)] {
+        for is_update in [false, true] {
+            fs::remove_dir_all(home.join(".local")).unwrap();
+            let _ = fs::remove_file(&moving);
+            if is_update {
+                assert!(run(&home, before, "").wait().unwrap().success());
+            }
+            let first = run(&home, first, &slow);
+            let end = Instant::now() + PATIENCE;
+            while !moving.exists() {
+                assert!(Instant::now() < end, "it never got so far");
+                thread::sleep(Duration::from_millis(5));
+            }
+            let second = run(&home, second, "sleep 0.1");
+            for one in [first, second] {
+                let left = one.wait_with_output().unwrap();
+                assert!(left.status.success(), "{}", String::from_utf8_lossy(&left.stderr));
+            }
+            assert_eq!(date_there(&home), "200");
+            assert_eq!(names(&home.join(".local/bin")), ["sofya", "sofya-server"]);
+        }
+    }
+}
+
+/// What went wrong in the middle of an update is said as it is, and the next one ends it.
+#[test]
+fn an_update_that_fails_in_the_middle_says_so() {
+    let (_far, home) = prepare("bring-middle", "100");
+    let [before, after] = [100, 200].map(|date| stream(&home, date));
+    let count = home.join("state/count");
+    for (fails, nothing_changed) in [(1, true), (2, false), (3, false)] {
+        fs::remove_dir_all(home.join(".local")).unwrap();
+        let _ = fs::remove_file(&count);
+        assert!(run(&home, &before, "").wait().unwrap().success());
+        let moves =
+            format!("echo >> {0}; [ $(wc -l < {0}) != {fails} ] || {{ echo 'no way' >&2; exit 1; }}", count.display());
+        let left = run(&home, &after, &moves).wait_with_output().unwrap();
+        let said = String::from_utf8(left.stderr).unwrap();
+        assert!(!left.status.success() && said.starts_with("no way. "), "{said}");
+        assert_eq!(said.contains("Nothing changed there"), nothing_changed, "{fails}: {said}");
+        assert!(run(&home, &after, "").wait().unwrap().success());
+        assert_eq!(date_there(&home), "200");
+    }
 }
