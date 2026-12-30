@@ -32,7 +32,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
@@ -176,6 +176,7 @@ struct Machine {
     /// The key that ssh took from it the last time, with its kind, where ssh tells: see `key.rs`.
     key: Option<String>,
     home: Option<PathBuf>,
+    #[serde(serialize_with = "without_titles")]
     windows: BTreeMap<u32, Window>,
     /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
     /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
@@ -640,6 +641,18 @@ const NOBODY: u64 = 0;
 fn next() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(1);
     LAST.fetch_add(1, Relaxed)
+}
+
+/// A title is printed by a program, and nothing that one prints is written down.
+fn without_titles<S: Serializer>(windows: &BTreeMap<u32, Window>, to: S) -> Result<S::Ok, S::Error> {
+    let without = |window: &Window| {
+        let mut window = window.clone();
+        if let Some(status) = &mut window.status {
+            status.title.clear();
+        }
+        window
+    };
+    to.collect_map(windows.iter().map(|(number, window)| (number, without(window))))
 }
 
 fn say(to: &mut (impl io::Write + ?Sized), id: u64, order: Order) -> io::Result<()> {
@@ -1326,6 +1339,30 @@ mod tests {
         far.save_now();
         assert!(read().len() < MOST_LIST, "the app is leaving");
         assert_eq!(far.save(false), None);
+    }
+
+    /// Many shells put the command in it, and what's in that is nobody else's.
+    #[test]
+    fn what_a_program_calls_itself_is_known_and_never_written_down() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let status = r#"{"shell":7,"folder":"/","programs":["tmux"],"title":"a secret","shown":false,"printed":false,"rang":false}"#;
+        let said =
+            window(1, 0, "/").replace(r#""awake":false,"status":null"#, &format!(r#""awake":true,"status":{status}"#));
+        let far = Far::new(&list, |_| ()).unwrap();
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        machine.hear(&news(&[said], &[]), true);
+        far.machines().push(machine);
+        far.save(true);
+        let status = |far: &Far| far.known(Far::pane(1, 1)).and_then(|known| known.status).unwrap();
+        assert_eq!(status(&far).title, "a secret", "while the app is there");
+        assert!(!fs::read_to_string(far.state.join(FILE)).unwrap().contains("secret"));
+        let next = status(&Far::new(&list, |_| ()).unwrap());
+        assert_eq!(
+            (next.programs, next.title),
+            (vec!["tmux".into()], String::new()),
+            "the rest is there for the next one"
+        );
     }
 
     /// Or the next app would find nothing in the file, and have no tab of any of them.
