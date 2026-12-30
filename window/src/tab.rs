@@ -249,7 +249,7 @@ impl Tab {
     /// One that is plain says what runs in it, and where. It has its machine too if others in the row do: `is_told`.
     pub fn label(&self, host: &str, is_told: bool) -> String {
         let view = self.view();
-        let is_better = |title: &&str| view.goes_to().is_none_or(|there| title.contains(there));
+        let is_better = |title: &&str| view.goes_to().is_none_or(|there| has_name(title, there));
         let title = view.own_title().filter(|_| view.may_have_its_own_windows()).filter(is_better);
         let is_far = view.host().is_some();
         let host = view.host().unwrap_or(host);
@@ -289,6 +289,14 @@ pub fn one_line(title: &str) -> String {
     };
     let shown: String = title.chars().filter(|character| !hidden(character)).take(LONGEST).collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a title names this host. The name of a short one is a part of many words.
+fn has_name(title: &str, host: &str) -> bool {
+    let is_apart = |rest: Option<char>| !rest.is_some_and(|next| next.is_alphanumeric() || "-_".contains(next));
+    title
+        .match_indices(host)
+        .any(|(at, _)| is_apart(title[..at].chars().next_back()) && is_apart(title[at + host.len()..].chars().next()))
 }
 
 #[cfg(test)]
@@ -457,7 +465,13 @@ mod tests {
             assert_eq!((plain.label("my-mac", false).as_str(), plain.label("my-mac", true).as_str()), (title, told));
         }
         plain.view_mut().go_to("anvil");
-        for (title, told) in [("me", "ssh anvil · my-mac"), ("me@anvil: ~", "me@anvil: ~")] {
+        for (title, told) in [
+            ("me", "ssh anvil · my-mac"),
+            ("~/anvils", "ssh anvil · my-mac"),
+            ("me@anvil: ~", "me@anvil: ~"),
+            ("~/anvils · anvil", "~/anvils · anvil"),
+            ("me@anvil.home:~", "me@anvil.home:~"),
+        ] {
             plain.view_mut().note(status("ssh", title));
             assert_eq!(plain.label("my-mac", true), told);
         }
