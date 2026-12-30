@@ -428,8 +428,9 @@ impl Panel {
         if after == before && sleep == slept {
             return false;
         }
-        let items = |groups: &[rows::Group]| -> Vec<Item> {
-            groups.iter().flat_map(|group| &group.rows).map(|row| row.item.clone()).collect()
+        // A line between two tabs moves what's under it.
+        let items = |groups: &[rows::Group]| -> Vec<(usize, Item)> {
+            groups.iter().flat_map(|group| group.rows.iter().map(|row| (group.tab, row.item.clone()))).collect()
         };
         if items(after) != items(&before) || sleep.is_some() != slept.is_some() {
             (open.hover, open.unsure) = (None, true);

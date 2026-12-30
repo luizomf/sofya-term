@@ -127,6 +127,37 @@ fn nothing_moves_under_the_hand_of_its_user_and_all_of_it_does_when_they_leave()
     assert_eq!(pinned.panes(), [3, 1, 2]);
 }
 
+/// Whoever types in the terminal may have left the mouse over the panel.
+#[test]
+fn a_click_of_a_mouse_that_rests_goes_nowhere_once_the_rows_have_moved() {
+    for moves_later in [false, true] {
+        let mut pinned = Pinned::new(&format!("rests-{moves_later}"), 1);
+        pinned.point();
+        if moves_later {
+            pinned.stage.panel.forget_mouse();
+            assert!(matches!(pinned.stage.panel.click(false), Wish::Go { .. }), "nothing has moved");
+        }
+        pinned.go(1);
+        pinned.sign(2, Some(Sign::Needs));
+        pinned.stage.panel.forget_mouse();
+        assert_eq!(pinned.panes(), [2, 1, 3]);
+        assert_eq!(pinned.stage.panel.click(false), Wish::Nothing, "{moves_later}");
+        pinned.point();
+        assert!(matches!(pinned.stage.panel.click(false), Wish::Go { .. }), "it moved, and its user saw what's there");
+    }
+}
+
+#[test]
+fn the_wheel_stays_where_it_was_when_the_order_changes() {
+    let mut pinned = Pinned::new("wheel-stays", 12);
+    pinned.stage.panel.scroll(60.0);
+    let scroll = |pinned: &Pinned| pinned.stage.panel.open.as_ref().unwrap().scroll;
+    assert_eq!(scroll(&pinned), 60);
+    pinned.go(1);
+    pinned.sign(2, Some(Sign::Needs));
+    assert_eq!((scroll(&pinned), pinned.panes()[0]), (60, 2));
+}
+
 #[test]
 fn one_put_to_sleep_leaves_those_awake_at_once() {
     let mut pinned = Pinned::new("sleeps", 2);
