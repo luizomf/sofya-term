@@ -358,7 +358,8 @@ impl Shells {
         let Some(stream) = self.here.knock(pane)? else { return Ok(None) };
         let Some(version) = self.here.version(pane)? else {
             let end = self.here.how_to_end(pane)?;
-            return Err(format!("it's from another version of Sofya. To end it, and what runs in it: {end}").into());
+            let end = end.map_or_default(|end| format!(". To end it, and what runs in it: {end}"));
+            return Err(format!("it's from another version of Sofya{end}").into());
         };
         Link::open(stream, version, frame, tell).map(Some)
     }

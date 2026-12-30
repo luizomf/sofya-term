@@ -220,13 +220,13 @@ impl List {
         Ok(self.versions(pane)?.and_then(|versions| sofya_wire::shared(&versions)))
     }
 
-    /// For a server of another version, which can't be asked to.
+    /// The command that ends a server of another version, which can't be asked to. None if it never said which process it is:
+    /// any other command would end those of the other panes too.
     ///
     /// # Errors
     /// As above.
-    pub fn how_to_end(&self, pane: u32) -> io::Result<String> {
-        let process = self.said(pane)?.0;
-        Ok(process.map_or_else(|| "pkill sofya-server".into(), |process| format!("kill {process}")))
+    pub fn how_to_end(&self, pane: u32) -> io::Result<Option<String>> {
+        Ok(self.said(pane)?.0.map(|process| format!("kill {process}")))
     }
 
     /// How a pane is now. None when it's asleep, or when its server is of another version.
@@ -539,12 +539,10 @@ mod tests {
         {
             fs::write(list.place(1).lock, said).unwrap();
             assert_eq!(list.said(1).unwrap(), understood, "{said:?}");
+            let end = understood.0.map(|process: u32| format!("kill {process}"));
+            assert_eq!(list.how_to_end(1).unwrap(), end, "that one alone, or nothing");
         }
-        assert_eq!(
-            (list.version(1).unwrap(), list.how_to_end(1).unwrap()),
-            (None, "kill 123".into()),
-            "from a day that has yet to come"
-        );
+        assert_eq!(list.version(1).unwrap(), None, "from a day that has yet to come");
         fs::remove_dir_all(list.state()).unwrap();
     }
 
