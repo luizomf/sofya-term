@@ -140,7 +140,7 @@ When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
 What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. With several tabs, shorter lines
 part the windows by the tab where each one is or would open, in the order of the row of tabs. A session without a tab is with
-the only tab of its machine. If its machine has more tabs, or none, it comes last. Within each tab, first comes who needs you, and then the last used. The marks at
+the only tab of its machine. If its machine has more tabs, or none, it comes last, machine by machine. Within each tab, first comes who needs you, and then the last used. The marks at
 the left: ● an agent needs you, ✓ it answered, … it works, 🔔 a window rang, ✚ it printed something, `Z` it sleeps. Blue is where
 you are.
 
@@ -433,7 +433,8 @@ sofya
 
 The tab now belongs to `studio`. New windows and tabs that you open from it begin there, and what runs there stays when the network
 drops, when you quit, and when your laptop sleeps. Its windows are in your panel, as `garden:1 · studio`. `Ctrl+B` `d` goes back to the
-prompt of that `ssh`. If you go on from `studio` to `box` and type `sofya` there, that one is `box via studio`.
+prompt of that `ssh`, which its tab and the panel call `ssh studio`. If you go on from `studio` to `box` and type `sofya` there, that
+one is `box via studio`.
 
 `sofya --host studio` opens such a tab from here. Both ways use your own `ssh` and `~/.ssh/config`. They need an
 ssh key, since nobody would see the question for a password, and Sofya opens no port on that machine.

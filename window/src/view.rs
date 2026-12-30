@@ -23,6 +23,7 @@ use crate::{
     limiter::Limiter,
     link::{Link, News, Shared, look},
     missing::{Missing, missing, refusals},
+    quit::host,
     search::Search,
     sending::Way,
     shells::Shells,
@@ -118,6 +119,8 @@ pub struct View {
     pasted: Cell<Option<Instant>>,
     /// None if it's here.
     there: Option<There>,
+    /// Where the ssh in front goes, as far as anyone knows.
+    goes_to: Option<String>,
     /// Why there's no link, when it isn't that it sleeps.
     trouble: Option<String>,
     /// The title as the program gave it, and as it can be shown.
@@ -182,6 +185,7 @@ impl View {
             owes_output: None,
             pasted: Cell::new(None),
             there: None,
+            goes_to: None,
             trouble: None,
             said: String::new(),
             title: String::new(),
@@ -306,6 +310,7 @@ impl View {
     fn follow(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
         let known = list.known(self.pane.number).unwrap_or_default();
         self.there = Some(There { host: known.host, awake: known.awake });
+        self.goes_to = known.goes_to;
         if let Some(status) = known.status.filter(|_| self.link.is_none()) {
             self.note(status);
         }
@@ -536,6 +541,12 @@ impl View {
         }
         self.set_title(&status.title);
         self.status = Some(status);
+        if self.program() == Some("ssh")
+            && let Some(front) = self.front()
+        {
+            let arguments = sofya_kernel::arguments(front).unwrap_or_default();
+            self.goes_to = host(&arguments).map(Into::into); // of one on another machine that one tells
+        }
     }
 
     /// Whether the last frame came with another title.
@@ -561,6 +572,15 @@ impl View {
     /// What runs in front, by the name of its file. None while nobody knows.
     pub fn program(&self) -> Option<&str> {
         self.status.as_ref()?.programs.first().map(String::as_str)
+    }
+
+    /// The host where the ssh in front goes, or the one that starts when it wakes.
+    pub fn goes_to(&self) -> Option<&str> {
+        match self.program() {
+            Some("ssh") => self.goes_to.as_deref(),
+            Some(_) => None,
+            None => host(self.pane.runs()),
+        }
     }
 
     /// Whether Claude Code is there, by itself or in front of what it started.
@@ -671,16 +691,25 @@ impl View {
         if self.pane.name.is_empty() { self.what_runs() } else { self.pane.name.clone() }
     }
 
-    /// The program in front, or the one that starts when it wakes.
+    /// The program in front, or the one that starts when it wakes. An ssh with the host where it goes: that's where its user is.
     pub fn what_runs(&self) -> String {
+        if let Some(host) = self.goes_to() {
+            return format!("ssh {host}");
+        }
         self.program().map_or_else(|| self.pane.wakes_with(), readable)
     }
 
-    /// What there is to tell it by when nobody gave a name to it or to its session.
+    /// What there is to tell it by when nobody gave a name to it or to its session. The folder isn't where the user of an ssh is.
     pub fn place(&self) -> String {
-        let folder = self.folder().map(|folder| format!(" · {}", last_name(&folder)));
+        let folder =
+            self.folder().filter(|_| self.goes_to().is_none()).map(|folder| format!(" · {}", last_name(&folder)));
         let host = self.host().map(|host| format!(" · {host}"));
         format!("{}{}{}", self.label(), folder.unwrap_or_default(), host.unwrap_or_default())
+    }
+
+    #[cfg(test)]
+    pub fn go_to(&mut self, host: &str) {
+        self.goes_to = Some(host.into());
     }
 
     #[cfg(test)]
@@ -758,7 +787,7 @@ mod tests {
     fn a_window_is_named_by_what_runs_there_or_by_its_user() {
         let (mut view, _server, _told) = open();
         (view.pane.command, view.pane.rerun) = (vec!["/usr/bin/ssh".into(), "somewhere".into()], true);
-        assert_eq!((view.label(), view.place()), ("ssh".into(), "ssh · notes".into()), "or what will");
+        assert_eq!((view.label(), view.place()), ("ssh somewhere".into(), "ssh somewhere".into()), "or what will");
         let status = |program: &str, folder: &str| Status {
             programs: vec![program.into(), "less".into()],
             folder: Some(folder.into()),

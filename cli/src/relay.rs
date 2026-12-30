@@ -38,6 +38,7 @@ use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, 
 use crate::{
     Done, Failure, check_read,
     drive::start,
+    far::Hop,
     files,
     orders::{Answer, obey},
     parse_with,
@@ -135,18 +136,29 @@ pub struct WindowStatus {
     pub shown: bool,
     pub printed: bool,
     pub rang: bool,
+    /// The host where the ssh in front goes. Only that machine can tell by what it was started with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_to: Option<String>,
+}
+
+/// The one of `WindowStatus`.
+fn goes_to(status: &Status) -> Option<String> {
+    let front = status.programs.first().filter(|program| *program == "ssh").and(status.shell)?;
+    let arguments = sofya_kernel::arguments(sofya_kernel::foreground(front)?)?;
+    Hop::of(&arguments).map(|hop| hop.host())
 }
 
 impl From<Status> for WindowStatus {
     fn from(status: Status) -> Self {
+        let goes_to = goes_to(&status);
         let Status { shell, folder, programs, title, shown, printed, rang } = status;
-        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang }
+        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang, goes_to }
     }
 }
 
 impl From<WindowStatus> for Status {
     fn from(status: WindowStatus) -> Self {
-        let WindowStatus { shell, folder, programs, title, shown, printed, rang } = status;
+        let WindowStatus { shell, folder, programs, title, shown, printed, rang, goes_to: _ } = status;
         Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang }
     }
 }
@@ -555,6 +567,7 @@ mod tests {
             shown: true,
             printed: false,
             rang: true,
+            goes_to: None,
         };
         let pane = Pane { session: "notes".into(), folder: Some("/a".into()), ..Pane::default() };
         let window = Window {

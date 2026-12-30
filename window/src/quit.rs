@@ -326,14 +326,19 @@ pub fn host(arguments: &[OsString]) -> Option<&str> {
         let word = word.to_str()?;
         let Some(options) = word.strip_prefix('-') else {
             let host = word.rsplit_once('@').map_or(word, |(_, host)| host);
-            let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte);
-            return Some(host).filter(|host| !host.is_empty() && host.bytes().all(is_part));
+            return Some(host).filter(|host| is_host(host));
         };
         if options.find(|option| VALUED.contains(option)).is_some_and(|at| at + 1 == options.len()) {
             words.next();
         }
     }
     None
+}
+
+/// Whether this looks like the name of a host, whoever says it.
+pub fn is_host(name: &str) -> bool {
+    let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte);
+    (1..=253).contains(&name.len()) && name.bytes().all(is_part)
 }
 
 /// A shell that was given something to do, and not only options.

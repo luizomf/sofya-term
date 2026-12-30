@@ -592,7 +592,9 @@ impl TerminalWindow {
 
     /// Shows the names, each where it belongs. `asked` tells whether its user did what changed them.
     fn name(&mut self, asked: bool) {
-        let title = self.tab().label(&self.host);
+        // Of two tabs that say where they are, one that didn't would seem to be anywhere.
+        let is_told = |tab: &Tab| self.tabs.iter().any(|other| other.id != tab.id && other.tells_machine());
+        let title = self.tab().label(&self.host, is_told(self.tab()));
         self.window.set_title(&if self.view().rang { format!("{title} 🔔") } else { title });
         let named = Some(self.tab()).filter(|tab| !tab.is_plain());
         let here = self.eyes().map(|(pane, _)| pane);
@@ -608,7 +610,7 @@ impl TerminalWindow {
             call: views.iter().filter_map(call).max().max(target.call),
             ..target
         };
-        let tab = |tab: &Tab| marked(tab.target(&self.host), &tab.views);
+        let tab = |tab: &Tab| marked(tab.target(&self.host, is_told(tab)), &tab.views);
         let window = |view: &View| marked(view.target(), slice::from_ref(view));
         let rows = Rows {
             tabs: self.tabs.iter().map(tab).collect(),

@@ -38,7 +38,7 @@ use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, ssh};
 use sofya_panes::{List, Pane, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Past, Status};
 
-use crate::{Outcome, missing::Prompt, open::open};
+use crate::{Outcome, missing::Prompt, open::open, quit::is_host};
 pub use courier::{Courier, Load};
 use follower::Nudge;
 pub use page::Page;
@@ -175,6 +175,8 @@ pub struct Known {
     pub host: String,
     pub awake: bool,
     pub status: Option<Status>,
+    /// The host where the ssh in front goes, if there's one.
+    pub goes_to: Option<String>,
     /// Of its user there, if it tells.
     pub home: Option<PathBuf>,
     /// None while there's a way to it. Otherwise what ssh said, if anything.
@@ -339,10 +341,12 @@ impl Far {
         self.with(machine_of(pane)?, |machine| {
             let window = machine.windows.get(&number(pane));
             let status = window.and_then(|window| window.status.clone());
+            let goes_to = status.as_ref().and_then(|status| status.goes_to.clone());
             Known {
                 host: called(&machine.way),
                 awake: window.is_some_and(|window| window.awake),
                 status: status.map(Into::into),
+                goes_to: goes_to.filter(|host| is_host(host)),
                 home: machine.home.clone(),
                 trouble: machine.reach.orders.is_none().then(|| machine.reach.said.clone()),
             }
@@ -1379,6 +1383,23 @@ mod tests {
         far.save_now();
         assert!(read().len() < MOST_LIST, "the app is leaving");
         assert_eq!(far.save(false), None);
+    }
+
+    #[test]
+    fn a_machine_tells_where_an_ssh_there_goes_and_only_a_host_is_taken() {
+        let folder = Folder::new();
+        let list = List::at(&folder).unwrap();
+        let far = Far::new(&list, |_| ()).unwrap();
+        far.machines().push(Machine { slot: 1, ..Machine::default() });
+        for (said, taken) in [(r#","goes_to":"anvil""#, Some("anvil")), (r#","goes_to":"an anvil""#, None), ("", None)]
+        {
+            let status = format!(
+                r#"{{"shell":7,"folder":"/","programs":["ssh"],"title":"","shown":false,"printed":false,"rang":false{said}}}"#
+            );
+            let one = window(1, 0, "/").replace(r#""status":null"#, &format!(r#""status":{status}"#));
+            far.with(1, |machine| machine.hear(&news(&[one], &[]), true));
+            assert_eq!(far.known(Far::pane(1, 1)).unwrap().goes_to.as_deref(), taken, "{said}");
+        }
     }
 
     /// Many shells put the command in it, and what's in that is nobody else's.

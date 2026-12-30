@@ -245,18 +245,37 @@ impl Tab {
     }
 
     /// The session and its machine, or what a program that may have windows of its own calls itself: it knows better
-    /// where its user is. One that is plain says what runs in it, and where.
-    pub fn label(&self, host: &str) -> String {
+    /// where its user is. The title of an ssh does if it has the host where that goes, since many shells only say a folder.
+    /// One that is plain says what runs in it, and where. It has its machine too if others in the row do: `is_told`.
+    pub fn label(&self, host: &str, is_told: bool) -> String {
         let view = self.view();
-        let title = view.own_title().filter(|_| view.may_have_its_own_windows()).map(Into::into);
+        let is_better = |title: &&str| view.goes_to().is_none_or(|there| title.contains(there));
+        let title = view.own_title().filter(|_| view.may_have_its_own_windows()).filter(is_better);
+        let is_far = view.host().is_some();
         let host = view.host().unwrap_or(host);
-        let name = || format!("{} · {host}", far::name(&self.session));
-        title.unwrap_or_else(|| if self.is_plain() { view.place() } else { name() })
+        match title {
+            // As Sofya calls its own, `session · machine`.
+            Some(title) if !is_told || view.goes_to().is_some() || title.contains(" · ") => title.into(),
+            Some(title) => format!("{title} · {host}"),
+            None if !self.is_plain() => format!("{} · {host}", far::name(&self.session)),
+            None if is_told && !is_far => format!("{} · {host}", view.place()),
+            None => view.place(),
+        }
+    }
+
+    /// Whether what it's called has its machine, whatever the others say.
+    pub fn tells_machine(&self) -> bool {
+        !self.is_plain() || self.view().host().is_some()
     }
 
     /// What it is in the row of tabs.
-    pub fn target(&self, host: &str) -> Target {
-        Target { id: self.id, text: self.label(host), call: self.rang().then_some(Call::Rang), ..Target::default() }
+    pub fn target(&self, host: &str, is_told: bool) -> Target {
+        Target {
+            id: self.id,
+            text: self.label(host, is_told),
+            call: self.rang().then_some(Call::Rang),
+            ..Target::default()
+        }
     }
 }
 
@@ -408,8 +427,42 @@ mod tests {
             [("vim", "notes.md", "a · my-mac"), ("ssh", "claude · other", "claude · other"), ("ssh", "", "a · my-mac")]
         {
             tab.view_mut().note(status(program, title));
-            assert_eq!(tab.label("my-mac"), label);
+            assert_eq!(tab.label("my-mac", false), label);
         }
+    }
+
+    #[test]
+    fn a_tab_in_an_ssh_says_where_that_goes_and_names_a_machine_as_the_others_do() {
+        let begun = |command: &[&str]| Pane {
+            automatic: Some("a".into()),
+            folder: Some("/me/docs".into()),
+            command: command.iter().map(Into::into).collect(),
+            rerun: true,
+            ..pane(1, "a", 0)
+        };
+        let ssh = tab(&[begun(&["/usr/bin/ssh", "me@anvil"])], 1);
+        assert_eq!([false, true].map(|is_told| ssh.label("my-mac", is_told)), ["ssh anvil", "ssh anvil · my-mac"]);
+        let mut plain = tab(&[begun(&[])], 1);
+        let _server = wake(plain.view_mut());
+        let status = |program: &str, title: &str| Status {
+            programs: vec![program.into()],
+            title: title.into(),
+            ..Status::default()
+        };
+        plain.view_mut().note(status("zsh", ""));
+        assert_eq!([false, true].map(|is_told| plain.label("my-mac", is_told)), ["zsh · docs", "zsh · docs · my-mac"]);
+        // Nobody could tell where it goes.
+        for (title, told) in [("me", "me · my-mac"), ("garden · anvil", "garden · anvil")] {
+            plain.view_mut().note(status("ssh", title));
+            assert_eq!((plain.label("my-mac", false).as_str(), plain.label("my-mac", true).as_str()), (title, told));
+        }
+        plain.view_mut().go_to("anvil");
+        for (title, told) in [("me", "ssh anvil · my-mac"), ("me@anvil: ~", "me@anvil: ~")] {
+            plain.view_mut().note(status("ssh", title));
+            assert_eq!(plain.label("my-mac", true), told);
+        }
+        plain.view_mut().note(status("zsh", ""));
+        assert_eq!(plain.label("my-mac", true), "zsh · docs · my-mac", "it's back");
     }
 
     #[test]
@@ -419,9 +472,9 @@ mod tests {
         let _server = wake(tab.view_mut());
         let status = |program: &str| Status { programs: vec![program.into()], ..Status::default() };
         tab.view_mut().note(status("zsh"));
-        assert_eq!((tab.is_plain(), tab.label("my-mac")), (true, "zsh · docs".into()));
+        assert_eq!((tab.is_plain(), tab.label("my-mac", false)), (true, "zsh · docs".into()));
         tab.view_mut().note(Status { title: "claude · other".into(), ..status("ssh") });
-        assert_eq!(tab.label("my-mac"), "claude · other");
+        assert_eq!(tab.label("my-mac", false), "claude · other");
         tab.view_mut().note(status("zsh"));
         for panes in [
             vec![begun.clone(), pane(2, "a", 0)],
@@ -430,7 +483,7 @@ mod tests {
             vec![Pane { automatic: None, ..begun.clone() }],
         ] {
             tab.follow(&panes, |_| false);
-            assert!(!tab.is_plain() && tab.label("my-mac").ends_with(" · my-mac"), "{panes:?}");
+            assert!(!tab.is_plain() && tab.label("my-mac", false).ends_with(" · my-mac"), "{panes:?}");
         }
         let back = Pane { automatic: Some("work".into()), session: "work".into(), ..begun };
         tab.follow(&[back], |_| false);

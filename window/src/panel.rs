@@ -359,14 +359,24 @@ impl Panel {
             let path = found.and_then(|(view, _)| view.folder()).or_else(|| pane.folder.clone());
             let path = path.map_or_default(|folder| readable(&folder));
             let is_claude = found.is_some_and(|(view, _)| view.runs_claude());
+            // Its session is called `ssh garden` here, and its user is there: the folder is only where they left from.
+            let is_all_said = is_plain && host;
+            let title = if is_all_said { String::new() } else { title };
+            let path = if is_all_said { String::new() } else { path };
             let Told { sign, words, since } = told.get(&pane.number).cloned().unwrap_or_default();
             Entry {
                 pane: pane.number,
                 number: if is_plain { 0 } else { index(&open.panes, pane) },
                 tells: !is_plain && !is_shown_by_its_picture(&name, is_claude),
-                name: if is_plain { folder() } else { name },
+                name: if is_all_said {
+                    String::new()
+                } else if is_plain {
+                    folder()
+                } else {
+                    name
+                },
                 title,
-                host,
+                host: host && !is_all_said,
                 folder: last_part(&path),
                 path,
                 runs: if is_claude { Program::Claude } else { Program::Any },
@@ -384,7 +394,9 @@ impl Panel {
         let session = |key: &str| {
             let is_plain = is_plain(&open.panes, key);
             let panes = || sofya_panes::session(&open.panes, key);
-            let what_runs = |pane| find(pane).map_or_else(|| pane.wakes_with(), |(view, _)| view.what_runs());
+            let what_runs = |pane: &Pane| {
+                find(pane).map_or_else(|| View::new(pane.clone()).what_runs(), |(view, _)| view.what_runs())
+            };
             let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
             // Its machine is a part of what it's called: another may have one of the same name.
             let host = panes().next().and_then(machine).map(|machine| machine.host.clone());
@@ -948,15 +960,7 @@ fn describe(pane: &Pane, view: Option<&View>) -> (String, String, bool) {
     } else {
         pane.name.clone()
     };
-    let place = if view.is_some_and(View::is_awake) {
-        view.filter(|_| program == Some("ssh")).and_then(View::front).and_then(|process| {
-            let arguments = sofya_kernel::arguments(process)?;
-            host(&arguments).map(ToOwned::to_owned)
-        })
-    } else {
-        // Where it goes when it wakes.
-        host(pane.runs()).map(ToOwned::to_owned)
-    };
+    let place = view.map_or_else(|| host(pane.runs()), View::goes_to).map(ToOwned::to_owned);
     let is_host = place.is_some();
     let title = place.or_else(|| view.and_then(View::own_title).map(|title| plain(title).to_owned()));
     let title = title.filter(|title| !is_same(title, far::name(&pane.session)) && !is_same(title, &name));
