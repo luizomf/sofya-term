@@ -212,7 +212,7 @@ impl TerminalWindow {
 
     /// Shows in the panel what waited for its time.
     pub fn catch_up_panel(&mut self) {
-        if self.panel_ticks().is_some_and(|ticks| ticks <= Instant::now()) {
+        if !self.hidden && self.panel.tick(Instant::now()) {
             self.window.request_redraw();
         }
         if self.panel.due().is_some() {

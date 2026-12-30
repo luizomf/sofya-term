@@ -303,6 +303,16 @@ impl Panel {
         self.open.as_ref()?.ticks
     }
 
+    /// Whether a time that it shows is another by now, and it's to be painted again. It's true once for each: what's painted
+    /// says when the next one is, and a window that the system doesn't show would be asked for it for ever.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        self.open.as_mut().is_some_and(|open| {
+            let is_time = open.ticks.take_if(|ticks| *ticks <= now).is_some();
+            open.drawn = open.drawn.take().filter(|_| !is_time);
+            is_time
+        })
+    }
+
     /// Takes how the windows are by now. Returns whether anything of it shows.
     pub fn follow(&mut self, tabs: &[Tab], here: u32, told: &HashMap<u32, Told>) -> bool {
         let Some(open) = &mut self.open else { return false };
@@ -1223,8 +1233,11 @@ mod tests {
         assert!(left <= Duration::from_secs(1) && !stage.panel.is_stale(), "{left:?}");
         stage.panel.open.as_mut().unwrap().ticks = Some(Instant::now());
         assert!(stage.panel.is_stale());
+        assert!(stage.panel.tick(Instant::now()));
+        assert!(stage.panel.is_stale() && stage.panel.ticks().is_none(), "nothing more to wait for until it's painted");
+        assert!(!stage.panel.tick(Instant::now()), "or whoever waits would ask again at once, and again");
         stage.panel.marks();
-        assert!(!stage.panel.is_stale(), "until the next one");
+        assert!(!stage.panel.is_stale() && stage.panel.ticks().is_some(), "until the next one");
         stage.panel.fit(Place { size: [1000, 2100], ..PLACE });
         assert!(stage.panel.area().is_none() && stage.panel.ticks().is_none(), "there's no room for it");
     }
