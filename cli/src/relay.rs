@@ -200,6 +200,11 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
 /// Until the server hangs up, or whoever is at the other side does.
 fn pass(list: &List, pane: &Pane) -> Done {
     check_read(pane)?;
+    // Somebody is in it from now on, and no tab that came by it is to end what they do there. Whoever goes back to it with no way here
+    // yet can say so by nothing else.
+    if pane.way {
+        list.cover(pane.number, false)?;
+    }
     let mut server = match list.knock(pane.number)? {
         Some(server) => server,
         // With no size: it begins with the one of the window that is about to show it.

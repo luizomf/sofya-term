@@ -11,10 +11,10 @@ use std::{
     os::unix::{fs::DirBuilderExt, net::UnixStream},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
-use sofya_panes::{List, Pane, Start};
+use sofya_panes::{List, Pane, Start, last};
 use sofya_wire::{Colors, Request, Rgb, Size, VERSIONS, pack};
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -368,4 +368,57 @@ fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
     assert!(!home.list.close(lost, true, || false).unwrap() && is_covered(lost), "its user may be back");
     home.list.let_show(lost).unwrap();
     assert!(!is_covered(lost) && home.is_awake(lost));
+}
+
+/// Whoever goes back to it was away, and it was in the lists. What somebody did there meanwhile isn't theirs to end.
+#[test]
+fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
+    let home = Home::new("found");
+    let begin = |name: &str| {
+        let pane = home.begin(name);
+        home.run(pane, "touch it; sleep 100", "it");
+        assert!(home.list.cover(pane, true).unwrap());
+        home.list.let_show(pane).unwrap();
+        pane
+    };
+    let read = |number| home.list.read().unwrap().into_iter().find(|pane| pane.number == number).unwrap();
+    let is_theirs = |pane, how: &str| {
+        assert!(!home.list.cover_again(pane).unwrap() && !read(pane).covered && !read(pane).way, "{how}");
+        assert!(
+            !home.list.close(pane, true, || false).unwrap() && home.is_awake(pane),
+            "{how}: what runs there goes on"
+        );
+    };
+
+    let nobodys = begin("nobodys");
+    home.list.change(|panes| panes.iter_mut().for_each(|pane| pane.visited = 7)).unwrap();
+    assert!(read(nobodys).way && last(&home.list.read().unwrap()).is_none(), "nobody is led there unasked");
+    assert!(home.list.cover_again(nobodys).unwrap() && read(nobodys).covered, "the app is back");
+    assert!(home.list.close(nobodys, true, || false).unwrap());
+
+    let visited = begin("visited");
+    home.list.visit(visited).unwrap();
+    is_theirs(visited, "somebody went to it");
+
+    // Whoever had it was killed, and by the clock, which went back since, that was yet to be.
+    let early = begin("early");
+    let mut gone = sofya_kernel::start(&mut std::process::Command::new("true")).unwrap();
+    gone.wait().unwrap();
+    let file = home.list.place(early).file;
+    let said = fs::read_to_string(&file).unwrap();
+    let holder = format!(r#"{{"holder":{{"process":{},"since":{}}},"#, gone.id(), u64::MAX / 4);
+    fs::write(&file, said.replacen('{', &holder, 1)).unwrap();
+    assert!(!read(early).covered && read(early).way);
+    home.list.note_visits(&[(early, SystemTime::now())]).unwrap();
+    is_theirs(early, "somebody went to it, though the clock says that it was before");
+
+    let typed_in = begin("typed-in");
+    home.list.edit(typed_in, |pane| pane.kept = true).unwrap();
+    is_theirs(typed_in, "a command of a build from before used it");
+
+    let again = begin("again");
+    home.list.sleep(again).unwrap();
+    home.start(&read(again), &[], "/bin/bash");
+    home.run(again, "touch anew; sleep 100", "anew");
+    is_theirs(again, "it's another shell, as after a restart of the machine");
 }

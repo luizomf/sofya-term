@@ -57,6 +57,7 @@ const TRIES: usize = 9;
 /// its meaning, and whoever writes one keeps what it doesn't know.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a field that other builds read")]
 pub struct Pane {
     /// The one in the name of its file, for good.
     #[serde(skip)]
@@ -77,6 +78,10 @@ pub struct Pane {
     /// Who has it for that user, for this module and the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holder: Option<Holder>,
+    /// An ssh went from it so, and nobody was in it since, whether it's out of sight or not. It ends with the tab that came by it though
+    /// that ssh runs, and nobody is led there who didn't ask for it. Only as it's read: no file has it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub way: bool,
     /// Empty for the name of its folder.
     pub name: String,
     /// It grows from one window of a session to the next.
@@ -168,9 +173,9 @@ pub fn entry<'a>(panes: &'a [Pane], name: &str, awake: impl Fn(u32) -> bool) -> 
     latest(session(panes, name).filter(|pane| awake(pane.number))).or_else(|| current(panes, name))
 }
 
-/// The one of these that somebody was in last. None if nobody ever was in any, but in one that's covered.
+/// The one of these that somebody was in last. None if nobody ever was in any, but in one that an ssh went from.
 pub fn last<'a>(panes: impl IntoIterator<Item = &'a Pane>) -> Option<&'a Pane> {
-    panes.into_iter().filter(|pane| pane.visited > 0 && !pane.covered).max_by_key(|pane| pane.visited)
+    panes.into_iter().filter(|pane| pane.visited > 0 && !pane.covered && !pane.way).max_by_key(|pane| pane.visited)
 }
 
 /// Its place in its session, from 1: there's never a gap.
@@ -294,7 +299,8 @@ impl List {
         }
         panes.retain(|pane| !self.is_over(pane));
         for pane in &mut panes {
-            pane.covered = pane.covered && pane.is_held();
+            pane.way = pane.was_covered();
+            pane.covered = pane.way && pane.is_held();
             pane.holder = None; // of no use to anybody else, nor to another machine
         }
         sort(&mut panes);
@@ -544,10 +550,7 @@ impl List {
                     continue;
                 };
                 pane.visited = pane.visited.max(at);
-                // Somebody is in it again, unless this is from before.
-                if pane.holder.is_none_or(|holder| holder.since < then) {
-                    (pane.covered, pane.holder) = (false, None);
-                }
+                pane.note_somebody(then);
             }
             all
         })
@@ -561,10 +564,10 @@ impl List {
     }
 
     /// Takes back what a server said that was made to end just after its shell, for the next one, before that
-    /// answers: it may have the same number.
+    /// answers: it may have the same number. And the shell that begins there now is not the one that an ssh went from.
     pub fn wake(&self, number: u32) -> io::Result<()> {
-        if self.file(number)?.is_some_and(|pane| pane.ended.is_some()) {
-            self.edit(number, |pane| pane.ended = None)?;
+        if self.file(number)?.is_some_and(|pane| pane.ended.is_some() || pane.covered) {
+            self.edit(number, |pane| (pane.ended, pane.covered, pane.holder) = (None, false, None))?;
         }
         Ok(())
     }

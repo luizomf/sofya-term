@@ -22,7 +22,12 @@ pub fn last_awake(panes: &[Pane], free: impl Fn(&Pane) -> bool, awake: impl Fn(u
 pub fn after(panes: &[Pane], left: &Pane, near: impl Fn(&Pane) -> bool, awake: impl Fn(u32) -> bool) -> Option<u32> {
     let new = |free: &dyn Fn(&Pane) -> bool| {
         panes.iter().find(|pane| {
-            pane.visited == 0 && !pane.covered && pane.number != left.number && free(pane) && awake(pane.number)
+            pane.visited == 0
+                && !pane.covered
+                && !pane.way
+                && pane.number != left.number
+                && free(pane)
+                && awake(pane.number)
         })
     };
     last_awake(panes, |pane| pane.number != left.number, &awake)

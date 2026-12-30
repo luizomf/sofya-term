@@ -53,6 +53,8 @@ pub enum Order {
     /// That ssh went from a window of this one, which is out of sight until its user is back, or whoever says so leaves: see
     /// `List::cover`.
     Cover(u32, bool),
+    /// Whoever said so is here again, by another way. One where somebody was meanwhile stays in sight: see `List::cover_again`.
+    CoverAgain(u32),
 }
 
 /// Where something begins.
@@ -117,7 +119,7 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
             }
             Ok(order) => {
                 match order {
-                    Order::Cover(number, true) => drop(covered.insert(number)),
+                    Order::Cover(number, true) | Order::CoverAgain(number) => drop(covered.insert(number)),
                     Order::Cover(number, false) => drop(covered.remove(&number)),
                     _ => {}
                 }
@@ -153,6 +155,7 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
         Order::Come { token, begins } => return receive(list, &token, begins),
         Order::Cover(number, is_covered) => cover(list, number, is_covered)?,
+        Order::CoverAgain(number) => cover_again(list, number)?,
     }
     Ok(None)
 }
@@ -178,15 +181,25 @@ fn name_session(list: &List, number: u32, name: &str) -> io::Result<()> {
 /// # Errors
 /// When the list can't be read or changed.
 pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
-    if list.cover(number, is_covered)? && is_covered {
-        let list = list.clone();
-        thread::Builder::new().name("covered".into()).spawn(move || {
-            if let Err(error) = list.end_after_ssh(number) {
-                eprintln!("%{number} stays, though its ssh is over: {error}");
-            }
-        })?;
-    }
-    Ok(())
+    if list.cover(number, is_covered)? && is_covered { end_after_ssh(list, number) } else { Ok(()) }
+}
+
+/// The same for one that was out of sight, unless somebody was in it since.
+///
+/// # Errors
+/// As above.
+pub fn cover_again(list: &List, number: u32) -> io::Result<()> {
+    if list.cover_again(number)? { end_after_ssh(list, number) } else { Ok(()) }
+}
+
+fn end_after_ssh(list: &List, number: u32) -> io::Result<()> {
+    let list = list.clone();
+    let ends = move || {
+        if let Err(error) = list.end_after_ssh(number) {
+            eprintln!("%{number} stays, though its ssh is over: {error}");
+        }
+    };
+    thread::Builder::new().name("covered".into()).spawn(ends).map(drop)
 }
 
 /// See `List::close`: nobody here gives up before that does.
@@ -240,6 +253,7 @@ mod tests {
             ),
             (Order::Come { token: "a1".into(), begins: true }, r#"{"Come":{"token":"a1","begins":true}}"#),
             (Order::Cover(1, true), r#"{"Cover":[1,true]}"#),
+            (Order::CoverAgain(1), r#"{"CoverAgain":1}"#),
         ] {
             let line = format!(r#"{{"id":7,"order":{line}}}"#);
             assert_eq!(serde_json::to_string(&Ordered { id: 7, order: order.clone() }).unwrap(), line);

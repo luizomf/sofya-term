@@ -815,6 +815,8 @@ impl Machine {
                 number: Far::pane(self.slot, window.number),
                 session: name(&pane.session),
                 automatic: pane.automatic.as_deref().map(name),
+                // It says so only once it heard that this app is back, and the panel would show it for a moment.
+                covered: pane.covered || pane.way && self.covered.contains(&window.number),
                 ..pane.clone()
             }
         })
@@ -839,7 +841,7 @@ impl Machine {
         self.say_tabs(here);
         if let Some(to) = &mut self.reach.orders {
             for number in &self.covered {
-                let _ = say(to, NOBODY, Order::Cover(*number, true)); // the same
+                let _ = say(to, NOBODY, Order::CoverAgain(*number)); // the same
             }
             for (id, order) in &self.owed {
                 let _ = say(to, *id, order.clone()); // the same
@@ -1035,6 +1037,15 @@ mod tests {
         fn hear(&mut self, news: &News, is_first: bool) -> bool {
             self.take(news, &weigh(news), is_first)
         }
+    }
+
+    #[test]
+    fn a_window_that_a_tab_here_came_by_is_out_of_sight_from_the_first_line_unless_somebody_was_in_it() {
+        let mut machine = Machine { slot: 1, covered: [1, 2].into(), ..Machine::default() };
+        let way = |number| window(number, 7, "/").replacen(r#""visited""#, r#""way":true,"visited""#, 1);
+        machine.hear(&news(&[way(1), window(2, 9, "/"), way(3)], &[]), true);
+        let covered = machine.panes().map(|pane| pane.covered).collect::<Vec<_>>();
+        assert_eq!(covered, [true, false, false], "the second is somebody's by now, and the third is of another app");
     }
 
     /// Goes there as whoever arrives does, when nobody follows the machine: its slot, or that of the machine whose own way

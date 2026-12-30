@@ -44,6 +44,20 @@ impl Pane {
     pub(crate) fn is_held(&self) -> bool {
         self.holder.is_some_and(Holder::is_there)
     }
+
+    /// Whether its file says that it was covered, and nobody used it since. A build from before there was a holder has a command use it
+    /// and leaves the first as it was.
+    pub(crate) const fn was_covered(&self) -> bool {
+        self.covered && !self.kept
+    }
+
+    /// Somebody was in it `then`, and what's there now may be anything, unless that was before it was covered. The clock may have gone
+    /// back since: with nobody to go back to it, whoever was there has it.
+    pub(crate) fn note_somebody(&mut self, then: u64) {
+        if self.holder.is_none_or(|holder| holder.since < then || !holder.is_there()) {
+            (self.covered, self.holder) = (false, None);
+        }
+    }
 }
 
 impl List {
@@ -64,6 +78,18 @@ impl List {
         })
     }
 
+    /// Takes one out of sight again that already was, as whoever goes back to it is another program now, or is here again. False if
+    /// somebody was in it meanwhile, as it was in the lists: it's theirs, with whatever runs there.
+    ///
+    /// # Errors
+    /// When the list can't be read or changed.
+    pub fn cover_again(&self, number: u32) -> io::Result<bool> {
+        self.change(|panes| {
+            let pane = panes.iter_mut().find(|pane| pane.number == number && pane.was_covered());
+            pane.map(|pane| pane.holder = Some(Holder::this())).is_some()
+        })
+    }
+
     /// Has it show again, as the user of this program won't go back to it, unless another one covered it since. It's still only the way of
     /// an ssh until somebody is in it, and ends as such when the tab that it's of closes.
     ///
@@ -74,18 +100,9 @@ impl List {
         self.edit(number, |pane| pane.holder = pane.holder.filter(|holder| !is_own(holder))).map(drop)
     }
 
-    /// Those that an ssh went from and where nobody was since, out of sight or not.
-    ///
-    /// # Errors
-    /// When the list can't be read.
-    pub fn ways(&self) -> io::Result<Vec<u32>> {
-        let ways = self.files()?.into_iter().filter(|pane| pane.covered);
-        Ok(ways.map(|pane| pane.number).collect())
-    }
-
-    /// Whether this is one of those.
+    /// See `Pane::way`.
     pub(crate) fn is_way(&self, number: u32) -> io::Result<bool> {
-        Ok(self.file(number)?.is_some_and(|pane| pane.covered))
+        Ok(self.file(number)?.is_some_and(|pane| pane.was_covered()))
     }
 
     /// Waits until the ssh of one that is covered is over, and ends it: its user went on by another way, and what's left is a

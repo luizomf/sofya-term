@@ -87,7 +87,7 @@ impl Leftovers {
         for pane in panes.iter().filter(|pane| pane.covered && machine_of(pane.number).is_none()) {
             if !has(pane) {
                 self.end(list, pane.number, true);
-            } else if let Err(error) = list.cover(pane.number, true) {
+            } else if let Err(error) = sofya_cli::cover_again(list.here(), pane.number) {
                 eprintln!("%{} shows in the lists, though a tab goes back to it: {error}", pane.number);
             }
         }

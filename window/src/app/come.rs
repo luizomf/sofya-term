@@ -138,7 +138,7 @@ impl App {
         let is_same = machine == machine_of(asker.from);
         let is_free = |pane: &&Pane| {
             machine_of(pane.number) == machine
-                && !pane.covered
+                && !(pane.covered || pane.way)
                 && Some(pane.session.as_str()) != own
                 && (is_same || !taken.contains(&pane.session))
         };
