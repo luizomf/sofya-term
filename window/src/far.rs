@@ -195,7 +195,7 @@ struct Machine {
     /// The key that ssh took from it the last time, with its kind, where ssh tells: see `key.rs`.
     key: Option<String>,
     home: Option<PathBuf>,
-    #[serde(serialize_with = "without_titles")]
+    #[serde(serialize_with = "without_what_is_said")]
     windows: BTreeMap<u32, Window>,
     /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
     /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
@@ -664,12 +664,13 @@ fn next() -> u64 {
     LAST.fetch_add(1, Relaxed)
 }
 
-/// A title is printed by a program, and nothing that one prints is written down.
-fn without_titles<S: Serializer>(windows: &BTreeMap<u32, Window>, to: S) -> Result<S::Ok, S::Error> {
+/// A title is printed by a program, and where an ssh goes was typed at a prompt: nothing of either is written down.
+fn without_what_is_said<S: Serializer>(windows: &BTreeMap<u32, Window>, to: S) -> Result<S::Ok, S::Error> {
     let without = |window: &Window| {
         let mut window = window.clone();
         if let Some(status) = &mut window.status {
             status.title.clear();
+            status.goes_to = None;
         }
         window
     };
@@ -1407,7 +1408,7 @@ mod tests {
     fn what_a_program_calls_itself_is_known_and_never_written_down() {
         let folder = Folder::new();
         let list = List::at(&folder).unwrap();
-        let status = r#"{"shell":7,"folder":"/","programs":["tmux"],"title":"a secret","shown":false,"printed":false,"rang":false}"#;
+        let status = r#"{"shell":7,"folder":"/","programs":["ssh"],"title":"a secret","shown":false,"printed":false,"rang":false,"goes_to":"anvil"}"#;
         let said =
             window(1, 0, "/").replace(r#""awake":false,"status":null"#, &format!(r#""awake":true,"status":{status}"#));
         let far = Far::new(&list, |_| ()).unwrap();
@@ -1417,11 +1418,13 @@ mod tests {
         far.save(true);
         let status = |far: &Far| far.known(Far::pane(1, 1)).and_then(|known| known.status).unwrap();
         assert_eq!(status(&far).title, "a secret", "while the app is there");
-        assert!(!fs::read_to_string(far.state.join(FILE)).unwrap().contains("secret"));
+        assert_eq!(far.known(Far::pane(1, 1)).unwrap().goes_to.as_deref(), Some("anvil"));
+        let written = fs::read_to_string(far.state.join(FILE)).unwrap();
+        assert!(!written.contains("secret") && !written.contains("anvil"), "{written}");
         let next = status(&Far::new(&list, |_| ()).unwrap());
         assert_eq!(
             (next.programs, next.title),
-            (vec!["tmux".into()], String::new()),
+            (vec!["ssh".into()], String::new()),
             "the rest is there for the next one"
         );
     }

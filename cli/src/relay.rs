@@ -125,7 +125,7 @@ fn known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<
     Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
 }
 
-/// A `Status`, which may change with the version of the messages. This one doesn't.
+/// A `Status`, which may change with the version of the messages. What this one has stays as it is, and more may come.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowStatus {
     pub shell: Option<u32>,
@@ -141,7 +141,7 @@ pub struct WindowStatus {
     pub goes_to: Option<String>,
 }
 
-/// The one of `WindowStatus`.
+/// Of a window of this machine: its processes are here.
 fn goes_to(status: &Status) -> Option<String> {
     let front = status.programs.first().filter(|program| *program == "ssh").and(status.shell)?;
     let arguments = sofya_kernel::arguments(sofya_kernel::foreground(front)?)?;
@@ -150,9 +150,8 @@ fn goes_to(status: &Status) -> Option<String> {
 
 impl From<Status> for WindowStatus {
     fn from(status: Status) -> Self {
-        let goes_to = goes_to(&status);
         let Status { shell, folder, programs, title, shown, printed, rang } = status;
-        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang, goes_to }
+        Self { shell, folder: folder.map(Into::into), programs, title, shown, printed, rang, goes_to: None }
     }
 }
 
@@ -410,7 +409,10 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         for event in iter::once(first).chain(told.try_iter()) {
             match event {
                 Event::Listed => stale = true,
-                Event::Status(number, status) => drop(awake.insert(number, Some((*status).into()))),
+                Event::Status(number, status) => {
+                    let goes_to = goes_to(&status);
+                    awake.insert(number, Some(WindowStatus { goes_to, ..(*status).into() }));
+                }
                 Event::Details(number, news, reports) => {
                     let heard = heard.entry(number).or_default();
                     (heard.details, heard.reports) = (Some(*news), reports);
