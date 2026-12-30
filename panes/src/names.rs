@@ -49,7 +49,7 @@ pub fn check_session(name: &str) -> Result<(), String> {
 #[must_use]
 pub fn free_session(wanted: &str, panes: &[Pane]) -> String {
     let wanted = readable(wanted).replace(':', "-");
-    let wanted = wanted.trim_start_matches(['%', '=', '-']).trim();
+    let wanted = wanted.trim_start_matches(|first: char| first.is_whitespace() || "%=-".contains(first)).trim_end();
     let wanted = if ["", "/"].contains(&wanted) { "shell" } else { wanted };
     let is_taken = |name: &str| panes.iter().any(|pane| pane.session == name);
     let mut name = wanted.to_owned();
@@ -74,6 +74,8 @@ mod tests {
             (Some("/me/notes"), "notes-3"),
             (Some("/me/a:b"), "a-b-2"),
             (Some("/me/--=%x"), "x"),
+            (Some("/me/ -x"), "x"),
+            (Some("/me/- = -x "), "x"),
             (Some("/me/%"), "shell"),
             (Some("/me/two\nlines"), "two?lines"),
             (Some("/"), "shell"),
