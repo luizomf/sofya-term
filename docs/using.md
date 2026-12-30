@@ -456,7 +456,8 @@ same by itself. If it isn't enough, `sofya` tells you what to do. [Why](permissi
 A tab that you close meanwhile ends its idle shell there if the network is back within ten minutes. After that the shell stays, and
 `sofya --host studio ls` shows it.
 
-If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or you'd be banned. Enter tries at once.
+If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or you'd be banned. It does the same when `ssh` gets in and
+finds no Sofya that works, after a few quick tries, since each one is a login there. Enter tries at once.
 
 **When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
 [Claude Code's line](#claude-code-where-you-left-it) if you were in a conversation.

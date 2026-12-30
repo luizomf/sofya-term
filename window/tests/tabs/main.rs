@@ -20,6 +20,7 @@ mod late;
 mod leaves;
 mod leaving;
 mod left;
+mod logins;
 mod matrix;
 mod output;
 mod pages;

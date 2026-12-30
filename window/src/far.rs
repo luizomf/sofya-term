@@ -40,6 +40,7 @@ use sofya_wire::{Details, Doing, Past, Status};
 
 use crate::{Outcome, missing::Prompt, open::open};
 pub use courier::{Courier, Load};
+use follower::Nudge;
 pub use page::Page;
 use page::{Port, Shared};
 pub use pipe::{Pipe, Verdict};
@@ -454,14 +455,14 @@ impl Far {
     /// Has all of them look if they're still there: the network may be another one, or have come back.
     pub fn look_again(&self) {
         for machine in self.machines().iter() {
-            machine.look_again();
+            machine.nudge(Nudge::Moved);
         }
     }
 
-    /// The same, for the one of this window.
+    /// Has the one of this window looked for without waiting any longer, for somebody who wants it now.
     pub fn hurry(&self, pane: u32) {
         if let Some(slot) = machine_of(pane) {
-            self.with(slot, |machine| machine.look_again());
+            self.with(slot, |machine| machine.nudge(Nudge::Asked));
         }
     }
 
@@ -865,9 +866,9 @@ impl Machine {
         }
     }
 
-    fn look_again(&self) {
+    fn nudge(&self, why: Nudge) {
         if let Some(mut nudge) = self.reach.nudge.as_ref() {
-            let _ = nudge.write_all(b"."); // it has enough of them already, or it's leaving
+            let _ = nudge.write_all(&[why as u8]); // it has enough of them already, or it's leaving
         }
     }
 

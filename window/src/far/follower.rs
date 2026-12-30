@@ -27,7 +27,8 @@ use crate::missing::Prompt;
 const WAITS: [Duration; 4] =
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 /// The same after a machine said no, to a key or to the one that it has: whoever counts those bans the address that
-/// goes on asking, as fail2ban does at the fifth in ten minutes.
+/// goes on asking, as fail2ban does at the fifth in ten minutes. Also where the ssh gets in and what's there is of no use, once
+/// each of `WAITS` is over: each try is a login there.
 const WAITS_REFUSED: [Duration; 5] = [
     Duration::from_mins(5),
     Duration::from_mins(10),
@@ -41,13 +42,15 @@ const FLOORS: [Duration; 3] = [Duration::ZERO, Duration::from_mins(1), Duration:
 /// For how long to look for a way to a machine since no tab has it any more, only to tell it what to close. After that
 /// its shells stay, as they do when the app leaves meanwhile.
 const LONGEST_OWED: Duration = Duration::from_mins(10);
-/// How long a machine has to answer when the way to it may be gone.
+/// How long a machine has to answer when the way to it may be gone, or when the network is another one.
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long it has for what it was told before nobody used it any more.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(50);
 /// Of a line, in bytes. One that never ends isn't of `sofya relay`, and would take all the memory.
 const LONGEST: usize = 1 << 23;
+/// What ssh ends with when it's the ssh that failed.
+const NO_WAY: i32 = 255;
 /// How many lines a machine may say in a second. `sofya relay` waits a tenth of a second between two, and each has the app
 /// look at all its windows again.
 const MOST_LINES: u32 = 20;
@@ -145,21 +148,21 @@ fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred
     // What was asked for before it said no was for the try that it refused.
     loop {
         match stirs(None, nudged, Some(began)) {
-            Stirred::Nudged => {}
+            Stirred::Nudged(_) => {}
             Stirred::Left => return Stirred::Left,
             Stirred::From | Stirred::Late => break,
         }
     }
-    match stirs(None, nudged, Some(began + wait)) {
-        Stirred::Nudged => {}
+    let nudge = match stirs(None, nudged, Some(began + wait)) {
+        Stirred::Nudged(nudge) => nudge,
         other => return other,
-    }
+    };
     // Whatever else they ask for until then is the same wish.
     loop {
         match stirs(None, nudged, Some(began + floor.min(wait))) {
-            Stirred::Nudged => {}
+            Stirred::Nudged(_) => {}
             Stirred::Left => return Stirred::Left,
-            Stirred::From | Stirred::Late => return Stirred::Nudged,
+            Stirred::From | Stirred::Late => return Stirred::Nudged(nudge),
         }
     }
 }
@@ -190,15 +193,18 @@ struct Follower {
 /// How it went to get to a machine: None if nobody uses it any more.
 type Arrival = Result<Option<(Session, Box<News>)>, Failed>;
 
-/// Why it's not there: what was said of it, and whether that's only because there's no Sofya at the end of the way.
+/// Why it's not there.
 struct Failed {
     said: String,
+    /// The ssh got in, and what's there is of no use: none of the network's doing.
+    is_in: bool,
+    /// Only because there's no Sofya at the end of the way.
     is_bare: bool,
 }
 
 impl From<String> for Failed {
     fn from(said: String) -> Self {
-        Self { said, is_bare: false }
+        Self { said, is_in: false, is_bare: false }
     }
 }
 
@@ -218,7 +224,7 @@ struct Session {
 enum Next {
     News(Box<News>),
     /// Somebody wants it to look again.
-    Nudged,
+    Nudged(Nudge),
     Late,
     /// The ssh is over.
     Over,
@@ -240,7 +246,7 @@ impl Session {
             }
             match stirs(Some(&self.from), nudged, until) {
                 Stirred::Late => return Next::Late,
-                Stirred::Nudged => return Next::Nudged,
+                Stirred::Nudged(nudge) => return Next::Nudged(nudge),
                 Stirred::Left => return Next::Left,
                 Stirred::From => {}
             }
@@ -291,9 +297,19 @@ impl Drop for Session {
 
 enum Stirred {
     From,
-    Nudged,
+    Nudged(Nudge),
     Left,
     Late,
+}
+
+/// What wakes the thread that follows a machine, a byte each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Nudge {
+    /// Its user wants it now, or a window of it lost its own way and would be back at once.
+    Asked = b'.',
+    /// The network may be another one.
+    Moved = b'~',
 }
 
 fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>) -> Stirred {
@@ -315,9 +331,11 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
         if waiting.first().is_some_and(|nudged| nudged.revents().is_empty()) {
             return Stirred::From;
         }
-        return match (&*nudged).read(&mut [0; 64]) {
+        let mut said = [0; 64];
+        return match (&*nudged).read(&mut said) {
             Ok(0) | Err(_) => Stirred::Left,
-            Ok(_) => Stirred::Nudged,
+            Ok(size) if said[..size].contains(&(Nudge::Moved as u8)) => Stirred::Nudged(Nudge::Moved),
+            Ok(_) => Stirred::Nudged(Nudge::Asked),
         };
     }
 }
@@ -336,10 +354,16 @@ impl Follower {
                     Next::News(news) if self.id.as_ref().is_none_or(|id| *id == news.machine) => {
                         return Ok(Some((session, news)));
                     }
-                    Next::News(_) => return Err(String::from("that's another machine now").into()),
+                    Next::News(_) => {
+                        let said = "that's another machine now".into();
+                        return Err(Failed { said, is_in: true, is_bare: false });
+                    }
                     // It may be calling by a network that is no more.
-                    Next::Nudged if began.elapsed() > PATIENCE => break,
-                    Next::Nudged => {}
+                    Next::Nudged(Nudge::Moved) if began.elapsed() > PATIENCE => break,
+                    // Somebody who asks for it has it on its way, and another ssh would take as long. Only one that nobody answers is
+                    // worth no more: that machine let it in, and hangs, since ssh gives up a network that says nothing.
+                    Next::Nudged(Nudge::Asked) if began.elapsed() > longest_wait(&self.way) => break,
+                    Next::Nudged(_) => {}
                     Next::Late => return Err(String::from("it took too long to answer").into()),
                     Next::Over => {
                         // It may have closed only what it had to say, and stay.
@@ -348,7 +372,8 @@ impl Follower {
                         }
                         let said = self.why(&mut session);
                         let code = session.child.wait().ok().and_then(|status| status.code());
-                        return Err(Failed { said, is_bare: code == Some(NOT_FOUND) });
+                        let is_in = code.is_some_and(|code| code != NO_WAY);
+                        return Err(Failed { said, is_in, is_bare: code == Some(NOT_FOUND) });
                     }
                     Next::Left => return Ok(None),
                 }
@@ -382,7 +407,7 @@ impl Follower {
     fn why(&self, session: &mut Session) -> String {
         let said = last_words(&mut session.child);
         match session.child.wait().map(|status| status.code()) {
-            Ok(Some(code)) if code != 255 => refusal(code, &said, &self.way.last().map_or_default(Hop::host)),
+            Ok(Some(code)) if code != NO_WAY => refusal(code, &said, &self.way.last().map_or_default(Hop::host)),
             _ => said,
         }
     }
@@ -399,7 +424,7 @@ impl Follower {
             let (session, news) = match early.take().unwrap_or_else(|| self.connect(Some(longest_wait(&self.way)))) {
                 Ok(Some(there)) => there,
                 Ok(None) => return,
-                Err(Failed { said, is_bare }) => {
+                Err(Failed { said, is_bare, .. }) => {
                     return tell(Err(match claimed {
                         Some(host) => elsewhere(&host, &said).into(),
                         None if is_bare => self.look(said),
@@ -494,6 +519,8 @@ impl Follower {
     /// Until nobody uses it.
     fn follow(self, slot: u32, mut arrived: Option<(Session, Box<News>, u64)>) {
         let (mut tries, mut refusals, mut asked) = (0, 0_usize, 0);
+        // How many times in a row it got there for nothing.
+        let mut vain = 0_usize;
         let mut unused: Option<Instant> = None;
         loop {
             self.far.save(false);
@@ -501,11 +528,15 @@ impl Follower {
                 Some((session, news, visit)) => Ok(Some((session, news, Some(visit)))),
                 None => self.connect(None).map(|there| there.map(|(session, news)| (session, news, None))),
             };
+            let mut is_in = false;
             let said = match went {
                 Ok(None) => return,
-                Err(Failed { said, .. }) => said,
+                Err(failed) => {
+                    is_in = failed.is_in;
+                    failed.said
+                }
                 Ok(Some((mut session, news, visit))) => {
-                    (tries, refusals, asked) = (0, 0, 0);
+                    (tries, refusals, asked, vain) = (0, 0, 0, 0);
                     self.begin(slot, &mut session, &news);
                     if let Some(visit) = visit {
                         (self.far.tell)(Told::Arrived(visit, Ok(Some(slot))));
@@ -515,7 +546,9 @@ impl Follower {
                 }
             };
             refusals = if is_refusal(&said) { refusals + 1 } else { 0 };
-            let refused = refusals.checked_sub(1).map(|times| at(&WAITS_REFUSED, times));
+            vain = if is_in { vain + 1 } else { 0 };
+            let refused = refusals.checked_sub(1).or_else(|| vain.checked_sub(WAITS.len() + 1));
+            let refused = refused.map(|times| at(&WAITS_REFUSED, times));
             // The way out first: a tab has room for little more.
             let said = match refused {
                 Some(wait) => format!("Enter asks again, or wait {} min · {said}", wait.as_secs() / 60),
@@ -543,13 +576,15 @@ impl Follower {
             }
             // Those that wait for the same network come to it each at its time.
             let rested = match refused {
+                // Nobody is banned for logins that go well.
+                Some(wait) if is_in => rest_refused(&self.nudged, wait, Duration::ZERO),
                 Some(wait) => rest_refused(&self.nudged, wait, at(&FLOORS, asked)),
                 None => stirs(None, &self.nudged, Some(Instant::now() + at(&WAITS, tries))),
             };
             match rested {
                 Stirred::Left => return,
                 // Only a try that somebody asked for after a no counts as theirs.
-                Stirred::Nudged => (tries, asked) = (0, if refused.is_some() { asked + 1 } else { 0 }),
+                Stirred::Nudged(_) => (tries, asked) = (0, if refused.is_some() { asked + 1 } else { 0 }),
                 Stirred::From | Stirred::Late => (tries, asked) = (tries + 1, 0),
             }
         }
@@ -625,7 +660,7 @@ impl Follower {
                     }
                     pace.wait();
                 }
-                Next::Nudged => {
+                Next::Nudged(_) => {
                     let ask = |machine: &mut Machine| {
                         machine.reach.orders.as_mut().is_some_and(|to| say(to, NOBODY, Order::Answer).is_ok())
                     };
@@ -717,11 +752,11 @@ mod tests {
             })
         };
         let (began, asking) = (Instant::now(), ask(wait / 10));
-        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Nudged));
+        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Nudged(Nudge::Asked)));
         assert!(began.elapsed() < wait / 2, "at once");
         asking.join().unwrap();
         let (began, asking) = (Instant::now(), ask(wait / 10));
-        assert!(matches!(rest_refused(&nudged, wait, wait / 2), Stirred::Nudged));
+        assert!(matches!(rest_refused(&nudged, wait, wait / 2), Stirred::Nudged(Nudge::Asked)));
         assert!(began.elapsed() >= wait / 2 && began.elapsed() < wait, "no sooner than the floor");
         asking.join().unwrap();
         drop(nudge);
