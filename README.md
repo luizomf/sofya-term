@@ -110,8 +110,8 @@ the other, keep them. It has ideas from five programs that I like, and each does
   [the way programs say that they're done](https://mitchellh.com/writing/program-status-osc7501). It has apps for iPhone and iPad.
 - **[Herdr TUI](https://herdr.dev/tui/)** gave it patience: after a refused `ssh`, Sofya waits longer and longer before it tries again, so nobody
   gets banned. It runs in the terminal you already have, with plugins, and on Windows too.
-- **[OMXTerm](https://github.com/luizomf/omxterm)**, my terminal before this one, gave it the panel. It has splits, files and snippets
-  in that panel, and it runs on Windows too. I didn't make it alone: [ruscher](https://github.com/ruscher),
+- **[OMXTerm](https://github.com/luizomf/omxterm)**, my terminal before this one, gave it its looks, from the tabs to the panel. It has splits, files
+  and snippets, and it runs on Windows too. I didn't make it alone: [ruscher](https://github.com/ruscher),
   [Gabriel Albuquerque Alencar](https://github.com/Gaalbu), [Francisco Juan](https://github.com/Juan-Severiano),
   [Jay](https://github.com/jay23606) and [MayurK-cmd](https://github.com/MayurK-cmd) wrote parts of it.
 
