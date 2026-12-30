@@ -75,6 +75,16 @@ pub fn find_with_folder(query: &str, text: &str, session: usize, folder: &str) -
     Some((found, in_folder))
 }
 
+/// Whether each word of this name was typed whole. `docs garden` has all of `garden-docs`, and only a part of `garden-docs2`.
+pub fn has_all_of(query: &str, name: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        let words = text.split(|one: char| !one.is_alphanumeric()).filter(|word| !word.is_empty());
+        words.map(|word| word.chars().map(small).collect()).collect()
+    };
+    let (typed, named) = (words(query), words(name));
+    !named.is_empty() && named.iter().all(|word| typed.contains(word))
+}
+
 /// One character for each, so that places stay what they are.
 fn small(character: char) -> char {
     character.to_lowercase().next().unwrap_or(character)

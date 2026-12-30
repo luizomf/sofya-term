@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::find::{Match, Order, find, find_with_folder};
+use super::find::{Match, Order, find, find_with_folder, has_all_of};
 use crate::calls::Sign;
 
 /// What there's a picture for.
@@ -504,8 +504,8 @@ impl Rows {
         Some((order, Group { name, host, lit, asleep, is_line, is_card, tab: 0, rows }))
     }
 
-    /// The best of what was found: of the session of the first one, the window that matches best. When they all do as
-    /// well, because it's the session's name that did, the last used one that is awake and where the user isn't yet, or
+    /// The best of what was found: of the session of the first one, the window that matches best, and then one whose whole
+    /// name was typed. When they all do as well, because it's the session's name that did, the last used one that is awake and where the user isn't yet, or
     /// else where they are. One that sleeps wakes only if it's that or nothing.
     fn best(&self) -> Option<Item> {
         let first = &self.groups.first()?.rows.first()?.item;
@@ -514,7 +514,7 @@ impl Rows {
         let rows = self.entries().filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
         let best = rows.min_by_key(|row| {
             let order = self.find_window(session, &row.entry).map(|(order, _)| order);
-            (order, row.entry.effort(), row.entry.use_order())
+            (order, !has_all_of(&self.query, &row.entry.name), row.entry.effort(), row.entry.use_order())
         });
         best.map(|row| row.item.clone())
     }
@@ -911,6 +911,23 @@ mod tests {
         assert_eq!(best(&windows[..2], Some(0), "yard vim"), "yard:2", "it was asked for");
         assert_eq!(best(&windows[1..3], None, "yard"), "yard:2");
         assert_eq!(best(&[("zsh", false, 2), ("vim", false, 7)], None, "yard"), "yard:2", "all of it sleeps");
+    }
+
+    #[test]
+    fn a_window_whose_whole_name_was_typed_comes_before_one_that_only_begins_with_it() {
+        let mut rows = Rows::default();
+        rows.follow(vec![session(
+            1,
+            "docs",
+            &[("site-docs", false, 1), ("site-docs2", true, 9), ("Site-Docs", false, 5)],
+        )]);
+        rows.sort();
+        for (query, wanted) in
+            [("site docs", 3), ("docs site", 3), ("site-docs", 3), ("site docs2", 2), ("site doc", 2)]
+        {
+            rows.look_for(query);
+            assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}: the last used of those that match alike");
+        }
     }
 
     #[test]
