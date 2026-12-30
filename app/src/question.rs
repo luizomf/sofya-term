@@ -23,8 +23,9 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     usize::try_from(answer).ok().filter(|answer| *answer < answers.len())
 }
 
-/// Whether the answer to this one is `yes`. It may come by itself while its user types something else, so Enter is Cancel here, as
-/// Escape is, and that answer takes a click, or Command Enter.
+/// Whether the answer to this one is `yes`.
+///
+/// It may come by itself while its user types something else, so that takes a click, or Command Enter. Of the keys with no Command, Enter and Escape are Cancel, and no other does anything.
 #[must_use]
 pub fn offer(question: &str, details: &str, yes: &str) -> bool {
     let Some(main) = MainThreadMarker::new() else { return false };
@@ -32,19 +33,23 @@ pub fn offer(question: &str, details: &str, yes: &str) -> bool {
     let buttons = alert.buttons();
     let [Some(yes), Some(cancel)] = [buttons.firstObject(), buttons.lastObject()] else { return false };
     yes.setKeyEquivalentModifierMask(Flags::Command);
-    cancel.setKeyEquivalent(ns_string!("\r"));
-    // A button has one key, and this one had Escape until now.
-    let escape = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+    cancel.setKeyEquivalent(ns_string!("\r")); // which shows it as the one that Enter presses
+    // Not by what each button takes: for macOS the Enter of the keypad, and Fn Enter, is that of the yes also without its Command, and
+    // with Tab and the space bar somebody may get to any button.
+    let keys = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: macOS lends it for the time of the call.
-        if unsafe { event.as_ref() }.keyCode() != ESCAPE {
+        let key = unsafe { event.as_ref() };
+        if key.modifierFlags().contains(Flags::Command) {
             return event.as_ptr();
         }
-        // SAFETY: nobody sent it, and a button asks nothing of who does.
-        unsafe { cancel.performClick(None) };
+        if CANCELS.contains(&key.keyCode()) {
+            // SAFETY: nobody sent it, and a button asks nothing of who does.
+            unsafe { cancel.performClick(None) };
+        }
         ptr::null_mut()
     });
     // SAFETY: the block returns the event that it was given, or null.
-    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &escape) };
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &keys) };
     let answer = show(main, &alert);
     if let Some(monitor) = monitor {
         // SAFETY: it's the one that came from there, and goes once.
@@ -53,7 +58,8 @@ pub fn offer(question: &str, details: &str, yes: &str) -> bool {
     answer == NSAlertFirstButtonReturn
 }
 
-const ESCAPE: u16 = 53;
+/// Enter, that of the keypad, which is Fn Enter too, and Escape.
+const CANCELS: [u16; 3] = [36, 76, 53];
 
 fn alert(main: MainThreadMarker, question: &str, details: &str, answers: &[&str]) -> Retained<NSAlert> {
     let alert = NSAlert::new(main);
