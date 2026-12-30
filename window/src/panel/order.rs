@@ -1,19 +1,21 @@
 //! What moves by itself in the panel, and when: tests of all of it together.
 
-use std::{collections::HashMap, os::unix::net::UnixStream};
+use std::{collections::HashMap, os::unix::net::UnixStream, time::Instant};
 
 use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
-    Wish,
+    Other, Wish,
     rows::{Entry, Item, Rows, Session},
     tests::Stage,
 };
 use crate::{
     calls::{Sign, Told},
+    far::Far,
     saved::SavedTab,
     tab::Tab,
+    view::View,
 };
 
 const NONE: ModifiersState = ModifiersState::empty();
@@ -23,7 +25,8 @@ struct Pinned {
     stage: Stage,
     here: u32,
     told: HashMap<u32, Told>,
-    _servers: Vec<UnixStream>,
+    /// What the windows are linked to, which are awake while these are open.
+    servers: Vec<UnixStream>,
 }
 
 impl Pinned {
@@ -37,7 +40,7 @@ impl Pinned {
             view.link_to(stream, |_| ());
             servers.push(server);
         }
-        let mut pinned = Self { stage, here: 0, told: HashMap::new(), _servers: servers };
+        let mut pinned = Self { stage, here: 0, told: HashMap::new(), servers };
         pinned.stage.open([true, false]);
         pinned.go(3);
         pinned
@@ -259,4 +262,64 @@ fn machines_are_apart_and_in_each_all_goes_by_name_and_number() {
     assert_eq!(panes(&rows), [6, 10, 4, 11, 3, 12, 8, 1, /* asleep */ 13, 9, 5, 7, 2]);
     rows.order();
     assert_eq!(panes(&rows), [6, 10, 12, 4, 11, 3, 8, 1, /* asleep */ 9, 13, 5, 7, 2]);
+}
+
+/// The app opens a way to each of these for the panel alone.
+#[test]
+fn what_an_agent_says_is_there_at_once_in_a_window_that_no_tab_has() {
+    let mut pinned = Pinned::new("no-tab", 1);
+    let far = Far::pane(1, 1);
+    pinned.stage.panes.push(Pane { number: far, session: "shed".into(), ..Pane::default() });
+    pinned.stage.panel.take(pinned.stage.panes.clone(), &pinned.stage.tabs, &pinned.stage.list, |_, _| ());
+    for number in [4, far] {
+        let (stream, server) = sofya_kernel::pair().unwrap();
+        let mut view = View::new(pinned.stage.panes.iter().find(|pane| pane.number == number).unwrap().clone());
+        view.link_to(stream, |_| ());
+        pinned.servers.push(server);
+        pinned.stage.panel.open.as_mut().unwrap().others.push(Other { view, is_mute: false });
+        for words in ["reading", "testing"] {
+            pinned.told.insert(number, Told { sign: Some(Sign::Works), words: words.into(), since: Some(1) });
+            assert!(pinned.stage.panel.follow(&pinned.stage.tabs, 3, &pinned.told), "{number} says {words}");
+            let row = pinned
+                .rows()
+                .groups()
+                .iter()
+                .flat_map(|group| &group.rows)
+                .find(|row| row.entry.pane == number)
+                .unwrap();
+            assert!(row.entry.awake && row.entry.words == words);
+        }
+    }
+}
+
+/// It's painted at most every `BETWEEN`, for as long as any of them talks.
+#[test]
+#[ignore = "it measures, and wants a release build"]
+fn an_agent_that_talks_beside_two_hundred_windows_costs_little() {
+    let mut pinned = Pinned::new("talks", 4);
+    for number in 19..=200 {
+        // Half of them in sessions that nobody named, which are called by what runs there.
+        let session = format!("shed-{}", if number > 110 { number } else { number / 3 });
+        let automatic = (number > 110).then(|| session.clone());
+        pinned.stage.panes.push(Pane { number, session, automatic, order: number, ..Pane::default() });
+    }
+    pinned.list();
+    pinned.stage.panel.begin_typing();
+    pinned.stage.press(&Key::Named(NamedKey::End), None, NONE);
+    assert_eq!(pinned.stage.enter(), Wish::Keep);
+    pinned.stage.panel.leave();
+    pinned.stage.panel.marks();
+    assert_eq!(pinned.panes().len(), 200);
+    let mut slowest = 0;
+    for turn in 0..20 {
+        let told = Told { sign: Some(Sign::Works), words: format!("reading {turn} of 20"), since: Some(1) };
+        pinned.told.insert(3, told);
+        let start = Instant::now();
+        pinned.follow();
+        let followed = start.elapsed();
+        assert_ne!(pinned.stage.panel.marks(), []);
+        println!("{followed:?}, and painted {:?}", start.elapsed());
+        slowest = slowest.max(start.elapsed().as_millis());
+    }
+    assert!(slowest < 8, "{slowest} ms");
 }
