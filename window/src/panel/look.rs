@@ -1510,6 +1510,33 @@ mod tests {
         }
     }
 
+    /// The first of them needs its user, and the others don't.
+    #[test]
+    fn the_time_comes_after_a_minute_and_the_name_beside_it_stays_as_it_was() {
+        let mut look = Look::new(2.0);
+        for name in ["a-name", "a-name-that-is-longer-than-the-room-for-it-in-a-panel-beside-the-terminal"] {
+            let mut rows = cards();
+            let mut sessions = rows.sessions().to_vec();
+            sessions[0].entries.iter_mut().for_each(|entry| entry.name = name.into());
+            rows.follow(sessions);
+            let yellow = on_panel(3, MARK_STANDS_OUT);
+            for (group, color) in rows.groups()[..3].iter().zip([yellow, tint(DIM), tint(DIM)]) {
+                let mut at = |minutes: u64| {
+                    let (area, now) = ([0, 0, 688, 108], minutes * 60_000);
+                    card::card(group, &group.rows[0], area, false, now, &mut look)
+                };
+                let begun = at(0);
+                for minutes in [1, 12, 59] {
+                    let (time, others): (Vec<_>, Vec<_>) =
+                        at(minutes).into_iter().partition(|mark| !begun.contains(mark));
+                    assert_eq!(others, begun, "{name} after {minutes} minutes");
+                    let length = if minutes < 10 { 2 } else { 3 };
+                    assert!(time.len() == length && time.iter().all(|mark| mark.color == color), "{minutes}: {time:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn those_that_sleep_are_said_right_over_the_foot_wherever_the_list_is() {
         let mut look = Look::new(1.0);

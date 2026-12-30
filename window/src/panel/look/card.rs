@@ -34,6 +34,8 @@ const PICTURE: f32 = 14.0;
 const AFTER_PICTURE: f32 = 7.0;
 /// What's before the name of a window, and before the time.
 const BETWEEN: f32 = 10.0;
+/// The time has this much room from the start, or the end of a name would go when a minute is over.
+const ROOM_FOR_TIME: &str = "00m";
 /// With less room than this for a name there's none.
 const LEAST_NAME: f32 = 24.0;
 /// What an answer that nobody has seen is written with: less than a question, and more than the rest.
@@ -84,7 +86,7 @@ pub fn card(
         let from = end - look.small.width(&time);
         let ink = if needs { on_panel(3, MARK_STANDS_OUT) } else { tint(DIM) };
         marks.extend(look.small.start(&time, [from, end + 1.0], look.small.baseline(first[0], first[1]), ink));
-        end = from - look.far(BETWEEN);
+        end = from.min(end - look.small.width(ROOM_FOR_TIME)) - look.far(BETWEEN);
     }
     marks.extend(names(group, row, [start, end], first, colors, look));
 

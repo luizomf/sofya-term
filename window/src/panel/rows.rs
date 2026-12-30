@@ -225,6 +225,11 @@ impl Rows {
         &self.groups
     }
 
+    #[cfg(test)]
+    pub fn sessions(&self) -> &[Session] {
+        &self.sessions
+    }
+
     pub const fn cursor(&self) -> Option<&Item> {
         self.cursor.as_ref()
     }

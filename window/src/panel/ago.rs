@@ -4,8 +4,8 @@ use std::time::Duration;
 
 const MINUTE: u64 = 60_000;
 
-/// As `4m` and `3h 43m`, between two times in milliseconds since 1970. The clocks may be of two machines: one that is a little
-/// ahead has it begin now.
+/// As `4m` and `3h 43m`, between two times in milliseconds since 1970, and nothing in the first minute. The clocks may be of two
+/// machines: one that is a little ahead has it begin now.
 pub fn ago(since: u64, now: u64) -> String {
     let minutes = now.saturating_sub(since) / MINUTE;
     let (hours, days) = (minutes / 60, minutes / (24 * 60));
@@ -14,7 +14,7 @@ pub fn ago(since: u64, now: u64) -> String {
         _ => format!("{large}{unit} {small}{less}"),
     };
     match minutes {
-        0 => "now".into(),
+        0 => String::new(),
         1..60 => format!("{minutes}m"),
         60..1440 => two(hours, 'h', minutes % 60, 'm'),
         _ => two(days, 'd', hours % 24, 'h'),
@@ -34,8 +34,8 @@ mod tests {
     fn it_says_no_more_than_two_of_them() {
         let after = |minutes: u64| ago(1_000_000, 1_000_000 + minutes * MINUTE + 59_999);
         let said = [0, 1, 59, 60, 223, 1439, 1440, 1500, 4380].map(after);
-        assert_eq!(said, ["now", "1m", "59m", "1h", "3h 43m", "23h 59m", "1d", "1d 1h", "3d 1h"]);
-        assert_eq!(ago(2_000_000, 1_000_000), "now", "by the clock of a machine that is ahead");
+        assert_eq!(said, ["", "1m", "59m", "1h", "3h 43m", "23h 59m", "1d", "1d 1h", "3d 1h"]);
+        assert_eq!(ago(2_000_000, 1_000_000), "", "by the clock of a machine that is ahead");
     }
 
     #[test]
