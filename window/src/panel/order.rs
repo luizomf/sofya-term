@@ -81,9 +81,20 @@ impl Pinned {
         self.rows().groups().iter().flat_map(|group| &group.rows).map(|row| row.entry.pane).collect()
     }
 
-    fn point(&mut self) {
+    /// Has the mouse in the first row, this far from its left.
+    fn point_at(&mut self, right: i32) {
         let [left, top, ..] = self.stage.panel.area().unwrap();
-        self.stage.panel.point([f64::from(left + 60), f64::from(top + 150)]);
+        self.stage.panel.point([f64::from(left + right), f64::from(top + 150)]);
+    }
+
+    fn point(&mut self) {
+        self.point_at(60);
+    }
+
+    /// As it comes from a Mac: where the mouse is, and that it clicked.
+    fn click(&mut self) -> Wish {
+        self.point();
+        self.stage.panel.click(false)
     }
 }
 
@@ -135,16 +146,26 @@ fn a_click_of_a_mouse_that_rests_goes_nowhere_once_the_rows_have_moved() {
         pinned.point();
         if moves_later {
             pinned.stage.panel.forget_mouse();
-            assert!(matches!(pinned.stage.panel.click(false), Wish::Go { .. }), "nothing has moved");
+            assert_eq!(pinned.click(), Wish::Go { pane: 3, new_tab: false }, "nothing has moved");
         }
         pinned.go(1);
         pinned.sign(2, Some(Sign::Needs));
         pinned.stage.panel.forget_mouse();
         assert_eq!(pinned.panes(), [2, 1, 3]);
-        assert_eq!(pinned.stage.panel.click(false), Wish::Nothing, "{moves_later}");
-        pinned.point();
-        assert!(matches!(pinned.stage.panel.click(false), Wish::Go { .. }), "it moved, and its user saw what's there");
+        assert_eq!(pinned.click(), Wish::Nothing, "{moves_later}");
+        assert_eq!(pinned.click(), Wish::Go { pane: 2, new_tab: false }, "its user saw what's there by now");
     }
+    let mut pinned = Pinned::new("rests-aside", 1);
+    pinned.point();
+    pinned.stage.panes[0].visited = 3;
+    pinned.list();
+    pinned.stage.panel.forget_mouse();
+    assert_eq!(pinned.panes(), [3, 1, 2]);
+    assert_eq!(pinned.click(), Wish::Go { pane: 3, new_tab: false }, "only others have moved");
+    pinned.stage.panel.forget_mouse();
+    pinned.go(2);
+    pinned.point_at(61);
+    assert_eq!(pinned.stage.panel.click(false), Wish::Go { pane: 2, new_tab: false }, "the mouse moved after they did");
 }
 
 #[test]

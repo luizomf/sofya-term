@@ -139,7 +139,7 @@ struct Open {
     hover: Option<Item>,
     /// Its user has the mouse over it.
     pointed: bool,
-    /// What's under the mouse changed by itself since it moved, so a click takes none.
+    /// What's under the mouse became something else since it moved, so a click takes none.
     unsure: bool,
     scroll: i32,
     /// When it last took how the windows are, and when it's to do it again.
@@ -423,6 +423,7 @@ impl Panel {
 
     /// Changes what's listed. The mouse may be over something else then.
     fn change(&mut self, change: impl FnOnce(&mut Rows)) -> bool {
+        let under = self.find();
         let Some(open) = &mut self.open else { return false };
         let (before, slept) = (open.rows.groups().to_vec(), open.rows.fold());
         change(&mut open.rows);
@@ -431,13 +432,12 @@ impl Panel {
         if after == before && sleep == slept {
             return false;
         }
-        let items = |groups: &[rows::Group]| -> Vec<Item> {
-            groups.iter().flat_map(|group| &group.rows).map(|row| row.item.clone()).collect()
-        };
-        if items(after) != items(&before) || sleep.is_some() != slept.is_some() {
+        self.settle();
+        if self.find() != under
+            && let Some(open) = &mut self.open
+        {
             (open.hover, open.unsure) = (None, true);
         }
-        self.settle();
         true
     }
 
@@ -701,10 +701,11 @@ impl Panel {
 
     /// The mouse is here now, in pixels. Returns whether something looks different.
     pub fn point(&mut self, at: [f64; 2]) -> bool {
+        let is_still = whole(at) == whole(self.mouse); // on a Mac winit says where it is with each click too
         self.mouse = at;
         let found = self.find();
         let Some(open) = &mut self.open else { return false };
-        (open.unsure, open.pointed) = (false, true);
+        (open.unsure, open.pointed) = (open.unsure && is_still, true);
         let changes = found != open.hover;
         if changes {
             open.hover = found;
@@ -1234,8 +1235,9 @@ mod tests {
         stage.panes.retain(|pane| pane.number > 3);
         stage.panel.take(stage.panes.clone(), &[], &stage.list, |_, _| ());
         assert!(stage.panel.follow(&[], 0, &HashMap::new()));
+        assert!(stage.panel.point(at), "a click says where it is, and it hasn't moved");
         assert_eq!(stage.panel.click(false), Wish::Nothing, "another one moved there");
-        assert!(stage.panel.point(at));
+        stage.panel.point([at[0] + 1.0, at[1]]);
         assert!(matches!(stage.panel.click(false), Wish::Go { pane: 4.., .. }));
     }
 
