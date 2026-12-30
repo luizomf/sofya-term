@@ -19,6 +19,7 @@ use std::{
 use rustix::net::sockopt::set_socket_send_buffer_size;
 use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
+use sofya_panes::readable;
 use sofya_wire::{Inbox, OUTPUTS, Reply, Request, pack, shared};
 
 use super::{Pace, There};
@@ -288,7 +289,8 @@ pub fn refusal(code: i32, said: &str, host: &str) -> String {
     }
 }
 
-/// The last line that it said, once it says no more. Of one that never ends it's the last of the beginning.
+/// The last line that it said, once it says no more, and with nothing in it that a terminal obeys: it may go to the one where
+/// somebody typed `sofya --host`. Of one that never ends it's the last of the beginning.
 pub fn last_words(child: &mut Child) -> String {
     let mut said = vec![];
     if let Some(mut errors) = child.stderr.take() {
@@ -296,7 +298,7 @@ pub fn last_words(child: &mut Child) -> String {
     }
     let said = String::from_utf8_lossy(&said);
     let last = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
-    last.trim_start_matches("ssh: ").chars().take(LONGEST_LINE).collect()
+    readable(last.trim_start_matches("ssh: ")).chars().take(LONGEST_LINE).collect()
 }
 
 #[cfg(test)]
@@ -320,6 +322,10 @@ mod tests {
         let few = "echo first >&2; echo 'ssh: no way ' >&2; echo >&2";
         let mut child = sofya_kernel::start(Command::new("sh").args(["-c", few]).stderr(Stdio::piped())).unwrap();
         assert_eq!(last_words(&mut child), "no way");
+        child.wait().unwrap();
+        let orders = r"printf '\033]52;c;YQ==\007no \033[2Jway\n' >&2";
+        let mut child = sofya_kernel::start(Command::new("sh").args(["-c", orders]).stderr(Stdio::piped())).unwrap();
+        assert_eq!(last_words(&mut child), "?]52;c;YQ==?no ?[2Jway", "whoever answers there says what ssh does");
         child.wait().unwrap();
         let long = "head -c 300000 /dev/zero | tr '\\0' x >&2";
         let mut child = sofya_kernel::start(Command::new("sh").args(["-c", long]).stderr(Stdio::piped())).unwrap();
