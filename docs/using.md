@@ -141,7 +141,8 @@ It also finds:
 
 When it finds nothing, `Cmd+Enter` begins a session with the name you typed.
 
-What's awake is on top, and below the line is what sleeps, which stays asleep until you go there. The sessions are by name, and
+What's awake is on top, in a search too, and below the line is what sleeps, which stays asleep until you go there. Enter goes to what
+matches best, even if that sleeps. What you typed has a line under it. The sessions are by name, and
 their windows by number. With [other machines](#other-machines) there, each has a heading, this one first. Whoever needs you comes
 first on its machine. At the left is [the sign](#the-signs) of how each window is. Blue is where you are.
 
@@ -173,7 +174,7 @@ They say how a window is, the same in the panel, on a tab and in the row of wind
 | a bell | it rang |
 | a blue ring that turns | its agent works |
 | a cross | it printed something since you were there |
-| a `z` | it sleeps. Only in the panel |
+| a moon | it sleeps. Only in the panel, and said once over all that sleep |
 
 A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.

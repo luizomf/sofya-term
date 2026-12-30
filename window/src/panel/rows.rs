@@ -12,6 +12,8 @@
 //!
 //! While its user is in it, with the keyboard or the mouse, each window stays where it is, whatever happens to it: nobody
 //! goes to a place that has just become another. The rest of the time it's always in order.
+//!
+//! A search has those on top first too, however well what sleeps matches. Where Enter goes is another matter: to the best of all.
 
 use std::{
     cmp::Reverse,
@@ -157,8 +159,8 @@ pub struct Group {
     pub name: String,
     pub host: Option<String>,
     pub lit: Vec<usize>,
-    /// None of the windows shown here is awake.
-    pub asleep: bool,
+    /// It's among those that sleep, which is said over them all.
+    pub is_below: bool,
     /// Its windows are side by side.
     pub is_line: bool,
     /// Its only one has two lines, the second for what goes on there.
@@ -221,6 +223,8 @@ pub struct Rows {
     folders: Vec<PathBuf>,
     query: String,
     groups: Vec<Group>,
+    /// Of what a search found, what matches best.
+    first: Option<Item>,
     cursor: Option<Item>,
     /// It's beside the terminal.
     beside: bool,
@@ -419,6 +423,11 @@ impl Rows {
 
     fn arrange(&mut self) {
         self.groups = if self.is_searching() { self.found() } else { self.listed() };
+        self.first = self.groups.first().and_then(|group| Some(group.rows.first()?.item.clone()));
+        if self.is_searching() {
+            // What matches as well as something else stays where it was, and folders are after all the windows.
+            self.groups.sort_by_key(|group| (matches!(group.rows[0].item, Item::Folder(_)), group.is_below));
+        }
     }
 
     /// Those on top, in their order.
@@ -438,13 +447,13 @@ impl Rows {
     /// All of it: nothing was typed.
     fn listed(&self) -> Vec<Group> {
         let is_headed = self.has_headings();
-        let group = |session: &Session, is_line, entries: Vec<&Entry>| {
-            let asleep = entries.iter().all(|entry| !entry.awake);
+        let group = |session: &Session, is_line: bool, entries: Vec<&Entry>| {
             let row =
                 |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
             let rows = entries.iter().map(row).collect();
             let (name, host) = (session.name.clone(), session.host.clone());
-            Group { name, host, lit: vec![], asleep, is_line, is_card: self.beside && !is_line, is_headed, rows }
+            let is_card = self.beside && !is_line;
+            Group { name, host, lit: vec![], is_below: is_line, is_line, is_card, is_headed, rows }
         };
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
@@ -497,8 +506,9 @@ impl Rows {
         };
         let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
         let (name, host) = (session.name.clone(), session.host.clone());
-        let (lit, asleep, is_card) = (part(0, long), !entry.awake, self.beside && entry.awake);
-        Some((order, Group { name, host, lit, asleep, is_line: false, is_card, is_headed: false, rows: vec![row] }))
+        let (lit, is_below) = (part(0, long), !self.top.contains(&entry.pane));
+        let is_card = self.beside && !is_below;
+        Some((order, Group { name, host, lit, is_below, is_line: false, is_card, is_headed: false, rows: vec![row] }))
     }
 
     /// Where a session could begin.
@@ -507,16 +517,16 @@ impl Rows {
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        let [asleep, is_line, is_card, is_headed] = [false; 4];
-        Some((order, Group { name, host: None, lit, asleep, is_line, is_card, is_headed, rows: vec![row] }))
+        let [is_below, is_line, is_card, is_headed] = [false; 4];
+        Some((order, Group { name, host: None, lit, is_below, is_line, is_card, is_headed, rows: vec![row] }))
     }
 
-    /// The best of what was found: of the session of the first one, the window that matches best, and then one whose whole
+    /// The best of what was found: of the session of what matches best, the window that matches best, and then one whose whole
     /// name was typed. When they all do as well, because it's the session's name that did, the last used one that is awake
     /// and where the user isn't yet, or
     /// else where they are. One that sleeps wakes only if it's that or nothing.
     fn best(&self) -> Option<Item> {
-        let first = &self.groups.first()?.rows.first()?.item;
+        let first = self.first.as_ref()?;
         let Item::Window(pane) = *first else { return Some(first.clone()) };
         let session = self.sessions.iter().find(|session| session.has(pane))?;
         let rows = self.entries().filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
@@ -866,8 +876,8 @@ mod tests {
         rows.sort();
         rows.look_for("docs");
         let found: Vec<_> = rows.entries().map(|row| (row.entry.pane, row.lit.folder.len())).collect();
-        assert_eq!(found, [(22, 0), (30, 4), (10, 4)]);
-        assert_eq!(at(&rows), "Barn:3");
+        assert_eq!(found, [(30, 4), (22, 0), (10, 4)], "of those that sleep");
+        assert_eq!(at(&rows), "Barn:3", "and Enter goes to the best of all");
         rows.look_for("attic docs");
         assert_eq!((at(&rows).as_str(), rows.count()), ("attic:1", 1), "a word in a name, another in the folder");
         assert_eq!(rows.chosen().unwrap().0.lit, [0, 1, 2, 3, 4]);
@@ -893,6 +903,19 @@ mod tests {
         }
         rows.look_for("");
         assert_eq!((order(&rows).len(), rows.count(), at(&rows).as_str()), (6, 9, "garden-shed:1"));
+    }
+
+    #[test]
+    fn a_search_has_those_awake_first_and_in_each_part_what_matches_best() {
+        for beside in [false, true] {
+            let mut rows = rows();
+            rows.set_beside(beside);
+            rows.set_folders(vec!["/x/code".into()]);
+            rows.look_for("code");
+            let found: Vec<_> = rows.groups().iter().map(|group| (group.name.as_str(), group.is_below)).collect();
+            let below = [("attic", true), ("Barn", true)];
+            assert_eq!(found, [&[("garden-shed", false), ("garden", false)], &below[..], &[("code", false)]].concat());
+        }
     }
 
     #[test]
@@ -941,6 +964,7 @@ mod tests {
         for (query, wanted) in [("site docs", 2), ("site doc", 1)] {
             rows.look_for(query);
             assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}");
+            assert_eq!(order(&rows), ["attic", "garden"], "and the one that is awake is over it all the same");
         }
     }
 
@@ -951,7 +975,7 @@ mod tests {
         let mut rows = Rows::default();
         rows.follow(vec![far, session(5, "notes", &[("code", false, 0), ("term", false, 0)])]);
         rows.sort();
-        for (query, found) in [("notes 1", [1, 5, 2]), ("notes 2", [2, 6, 1]), ("notes box 1", [1, 2, 0])] {
+        for (query, found) in [("notes 1", [1, 2, 5]), ("notes 2", [2, 1, 6]), ("notes box 1", [1, 2, 0])] {
             rows.look_for(query);
             let panes: Vec<_> = rows.entries().map(|row| row.entry.pane).collect();
             assert_eq!(panes[..], found[..panes.len()], "{query}");

@@ -3,7 +3,7 @@
 
 use super::{
     BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
-    TITLE_OF_CHOSEN, border, chosen, found, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
+    TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
     write_mark, write_text,
 };
 use crate::{
@@ -33,6 +33,8 @@ const RIGHT: f32 = 8.0;
 /// Its picture, and what's after it.
 const PICTURE: f32 = 14.0;
 const AFTER_PICTURE: f32 = 7.0;
+/// What sleeps has no picture, and its name begins where the others do.
+pub const BEFORE_NAMES: f32 = LEFT + PICTURE + AFTER_PICTURE;
 /// What's before the name of a window, and before the time.
 const BETWEEN: f32 = 10.0;
 /// The time has this much room from the start, or the end of a name would go when a minute is over.
@@ -101,9 +103,8 @@ pub fn card(
     };
     let baseline = look.words.baseline(second[0], second[1]);
     let (text, lit) = says(row);
-    let colors = [tint(share), found()];
     let write = if row.lit.folder.is_empty() { write_text } else { write_end };
-    marks.extend(write(text, lit, room, baseline, colors, &mut look.words));
+    marks.extend(write(text, lit, room, baseline, tint(share), &mut look.words));
     marks
 }
 
@@ -137,7 +138,7 @@ fn names(
     let (mut marks, end) = write_address(group, row, [from, to], baseline, [color, dim], look);
     let end = end + look.far(BETWEEN);
     if *tells && to - end > look.far(LEAST_NAME) {
-        marks.extend(write_text(name, &row.lit.name, [end, to], baseline, [dim, found()], &mut look.text));
+        marks.extend(write_text(name, &row.lit.name, [end, to], baseline, dim, &mut look.text));
     }
     marks
 }
@@ -145,20 +146,20 @@ fn names(
 /// One that sleeps, or a folder, where a search found it.
 pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let is_folder = matches!(row.item, Item::Folder(_));
-    let mut marks = if is_folder { vec![] } else { write_mark(State::Asleep, f64::from(x), [y, high], look) };
+    let mark = mark_of(&row.entry, group.is_below).filter(|_| !is_folder);
+    let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), [y, high], look));
     let colors = match (is_chosen, is_folder) {
         (true, _) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
         (_, true) => [tint(1.0), tint(DIM)],
         _ => [tint(DIM), tint(FAINT)],
     };
-    let mut room = [f64::from(x) + look.far(LEFT), f64::from(x + wide) - look.far(RIGHT)];
+    let mut room = [f64::from(x) + look.far(BEFORE_NAMES), f64::from(x + wide) - look.far(RIGHT)];
     let (text, lit) = says(row);
     if !lit.is_empty() {
         // Where it was found is at the end, or its user would wonder why it's here.
         let start = (room[1] - look.words.width(text)).max(f64::midpoint(room[0], room[1]));
         let baseline = look.text.baseline(y, high);
-        let colors = [colors[1], found()];
-        marks.extend(write_end(text, lit, [start, room[1] + 1.0], baseline, colors, &mut look.words));
+        marks.extend(write_end(text, lit, [start, room[1] + 1.0], baseline, colors[1], &mut look.words));
         room[1] = start - look.far(BETWEEN);
     }
     marks.extend(names(group, row, room, [y, high], colors, look));
@@ -231,7 +232,7 @@ pub fn new(shown: &Shown<'_>, [x, y, wide, high]: [i32; 4], look: &mut Look) -> 
     let from = room[0] + look.text.width(&text) + look.far(BETWEEN);
     let folder = shown.rows.here().map_or("", |here| here.path.as_str());
     if room[1] - from > look.far(LEAST_NAME) {
-        marks.extend(write_text(folder, &[], [from, room[1]], baseline, [tint(DIM); 2], &mut look.words));
+        marks.extend(write_text(folder, &[], [from, room[1]], baseline, tint(DIM), &mut look.words));
     }
     marks
 }

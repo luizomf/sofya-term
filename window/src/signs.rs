@@ -74,7 +74,7 @@ impl Signs {
     pub fn new(side: u16) -> Self {
         let one = |ink: fn([f32; 2]) -> f32| Arc::new(draw(side, 1, |_, at, scale| cover(ink(at), scale)));
         let turned = |step: u16, at, scale| ring(at, f32::from(step) / f32::from(STEPS), scale);
-        let others = [zed, plus, bell, check, dot].map(one);
+        let others = [moon, plus, bell, check, dot].map(one);
         Self { side, ring: Arc::new(draw(side, STEPS, turned)), others }
     }
 
@@ -84,10 +84,10 @@ impl Signs {
 
     /// With its upper left corner there.
     pub fn mark(&self, state: State, at: [i32; 2]) -> Mark {
-        let [zed, plus, bell, check, dot] = &self.others;
+        let [moon, plus, bell, check, dot] = &self.others;
         let (image, from) = match state {
             State::Works => (&self.ring, [step().unwrap_or(0) * self.side, 0]),
-            State::Asleep => (zed, [0, 0]),
+            State::Asleep => (moon, [0, 0]),
             State::Printed => (plus, [0, 0]),
             State::Rang => (bell, [0, 0]),
             State::Answered => (check, [0, 0]),
@@ -116,18 +116,18 @@ impl Signs {
 /// Since when they all turn, together.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-fn steps() -> u32 {
-    u32::try_from(START.elapsed().as_millis() / PACE.as_millis()).unwrap_or(0)
-}
-
 /// None while they stand still, for whoever asked the system for less motion.
 fn step() -> Option<u16> {
-    (!system::is_still()).then(|| u16::try_from(steps() % u32::from(STEPS)).unwrap_or(0))
+    (!system::is_still()).then(|| {
+        let steps = START.elapsed().as_millis() / PACE.as_millis();
+        u16::try_from(steps % u128::from(STEPS)).unwrap_or(0)
+    })
 }
 
-/// When a ring is to be painted again.
+/// When a ring is to be painted again, if nothing else has the window painted before that: it turns with whatever does, and a
+/// program that draws all the time makes it cost nothing.
 pub fn next_turn() -> Instant {
-    *START + PACE * (steps() + 1)
+    Instant::now() + PACE
 }
 
 /// So many pictures beside each other. `ink` says how much there is at a point of one.
@@ -173,9 +173,9 @@ fn plus(at: [f32; 2]) -> f32 {
     from_line(at, [[7.0, 3.6], [7.0, 10.4]]).min(from_line(at, [[3.6, 7.0], [10.4, 7.0]])) - 0.95
 }
 
-fn zed(at: [f32; 2]) -> f32 {
-    let lines = [[[4.6, 4.0], [9.4, 4.0]], [[9.4, 4.0], [4.6, 10.0]], [[4.6, 10.0], [9.4, 10.0]]];
-    lines.map(|line| from_line(at, line)).into_iter().fold(f32::INFINITY, f32::min) - 0.65
+/// What's left of one round thing behind another.
+fn moon(at: [f32; 2]) -> f32 {
+    (from_point(at, [6.7, 7.3]) - 4.7).max(4.1 - from_point(at, [9.0, 5.0]))
 }
 
 fn bell(at: [f32; 2]) -> f32 {
@@ -246,6 +246,8 @@ mod tests {
         assert!(!signs.turn_to(None, &mut marks), "nothing to paint again");
         assert_eq!(from(&marks), [0; 6]);
         assert!(!signs.turn_to(Some(5), &mut marks[3..]), "with no ring there's nothing to paint again either");
+        let now = Instant::now();
+        assert!(next_turn() >= now + PACE, "no sooner after what something else had painted");
     }
 
     #[test]

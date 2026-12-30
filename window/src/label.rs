@@ -15,6 +15,9 @@ const MORE: &str = "…";
 /// How many places there are in a pixel for a letter to be. Rounded to whole ones, the space
 /// between letters would vary.
 const PLACES: f64 = 4.0;
+/// The line under what a search found: how far below the letters it is, and how thick, to a capital.
+const UNDER: f64 = 0.26;
+const THICK: f64 = 0.1;
 
 /// How letters look, besides their size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +77,14 @@ impl Labels {
         self.write(line, left, baseline, color)
     }
 
-    /// The same, with the characters at these places in another color. They're in order.
+    /// The same, with a line under the characters at these places, which are in order. A color would say something else: the signs
+    /// of how a window is have them.
     pub fn start_lit(
         &mut self,
         text: &str,
         [left, right]: [f64; 2],
         baseline: i16,
-        [color, lit]: [Rgb; 2],
+        color: Rgb,
         places: &[usize],
     ) -> Vec<Mark> {
         if places.is_empty() {
@@ -95,10 +99,29 @@ impl Labels {
             places.binary_search(&place).is_ok()
         };
         let line = self.shorten(text, right - left);
-        let letters = line.into_iter().filter_map(|letter| {
-            self.draw(&letter, left + letter.from, baseline, if is_lit(letter.start) { lit } else { color })
-        });
-        letters.collect()
+        let mut under: Vec<[f64; 2]> = vec![];
+        for letter in line.iter().filter(|letter| is_lit(letter.start)) {
+            match under.last_mut() {
+                Some([_, to]) if *to >= letter.from => *to = letter.to,
+                _ => under.push([letter.from, letter.to]),
+            }
+        }
+        let capital = cap_height(&self.font);
+        let [down, thick] = [UNDER, THICK].map(|share| (capital * share).round().max(1.0));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a window has a few thousand pixels"
+        )]
+        let line_under = |[from, to]: [f64; 2]| Mark {
+            at: [(left + from).round() as i16, baseline.saturating_add(down as i16)],
+            size: [(to - from).round() as u16, thick as u16],
+            color,
+            image: None,
+        };
+        let mut marks: Vec<_> = under.into_iter().map(line_under).collect();
+        marks.extend(self.write(line, left, baseline, color)); // over them, for the letters that go below the line
+        marks
     }
 
     /// As much of `text` as fits, and an ellipsis if that isn't all.
@@ -227,18 +250,32 @@ mod tests {
     }
 
     #[test]
-    fn some_letters_have_another_color_whatever_is_around_them() {
-        const YELLOW: Rgb = [255, 255, 0];
+    fn some_letters_have_a_line_under_them_and_the_same_color_as_the_others() {
         let mut labels = Labels::new(25.0);
         let mut lit = |text: &str, places: &[usize], room: f64| {
-            let letters = labels.start_lit(text, [0.0, room], 40, [WHITE, YELLOW], places);
-            letters.iter().map(|letter| if letter.color == YELLOW { '*' } else { '.' }).collect::<String>()
+            let marks = labels.start_lit(text, [0.0, room], 40, WHITE, places);
+            assert!(marks.iter().all(|mark| mark.color == WHITE));
+            let (lines, letters): (Vec<_>, Vec<_>) = marks.into_iter().partition(|mark| mark.image.is_none());
+            let ends = |mark: &Mark| [mark.at[0], mark.at[0] + mark.size[0].cast_signed()];
+            // Which letters have their middle over a line.
+            let is_over = |letter: &Mark| {
+                let [from, to] = ends(letter);
+                lines.iter().any(|line| (ends(line)[0]..ends(line)[1]).contains(&i16::midpoint(from, to)))
+            };
+            assert!(lines.iter().all(|line| line.at[1] > 40), "below what they stand on");
+            let over: String = letters.iter().map(|letter| if is_over(letter) { '_' } else { '.' }).collect();
+            (over, lines.len())
         };
-        assert_eq!(lit("garden", &[0, 2], 500.0), "*.*...");
-        assert_eq!(lit("a 👋 b日", &[2, 5], 500.0), ".*.*", "a space has no ink, and an emoji is two units");
-        assert_eq!(lit("garden", &[], 500.0), "......");
-        let cut = lit("a title of some length", &(0..22).collect::<Vec<_>>(), 100.0);
-        assert!(cut.ends_with("*."), "but not the ellipsis: {cut}");
+        assert_eq!(lit("garden", &[0, 2], 500.0), ("_._...".into(), 2));
+        assert_eq!(lit("garden", &[0, 1, 2], 500.0), ("___...".into(), 1), "one line for those together");
+        assert_eq!(
+            lit("a 👋 b日", &[2, 5], 500.0),
+            ("._._".into(), 2),
+            "a space has no ink, and an emoji is two units"
+        );
+        assert_eq!(lit("garden", &[], 500.0), ("......".into(), 0));
+        let (cut, _) = lit("a title of some length", &(0..22).collect::<Vec<_>>(), 100.0);
+        assert!(cut.ends_with("_."), "but not the ellipsis: {cut}");
     }
 
     #[test]
