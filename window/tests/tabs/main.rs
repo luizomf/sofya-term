@@ -26,6 +26,7 @@ mod pages;
 mod refused;
 mod respawn;
 mod said;
+mod sizes;
 mod trust;
 mod waits;
 

@@ -324,6 +324,12 @@ __attribute__((constructor)) static void start(void) {
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});
     replace(NSWindow.class, @selector(isKeyWindow), ^BOOL(id window) { return YES; });
+    // The system keeps the size of the letters for all the apps of whoever runs the tests, those of another checkout too.
+    replace(NSUserDefaults.class, @selector(setFloat:forKey:), ^(id defaults, float number, NSString *name) {});
+    float (*kept)(id, SEL, id) = (void *)[NSUserDefaults instanceMethodForSelector:@selector(floatForKey:)];
+    replace(NSUserDefaults.class, @selector(floatForKey:), ^float(id defaults, NSString *name) {
+        return [name hasPrefix:@"FontSize"] ? 0 : kept(defaults, @selector(floatForKey:), name);
+    });
     replace(NSApplication.class, @selector(activateIgnoringOtherApps:), ^(id app, BOOL others) {});
     Class boards = object_getClass(NSPasteboard.class);
     replace(boards, @selector(generalPasteboard), ^NSPasteboard *(id board) { return clipboard(); });
