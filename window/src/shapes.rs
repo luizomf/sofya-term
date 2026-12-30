@@ -50,16 +50,16 @@ pub fn underline(kind: Underline, size: [u16; 2], [top, line]: [u16; 2]) -> ([u1
     let thickness = f64::from(line);
     let fill = |x: [u16; 2], top: u16| canvas.fill(x.map(f64::from), [top, top + line].map(f64::from), 1.0);
     match kind {
-        Underline::Single => fill([0, size[0]], top.min(tall[1] - line)),
+        Underline::Single => fill([0, size[0]], top.min(tall[1].saturating_sub(line))),
         Underline::Double => {
-            let top = top.min(tall[1] - 2 * line);
+            let top = top.min(tall[1].saturating_sub(2 * line));
             fill([0, size[0]], top.saturating_sub(line));
             fill([0, size[0]], top + line);
         }
         Underline::Dashed => {
             let dash = size[0] / 3 + 1;
-            fill([0, dash], top.min(tall[1] - line));
-            fill([2 * dash, size[0]], top.min(tall[1] - line));
+            fill([0, dash], top.min(tall[1].saturating_sub(line)));
+            fill([2 * dash, size[0]], top.min(tall[1].saturating_sub(line)));
         }
         Underline::Dotted => {
             let radius = FRAC_1_SQRT_2 * thickness;
@@ -342,12 +342,36 @@ impl Pen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fit::{Design, Metrics};
 
     /// What `text` looks like in a cell of `size`, with lines one pixel thick.
     fn picture(text: &str, size: [u16; 2]) -> Vec<String> {
         let pixels = draw(text, size, 1).expect("a shape");
         let ink: Vec<char> = pixels.iter().map(|ink| if *ink == 255 { '#' } else { '.' }).collect();
         ink.chunks(size[0].into()).map(|row| row.iter().collect()).collect()
+    }
+
+    /// A font may say that a line is thicker than its letters are tall.
+    #[test]
+    fn a_line_as_thick_as_a_font_says_fits_its_cell() {
+        for (height, thickness) in [(20.0, 1e9), (20.0, 15.0), (1.0, 1e9), (1.0, 1.0)] {
+            let metrics = Metrics::new(Design {
+                advance: height / 2.0,
+                ascent: height,
+                descent: 0.0,
+                gap: 0.0,
+                cap_height: height,
+                underline: [-1.0, thickness],
+                strikethrough: [1.0, thickness],
+            });
+            for kind in [Underline::Single, Underline::Double, Underline::Dashed, Underline::Dotted, Underline::Curly] {
+                let (size, pixels) = underline(kind, metrics.cell, metrics.underline);
+                assert_eq!(pixels.len(), size.map(usize::from).iter().product::<usize>());
+            }
+            for code in 0x2500..=0x257f {
+                assert!(draw(&char::from_u32(code).unwrap().to_string(), metrics.cell, metrics.underline[1]).is_some());
+            }
+        }
     }
 
     #[test]

@@ -43,7 +43,9 @@ impl Metrics {
         let wanted = gap / 2.0 - descent;
         let baseline = (wanted - (cell_height - height) / 2.0).round();
         let line = |[top, thickness]: [f64; 2]| {
-            [pixels((cell_height - baseline - top).round()), pixels(thickness.ceil().max(1.0))]
+            // A font may say anything, and two of them have to fit.
+            let thickness = thickness.ceil().min((cell_height / 2.0).floor()).max(1.0);
+            [pixels((cell_height - baseline - top).round()), pixels(thickness)]
         };
         Self {
             cell: [pixels(advance.round().max(1.0)), pixels(cell_height)],
