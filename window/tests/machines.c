@@ -28,7 +28,9 @@ static int has(const char *name) {
 
 static int is_cut(void) { return has("cut"); }
 
-static void go(const char *line, int has_terminal) {
+static void go(char *line, int has_terminal) {
+    // None of them has the Sofya that whoever runs this may have in the Applications of this Mac.
+    for (char *app = line; app && (app = strstr(app, ":/Applications/"));) app[1] = '-';
     static char home[1100], state[1100], place[4096], path[4200], all[1200], lang[] = "LANG=en_US.UTF-8";
     snprintf(place, sizeof place, "%s/home", far);
     snprintf(home, sizeof home, "HOME=%s", place);
@@ -40,7 +42,7 @@ static void go(const char *line, int has_terminal) {
     snprintf(all, sizeof all, "FAR=%s", getenv("FAR"));
     char *environment[] = {home, state, path, all, lang, "SHELL=/bin/sh", "PS1=$ ", "TERM=xterm-256color",
         "SSH_CONNECTION=127.0.0.1 1 127.0.0.1 22", has_terminal ? "SSH_TTY=/dev/tty" : NULL, NULL};
-    char *run[] = {"sh", line ? "-c" : NULL, (char *)line, NULL};
+    char *run[] = {"sh", line ? "-c" : NULL, line, NULL};
     execve("/bin/sh", run, environment);
     _exit(255);
 }
@@ -112,7 +114,7 @@ int main(int count, char **words) {
     }
     if (is_cut()) return fprintf(stderr, "ssh: connect to host %s port 22: Network is unreachable\n", words[at]), 255;
     if (place) return visit(place);
-    const char *line = at + 1 < count ? words[at + 1] : NULL;
+    char *line = at + 1 < count ? words[at + 1] : NULL;
     // Of the far end: where what's typed goes, and where what it prints comes from.
     int status = 0, to = -1, from = -1, in[2], out[2];
     struct winsize size = {24, 80, 0, 0};
