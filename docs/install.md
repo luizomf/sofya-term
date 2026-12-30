@@ -45,8 +45,8 @@ don't. The command above avoids this. To open it all the same, with each version
    there for about an hour.
 4. Choose Open Anyway in the box that comes, and type your password.
 
-Sofya is signed with a certificate of its own, so macOS knows that a new version is the same app, and what you
-[allowed](permissions.md) stays. A build that you make has none, and macOS asks again after each one.
+After an update macOS may ask again for what you had [allowed](permissions.md). It does after each build that you make yourself, since that
+one has no certificate.
 
 ## On Linux
 

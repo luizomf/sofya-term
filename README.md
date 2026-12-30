@@ -39,7 +39,7 @@ sofya type -t $pane --enter 'just test'        # types it, waits, and prints: en
 sofya capture-pane -t $pane --output           # what the tests said
 ```
 
-bash needs [two lines in your `~/.bashrc`](docs/using.md#bash) for it, zsh and fish nothing. The commands have tmux's names, which agents
+bash needs [two lines in your `~/.bashrc`](docs/using.md#bash) for it, zsh and fish 4 nothing. The commands have tmux's names, which agents
 already know.
 
 **Tabs can be other machines.** `ssh studio`, type `sofya` there, and the tab belongs to `studio`. It's one big tmux, whichever
@@ -77,15 +77,15 @@ On Linux it needs Wayland: it won't run on X11. [Sofya on Linux](docs/linux.md) 
 | `Shift+Cmd+W` | `Ctrl+Shift+Alt+W` | end the shell, for good |
 | `Cmd+Q` | `Ctrl+Shift+Q` | quit |
 
-**Quitting asks first if something runs:** Enter leaves everything running, and the other button ends it. With nothing running, the
-shells end, as they do when the computer restarts. Their windows keep their name and folder, and get a new shell when you go there: that's
-what Sofya calls sleep. The guide has [all the keys](docs/using.md#keys-and-mouse).
+**Quitting asks first if something runs,** or if a window has no tab: Enter leaves everything running, and the other button ends it.
+With nothing to ask, the shells end, as they do when the computer restarts. Their windows keep their name and folder, and get a new
+shell when you go there: that's what Sofya calls sleep. The guide has [all the keys](docs/using.md#keys-and-mouse).
 
 ## What it keeps, and what it doesn't do
 
-It writes down the name, folder and command of each window, and which Claude Code conversation was in it. What you type and what
-programs print is only in memory, passwords included. [Permissions](docs/permissions.md) has the rest, with the one way in which it's
-[less safe than Ghostty](docs/permissions.md#less-safe-than-in-ghostty).
+It writes down the name and folder of each window, the command that you began it with, if any, and which Claude Code conversation was
+in it. So keep passwords out of that command. What you type at a prompt and what programs print is only in memory.
+[Permissions](docs/permissions.md) has the rest, with the one way in which it's [less safe than Ghostty](docs/permissions.md#less-safe-than-in-ghostty).
 
 There are no splits yet: `Cmd+N` opens a second window to put beside the first. No other prefix than `Ctrl+B`, no remapping of
 keys, no plugins, no ligatures, no Windows. You choose a [font and a theme](docs/settings.md). It has one user so far, me, on a Mac.
@@ -102,8 +102,8 @@ the other, keep them. It has ideas from four programs that I like, and each does
   themes, and many more people testing it.
 - **[Rex](https://superlogical.com/rex)**, by the people behind Ghostty, gave it the agent that comes back in its window, and
   [the way programs say that they're done](https://mitchellh.com/writing/program-status-osc7501). It has apps for iPhone and iPad.
-- **[Herdr](https://herdr.dev)** gave it patience: after a refused `ssh`, Sofya waits longer and longer before it tries again, so nobody
-  gets banned. Herdr runs in the terminal you already have, with plugins, and on Windows too.
+- **[Herdr TUI](https://herdr.dev/tui/)** gave it patience: after a refused `ssh`, Sofya waits longer and longer before it tries again, so nobody
+  gets banned. It runs in the terminal you already have, with plugins, and on Windows too.
 
 Thank you, all four, and tmux most of all.
 

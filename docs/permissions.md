@@ -58,15 +58,17 @@ matters about a program that you don't trust.
 
 In `~/.local/state/sofya`, where only you can enter:
 
-- the name, the folder and the command of each window, until it ends. **A password in the arguments of `sofya -e` is there too,** and that
-  command runs again when the window wakes. What `new-window -e NAME=VALUE` gives a command isn't written down;
+- the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
+  `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
 - the exit code of a window's command, for a day;
 - which Claude Code conversation was in a window, with [the options that hold no secret](using.md#claude-code-where-you-left-it), until you're
   done with it. To know that, Sofya reads the names and the beginning of the files in `~/.claude`, and what's said there goes nowhere;
-- your tabs, and the other machines that you went to;
-- in `files`, what was sent here from another machine, for a week.
+- your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
+  the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);
+- in `files`, what was sent here from another machine, for a week;
+- [what Sofya itself needs](design.md#the-list-of-windows): sockets, locks, and what went wrong in a server.
 
-**What you type and what programs print is never written there.** It's in memory, and goes with the shell.
+**What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.
 
 Before you press Enter on the line that brings Claude Code back, look at it: a sandbox or a variable that limited it from outside isn't in it.
 
@@ -89,7 +91,7 @@ With your yes, the app puts [two programs](using.md#other-machines) on the machi
 - **The programs come from the app that you run,** by your `ssh`. Nothing is downloaded, here or there.
 - **They run there as your user,** with no service and no open port. If you go there as root, that's root.
 - **All of it or nothing.** That machine compares what came with its SHA-256 and runs both once before it puts them in place. Only a machine
-  that goes down right then may keep a folder `~/.local/bin/.sofya.` and six letters, which the next time takes away. If two apps bring one at
+  that goes down right then may keep a folder `~/.local/bin/.sofya.` and six letters, which goes the next time, once it's an hour old. If two apps bring one at
   the same moment, a lock on that home (`flock`) keeps the newer. Where a home can't be locked, as on some network disks, the older may stay.
 - **That yes counts for the next versions.** A newer app replaces what an app brought. It never replaces what came another way, was changed
   since, or is newer. Remove the programs, and it asks again.

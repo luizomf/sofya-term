@@ -10,7 +10,7 @@ On a Mac, and [on Linux](linux.md#install) what its page says:
 
 ```sh
 just app                 # target/Sofya.app, in about three minutes the first time
-cargo build --release    # only the two programs, in target/release
+cargo build --release    # only the programs, in target/release
 ```
 
 The first build downloads the source of libghostty-vt from ghostty.org and checks its hash.

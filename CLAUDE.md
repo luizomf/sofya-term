@@ -47,6 +47,7 @@ can't come back unnoticed.
 
 A change that somebody can see or type comes with its doc in the same commit: `docs/using.md`, and
 `sofya --help` for a command. Start from what they want to do, for someone who has never seen it.
+A doc says what somebody does with it; an edge case goes in the test or the comment.
 
 ## Where things go
 

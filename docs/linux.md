@@ -34,6 +34,7 @@ sudo dnf install target/rpm/*.rpm
 
 ```sh
 cargo build --release -p sofya -p sofya-server
+mkdir -p ~/.local/bin
 install -m 755 target/release/sofya target/release/sofya-server ~/.local/bin/
 ```
 

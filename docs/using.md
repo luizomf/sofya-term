@@ -39,8 +39,8 @@ else is different there. Sofya needs Wayland there, and doesn't run on X11.
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
 | type `exit`, or press `Shift+Cmd+W` or `Ctrl+B` `&` | it ends and leaves the list, for good |
-| quit (`Cmd+Q`) with nothing running | it ends, and every window sleeps |
-| quit with something running | Sofya asks. Enter leaves all of them running |
+| quit (`Cmd+Q`), with every window in a tab and nothing running | it ends, and every window sleeps |
+| quit with something running, or a window without a tab | Sofya asks. Enter leaves all of them running |
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
 | restart the computer | everything that ran ends. Your tabs and windows come back asleep |
 
@@ -70,7 +70,7 @@ sofya list-keys                # all the keys
 ```
 
 A tab from `sofya -e` starts in the folder where you typed it, with the same variables. If its command fails, the tab stays with
-what it said: Enter runs it again, and `Ctrl+D` closes it.
+what it said: Enter runs it again, and `Ctrl+D` closes it. After a sleep it runs without those variables, since they aren't written down.
 
 ## Sessions and windows
 
@@ -98,6 +98,7 @@ other key.
 **If your hands know tmux,** some things differ:
 
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
+- `Ctrl+B` `<` and `>` move the window along the row, where tmux opens a menu.
 - There are no splits yet. `Cmd+N` opens an app window to put beside this one.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
@@ -160,7 +161,7 @@ the scrollback, and a window keeps the last 30,000 lines. In vim, less or tmux, 
 screen.
 
 **Copy what the last command printed** with `Shift+Cmd+C`, all of it, however long. `sofya capture-pane --output` prints the same, for a
-file or another program. It works in zsh and fish, and in [bash with two lines](#bash).
+file or another program. It works in zsh and fish 4, and in [bash with two lines](#bash).
 
 **Pasting many lines into a program that would run each one** makes Sofya ask first. Inside tmux it can't ask, so look at what you
 paste there.
@@ -250,7 +251,7 @@ machine.
 | another agent, or a script, gave it the work | never calls. It's for whoever asked |
 
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
-recorded or shared it shows only the marks, and the notification comes after. System Settings, Notifications and
+recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
 your Focus decide the rest.
 
 Claude Code says how it is by itself, with [OSC 7501](https://mitchellh.com/writing/program-status-osc7501). Any program that sends it gets
@@ -279,7 +280,7 @@ already typed:
 ```
 
 Enter resumes the conversation. Nothing runs before that, and there's nothing to install. If you want something else, type it: the
-line goes away with your first letter.
+line goes away with your first letter. To change the line, begin with an arrow.
 
 - What you quit (`/exit`, `Ctrl+C`, `Ctrl+D`) is over, and leaves no line.
 - The line has the options that Sofya knows to hold no secret: `--model`, `--effort`, `--permission-mode`, `--chrome`, `--no-chrome`, `--ide`,
@@ -340,7 +341,7 @@ The exit code of `sofya` itself says whether the wait went well:
 For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
 `--no-wait`. The text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
 
-<a id="bash"></a>**bash** needs this at the end of `~/.bashrc`, version 4.4 or newer. zsh and fish need nothing.
+<a id="bash"></a>**bash** needs this at the end of `~/.bashrc`, version 4.4 or newer. zsh needs nothing, nor does fish 4. fish 3 doesn't say when a command ends.
 
 ```sh
 PS0='\e]133;C\a'
@@ -409,6 +410,8 @@ rm -rf ~/.local/bin/sofya ~/.local/bin/sofya-server ~/.local/share/sofya ~/.loca
 same by itself. If it isn't enough, `sofya` tells you what to do. [Why](permissions.md#a-tab-of-another-machine).
 
 **When the network drops,** the tab dims and says that it's reconnecting, and comes back by itself. What you type meanwhile is lost.
+A tab that you close meanwhile ends its idle shell there if the network is back within ten minutes. After that the shell stays, and
+`sofya --host studio ls` shows it.
 If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or you'd be banned. Enter tries at once.
 
 **A window of `studio` can be open on two Macs.** The last one to go there has it, and Enter brings it back to the other.
@@ -471,7 +474,8 @@ goes to its tab. One that reports progress (OSC 9;4) gets a line along the top: 
 
 ### tmux
 
-tmux works in here as in any terminal. For images and notifications to get out of it, set `allow-passthrough on`. `timg` needs
+tmux works in here as in any terminal. If `sofya` isn't found inside it, that tmux began outside Sofya: when nothing runs in
+it, `tmux kill-server`, and start it here. For images and notifications to get out of it, set `allow-passthrough on`. `timg` needs
 `-pk`, and snacks.nvim needs `SNACKS_GHOSTTY=1` when tmux has `extended-keys on`.
 
 ### The name
@@ -494,10 +498,10 @@ can do. `TERM_PROGRAM` is `sofya`.
 
 ## What Sofya keeps
 
-On disk, in `~/.local/state/sofya`, where only your user can enter: the name, folder and command of each window, its exit code for
-a day, the id of its Claude Code conversation, and which tabs you had. **What you type and what programs print is only in memory,** passwords
-included, and is gone when the shell ends. The exception is a password in the arguments of `sofya -e`: that's a command, and it's written
-down. Your shell's history is your shell's.
+On disk, in `~/.local/state/sofya`, where only your user can enter: the name and folder of each window, the command it began with, its exit code for
+a day, the id of its Claude Code conversation, and which tabs you had. **What you type at a prompt and what programs print is only in memory,**
+passwords included, and is gone when the shell ends. A password in a command that you give to `sofya -e`, `new-window` or `new-session` is
+written down with it. Give it as `new-window -e NAME=VALUE` instead, which isn't. Your shell's history is your shell's.
 
 A tab closed at its empty prompt leaves nothing behind but its folder, for `Shift+Cmd+T`. [Permissions](permissions.md#what-stays-on-the-disk) has the
-whole list.
+rest.
