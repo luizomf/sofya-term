@@ -909,6 +909,16 @@ mod tests {
         }
     }
 
+    /// Whoever writes a script reads it there, and nowhere else.
+    #[test]
+    fn the_help_says_each_way_that_a_wait_ends() {
+        let ends = USAGE.split("A wait ends with one of: ").nth(1).unwrap().split("The codes").next().unwrap();
+        for how in ["ended", "idle", "done", "error", "blocked", drive::FOUND] {
+            assert!(ends.contains(how), "{how}");
+        }
+        assert!(help::about("display-message").contains("[-F] FORMAT"));
+    }
+
     /// One that is said elsewhere, and only there.
     #[test]
     fn whoever_comes_from_tmux_is_told_what_there_is_instead() {

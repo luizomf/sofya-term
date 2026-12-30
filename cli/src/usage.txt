@@ -11,7 +11,7 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
     wait-window         -t WINDOW [--text TEXT] [--timeout SECONDS]   until it's done, or says TEXT
     send, send-keys     [-l] -t WINDOW KEY...   Enter, C-c, Up, or a text; -l takes no word for a key
     capturep, capture-pane [-eJ] [-t WINDOW] [-S ROW] [-E ROW] [--output]   the screen; -S - for all that scrolled away
-    display, display-message -p [-t WINDOW] FORMAT   prints what it says of the window: '#{pane_status}'
+    display, display-message -p [-t WINDOW] [-F] FORMAT   prints what it says of the window: '#{pane_status}'
 
     ls, list-sessions   [-F FORMAT]
     lsw, list-windows   [-a] [-t SESSION] [-F FORMAT]
@@ -44,8 +44,10 @@ new-window adds one to a session. While ls shows none, new-session begins one, a
 
 WINDOW is %17, which never changes, SESSION, SESSION:2 or SESSION:NAME, always exact, and 2 or :NAME for one of the
 session where this is typed; without -t it's the one where this is typed. swap-window also takes +1 and -1.
-A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys).
-The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there or in a menu, and 124 when the time is up.
+A wait ends with one of: ended CODE, idle, done, error WHY, blocked WHY (a program asks something: answer with send-keys),
+and found when TEXT came.
+The codes are 0, 1 for what failed, 2 for a wrong usage, 3 if somebody was typing there or in a menu, and 124 when the time is up,
+or when the program there doesn't read what you type.
 A line that somebody left begun there is theirs, so don't erase it: what you type waits 10 seconds for them, and ends with 3, and an
 Enter that would send it ends with 3 at once. In Claude Code, send-keys -t WINDOW C-s sets a draft aside, and it comes back once your
 message is sent. In a shell, use a new-window.

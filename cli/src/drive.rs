@@ -25,6 +25,8 @@ use crate::{
 /// How long to wait while somebody has a line begun there. A `--timeout` is for the work, which may take an hour, and whoever left
 /// that line may be asleep: it only makes this shorter.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How a wait ends that found its text.
+pub const FOUND: &str = "found";
 /// What `type` has of its own. How many bytes its input has is for `--host` to say, which knows that all of it left.
 const WORDS: [&str; 7] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet=", "bytes="];
 
@@ -172,7 +174,7 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
         None => How::Stopped(list.end_of(pane)?.map_or(Stop::Gone, Stop::Ended)),
     };
     let How::Stopped(stop) = how else {
-        return crate::say(["found".into()]);
+        return crate::say([FOUND.into()]);
     };
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());

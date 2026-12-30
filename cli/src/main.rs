@@ -13,7 +13,7 @@ fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     match arguments.first().and_then(|first| first.to_str()) {
         Some("--version") => return print(&name_and_version("sofya", option_env!("SOFYA_COMMIT"))),
-        Some("--help" | "-h") => return print(USAGE),
+        Some("--help" | "-h") => return print(&format!("{USAGE}sofya --version says which version this is.\n")),
         _ => {}
     }
     let outcome = if arguments.is_empty() && (is_called_from_afar() || is_in_another_terminal()) {
