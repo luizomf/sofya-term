@@ -92,6 +92,7 @@ impl Home {
         let pane = self.list.add(pane).unwrap();
         let variables = [
             ("HOME", self.folder.as_os_str()),
+            ("USER", "me".as_ref()), // what a machine has for every shell may count on it
             ("PATH", "/usr/bin:/bin".as_ref()),
             ("SOFYA_STATE_DIR", self.folder.as_os_str()),
         ];

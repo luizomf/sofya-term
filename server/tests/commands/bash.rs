@@ -20,9 +20,10 @@ while :; do
   eval "${line%$'\033[201~'}"
 done"#;
 
-/// All that can be seen of a shell, except what is ours or differs from one shell to the next.
+/// All that can be seen of a shell, except what is ours or differs from one shell to the next, as the numbers that systemd
+/// gives each.
 const LOOK: &str = r#"{ echo "$- $0 $# $SHLVL"; set -o; shopt; trap; alias; declare -F; bind -v; bind -p; umask; env; sh -c env
-declare -p; } 2>&1 | grep -Ev '(SOFYA_PANE|OSC7577_TOKEN)=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
+declare -p; } 2>&1 | grep -Ev '(SOFYA_PANE|OSC7577_TOKEN)=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2|systemd_osc_context_[a-z]+_id)='"#;
 
 /// A bash that is new enough to mark. macOS only has an old one.
 fn new_bash() -> Option<&'static str> {
