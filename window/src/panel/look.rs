@@ -2,17 +2,21 @@
 //! except for the constants.
 
 mod card;
+pub mod menu;
 
 use std::{ops::Range, sync::Arc};
 
 use sofya_wire::{Colors, Rgb};
 
-use super::rows::{Entry, Group, Item, Row, Rows};
+use super::{
+    menu::Menu,
+    rows::{Entry, Group, Item, Row, Rows},
+};
 use crate::{
     block::{self, GAP, RADIUS, border},
     far,
     font::Image,
-    keys::HINTS,
+    keys::{ENDS, HINTS, UNDOES},
     label::{Cut, Labels},
     painter::{Mark, Part},
     row::{disc, rounded, tint, whole},
@@ -90,6 +94,9 @@ const APART: f32 = 9.0;
 const FOOT: f32 = 32.0;
 const KEYS: f32 = 18.0;
 const KEY: f32 = 6.0;
+/// The space around the words that undo, and the least that is left for where Enter goes.
+const AROUND_UNDO: f32 = 6.0;
+const LEAST_PLACE: f32 = 40.0;
 
 /// The scroll bar: its width, the distance to the edge, and the least height.
 const BAR: f32 = 3.0;
@@ -102,6 +109,8 @@ const SURFACE: [f32; 2] = [0.11, 0.145];
 const LINES: f32 = 0.08;
 const CHOSEN: f32 = 0.11;
 const FAINT: f32 = 0.5;
+/// For what was ended here, which is also crossed out.
+const OVER: f32 = 0.36;
 const DIM: f32 = 0.62;
 const TITLE_OF_CHOSEN: f32 = 0.75;
 
@@ -110,6 +119,7 @@ const NAME_STANDS_OUT: f32 = 4.5;
 const MARK_STANDS_OUT: f32 = 3.0;
 
 const HINT: &str = "Session, window or folder";
+const UNDO: &str = "Undo";
 const SIGN: f32 = 14.0;
 
 /// What the panel is drawn with on a screen. Kept while the panel is closed, or its letters would take new room in the
@@ -122,6 +132,7 @@ pub struct Look {
     medium: Labels,
     digits: Labels,
     small: Labels,
+    medium_small: Labels,
     /// For the second line of a pane, and for text outside of the rows.
     words: Labels,
     pictures: card::Pictures,
@@ -143,6 +154,7 @@ impl Look {
             medium: labels(SIZE, Cut::Medium),
             digits: labels(SIZE, Cut::Digits),
             small: labels(SMALL_SIZE, Cut::Regular),
+            medium_small: labels(SMALL_SIZE, Cut::Medium),
             words: labels(WORDS_SIZE, Cut::Regular),
             pictures: card::Pictures::new(scale),
             signs: Signs::new(whole(SIGN * scale).unsigned_abs()),
@@ -222,6 +234,9 @@ pub struct Shown<'a> {
     pub place: Option<String>,
     pub looked: &'a str,
     pub now: u64,
+    /// Whether the panel can end what the cursor is on.
+    pub ends: bool,
+    pub menu: Option<&'a Menu>,
 }
 
 impl Shown<'_> {
@@ -297,6 +312,18 @@ impl Frame {
         let gap = if count > 0.0 { look.far(EDGE) } else { 0.0 };
         let right = f64::from(left + width) - look.far(EDGE) - count - gap;
         [f64::from(left) + look.far(SEARCH_START), right]
+    }
+
+    /// The corner and the size of the words that undo, at the end of the foot.
+    pub fn undo(&self, look: &Look) -> [i32; 4] {
+        let [left, _, width, _] = self.area;
+        let [top, bottom] = self.foot;
+        let around = look.px(AROUND_UNDO);
+        #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+        let wide = (look.medium_small.width(UNDO) + look.far(KEY) + look.small.width(UNDOES)).ceil() as i32;
+        let right = left + width - look.px(EDGE);
+        let gap = (bottom - top) / 6;
+        [right - wide - around, top + gap, wide + 2 * around, bottom - top - 2 * gap]
     }
 
     /// Where the caret is, for what the system shows beside it.
@@ -397,8 +424,25 @@ impl Plan {
         })
     }
 
+    /// The group whose name is at this place of the list.
+    pub fn named(&self, [x, y]: [i32; 2]) -> Option<usize> {
+        self.spots.iter().find_map(|Spot { what, area: [left, top, width, height] }| match what {
+            What::Name(group) if (*left..left + width).contains(&x) && (*top..top + height).contains(&y) => {
+                Some(*group)
+            }
+            _ => None,
+        })
+    }
+
+    /// The bottom of the last pane of this group.
+    fn end_of(&self, wanted: usize) -> Option<i32> {
+        let is_in = |spot: &&Spot| matches!(spot.what, What::Window { group, .. } if group == wanted);
+        self.spots.iter().filter(is_in).map(|spot| spot.area[1] + spot.area[3]).max()
+    }
+
     /// The top and the bottom of this item.
     fn place(&self, rows: &Rows, wanted: &Item) -> Option<[i32; 2]> {
+        let wanted = &wanted.anchor();
         let spot = self.spots.iter().find(|spot| item(rows, spot.what) == Some(wanted))?;
         Some([spot.area[1], spot.area[1] + spot.area[3]])
     }
@@ -569,6 +613,7 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
     for (at, shows) in [(frame.search[1] - line, true), (frame.foot[0], frame.foot[1] > frame.foot[0])] {
         marks.extend(shows.then(|| solid([left + line, at], [width - 2 * line, line], shown.lines())));
     }
+    marks.extend(shown.menu.map_or_default(|menu| menu::marks(menu, frame, look)));
     marks.extend(look.block.border(frame.area, block::edge(shown.is_lit)));
     marks.into_iter().filter_map(|mark| clip(mark, top..top + height)).collect()
 }
@@ -615,7 +660,11 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
 fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, marks: &mut Vec<Mark>) {
     let [left, _, width, _] = frame.area;
     let (top, view) = (frame.list[0], frame.view());
-    let cursor = shown.rows.cursor().filter(|_| shown.field.typing);
+    let is_chosen = |item: &Item| shown.field.typing && shown.rows.is_chosen(item);
+    let is_all_chosen = |group: &Group| {
+        let is_on_session = matches!(shown.rows.cursor(), Some(Item::Session(_)));
+        is_on_session && group.is_line && group.rows.iter().any(|row| is_chosen(&row.item))
+    };
     let stretches = plan.stretches(shown.scroll, view, look);
     let before_names = look.far(before_names(shown.rows.is_beside()));
     for Spot { what, area: [x, y, wide, high] } in &plan.spots {
@@ -651,19 +700,34 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
             What::Lost => marks.extend(card::lost(shown, area, look)),
             What::New => marks.extend(card::new(shown, area, look)),
             What::Name(group) => {
+                let end = plan.end_of(group);
                 let group = &shown.rows.groups()[group];
-                let shines = cursor.is_some_and(|cursor| group.has(cursor))
-                    || group.rows.iter().any(|row| row.entry.awake && !row.entry.away);
-                let color = tint(if shines { 1.0 } else { DIM });
+                if let Some(end) = end.filter(|_| is_all_chosen(group)) {
+                    let size = [width - 2 * look.px(PADDING[0]), end - (y - top + part.up)];
+                    marks.extend(rounded([x, y], size, &look.discs[1], chosen()));
+                }
+                let shines = group.rows.iter().any(|row| is_chosen(&row.item))
+                    || group.rows.iter().any(|row| row.entry.awake && !row.entry.away && !row.entry.ended);
+                let color = tint(if group.is_over {
+                    OVER
+                } else if shines {
+                    1.0
+                } else {
+                    DIM
+                });
                 let room = [f64::from(x) + before_names, f64::from(x + wide)];
                 let baseline = look.medium.baseline(y, *high);
-                marks.extend(write_session(group, room, baseline, color, look));
+                let name = write_session(group, room, baseline, color, look);
+                marks.extend(strike(&name, [y, *high], look).filter(|_| group.is_over));
+                marks.extend(name);
             }
             What::Window { group, row, starts } => {
                 let group = &shown.rows.groups()[group];
                 let row = &group.rows[row];
-                let is_chosen = cursor == Some(&row.item);
-                let under = if is_chosen {
+                let is_chosen = is_chosen(&row.item);
+                let under = if is_all_chosen(group) {
+                    None // there's one under all of them
+                } else if is_chosen {
                     Some(chosen())
                 } else {
                     shown.hover.filter(|hover| **hover == row.item).map(|_| shown.lines())
@@ -707,6 +771,7 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
     let Entry { name, title, folder, here, .. } = &row.entry;
     let blue = on_panel(4, NAME_STANDS_OUT);
     let (color, dim) = match (is_chosen, here, row.entry.awake && !row.entry.away) {
+        _ if row.entry.ended => (tint(OVER), tint(OVER)),
         (true, ..) => (tint(1.0), tint(TITLE_OF_CHOSEN)),
         (_, true, _) => (blue, blue),
         (_, _, true) => (tint(1.0), tint(DIM)),
@@ -717,11 +782,15 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
     let [place, named, rest] = columns(wide, look).map(|column| column.map(|from_left| left + from_left));
     let baseline = look.text.baseline(y, high);
     let mut marks = vec![];
-    if let Some(mark) = mark_of(&row.entry, group.is_below).filter(|_| !is_folder) {
+    if let Some(mark) = mark_of(&row.entry, group.is_below).filter(|_| !is_folder && !row.entry.ended) {
         marks.extend(write_mark(mark, left, [y, high], look));
     }
-    marks.extend(write_address(group, row, place, baseline, [color, dim], look).0);
-    marks.extend(write_text(name, &row.lit.name, named, baseline, color, &mut look.text));
+    let address = write_address(group, row, place, baseline, [color, dim], look).0;
+    let name = write_text(name, &row.lit.name, named, baseline, color, &mut look.text);
+    for part in [address, name] {
+        marks.extend(strike(&part, [y, high], look).filter(|_| row.entry.ended));
+        marks.extend(part);
+    }
     if !row.lit.folder.is_empty() {
         marks.extend(write_end(folder, &row.lit.folder, rest, baseline, dim, &mut look.text));
     } else if !title.is_empty() {
@@ -814,6 +883,14 @@ fn without_start(text: &str, keep: Option<usize>, fits: impl Fn(&str) -> bool) -
     (without(skip), skip)
 }
 
+/// A line through these, from their start to their end.
+fn strike(marks: &[Mark], [y, high]: [i32; 2], look: &Look) -> Option<Mark> {
+    let start = marks.iter().map(|mark| i32::from(mark.at[0])).min()?;
+    let end = marks.iter().map(|mark| i32::from(mark.at[0]) + i32::from(mark.size[0])).max()?;
+    let thick = look.px(1.0).max(1);
+    Some(solid([start, y + (high - thick) / 2 + thick], [end - start, thick], tint(OVER)))
+}
+
 fn write_number(number: &str, right: f64, baseline: i16, color: Rgb, look: &mut Look) -> Vec<Mark> {
     let room = [right - look.digits.width(number), right + 1.0];
     look.digits.start(number, room, baseline, color)
@@ -830,6 +907,7 @@ fn window_in_line(
     let number = row.entry.digits();
     // A pane may wake while the panel is open, and it stays in its place.
     let [of_number, of_name] = match (is_chosen, here, row.entry.awake && !row.entry.away) {
+        _ if row.entry.ended => [tint(OVER); 2],
         (true, ..) => [tint(1.0); 2],
         (_, true, _) => [on_panel(4, NAME_STANDS_OUT); 2],
         (_, _, true) => [tint(1.0); 2],
@@ -845,17 +923,23 @@ fn window_in_line(
         let width = mark.map_or(0.0, |_| look.far(MARK));
         (column, column + width + look.digits.width(&number), CLOSE)
     };
+    // What was ended has no mark, but its room stays, or those beside it would move.
+    let mark = mark.filter(|_| !row.entry.ended);
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, column, [y, high], look));
-    marks.extend(write_number(&number, numbers, baseline, of_number, look));
+    let number = write_number(&number, numbers, baseline, of_number, look);
     let right = f64::from(x + wide) - look.far(APART);
     // A pixel more, since each part was rounded.
     let room = [numbers + look.far(gap), right + 1.0];
-    marks.extend(write_text(name, &[], room, baseline, of_name, &mut look.text));
+    let name = write_text(name, &[], room, baseline, of_name, &mut look.text);
+    for part in [number, name] {
+        marks.extend(strike(&part, [y, high], look).filter(|_| row.entry.ended));
+        marks.extend(part);
+    }
     marks
 }
 
 /// The chosen pane in one line.
-fn called(group: &Group, row: &Row) -> String {
+pub fn called(group: &Group, row: &Row) -> String {
     let Entry { number, name, .. } = &row.entry;
     // `zsh:1` would tell nobody which one it is.
     let address = || far::address(group.parts().0, *number, group.host.as_deref());
@@ -866,27 +950,35 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let [left, _, width, _] = frame.area;
     let [top, bottom] = frame.foot;
     let baseline = look.small.baseline(top, bottom - top);
-    let pin = if shown.is_pinned { "close" } else { "pin" };
-    let [new_tab, search, pins] = HINTS;
-    let first = match (shown.rows.is_lost(), shown.field.typing) {
-        (true, _) => ("esc", "clear"),
-        (_, true) => (new_tab, "new tab"),
-        _ => (search, "search"),
+    if let Some(farewell) = shown.rows.farewell() {
+        return marks.extend(undo_marks(shown, &farewell, frame, look));
+    }
+    let pins = (HINTS[2], if shown.is_pinned { "close" } else { "pin" }, DIM);
+    let [new_tab, search] = [(HINTS[0], "new tab", DIM), (HINTS[1], "search", DIM)];
+    let keys = match (shown.rows.is_lost(), shown.field.typing) {
+        (true, _) => vec![("esc", "clear", DIM), pins],
+        // Beside the terminal there's only room for two.
+        (_, true) if shown.ends && shown.rows.is_beside() => vec![(ENDS, "end", 1.0), new_tab],
+        (_, true) if shown.ends => vec![(ENDS, "end", 1.0), new_tab, pins],
+        (_, true) => vec![new_tab, pins],
+        _ => vec![search, pins],
     };
-    let keys = [first, (pins, pin)];
     let mut right = f64::from(left + width) - look.far(EDGE);
-    for (key, what) in keys.into_iter().rev() {
+    for (at, (key, what, share)) in keys.into_iter().rev().enumerate() {
         let wide = look.small.width(what) + look.small.width(key) + look.far(KEY);
-        if right - wide < f64::from(left) + look.far(EDGE) {
+        let least = if at > 0 && shown.ends { LEAST_PLACE } else { 0.0 };
+        if right - wide < f64::from(left) + look.far(EDGE + least) {
             break; // where the keys are words, a small window has no room for all of them
         }
         for (text, gap) in [(what, KEY), (key, KEYS)] {
             let start = right - look.small.width(text);
-            marks.extend(look.small.start(text, [start, right + 1.0], baseline, tint(DIM)));
+            marks.extend(look.small.start(text, [start, right + 1.0], baseline, tint(share)));
             right = start - look.far(gap);
         }
     }
-    let place = shown.place.clone().or_else(|| shown.rows.chosen().map(|(group, row)| called(group, row)));
+    let whole = matches!(shown.rows.cursor(), Some(Item::Session(_)));
+    let name = |(group, row): (&Group, &Row)| if whole { group.name.clone() } else { called(group, row) };
+    let place = shown.place.clone().or_else(|| shown.rows.chosen().map(name));
     let Some(place) = place.filter(|_| shown.field.typing) else { return };
     // Enter is in the column of the marks, and where it goes begins with the names.
     let column = left + look.px(PADDING[0]);
@@ -906,6 +998,22 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
         room[0] += more;
     }
     marks.extend(look.small.tail(&place, room, baseline, tint(1.0)).0);
+}
+
+/// What was ended, and the way back.
+fn undo_marks(shown: &Shown<'_>, farewell: &str, frame: &Frame, look: &mut Look) -> Vec<Mark> {
+    let [top, bottom] = frame.foot;
+    let [x, y, wide, high] = frame.undo(look);
+    let is_under = shown.hover == Some(&Item::Undo);
+    let mut marks = if is_under { rounded([x, y], [wide, high], &look.discs[1], shown.lines()) } else { Vec::new() };
+    let baseline = look.small.baseline(top, bottom - top);
+    let start = f64::from(x) + look.far(AROUND_UNDO);
+    let key = start + look.medium_small.width(UNDO) + look.far(KEY);
+    marks.extend(look.medium_small.start(UNDO, [start, key], baseline, tint(1.0)));
+    marks.extend(look.small.start(UNDOES, [key, f64::from(x + wide)], baseline, tint(DIM)));
+    let from = f64::from(frame.area[0] + look.px(PADDING[0])) + look.far(BEFORE_SESSION);
+    marks.extend(look.small.start(farewell, [from, f64::from(x) - look.far(KEY)], baseline, tint(1.0)));
+    marks
 }
 
 fn solid(at: [i32; 2], size: [i32; 2], color: Rgb) -> Mark {
@@ -1136,7 +1244,7 @@ mod tests {
                 for scroll in (0..=most).step_by(97).chain([most]) {
                     let find = |y| plan.find(&rows, [X, plan.under(y, scroll, view, &look)?]);
                     for (y, hover) in (0..view).step_by(23).filter_map(|y| Some((y, find(y)?))) {
-                        let is_asleep = rows.groups().iter().any(|group| group.is_line && group.has(&hover));
+                        let is_asleep = rows.groups().iter().any(|group| group.is_line && has(group, &hover));
                         seen[usize::from(is_asleep)] += 1;
                         let shown = Shown { scroll, hover: Some(&hover), ..at_rest(&rows, &field) };
                         let is_under = |mark: &Mark| {
@@ -1151,7 +1259,7 @@ mod tests {
                     }
                     if all.len() > 1 {
                         let host =
-                            |item: &Item| rows.groups().iter().find(|group| group.has(item)).unwrap().host.clone();
+                            |item: &Item| rows.groups().iter().find(|group| has(group, item)).unwrap().host.clone();
                         for part in plan.stretches(scroll, view, &look) {
                             if let Some([heading, at]) = part.heading
                                 && (at == part.shows.start && !part.rows.is_empty() && heading >= plan.fixed)
@@ -1219,6 +1327,10 @@ mod tests {
         assert_eq!(again, &once[0], "and round");
     }
 
+    fn has(group: &Group, item: &Item) -> bool {
+        group.rows.iter().any(|row| row.item == *item)
+    }
+
     fn at_rest<'a>(rows: &'a Rows, field: &'a Field) -> Shown<'a> {
         Shown {
             rows,
@@ -1230,6 +1342,8 @@ mod tests {
             place: None,
             looked: "here",
             now: 0,
+            ends: false,
+            menu: None,
         }
     }
 

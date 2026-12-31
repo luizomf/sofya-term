@@ -2,12 +2,18 @@
 //! has what it does, with its keys and its mouse. `rows.rs` has what it lists, and `look.rs` how it looks. Nothing here
 //! waits for a server or a disk.
 //!
+//! What its user ends goes to sleep, and is only crossed out here: see `rows::Rows::end`. It leaves the list with
+//! `Panel::take_ended`, when they leave the panel, and until then nothing has to be put back to undo that.
+//!
 //! Only its letters are kept while it's closed, in case it opens again.
 
 mod ago;
+#[cfg(test)]
+mod ended;
 mod find;
 mod folders;
 mod look;
+mod menu;
 #[cfg(test)]
 mod order;
 mod rows;
@@ -22,6 +28,7 @@ use std::{
 pub use folders::Found;
 pub use look::on_panel;
 use look::{Field, Frame, Look, Plan, Shown};
+use menu::{Choice, Menu};
 use rows::{Entry, Item, Rows, Session, Step};
 use sofya_panes::{Pane, SHELLS, agents::Agent, index, is_plain, sessions};
 use winit::{
@@ -36,7 +43,8 @@ use crate::{
     keys::Shortcut,
     link::News,
     painter::Mark,
-    quit::host,
+    prefix::is_modifier,
+    quit::{Ending, Fate, host},
     search::{Search, Wanted},
     sessions::host as this_machine,
     shells::Shells,
@@ -79,6 +87,10 @@ pub enum Wish {
     },
     /// Begin a session with this name in the current folder, in the tab that shows.
     BeginAs(String),
+    /// End these, or put them to sleep, after a question if something runs there.
+    End(Ending),
+    /// Say this over the terminal.
+    Say(String),
     /// Remember for the next time whether the panes that sleep are listed.
     Keep,
     Obey(Shortcut),
@@ -126,6 +138,7 @@ struct Open {
     /// What an input method hasn't finished yet.
     composing: String,
     rows: Rows,
+    menu: Option<Menu>,
     panes: Vec<Pane>,
     others: Vec<Other>,
     /// By the number of the machine.
@@ -184,6 +197,7 @@ impl Panel {
             field: Search::default(),
             composing: String::new(),
             rows: Rows::new(self.unfolded),
+            menu: None,
             panes: vec![],
             others: vec![],
             machines: HashMap::new(),
@@ -234,11 +248,118 @@ impl Panel {
             return self.close();
         }
         open.typing = false;
+        open.menu = None;
         open.field = Search::default();
         open.composing.clear();
         open.rows.look_for("");
         self.settle();
         self.catch_up();
+    }
+
+    /// What its user ended here, for the caller to take off the list. From now on nobody can have it back.
+    pub fn take_ended(&mut self) -> Vec<u32> {
+        let ended = self.open.as_mut().map_or_default(|open| open.rows.take_ended());
+        if !ended.is_empty() {
+            self.settle();
+        }
+        ended
+    }
+
+    /// Crosses out what went to sleep, for its user to have back with an undo. False if they have left the panel, and
+    /// can't.
+    pub fn note_ended(&mut self, ending: &Ending, asleep: &[u32]) -> bool {
+        let Some(open) = self.open.as_mut().filter(|open| open.typing) else { return false };
+        open.rows.end(ending.name.clone(), ending.is_session, asleep.to_vec());
+        open.follows = true;
+        self.settle();
+        true
+    }
+
+    fn undo(&mut self) -> Wish {
+        if let Some(open) = &mut self.open {
+            open.follows |= open.rows.undo();
+        }
+        self.settle();
+        Wish::Nothing
+    }
+
+    /// Asks for the end of what the cursor is on, or for its sleep. The panel shows it as it was a moment ago, so
+    /// whoever does this has to look whether something runs there.
+    ///
+    /// Not on another machine. What runs there is only known from what it said last, and it would end what has begun
+    /// since.
+    fn end(&self, fate: Fate) -> Wish {
+        let Some(rows) = self.open.as_ref().map(|open| &open.rows) else { return Wish::Nothing };
+        let (Some((group, row)), Some(cursor)) = (rows.chosen(), rows.cursor()) else { return Wish::Nothing };
+        let (Item::Window(pane) | Item::Session(pane)) = *cursor else { return Wish::Nothing };
+        if !is_here(pane) {
+            let host = group.host.as_deref().unwrap_or("another machine");
+            return Wish::Say(format!("this is on {host}: go there first, and end it from its tab"));
+        }
+        Wish::End(match (cursor, rows.whole(pane)) {
+            (Item::Session(_), Some((name, panes))) => Ending::new(name.into(), true, panes, fate),
+            _ => Ending::new(look::called(group, row), false, vec![pane], fate),
+        })
+    }
+
+    /// Does what this line of the menu says.
+    fn choose(&mut self, choice: Option<Choice>) -> Wish {
+        let Some(open) = &mut self.open else { return Wish::Nothing };
+        let Some(Menu { of, session, .. }) = open.menu.take() else { return Wish::Nothing };
+        if open.rows.cursor() != Some(&of) {
+            self.settle();
+            return Wish::Nothing; // it has left the list, and the line was never about the one beside it
+        }
+        if let (Some(Choice::EndSession), Item::Window(pane)) = (choice, of) {
+            open.rows.point_to(Item::Session(pane)); // all that would go lights up
+        }
+        let target = open.rows.target();
+        self.settle();
+        match choice {
+            Some(Choice::Go) => go(target.as_ref(), false),
+            Some(Choice::GoInNewTab) => go(target.as_ref(), true),
+            Some(Choice::Sleep) => self.end(Fate::Sleep),
+            Some(Choice::End) => self.end(Fate::End),
+            Some(Choice::EndSession) => {
+                let mut wish = self.end(Fate::End);
+                if let Wish::End(ending) = &mut wish {
+                    ending.panes.retain(|pane| session.contains(pane)); // one that joined since wasn't counted
+                }
+                wish
+            }
+            None => Wish::Nothing,
+        }
+    }
+
+    /// Opens the menu of the pane or the session under the mouse, which also takes the cursor and the keyboard.
+    pub fn open_menu(&mut self) {
+        let mouse = whole(self.mouse);
+        let found = self.find().or_else(|| self.find_session());
+        let Some(open) = &mut self.open else { return };
+        open.menu = None;
+        open.drawn = None;
+        if std::mem::take(&mut open.unsure) {
+            return; // as in `click`
+        }
+        let Some(item @ (Item::Window(pane) | Item::Session(pane))) = found else { return };
+        if open.rows.is_ended(pane) {
+            return;
+        }
+        open.typing = true; // nothing moves, as it would in `begin_typing`
+        let is_session = matches!(item, Item::Session(_));
+        open.rows.point_to(item);
+        open.hover = None;
+        if let Some((_, row)) = open.rows.chosen() {
+            open.menu = Some(Menu::new(&open.rows, &row.entry, is_session, is_here(pane), mouse));
+        }
+    }
+
+    /// The session whose name is under the mouse.
+    fn find_session(&self) -> Option<Item> {
+        let open = self.open.as_ref()?;
+        let group = open.plan.named(self.place_in_list()?)?;
+        let Item::Window(pane) = open.rows.last_used_in(group)? else { return None };
+        Some(if open.rows.has_others(pane) { Item::Session(pane) } else { Item::Window(pane) })
     }
 
     /// Puts all in order again, unless the user is in the panel. Returns whether something moved.
@@ -379,6 +500,7 @@ impl Panel {
                 since,
                 here: pane.number == here,
                 visited: pane.visited,
+                ended: false, // `Rows` knows
             }
         };
         let session = |key: &str| {
@@ -558,6 +680,8 @@ impl Panel {
                 place,
                 looked: &looked,
                 now,
+                ends: matches!(open.rows.cursor(), Some(Item::Window(pane) | Item::Session(pane)) if is_here(*pane)),
+                menu: open.menu.as_ref(),
             };
             open.drawn = Some(look::marks(&shown, &open.plan, &open.frame, look));
         }
@@ -590,6 +714,25 @@ impl Panel {
         repeat: bool,
     ) -> Wish {
         let Some(open) = &mut self.open else { return Wish::Nothing };
+        if is_modifier(key) {
+            return Wish::Nothing;
+        }
+        if let Some(menu) = &mut open.menu {
+            open.drawn = None;
+            match key {
+                Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
+                    menu.go(*key == Key::Named(NamedKey::ArrowDown));
+                    return Wish::Nothing;
+                }
+                Key::Named(NamedKey::Enter) if repeat => return Wish::Nothing,
+                Key::Named(NamedKey::Enter) => {
+                    let choice = menu.chosen();
+                    return self.choose(choice);
+                }
+                Key::Named(NamedKey::Escape) => return self.choose(None),
+                _ => open.menu = None, // the key is for the pane, as without the menu
+            }
+        }
         let (command, control) = (modifiers.super_key(), modifiers.control_key());
         let is_plain = (modifiers & !ModifiersState::SHIFT).is_empty();
         let step = match key.as_ref() {
@@ -603,7 +746,7 @@ impl Panel {
                 return Wish::BeginAs(open.rows.query().into());
             }
             Key::Named(NamedKey::Enter) if open.rows.cursor() == Some(&Item::Fold) => return self.toggle_fold(),
-            Key::Named(NamedKey::Enter) => return go(open.rows.cursor(), command),
+            Key::Named(NamedKey::Enter) => return go(open.rows.target().as_ref(), command),
             Key::Named(NamedKey::Tab) if is_plain => {
                 if modifiers.shift_key() {
                     Step::Previous
@@ -630,8 +773,10 @@ impl Panel {
             }
             Key::Character("c" | "g" | "[") if modifiers == ModifiersState::CONTROL => return Wish::Leave,
             Key::Named(NamedKey::Backspace) => return self.edit(key, None, modifiers),
+            Key::Character("z") if modifiers == ModifiersState::SUPER => return self.undo(),
             _ => {
                 return match shortcut {
+                    Some(Shortcut::End) => self.end(Fate::End),
                     Some(Shortcut::SelectAll | Shortcut::Search) => {
                         open.field.focus();
                         self.settle();
@@ -679,6 +824,7 @@ impl Panel {
 
     pub fn compose(&mut self, text: &str) {
         if let Some(open) = &mut self.open {
+            open.menu = open.menu.take().filter(|_| text.is_empty());
             text.clone_into(&mut open.composing);
             open.drawn = None;
         }
@@ -691,6 +837,14 @@ impl Panel {
         let found = self.find();
         let Some(open) = &mut self.open else { return false };
         (open.unsure, open.pointed) = (open.unsure && is_still, true);
+        if let (Some(menu), Some(look)) = (&mut open.menu, &self.look) {
+            let lit = look::menu::find(menu, whole(at), &open.frame, look);
+            let changes = lit != menu.lit && !is_still; // the arrows may have moved it since
+            if changes {
+                (menu.lit, open.drawn) = (lit, None);
+            }
+            return changes;
+        }
         let changes = found != open.hover;
         if changes {
             open.hover = found;
@@ -711,7 +865,13 @@ impl Panel {
     /// Does what Enter would do there. On the search it takes the keyboard.
     pub fn click(&mut self, new_tab: bool) -> Wish {
         let found = self.find();
+        let mouse = whole(self.mouse);
         let Some(open) = &mut self.open else { return Wish::Nothing };
+        if let (Some(menu), Some(look)) = (&open.menu, &self.look) {
+            let line = look::menu::find(menu, mouse, &open.frame, look);
+            let choice = line.map(|line| menu.lines[line].choice);
+            return self.choose(choice);
+        }
         if std::mem::take(&mut open.unsure) {
             return Wish::Nothing; // it was meant for what was there before
         }
@@ -719,7 +879,9 @@ impl Panel {
             match item {
                 Item::Fold => return self.toggle_fold(),
                 Item::New => return Wish::BeginAs(open.rows.query().into()),
-                Item::Window(_) | Item::Folder(_) => {}
+                Item::Undo => return self.undo(),
+                Item::Window(pane) if open.rows.is_ended(pane) => return Wish::Nothing,
+                Item::Window(_) | Item::Session(_) | Item::Folder(_) => {}
             }
             open.rows.point_to(item);
             self.settle();
@@ -744,10 +906,22 @@ impl Panel {
         if (open.frame.fold[0]..open.frame.fold[1]).contains(&y) {
             return (left..left + width).contains(&x).then_some(Item::Fold);
         }
+        if y >= open.frame.fold[1] {
+            let [left, top, width, height] = open.frame.undo(self.look.as_ref()?);
+            let is_there = (left..left + width).contains(&x) && (top..top + height).contains(&y);
+            return (is_there && open.rows.farewell().is_some()).then_some(Item::Undo);
+        }
+        open.plan.find(&open.rows, self.place_in_list()?)
+    }
+
+    /// Where the mouse is in the list, however far that is scrolled.
+    fn place_in_list(&self) -> Option<[i32; 2]> {
+        let open = self.open.as_ref()?;
+        let [x, y] = whole(self.mouse);
         let shows = (open.frame.list[0]..open.frame.list[1]).contains(&y);
         let look = self.look.as_ref().filter(|_| shows)?;
         let y = open.plan.under(y - open.frame.list[0], open.scroll, open.frame.view(), look)?;
-        open.plan.find(&open.rows, [x - left, y])
+        Some([x - open.frame.area[0], y])
     }
 
     pub fn scroll(&mut self, down: f32) {
@@ -757,6 +931,9 @@ impl Panel {
         #[expect(clippy::cast_possible_truncation, reason = "a few hundred pixels at a time")]
         let down = whole as i32;
         let (Some(open), Some(look)) = (&mut self.open, &self.look) else { return };
+        if open.menu.take().is_some() {
+            open.drawn = None;
+        }
         let scroll = open.plan.limit(open.scroll.saturating_add(down), open.frame.view(), look);
         if scroll != open.scroll {
             (open.scroll, open.hover, open.drawn) = (scroll, None, None);
@@ -830,11 +1007,16 @@ fn swallows(held: &mut Vec<Held>, typing: bool, key: PhysicalKey, state: Element
     }
 }
 
+/// Whether this pane is on this machine.
+const fn is_here(pane: u32) -> bool {
+    far::machine_of(pane).is_none()
+}
+
 fn go(item: Option<&Item>, new_tab: bool) -> Wish {
     match item {
         Some(Item::Window(pane)) => Wish::Go { pane: *pane, new_tab },
         Some(Item::Folder(folder)) => Wish::Begin { folder: folder.clone(), new_tab },
-        Some(Item::Fold | Item::New) | None => Wish::Nothing,
+        Some(Item::Session(_) | Item::Fold | Item::New | Item::Undo) | None => Wish::Nothing,
     }
 }
 
@@ -1097,7 +1279,7 @@ mod tests {
         let mut press = |shortcut| {
             stage.panel.press_key(&Key::Character("x".into()), None, ModifiersState::SUPER, Some(shortcut), false)
         };
-        for shortcut in [Shortcut::End, Shortcut::Clear, Shortcut::CloseAll, Shortcut::Copy] {
+        for shortcut in [Shortcut::Clear, Shortcut::CloseAll, Shortcut::Copy] {
             assert_eq!(press(shortcut), Wish::Nothing, "{shortcut:?}");
         }
         assert_eq!(press(Shortcut::Close), Wish::Leave, "only the panel closes");

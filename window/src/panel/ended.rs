@@ -1,0 +1,232 @@
+//! Tests of what ends windows from the panel: its key, its menu and the way back.
+
+use std::collections::HashMap;
+
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use super::{
+    Wish, look,
+    menu::Choice::{self, End, EndSession, Go, GoInNewTab},
+    rows::Item,
+    tests::Stage,
+};
+use crate::{
+    far::Far,
+    keys::Shortcut,
+    quit::{Ending, Fate},
+};
+
+const NONE: ModifiersState = ModifiersState::empty();
+
+fn end_key(stage: &mut Stage) -> Wish {
+    stage.panel.press_key(&Key::Character("w".into()), None, ModifiersState::SUPER, Some(Shortcut::End), false)
+}
+
+fn undo(stage: &mut Stage) {
+    assert_eq!(stage.press(&Key::Character("z".into()), None, ModifiersState::SUPER), Wish::Nothing);
+}
+
+fn named(stage: &mut Stage, key: NamedKey) -> Wish {
+    stage.press(&Key::Named(key), None, NONE)
+}
+
+fn cursor(stage: &Stage) -> Option<Item> {
+    stage.panel.open.as_ref().unwrap().rows.cursor().cloned()
+}
+
+fn farewell(stage: &Stage) -> Option<String> {
+    stage.panel.open.as_ref().unwrap().rows.farewell()
+}
+
+fn one(name: &str, pane: u32, fate: Fate) -> Ending {
+    Ending::new(name.into(), false, vec![pane], fate)
+}
+
+/// Moves the mouse to the first place where this is.
+fn point(stage: &mut Stage, is_it: impl Fn(&Stage) -> bool) {
+    let [left, top, width, height] = stage.panel.area().unwrap();
+    for y in (top..top + height).step_by(4) {
+        for x in (left..left + width).step_by(16) {
+            stage.panel.point([x.into(), y.into()]);
+            if is_it(stage) {
+                return;
+            }
+        }
+    }
+    panic!("it's nowhere");
+}
+
+fn point_to(stage: &mut Stage, pane: u32) {
+    point(stage, |stage| stage.panel.find() == Some(Item::Window(pane)));
+}
+
+fn choices(stage: &Stage) -> Vec<Choice> {
+    let menu = stage.panel.open.as_ref().unwrap().menu.as_ref();
+    menu.map_or_default(|menu| menu.lines.iter().map(|line| line.choice).collect())
+}
+
+#[test]
+fn the_key_ends_the_chosen_window_and_another_brings_it_back() {
+    let mut stage = Stage::new("ends", 2);
+    stage.open([false, true]);
+    let ending = one("garden-00:2", 2, Fate::End);
+    assert_eq!(end_key(&mut stage), Wish::End(ending.clone()));
+    assert_eq!(farewell(&stage), None, "not before it sleeps");
+    assert!(stage.panel.note_ended(&ending, &[2]));
+    assert_eq!(farewell(&stage).unwrap(), "Ended garden-00:2");
+    assert_eq!(cursor(&stage), Some(Item::Window(3)), "the next press is for the next one");
+    undo(&mut stage);
+    assert_eq!((farewell(&stage), cursor(&stage)), (None, Some(Item::Window(2))));
+    undo(&mut stage);
+    assert!(stage.panel.note_ended(&ending, &[2]));
+    assert_eq!(stage.panel.take_ended(), [2]);
+    undo(&mut stage);
+    assert_eq!(farewell(&stage), None, "its user has left, and it's gone");
+    stage.panel.leave();
+    assert!(!stage.panel.note_ended(&ending, &[2]), "nor can they have back what ends later");
+}
+
+#[test]
+fn whatever_is_no_window_ends_nothing() {
+    let mut stage = Stage::new("no-window", 2);
+    stage.open([false, true]);
+    stage.write("zzz");
+    assert_eq!(end_key(&mut stage), Wish::Nothing);
+    stage.press(&Key::Named(NamedKey::Escape), None, NONE);
+    let far = Far::pane(1, 1);
+    stage.panes.push(sofya_panes::Pane { number: far, session: "home".into(), order: far, ..Default::default() });
+    stage.panel.close();
+    stage.open([false, true]);
+    stage.panel.open.as_mut().unwrap().rows.point_to(Item::Window(far));
+    assert!(matches!(end_key(&mut stage), Wish::Say(_)), "nobody here knows what runs there by now");
+}
+
+#[test]
+fn the_name_of_a_session_ends_all_of_it() {
+    let mut stage = Stage::new("whole", 2);
+    stage.open([false, true]);
+    stage.panel.open.as_mut().unwrap().rows.point_to(Item::Window(4));
+    named(&mut stage, NamedKey::ArrowLeft);
+    let ending = Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End);
+    assert_eq!(end_key(&mut stage), Wish::End(ending.clone()));
+    assert!(stage.panel.note_ended(&ending, &[4, 6]), "5 was busy, and goes on");
+    assert_eq!(farewell(&stage).unwrap(), "Ended garden-01, 2 windows");
+    let rows = &stage.panel.open.as_ref().unwrap().rows;
+    assert_eq!([4, 5, 6].map(|pane| rows.is_ended(pane)), [true, false, true]);
+}
+
+#[test]
+fn the_menu_does_what_its_line_says_to_the_window_under_the_mouse() {
+    let mut stage = Stage::new("menu", 2);
+    stage.panel.unfolded = true;
+    stage.open([true, false]);
+    point_to(&mut stage, 5);
+    stage.panel.open_menu();
+    assert!(stage.panel.is_typing() && cursor(&stage) == Some(Item::Window(5)));
+    assert_eq!(choices(&stage), [Go, GoInNewTab, End, EndSession], "it sleeps already");
+    let mut choose = |downs: usize| {
+        point_to_menu_of(&mut stage, 5);
+        (0..downs).for_each(|_| assert_eq!(named(&mut stage, NamedKey::ArrowDown), Wish::Nothing));
+        let wish = named(&mut stage, NamedKey::Enter);
+        assert!(choices(&stage).is_empty(), "it closes");
+        wish
+    };
+    assert_eq!(choose(0), Wish::Nothing, "no line is lit");
+    assert_eq!(choose(1), Wish::Go { pane: 5, new_tab: false });
+    assert_eq!(choose(2), Wish::Go { pane: 5, new_tab: true });
+    assert_eq!(choose(3), Wish::End(one("garden-01:2", 5, Fate::End)));
+    assert_eq!(choose(4), Wish::End(Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End)));
+}
+
+fn point_to_menu_of(stage: &mut Stage, pane: u32) {
+    if stage.panel.open.as_ref().unwrap().menu.is_some() {
+        named(stage, NamedKey::Escape);
+    }
+    point_to(stage, pane);
+    stage.panel.open_menu();
+}
+
+/// The cursor goes to the one beside it then, and nobody asked for the end of that.
+#[test]
+fn the_menu_does_nothing_once_its_window_has_left_the_list() {
+    for downs in 1..=4 {
+        let mut stage = Stage::new("gone-menu", 2);
+        stage.open([false, true]);
+        point_to_menu_of(&mut stage, 5);
+        stage.panes.retain(|pane| pane.number != 5);
+        stage.panel.take(stage.panes.clone(), &stage.tabs, &stage.list, |_, _| ());
+        stage.panel.follow(&stage.tabs, 3, &HashMap::new());
+        assert!(!choices(&stage).is_empty() && cursor(&stage) != Some(Item::Window(5)));
+        (0..downs).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
+        assert_eq!(named(&mut stage, NamedKey::Enter), Wish::Nothing, "line {downs}");
+        assert_eq!(choices(&stage), []);
+    }
+}
+
+#[test]
+fn the_menu_ends_no_more_windows_of_a_session_than_it_says() {
+    let mut stage = Stage::new("joined-menu", 2);
+    stage.open([false, true]);
+    point_to_menu_of(&mut stage, 5);
+    let joined = sofya_panes::Pane { number: 7, order: 7, ..stage.panes[4].clone() };
+    stage.panes.push(joined);
+    stage.panel.take(stage.panes.clone(), &stage.tabs, &stage.list, |_, _| ());
+    stage.panel.follow(&stage.tabs, 3, &HashMap::new());
+    (0..4).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
+    let ending = Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End);
+    assert_eq!(named(&mut stage, NamedKey::Enter), Wish::End(ending));
+}
+
+#[test]
+fn a_click_beside_the_menu_and_any_other_key_only_close_it() {
+    let mut stage = Stage::new("beside-menu", 2);
+    stage.open([false, true]);
+    point_to_menu_of(&mut stage, 5);
+    let [left, top, width, _] = stage.panel.area().unwrap();
+    stage.panel.point([f64::from(left + width - 3), f64::from(top + 3)]);
+    assert_eq!((stage.panel.click(false), choices(&stage)), (Wish::Nothing, vec![]));
+    point_to_menu_of(&mut stage, 5);
+    assert_eq!((named(&mut stage, NamedKey::Escape), choices(&stage)), (Wish::Nothing, vec![]));
+    point_to_menu_of(&mut stage, 5);
+    stage.write("g");
+    assert_eq!(choices(&stage), []);
+}
+
+#[test]
+fn all_of_the_menu_is_inside_of_the_panel_and_each_line_is_where_it_shows() {
+    let mut stage = Stage::new("inside-menu", 2);
+    stage.panel.unfolded = true;
+    for how in [[true, false], [false, true]] {
+        stage.open(how);
+        let [left, top, width, height] = stage.panel.area().unwrap();
+        for at in [[left, top], [left + width, top + height]] {
+            point_to_menu_of(&mut stage, 2);
+            stage.panel.open.as_mut().unwrap().menu.as_mut().unwrap().at = at;
+            let (open, look) = (stage.panel.open.as_ref().unwrap(), stage.panel.look.as_ref().unwrap());
+            let menu = open.menu.as_ref().unwrap();
+            let mut found = vec![];
+            for y in top..top + height {
+                let line = |x| look::menu::find(menu, [x, y], &open.frame, look);
+                found.extend((left..left + width).step_by(50).find_map(line));
+            }
+            found.dedup();
+            assert!(found.into_iter().eq(0..menu.lines.len()), "{how:?} {at:?}");
+        }
+        stage.panel.close();
+    }
+}
+
+#[test]
+fn a_click_on_the_foot_undoes_and_one_on_what_ended_does_nothing() {
+    let mut stage = Stage::new("click-undo", 2);
+    stage.open([false, true]);
+    assert!(stage.panel.note_ended(&one("garden-00:2", 2, Fate::End), &[2]));
+    point_to(&mut stage, 2);
+    assert_eq!(stage.panel.click(false), Wish::Nothing);
+    stage.panel.open_menu();
+    assert_eq!(choices(&stage), []);
+    point(&mut stage, |stage| stage.panel.find() == Some(Item::Undo));
+    assert_eq!((stage.panel.click(false), farewell(&stage)), (Wish::Nothing, None));
+    stage.panel.follow(&stage.tabs, 3, &HashMap::new());
+    assert_ne!(stage.panel.marks(), []);
+}

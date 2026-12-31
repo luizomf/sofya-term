@@ -13,6 +13,10 @@ pub const MAC: bool = cfg!(target_os = "macos");
 pub const HINTS: [&str; 3] =
     if MAC { ["⌘⏎", "⌘P", "⇧⌘S"] } else { ["Ctrl+Shift+Enter", "Ctrl+Shift+P", "Ctrl+Shift+Alt+S"] };
 
+/// The same for those that end the chosen pane, and undo that.
+pub const ENDS: &str = if MAC { "⇧⌘W" } else { "Ctrl+Shift+Alt+W" };
+pub const UNDOES: &str = if MAC { "⌘Z" } else { "Ctrl+Shift+Z" };
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,

@@ -184,7 +184,8 @@ fn one_put_to_sleep_leaves_those_awake_at_once() {
     pinned.point();
     pinned.sleep(5);
     assert_eq!(pinned.panes(), [1, 3, 4, 5, 6], "it stays under the mouse");
-    let group = pinned.rows().groups().iter().find(|group| group.has(&Item::Window(5))).unwrap();
+    let group =
+        pinned.rows().groups().iter().find(|group| group.rows.iter().any(|row| row.item == Item::Window(5))).unwrap();
     assert!(!group.is_below && !group.rows[0].entry.awake, "but it shows that it sleeps");
     pinned.stage.panel.forget_mouse();
     assert_eq!((pinned.panes(), asleep(&pinned)), (vec![1, 3, 4, 6], 8));

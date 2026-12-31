@@ -2,7 +2,8 @@
 //!
 //! Whoever changes the list holds `list.lock`, reads the list again, and replaces whole files. Only two things delete a
 //! file: `List::remove`, for a pane whose shell ended by itself or that its user wants gone, and `List::drop_in_turn`,
-//! for one that nobody sees any more and that has nothing to lose. A file that can't be read stays where it is.
+//! for one that is asleep, and that nobody would miss or its user wants gone. A file that can't be read stays where it
+//! is.
 //!
 //! Reading takes files too, and for a moment a program or the whole machine may have no more of them, or no memory.
 //! Then there's an error, never a list with fewer panes. Only the folder says that a pane is gone. See `List::is_gone`.

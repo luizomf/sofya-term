@@ -6,6 +6,7 @@
 
 mod aside;
 mod calls;
+mod ending;
 mod glide;
 mod output;
 mod pages;
@@ -58,7 +59,7 @@ use crate::{
     panel::Panel,
     prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
-    quit::{self, end_one},
+    quit::{self, Asleep, end_one},
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
     sending::Sendings,
@@ -169,6 +170,8 @@ pub struct TerminalWindow {
     /// What programs want their user to know, until the app takes it.
     notices: Vec<notice::Notice>,
     told: HashMap<u32, Told>,
+    /// What was ended in the panel, until its user leaves it.
+    ended: Vec<Asleep>,
     /// A message that shows for a moment, and until when.
     remark: Option<(String, Instant)>,
     composing: String,
@@ -278,6 +281,7 @@ impl TerminalWindow {
             left: vec![],
             notices: vec![],
             told: HashMap::new(),
+            ended: vec![],
             remark: None,
             composing: String::new(),
             pace: None,

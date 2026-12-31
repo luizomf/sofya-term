@@ -68,7 +68,7 @@ const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Reopen, "bring back the last tab that was closed"),
     (Shortcut::Close, "close the tab, whose shell goes on"),
     (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
-    (Shortcut::End, "end the shell of the tab"),
+    (Shortcut::End, "end the shell of the tab, or the window that is lit in the panel"),
     (Shortcut::Quit, "quit; the next time the windows are back with their tabs"),
     (Shortcut::Tab(0), "to that tab"),
     (Shortcut::Tab(usize::MAX), "to the last tab"),

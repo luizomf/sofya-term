@@ -10,7 +10,8 @@
 //! and it stays open until its user closes it.
 //!
 //! While its user has the keyboard or the mouse in the panel, no pane moves, whatever happens to it. Otherwise a click
-//! could go to another one that has just taken its place.
+//! could go to another one that has just taken its place. So one that they end stays there, crossed out, until they
+//! leave the panel. The cursor skips it, and they can have it back.
 //!
 //! A search also lists the panes that are awake first, however well the others match. But Enter goes to the best match
 //! of all.
@@ -57,6 +58,8 @@ pub struct Entry {
     pub here: bool,
     /// When somebody last went to it, as in the list.
     pub visited: u64,
+    /// Its user ended it here, and may still have it back.
+    pub ended: bool,
 }
 
 impl Entry {
@@ -104,6 +107,8 @@ impl Session {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Window(u32),
+    /// The whole session of this pane. Only the cursor is ever on it, and the pane is where it came from.
+    Session(u32),
     /// A folder where a session could begin.
     Folder(PathBuf),
     /// The line that says how many panes sleep.
@@ -111,6 +116,25 @@ pub enum Item {
     /// A new session with the name that wasn't found. The cursor is never on it, since Enter after a typo would begin
     /// one.
     New,
+    /// Has back what was ended last.
+    Undo,
+}
+
+impl Item {
+    /// The one that has a place in the list: for a session, the pane that it was chosen from.
+    pub fn anchor(&self) -> Self {
+        if let Self::Session(pane) = self { Self::Window(*pane) } else { self.clone() }
+    }
+}
+
+/// What was ended at once: a pane or a whole session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ended {
+    name: String,
+    is_session: bool,
+    panes: Vec<u32>,
+    /// How many there were at first.
+    count: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +179,8 @@ pub struct Group {
     pub is_card: bool,
     /// Its machine is in a heading above it, and so not in the row.
     pub is_headed: bool,
+    /// All panes of its session were ended here.
+    pub is_over: bool,
     pub rows: Vec<Row>,
 }
 
@@ -178,10 +204,6 @@ impl Group {
         let long = self.parts().0.chars().count();
         let (session, host): (Vec<_>, Vec<_>) = self.lit.iter().partition(|at| **at < long);
         (session, host.into_iter().map(|at| at - long).collect())
-    }
-
-    pub fn has(&self, item: &Item) -> bool {
-        self.rows.iter().any(|row| row.item == *item)
     }
 }
 
@@ -216,6 +238,10 @@ pub struct Rows {
     beside: bool,
     /// The panes that sleep are listed beside the terminal too.
     unfolded: bool,
+    /// What was ended here, the last one at the end.
+    ended: Vec<Ended>,
+    /// Those of them that were seen asleep since. If one is awake after that, somebody woke it.
+    slept: HashSet<u32>,
 }
 
 impl Rows {
@@ -237,8 +263,117 @@ impl Rows {
     }
 
     pub fn chosen(&self) -> Option<(&Group, &Row)> {
-        let cursor = self.cursor.as_ref()?;
-        self.groups.iter().find_map(|group| Some((group, group.rows.iter().find(|row| row.item == *cursor)?)))
+        let cursor = self.cursor.as_ref()?.anchor();
+        self.groups.iter().find_map(|group| Some((group, group.rows.iter().find(|row| row.item == cursor)?)))
+    }
+
+    /// Whether the cursor is on this one, or on its session.
+    pub fn is_chosen(&self, item: &Item) -> bool {
+        match (&self.cursor, item) {
+            (Some(Item::Session(from)), Item::Window(pane)) => {
+                !self.is_ended(*pane) && self.session_of(*from).is_some_and(|session| session.has(*pane))
+            }
+            (cursor, item) => cursor.as_ref() == Some(item),
+        }
+    }
+
+    /// Where Enter goes: for a session, to the pane where its user was last.
+    pub fn target(&self) -> Option<Item> {
+        let Some(Item::Session(pane)) = self.cursor else { return self.cursor.clone() };
+        let entries = self.session_of(pane)?.entries.iter().filter(|entry| !self.is_ended(entry.pane));
+        entries.min_by_key(|entry| entry.use_order()).map(|entry| Item::Window(entry.pane))
+    }
+
+    fn session_of(&self, pane: u32) -> Option<&Session> {
+        self.sessions.iter().find(|session| session.has(pane))
+    }
+
+    /// The name of the session of this pane, and its panes that weren't ended here.
+    pub fn whole(&self, pane: u32) -> Option<(&str, Vec<u32>)> {
+        let session = self.session_of(pane)?;
+        let panes = session.entries.iter().map(|entry| entry.pane).filter(|pane| !self.is_ended(*pane)).collect();
+        Some((&session.name, panes))
+    }
+
+    /// Whether other panes are left in the session of this one.
+    pub fn has_others(&self, pane: u32) -> bool {
+        self.whole(pane).is_some_and(|(_, panes)| panes.len() > 1)
+    }
+
+    pub fn is_ended(&self, pane: u32) -> bool {
+        self.ended.iter().any(|ended| ended.panes.contains(&pane))
+    }
+
+    /// Crosses these out. If the cursor was on one of them, it goes on to the next.
+    pub fn end(&mut self, name: String, is_session: bool, mut panes: Vec<u32>) {
+        panes.retain(|pane| !self.is_ended(*pane) && self.session_of(*pane).is_some());
+        if panes.is_empty() {
+            return;
+        }
+        let all: Vec<_> = self.lines().concat().into_iter().cloned().collect();
+        let entries = self.sessions.iter().flat_map(|session| &session.entries);
+        self.slept.extend(entries.filter(|entry| panes.contains(&entry.pane) && !entry.awake).map(|entry| entry.pane));
+        self.ended.push(Ended { name, is_session, count: panes.len(), panes });
+        self.arrange();
+        let is_left = |item: &&Item| !matches!(item, Item::Window(pane) if self.is_ended(*pane));
+        let cursor = self.cursor.as_ref().map(Item::anchor);
+        if let Some(at) = all.iter().position(|item| Some(item) == cursor.as_ref()) {
+            let is_window = |item: &&Item| is_left(item) && matches!(item, Item::Window(_));
+            let (before, after) = all.split_at(at);
+            let next = after.iter().find(is_window).or_else(|| before.iter().rev().find(is_window));
+            let is_over = !is_left(&&all[at]);
+            let next = next.or_else(|| all.iter().find(is_left)).cloned();
+            if is_over || matches!(self.cursor, Some(Item::Session(_))) {
+                self.cursor = next;
+            }
+        }
+    }
+
+    /// Has back what was ended last, and puts the cursor there. False if there's nothing.
+    pub fn undo(&mut self) -> bool {
+        let Some(Ended { is_session, panes, .. }) = self.ended.pop() else { return false };
+        self.slept.retain(|pane| !panes.contains(pane));
+        self.arrange();
+        let back = |pane: &u32| self.entries().any(|row| row.item == Item::Window(*pane));
+        if let Some(pane) = panes.into_iter().find(back) {
+            self.cursor = Some(if is_session { Item::Session(pane) } else { Item::Window(pane) });
+        }
+        true
+    }
+
+    /// What to say of all that was ended. None if nothing was.
+    pub fn farewell(&self) -> Option<String> {
+        let several = |count: usize| format!("{count} window{}", if count == 1 { "" } else { "s" });
+        match self.ended.as_slice() {
+            [] => None,
+            [Ended { name, is_session, panes, count }] if panes.len() == *count => {
+                let count = if *is_session { format!(", {}", several(*count)) } else { String::new() };
+                Some(format!("Ended {name}{count}"))
+            }
+            all => Some(format!("Ended {}", several(all.iter().map(|one| one.panes.len()).sum()))),
+        }
+    }
+
+    /// Forgets what was ended, and returns the panes. From now on nobody can have them back.
+    pub fn take_ended(&mut self) -> Vec<u32> {
+        self.slept.clear();
+        let panes: Vec<_> = std::mem::take(&mut self.ended).into_iter().flat_map(|ended| ended.panes).collect();
+        self.arrange();
+        panes
+    }
+
+    /// Drops those that are gone by now, and those that somebody woke since: they belong to whoever is in there.
+    fn follow_ended(&mut self) {
+        let entries: Vec<_> = self.sessions.iter().flat_map(|session| &session.entries).collect();
+        let Self { ended, slept, .. } = self;
+        for one in ended.iter_mut() {
+            one.panes.retain(|pane| {
+                entries.iter().any(|entry| entry.pane == *pane && !(entry.awake && slept.contains(pane)))
+            });
+        }
+        ended.retain(|one| !one.panes.is_empty());
+        let is_ended = |pane: u32| ended.iter().any(|one| one.panes.contains(&pane));
+        *slept = entries.iter().filter(|entry| !entry.awake && is_ended(entry.pane)).map(|entry| entry.pane).collect();
     }
 
     pub fn count(&self) -> usize {
@@ -295,6 +430,7 @@ impl Rows {
         }
         self.top.retain(|pane| self.sessions.iter().any(|session| session.has(*pane)));
         self.raise(|rows, pane| rows.beside || !known.contains(&pane));
+        self.follow_ended();
         self.rearrange();
     }
 
@@ -339,13 +475,15 @@ impl Rows {
         self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here)
     }
 
-    /// The line of the panes that sleep, unless they're listed.
+    /// The line of the panes that sleep, unless they're listed. It stays when the last of them was ended here, since
+    /// the list would move.
     pub fn fold(&self) -> Option<Fold> {
-        let below: Vec<_> =
-            self.sessions.iter().map(|session| self.below(session).count()).filter(|n| *n > 0).collect();
+        let count = |session| self.below(session).filter(|entry| !self.is_ended(entry.pane)).count();
+        let below: Vec<_> = self.sessions.iter().map(count).filter(|n| *n > 0).collect();
+        let is_there = self.sessions.iter().any(|session| self.below(session).next().is_some());
         let has_here = self.here().is_some_and(|here| !self.top.contains(&here.pane));
         let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded, has_here };
-        (self.beside && !self.is_searching() && fold.windows > 0).then_some(fold)
+        (self.beside && !self.is_searching() && is_there).then_some(fold)
     }
 
     /// Lists the panes that sleep, or no longer, and returns which. The cursor goes along.
@@ -392,10 +530,12 @@ impl Rows {
 
     /// Searches again. The cursor stays where it was, or near.
     fn rearrange(&mut self) {
-        let place = self.lines().iter().position(|line| self.cursor.as_ref().is_some_and(|one| line.contains(&one)));
+        let cursor = self.cursor.as_ref().map(Item::anchor);
+        let place = self.lines().iter().position(|line| cursor.as_ref().is_some_and(|one| line.contains(&one)));
         self.arrange();
         let is_on_fold = self.cursor == Some(Item::Fold) && self.fold().is_some();
-        if self.chosen().is_none() && !is_on_fold {
+        let is_ended = matches!(cursor, Some(Item::Window(pane)) if self.is_ended(pane));
+        if is_ended || self.chosen().is_none() && !is_on_fold {
             let lines = self.lines();
             let near = place.and_then(|place| lines.get(place.min(lines.len().saturating_sub(1))));
             self.cursor = near.and_then(|line| self.last_used(line)).or_else(|| self.best());
@@ -404,7 +544,8 @@ impl Rows {
 
     fn arrange(&mut self) {
         self.groups = if self.is_searching() { self.found() } else { self.listed() };
-        self.first = self.groups.first().and_then(|group| Some(group.rows.first()?.item.clone()));
+        let first = self.entries().find(|row| !row.entry.ended).map(|row| row.item.clone());
+        self.first = first;
         if self.is_searching() {
             // A stable sort, so equal matches stay in place. Folders come after all panes.
             self.groups.sort_by_key(|group| (matches!(group.rows[0].item, Item::Folder(_)), group.is_below));
@@ -423,16 +564,26 @@ impl Rows {
         session.entries.iter().filter(|entry| !self.top.contains(&entry.pane))
     }
 
+    /// The entry with whether it was ended here.
+    fn marked(&self, entry: &Entry) -> Entry {
+        Entry { ended: self.is_ended(entry.pane), ..entry.clone() }
+    }
+
+    fn is_over(&self, session: &Session) -> bool {
+        session.entries.iter().all(|entry| self.is_ended(entry.pane))
+    }
+
     /// What to show without a search.
     fn listed(&self) -> Vec<Group> {
         let is_headed = self.has_headings();
         let group = |session: &Session, is_line: bool, entries: Vec<&Entry>| {
             let row =
-                |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: (*entry).clone(), lit: Lit::default() };
+                |entry: &&Entry| Row { item: Item::Window(entry.pane), entry: self.marked(entry), lit: Lit::default() };
             let rows = entries.iter().map(row).collect();
+            let is_over = self.is_over(session);
             let (name, host) = (session.name.clone(), session.host.clone());
             let is_card = self.beside && !is_line;
-            Group { name, host, lit: vec![], is_below: is_line, is_line, is_card, is_headed, rows }
+            Group { name, host, lit: vec![], is_below: is_line, is_line, is_card, is_headed, is_over, rows }
         };
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
@@ -482,11 +633,12 @@ impl Rows {
             title: part(at_title, usize::MAX),
             folder: in_folder,
         };
-        let row = Row { item: Item::Window(entry.pane), entry: entry.clone(), lit };
+        let row = Row { item: Item::Window(entry.pane), entry: self.marked(entry), lit };
         let (name, host) = (session.name.clone(), session.host.clone());
         let (lit, is_below) = (part(0, long), !self.top.contains(&entry.pane));
         let is_card = self.beside && !is_below;
-        Some((order, Group { name, host, lit, is_below, is_line: false, is_card, is_headed: false, rows: vec![row] }))
+        let (is_over, rows) = (self.is_over(session), vec![row]);
+        Some((order, Group { name, host, lit, is_below, is_line: false, is_card, is_headed: false, is_over, rows }))
     }
 
     fn find_folder(&self, folder: &Path) -> Option<(Order, Group)> {
@@ -494,8 +646,8 @@ impl Rows {
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
         let entry = Entry { name: NEW.into(), ..Entry::default() };
         let row = Row { item: Item::Folder(folder.into()), entry, lit: Lit::default() };
-        let [is_below, is_line, is_card, is_headed] = [false; 4];
-        Some((order, Group { name, host: None, lit, is_below, is_line, is_card, is_headed, rows: vec![row] }))
+        let [is_below, is_line, is_card, is_headed, is_over] = [false; 5];
+        Some((order, Group { name, host: None, lit, is_below, is_line, is_card, is_headed, is_over, rows: vec![row] }))
     }
 
     /// Where Enter goes. First the session with the best match, then its pane with the best match, then one whose whole
@@ -505,7 +657,8 @@ impl Rows {
         let first = self.first.as_ref()?;
         let Item::Window(pane) = *first else { return Some(first.clone()) };
         let session = self.sessions.iter().find(|session| session.has(pane))?;
-        let rows = self.entries().filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
+        let rows = self.entries().filter(|row| !row.entry.ended);
+        let rows = rows.filter(|row| matches!(row.item, Item::Window(pane) if session.has(pane)));
         let best = rows.min_by_key(|row| {
             let order = self.find_window(session, &row.entry).map(|(order, _)| order);
             (order, !has_all_of(&self.query, &row.entry.name), row.entry.effort(), row.entry.use_order())
@@ -514,11 +667,11 @@ impl Rows {
     }
 
     /// The lines that up and down go through: rows, sessions with their panes side by side, and the line of those that
-    /// sleep.
+    /// sleep. What was ended is in none.
     fn lines(&self) -> Vec<Vec<&Item>> {
-        let mut lines = vec![];
+        let mut lines: Vec<Vec<_>> = vec![];
         for group in &self.groups {
-            let mut items = group.rows.iter().map(|row| &row.item);
+            let mut items = group.rows.iter().filter(|row| !row.entry.ended).map(|row| &row.item);
             if group.is_line {
                 lines.push(items.collect());
             } else {
@@ -528,6 +681,7 @@ impl Rows {
         if self.fold().is_some() {
             lines.push(vec![&Item::Fold]);
         }
+        lines.retain(|line| !line.is_empty());
         lines
     }
 
@@ -549,18 +703,22 @@ impl Rows {
     fn before_this(&self) -> Option<Item> {
         let only_top = self.beside && !self.top.is_empty();
         let groups = self.groups.iter().filter(|group| !(only_top && group.is_line));
-        let before = groups.flat_map(|group| &group.rows).min_by_key(|row| (row.entry.here, row.entry.use_order()));
+        let rows = groups.flat_map(|group| &group.rows).filter(|row| !row.entry.ended);
+        let before = rows.min_by_key(|row| (row.entry.here, row.entry.use_order()));
         before.map(|row| row.item.clone())
     }
 
     /// The last used pane of this group, where a click on the group's name goes.
     pub fn last_used_in(&self, group: usize) -> Option<Item> {
-        let items: Vec<_> = self.groups.get(group)?.rows.iter().map(|row| &row.item).collect();
+        let rows = self.groups.get(group)?.rows.iter().filter(|row| !row.entry.ended);
+        let items: Vec<_> = rows.map(|row| &row.item).collect();
         self.last_used(&items)
     }
 
     pub fn go(&mut self, step: Step) {
         let Some(cursor) = &self.cursor else { return };
+        let is_on_session = matches!(cursor, Item::Session(_));
+        let cursor = &cursor.anchor();
         let lines = self.lines();
         let Some(line) = lines.iter().position(|line| line.contains(&cursor)) else { return };
         let last = lines.len() - 1;
@@ -570,8 +728,17 @@ impl Rows {
                 let next = line.saturating_add_signed(rows).min(last);
                 if next == line { None } else { to(next) }
             }
+            Step::Right(1..) if is_on_session => Some(cursor.clone()),
             Step::Right(windows) => {
                 let at = lines[line].iter().position(|item| *item == cursor).unwrap_or(0);
+                // The name of the session is to the left of its first pane.
+                if let (0, ..0, Item::Window(pane)) = (at, windows, cursor)
+                    && !self.is_searching()
+                    && self.has_others(*pane)
+                {
+                    self.cursor = Some(Item::Session(*pane));
+                    return;
+                }
                 lines[line].get(at.saturating_add_signed(windows)).map(|item| (*item).clone())
             }
             Step::First => to(0),
@@ -794,7 +961,8 @@ mod tests {
         let mut rows = rows();
         let walked =
             after(&mut rows, &[Step::Down(1), Step::Right(-1), Step::Right(-1), Step::Right(1), Step::Right(1)]);
-        assert_eq!(walked, ["attic:2", "attic:1", "attic:1", "attic:2", "attic:2"], "first where somebody was last");
+        // The third is the session, to the left of its first window.
+        assert_eq!(walked, ["attic:2", "attic:1", "attic:1", "attic:1", "attic:2"], "first where somebody was last");
         assert_eq!(
             after(&mut rows, &[Step::Down(1), Step::Down(1), Step::Down(1)]),
             ["Barn:1", "garden:2", "garden:2"]
@@ -804,6 +972,91 @@ mod tests {
             after(&mut rows, &[Step::Down(2), Step::Down(99), Step::Down(-99)]),
             ["garden-shed:1", "garden:2", "garden:1"]
         );
+    }
+
+    /// All windows in their order, those that were ended with a cross.
+    fn crossed(rows: &Rows) -> Vec<String> {
+        rows.entries().map(|row| format!("{}{}", if row.entry.ended { "x" } else { "" }, row.entry.pane)).collect()
+    }
+
+    fn end(rows: &mut Rows, name: &str, panes: &[u32]) {
+        rows.end(name.into(), panes.len() > 1, panes.to_vec());
+    }
+
+    #[test]
+    fn what_was_ended_stays_in_its_place_crossed_out_until_it_comes_back() {
+        let mut rows = rows();
+        rows.point_to(Item::Window(10));
+        end(&mut rows, "attic:1", &[10]);
+        assert_eq!(crossed(&rows), ["30", "32", "40", "x10", "11", "20", "21", "22", "31"]);
+        assert_eq!((at(&rows).as_str(), rows.farewell().as_deref()), ("attic:2", Some("Ended attic:1")));
+        assert_eq!(
+            after(&mut rows, &[Step::Previous, Step::Next, Step::Right(-1)]),
+            ["garden-shed:1", "attic:2", "attic:2"]
+        );
+        end(&mut rows, "attic:2", &[11]);
+        assert_eq!((at(&rows).as_str(), rows.farewell().as_deref()), ("Barn:1", Some("Ended 2 windows")));
+        assert!(rows.groups().iter().filter(|group| group.is_over).map(|group| &group.name).eq(["attic"]));
+        rows.follow(sessions());
+        assert_eq!(crossed(&rows)[3..5], ["x10", "x11"], "the list has them still");
+        assert!(rows.undo() && at(&rows) == "attic:2", "the last one first");
+        assert!(rows.undo() && at(&rows) == "attic:1" && !rows.undo());
+        assert_eq!(crossed(&rows), ["30", "32", "40", "10", "11", "20", "21", "22", "31"]);
+        assert_eq!(rows.farewell(), None);
+    }
+
+    #[test]
+    fn a_session_goes_whole_and_comes_back_in_one_step() {
+        let mut rows = rows();
+        rows.point_to(Item::Window(20));
+        rows.go(Step::Right(-1));
+        assert_eq!(rows.cursor(), Some(&Item::Session(20)));
+        assert!(
+            [20, 21, 22].iter().all(|pane| rows.is_chosen(&Item::Window(*pane))) && !rows.is_chosen(&Item::Window(10))
+        );
+        assert_eq!(rows.whole(20), Some(("Barn", vec![20, 21, 22])));
+        assert!(matches!(rows.target(), Some(Item::Window(20..=22))), "Enter goes to one of them");
+        end(&mut rows, "Barn", &[20, 21, 22]);
+        assert_eq!(rows.farewell().as_deref(), Some("Ended Barn, 3 windows"));
+        assert_eq!(at(&rows), "garden:2");
+        end(&mut rows, "garden:2", &[31]);
+        assert_eq!((at(&rows).as_str(), rows.farewell().as_deref()), ("attic:2", Some("Ended 4 windows")));
+        assert!(rows.undo() && rows.undo());
+        assert_eq!(rows.cursor(), Some(&Item::Session(20)));
+        assert_eq!(after(&mut rows, &[Step::Right(1), Step::Right(1)]), ["Barn:1", "Barn:2"], "and back into it");
+    }
+
+    /// Whoever wakes it has it, and the panel must not take it off the list under them.
+    #[test]
+    fn one_that_somebody_woke_or_ended_for_good_is_crossed_out_no_more() {
+        let mut rows = rows();
+        end(&mut rows, "garden-shed", &[40, 10, 11]);
+        rows.follow(sessions());
+        assert_eq!(crossed(&rows)[2..5], ["x40", "x10", "x11"], "40 is still on its way to sleep");
+        let mut now = sessions();
+        let entry = |now: &mut Vec<Session>, pane: u32, awake: bool| {
+            now.iter_mut().flat_map(|session| &mut session.entries).find(|entry| entry.pane == pane).unwrap().awake =
+                awake;
+        };
+        entry(&mut now, 40, false);
+        entry(&mut now, 10, true);
+        rows.follow(now.clone());
+        assert!(rows.is_ended(40) && !rows.is_ended(10) && rows.is_ended(11));
+        entry(&mut now, 40, true);
+        now.retain(|session| session.name != "attic");
+        rows.follow(now);
+        assert_eq!((rows.farewell(), rows.take_ended()), (None, vec![]), "one woke, and the others are gone");
+    }
+
+    #[test]
+    fn those_ended_are_not_counted_among_those_that_sleep() {
+        let mut rows = rows();
+        rows.set_beside(true);
+        end(&mut rows, "attic:1", &[10]);
+        assert_eq!(rows.fold().map(|fold| (fold.windows, fold.sessions)), Some((5, 3)));
+        end(&mut rows, "all", &[11, 20, 21, 22, 31]);
+        assert_eq!(rows.fold().map(|fold| fold.windows), Some(0), "but the line stays, or the list would move");
+        assert_eq!(rows.take_ended(), [10, 11, 20, 21, 22, 31]);
     }
 
     #[test]

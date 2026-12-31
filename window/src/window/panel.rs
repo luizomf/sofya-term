@@ -52,6 +52,7 @@ impl TerminalWindow {
             if self.panel.is_typing() {
                 self.stop_composing();
             }
+            self.let_go_of_ended();
             self.panel.close();
         } else {
             if !self.panel.is_typing() {
@@ -90,6 +91,7 @@ impl TerminalWindow {
     pub fn leave_panel(&mut self) {
         if self.panel.is_typing() {
             self.stop_composing();
+            self.let_go_of_ended();
             self.panel.leave();
             self.show_panel();
             self.window.request_redraw();
@@ -131,14 +133,13 @@ impl TerminalWindow {
                 panel::Wish::Nothing
             }
             WindowEvent::MouseInput { button: MouseButton::Left, .. } => {
-                let was_typing = self.panel.is_typing();
-                let wish = self.panel.click(keys::points(self.modifiers));
-                if self.panel.is_typing() && !was_typing {
-                    self.type_in_bar(false);
-                    self.read_folders();
-                }
-                wish
+                let new_tab = keys::points(self.modifiers);
+                self.press_in_panel(|panel| panel.click(new_tab))
             }
+            WindowEvent::MouseInput { button: MouseButton::Right, .. } => self.press_in_panel(|panel| {
+                panel.open_menu();
+                panel::Wish::Nothing
+            }),
             WindowEvent::MouseWheel { delta, .. } => {
                 let down = match delta {
                     MouseScrollDelta::LineDelta(_, notches) => {
@@ -153,6 +154,17 @@ impl TerminalWindow {
             _ => panel::Wish::Nothing,
         };
         self.grant(wish)
+    }
+
+    /// A click may give the keyboard to the panel.
+    fn press_in_panel(&mut self, press: impl FnOnce(&mut panel::Panel) -> panel::Wish) -> panel::Wish {
+        let was_typing = self.panel.is_typing();
+        let wish = press(&mut self.panel);
+        if self.panel.is_typing() && !was_typing {
+            self.type_in_bar(false);
+            self.read_folders();
+        }
+        wish
     }
 
     /// Does what was asked for in the panel, or returns it for the app to do.
@@ -185,6 +197,18 @@ impl TerminalWindow {
             panel::Wish::Begin { folder, new_tab } => {
                 self.leave_panel();
                 Some(Wish::Begin { folder, new_tab })
+            }
+            panel::Wish::End(ending) => {
+                self.show_panel();
+                if keys::MAC {
+                    self.paint(); // the app stops for a question, which is about what lights up
+                }
+                Some(Wish::Finish(ending))
+            }
+            panel::Wish::Say(what) => {
+                self.remark(what);
+                self.show_panel();
+                None
             }
             panel::Wish::BeginAs(name) => {
                 self.leave_panel();

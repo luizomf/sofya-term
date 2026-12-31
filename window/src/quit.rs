@@ -245,6 +245,94 @@ pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Out
     Ok(true)
 }
 
+/// What the user of the panel wants to end, or to put to sleep: one pane, or a whole session. What runs in any of them
+/// is found out anew each time, since the panel may show how they were.
+///
+/// They only go to sleep here. The panel takes them off the list when its user leaves it, and until then they can have
+/// them back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ending {
+    /// The name of the pane, or of the session.
+    pub name: String,
+    pub is_session: bool,
+    pub panes: Vec<u32>,
+    pub fate: Fate,
+    /// Those that may end with what runs in them, and the server that each one had when the user was asked.
+    agreed: Vec<(u32, u32)>,
+}
+
+impl Ending {
+    pub const fn new(name: String, is_session: bool, panes: Vec<u32>, fate: Fate) -> Self {
+        Self { name, is_session, panes, fate, agreed: vec![] }
+    }
+
+    /// Asks, if anything runs there. None if the answer is no, or comes later: `later` is as in `confirm`.
+    pub fn ask(mut self, list: &List, later: impl FnOnce(Self) + Send + 'static) -> Outcome<Option<Self>> {
+        let mut busy = vec![];
+        for pane in &self.panes {
+            if let Some(process) = list.process(*pane)?.filter(|_| !list.is_at_rest(*pane, None)) {
+                let mut names = what_runs(&[Server { pane: *pane, process, seen: true, is_leftover: false }]);
+                if names.is_empty() {
+                    names.push("something that Sofya can't name".into()); // such as a loop in the shell itself
+                }
+                names.retain(|name| !busy.contains(name));
+                busy.extend(names);
+                self.agreed.push((*pane, process));
+            }
+        }
+        if busy.is_empty() {
+            return Ok(Some(self));
+        }
+        let (question, details, yes) = self.question(&busy);
+        let agreed = self.clone();
+        Ok(confirm(&question, &details, &yes, move || later(agreed)).then_some(self))
+    }
+
+    fn question(&self, busy: &[String]) -> (String, String, String) {
+        let Self { name, panes, agreed, .. } = self;
+        match (self.fate, panes.len()) {
+            (Fate::End, all @ 2..) => {
+                let running = format!("Still running in {} of them: {}.", agreed.len(), busy.join(", "));
+                (format!("End the session {name}, with its {all} windows?"), running, format!("End All {all}"))
+            }
+            (Fate::End, _) => (format!("End {name} and what is running in it?"), still_running(busy), "End".into()),
+            (Fate::Sleep, _) => {
+                (format!("Put {name} to sleep, and end what is running in it?"), still_running(busy), "Sleep".into())
+            }
+        }
+    }
+
+    /// Puts them to sleep, and returns those that sleep now. A pane where something runs that nobody was asked about
+    /// goes on, as one that woke or began something while the question was open. After an error the others still go.
+    pub fn carry_out(&self, list: &List) -> (Vec<Asleep>, Outcome<()>) {
+        let sleep = |pane: u32| {
+            let before = list.last_server(pane)?; // before the look, or it could be of somebody who came after it
+            let Some(server) = list.process(pane)? else { return Ok(Some(Asleep { pane, last: before })) };
+            if self.agreed.contains(&(pane, server)) {
+                list.sleep_from(pane, server)?;
+            } else if !list.sleep_at_rest(pane)? {
+                return Ok(None);
+            }
+            Ok::<_, std::io::Error>(Some(Asleep { pane, last: Some(server) }))
+        };
+        let (mut asleep, mut done) = (vec![], Ok(()));
+        for pane in &self.panes {
+            match sleep(*pane) {
+                Ok(slept) => asleep.extend(slept),
+                Err(error) => done = Err(error.into()),
+            }
+        }
+        (asleep, done)
+    }
+}
+
+/// A pane that was ended in the panel, and the last server that it had. If it has had another since, somebody woke it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asleep {
+    pub pane: u32,
+    pub last: Option<u32>,
+}
+
 struct Process<'a> {
     id: u32,
     parent: u32,

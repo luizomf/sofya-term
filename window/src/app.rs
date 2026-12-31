@@ -2,6 +2,7 @@
 
 mod calls;
 mod come;
+mod ending;
 mod going;
 mod late;
 mod leaving;
@@ -46,7 +47,7 @@ use crate::{
     memory,
     notice::Board,
     painter::Gpu,
-    quit::{Fate, before_quitting, end_leftovers, end_same, is_quitting},
+    quit::{Ending, Fate, before_quitting, end_leftovers, end_same, is_quitting},
     report, reserve,
     saved::{Area, Closed, Keeper, Saved, SavedTab, SavedWindow},
     sessions::{Named, SpawnRequest, begin},
@@ -117,6 +118,8 @@ pub enum Wish {
     },
     /// The same, with a new session of this name, in the folder and on the machine of the pane in front.
     BeginAs(String),
+    /// Ends what was chosen in the panel, or puts it to sleep.
+    Finish(Ending),
     /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
     Reload,
@@ -794,6 +797,7 @@ impl App {
 
     fn drop_empty(&mut self) {
         let before = self.windows.len();
+        self.windows.iter_mut().filter(|window| window.is_empty()).for_each(TerminalWindow::let_go_of_ended);
         self.windows.retain(|window| !window.is_empty());
         self.stale |= self.windows.len() != before;
     }
@@ -940,6 +944,7 @@ impl ApplicationHandler<AppEvent> for App {
                 });
                 self.settle(events, left);
             }
+            AppEvent::Agreed(id, ending) => self.end_agreed(events, id, &ending),
             AppEvent::Folders(id, found) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
                     window.take_folders(found);
@@ -986,6 +991,7 @@ impl ApplicationHandler<AppEvent> for App {
 
     /// On Command Q, at a shutdown, and with the last window if the app doesn't stay.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.windows.iter_mut().for_each(TerminalWindow::let_go_of_ended);
         self.save_all();
         self.list.save_far();
         // A closed tab may have left a shell that was still starting. Whoever quits was asked about it as about the
@@ -1067,6 +1073,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let went = self.show(events, pane, from);
                 self.settle(events, went);
             }
+            Some(Wish::Finish(ending)) => self.end_chosen(events, id, ending),
             Some(Wish::Begin { folder, new_tab }) => {
                 let begun = self.begin_in(events, id, folder, new_tab);
                 self.settle(events, begun);
@@ -1075,10 +1082,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let begun = self.begin_as(events, id, name);
                 self.settle(events, begun);
             }
-            Some(Wish::End) => {
-                let ended = window.end_window(Fate::End).map(|_| self.refresh(true));
-                self.settle(events, ended);
-            }
+            Some(Wish::End) => self.end_shown(events, id),
             Some(Wish::OpenTab) => {
                 let opened = if let Some(pane) = Self::elsewhere(window) {
                     self.begin_there(pane, false, Then::Show(Spot { from: Some(pane), new_tab: true }))

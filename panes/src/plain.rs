@@ -141,7 +141,45 @@ impl List {
         self.drop_in_turn(number, &turn, Self::may_end)
     }
 
-    /// Does that for as long as it may still succeed. Only this ends the shell of a closed tab. It runs on
+    /// Puts a pane to sleep if nothing would be lost with its shell, and otherwise does nothing. Whether something runs
+    /// there is found out here and now: whoever asks may have looked a while ago. False if something does, or if that
+    /// can't be told. That includes a server with no shell yet, since somebody is just waking the pane.
+    ///
+    ///  # Errors
+    ///  When the list can't be read or changed, or its server doesn't end.
+    pub fn sleep_at_rest(&self, number: u32) -> io::Result<bool> {
+        let Some(server) = self.process(number)? else { return Ok(true) };
+        let rests = || Ok::<_, io::Error>(self.shell(number)?.is_some() && self.is_at_rest(number, None));
+        if !rests()? {
+            return Ok(false);
+        }
+        thread::sleep(PAUSE);
+        if self.process(number)? != Some(server) || !rests()? {
+            return Ok(false);
+        }
+        self.sleep_from(number, server)?;
+        Ok(true)
+    }
+
+    /// Takes a pane off the list that its user wants gone, if it's asleep since its `last_server` was this one. If
+    /// somebody woke it since, or is waking it, it stays, and this is false. It never ends a shell, as `kill` does.
+    ///
+    ///  # Errors
+    ///  When the list can't be read or changed.
+    pub fn remove_asleep(&self, number: u32, last: Option<u32>) -> io::Result<bool> {
+        let turn = self.lock()?;
+        if !self.has(number)? {
+            return Ok(true);
+        }
+        let Some(_server) = self.hold_asleep(number)? else { return Ok(false) };
+        if self.last_server(number)? != last {
+            return Ok(false);
+        }
+        self.remove_in_turn(number, &turn)?;
+        Ok(true)
+    }
+
+    /// Does what `close_plain` does, for as long as it may still succeed. Only this ends the shell of a closed tab. It runs on
     /// the machine that has the shell, wherever the tab was closed. True if the pane is gone.
     ///
     /// A shell that has just begun is busy until its first prompt. One that no window came to see never starts: its
@@ -250,17 +288,23 @@ impl List {
         if !may(self, number)? {
             return Ok(false);
         }
-        // A server holds this while it runs. One that starts now gives up, and the next one finds no pane.
+        let Some(_server) = self.hold_asleep(number)? else { return Ok(false) };
+        self.remove_in_turn(number, turn)?;
+        Ok(true)
+    }
+
+    /// The lock of a pane that is asleep. A server holds it while it runs. One that starts now gives up, and the next
+    /// one finds no pane, if it's gone by then. None if the pane is awake, or somebody is waking it.
+    fn hold_asleep(&self, number: u32) -> io::Result<Option<File>> {
         let server = File::options().create(true).truncate(false).write(true).open(self.place(number).lock)?;
         let end = Instant::now() + PATIENCE;
         while server.try_lock().is_err() {
             if self.knock(number)?.is_some() || Instant::now() > end {
-                return Ok(false);
+                return Ok(None);
             }
             thread::sleep(MOMENT); // the last server is about to end
         }
-        self.remove_in_turn(number, turn)?;
-        Ok(true)
+        Ok(Some(server))
     }
 
     /// Whether no window shows it, now or in a moment. Its server may not have noticed yet that a window was closed.

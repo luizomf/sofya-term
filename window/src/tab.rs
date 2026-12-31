@@ -18,7 +18,7 @@ use crate::{
     missing::Missing,
     notice::Room,
     panel::Found,
-    quit::Fate,
+    quit::{Ending, Fate},
     saved::{SavedTab, Spot},
     shells::Shells,
     still::Target,
@@ -68,6 +68,8 @@ pub enum AppEvent {
     Unopened(u32, String),
     /// The user agreed to end a pane. `process` was its server, or on another machine its shell, when they were asked.
     Sure { pane: u32, process: Option<u32>, fate: Fate },
+    /// The same for what they chose in the panel of this window.
+    Agreed(WindowId, Ending),
 }
 
 /// Only one tab of the app shows a session.

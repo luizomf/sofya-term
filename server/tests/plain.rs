@@ -186,6 +186,7 @@ fn whatever_runs_there_goes_on_and_stays_in_the_list() {
         home.run(pane, line, "it");
         for _ in 0..3 {
             assert!(!home.list.end_plain(pane).unwrap(), "{line}");
+            assert!(!home.list.sleep_at_rest(pane).unwrap(), "nor does it sleep: {line}");
         }
         assert!(home.is_awake(pane) && home.list.has(pane).unwrap(), "{line}");
     }
@@ -224,6 +225,7 @@ fn a_command_that_a_shell_is_about_to_run_keeps_it() {
         thread::sleep(Duration::from_millis(delay));
         leave(window);
         assert!(!home.list.end_plain(pane).unwrap(), "{delay} ms later");
+        assert!(!home.list.sleep_at_rest(pane).unwrap(), "{delay} ms later");
         until(|| home.path.join("it").exists());
         fs::remove_file(home.path.join("it")).unwrap();
         thread::sleep(Duration::from_millis(100));
@@ -339,6 +341,114 @@ fn whatever_has_a_name_or_a_second_window_stays_awake() {
     fs::remove_file(damaged).unwrap();
     assert!(home.list.end_plain(beside).unwrap());
     assert!(home.list.has(session).unwrap() && home.list.has(window).unwrap());
+}
+
+/// Its user ends it by hand, so a name, a second window or a tab don't keep it as they do in `end_plain`.
+#[test]
+fn a_shell_that_waits_sleeps_when_its_user_says_so_with_all_that_it_was() {
+    let home = Home::new("rest");
+    let pane = home.begin("docs");
+    home.list.rename_session("docs", "work").unwrap().unwrap();
+    home.list.edit(pane, |pane| pane.name = "logs".into()).unwrap();
+    let beside = home.list.add(|_| Ok::<_, Error>(Pane { session: "work".into(), ..Pane::default() })).unwrap();
+    fs::create_dir(home.path.join("in")).unwrap();
+    home.run(pane, "cd in; touch ../it", "it");
+    home.until_it_waits(pane);
+    let window = home.show(pane);
+    let is = || home.list.read().unwrap().into_iter().find(|one| one.number == pane).unwrap();
+    let before = is();
+    assert!(home.list.sleep_at_rest(pane).unwrap() && home.list.process(pane).unwrap().is_none());
+    drop(window);
+    let after = is();
+    assert_eq!((after.session.as_str(), after.name.as_str(), after.order), ("work", "logs", before.order));
+    assert_eq!(after.folder.unwrap().file_name(), Some("in".as_ref()), "the next shell begins there");
+    assert!(home.list.sleep_at_rest(pane).unwrap(), "it does already");
+    assert!(home.list.has(beside.number).unwrap());
+}
+
+/// The panel says that it sleeps. By now somebody may be in it, or on their way.
+#[test]
+fn only_what_still_sleeps_leaves_the_list_and_no_shell_ends_for_it() {
+    let home = Home::new("asleep");
+    let [woken, asleep] = ["docs", "code"].map(|name| home.begin(name));
+    assert!(
+        !home.list.remove_asleep(woken, home.list.last_server(woken).unwrap()).unwrap() && home.is_awake(woken),
+        "even if its shell only waits"
+    );
+    home.list.sleep(asleep).unwrap();
+    let last = home.list.last_server(asleep).unwrap();
+    let starting = fs::File::options().write(true).open(home.list.place(asleep).lock).unwrap();
+    starting.lock().unwrap();
+    assert!(
+        !home.list.remove_asleep(asleep, last).unwrap() && home.list.has(asleep).unwrap(),
+        "a server is starting there"
+    );
+    starting.unlock().unwrap();
+    assert!(home.list.remove_asleep(asleep, last).unwrap() && !home.list.has(asleep).unwrap());
+    assert!(home.list.remove_asleep(asleep, last).unwrap(), "nothing is left to do");
+    assert!(home.is_awake(woken));
+}
+
+/// Whoever had it meanwhile left another folder there, or a conversation.
+#[test]
+fn one_that_woke_and_sleeps_again_is_not_the_one_that_was_ended() {
+    let home = Home::new("again");
+    let pane = home.begin("docs");
+    let last = home.list.last_server(pane).unwrap();
+    assert!(last.is_some() && home.list.sleep_at_rest(pane).unwrap());
+    home.start(&Pane { number: pane, ..Pane::default() }, &[], "/bin/bash");
+    until(|| home.list.process(pane).unwrap().is_some());
+    home.list.sleep(pane).unwrap();
+    assert!(!home.list.remove_asleep(pane, last).unwrap() && home.list.has(pane).unwrap());
+    let last = home.list.last_server(pane).unwrap();
+    assert!(home.list.remove_asleep(pane, last).unwrap() && !home.list.has(pane).unwrap());
+}
+
+/// Its server waits for the first window, which says how large the shell has to be.
+#[test]
+fn one_that_somebody_is_just_waking_is_not_put_to_sleep() {
+    let home = Home::new("waking");
+    let pane = home.begin("docs");
+    home.list.sleep(pane).unwrap();
+    let environment = [("SOFYA_STATE_DIR".into(), home.path.clone().into())];
+    let how = Start { environment: Some(&environment), ..Start::default() };
+    let sleeping = Pane { number: pane, ..Pane::default() };
+    home.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &sleeping, how).unwrap();
+    let server = home.list.process(pane).unwrap();
+    assert!(server.is_some_and(|server| sofya_kernel::child(server).unwrap().is_none()), "it has no shell yet");
+    assert!(!home.list.sleep_at_rest(pane).unwrap() && home.list.process(pane).unwrap() == server);
+    leave(home.show(pane));
+}
+
+#[test]
+fn whoever_wakes_one_as_it_leaves_the_list_has_it_or_is_told_that_it_went() {
+    let home = Home::new("wakes");
+    let mut stayed = 0;
+    for turn in 0..40_u32 {
+        let pane = home.begin("docs");
+        home.list.sleep(pane).unwrap();
+        let last = home.list.last_server(pane).unwrap();
+        let went = thread::scope(|scope| {
+            let end = scope.spawn(|| {
+                thread::sleep(Duration::from_millis(u64::from(turn % 10)));
+                // A server that is slow to answer is an error, and then the pane stays too.
+                home.list.remove_asleep(pane, last).unwrap_or(false)
+            });
+            let sleeping = Pane { number: pane, ..Pane::default() };
+            let environment = [("SOFYA_STATE_DIR".into(), home.path.clone().into())];
+            let how = Start { environment: Some(&environment), size: Some([80, 24]), ..Start::default() };
+            let _ = home.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &sleeping, how);
+            end.join().unwrap()
+        });
+        assert_eq!(home.list.has(pane).unwrap(), !went, "turn {turn}");
+        assert!(!went || home.list.process(pane).unwrap().is_none(), "turn {turn}: no shell is on no list");
+        if !went {
+            until(|| home.list.status(pane).is_ok_and(|status| status.is_some())); // whoever woke it has the shell
+        }
+        stayed += u32::from(!went);
+        home.list.kill(pane).unwrap();
+    }
+    assert!((1..40).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
 }
 
 #[test]

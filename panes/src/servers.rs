@@ -455,10 +455,21 @@ impl List {
     /// Puts a pane to sleep: its shell ends, and the pane stays in the list. False if it was asleep already.
     pub fn sleep(&self, number: u32) -> io::Result<bool> {
         let Some(process) = self.process(number)? else { return Ok(false) };
-        self.keep_folder(number, process)?;
-        self.keep_conversation(number)?;
-        self.end(number, process)?;
+        self.sleep_from(number, process)?;
         Ok(true)
+    }
+
+    /// The same for a pane that has this server. If another one has it by now, that one goes on.
+    pub fn sleep_from(&self, number: u32, server: u32) -> io::Result<()> {
+        self.keep_folder(number, server)?;
+        self.keep_conversation(number)?;
+        self.end(number, server)
+    }
+
+    /// The process of the last server of a pane, which may have ended long ago. None if it never had one. It tells one
+    /// sleep from the next.
+    pub fn last_server(&self, number: u32) -> io::Result<Option<u32>> {
+        Ok(self.said(number)?.0)
     }
 
     /// Writes down the conversation that somebody has there now. Its server also does this all the time, unless

@@ -39,6 +39,7 @@ else is different there. Sofya needs Wayland there, and doesn't run on X11.
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
 | type `exit`, or press `Shift+Cmd+W` or `Ctrl+B` `&` | it ends and leaves the list, for good |
+| [end a window from the panel](#end-a-window-from-the-panel) | it ends, and leaves the list when you leave the panel. Until then you can have it back |
 | quit (`Cmd+Q`), with every window in a tab and nothing running | it ends, and every window sleeps |
 | quit with something running, or a window without a tab | Sofya asks. Enter leaves all of them running |
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
@@ -154,7 +155,10 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 | `↑` `↓`, `Ctrl+P` `Ctrl+N`, `Ctrl+K` `Ctrl+J` | up and down |
 | `Tab`, `Shift+Tab` | the next window, the previous one |
 | `PageUp` `PageDown`, `Home` `End` | a page of rows, the first and the last |
-| `←` `→` | along the windows of one line, with nothing typed |
+| `←` `→` | along the windows of one line, with nothing typed. Left of the first one is its session |
+| `Shift+Cmd+W` | [end it](#end-a-window-from-the-panel) |
+| `Cmd+Z` | have back what you ended last |
+| a click with the right button | what you can do with that window |
 | `Ctrl+U`, `Ctrl+W` | delete what you typed, or one word of it |
 | `Esc`, `Cmd+P`, `Cmd+W`, a click outside | close it |
 | `Shift+Cmd+S`, `Shift+Cmd+P` | pin it, or close it when it's pinned |
@@ -163,6 +167,26 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 long. What sleeps is folded into one line at the bottom, blue while you're in one of them. A click opens it, and it stays open, the
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
+
+### End a window from the panel
+
+`Shift+Cmd+W` ends the window that is lit, without going there. On Linux it's `Ctrl+Shift+Alt+W`. The right button of the mouse has
+it too, in a menu, with one line to put the window to sleep and one to end its whole session.
+
+A window that sleeps, or whose shell waits at an empty prompt, goes at once. If anything runs there, Sofya says what it is and asks.
+It looks when you press the key, so it also asks about something that began after you opened the panel. It makes no difference if the
+window is open somewhere else too, in another app window or in `sofya attach`: it ends there as well.
+
+**`Cmd+Z` brings it back,** and pressed again, the one before. On Linux it's `Ctrl+Shift+Z`, and *Undo* at the foot of the panel does the
+same. What you ended stays in its place, crossed out, until you leave the panel. So it comes back with its name, its folder and the
+[conversation](agents.md#what-each-agent-has) it had, but asleep: what ran there has ended. Once you leave the panel it's gone, unless
+somebody woke it meanwhile.
+
+**For a whole session,** press `←` on its first window until all of it is lit. `Shift+Cmd+W` then ends all its windows, and one `Cmd+Z`
+brings them all back. If something runs in any of them, Sofya asks once, and says in how many. A window where something begins
+while you read the question isn't ended.
+
+A window of [another machine](#other-machines) can't be ended from here: go there, and press `Shift+Cmd+W` in its tab.
 
 ### The signs
 
@@ -212,7 +236,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | close the tab; what runs goes on | `Cmd+W` | `Ctrl+Shift+W` |
 | close the app window; what runs goes on | `Option+Cmd+W` | as your desktop does (`Alt+F4`) |
 | bring back what was closed | `Shift+Cmd+T` | `Ctrl+Shift+Alt+T` |
-| end the shell | `Shift+Cmd+W` | `Ctrl+Shift+Alt+W` |
+| end the shell, or in the panel [the window that is lit](#end-a-window-from-the-panel) | `Shift+Cmd+W` | `Ctrl+Shift+Alt+W` |
+| in the panel, have it back | `Cmd+Z` | `Ctrl+Shift+Z` |
 | go to tab 1 to 8, to the last | `Cmd+1` to `8`, `Cmd+9` | `Alt+1` to `8`, `Alt+9` |
 | next tab | `Ctrl+Tab`, `Shift+Cmd+]`, `Shift+Cmd+L` | `Ctrl+Tab`, `Ctrl+Shift+→` |
 | previous tab | `Ctrl+Shift+Tab`, `Shift+Cmd+[`, `Shift+Cmd+H` | `Ctrl+Shift+Tab`, `Ctrl+Shift+←` |

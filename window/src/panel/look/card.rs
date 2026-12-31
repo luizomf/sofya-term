@@ -6,8 +6,8 @@ use std::sync::Arc;
 use sofya_panes::agents::{AGENTS, Agent};
 
 use super::{
-    BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
-    TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
+    BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, OVER, PADDING, Shown,
+    TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, strike, tint, whole, write_address, write_end,
     write_mark, write_text,
 };
 use crate::{
@@ -70,34 +70,43 @@ pub fn card(
     let blue = on_panel(4, NAME_STANDS_OUT);
     let is_there = entry.awake && !entry.away;
     let colors = match (is_chosen, entry.here, is_there) {
+        _ if entry.ended => [tint(OVER); 2],
         (true, ..) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
         (_, true, _) => [blue; 2],
         (_, _, true) => [tint(1.0), tint(DIM)],
         _ => [tint(DIM), tint(FAINT)],
     };
     let first = [y + look.px(ABOVE), look.px(FIRST)];
-    let mut marks = mark_of(entry, false).map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), first, look));
+    let mark = mark_of(entry, false).filter(|_| !entry.ended);
+    let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), first, look));
     let left = x + look.px(LEFT);
     let picture = look.pictures.of(entry.agent);
     let side = i32::from(picture.size[0]);
     let image = Some(Part { image: picture.clone(), from: [0, 0] });
-    let ink = if entry.here && !is_chosen { blue } else { tint(TITLE_OF_CHOSEN) };
+    let ink = match (entry.ended, entry.here && !is_chosen) {
+        (true, _) => tint(OVER),
+        (_, true) => blue,
+        _ => tint(TITLE_OF_CHOSEN),
+    };
     marks.push(Mark { image, ..solid([left, first[0] + (first[1] - side) / 2], [side, side], ink) });
 
     let mut end = f64::from(x + wide) - look.far(RIGHT);
     let start = f64::from(left + side) + look.far(AFTER_PICTURE);
     let room = [start, end];
-    if let Some(since) = entry.since {
+    if let Some(since) = entry.since.filter(|_| !entry.ended) {
         let (time, needs) = (ago(since, now), entry.sign == Some(Sign::Needs));
         let from = end - look.small.width(&time);
         let ink = if needs { on_panel(3, MARK_STANDS_OUT) } else { tint(DIM) };
         marks.extend(look.small.start(&time, [from, end + 1.0], look.small.baseline(first[0], first[1]), ink));
         end = from.min(end - look.small.width(ROOM_FOR_TIME)) - look.far(BETWEEN);
     }
-    marks.extend(names(group, row, [start, end], first, colors, look));
+    let named = names(group, row, [start, end], first, colors, look);
+    marks.extend(strike(&named, first, look).filter(|_| entry.ended));
+    marks.extend(named);
 
     let second = [first[0] + first[1], (y + high - first[0] - first[1]).min(look.px(SECOND))];
     let share = match entry.sign {
+        _ if entry.ended => OVER,
         Some(Sign::Needs) => 1.0,
         Some(Sign::Ended) => ANSWER,
         _ if is_chosen => TITLE_OF_CHOSEN,
@@ -148,9 +157,10 @@ fn names(
 /// A pane that sleeps or a folder, as a search shows it.
 pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let is_folder = matches!(row.item, Item::Folder(_));
-    let mark = mark_of(&row.entry, group.is_below).filter(|_| !is_folder);
+    let mark = mark_of(&row.entry, group.is_below).filter(|_| !is_folder && !row.entry.ended);
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), [y, high], look));
     let colors = match (is_chosen, is_folder) {
+        _ if row.entry.ended => [tint(OVER); 2],
         (true, _) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
         (_, true) => [tint(1.0), tint(DIM)],
         _ => [tint(DIM), tint(FAINT)],
@@ -164,7 +174,9 @@ pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: b
         marks.extend(write_end(text, lit, [start, room[1] + 1.0], baseline, colors[1], &mut look.words));
         room[1] = start - look.far(BETWEEN);
     }
-    marks.extend(names(group, row, room, [y, high], colors, look));
+    let named = names(group, row, room, [y, high], colors, look);
+    marks.extend(strike(&named, [y, high], look).filter(|_| row.entry.ended));
+    marks.extend(named);
     marks
 }
 

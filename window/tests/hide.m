@@ -7,6 +7,7 @@
 // - `prefix 7 x`: Control B, and then this key.
 // - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
 // - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
+// - `right-click 100 300`: the same with the other button.
 // - `point 100 18`: moves the mouse there, with Command held.
 // - `wheel 700 200 -3`: turns the wheel there, three notches down.
 // - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
@@ -29,7 +30,7 @@
 //
 // - `asked`: the last question, and `enter`: the button that Enter would press. The answer is the second button, which
 //   ends what runs, or the first one if there's a file `leave`. If there's a file `keeps`, the question waits until that
-//   is gone, and the answer is the last button, Cancel.
+//   is gone, and without a `leave` the answer is then the last button, Cancel.
 // - `called`: the notifications, one for each line: the pane, the title, the subtitle and the text.
 // - `opened`: what the app would have the system open, one for each line.
 // - `raised`: whether the last window that asked to be in front is the `first`, which gets all of the above, or
@@ -93,6 +94,19 @@ static void click(NSView *view, double x, double y, NSEventModifierFlags modifie
     if (moves_only) return;
     [view mouseDown:event(NSEventTypeLeftMouseDown)];
     [view mouseUp:event(NSEventTypeLeftMouseUp)];
+}
+
+static void right_click(NSView *view, double x, double y) {
+    click(view, x, y, 0, YES);
+    NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
+    // An event that AppKit makes for this always says that it was the left button. For the place see `turn`.
+    CGPoint place = CGPointMake(at.x, CGDisplayBounds(CGMainDisplayID()).size.height - at.y);
+    CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, place, kCGMouseButtonRight);
+    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, place, kCGMouseButtonRight);
+    [view rightMouseDown:[NSEvent eventWithCGEvent:down]];
+    [view rightMouseUp:[NSEvent eventWithCGEvent:up]];
+    CFRelease(down);
+    CFRelease(up);
 }
 
 static void turn(NSView *view, double x, double y, int up) {
@@ -258,6 +272,8 @@ static BOOL type(NSString *line) {
             }
         } else if ([words[0] isEqual:@"click"]) {
             click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
+        } else if ([words[0] isEqual:@"right-click"]) {
+            right_click(view, words[1].doubleValue, words[2].doubleValue);
         } else if ([words[0] isEqual:@"point"]) {
             click(view, words[1].doubleValue, words[2].doubleValue, NSEventModifierFlagCommand, YES);
         } else if ([words[0] isEqual:@"wheel"]) {
@@ -362,8 +378,8 @@ __attribute__((constructor)) static void start(void) {
             waits = YES;
             [NSRunLoop.currentRunLoop runMode:NSModalPanelRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
         }
-        if (waits) return NSAlertFirstButtonReturn + (NSInteger)alert.buttons.count - 1;
-        return access(leave.fileSystemRepresentation, F_OK) == 0 ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
+        if (access(leave.fileSystemRepresentation, F_OK) == 0) return NSAlertFirstButtonReturn;
+        return waits ? NSAlertFirstButtonReturn + (NSInteger)alert.buttons.count - 1 : NSAlertSecondButtonReturn;
     });
     // Notifications need a bundle, and there's none here.
     replace(NSBundle.class, @selector(bundleIdentifier), ^NSString *(NSBundle *bundle) {
