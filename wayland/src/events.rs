@@ -1,4 +1,4 @@
-//! What the desktop says, by a thread of its own.
+//! What the desktop says, read on a thread of its own.
 
 use std::{
     mem,
@@ -49,23 +49,22 @@ use super::{ADDRESSES, Dropped, MOST, PATIENCE, TEXT, look, pipe, pipe_for, read
 
 type Taker = Arc<Mutex<dyn Fn(Dropped) + Send>>;
 
-/// What it has said so far.
 #[derive(Default)]
 pub struct Known {
     keyboard: Option<WlKeyboard>,
     pointer: Option<WlPointer>,
-    /// Of the last thing that the user did in a window of ours. The desktop wants to hear it with whatever comes of it.
+    /// The serial number of the last thing that the user did in one of our windows. The desktop wants it with every
+    /// request that comes from that.
     pub serial: u32,
-    /// The surface that has the keyboard, when it's one of ours.
+    /// The surface that has the keyboard, if it's one of ours.
     pub front: Option<WlSurface>,
     pub clipboard: Option<WlDataOffer>,
     pub selected: Option<ZwpPrimarySelectionOfferV1>,
     pub takers: Vec<(WlSurface, Taker)>,
-    /// What is being dragged over one of them, in the kind that it takes.
+    /// What is being dragged over one of our windows, and the type in which it's taken.
     drag: Option<(WlDataOffer, &'static str, Taker)>,
 }
 
-/// What is known of something that another program has.
 #[derive(Default)]
 pub struct Offered {
     kinds: Mutex<Vec<String>>,
@@ -78,7 +77,7 @@ impl Offered {
         self.kinds.lock().unwrap_or_else(PoisonError::into_inner).push(kind);
     }
 
-    /// The first of these that it's in.
+    /// The first of these types that it's offered in.
     pub fn first_of(&self, wanted: &[&'static str]) -> Option<&'static str> {
         let kinds = self.kinds.lock().unwrap_or_else(PoisonError::into_inner);
         wanted.iter().find(|wanted| kinds.iter().any(|kind| kind == **wanted)).copied()
@@ -102,7 +101,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Events {
     }
 }
 
-/// All that came before this was heard.
+/// When this comes, all that the desktop had said before has been read.
 impl Dispatch<WlCallback, Sender<()>> for Events {
     fn event(
         _: &mut Self,
@@ -112,7 +111,7 @@ impl Dispatch<WlCallback, Sender<()>> for Events {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        let _ = tell.send(()); // it fails when nobody waits any more
+        let _ = tell.send(()); // nobody may be waiting any more
     }
 }
 
@@ -133,7 +132,7 @@ impl Dispatch<WlSeat, ()> for Events {
     ) {
         let wl_seat::Event::Capabilities { capabilities: WEnum::Value(has) } = event else { return };
         let mut known = look(&this.known);
-        // One that was taken away says nothing more, and what comes in its place is another.
+        // One that was removed gives no more events. If it comes back, it's a new one.
         let keyboard = known.keyboard.take().filter(|_| has.contains(Capability::Keyboard));
         let pointer = known.pointer.take().filter(|_| has.contains(Capability::Pointer));
         known.keyboard = keyboard.or_else(|| has.contains(Capability::Keyboard).then(|| seat.get_keyboard(queue, ())));
@@ -194,7 +193,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
                     offer.data::<Offered>().and_then(|offered| offered.first_of(&kinds)).filter(|_| taker.is_some());
                 offer.accept(serial, kind.map(Into::into));
                 if offer.version() >= 3 {
-                    // Never to move it: the file stays where it was.
+                    // Never a move, so that the file stays where it was.
                     let copy = if kind.is_some() { DndAction::Copy } else { DndAction::None };
                     offer.set_actions(copy, copy);
                 }
@@ -216,7 +215,7 @@ impl Dispatch<WlDataDevice, ()> for Events {
             _ => {}
         }
         drop(known);
-        let _ = this.connection.flush(); // or it goes with what is said next
+        let _ = this.connection.flush(); // if this fails, it goes with the next request
     }
 
     event_created_child!(Self, WlDataDevice, [
@@ -225,13 +224,13 @@ impl Dispatch<WlDataDevice, ()> for Events {
 }
 
 impl Events {
-    /// The program where it comes from may take its time.
+    /// On a thread of its own, since the other program may take its time.
     fn take_drop(&self, offer: WlDataOffer, kind: &'static str, taker: Taker) {
         let connection = self.connection.clone();
         let take = move || {
             let from = pipe_for(&connection, |to| offer.receive(kind.into(), to));
             let came = from.ok().and_then(|from| pipe::take(from, MOST, PATIENCE));
-            // To say so of one on which nobody agreed ends the connection, and every window with it.
+            // Without that agreement `finish` is an error, which ends the connection and all windows with it.
             let is_agreed = offer.data::<Offered>().is_some_and(|offered| offered.is_agreed.load(Ordering::Relaxed));
             if came.is_some() && is_agreed && offer.version() >= 3 {
                 offer.finish();
@@ -347,9 +346,8 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Arc<str>> for Events {
     }
 }
 
-/// Who waits for the desktop's word that a window may come to the front.
+/// Who waits for a token, with which the desktop lets a window come to the front.
 pub enum Waiting {
-    /// A window of ours.
     Ours(XdgActivationV1, WlSurface),
     /// Whoever is about to start another program.
     Other(Sender<String>),
@@ -367,10 +365,10 @@ impl Dispatch<XdgActivationTokenV1, Waiting> for Events {
         if let xdg_activation_token_v1::Event::Done { token } = event {
             match waiting {
                 Waiting::Ours(activation, surface) => activation.activate(token, surface),
-                Waiting::Other(tell) => drop(tell.send(token)), // it fails when nobody waits any more
+                Waiting::Other(tell) => drop(tell.send(token)), // nobody may be waiting any more
             }
             asked.destroy();
-            let _ = this.connection.flush(); // or it goes with what is said next
+            let _ = this.connection.flush(); // if this fails, it goes with the next request
         }
     }
 }

@@ -1,4 +1,4 @@
-//! How one program gives something to another: by a pipe, whose other end the desktop hands over.
+//! How one program gives something to another: through a pipe, whose other end the desktop passes on.
 
 use std::{
     fs::File,
@@ -11,26 +11,27 @@ use std::{
 
 use rustix::io::ioctl_fionbio;
 
-/// All that comes, if it ends before so long. Of what is longer than `most` one byte more comes, and no other. One that hangs keeps
-/// a thread and nobody else, and one that never stops finds nobody there any more.
+/// Reads until the end. None if that takes longer than `patience`. If there's more than `most` bytes, this returns one
+/// byte more than that. If the other program hangs, only a thread waits for it, and one that never stops writing gets
+/// an error.
 pub fn take(from: PipeReader, most: usize, patience: Duration) -> Option<Vec<u8>> {
     let (tell, told) = channel();
     let read = move || {
         let mut all = vec![];
         if from.take(most as u64 + 1).read_to_end(&mut all).is_ok() {
-            let _ = tell.send(all); // it fails when nobody waits any more
+            let _ = tell.send(all); // nobody may be waiting any more
         }
     };
     thread::Builder::new().name("taking".into()).spawn(read).ok()?;
     told.recv_timeout(patience).ok()
 }
 
-/// Writes this for whoever asked, for as long as they take to read it.
+/// Writes this for another program, for as long as that takes to read it.
 pub fn give(to: OwnedFd, text: Arc<str>) -> io::Result<()> {
-    // Some make both ends of theirs so that nothing waits, and would get no more than what a pipe holds.
+    // Some programs make both ends of their pipe non-blocking, and would only get as much as a pipe holds.
     ioctl_fionbio(&to, false)?;
     let write = move || {
-        let _ = File::from(to).write_all(text.as_bytes()); // it fails when they have enough, or leave
+        let _ = File::from(to).write_all(text.as_bytes()); // the other program may have closed it
     };
     thread::Builder::new().name("giving".into()).spawn(write).map(drop)
 }

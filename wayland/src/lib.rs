@@ -1,8 +1,9 @@
-//! What a desktop on Wayland does for its programs, where the library for windows asks for nothing: the clipboard, what was
-//! selected last in any program, what is dragged into a window, and which window comes to the front.
+//! What Sofya asks of a Wayland desktop and winit doesn't: the clipboard, what was selected last in any program, what
+//! is dragged into a window, and which window comes to the front.
 //!
-//! It's a part of the connection that the windows have, since the desktop only lets the one with the keyboard take or give
-//! anything. All of it is here because a program should have one `wl_data_device`: beside another one that wants no drags, `KWin` let nothing be dropped.
+//! It shares the connection of the windows, since the desktop only lets the program with the keyboard use the
+//! clipboard. It's all in one crate because a program should have only one `wl_data_device`: when there was a second
+//! one that took no drags, `KWin` let nothing be dropped.
 #![cfg(target_os = "linux")]
 
 mod events;
@@ -47,37 +48,36 @@ use wayland_protocols_plasma::server_decoration_palette::client::{
     org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager,
 };
 
-/// How long the program that has something may take to give it. The window that asks stands still meanwhile.
+/// How long another program may take to send what it offers. Meanwhile the window that asked doesn't react.
 const PATIENCE: Duration = Duration::from_secs(1);
-/// The same for a picture, which may only be made once somebody asks for it.
+/// The same for a picture, which may only be made when somebody asks for it.
 const PATIENCE_FOR_PICTURE: Duration = Duration::from_secs(2);
 
-/// How much of a text is taken, in bytes. Of a longer one a byte more comes, which is more than a window can paste, and it says so.
+/// The most bytes of a text that are taken. One byte more is read, so that a text that is too long can be recognized: a
+/// window refuses to paste it, and says so.
 const MOST: usize = 64 << 20;
-/// The same of a picture. One of an 8K screen has half of it before it's packed.
+/// The same for a picture. One of an 8K screen has half of this before it's compressed.
 const MOST_OF_PICTURE: usize = 256 << 20;
 
-/// By what names programs know a text, the surest first.
+/// The types by which programs offer text, the best first.
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 const PICTURE: &str = "image/png";
-/// Files, or other addresses, a line each.
+/// Files or other addresses, one in each line.
 const ADDRESSES: &str = "text/uri-list";
 
-/// Where a text is kept for other programs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Clipboard,
-    /// For the middle button of the mouse: whatever was selected last.
+    /// What was selected last, for the middle mouse button.
     Selected,
 }
 
-/// What was let go over a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
     /// As in a `text/uri-list`.
     Addresses(String),
     Text(String),
-    /// The program where it was didn't give it.
+    /// The other program didn't send it.
     Nothing,
 }
 
@@ -87,21 +87,21 @@ pub struct Desktop {
     known: Arc<Mutex<Known>>,
     seat: WlSeat,
     data: (WlDataDeviceManager, WlDataDevice),
-    /// Not every desktop has the next two.
+    /// Not all desktops have this one or the next.
     selected: Option<(ZwpPrimarySelectionDeviceManagerV1, ZwpPrimarySelectionDeviceV1)>,
     activation: Option<XdgActivationV1>,
-    /// Of KDE alone.
+    /// Only KDE has this.
     palettes: Option<OrgKdeKwinServerDecorationPaletteManager>,
-    /// The colors of the bar of each window. They last as long as these do.
+    /// The colors of the title bar of each window. They apply only while these objects exist.
     bars: Mutex<Vec<(WlSurface, OrgKdeKwinServerDecorationPalette)>>,
 }
 
-/// Until the desktop is gone. It may be slow to read what the windows say, and then there's no room for more.
+/// Reads events until the desktop is gone. If it's slow to read our requests, the socket may be full, and this waits.
 fn listen<T>(events: &mut EventQueue<T>, heard: &mut T) {
     loop {
         match events.blocking_dispatch(heard) {
             Err(DispatchError::Backend(WaylandError::Io(error))) if error.kind() == ErrorKind::WouldBlock => {
-                let _ = poll(&mut [PollFd::new(events, PollFlags::OUT)], None); // whatever comes of it, the next try tells
+                let _ = poll(&mut [PollFd::new(events, PollFlags::OUT)], None); // whatever this returns, the next try tells
             }
             Err(_) => return,
             Ok(_) => {}
@@ -113,16 +113,17 @@ fn look(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
     known.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// All that the windows said leaves, and there's room for more: where the desktop draws no title bar, the library for windows still
-/// sends its own after this. If the desktop reads nothing, this waits until it does: nobody sees another frame before that.
+/// Sends all requests of the windows, and waits until there's room for more: if the desktop draws no title bar, winit
+/// still sends its own after this. If the desktop reads nothing, this waits until it does. Nobody would see another
+/// frame before that anyway.
 fn let_out(connection: &Connection) {
     loop {
         let is_out = match connection.flush() {
             Ok(()) => true,
             Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => false,
-            Err(_) => return, // it's gone, which the windows find by themselves
+            Err(_) => return, // the desktop is gone, which winit notices too
         };
-        // The system says that there's room once most of what was sent has been read.
+        // The system only reports room once most of what was sent has been read.
         match poll(&mut [PollFd::new(connection, PollFlags::OUT)], None) {
             Ok(_) if is_out => return,
             Ok(_) | Err(Errno::INTR) => {}
@@ -132,27 +133,28 @@ fn let_out(connection: &Connection) {
 }
 
 impl Desktop {
-    /// Before the library for windows sends what they said. For that one a desktop that is slow to read is one that is gone, and it
-    /// ends the app: `poll_events_with_timeout` in winit 0.30.13, `src/platform_impl/linux/wayland/event_loop/mod.rs`.
+    /// Has to be called before winit sends its requests. If the desktop is slow to read them, winit takes it for gone
+    /// and ends the app: `poll_events_with_timeout` in winit 0.30.13,
+    /// `src/platform_impl/linux/wayland/event_loop/mod.rs`.
     pub fn catch_up(&self) {
         let_out(&self.connection);
     }
 
-    /// All that it has said by now. A click on a window behind others brings the window the keyboard, what was selected and the
-    /// click at once, and the other thread may be the last to look.
+    /// What the desktop has said up to now. A click on a window in the background brings it the keyboard, the selection
+    /// and the click at once, and the thread that reads events may not have seen all of that yet.
     fn known(&self) -> MutexGuard<'_, Known> {
         let (tell, told) = channel();
         self.connection.display().sync(&self.queue, tell);
         self.send();
-        let _ = told.recv_timeout(PATIENCE); // or it goes by what it knows
+        let _ = told.recv_timeout(PATIENCE); // if this takes too long, what is known has to do
         look(&self.known)
     }
 
-    /// `display` is what the windows are on, and stays open for as long as the program runs. None if it isn't Wayland's.
+    /// `display` is the one of the windows, and stays open for as long as the program runs. None if it isn't Wayland's.
     #[must_use]
     pub fn new(display: impl HasDisplayHandle + Send + 'static) -> Option<Self> {
         let RawDisplayHandle::Wayland(handle) = display.display_handle().ok()?.as_raw() else { return None };
-        // SAFETY: a `display` that is there has a connection, and the thread below never lets go of it.
+        // SAFETY: an existing `display` has a connection, and the thread below never drops it.
         let backend = unsafe { Backend::from_foreign_display(handle.display.as_ptr().cast()) };
         let connection = Connection::from_backend(backend);
         let (globals, mut events) = registry_queue_init::<Events>(&connection).ok()?;
@@ -170,7 +172,7 @@ impl Desktop {
         let mut heard = Events { connection: connection.clone(), known: Arc::clone(&known) };
         let hear = move || {
             listen(&mut events, &mut heard);
-            // The desktop is gone, and the windows find that by themselves.
+            // The desktop is gone, which winit notices too.
             mem::forget((heard, events, display));
         };
         thread::Builder::new().name("wayland".into()).spawn(hear).ok()?;
@@ -178,13 +180,13 @@ impl Desktop {
         Some(Self { connection, queue, known, seat, data, selected, activation, palettes, bars })
     }
 
-    /// None if there's nothing there, or no text, or if whoever has it doesn't give it.
+    /// None if there's no text, or if the other program doesn't send it.
     #[must_use]
     pub fn text(&self, place: Place) -> Option<String> {
         Some(read(&self.take(place, &TEXT, MOST, PATIENCE)?)).filter(|text| !text.is_empty())
     }
 
-    /// The list of files in the clipboard, or of other addresses, as a `text/uri-list`. The same.
+    /// The files or other addresses in the clipboard, as a `text/uri-list`. None as in `text`.
     #[must_use]
     pub fn addresses(&self) -> Option<String> {
         let list = self.take(Place::Clipboard, &[ADDRESSES], MOST, PATIENCE)?;
@@ -192,16 +194,17 @@ impl Desktop {
         Some(String::from_utf8_lossy(&list).into_owned())
     }
 
-    /// The picture in the clipboard, as a PNG. The same.
+    /// The picture in the clipboard, as a PNG. None as in `text`.
     #[must_use]
     pub fn picture(&self) -> Option<Vec<u8>> {
         let picture = self.take(Place::Clipboard, &[PICTURE], MOST_OF_PICTURE, PATIENCE_FOR_PICTURE);
         picture.filter(|picture| (1..=MOST_OF_PICTURE).contains(&picture.len()))
     }
 
-    /// In the first of these kinds that it's there in.
+    /// Takes it in the first of these types in which it's offered.
     fn take(&self, place: Place, kinds: &[&'static str], most: usize, patience: Duration) -> Option<Vec<u8>> {
-        // Whoever asks us for what is ours is answered by the other thread, which wants it too.
+        // This lock has to go before the wait below: if the text is our own, the other thread sends it, and needs the
+        // lock too.
         let known = self.known();
         let from = match place {
             Place::Clipboard => {
@@ -223,8 +226,8 @@ impl Desktop {
         pipe_for(&self.connection, ask).ok()
     }
 
-    /// In place of what was there. Nobody says whether the desktop took it, and it doesn't from a program without the
-    /// keyboard.
+    /// Replaces what was there. The desktop doesn't say whether it took it, and it refuses if this program doesn't have
+    /// the keyboard.
     pub fn keep(&self, place: Place, text: &str) {
         let (text, serial) = (Arc::<str>::from(text), self.known().serial);
         match (place, &self.data, &self.selected) {
@@ -247,7 +250,7 @@ impl Desktop {
         self.send();
     }
 
-    /// From now on `take` gets what is dragged into this window, on a thread of its own.
+    /// From now on `take` gets what is dropped on this window, on a thread of its own.
     pub fn take_drops(&self, window: &impl HasWindowHandle, take: impl Fn(Dropped) + Send + 'static) {
         if let Some(surface) = self.surface(window) {
             let mut known = look(&self.known);
@@ -256,9 +259,9 @@ impl Desktop {
         }
     }
 
-    /// Brings this window to the front, with the keyboard, if the desktop lets it. It does when the user wants that: `word`
-    /// is what it says so with, as when they click on a notification. With none, the window of ours that has the keyboard
-    /// may give it to another one.
+    /// Brings this window to the front, with the keyboard, if the desktop lets it. That takes a token, which shows that
+    /// the user wants this, and `word` is one, as from a click on a notification. Without it, this asks for one, which
+    /// only works if another window of ours has the keyboard.
     pub fn raise(&self, window: &impl HasWindowHandle, word: Option<String>) {
         let Some((activation, surface)) = self.activation.as_ref().zip(self.surface(window)) else { return };
         let known = self.known();
@@ -271,7 +274,8 @@ impl Desktop {
         self.send();
     }
 
-    /// With this another program may come to the front, for what its user did in a window of ours. None once they're elsewhere.
+    /// A token with which another program may come to the front, because of what the user did in one of our windows.
+    /// None if none of them has the keyboard any more.
     #[must_use]
     pub fn word(&self) -> Option<String> {
         let (tell, told) = channel();
@@ -289,13 +293,13 @@ impl Desktop {
         }
     }
 
-    /// Has the title bar that the desktop draws take the colors of this file, which is one of KDE's color schemes.
+    /// Gives the title bar that the desktop draws the colors of this file, a color scheme of KDE.
     pub fn color_bar(&self, window: &impl HasWindowHandle, scheme: &Path) {
         let Some((palettes, surface)) = self.palettes.as_ref().zip(self.surface(window)) else { return };
         let mut bars = self.bars.lock().unwrap_or_else(PoisonError::into_inner);
         let bar = palettes.create(&surface, &self.queue, ());
         bar.set_palette(scheme.to_string_lossy().into_owned());
-        // Those that it had before go, and those of windows that are gone.
+        // Releases the colors that this window had before, and those of windows that are gone.
         let left = bars.extract_if(.., |(other, _)| *other == surface || !other.is_alive());
         left.for_each(|(_, before)| before.release());
         bars.push((surface, bar));
@@ -305,14 +309,14 @@ impl Desktop {
 
     fn surface(&self, window: &impl HasWindowHandle) -> Option<WlSurface> {
         let surface = surface(window)?;
-        // SAFETY: the window is there, and so is its surface. One that goes before its last use is known to be gone, since
-        // the library that made it is the same that this goes by.
+        // SAFETY: the window exists, and so does its surface. If it goes before this is last used, that is noticed,
+        // since this uses the same library that made it.
         let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }.ok()?;
         WlSurface::from_id(&self.connection, id).ok()
     }
 
     fn send(&self) {
-        let _ = self.connection.flush(); // what doesn't leave now goes with what the windows say next
+        let _ = self.connection.flush(); // if this fails, it goes with the next request of the windows
     }
 }
 
@@ -321,21 +325,21 @@ fn surface(window: &impl HasWindowHandle) -> Option<*mut std::ffi::c_void> {
     Some(handle.surface.as_ptr())
 }
 
-/// Has another program write in a pipe, by asking the desktop for that.
+/// A pipe into which another program writes. `ask` passes its other end to the desktop.
 fn pipe_for(connection: &Connection, ask: impl FnOnce(BorrowedFd<'_>)) -> io::Result<PipeReader> {
     let (from, to) = io::pipe()?;
     ask(to.as_fd());
-    let _ = connection.flush(); // the same as in `send`
+    let _ = connection.flush(); // as in `send`
     Ok(from)
 }
 
-/// The text in these bytes. One that was cut stays as long as it came, or it could pass for a whole one.
+/// The text in these bytes. One that was cut keeps its length, so that it can't be taken for a complete one.
 fn read(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes).into_owned();
     if bytes.len() > MOST { text } else { with_our_ends(text) }
 }
 
-/// A text goes from one program to another with the line ends that mail has, or those of old Macs.
+/// Programs may send a text with the line ends of mail or of old Macs.
 fn with_our_ends(text: String) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text }
 }
@@ -374,7 +378,6 @@ mod tests {
         assert!(read(&cut.as_bytes()[..=MOST]).len() > MOST);
     }
 
-    /// Hears when one of its requests is done.
     struct Heard(Sender<()>);
 
     impl Dispatch<WlCallback, ()> for Heard {
@@ -407,7 +410,7 @@ mod tests {
         assert!(told.recv_timeout(Duration::from_millis(100)).is_err(), "there's no room yet");
         let reads = thread::spawn(move || io::copy(&mut desktop, &mut io::sink()));
         assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(true), "the next one finds nothing in the way");
-        drop((connection, reads)); // both ends go with the test
+        drop((connection, reads)); // both ends stay open until here
     }
 
     #[test]
@@ -461,10 +464,10 @@ mod tests {
         let (tell, told) = channel();
         thread::spawn(move || listen(&mut events, &mut Heard(tell)));
         thread::sleep(Duration::from_millis(100));
-        // It reads all of that, and says that the first is done: object 2, event 0, 12 bytes in all.
+        // The desktop reads all of that, and says that the first request is done: object 2, event 0, 12 bytes in all.
         desktop.write_all(&[2, 12 << 16, 0].map(u32::to_ne_bytes).concat()).unwrap();
         let reads = thread::spawn(move || io::copy(&mut desktop, &mut io::sink()));
         assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(()));
-        drop((connection, reads)); // both ends go with the test
+        drop((connection, reads)); // both ends stay open until here
     }
 }
