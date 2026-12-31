@@ -223,8 +223,10 @@ __attribute__((used, section("__DATA,__interpose"))) static const struct {
 } instead[] = {{run, posix_spawnp}, {parent, getppid}, {set, CTLineCreateWithAttributedString},
     {listen_to, notify_register_file_descriptor}};
 
+static char closed;
+
 static BOOL takes_keys(NSWindow *window) {
-    return [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
+    return !objc_getAssociatedObject(window, &closed) && [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
 }
 
 // The app gets these from macOS, and not from a window.
@@ -364,6 +366,12 @@ __attribute__((constructor)) static void start(void) {
         Dl_info asks;
         BOOL is_app = dladdr(__builtin_return_address(0), &asks) && asks.dli_fbase == _NSGetMachExecuteHeader();
         return is_app || is_visible(window, @selector(isVisible));
+    });
+    // On macOS 26 a closed window may still be in the list for many seconds, and nobody can type there.
+    void (*close)(id, SEL) = (void *)[NSWindow instanceMethodForSelector:@selector(close)];
+    replace(NSWindow.class, @selector(close), ^(NSWindow *window) {
+        objc_setAssociatedObject(window, &closed, @YES, OBJC_ASSOCIATION_RETAIN);
+        close(window, @selector(close));
     });
     replace(NSWindow.class, @selector(orderFront:), nothing_for);
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
