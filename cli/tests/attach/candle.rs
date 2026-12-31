@@ -50,6 +50,21 @@ fn whoever_ends_it_finds_the_terminal_as_it_was() {
     }
 }
 
+/// As one at the other side of a link that is gone: hours of frames would wait in memory.
+#[test]
+fn a_terminal_that_takes_nothing_is_owed_one_frame() {
+    let home = Home::new("candle-still");
+    let mut outer = home.type_with(&["candle"], [200, 60], |command| command.env("COLORTERM", "truecolor"));
+    outer.see("\u{1fb0b}");
+    let before = outer.log.len();
+    thread::sleep(Duration::from_secs(12)); // it gives up on an answer after five
+    outer.say(b"q");
+    outer.end();
+    let frames = outer.log[before..].windows(4).filter(|some| some == b"\x1b[5n").count();
+    assert!(frames <= 2, "{frames} of them");
+    outer.check_clean("a wait");
+}
+
 #[test]
 fn it_says_nothing_in_a_pipe_and_with_more_words_there_is_no_such_thing() {
     let run = |words: &[&str]| {

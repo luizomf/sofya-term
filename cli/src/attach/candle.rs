@@ -91,7 +91,8 @@ fn burn(terminal: &mut Terminal, signals: &mut Signals, tally: &mut Tally) -> io
     let mut film = Film::new(size(terminal), burnt(), painter.abilities.depth);
     let (lit, mut due, mut sent) = (Instant::now(), Instant::now(), None);
     loop {
-        if sent.is_none() && Instant::now() >= due {
+        // One that takes nothing any more, as over a link that is gone, isn't owed more frames: they would all wait here.
+        if sent.is_none() && terminal.is_ready() && Instant::now() >= due {
             due = Instant::now() + PACE;
             film.resize(size(terminal));
             let mut frame = film.frame((lit.elapsed().as_millis() / PACE.as_millis()) as usize % FRAMES);
@@ -108,7 +109,12 @@ fn burn(terminal: &mut Terminal, signals: &mut Signals, tally: &mut Tally) -> io
         if !terminal.answers && terminal.is_ready() {
             tally.note(&mut sent);
         }
-        let [comes, signaled] = wait(terminal, signals, sent.map_or(due, |sent| sent + LOST))?;
+        let next = match sent {
+            Some(sent) => sent + LOST,
+            None if terminal.is_ready() => due,
+            None => Instant::now() + LOST, // `poll` says when it has room
+        };
+        let [comes, signaled] = wait(terminal, signals, next)?;
         if signaled {
             for signal in signals.take()? {
                 match signal {
