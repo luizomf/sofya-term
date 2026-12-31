@@ -99,7 +99,8 @@ impl Signs {
         self.turn_to(step(), marks)
     }
 
-    fn turn_to(&self, step: Option<u16>, marks: &mut [Mark]) -> bool {
+    /// The same for this place, or at rest.
+    pub fn turn_to(&self, step: Option<u16>, marks: &mut [Mark]) -> bool {
         let mut turns = false;
         let parts = marks.iter_mut().filter_map(|mark| mark.image.as_mut());
         for part in parts.filter(|part| Arc::ptr_eq(&part.image, &self.ring)) {

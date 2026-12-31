@@ -1772,7 +1772,9 @@ mod tests {
             for (group, color) in rows.groups()[..3].iter().zip([yellow, tint(DIM), tint(DIM)]) {
                 let mut at = |minutes: u64| {
                     let (area, now) = ([0, 0, 688, 108], minutes * 60_000);
-                    card::card(group, &group.rows[0], area, false, now, &mut look)
+                    let mut marks = card::card(group, &group.rows[0], area, false, now, &mut look);
+                    look.signs.turn_to(None, &mut marks); // a ring goes on turning between one and the next
+                    marks
                 };
                 let begun = at(0);
                 for minutes in [1, 12, 59] {
