@@ -69,7 +69,7 @@ use crate::{
     hands::Hands,
     image_files::ImageFiles,
     kept::Kept,
-    keys::{chooses, encode, gives, lets_go, takes_command, types},
+    keys::{chooses, encode, gives, lets_go, stops, takes_command, types},
     linger::{LINGER, Linger},
     marks,
     mouse::{self, Mouse},
@@ -1312,7 +1312,7 @@ impl<'a> Session<'a> {
             let has_text = mem::take(&mut self.has_text);
             self.outgoing.then(Given::Enter { has_text, by_hand: who == Giver::Window });
         } else if chooses(key) {
-            self.outgoing.then(Given::Choice);
+            self.outgoing.then(Given::Choice { stops: stops(key) });
         }
         if gives || lets_go(key) {
             (self.line, self.has_text) = (Line::None, false);
@@ -1359,7 +1359,7 @@ impl<'a> Session<'a> {
     fn follow_text(&mut self, text: &str, whole: bool, who: Giver) -> Outcome<()> {
         let gives = !whole && text.contains(['\r', '\n']);
         let enter = Given::Enter { has_text: self.has_text, by_hand: who == Giver::Window };
-        self.outgoing.then(if gives { enter } else { Given::Choice });
+        self.outgoing.then(if gives { enter } else { Given::Choice { stops: false } });
         self.has_text &= !gives;
         if gives {
             self.end_line()?;

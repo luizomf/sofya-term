@@ -127,6 +127,8 @@ pub struct Turn {
     /// How the program had stopped when the Enter came. None once it has worked since.
     before: Option<Stop>,
     worked: bool,
+    /// A key that has a program stop was pressed since this turn began.
+    called_off: bool,
     said: Said,
     /// The question that was just answered.
     answered: Option<(Stop, Instant)>,
@@ -162,6 +164,7 @@ impl Turn {
             has_text: false,
             before: None,
             worked: false,
+            called_off: false,
             said: Said::Nothing,
             answered: None,
             starts: Some(now + if is_told_to { LONGEST_START } else { START }),
@@ -178,6 +181,7 @@ impl Turn {
         self.hasty = !goes_on && (self.stop.is_none() || self.is_in_doubt(now));
         self.has_text = has_text || goes_on && self.has_text;
         (self.worked, self.said) = (false, Said::Nothing);
+        self.called_off &= !is_rest(self.stop.as_ref());
         self.before = self.stop.take();
         (self.since, self.entered) = (now, now);
         if !goes_on && !self.hasty {
@@ -224,6 +228,11 @@ impl Turn {
             self.enter(false, now);
         }
         asks
+    }
+
+    /// Escape or Control C was pressed, so what the program does may end with no answer.
+    pub const fn call_off(&mut self) {
+        self.called_off = true;
     }
 
     pub fn mark(&mut self, mark: Mark, now: Instant) {
@@ -279,12 +288,13 @@ impl Turn {
         if self.is_the_shells() {
             return;
         }
+        let worked = self.says_it_works();
         self.reports.retain(|other| other.id != report.id);
         if self.reports.len() >= REPORTS {
             self.reports.remove(0);
         }
         self.reports.push(report);
-        self.follow_reports(now);
+        self.follow_reports(worked, now);
     }
 
     /// Drops a report and its parts. An empty id drops all.
@@ -293,8 +303,9 @@ impl Turn {
             return;
         }
         let is_part = |other: &str| other.strip_prefix(id).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        let worked = self.says_it_works();
         self.reports.retain(|report| !id.is_empty() && !is_part(&report.id));
-        self.follow_reports(now);
+        self.follow_reports(worked, now);
     }
 
     pub fn end(&mut self, code: i32, now: Instant) {
@@ -309,7 +320,12 @@ impl Turn {
         *self = Self { number: self.number, ..Self::new(self.runs, now) };
     }
 
-    fn follow_reports(&mut self, now: Instant) {
+    fn says_it_works(&self) -> bool {
+        summary(&self.reports) == Some(Record::Working)
+    }
+
+    /// `worked` tells whether it said until now that it works.
+    fn follow_reports(&mut self, worked: bool, now: Instant) {
         self.answered = None;
         let summary = summary(&self.reports);
         if !matches!(summary, Some(Record::Blocked(_))) {
@@ -332,13 +348,13 @@ impl Turn {
                     Record::Done => Stop::Done(why),
                     Record::Error => Stop::Error(why),
                     Record::Blocked(kind) => Stop::Blocked { kind, why },
+                    // Some never say that they're done.
+                    Record::Idle if worked && !self.called_off => Stop::Done(why),
                     Record::Idle | Record::Working => Stop::Idle,
                 };
                 // A program that was done and later says that it's idle answers nothing with that.
-                let rests = |stop: &Option<Stop>| {
-                    matches!(stop, Some(Stop::Idle | Stop::Done(_) | Stop::Error(_) | Stop::Ended(_)))
-                };
-                let is_old = stop == Stop::Idle && (rests(&self.stop) || rests(&self.before) && !self.worked);
+                let rests = is_rest(self.stop.as_ref()) || is_rest(self.before.as_ref()) && !self.worked;
+                let is_old = stop == Stop::Idle && rests;
                 if !is_old {
                     self.said = Said::Something;
                     self.halt(stop, now);
@@ -349,6 +365,7 @@ impl Turn {
 
     fn go(&mut self, now: Instant) {
         let was_sure = !self.is_in_doubt(now);
+        self.called_off &= !is_rest(self.stop.as_ref());
         if self.stop.take().is_some() {
             self.since = now;
             if was_sure {
@@ -548,6 +565,11 @@ impl Turn {
     pub fn reports(&self) -> &[Report] {
         &self.reports
     }
+}
+
+/// Whether it had nothing to do, so that work after it is another turn. After a question the same one goes on.
+const fn is_rest(stop: Option<&Stop>) -> bool {
+    matches!(stop, Some(Stop::Idle | Stop::Done(_) | Stop::Error(_) | Stop::Ended(_)))
 }
 
 /// How the program is, from all its reports: a part that needs somebody comes first, and it isn't done while any part
@@ -804,6 +826,54 @@ mod tests {
         assert_eq!(verdict(&turn, now, now + PAINT), stopped(Stop::Done(String::new())));
         turn.clear("", now);
         assert_eq!(turn.reports(), []);
+    }
+
+    #[test]
+    fn a_rest_after_work_is_an_answer_unless_a_key_called_it_off() {
+        let rests = |keys: &dyn Fn(&mut Turn, Instant)| {
+            let (mut turn, now) = turn(Runs::Command);
+            turn.report(report("", Record::Idle), now);
+            turn.call_off(); // before the turn, as to close a menu
+            turn.enter(true, now);
+            turn.report(report("", Record::Working), now);
+            keys(&mut turn, now);
+            turn.report(report("", Record::Idle), now);
+            turn.activity(now + 2 * DOUBT)
+        };
+        let [idle, done] = [Stop::Idle, Stop::Done(String::new())].map(Activity::Stopped);
+        assert_eq!(rests(&|_, _| {}), done);
+        assert_eq!(rests(&|turn, now| turn.enter(true, now)), done, "one more thing to do, typed meanwhile");
+        assert_eq!(rests(&|turn, _| turn.call_off()), idle);
+        let and_goes_on = |turn: &mut Turn, now| {
+            turn.call_off();
+            turn.enter(true, now);
+        };
+        assert_eq!(rests(&and_goes_on), idle);
+        let asks = |turn: &mut Turn, now| {
+            turn.report(report("", Record::Blocked("permission".into())), now);
+            turn.enter(false, now);
+        };
+        assert_eq!(rests(&asks), idle, "it was told no");
+        let again = |turn: &mut Turn, now| {
+            turn.call_off();
+            turn.report(report("", Record::Idle), now);
+            turn.enter(true, now);
+            turn.report(report("", Record::Working), now);
+        };
+        assert_eq!(rests(&again), done, "that was the turn before");
+    }
+
+    /// As with `/clear` in Claude Code, after an answer. Until then it only seems to work, since it got an Enter.
+    #[test]
+    fn a_rest_with_no_work_before_it_is_no_answer() {
+        let (mut turn, now) = turn(Runs::Command);
+        turn.report(report("", Record::Working), now);
+        turn.report(report("", Record::Done), now);
+        turn.enter(true, now);
+        assert_eq!(turn.activity(now), Activity::Working);
+        turn.report(report("", Record::Idle), now);
+        turn.look_again(now + UNHEARD);
+        assert_eq!(turn.activity(now + UNHEARD), Activity::Stopped(Stop::Idle));
     }
 
     /// The answer to the last prompt may still be on its way when the next one is typed.

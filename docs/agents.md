@@ -77,7 +77,8 @@ line goes away with your first letter. To change the line, begin with an arrow.
 ### Any other agent
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls,
-and the commands below can wait for it. One that doesn't still gets a bell on its tab when it rings, and a notification when it sends one
+and the commands below can wait for it. If it only says that it's idle after it worked, that's an answer too, unless you pressed `Esc` or
+`Ctrl+C` meanwhile. One that doesn't still gets a bell on its tab when it rings, and a notification when it sends one
 (OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
 
 ## Let an agent use other windows

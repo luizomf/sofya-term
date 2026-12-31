@@ -99,6 +99,12 @@ pub fn chooses(key: &Key) -> bool {
     key.action != Action::Release && (key.text.is_some() || key.code == "Escape" || lets_go(key))
 }
 
+/// Whether the key has a program stop what it does: Escape and Control C.
+pub fn stops(key: &Key) -> bool {
+    let is_escape = key.code == "Escape" && !(key.shift || key.ctrl || key.alt);
+    key.action != Action::Release && (is_escape || key.ctrl && key.plain == Some('c'))
+}
+
 /// Whether the key drops the line that was being typed: Control C, D and U.
 pub fn lets_go(key: &Key) -> bool {
     key.ctrl && key.plain.is_some_and(|plain| ['c', 'd', 'u'].contains(&plain))

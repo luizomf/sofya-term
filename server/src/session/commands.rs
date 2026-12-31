@@ -226,7 +226,10 @@ impl Session<'_> {
                 self.given = words::mark(&self.terminal)?;
                 self.turn.enter(has_text, now);
             }
-            Given::Choice => {
+            Given::Choice { stops } => {
+                if stops {
+                    self.turn.call_off();
+                }
                 self.turn.choose(now);
             }
             Given::All(id) => {

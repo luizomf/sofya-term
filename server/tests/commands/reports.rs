@@ -125,6 +125,39 @@ impl Talk {
     }
 }
 
+/// Some agents say that they're idle at the end of each turn, and not that they're done. One that was told to stop has no
+/// answer, and neither has a command of its own such as `/clear`, of which it only says that it's idle.
+#[test]
+fn an_agent_that_rests_after_its_work_has_answered_unless_a_key_stopped_it() {
+    const RESTS: &str = r#"
+say() { printf '\033]7501;state=%s:app=agent\a' "$1"; }
+say idle; stty raw -echo
+while key=$(dd bs=1 count=1 2>/dev/null); do
+    case $key in
+        w) say working; echo began >> log ;;
+        r | "$(printf '\033')" | "$(printf '\003')") say idle ;;
+    esac
+done
+"#;
+    let home = Home::new("rests");
+    fs::write(home.folder.join("agent"), RESTS).unwrap();
+    let pane = home.open(&["/bin/sh", "agent"]);
+    let (idle, done) = (Activity::Stopped(Stop::Idle), Activity::Stopped(Stop::Done(String::new())));
+    let mut talk = follow(&home, pane, REPORTED);
+    talk.until_reported((true, &idle));
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    let escape = Key { code: "Escape".into(), ..enter() };
+    let control_c = Key { code: "KeyC".into(), ctrl: true, plain: Some('c'), text: Some("c".into()), ..enter() };
+    for (key, wanted) in [(None, &done), (Some(escape), &idle), (None, &done), (Some(control_c), &idle)] {
+        window.ask(&Request::Key(enter()));
+        window.ask(&Request::Text("w".into()));
+        talk.until_reported((true, &Activity::Working));
+        window.ask(&key.map_or_else(|| Request::Text("r".into()), Request::Key));
+        talk.until_reported((true, wanted));
+    }
+}
+
 /// As an app that starts while its agents work.
 #[test]
 fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_it_ended() {

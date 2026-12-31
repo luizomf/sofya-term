@@ -14,8 +14,8 @@ use crate::client::write_some;
 pub enum Given {
     /// An Enter went, by hand in a window or from a command.
     Enter { has_text: bool, by_hand: bool },
-    /// A key that answers a question, if there's one.
-    Choice,
+    /// A key that answers a question, if there's one. `stops` tells whether it's one that has a program stop.
+    Choice { stops: bool },
     /// Everything that this client had to type.
     All(u64),
 }
