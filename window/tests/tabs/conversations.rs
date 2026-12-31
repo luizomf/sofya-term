@@ -20,10 +20,13 @@ fn agent(home: &Path) -> PathBuf {
     claude
 }
 
-/// What a pane shows, with the list in this folder.
+/// What a pane shows, with the list in this folder. A long name of the machine in the prompt wraps what comes after it.
 fn screen(state: &Path, pane: u32) -> String {
     let mut sofya = Command::new(SOFYA);
-    sofya.args(["capture-pane", "-t", &format!("%{pane}")]).env("SOFYA_STATE_DIR", state).env("SOFYA_LIST", state);
+    sofya
+        .args(["capture-pane", "-J", "-t", &format!("%{pane}")])
+        .env("SOFYA_STATE_DIR", state)
+        .env("SOFYA_LIST", state);
     sofya.env_remove("SOFYA_PANE").env("DYLD_INSERT_LIBRARIES", hide()).stdin(Stdio::null()).stderr(Stdio::null());
     String::from_utf8(sofya_kernel::output(&mut sofya).unwrap().stdout).unwrap()
 }
