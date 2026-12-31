@@ -1,4 +1,4 @@
-//! What only the kernel knows about what runs on this machine, and what only it can change.
+//! What only the kernel knows about the processes of this machine, and what only it can change.
 
 mod apart;
 #[cfg(target_os = "linux")]
@@ -33,68 +33,70 @@ use std::{
     ptr,
 };
 
-/// Resets the signals that whoever started this process told it to ignore, which its children would ignore
-/// too. A script does that to what it leaves running with `&`, and then Control C does nothing.
+/// Resets the signals that this process was told to ignore by whoever started it, since its children would ignore them
+/// too. A script does that to what it starts with `&`, and Control C would do nothing.
 pub fn hear_signals() {
     for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGCHLD] {
-        // SAFETY: it's the default, and no code of ours runs then. It fails only for a signal that isn't one.
+        // SAFETY: this sets the default, which runs no code of ours. It only fails for a number that is no signal.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
     }
 }
 
-/// Closes what whoever started this process left open for it, past the standard three.
+/// Closes the files that whoever started this process left open for it, except for the standard three.
 ///
-/// Such a pipe would stay open for as long as this process and its children live, and so would whoever waits for its end.
-/// It's for the start, before anything else: then all that's open was somebody else's.
+/// Such a pipe would stay open for as long as this process and its children live, and so would whoever waits for its
+/// end. Call this first of all, while every open file is still somebody else's.
 pub fn close_inherited() {
     let Ok(open) = fs::read_dir("/dev/fd") else { return };
     let open: Vec<RawFd> = open.filter_map(|file| file.ok()?.file_name().to_str()?.parse().ok()).collect();
     for file in open.into_iter().filter(|file| *file > libc::STDERR_FILENO) {
-        // SAFETY: it only answers with a number, also for one that isn't open, as the folder above by now.
+        // SAFETY: it only returns a number, even for a file that is no longer open, as the folder above.
         let flags = unsafe { libc::fcntl(file, libc::F_GETFD) };
-        // One that closes by itself when a program starts can't have come from outside: a library of the system has it.
+        // A file that is marked to close when a program starts can't come from outside. A library of the system opened
+        // it.
         if flags != -1 && flags & libc::FD_CLOEXEC == 0 {
-            // SAFETY: it came from outside, so nothing here knows of it.
+            // SAFETY: it came from outside, so nothing here uses it.
             unsafe { libc::close(file) };
         }
     }
 }
 
-/// Has glibc give the system what was large as soon as nobody uses it.
+/// Has glibc return large pieces of memory to the system as soon as they're freed.
 ///
-/// It takes the first such piece for a sign that more will come, and keeps the next ones in one with all that's small: a single
-/// letter after 300 MB of images holds them for good. From 64 KB on, which is what a piece of one has on its way to a window.
+/// Otherwise the first one makes it keep the next ones among the small ones, where a single letter that came after 300
+/// MB of images holds all of that for good. The limit is 64 KB, the size of a piece of an image on its way to a window.
 #[cfg(target_env = "gnu")]
 pub fn give_back_memory() {
-    // SAFETY: it only takes a number, and by itself changes it no more.
+    // SAFETY: it only takes a number. After this glibc no longer changes the limit by itself.
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 64 * 1024) };
 }
 
-/// The shell of the account that this runs as. None if the system knows no such account, as in a container that was given a number.
+/// The shell of the account that this runs as. None if the system has no such account, as in a container that runs as
+/// some number.
 #[must_use]
 pub fn account_shell() -> Option<OsString> {
     let mut room = vec![0; 16 * 1024];
     let mut account = MaybeUninit::<libc::passwd>::uninit();
     let mut found = ptr::null_mut();
-    // SAFETY: it only answers with a number.
+    // SAFETY: it only returns a number.
     let user = unsafe { libc::getuid() };
-    // SAFETY: there's room for the account, and as much for its texts as it's told.
+    // SAFETY: there's room for the account, and for its texts as much as the length says.
     let failed = unsafe { libc::getpwuid_r(user, account.as_mut_ptr(), room.as_mut_ptr(), room.len(), &raw mut found) };
     if failed != 0 || found.is_null() {
         return None;
     }
-    // SAFETY: it was found, so all of it was written.
+    // SAFETY: it was found, so all of it is initialized.
     let shell = unsafe { account.assume_init() }.pw_shell;
     if shell.is_null() {
         return None;
     }
-    // SAFETY: it's a text with an end, in `room`, which is still there.
+    // SAFETY: it ends in a zero, and is in `room`, which still exists.
     let shell = unsafe { CStr::from_ptr(shell) };
     Some(OsStr::from_bytes(shell.to_bytes()).to_owned())
 }
 
-/// Whether a terminal gives each key as it comes, and leaves it to the program to show it, and that program has read
-/// all that came. If nobody can tell how much it has yet to read, it isn't so.
+/// Whether a program reads this terminal key by key and shows them itself, and has read all that came. False if it
+/// can't be found out how much is unread.
 fn takes_keys_from(terminal: &File) -> bool {
     let mut unread: libc::c_int = 0;
     // SAFETY: the file is open, and it writes one number where there's room for it.
@@ -106,7 +108,7 @@ fn takes_keys_from(terminal: &File) -> bool {
     if unsafe { libc::tcgetattr(terminal.as_raw_fd(), modes.as_mut_ptr()) } == -1 {
         return false;
     }
-    // SAFETY: it didn't fail, so all of it was written.
+    // SAFETY: it didn't fail, so all of it is initialized.
     let modes = unsafe { modes.assume_init() };
     modes.c_lflag & (libc::ICANON | libc::ECHO) == 0
 }
@@ -125,7 +127,6 @@ mod tests {
 
     use super::*;
 
-    /// As a shell at its prompt has it, with a line pasted that it has yet to read.
     #[test]
     fn the_shell_of_the_account_is_the_one_that_the_system_says() {
         let line = "if [ $(uname) = Darwin ]; then id -P; else getent passwd $(id -u); fi";
@@ -139,24 +140,24 @@ mod tests {
         use std::{io::Read as _, io::Write as _, os::fd::FromRawFd as _};
 
         let (mut controller, mut terminal) = (0, 0);
-        // SAFETY: it writes the two numbers, and takes nothing else.
+        // SAFETY: it writes the two numbers, and the other pointers may be null.
         let opened = unsafe {
             libc::openpty(&raw mut controller, &raw mut terminal, ptr::null_mut(), ptr::null_mut(), ptr::null_mut())
         };
         assert_eq!(opened, 0);
-        // SAFETY: it's open, and nothing else has it.
+        // SAFETY: it's open, and nothing else owns it.
         let mut controller = unsafe { File::from_raw_fd(controller) };
-        // SAFETY: the same.
+        // SAFETY: as above.
         let mut terminal = unsafe { File::from_raw_fd(terminal) };
         assert!(!takes_keys_from(&terminal), "it gives whole lines");
         let mut modes = MaybeUninit::<libc::termios>::uninit();
         // SAFETY: the file is open, and there's room for what it writes.
         assert_eq!(unsafe { libc::tcgetattr(terminal.as_raw_fd(), modes.as_mut_ptr()) }, 0);
-        // SAFETY: it didn't fail, so all of it was written.
+        // SAFETY: it didn't fail, so all of it is initialized.
         let mut modes = unsafe { modes.assume_init() };
-        // SAFETY: it only changes what's here.
+        // SAFETY: it only changes this struct.
         unsafe { libc::cfmakeraw(&raw mut modes) };
-        // SAFETY: the file is open, and it only reads what's here.
+        // SAFETY: the file is open, and it only reads this struct.
         assert_eq!(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSANOW, &raw const modes) }, 0);
         assert!(takes_keys_from(&terminal));
         controller.write_all(b"ls\r").unwrap();
@@ -177,7 +178,7 @@ mod tests {
         let place = env::temp_dir().join(format!("sofya-kernel-ç-{}", std::process::id()));
         fs::create_dir(&place).unwrap();
         let mut sleep = Command::new("/bin/sleep").arg("100").current_dir(&place).spawn().unwrap();
-        // Its parent has those of other tests too.
+        // This process also has the children of other tests.
         let mut shell = Command::new("/bin/sh");
         shell.args(["-c", "sleep 100 & echo $!; read -r line; kill $!"]);
         let mut shell = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -188,9 +189,9 @@ mod tests {
         shell.wait().unwrap();
         assert_eq!(cwd(sleep.id()), Some(place.canonicalize().unwrap()));
         assert_eq!(child(sleep.id()).unwrap(), None);
-        let age = began(sleep.id()).unwrap().elapsed().unwrap_or_default(); // a Linux may say a moment that's to come
+        let age = began(sleep.id()).unwrap().elapsed().unwrap_or_default(); // on Linux it may be slightly in the future
         assert!(age < Duration::from_secs(60), "{age:?}");
-        let file = fs::canonicalize("/bin/sleep").unwrap(); // which may be a link
+        let file = fs::canonicalize("/bin/sleep").unwrap(); // it may be a link
         assert_eq!(program(sleep.id()), Some(file));
         sleep.kill().unwrap();
         sleep.wait().unwrap();
@@ -211,7 +212,7 @@ mod tests {
         let folder = env::temp_dir().join(format!("sofya-changes-{}", std::process::id()));
         fs::create_dir(&folder).unwrap();
         let changes = Changes::of(&folder).unwrap();
-        fs::write(folder.join("before"), "").unwrap(); // and before anyone waits
+        fs::write(folder.join("before"), "").unwrap(); // before anyone waits
         let (tell, told) = mpsc::channel();
         thread::spawn(move || while changes.wait().is_ok() && tell.send(()).is_ok() {});
         told.recv_timeout(SOON).unwrap();

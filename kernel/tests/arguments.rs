@@ -1,5 +1,5 @@
-//! What a program was started with, read from outside. It has a process of its own, since the tests beside
-//! the code look for their only child.
+//! The arguments of a program, read from outside. This test has a process of its own, since those beside the code look
+//! for their only child.
 
 use std::{
     io::Read,
@@ -14,7 +14,7 @@ fn arguments_are_the_ones_that_were_given() {
     let mut shell = Command::new("/bin/sh");
     let shell = shell.args(given).env("SECRET", "hunter2").stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut shell = shell.spawn().expect("it starts");
-    // On Linux a program that's just taking the place of the one before has none for a moment.
+    // On Linux, a program has no arguments for a moment while it replaces another in the same process.
     shell.stdout.take().expect("it's piped").read_exact(&mut [0]).expect("it's there");
     let found = arguments(shell.id()).expect("it's ours");
     assert_eq!(found[0], "/bin/sh");

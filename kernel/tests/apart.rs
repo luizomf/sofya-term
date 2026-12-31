@@ -1,5 +1,5 @@
-//! Programs that start with nothing of what is open here. These have a process of their own: beside other tests, one that starts
-//! a program out of turn would have a copy of what they open.
+//! Programs don't get what is open here. These tests have a process of their own, since another test that starts a
+//! program in its own way would give it a copy of what they open.
 
 use std::{
     env, fs,
@@ -16,7 +16,7 @@ use std::{
 
 use sofya_kernel::{accept, alone, connect, output, pair, start};
 
-/// Each of these is over at once, though programs start all the time.
+/// Whether each of these ends at once, though programs start all the time.
 fn are_over(make: impl Fn() -> (UnixStream, UnixStream)) {
     let starts = [(); 2].map(|()| {
         thread::spawn(|| {
@@ -29,7 +29,7 @@ fn are_over(make: impl Fn() -> (UnixStream, UnixStream)) {
         let (mut end, other) = make();
         end.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         drop(other);
-        heard = end.read_to_end(&mut vec![]).is_ok_and(|read| read == 0); // a signal may cut one read short
+        heard = end.read_to_end(&mut vec![]).is_ok_and(|read| read == 0); // a signal may interrupt a read
     }
     for mut sleep in starts.into_iter().flat_map(|starts| starts.join().unwrap()) {
         sleep.kill().unwrap();
@@ -38,20 +38,20 @@ fn are_over(make: impl Fn() -> (UnixStream, UnixStream)) {
     assert!(heard);
 }
 
-/// On a Mac, with `UnixStream::pair` and `Command::spawn`, a `sleep` has the other end of some of these.
+/// On a Mac, with `UnixStream::pair` and `Command::spawn`, some of these would stay open in a `sleep`.
 #[test]
 fn whoever_waits_for_an_end_waits_for_no_program_that_started_meanwhile() {
     are_over(|| pair().unwrap());
 }
 
-/// The same, with `UnixListener::accept` or `UnixStream::connect`. The end that waits is made as those are: to wait for its turn
-/// would leave the other with no program that starts beside it.
+/// The same for `UnixListener::accept` and `UnixStream::connect`. The end that waits is made with those: if it took its
+/// turn, no program would start while the other end is made.
 #[test]
 fn neither_side_of_a_door_waits_for_a_program_that_started_meanwhile() {
     let door = env::temp_dir().join(format!("sofya-door-{}", std::process::id()));
     let listener = UnixListener::bind(&door).unwrap();
     are_over(|| (UnixStream::connect(&door).unwrap(), accept(&listener).unwrap()));
-    listener.set_nonblocking(false).unwrap(); // or on a Mac what it lets in has no patience either
+    listener.set_nonblocking(false).unwrap(); // or on a Mac the accepted ones wouldn't block either
     are_over(|| {
         let outside = connect(&door).unwrap();
         (listener.accept().unwrap().0, outside)
@@ -59,7 +59,7 @@ fn neither_side_of_a_door_waits_for_a_program_that_started_meanwhile() {
     fs::remove_file(door).unwrap();
 }
 
-/// On Linux, without the turn, some of these can't run: the file is busy.
+/// On Linux some of these would fail without `alone`, since the file is busy.
 #[test]
 fn what_was_just_written_runs_though_others_start_meanwhile() {
     let path = env::temp_dir().join(format!("sofya-written-{}", std::process::id()));
@@ -82,7 +82,7 @@ fn what_was_just_written_runs_though_others_start_meanwhile() {
         fs::write(&path, "#!/bin/sh\n").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         drop(turn);
-        ran = Command::new(&path).output().map(drop); // as a program of others does, which knows of no turn
+        ran = Command::new(&path).output().map(drop); // as a program of somebody else would, without `start`
     }
     starts.join().unwrap();
     fs::remove_file(&path).unwrap();

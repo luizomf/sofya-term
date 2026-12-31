@@ -1,10 +1,10 @@
-//! Programs that start with nothing of what's open here.
+//! Starts programs without giving them the files that are open here.
 //!
-//! Whatever Rust opens closes by itself in a program that starts. But a Mac makes a socket or a pipe first, and only then can be told
-//! that of it. A program that another thread starts between the two gets it, and keeps it for as long as it runs: a port
-//! that was let go of still answers, and whoever waits for the end of a pipe waits for that program too.
+//! What Rust opens is marked to close by itself in a program that starts. But a Mac makes a socket or a pipe first, and
+//! can only mark it after that. If another thread starts a program between the two, that has a copy for as long as it
+//! runs. Then a closed port still answers, and whoever waits for the end of a pipe also waits for that program.
 //!
-//! On any system one that is only starting has a copy of all that's open, for some milliseconds.
+//! And on any system, a program that is only starting has a copy of everything for some milliseconds.
 
 use std::{
     io,
@@ -17,16 +17,16 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-/// No program starts by `start` until this goes, and none is half way there with a copy of what's open.
+/// While somebody holds this, `start` starts no program, and none is half started with a copy of what is open.
 ///
-/// It's for as long as it takes to make a socket or a pipe, or to close one that nobody may find open after that, and no longer.
-/// To write a program that runs next, too: Linux runs none that somebody has open for writing.
+/// Hold it only for as long as it takes to make a socket or a pipe, or to close one that nobody may find open after
+/// that. Also to write a program that runs next, since Linux doesn't run a file that somebody has open for writing.
 pub fn alone() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts it, and makes the pipes that it asks for, with no other between them.
+/// Starts a program, and makes the pipes that it asks for, with no other start in between.
 ///
 /// # Errors
 /// As `Command::spawn`.
@@ -35,7 +35,7 @@ pub fn start(program: &mut Command) -> io::Result<Child> {
     program.spawn()
 }
 
-/// Runs it to its end, with nothing to read, and returns what it said.
+/// Runs a program to its end, with no input, and returns what it printed.
 ///
 /// # Errors
 /// As `Command::output`.
@@ -43,7 +43,7 @@ pub fn output(program: &mut Command) -> io::Result<Output> {
     start(program.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?.wait_with_output()
 }
 
-/// Two ends that no program gets by accident.
+/// As `UnixStream::pair`, but no program gets a copy by accident.
 ///
 /// # Errors
 /// As `UnixStream::pair`.
@@ -52,27 +52,28 @@ pub fn pair() -> io::Result<(UnixStream, UnixStream)> {
     UnixStream::pair()
 }
 
-/// To whoever listens there, by a stream that no program gets by accident.
+/// As `UnixStream::connect`, but no program gets a copy by accident.
 ///
 /// # Errors
 /// As `UnixStream::connect`.
 pub fn connect(to: &Path) -> io::Result<UnixStream> {
-    // Linux makes it so from the first, and waits here for as long as whoever listens hangs. A Mac never waits.
+    // Linux marks a socket as it makes it, and waits here for as long as the listener hangs. A Mac never waits.
     let _turn = cfg!(target_os = "macos").then(alone);
     UnixStream::connect(to)
 }
 
-/// Waits for whoever comes next, and lets them in by a stream that no program gets by accident. From then on the listener
-/// itself never waits.
+/// As `UnixListener::accept`, but no program gets a copy by accident. After this the listener itself never blocks.
 ///
 /// # Errors
 /// As `UnixListener::accept`.
 pub fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
-    // Whoever knocked may have left by the time that they are let in, and until another came no program could start.
+    // Whoever connected may be gone before they're accepted. A listener that blocks would then keep all programs from
+    // starting until somebody else came.
     listener.set_nonblocking(true)?;
     loop {
         let mut waiting = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: it's one, as it's told, and lives until this returns. If it fails the listener says why.
+        // SAFETY: this is one struct, as the count says, and it lives until this returns. If it fails, the listener
+        // says why.
         unsafe { libc::poll(&raw mut waiting, 1, -1) };
         let turn = alone();
         let came = listener.accept();
@@ -81,7 +82,7 @@ pub fn accept(listener: &UnixListener) -> io::Result<UnixStream> {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             came => {
                 let (stream, _) = came?;
-                stream.set_nonblocking(false)?; // on a Mac it's as the listener is
+                stream.set_nonblocking(false)?; // on a Mac it's like the listener
                 return Ok(stream);
             }
         }

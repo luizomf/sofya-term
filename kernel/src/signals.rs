@@ -1,4 +1,4 @@
-//! Signals as something to wait for, beside a terminal and a socket.
+//! Signals as something to wait for, together with a terminal and a socket.
 
 use std::{
     io::{ErrorKind, Read as _, Result},
@@ -9,25 +9,24 @@ use std::{
     sync::atomic::{AtomicI32, Ordering},
 };
 
-/// Where `note` writes. It stays open until the process ends, since a signal may come at any moment.
+/// Where `note` writes. It stays open until the process ends, since a signal may come at any time.
 static TELL: AtomicI32 = AtomicI32::new(-1);
 
-/// What came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
-    /// The terminal has another size.
     Resized,
-    /// The process goes on, after it was stopped.
+    /// The process was stopped, and goes on.
     Continued,
-    /// Somebody wants the process to end, by this one.
+    /// Somebody wants the process to end, by this signal.
     End(i32),
 }
 
-/// Those that came since they were last taken.
+/// The signals that came since they were last taken.
 pub struct Signals(UnixStream);
 
 impl Signals {
-    /// Hears them from now on, and they do nothing by themselves any more. It's for the whole process, once.
+    /// Begins to collect signals, which no longer do anything by themselves. This is for the whole process, and works
+    /// once.
     ///
     /// # Errors
     /// When the system has no room for one more socket.
@@ -37,7 +36,7 @@ impl Signals {
         told.set_nonblocking(true)?;
         TELL.store(tell.into_raw_fd(), Ordering::SeqCst);
         for signal in [libc::SIGWINCH, libc::SIGCONT, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
-            // SAFETY: `note` only does what's allowed at any moment, and lasts as long as the process.
+            // SAFETY: `note` only does what is allowed in a signal handler, and exists as long as the process.
             unsafe { libc::signal(signal, note as *const () as libc::sighandler_t) };
         }
         Ok(Self(told))
@@ -71,11 +70,11 @@ const fn named(signal: i32) -> Signal {
     }
 }
 
-/// Runs in the middle of anything else. A write that does well leaves `errno` as it was, and this one only fails
-/// with thousands of signals that nobody took.
+/// This may interrupt anything. A write that succeeds doesn't change `errno`, and this one only fails if thousands of
+/// signals weren't taken.
 extern "C" fn note(signal: libc::c_int) {
     let byte = signal.to_le_bytes();
-    // SAFETY: `write` may be called from a signal, the first byte is there, and the socket is never closed.
+    // SAFETY: a signal handler may call `write`, the first byte exists, and the socket is never closed.
     unsafe { libc::write(TELL.load(Ordering::SeqCst), byte.as_ptr().cast(), 1) };
 }
 
@@ -90,7 +89,7 @@ mod tests {
         let mut signals = Signals::hear().unwrap();
         assert_eq!(signals.take().unwrap(), []);
         for (signal, wanted) in [(libc::SIGWINCH, Signal::Resized), (libc::SIGTERM, Signal::End(libc::SIGTERM))] {
-            // SAFETY: it only sends this process one that it hears.
+            // SAFETY: it only sends this process a signal that it collects.
             unsafe { libc::kill(process::id().cast_signed(), signal) };
             let mut came = vec![];
             while came.is_empty() {

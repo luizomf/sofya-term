@@ -1,4 +1,4 @@
-//! What the system tells, by a name of our own.
+//! Messages of the system, with a name of our own.
 #![cfg(target_os = "macos")]
 
 use std::{ffi::CString, process::Command};

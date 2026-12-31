@@ -12,7 +12,7 @@ publish.workspace = true
 libc.workspace = true
 pty-process.workspace = true
 
-# Unsafe code stays in crates like this one, so that the others go on without any.
+# Unsafe code is only allowed in small crates like this one.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

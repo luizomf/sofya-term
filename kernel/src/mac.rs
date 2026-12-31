@@ -1,5 +1,3 @@
-//! The questions as macOS takes them.
-
 use std::{
     ffi::{CStr, OsString, c_char, c_int},
     fs::File,
@@ -14,53 +12,53 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// The PID of a child of a process that still runs, or None if it has none.
+/// The PID of a running child of a process, or None if it has none.
 ///
 /// # Errors
-/// When nobody can tell now.
+/// When this can't be found out now.
 pub fn child(pid: u32) -> io::Result<Option<u32>> {
     let mut found = [0; 16];
     children(pid, &mut found)?;
     Ok(found.into_iter().find(|child| *child > 0).and_then(|child| child.try_into().ok()))
 }
 
-/// As many as there's room for. The rest of it stays as it was.
+/// Finds as many as there's room for. The rest of `found` doesn't change.
 fn children(pid: u32, found: &mut [c_int]) -> io::Result<()> {
     let pid = pid.try_into().map_err(io::Error::other)?;
     let room = c_int::try_from(size_of_val(found)).map_err(io::Error::other)?;
-    // It returns 0 both when there's none and when it failed, and only `errno` tells which.
-    // SAFETY: it's this thread's own, and always there.
+    // It returns 0 both if there's none and if it failed, and only `errno` tells which. SAFETY: it's this thread's own,
+    // and always exists.
     let errno = unsafe { libc::__error() };
     // SAFETY: as above.
     unsafe { *errno = 0 };
-    // SAFETY: it writes no more than the room there is.
+    // SAFETY: it writes no more than there's room for.
     let written = unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), room) };
     let error = io::Error::last_os_error();
     if written > 0 || [Some(0), Some(libc::ESRCH)].contains(&error.raw_os_error()) { Ok(()) } else { Err(error) }
 }
 
-/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
+/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees and types to.
 #[must_use]
 pub fn foreground(pid: u32) -> Option<u32> {
     let group = about(pid)?.e_tpgid;
-    (group != 0).then_some(group) // the first of a group gives it its number
+    (group != 0).then_some(group) // a group has the number of its first process, which is never 0
 }
 
-/// Of a process of this user.
+/// Only for a process of this user.
 fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
     let mut about = MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = c_int::try_from(size_of_val(&about)).ok()?;
-    // SAFETY: it writes no more than the size of what it's asked for.
+    // SAFETY: it writes no more than the size says.
     let written =
         unsafe { libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDTBSDINFO, 0, about.as_mut_ptr().cast(), size) };
     if written != size {
         return None;
     }
-    // SAFETY: all of it was written, and it's numbers, for which any bits will do.
+    // SAFETY: all of it was written, and any bits are valid for its numbers.
     Some(unsafe { about.assume_init() })
 }
 
-/// When a process of this user began.
+/// Only for a process of this user.
 #[must_use]
 pub fn began(pid: u32) -> Option<SystemTime> {
     let about = about(pid)?;
@@ -68,18 +66,18 @@ pub fn began(pid: u32) -> Option<SystemTime> {
     UNIX_EPOCH.checked_add(since)
 }
 
-/// The processes that have the same terminal as this one, which is one of them.
+/// The processes on the same terminal as this one, which is included.
 ///
-/// They're of any user, and whoever started them. Not all if there are more than 64, and none if it has no terminal or isn't of this user.
+/// They may be of any user, and started by anyone. At most 64. Empty if it has no terminal, or isn't of this user.
 #[must_use]
 pub fn beside(pid: u32) -> Vec<u32> {
-    /// By their terminal (`PROC_TTY_ONLY`).
+    /// `PROC_TTY_ONLY`: all processes of a terminal.
     const OF_TERMINAL: u32 = 3;
     let mut found: [c_int; 64] = [0; 64];
     let (Some(about), Ok(room)) = (about(pid), c_int::try_from(size_of_val(&found))) else { return vec![] };
-    // SAFETY: it writes no more than the room there is.
+    // SAFETY: it writes no more than there's room for.
     unsafe { libc::proc_listpids(OF_TERMINAL, about.e_tdev, found.as_mut_ptr().cast(), room) };
-    // As in `child`, those it didn't fill are 0.
+    // As in `child`, unused places are 0.
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
 }
 
@@ -92,7 +90,7 @@ pub fn terminal(pid: u32) -> Option<PathBuf> {
     let device = libc::dev_t::from_ne_bytes(about(pid)?.e_tdev.to_ne_bytes());
     let mut name = [0_u8; 64];
     let room = c_int::try_from(name.len()).ok()?;
-    // SAFETY: it writes no more than the room there is.
+    // SAFETY: it writes no more than there's room for.
     let found = unsafe { devname_r(device, libc::S_IFCHR, name.as_mut_ptr().cast(), room) };
     if found.is_null() {
         return None;
@@ -101,57 +99,57 @@ pub fn terminal(pid: u32) -> Option<PathBuf> {
     Some(Path::new("/dev").join(name))
 }
 
-/// Whether whoever reads the terminal of a process of this user takes each key as it comes, and shows it by itself.
+/// Whether the program that reads the terminal of a process of this user takes each key as it comes, and shows it by
+/// itself.
 ///
-/// That's how a shell has it while a line is typed at its prompt, and not while it runs one.
+/// A shell does so while a line is typed at its prompt, but not while it runs one.
 #[must_use]
 pub fn takes_keys(pid: u32) -> bool {
-    // Or it could become the terminal of this program, or wait for a line that isn't there.
+    // Otherwise it could become the terminal of this program, or this could block until a line comes.
     let options = libc::O_NOCTTY | libc::O_NONBLOCK;
     let open = |terminal| File::options().read(true).custom_flags(options).open(terminal).ok();
     terminal(pid).and_then(open).is_some_and(|terminal| crate::takes_keys_from(&terminal))
 }
 
-/// The processes of a process group.
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
     let mut found: [c_int; 64] = [0; 64];
     let (Ok(group), Ok(room)) = (c_int::try_from(group), c_int::try_from(size_of_val(&found))) else { return vec![] };
-    // SAFETY: it writes no more than the room there is.
+    // SAFETY: it writes no more than there's room for.
     unsafe { libc::proc_listpgrppids(group, found.as_mut_ptr().cast(), room) };
-    // As in `child`, those it didn't fill are 0.
+    // As in `child`, unused places are 0.
     found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
 }
 
-/// Whether all processes of a process group ended, though their numbers may still be there. launchd leaves none of those
-/// that lost their parent, so whoever asks the kernel for the group knows already.
+/// Whether all processes of a process group have ended, even if their numbers still exist. launchd waits for all
+/// orphans, so here the kernel's own answer for the group is enough.
 #[must_use]
 pub const fn all_ended(_group: u32) -> bool {
     false
 }
 
-/// The process at the other end of a socket of this machine, as it was when it connected.
+/// The process at the other end of a socket of this machine, as of when it connected.
 #[must_use]
 pub fn peer(stream: &UnixStream) -> Option<u32> {
     let mut peer: libc::pid_t = 0;
     let mut size = libc::socklen_t::try_from(size_of_val(&peer)).ok()?;
     let to = (&raw mut peer).cast();
-    // SAFETY: the socket is open, and there's room for the number, of the size that it's told.
+    // SAFETY: the socket is open, and there's room for the number, as the size says.
     let failed =
         unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, to, &raw mut size) };
     if failed == 0 { peer.try_into().ok().filter(|peer| *peer != 0) } else { None }
 }
 
-/// The arguments (`argv`) that a process of this user was started with, its own name first, each part as it
-/// was given: what `ps` prints doesn't say where one ends.
+/// The arguments (`argv`) of a process of this user, with its name first. `ps` can't be used, since it doesn't show
+/// where one ends.
 #[must_use]
 pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
     let mut question = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid.try_into().ok()?];
-    // SAFETY: it only answers with a number: how long all the arguments of a program may be.
+    // SAFETY: it only returns a number: the most bytes that the arguments of a program may take.
     let most = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
     let mut answer = vec![0_u8; usize::try_from(most).ok()?];
     let mut size = answer.len();
-    // SAFETY: the question has three parts, `size` is how much there's room for, and nothing is set.
+    // SAFETY: the question has three parts, `size` is how much there's room for, and nothing is changed in the system.
     let failed = unsafe {
         libc::sysctl(question.as_mut_ptr(), 3, answer.as_mut_ptr().cast(), &raw mut size, ptr::null_mut(), 0)
     };
@@ -159,8 +157,8 @@ pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
     if failed == 0 { split_arguments(&answer) } else { None }
 }
 
-/// How many there are, the file that runs, as many nulls as it takes to align what follows, and then the
-/// arguments. After them comes the environment, which is nobody's business.
+/// The answer has the number of arguments, the path of the program, zeros up to an aligned address, and then the
+/// arguments. After those comes the environment, which nobody asked for.
 fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
     let (count, rest) = answer.split_first_chunk()?;
     let count = usize::try_from(c_int::from_ne_bytes(*count)).ok()?;
@@ -171,48 +169,47 @@ fn split_arguments(answer: &[u8]) -> Option<Vec<OsString>> {
     (arguments.len() == count).then_some(arguments)
 }
 
-/// The path of the executable that a process runs.
 #[must_use]
 pub fn program(pid: u32) -> Option<PathBuf> {
     let mut path = vec![0_u8; usize::try_from(libc::PROC_PIDPATHINFO_MAXSIZE).ok()?];
     let room = u32::try_from(path.len()).ok()?;
-    // SAFETY: it writes no more than the room there is.
+    // SAFETY: it writes no more than there's room for.
     let length = unsafe { libc::proc_pidpath(pid.try_into().ok()?, path.as_mut_ptr().cast(), room) };
     path.truncate(usize::try_from(length).ok()?);
     (!path.is_empty()).then(|| OsString::from_vec(path).into())
 }
 
-/// The current working directory of a process of this user.
+/// Only for a process of this user.
 #[must_use]
 pub fn cwd(pid: u32) -> Option<PathBuf> {
     let mut places = MaybeUninit::<libc::proc_vnodepathinfo>::uninit();
     let size = c_int::try_from(size_of_val(&places)).ok()?;
-    // SAFETY: it writes no more than the size of what it's asked for.
+    // SAFETY: it writes no more than the size says.
     let written = unsafe {
         libc::proc_pidinfo(pid.try_into().ok()?, libc::PROC_PIDVNODEPATHINFO, 0, places.as_mut_ptr().cast(), size)
     };
     if written != size {
         return None;
     }
-    // SAFETY: all of it was written, and it's numbers, for which any bits will do.
+    // SAFETY: all of it was written, and any bits are valid for its numbers.
     let places = unsafe { places.assume_init() };
     let path = places.pvi_cdir.vip_path.as_flattened().iter().map(|byte| byte.to_ne_bytes()[0]);
     let path: Vec<u8> = path.take_while(|byte| *byte != 0).collect();
     (!path.is_empty()).then(|| OsString::from_vec(path).into())
 }
 
-/// Has what was written to this file reach the disk before anything that's written later, to any file. It
-/// doesn't wait for the disk, as `File::sync_all` does.
+/// Makes sure that this file is on the disk before anything that is written later, to any file. This doesn't wait for
+/// the disk, as `File::sync_all` does.
 ///
 /// # Errors
 /// When the disk refuses.
 pub fn write_before(file: &File) -> io::Result<()> {
-    // SAFETY: the file is open, and nothing else is given.
+    // SAFETY: the file is open, and this takes no argument.
     let failed = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) } == -1;
-    if failed { file.sync_all() } else { Ok(()) } // not every disk can
+    if failed { file.sync_all() } else { Ok(()) } // not all disks can do this
 }
 
-/// What happens to the files of a folder: that some come or go, and not what's written in them.
+/// Tells when files come to a folder or go, but not when their contents change.
 #[derive(Debug)]
 pub struct Changes {
     queue: OwnedFd,
@@ -221,10 +218,10 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// From now on.
+    /// Begins to watch.
     ///
     /// # Errors
-    /// When there's no such folder, or no more files may be open.
+    /// When there's no such folder, or no more files can be opened.
     pub fn of(folder: &Path) -> io::Result<Self> {
         let folder = File::open(folder)?;
         // SAFETY: it only returns a number.
@@ -232,7 +229,7 @@ impl Changes {
         if queue == -1 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: it was opened above, and nobody else has it.
+        // SAFETY: it was opened above, and nothing else owns it.
         let queue = unsafe { OwnedFd::from_raw_fd(queue) };
         let wanted = libc::kevent {
             ident: usize::try_from(folder.as_raw_fd()).map_err(io::Error::other)?,
@@ -242,19 +239,19 @@ impl Changes {
             data: 0,
             udata: ptr::null_mut(),
         };
-        // SAFETY: there's one event to add, no room for any to come out, and no time to wait.
+        // SAFETY: this adds one event, gives no room for others, and doesn't wait.
         let failed = unsafe { libc::kevent(queue.as_raw_fd(), &raw const wanted, 1, ptr::null_mut(), 0, ptr::null()) };
         if failed == -1 { Err(io::Error::last_os_error()) } else { Ok(Self { queue, _folder: folder }) }
     }
 
-    /// Waits for the next one. Many that come together count as one.
+    /// Waits for the next change. Many at once count as one.
     ///
     /// # Errors
-    /// When the system has a reason not to tell, which it never gave.
+    /// When the system can't tell any more, which hasn't happened yet.
     pub fn wait(&self) -> io::Result<()> {
         let mut event = MaybeUninit::<libc::kevent>::uninit();
         loop {
-            // SAFETY: there's room for the one event that it may write, which nobody reads.
+            // SAFETY: there's room for the one event that it may write.
             let found =
                 unsafe { libc::kevent(self.queue.as_raw_fd(), ptr::null(), 0, event.as_mut_ptr(), 1, ptr::null()) };
             if found != -1 {
@@ -273,15 +270,15 @@ unsafe extern "C" {
     fn notify_register_file_descriptor(name: *const c_char, fd: *mut c_int, flags: c_int, token: *mut c_int) -> u32;
 }
 
-/// What programs of the system tell to whoever wants to know, by a name.
+/// Messages of the system, by their name, for those that subscribe to them.
 #[derive(Debug)]
 pub struct Notices(File);
 
 impl Notices {
-    /// The network is another, or came back.
+    /// The network has changed or came back.
     pub const NETWORK: &CStr = c"com.apple.system.config.network_change";
 
-    /// From now on.
+    /// Begins to listen.
     ///
     /// # Errors
     /// When the system has no room for one more.
@@ -292,14 +289,14 @@ impl Notices {
         if status != 0 || file == -1 {
             return Err(io::Error::other(format!("notify: status {status}")));
         }
-        // SAFETY: it was opened above, and nobody else has it.
+        // SAFETY: it was opened above, and nothing else owns it.
         Ok(Self(unsafe { File::from_raw_fd(file) }))
     }
 
-    /// Waits for the next one.
+    /// Waits for the next message.
     ///
     /// # Errors
-    /// When there won't be any more.
+    /// When no more will come.
     pub fn wait(&mut self) -> io::Result<()> {
         self.0.read_exact(&mut [0; size_of::<c_int>()])
     }
@@ -309,7 +306,7 @@ impl Notices {
 mod tests {
     use super::*;
 
-    /// That there's no child is why a shell may be ended.
+    /// A shell may be ended because it has no child.
     #[test]
     fn a_failure_is_not_taken_for_no_child() {
         let own = std::process::id();

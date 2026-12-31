@@ -1,4 +1,4 @@
-//! The questions as Linux takes them: all of it is in `/proc`.
+//! The same questions as in `mac.rs`, for Linux, where `/proc` has all of it.
 
 use std::{
     cell::RefCell,
@@ -19,20 +19,19 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// What the number of any terminal in `/dev/pts` begins with.
+/// The major number of the terminals in `/dev/pts`.
 const PTS: u32 = 136;
 
-/// What's in the `stat` of a process, as far as anyone asks.
+/// The parts of `/proc/PID/stat` that are needed here.
 struct Stat {
-    /// Only its number is left, for its parent to hear how it ended.
+    /// A zombie: it only waits for its parent to ask how it ended.
     ended: bool,
     parent: u32,
     group: u32,
-    /// Its number.
     terminal: Option<i32>,
-    /// Of its terminal.
+    /// The foreground process group of its terminal.
     foreground: Option<u32>,
-    /// In ticks of the clock since the machine did.
+    /// In clock ticks since the machine started.
     began: u64,
 }
 
@@ -40,41 +39,41 @@ fn stat(pid: u32) -> Option<Stat> {
     look(pid).ok().flatten()
 }
 
-/// The same, or why nobody can tell now, as when this program has no files left to open. None of one that's gone, or is not for
-/// this user to see.
+/// The same, or an error if it can't be found out now, as when this program can open no more files. None if the process
+/// is gone, or this user may not see it.
 fn look(pid: u32) -> io::Result<Option<Stat>> {
     match fs::read(format!("/proc/{pid}/stat")) {
         Err(error) if [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied].contains(&error.kind()) => Ok(None),
-        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(None), // it left while this read it
-        // The kernel cuts a long name after so many bytes, which may leave half a letter.
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(None), // it ended while this read it
+        // The kernel cuts long names at a number of bytes, which may be in the middle of a letter.
         stat => Ok(parse(&String::from_utf8_lossy(&stat?))),
     }
 }
 
-/// The second part is a name in parentheses, which may have some of its own, and spaces.
+/// The second part is a name in parentheses, which may itself have parentheses and spaces.
 fn parse(stat: &str) -> Option<Stat> {
     let mut rest = stat.rsplit_once(')')?.1.split_whitespace();
     let ended = matches!(rest.next()?, "Z" | "X");
     let parent = rest.next()?.parse().ok()?;
     let group = rest.next()?.parse().ok()?;
-    let terminal = rest.nth(1)?.parse().ok().filter(|terminal| *terminal != 0); // past its session
+    let terminal = rest.nth(1)?.parse().ok().filter(|terminal| *terminal != 0); // after its session
     let foreground = rest.next()?.parse().ok().filter(|group| *group > 0);
     let began = rest.nth(13)?.parse().ok()?;
     Some(Stat { ended, parent, group, terminal, foreground, began })
 }
 
-/// When a process began, to a second or so. None once it ended, though its number may still be there: see `all_ended`.
+/// When a process began, to about a second. None if it has ended, even if its number still exists: see `all_ended`.
 #[must_use]
 pub fn began(pid: u32) -> Option<SystemTime> {
     let ticks = stat(pid).filter(|stat| !stat.ended)?.began;
-    // SAFETY: it only answers with a number.
+    // SAFETY: it only returns a number.
     let in_a_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     let machine = fs::read_to_string("/proc/stat").ok()?;
     let machine: u64 = machine.lines().find_map(|line| line.strip_prefix("btime "))?.trim().parse().ok()?;
     UNIX_EPOCH.checked_add(Duration::from_secs(machine + ticks.checked_div(in_a_second)?))
 }
 
-/// All that run, the oldest first unless the numbers began again.
+/// All processes, the oldest first, unless the numbers have started over.
 fn processes() -> io::Result<Vec<u32>> {
     let entries = fs::read_dir("/proc")?.collect::<io::Result<Vec<_>>>()?;
     let mut found: Vec<_> = entries.iter().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect();
@@ -82,7 +81,7 @@ fn processes() -> io::Result<Vec<u32>> {
     Ok(found)
 }
 
-/// Those of them of which this is so. An error if that can't be told of one, since it could be so.
+/// All processes for which this is so. An error if one can't be looked at, since it could be one of them.
 fn those(is_so: impl Fn(Stat) -> bool) -> io::Result<Vec<u32>> {
     let mut found = processes()?;
     let mut trouble = Ok(());
@@ -96,70 +95,71 @@ fn those(is_so: impl Fn(Stat) -> bool) -> io::Result<Vec<u32>> {
     trouble.map(|()| found)
 }
 
-/// The PID of a child of a process that still runs, or None if it has none.
+/// The PID of a running child of a process, or None if it has none.
 ///
 /// # Errors
-/// When nobody can tell now.
+/// When this can't be found out now.
 pub fn child(pid: u32) -> io::Result<Option<u32>> {
     Ok(those(|stat| stat.parent == pid)?.first().copied())
 }
 
-/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees, and types to.
+/// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees and types to.
 #[must_use]
 pub fn foreground(pid: u32) -> Option<u32> {
     stat(pid)?.foreground
 }
 
-/// The processes that have the same terminal as this one, which is one of them.
+/// The processes on the same terminal as this one, which is included.
 ///
-/// They're of any user, and whoever started them. None if it has no terminal, or if there may be one that this can't tell of.
+/// They may be of any user, and started by anyone. Empty if it has no terminal, or if one of the processes can't be
+/// looked at.
 #[must_use]
 pub fn beside(pid: u32) -> Vec<u32> {
     let Some(terminal) = stat(pid).and_then(|stat| stat.terminal) else { return vec![] };
     those(|stat| stat.terminal == Some(terminal)).unwrap_or_default()
 }
 
-/// The file of the terminal of a process, such as `/dev/pts/12`. None for one that isn't a window's, as the console.
+/// The file of the terminal of a process, such as `/dev/pts/12`. None if that isn't a window's, as the console.
 #[must_use]
 pub fn terminal(pid: u32) -> Option<PathBuf> {
     let [major, minor] = split(stat(pid)?.terminal?);
     (major == PTS).then(|| format!("/dev/pts/{minor}").into())
 }
 
-/// The two parts of the number of a terminal, as `/proc` has it.
+/// The major and the minor number of a terminal, as `/proc` encodes them.
 const fn split(terminal: i32) -> [u32; 2] {
     let terminal = terminal.cast_unsigned();
     [terminal >> 8 & 0xfff, terminal >> 12 & 0xf_ff00 | terminal & 0xff]
 }
 
-/// Whether whoever reads the terminal of a process of this user takes each key as it comes, and shows it by itself.
+/// Whether the program that reads the terminal of a process of this user takes each key as it comes, and shows it by
+/// itself.
 ///
-/// That's how a shell has it while a line is typed at its prompt, and not while it runs one.
+/// A shell does so while a line is typed at its prompt, but not while it runs one.
 #[must_use]
 pub fn takes_keys(pid: u32) -> bool {
-    // Or it could become the terminal of this program, or wait for a line that isn't there.
+    // Otherwise it could become the terminal of this program, or this could block until a line comes.
     let options = libc::O_NOCTTY | libc::O_NONBLOCK;
     let terminal = File::options().read(true).custom_flags(options).open(format!("/proc/{pid}/fd/0"));
     terminal.is_ok_and(|terminal| crate::takes_keys_from(&terminal))
 }
 
-/// The processes of a process group.
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
     those(|stat| stat.group == group).unwrap_or_default()
 }
 
-/// Whether all processes of a process group ended, though their numbers may still be there. They are for good in a
-/// container whose first process takes no notice of those that lost their parent.
+/// Whether all processes of a process group have ended, even if their numbers still exist. In a container whose first
+/// process never waits for orphans, they do for good.
 ///
-/// It's asked for each key and each thing that's printed, so it remembers one that runs: only when that one is gone does it
-/// look at all the processes of the machine again. They didn't as long as nobody can tell.
+/// This is asked for each key and each output. So it remembers one process that runs, and only looks at all processes
+/// of the machine again once that is gone. False if it can't be found out.
 #[must_use]
 pub fn all_ended(group: u32) -> bool {
     thread_local!(static RUNNING: RefCell<HashMap<u32, u32>> = RefCell::default());
     let runs = |process: &u32| stat(*process).is_some_and(|stat| stat.group == group && !stat.ended);
     RUNNING.with_borrow_mut(|running| {
-        let known = running.remove(&group).unwrap_or(group); // the first of them is mostly there
+        let known = running.remove(&group).unwrap_or(group); // usually the first one still runs
         let all = || those(|stat| stat.group == group && !stat.ended).map(|all| all.first().copied());
         let found = Some(known).filter(runs).map_or_else(all, |known| Ok(Some(known)));
         running.extend(found.as_ref().ok().copied().flatten().map(|process| (group, process)));
@@ -167,32 +167,31 @@ pub fn all_ended(group: u32) -> bool {
     })
 }
 
-/// The process at the other end of a socket of this machine, as it was when it connected.
+/// The process at the other end of a socket of this machine, as of when it connected.
 #[must_use]
 pub fn peer(stream: &UnixStream) -> Option<u32> {
     let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut size = libc::socklen_t::try_from(size_of_val(&peer)).ok()?;
     let to = (&raw mut peer).cast();
-    // SAFETY: the socket is open, and there's room for the three numbers, of the size that it's told.
+    // SAFETY: the socket is open, and there's room for the three numbers, as the size says.
     let failed =
         unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, to, &raw mut size) };
     if failed == 0 { peer.pid.try_into().ok().filter(|peer| *peer != 0) } else { None }
 }
 
-/// The arguments (`argv`) that a process of this user was started with, its own name first.
+/// The arguments (`argv`) of a process of this user, with its name first.
 #[must_use]
 pub fn arguments(pid: u32) -> Option<Vec<OsString>> {
     let said = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    let said = said.strip_suffix(&[0])?; // one that's gone, or of the kernel, says nothing
+    let said = said.strip_suffix(&[0])?; // a process that is gone, or one of the kernel, has none
     Some(said.split(|byte| *byte == 0).map(|one| OsString::from_vec(one.into())).collect())
 }
 
-/// The path of the executable that a process runs.
 #[must_use]
 pub fn program(pid: u32) -> Option<PathBuf> {
     let path = fs::read_link(format!("/proc/{pid}/exe")).ok()?.into_os_string();
     let path = path.as_bytes();
-    // Another took its place on the disk.
+    // The file was replaced since the process began.
     Some(OsStr::from_bytes(path.strip_suffix(b" (deleted)").unwrap_or(path)).into())
 }
 
@@ -202,7 +201,7 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
-/// Has what was written to this file reach the disk before anything that's written later, to any file.
+/// Makes sure that this file is on the disk before anything that is written later, to any file.
 ///
 /// # Errors
 /// When the disk refuses.
@@ -210,12 +209,12 @@ pub fn write_before(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-/// What happens to the files of a folder: that some come or go, and not what's written in them.
+/// Tells when files come to a folder or go, but not when their contents change.
 #[derive(Debug)]
 pub struct Changes(File);
 
 impl Changes {
-    /// From now on.
+    /// Begins to watch.
     ///
     /// # Errors
     /// When there's no such folder, or this user watches too many.
@@ -226,21 +225,21 @@ impl Changes {
         if watch == -1 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: it was opened above, and nobody else has it.
+        // SAFETY: it was opened above, and nothing else owns it.
         let watch = unsafe { File::from_raw_fd(watch) };
         let wanted = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE;
-        // SAFETY: the path ends in null, and lives until this returns.
+        // SAFETY: the path ends in a zero, and lives until this returns.
         let failed = unsafe { libc::inotify_add_watch(watch.as_raw_fd(), folder.as_ptr(), wanted) } == -1;
         if failed { Err(io::Error::last_os_error()) } else { Ok(Self(watch)) }
     }
 
-    /// Waits for the next one. Many that come together count as one.
+    /// Waits for the next change. Many at once count as one.
     ///
     /// # Errors
-    /// When the system has a reason not to tell.
+    /// When the system can't tell any more.
     pub fn wait(&self) -> io::Result<()> {
         loop {
-            // Which files they are is for whoever looks.
+            // Which files changed doesn't matter here.
             match (&self.0).read(&mut [0; 4096]) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 read => return read.map(drop),
@@ -249,20 +248,20 @@ impl Changes {
     }
 }
 
-/// What the kernel tells whoever asked for it.
+/// Messages of the kernel for those that subscribe to them.
 #[derive(Debug)]
 pub struct Notices(File);
 
 impl Notices {
-    /// The network is another, or came back: an address of this machine, or the way out of it.
+    /// The network has changed or came back: an address of this machine, or the way out of it.
     pub const NETWORK: u32 =
         (libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV6_IFADDR | libc::RTMGRP_IPV6_ROUTE)
             as u32;
 
-    /// From now on.
+    /// Begins to listen.
     ///
     /// # Errors
-    /// When the kernel won't tell, as in some containers.
+    /// When the kernel refuses, as in some containers.
     pub fn of(groups: u32) -> io::Result<Self> {
         // SAFETY: it only returns a number.
         let socket =
@@ -270,26 +269,26 @@ impl Notices {
         if socket == -1 {
             return Err(io::Error::last_os_error());
         }
-        // SAFETY: it was opened above, and nobody else has it.
+        // SAFETY: it was opened above, and nothing else owns it.
         let socket = unsafe { File::from_raw_fd(socket) };
-        // SAFETY: zero is a value for each of its numbers, and stands for any address.
+        // SAFETY: zero is valid for each of its numbers, and means any address.
         let mut address: libc::sockaddr_nl = unsafe { mem::zeroed() };
         address.nl_family = u16::try_from(libc::AF_NETLINK).unwrap_or_default();
         address.nl_groups = groups;
         let length = u32::try_from(size_of_val(&address)).unwrap_or_default();
-        // SAFETY: the address lives until this returns, and is as long as it says.
+        // SAFETY: the address lives until this returns, and its length is right.
         let failed = unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), length) } == -1;
         if failed { Err(io::Error::last_os_error()) } else { Ok(Self(socket)) }
     }
 
-    /// Waits for the next one.
+    /// Waits for the next message.
     ///
     /// # Errors
-    /// When there won't be any more.
+    /// When no more will come.
     pub fn wait(&mut self) -> io::Result<()> {
         loop {
             match self.0.read(&mut [0; 8192]) {
-                // More came than there was room for, which is news all the same.
+                // Messages were lost because there was no room, so something has changed.
                 Err(error) if error.raw_os_error() == Some(libc::ENOBUFS) => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 read => return read.map(drop),
@@ -308,7 +307,7 @@ mod tests {
 
     use super::*;
 
-    /// As an orphan in a container where nobody asks how it ended.
+    /// As an orphan in a container where nobody waits for it.
     #[test]
     fn a_group_ended_though_nobody_asked_how() {
         let mut first = Command::new("true").process_group(0).spawn().unwrap();
@@ -327,7 +326,7 @@ mod tests {
         second.wait().unwrap();
     }
 
-    /// Any user of the machine may have one, and to look for a child is to read of them all.
+    /// Any user may have such a process, and finding a child means reading all of them.
     #[test]
     fn one_with_half_a_letter_in_its_name_hides_no_other() {
         let mut shell = Command::new("/bin/sh");
