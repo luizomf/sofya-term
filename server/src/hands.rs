@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use sofya_wire::{Activity, Stop};
 
-use crate::turn::Turn;
+use crate::turn::{Record, Turn};
 
 /// What an agent begins this long after it was opened doesn't come from the line that opened it.
 const CHAT: Duration = Duration::from_mins(1);
@@ -28,19 +28,21 @@ pub struct Hands {
 
 impl Hands {
     /// An Enter is about to go to the program in front. An agent that a person gave something to stays theirs, whatever
-    /// commands give it later. One that works for a command stays so when a person only answers its question.
+    /// commands give it later. One that they only opened is of whoever gives it the first thing to do. One that works
+    /// for a command stays so when a person only answers its question.
     pub fn enter(&mut self, by_hand: bool, turn: &Turn, now: Instant) {
         let is_agent = !turn.reports().is_empty();
         let asks = matches!(turn.activity(now), Activity::Stopped(Stop::Blocked { .. }));
         if by_hand && (self.theirs || !(is_agent && asks)) {
             *self = Self { theirs: true, opening: if is_agent { Opening::Over } else { Opening::Begins } };
-        } else if !by_hand && !is_agent {
+        } else if !by_hand && (!is_agent || matches!(self.opening, Opening::Rests(_))) {
             *self = Self::default();
         }
     }
 
     pub fn follow(&mut self, turn: &Turn, now: Instant) {
-        let rests = turn.activity(now) == Activity::Stopped(Stop::Idle);
+        // By its own word, since the turn may still be in doubt about the line that opened it.
+        let rests = !turn.reports().is_empty() && turn.reports().iter().all(|report| report.record == Record::Idle);
         self.opening = match self.opening {
             Opening::Begins if rests => Opening::Rests(now),
             Opening::Rests(since) if rests => Opening::Rests(since),
@@ -56,7 +58,7 @@ impl Hands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::turn::{Mark, Record, Report, Runs};
+    use crate::turn::{Mark, Report, Runs};
 
     struct Stage {
         turn: Turn,
@@ -132,10 +134,15 @@ mod tests {
 
     #[test]
     fn one_that_was_only_opened_by_hand_is_of_who_gives_it_something() {
-        let mut stage = Stage::new();
-        stage.opens(true).says(Record::Idle).wait(300).enter(false).says(Record::Working);
-        assert!(!stage.hands.theirs);
-        stage.says(Record::Done).enter(true).says(Record::Working);
-        assert!(stage.hands.theirs);
+        for (rested, hasty) in [(0, false), (0, true), (300, false)] {
+            let mut stage = Stage::new();
+            if hasty {
+                stage.opens(true); // and the next line was typed while this ran
+            }
+            stage.opens(true).says(Record::Idle).wait(rested).enter(false).says(Record::Working);
+            assert!(!stage.hands.theirs, "{rested}, {hasty}");
+            stage.says(Record::Done).enter(true).says(Record::Working);
+            assert!(stage.hands.theirs, "{rested}, {hasty}");
+        }
     }
 }

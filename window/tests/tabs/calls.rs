@@ -158,6 +158,25 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     assert_eq!(app.called().len(), 5, "that's for whoever typed it");
 }
 
+/// The Enter that opened it may have given it something too, as in `agent "do this"`.
+#[test]
+fn an_agent_that_they_have_just_opened_calls_nobody_for_what_a_command_gives_it() {
+    let mut app = App::open("opened");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    let log = app.begin_agent();
+    app.call_panel();
+    app.say("text garden");
+    app.until("they went away", &["garden"], 2);
+    app.run(&["type", "-t", "%1", "--enter", "--no-wait", "ask now"]);
+    until_logged(&log, "ask now");
+    thread::sleep(LONG_ENOUGH);
+    assert_eq!(app.called(), [""; 0], "whoever typed it hears of it");
+}
+
 /// Both here and on another machine, in panes that nobody looks at.
 #[test]
 #[ignore = "an answer calls only a minute after what was asked"]

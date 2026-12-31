@@ -3,7 +3,8 @@
 //!
 //! An agent is a program that reports how it is (OSC 7501), so a build isn't one. It belongs to the user once an Enter
 //! from the keyboard of this app gave it something. What a command types doesn't come by here, so an agent that works
-//! for another agent never calls. And of two apps that show a pane, only the one where the user typed does.
+//! for another agent never calls. The Enter that opened it may have given it something too, unless its server says that
+//! a command did. And of two apps that show a pane, only the one where the user typed does.
 //!
 //! An Enter is worth two calls at most: the first answer after it, and the end of everything that came of it. What the
 //! agent says in between, or later by itself, only gets a mark. A question always calls, since only the user can answer
@@ -127,6 +128,8 @@ struct Agent {
     began: Instant,
     /// The last Enter of its user, until everything that came of it is over.
     enter: Option<Instant>,
+    /// That Enter opened it, and it has had nothing to do since.
+    is_opened: bool,
     /// When the first answer after that Enter came.
     answered: Option<Instant>,
     word: String,
@@ -154,6 +157,7 @@ impl Agent {
             since: now,
             began: now,
             enter: None,
+            is_opened: false,
             answered: None,
             word: String::new(),
             doing: None,
@@ -182,14 +186,18 @@ impl Agent {
         if self.is_blocked() && self.left.is_none() && self.owner == Owner::Others {
             return;
         }
-        (self.enter, self.answered, self.unseen) = (Some(now), None, None);
+        (self.enter, self.is_opened, self.answered, self.unseen) = (Some(now), false, None, None);
         if self.reports {
             self.owner = Owner::User;
         }
     }
 
-    /// Takes what its server knows from before this app.
+    /// Takes what its server knows from before this app. It also knows when a command gave something to an agent that
+    /// was only opened. This comes after the report that it's open, so it's never older than the Enter that opened it.
     const fn learn(&mut self, Past { by_hand, seen }: Past) {
+        if self.is_opened && !by_hand {
+            (self.owner, self.enter, self.is_opened) = (Owner::Others, None, false);
+        }
         if matches!(self.owner, Owner::Unknown) {
             self.owner = if by_hand { Owner::User } else { Owner::Others };
             self.seen = seen;
@@ -277,6 +285,7 @@ impl Agent {
         }
         if (begins || is_first_stop) && self.stop == Some(Stop::Idle) {
             self.enter = self.enter.map(|_| now); // it began by that Enter, however long that took
+            self.is_opened = true;
         }
         if !reports && (self.stop.is_some() || self.owner == Owner::User) {
             self.owner = Owner::Others; // the next agent there is another
@@ -306,7 +315,7 @@ impl Agent {
         if self.is_blocked() {
             self.unseen = None; // somebody answered
         }
-        (self.stop, self.since) = (stop, now);
+        (self.stop, self.since, self.is_opened) = (stop, now, false);
         match &self.stop {
             None => return self.began = now,
             Some(Stop::Blocked { .. }) if self.may_ask_them() => self.miss(Some(now), now),
@@ -970,6 +979,28 @@ mod tests {
             assert_eq!(stage.heard(), ["Done"], "{slow}");
             stage.hear(None, Activity::Untold).wait(300).give().wait(100).says(done());
             assert_eq!(stage.heard(), ["Done"], "in a shell that says nothing of itself");
+        }
+    }
+
+    /// Only its server knows that a command typed something. What it said before the agent was there is of the program
+    /// before that.
+    #[test]
+    fn one_that_was_only_opened_works_for_the_command_that_gives_it_something() {
+        // The second is in doubt at first, as after an Enter that came while something ran.
+        for (is_opened, in_doubt, wanted) in [(true, false, &[][..]), (true, true, &[]), (false, false, &["Done"])] {
+            let mut stage = Stage::new();
+            stage.hear(Some(true), Activity::Stopped(Stop::Ended(0))).give();
+            if in_doubt {
+                stage.works_again();
+            }
+            if is_opened {
+                stage.says(Stop::Idle);
+            }
+            stage.calls.hear(PANE, Heard::Past(Past { by_hand: false, seen: true }), stage.now);
+            stage.says(Stop::Idle).wait(1).works().wait(100).says(done()).wait(60);
+            assert_eq!(stage.heard(), wanted, "{is_opened}, {in_doubt}");
+            stage.give().wait(100).says(done());
+            assert_eq!(stage.heard(), ["Done"], "this one they gave it");
         }
     }
 
