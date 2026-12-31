@@ -140,6 +140,18 @@ fn one_that_cannot_be_typed_as_it_is_leaves_none() {
     }
 }
 
+/// Whoever got the token far from here, as by an `ssh` that sends it along, cannot see which process is in front.
+#[test]
+fn whoever_tries_every_process_is_heard_no_more() {
+    let place = Place::new("reported-guessed");
+    let mut hand = place.go();
+    place.begin(&mut hand);
+    let known = place.known();
+    place.say(&mut hand, "guess");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(place.known(), known);
+}
+
 /// The shell is in front at its prompt, and what it left running behind has the token. A word about the shell would stay
 /// through every command, since the shell never ends before its window does.
 #[test]

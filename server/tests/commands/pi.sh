@@ -50,6 +50,14 @@ while read -r line; do
     foreign-ahead) report $PPID $(($(now) + 50)) "$OSC7577_TOKEN" ;;
     foreign) report $PPID "$(now)" "$OSC7577_TOKEN" pi --session $other ;;
     foreign-end) report $PPID "$(now)" "$OSC7577_TOKEN" ;;
+    guess)
+      # Whoever got the token far from here cannot see who is in front, and tries every number.
+      tried=$(($$ - 40))
+      while [ "$tried" -le $$ ]; do
+        report "$tried" "$(now)" "$OSC7577_TOKEN" pi --session $other
+        tried=$((tried + 1))
+      done
+      ;;
     unknown) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" --extension ./x.ts ;;
     another) report $$ "$(now)" "$OSC7577_TOKEN" /bin/sh -c "echo $id" ;;
     elsewhere) FOLDER=/ report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" ;;

@@ -71,7 +71,7 @@ impl Session<'_> {
     }
 
     /// Takes the way back that a program reported. One that isn't in front only has a say about its own, and any other
-    /// changes nothing, not even the time of the last one that counts.
+    /// changes nothing, not even the time of the last one that counts. After some of those, no report is read any more.
     ///
     /// Only what was started here can sign a report, but any of that can, so this trusts no more of it than it needs.
     /// See `resume` for what is true to the token, and `Conversation::reported` for what is taken from the command.
@@ -88,6 +88,10 @@ impl Session<'_> {
         let Some(process) = Pid::from_raw(report.process).filter(|_| report.time >= self.reported) else { return };
         let is_in_front = self.runs_in_front(process);
         if !is_in_front && !self.talk.is_of(process) {
+            self.strangers = self.strangers.saturating_add(1);
+            if self.strangers >= resume::STRANGERS {
+                self.token = None;
+            }
             return;
         }
         self.reported = report.time;

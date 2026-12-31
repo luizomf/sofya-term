@@ -682,9 +682,10 @@ struct Session<'a> {
     watched: Watched,
     talk: Talk,
     /// What the programs that were started here sign the way back with, new for each start, and the time of the last
-    /// one that was signed with it.
+    /// one that was signed with it. None once too many of those were about `strangers`: see `resume::STRANGERS`.
     token: Option<String>,
     reported: u64,
+    strangers: u8,
     /// When something was last typed here, by hand or by a command.
     typed_at: Instant,
     /// Whether something other than the shell was in front at the last look.
@@ -794,6 +795,7 @@ impl<'a> Session<'a> {
             talk: Talk::default(),
             token: None,
             reported: 0,
+            strangers: 0,
             kept,
         };
         if let Some(colors) = colors {
@@ -807,7 +809,7 @@ impl<'a> Session<'a> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
         self.tty = tty_name(&pts);
-        (self.token, self.reported) = (chance().ok(), 0);
+        (self.token, self.reported, self.strangers) = (chance().ok(), 0, 0);
         // The thread that waits comes first: if there's no room for it, a shell that has begun would end with this
         // server.
         let started = Waiter::new().map_err(Into::into).and_then(|waiter| {
