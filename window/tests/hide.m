@@ -39,6 +39,7 @@
 // If there's a file `stays`, the app runs as if it was opened from the Dock, and goes on without a window.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
+#import <notify.h>
 #import <crt_externs.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
@@ -209,9 +210,18 @@ static pid_t parent(void) {
     return access(stays.fileSystemRepresentation, F_OK) == 0 ? 1 : getppid();
 }
 
+// The network of the machine that runs the tests may change at any time, as when a virtual machine starts there. The app
+// would then drop each connection that says nothing for two seconds, and some tests hold one for longer.
+static uint32_t listen_to(const char *name, int *file, int flags, int *token) {
+    NSString *own = [NSString stringWithFormat:@"sofya-network-%s", getenv("SOFYA_STATE_DIR")];
+    BOOL is_network = !strcmp(name, "com.apple.system.config.network_change");
+    return notify_register_file_descriptor(is_network ? own.UTF8String : name, file, flags, token);
+}
+
 __attribute__((used, section("__DATA,__interpose"))) static const struct {
     const void *mine, *theirs;
-} instead[] = {{run, posix_spawnp}, {parent, getppid}, {set, CTLineCreateWithAttributedString}};
+} instead[] = {{run, posix_spawnp}, {parent, getppid}, {set, CTLineCreateWithAttributedString},
+    {listen_to, notify_register_file_descriptor}};
 
 static BOOL takes_keys(NSWindow *window) {
     return [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
