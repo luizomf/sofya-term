@@ -7,7 +7,7 @@ use super::*;
 const TWO_LINES: &str = "PS0='\\e]133;C\\a'\nPS1='\\[\\e]133;D;$?\\a\\e]133;A\\a\\]'$PS1'\\[\\e]133;B\\a\\]'\n";
 
 /// Has pasted text marked and asks for the keys, and then runs something before its prompt, as a bash with ble.sh.
-const EDITOR: &str = r#"stty raw -echo; set -m
+const EDITOR: &str = r#"stty raw -echo; exec 2</dev/tty; set -m
 while :; do
   printf "\033[?2004h$keys"
   keys='\033[>1u' # before the first prompt it didn't know yet whether the terminal has them
