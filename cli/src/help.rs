@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn the_lines_for_bash_are_those_of_the_docs() {
-        let docs = include_str!("../../docs/using.md");
+        let docs = include_str!("../../docs/agents.md");
         let said = about("type");
         let ours: Vec<_> = said.lines().filter(|line| line.starts_with("PS")).collect();
         assert!(ours.len() == 2 && docs.contains(&format!("\n{}\n", ours.join("\n"))), "{ours:?}");

@@ -10,9 +10,8 @@ Every day:
 
 With agents:
 
-- [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [Claude Code, where you left it](#claude-code-where-you-left-it)
-- [Scripts and agents](#scripts-and-agents): work in another window, and know how it went
+- [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code comes back where you left it, and an agent or a script works in
+  another window and knows how it went
 
 Further:
 
@@ -170,7 +169,7 @@ They say how a window is, the same in the panel, on a tab and in the row of wind
 
 | | |
 | --- | --- |
-| a yellow dot | its [agent needs you](#when-an-agent-needs-you) |
+| a yellow dot | its [agent needs you](agents.md#when-an-agent-needs-you) |
 | a green check | its agent answered, and you haven't been there yet. It may have left a command running, such as a server |
 | a bell | it rang |
 | a blue ring that turns | its agent works |
@@ -187,7 +186,7 @@ the scrollback, and a window keeps the last 30,000 lines. In vim, less or tmux, 
 screen.
 
 **Copy what the last command printed** with `Shift+Cmd+C`, all of it, however long. `sofya capture-pane --output` prints the same, for a
-file or another program. It works in zsh and fish 4, and in [bash with two lines](#bash).
+file or another program. It works in zsh and fish 4, and in [bash with two lines](agents.md#bash).
 
 **Pasting many lines into a program that would run each one** makes Sofya ask first. Inside tmux it can't ask, so look at what you
 paste there.
@@ -261,159 +260,6 @@ With the mouse:
 
 On a Mac the left `Option` is Alt for programs, and the right one types characters. A blue mark at the right edge means that you
 scrolled up, and what's new is out of sight below. Any key that types takes you back to the end.
-
-## When an agent needs you
-
-Give Claude Code something to do and go away. When it answers, or asks something, Sofya calls: a notification with a sound, and
-a mark in the panel and on the tab. A click on the notification goes there, and `Cmd+J` goes to the next window that needs you, on any
-machine.
-
-| | |
-| --- | --- |
-| it asks for a permission, a decision or a login | calls at once |
-| it answered or failed, a minute or more after your last Enter | calls at once |
-| it answered sooner than that | calls when the minute is over, if you haven't been there |
-| you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked |
-
-It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
-recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
-your Focus decide the rest.
-
-Claude Code says how it is by itself, with [OSC 7501](https://mitchellh.com/writing/program-status-osc7501). Any program that sends it gets
-the same. For a build, ring the bell yourself: `just test; printf '\a'`.
-
-**When it answers but leaves something running in the background,** and that's only commands, such as a server or a watcher, it counts
-as an answer: the ring stops, and Sofya calls you. While a subagent works the ring goes on, and Claude Code says nothing of what it
-answered meanwhile. One hook makes it tell Sofya at the end of each turn. In `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$SOFYA_PANE\" ] || echo '{\"terminalSequence\":\"\\u001b]777;notify;Claude Code;Answered, and still at work\\u0007\"}'" }] }]
-  }
-}
-```
-
-If you also have that window open in Sofya on another Mac, the one where you typed calls you.
-
-## Claude Code, where you left it
-
-A window slept, or the Mac restarted, with a Claude Code in the middle of something. Go to that window, and the way back is
-already typed:
-
-```
-% claude --model opus --effort high --resume 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
-```
-
-Enter resumes the conversation. Nothing runs before that, and there's nothing to install. If you want something else, type it: the
-line goes away with your first letter. To change the line, begin with an arrow.
-
-- What you quit (`/exit`, `Ctrl+C`, `Ctrl+D`) is over, and leaves no line.
-- The line has the options that Sofya knows to hold no secret: `--model`, `--effort`, `--permission-mode`, `--chrome`, `--no-chrome`, `--ide`,
-  `--brief`, `--remote-control` without its name, `--dangerously-skip-permissions` and `--allow-dangerously-skip-permissions`. If another one had to
-  be left out, so is the permission to act without asking: what's missing may be what kept that safe.
-- It works in zsh, fish and bash, and only for a `claude` that you started yourself, with a Claude model. If your shell sets
-  `CLAUDE_CONFIG_DIR`, Sofya doesn't see it, and there's no line.
-- Sofya finds the conversation in the files that Claude Code keeps in `~/.claude`. If a new version of it changes those, the
-  lines stop coming, and `claude --resume` works as always.
-
-Other agents don't have this yet.
-
-## Scripts and agents
-
-A script or an agent can open a window, run something there, wait for the end, and read the output. You can go and look at any
-time, and nothing comes to the front by itself.
-
-```sh
-pane=$(sofya new-window -dP -F '#{pane_id}')     # %17
-sofya type -t $pane --enter 'just test'          # waits, prints: ended 1, and fails as that did
-sofya capture-pane -t $pane --output             # what that printed
-sofya type -t $pane --enter --no-wait 'npm start'
-sofya wait-window -t $pane --text 'Listening' --timeout 60
-sofya send-keys -t $pane C-c
-sofya kill-window -t $pane                       # when you're done with it
-```
-
-`new-window` adds to the session where you type it, and begins one where `sofya ls` shows nothing yet. Typed outside of Sofya's windows, it takes
-the `-t` of a session that's there, or use `new-session`, with the same `-dP -F`. For an agent that knows tmux, one line in
-its `CLAUDE.md` or `AGENTS.md` is enough:
-
-> In Sofya (`$SOFYA_PANE` is set), `sofya` does what `tmux` does: `sofya --help`.
-
-Keep the `%17`. It never changes and is never used again, while `notes:2` is another window as soon as the row changes.
-
-### Waiting
-
-`type --enter` and `wait-window` end when the other window stops, and print how:
-
-| | |
-| --- | --- |
-| `ended 1` | the command ended with this exit code |
-| `idle` | the shell is at its prompt |
-| `done` | an agent finished its turn, and what it left in the background |
-| `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
-| `error …` | a program says that it failed |
-| `found` | what `--text` waited for |
-
-The exit code of `sofya` says whether to go on, so `sofya type -t $pane --enter 'just test' && git push` pushes only what passed:
-
-| | |
-| --- | --- |
-| 0 | it ended well: `ended 0`, `idle`, `done` or `found` |
-| 1 | it didn't: `ended` with any other code, `error`, or `blocked`, which isn't done yet. Or Sofya couldn't do it, or can't be sure that this is the answer to your command, and says why in the standard error |
-| 2 | wrong usage |
-| 3 | somebody was typing there, or in a menu |
-| 124 | the `--timeout` is over, or the program there didn't read all that was typed within a minute. Without a `--timeout` it waits as long as the work takes |
-
-The words have the real code. In a script with `set -e`, which ends at the first failure, this goes on and has them:
-
-```sh
-how=$(sofya type -t $pane --enter 'just test') || code=$?
-echo "$how"                                      # ended 101
-```
-
-For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
-`--no-wait`. The text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
-
-<a id="bash"></a>**bash** needs this at the end of `~/.bashrc`, version 4.4 or newer. zsh needs nothing, nor does fish 4. fish 3 doesn't say when a command ends.
-
-```sh
-PS0='\e]133;C\a'
-PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
-```
-
-Without it, `type --enter` types nothing and says so, and `sofya type --help` has these lines too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
-this: `wait-window` says how it ended, for a day.
-
-### When you're typing there too
-
-What a command types never mixes with what you type. If you have a line half written in a shell, it waits
-until you send it or let go of it with `Ctrl+C` or `Ctrl+U`. In Claude Code it waits until the input box is empty. After 10 seconds, or
-sooner with a shorter `--timeout`, it gives up with 3 and types nothing. An Enter by itself that would send your line gives up at once. `--anyway`
-doesn't wait.
-
-So an agent that works while you sleep doesn't hang on a line that you left, and doesn't lose it either. In a shell it can open another window. In
-Claude Code, `sofya send-keys -t %17 C-s` sets your draft aside, and it comes back once the agent's message is sent.
-
-`type` pastes text, and `send-keys` presses keys, by tmux's names. `type` never presses Enter on a question: that would be an answer. Text
-can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window that sleeps wakes it.
-
-What a command types goes to the shell's history, as anything else. Begin it with a space to keep it out, if your shell has
-`HIST_IGNORE_SPACE`.
-
-### Reading and listing
-
-- `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
-- `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
-- `sofya list-windows -a -F '…'` takes tmux's names: `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
-  `window_name`, `window_active`, `window_activity`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
-  `pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
-  conditions don't.
-- `window_activity` is when the window last printed something, in seconds since 1970. Silence may only be a pause.
-- `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.
-
-What all of this lets a program do is in [Permissions](permissions.md#typing-in-other-windows).
 
 ## In any other terminal
 
@@ -492,7 +338,7 @@ If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or 
 finds no Sofya that works, after a few quick tries, since each one is a login there. Enter tries at once.
 
 **When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
-[Claude Code's line](#claude-code-where-you-left-it) if you were in a conversation.
+[Claude Code's line](agents.md#claude-code-where-you-left-it) if you were in a conversation.
 
 **When you go on from `studio` to a third machine,** and the tab goes along, the window on `studio` where you typed that `ssh` is in no list:
 `Ctrl+B` `d` takes you back to it. If the app is away for more than half a minute, as when your laptop sleeps, `sofya ls` on `studio`

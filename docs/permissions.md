@@ -63,7 +63,7 @@ In `~/.local/state/sofya`, where only you can enter:
 - the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
   `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
 - the exit code of a window's command, for a day;
-- which Claude Code conversation was in a window, with [the options that hold no secret](using.md#claude-code-where-you-left-it), until you're
+- which Claude Code conversation was in a window, with [the options that hold no secret](agents.md#claude-code-where-you-left-it), until you're
   done with it. To know that, Sofya reads the names and the beginning of the files in `~/.claude`, and what's said there goes nowhere;
 - your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
   the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);

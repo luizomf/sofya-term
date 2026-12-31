@@ -26,7 +26,7 @@ Maybe an agent sent you here, and you never asked for a terminal. Sofya is for y
 - **Closed it by accident?** What was running still is, and `Shift+Cmd+T` brings the tab back, output and all. If nothing was running, you get a new
   shell in the same folder.
 - **It finished, or it needs you?** Sofya calls you: a notification, and a mark on the tab. Claude Code works with
-  this today, and so does any program that [says how it's doing](docs/using.md#when-an-agent-needs-you).
+  this today, and so does any program that [says how it's doing](docs/agents.md#when-an-agent-needs-you).
 - **Lost?** `Cmd+P` lists all that you have open, by name. Type a few letters and press Enter.
 
 ## Used to it?
@@ -39,7 +39,7 @@ sofya type -t $pane --enter 'just test'        # types it, waits, prints: ended 
 sofya capture-pane -t $pane --output           # what the tests said
 ```
 
-bash needs [two lines in your `~/.bashrc`](docs/using.md#bash) for it, zsh and fish 4 nothing. The commands have tmux's names, which agents
+bash needs [two lines in your `~/.bashrc`](docs/agents.md#bash) for it, zsh and fish 4 nothing. The commands have tmux's names, which agents
 already know.
 
 **Tabs can be other machines.** `ssh studio`, type `sofya` there, and the tab belongs to `studio`. It's one big tmux, whichever
