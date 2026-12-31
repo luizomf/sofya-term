@@ -640,7 +640,7 @@ struct Session<'a> {
     draft: Draft,
     /// A command typed something that no Enter gave yet.
     has_text: bool,
-    /// zsh would make something else of a `!` that is typed now.
+    /// The shell would make something else of a `!` that is typed now.
     expands: bool,
     /// Since when there's a prompt, and whether the shell there tells pastes apart, once it reads.
     prompt: Instant,

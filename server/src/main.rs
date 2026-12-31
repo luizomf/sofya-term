@@ -7,6 +7,7 @@ mod conversation;
 mod draft;
 mod fit;
 mod hands;
+mod history;
 mod image_files;
 mod kept;
 mod keys;

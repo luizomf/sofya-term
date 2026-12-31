@@ -22,6 +22,7 @@ use crate::{
     client::{Client, Errand},
     draft::{self, Draft, Shown},
     hands::Hands,
+    history::bash_changes,
     keys::{encode, gives},
     outgoing::Given,
     turn::{Mark, Runs, Verdict},
@@ -68,6 +69,8 @@ const OPEN: &str = "the shell there waits for the rest of a line, as after a quo
                     lets go of it, and type --anyway goes on with it";
 const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: capture-pane shows what became of it, \
                            and if the line is still there send-keys C-c lets go of it";
+const HISTORY: &str = "bash there would take a ! or a ^ of that for something of its history, and run another line or \
+                       none: put it between single quotes, or type set +H there first. type --anyway types it as it is";
 const TOO_LATE: &str = "the program there ended before all of it was typed";
 
 /// At the beginning of a line it has zsh take each `!` of it as it is, and goes away by itself (`zshexpn`, History
@@ -413,6 +416,13 @@ impl Session<'_> {
         if let Some(trouble) = trouble {
             return Ok(Progress::Done(Reply::Failed(format!("nothing was typed: {trouble}"))));
         }
+        // No bash can be told at the line itself to leave a `!` as it is. After an error of that it marks nothing, and
+        // a wait would never end.
+        let is_bash = self.turn.runs == Runs::MarkedBash;
+        let changes = |step: &Step| matches!(step, Step::Paste(text) | Step::Text(text) if bash_changes(text));
+        if is_bash && self.expands && !typing.anyway && self.is_first(now) && typing.steps.iter().any(changes) {
+            return Ok(Progress::Done(Reply::Failed(format!("nothing was typed: {HISTORY}"))));
+        }
         if typing.patience.is_none() && self.is_only_an_enter(&typing.steps)? && self.has_a_line_to_send(now)? {
             return Ok(Progress::Done(Reply::Held));
         }
@@ -432,8 +442,7 @@ impl Session<'_> {
         self.withdraw_offer();
         // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
         // may want what zsh makes of it, and has the line before them.
-        let is_first = self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true);
-        let mut expands = self.expands && is_first;
+        let mut expands = self.expands && !is_bash && self.is_first(now);
         let mut wrote = false;
         for step in typing.steps {
             if let Step::Paste(text) | Step::Text(text) = &step {
@@ -462,6 +471,11 @@ impl Session<'_> {
         }
         self.outgoing.then(Given::All(id));
         Ok(Progress::Going(Errand::Typing, None))
+    }
+
+    /// Whether what is typed now begins a line that the shell reads.
+    fn is_first(&self, now: Instant) -> bool {
+        self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true)
     }
 
     /// How long until whoever is in front may read what's typed, if not now: a shell that is starting, or between a

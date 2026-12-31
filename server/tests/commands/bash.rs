@@ -88,6 +88,26 @@ fn a_bash_keeps_all_that_runs_before_a_prompt() {
     assert_eq!(until_there(&home.folder.join("kept")), "it runs\n");
 }
 
+/// bash runs another line for it, or says that there's no such event, and then marks nothing: a wait would never end.
+#[test]
+fn a_bash_gets_no_line_that_it_would_take_for_its_history() {
+    let Some(bash) = new_bash() else { return };
+    let home = home("bash-history", "PS1='$ '");
+    let pane = home.open_in(bash, &[], &[]);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("echo one"), Stop::Ended(0));
+    for line in ["echo two!!", "echo a!b", "^one^two"] {
+        let refused = talk.write(line_of(line));
+        assert!(matches!(&refused, Reply::Failed(why) if why.contains("its history")), "{line}: {refused:?}");
+    }
+    assert_eq!(talk.give("echo 'a!b' wow! \"$!\""), Stop::Ended(0), "none of these is for the history");
+    assert_eq!(talk.capture(Part::Output), "a!b wow!");
+    assert_eq!(talk.give("set +H"), Stop::Ended(0));
+    assert_eq!(talk.give("echo a!b"), Stop::Ended(0), "and now none is");
+    assert_eq!(talk.capture(Part::Output), "a!b");
+    assert!(!talk.capture(Part::Rows([None, None])).contains("two"), "nothing of what was refused got there");
+}
+
 #[test]
 fn a_bash_that_ran_nothing_says_no_code() {
     let Some(bash) = new_bash() else { return };

@@ -95,7 +95,8 @@ it with `Ctrl+C` or `Ctrl+U`. In Claude Code it waits until the input box is emp
 that works while you sleep doesn't hang on a line that you left, and doesn't lose it either.
 
 What it types goes to the shell's history, as anything else. With a space before it, it stays out, if your shell has
-`HIST_IGNORE_SPACE`.
+`HIST_IGNORE_SPACE`. A `!` in it is only a `!`: zsh is told so with the line. bash can't be, so a line that it would take for something
+of its history isn't typed there, and the command says what to do: single quotes, or a `set +H` in that window.
 
 ## For the agent
 
