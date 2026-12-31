@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, test_kill_process};
-use sofya_panes::{Agent, Conversation};
+use sofya_panes::{Conversation, Running};
 
 /// For a shell that doesn't tell how a command ended: the time that a Mac may take from one program to the next as it's
 /// turned off.
@@ -34,7 +34,7 @@ pub struct Talk {
     /// When the line came to the prompt, or when the last Enter came that was too early to be for it.
     pub shown: Option<Instant>,
     /// The last agent in front, and what it said of itself.
-    agent: Option<(Pid, Agent)>,
+    agent: Option<(Pid, Running)>,
     gone: Option<Instant>,
     /// Since when the line waits for an agent that still has the conversation.
     held: Option<Instant>,
@@ -49,7 +49,7 @@ impl Talk {
 
     /// Looks at who is in front. `says_how` tells whether the shell will report how the command ended.
     pub fn look(&mut self, front: Option<Pid>, says_how: bool, now: Instant) {
-        if let Some((front, agent)) = front.and_then(|front| Some((front, Agent::of(number(front))?))) {
+        if let Some((front, agent)) = front.and_then(|front| Some((front, Running::of(number(front))?))) {
             if self.agent.as_ref() != Some(&(front, agent.clone())) {
                 self.conversation = agent.conversation(number(front));
                 self.agent = Some((front, agent));

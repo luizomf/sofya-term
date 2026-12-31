@@ -22,8 +22,8 @@ use std::{
 pub use folders::Found;
 pub use look::on_panel;
 use look::{Field, Frame, Look, Plan, Shown};
-use rows::{Entry, Item, Program, Rows, Session, Step};
-use sofya_panes::{Pane, SHELLS, index, is_plain, sessions};
+use rows::{Entry, Item, Rows, Session, Step};
+use sofya_panes::{Pane, SHELLS, agents::Agent, index, is_plain, sessions};
 use winit::{
     event::{ElementState, KeyEvent},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
@@ -347,7 +347,7 @@ impl Panel {
             let folder = || pane.folder.as_deref().map_or_default(readable);
             let path = found.and_then(|(view, _)| view.folder()).or_else(|| pane.folder.clone());
             let path = path.map_or_default(|folder| readable(&folder));
-            let is_claude = found.is_some_and(|(view, _)| view.runs_claude());
+            let agent = found.and_then(|(view, _)| view.agent());
             // Its session is called `ssh garden`, and its user is on that machine. The folder is only where they left
             // from.
             let is_all_said = is_plain && host;
@@ -357,7 +357,7 @@ impl Panel {
             Entry {
                 pane: pane.number,
                 number: if is_plain { 0 } else { index(&open.panes, pane) },
-                tells: !is_plain && !is_shown_by_its_picture(&name, is_claude),
+                tells: !is_plain && !is_shown_by_its_picture(&name, agent),
                 name: if is_all_said {
                     String::new()
                 } else if is_plain {
@@ -369,7 +369,7 @@ impl Panel {
                 host: host && !is_all_said,
                 folder: last_part(&path),
                 path,
-                runs: if is_claude { Program::Claude } else { Program::Any },
+                agent,
                 awake: found.is_some_and(|(_, awake)| *awake),
                 away: machine(pane).is_some_and(|machine| machine.is_away),
                 rang: found.is_some_and(|(view, _)| view.rang),
@@ -897,9 +897,9 @@ fn from_home(folder: &Path, home: Option<&Path>) -> String {
     sofya_panes::readable(&within.as_deref().unwrap_or(folder).to_string_lossy())
 }
 
-/// A shell has `>_` and Claude its own picture. Any other program is known by its name.
-fn is_shown_by_its_picture(name: &str, is_claude: bool) -> bool {
-    if is_claude { name == "claude" } else { SHELLS.contains(&name.trim_start_matches('-')) }
+/// A shell has `>_` and an agent its own picture. Any other program is known by its name.
+fn is_shown_by_its_picture(name: &str, agent: Option<&Agent>) -> bool {
+    agent.map_or_else(|| SHELLS.contains(&name.trim_start_matches('-')), |agent| name == agent.program)
 }
 
 /// The machines that a search covers, with this one first.

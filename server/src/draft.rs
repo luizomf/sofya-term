@@ -1,15 +1,8 @@
 //! What a program's own input box holds, by what it draws. Keys don't tell: a `\` and an Enter only break the line, a
 //! draft may have been erased, and a menu may have taken the place of the box.
 //!
-//! Only Claude Code's is known here, which says its name in its reports. It's the rows between two rules, and the first
-//! begins with a `❯` and a space that doesn't break:
-//!
-//! ```text
-//! ──────────────────── a name, if it has one ─
-//! ❯ a draft
-//!   and its second line
-//! ────────────────────────────────────────────
-//! ```
+//! This only works for an agent whose box `sofya_panes::agents` describes, and which says its name in its reports. It's
+//! the rows between two rules, and the first begins with a prompt.
 //!
 //! The cursor is in it while it takes what's typed. What it suggests while it's empty is faint.
 
@@ -22,19 +15,7 @@ use libghostty_vt::{
     point::{Coordinate, Point},
 };
 use rustix::process::Pid;
-
-/// The name that its reports have.
-pub const PROGRAM: &str = "claude-code";
-
-const RULE: char = '─';
-const PROMPT: char = '❯';
-/// In place of `❯` when the text is for a shell.
-const SHELL_PROMPT: char = '!';
-/// Follows either of them. Other lists of the same program have a `❯` with a plain space.
-const GAP: char = '\u{a0}';
-/// How the suggestion begins in the view of a subagent. Its box looks the same, but what is typed there goes to that
-/// agent.
-const TO_ANOTHER: &str = "Message @";
+use sofya_panes::agents::Input;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
@@ -51,29 +32,30 @@ pub struct Draft {
     pub by_hand: Option<Instant>,
     /// It ended with a `\`, so an Enter would only break the line.
     pub breaks: bool,
-    /// The process group in front when that program reported its name. A box that is left on the screen, or printed
-    /// from a file, doesn't count once this one is gone.
-    pub program: Option<Pid>,
+    /// The process group in front when a program with a known box reported its name, and that box. One that is left on
+    /// the screen, or printed from a file, doesn't count once this program is gone.
+    pub program: Option<(Pid, Input)>,
     /// This program has shown its box. If it never did, its version may draw another one, and only the keys count.
     pub was_seen: bool,
 }
 
-pub fn look(terminal: &Terminal<'_>) -> Result<Shown> {
+pub fn look(terminal: &Terminal<'_>, input: &Input) -> Result<Shown> {
     let (rows, last) = (terminal.rows()?, terminal.cols()?.saturating_sub(1));
     let (x, y) = (terminal.cursor_x()?, terminal.cursor_y()?);
-    let is_rule = |y: &u16| Ok(letter(cell(terminal, 0, *y)?)? == RULE && letter(cell(terminal, last, *y)?)? == RULE);
+    let is_rule =
+        |y: &u16| Ok(letter(cell(terminal, 0, *y)?)? == input.rule && letter(cell(terminal, last, *y)?)? == input.rule);
     let top = find((0..y).rev(), is_rule)?;
     let bottom = find(y..rows, is_rule)?.filter(|bottom| *bottom > y);
     let (Some(top), Some(bottom), true) = (top, bottom, terminal.is_cursor_visible()?) else {
         return Ok(Shown::Nowhere);
     };
     let first = top + 1;
-    if first == bottom || letter(cell(terminal, 1.min(last), first)?)? != GAP {
+    if first == bottom || letter(cell(terminal, 1.min(last), first)?)? != input.gap {
         return Ok(Shown::Nowhere);
     }
     match letter(cell(terminal, 0, first)?)? {
-        PROMPT => {}
-        SHELL_PROMPT => return Ok(Shown::Text),
+        prompt if prompt == input.prompt => {}
+        prompt if prompt == input.shell_prompt => return Ok(Shown::Text),
         _ => return Ok(Shown::Nowhere),
     }
     // Spaces show only by where the cursor is.
@@ -85,7 +67,7 @@ pub fn look(terminal: &Terminal<'_>) -> Result<Shown> {
     let row = (2..=last).map(|x| letter(cell(terminal, x, first)?)).collect::<Result<String>>()?;
     Ok(match is_empty {
         false => Shown::Text,
-        true if row.replace('\0', " ").starts_with(TO_ANOTHER) => Shown::Nowhere,
+        true if row.replace('\0', " ").starts_with(input.to_another) => Shown::Nowhere,
         true => Shown::Empty,
     })
 }
@@ -114,6 +96,8 @@ fn letter(cell: GridRef<'_>) -> Result<char> {
 
 #[cfg(test)]
 mod tests {
+    use sofya_panes::agents::AGENTS;
+
     use super::*;
 
     const WIDTH: u16 = 40;
@@ -127,7 +111,7 @@ mod tests {
     fn screen(drawn: &str) -> Shown {
         let mut terminal = Terminal::new(WIDTH, 20).unwrap();
         terminal.vt_write(drawn.as_bytes());
-        look(&terminal).unwrap()
+        look(&terminal, &AGENTS[0].input.unwrap()).unwrap()
     }
 
     #[test]

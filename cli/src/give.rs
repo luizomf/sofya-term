@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{List, Pane};
+use sofya_panes::{List, Pane, agents::AGENTS};
 use sofya_wire::{Reply, Request, Typing, Until};
 
 use crate::{Failure, drive::wake, is_from_afar, talk::Talk};
@@ -83,10 +83,18 @@ impl Order {
             |patience| format!("a line there, or opened a menu, and after {} it's still so", seconds(patience)),
         );
         let anyway = if self.typing.anyway { "" } else { ", and type --anyway types all the same" };
+        let aside = AGENTS.iter().filter_map(|agent| {
+            let key = agent.aside?;
+            Some(format!(
+                "In {}, send-keys -t %{pane} {key} sets a draft aside, and it comes back once your message is sent. ",
+                agent.name
+            ))
+        });
+        let aside: String = aside.collect();
         format!(
             "nothing was typed in %{pane}: somebody has begun {why}\n\
-             If it isn't yours, leave it as it is, since an Enter would send it. new-window -dP opens a window to work in. In Claude Code, \
-             send-keys -t %{pane} C-s sets a draft aside, and it comes back once your message is sent. If it's yours, \
+             If it isn't yours, leave it as it is, since an Enter would send it. new-window -dP opens a window to work in. \
+             {aside}If it's yours, \
              send-keys -t %{pane} C-c lets go of it{anyway}"
         )
     }

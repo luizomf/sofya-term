@@ -21,15 +21,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sofya_panes::agents::Agent;
+
 use super::find::{Match, Order, find, find_with_folder, has_all_of};
 use crate::calls::Sign;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Program {
-    #[default]
-    Any,
-    Claude,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
@@ -45,7 +40,7 @@ pub struct Entry {
     /// The last part of its folder, and all of it. Empty if it isn't known.
     pub folder: String,
     pub path: String,
-    pub runs: Program,
+    pub agent: Option<&'static Agent>,
     /// The name says more than the picture does.
     pub tells: bool,
     pub awake: bool,

@@ -18,7 +18,7 @@ use rustix::{
 };
 use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
-use crate::{Agent, List, Pane, files, own_program};
+use crate::{List, Pane, Running, files, own_program};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(5);
@@ -466,7 +466,7 @@ impl List {
     pub fn keep_conversation(&self, number: u32) -> io::Result<()> {
         let shell = self.shell(number)?;
         let front = shell.and_then(sofya_kernel::foreground);
-        let agent = front.and_then(|front| Some((Agent::of(front)?, front)));
+        let agent = front.and_then(|front| Some((Running::of(front)?, front)));
         if let Some(conversation) = agent.and_then(|(agent, process)| agent.conversation(process)) {
             self.edit(number, |pane| pane.conversation = Some(conversation))?;
         }

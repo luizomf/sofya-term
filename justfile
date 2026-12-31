@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
-check: format lint python shell workflows spelling dependencies messages test history
+check: format lint agents python shell workflows spelling dependencies messages test history
 
 # What can be fixed by itself
 fix:
@@ -25,6 +25,11 @@ format:
 lint:
     @cargo clippy --quiet {{ crates }} --all-targets --locked -- -D warnings 2>&1 | sed '/= help: to override/d; /= help: for further/d'
     @RUSTDOCFLAGS="-D warnings" cargo doc --quiet {{ crates }} --no-deps --document-private-items --locked
+
+# Each agent is known in one file
+[private]
+agents:
+    @tools/agents.sh
 
 [private]
 python:

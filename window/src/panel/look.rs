@@ -7,7 +7,7 @@ use std::{ops::Range, sync::Arc};
 
 use sofya_wire::{Colors, Rgb};
 
-use super::rows::{Entry, Group, Item, Program, Row, Rows};
+use super::rows::{Entry, Group, Item, Row, Rows};
 use crate::{
     block::{self, GAP, RADIUS, border},
     far,
@@ -124,7 +124,7 @@ pub struct Look {
     small: Labels,
     /// For the second line of a pane, and for text outside of the rows.
     words: Labels,
-    pictures: [Arc<Image>; 2],
+    pictures: card::Pictures,
     pub signs: Signs,
     /// For the corners of the panel, and of a row.
     discs: [Arc<Image>; 2],
@@ -144,7 +144,7 @@ impl Look {
             digits: labels(SIZE, Cut::Digits),
             small: labels(SMALL_SIZE, Cut::Regular),
             words: labels(WORDS_SIZE, Cut::Regular),
-            pictures: [Program::Any, Program::Claude].map(|program| Arc::new(card::picture(program, scale))),
+            pictures: card::Pictures::new(scale),
             signs: Signs::new(whole(SIGN * scale).unsigned_abs()),
             discs: [disc(RADIUS), disc(RADIUS_OF_ROW)],
             block: block::Look::new(scale),
@@ -956,6 +956,8 @@ fn glass(scale: f32) -> Image {
 mod tests {
     use std::collections::HashSet;
 
+    use sofya_panes::agents::AGENTS;
+
     use super::*;
     use crate::{
         calls::Sign,
@@ -1562,8 +1564,8 @@ mod tests {
         let signs = [Sign::Needs, Sign::Ended, Sign::Works];
         for (number, sign) in (1..).zip(signs) {
             let (words, name) = ("What it says of that, in as many words as it takes".into(), "a-name".into());
-            let runs = Program::Claude;
-            let entry = Entry { pane: number, number: number as usize, name, words, runs, ..Entry::default() };
+            let agent = Some(AGENTS[0]);
+            let entry = Entry { pane: number, number: number as usize, name, words, agent, ..Entry::default() };
             entries.push(Entry { sign: Some(sign), since: Some(0), tells: true, awake: true, ..entry });
         }
         entries.extend([4, 5].map(|pane| Entry { pane, number: pane as usize, ..Entry::default() }));

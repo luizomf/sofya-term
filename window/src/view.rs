@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{Pane, is_spent, readable};
+use sofya_panes::{Pane, agents::Agent, is_spent, readable};
 use sofya_wire::{Frame, OUTPUTS, Request, Size, Status};
 
 use crate::{
@@ -37,29 +37,6 @@ pub const NAME: &str = "Sofya";
 /// Programs with windows of their own, or that lead to a machine where one may run. `sofya` isn't here since it takes
 /// no keys: a command of it is over before a server could tell, and Control B is then for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
-
-/// Takes a picture from the clipboard with Control V. On Linux its file has a version for a name: see `is_version`.
-const TAKES_PICTURES: &str = "claude";
-/// Processes that may be in the same group and never have the keyboard: what started it, and what it starts. Any other
-/// may be the editor that it opens with Control G, where Control V does something else.
-const BESIDE_IT: [&str; 16] = [
-    "bash",
-    "bun",
-    "caffeinate",
-    "dash",
-    "deno",
-    "docker",
-    "fish",
-    "gh",
-    "git",
-    "node",
-    "rg",
-    "sh",
-    "sofya",
-    "uv",
-    "uvx",
-    "zsh",
-];
 
 struct There {
     host: String,
@@ -574,18 +551,19 @@ impl View {
         }
     }
 
-    /// Whether Claude Code is in front, alone or with what it started.
-    pub fn runs_claude(&self) -> bool {
-        self.status.as_ref().is_some_and(|status| status.programs.iter().any(|program| is_claude(program)))
+    /// The agent in front, alone or with what it started.
+    pub fn agent(&self) -> Option<&'static Agent> {
+        self.status.as_ref()?.programs.iter().find_map(|program| Agent::in_file(program))
     }
 
     /// Whether the program in front is on another machine, and would look for a picture in the clipboard of that one.
     pub fn seeks_pictures_there(&self) -> bool {
-        let takes = |program: &&String| is_claude(program);
-        let is_beside = |program: &String| BESIDE_IT.contains(&program.as_str()) || program.starts_with("python");
+        let Some((agent, beside)) = self.agent().and_then(|agent| Some((agent, agent.pictures?))) else { return false };
+        let is_beside = |program: &String| {
+            (agent.is)(program) || beside.contains(&program.as_str()) || program.starts_with("python")
+        };
         let programs = self.status.as_ref().map_or_default(|status| status.programs.as_slice());
-        let (it, others): (Vec<_>, Vec<_>) = programs.iter().partition(takes);
-        self.there.is_some() && !it.is_empty() && others.into_iter().all(is_beside)
+        self.there.is_some() && programs.iter().all(is_beside)
     }
 
     /// Whether its server can tell the output of a command from a whole ssh session. On another machine, the connection
@@ -714,14 +692,6 @@ impl View {
     pub fn link_to(&mut self, stream: std::os::unix::net::UnixStream, tell: impl Fn(News) + Send + 'static) {
         self.link = Some(Link::open(stream, 1, &self.frame, tell).unwrap());
     }
-}
-
-fn is_claude(program: &str) -> bool {
-    program == TAKES_PICTURES || is_version(program)
-}
-
-fn is_version(name: &str) -> bool {
-    name.contains('.') && name.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn last_name(folder: &Path) -> String {

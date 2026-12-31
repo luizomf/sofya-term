@@ -93,6 +93,9 @@ its own. `window.rs` and `app.rs` keep what all the features share.
 The split is held by the compiler: the server can't draw, and the window can't parse. When
 something seems to need both, it's usually a new message in `wire`.
 
+What Sofya knows of one agent alone, such as Claude Code, is in its file in `panes/src/agents/`, and nowhere else: the others
+ask `panes/src/agents.rs`, which says what such a file holds.
+
 ## Taste
 
 - When it's unclear how something should behave, do what Ghostty does. If that has a cost in

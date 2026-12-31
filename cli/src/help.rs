@@ -15,10 +15,10 @@ How a wait ends, as it prints it
   idle                  the shell is at its prompt
   done                  an agent finished its turn, and what it left running
   error WHY             a program says that it failed
-  blocked WHY           a program asks something, and says so itself, as Claude
-                        Code does: look, and answer with send-keys. One that
-                        only reads, such as read, less or an editor, is a
-                        command that still runs
+  blocked WHY           a program asks something, and says so itself, as agents
+                        do: look, and answer with send-keys. One that only
+                        reads, such as read, less or an editor, is a command
+                        that still runs
   found                 the WORDS of --text came";
 
 const FORMATS: &str = "\

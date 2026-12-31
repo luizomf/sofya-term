@@ -14,6 +14,7 @@ use rustix::{
     process::Pid,
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
+use sofya_panes::agents::{Agent, Input};
 use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
@@ -99,7 +100,8 @@ impl Session<'_> {
                 Told::Report(report, app) => {
                     // A report without a name is of the same program.
                     if !app.is_empty() {
-                        self.draft.program = self.who_reports().filter(|_| app == draft::PROGRAM);
+                        let input = Agent::called(&app).and_then(|agent| agent.input);
+                        self.draft.program = self.who_reports().zip(input);
                     }
                     self.turn.report(report, now);
                     self.hands.follow(&self.turn, now);
@@ -257,8 +259,10 @@ impl Session<'_> {
 
     /// Notes something typed by hand, and whether it ends with a `\`.
     pub(super) fn note_hand(&mut self, breaks: bool) -> Outcome<()> {
-        if !self.draft.was_seen && self.knows_box() {
-            self.draft.was_seen = draft::look(&self.terminal)? != Shown::Nowhere; // now, since a menu may take its place
+        if !self.draft.was_seen
+            && let Some(input) = self.known_box()
+        {
+            self.draft.was_seen = draft::look(&self.terminal, &input)? != Shown::Nowhere; // now, since a menu may take its place
         }
         (self.draft.by_hand, self.draft.breaks) = (Some(Instant::now()), breaks);
         Ok(())
@@ -280,17 +284,17 @@ impl Session<'_> {
         front.filter(|_| self.turn.runs == Runs::Command || front != self.leader)
     }
 
-    fn knows_box(&self) -> bool {
-        self.draft.program.is_some() && !self.turn.reports().is_empty() && self.draft.program == self.who_reports()
+    /// The input box of the program in front, if it's known.
+    fn known_box(&self) -> Option<Input> {
+        let (program, input) = self.draft.program?;
+        (!self.turn.reports().is_empty() && self.who_reports() == Some(program)).then_some(input)
     }
 
     /// Whether somebody is in the middle of something there, and how long until the next look, even if nothing happens.
     /// It goes by the keys, but in a program whose input box is known it goes by what that shows.
     fn is_held(&mut self, anyway: bool, now: Instant) -> Outcome<Option<Duration>> {
         let by_keys = (self.line != Line::None).then_some(Duration::MAX);
-        if !self.knows_box() {
-            return Ok(by_keys);
-        }
+        let Some(input) = self.known_box() else { return Ok(by_keys) };
         if let Some(typed) = self.draft.by_hand {
             let left = SETTLED.saturating_sub(now.saturating_duration_since(typed));
             if !left.is_zero() {
@@ -300,7 +304,7 @@ impl Session<'_> {
                 return Ok(Some(PACE));
             }
         }
-        let shown = draft::look(&self.terminal)?;
+        let shown = draft::look(&self.terminal, &input)?;
         self.draft.was_seen |= shown != Shown::Nowhere;
         Ok(match shown {
             Shown::Empty => {
@@ -336,9 +340,7 @@ impl Session<'_> {
         if self.turn.is_blocked() {
             return Ok(false);
         }
-        if !self.knows_box() {
-            return Ok(self.line == Line::Begun);
-        }
+        let Some(input) = self.known_box() else { return Ok(self.line == Line::Begun) };
         let is_by_hand = self.line != Line::None;
         // It may not show yet.
         let is_new = |typed: Instant| now.saturating_duration_since(typed) < SETTLED;
@@ -346,7 +348,7 @@ impl Session<'_> {
             return Ok(true);
         }
         // Another command may send what a command left there.
-        Ok((is_by_hand || !self.has_text) && draft::look(&self.terminal)? == Shown::Text)
+        Ok((is_by_hand || !self.has_text) && draft::look(&self.terminal, &input)? == Shown::Text)
     }
 
     /// Whether this key begins no line: an Escape only has a program stop.
@@ -491,7 +493,9 @@ impl Session<'_> {
     /// a command and its prompt, would misread it.
     fn wait_to_read(&mut self, now: Instant) -> Outcome<Option<Duration>> {
         // A frame is half drawn.
-        if self.knows_box() && self.held_since.is_some_and(|since| now.saturating_duration_since(since) < SHOWING) {
+        if self.known_box().is_some()
+            && self.held_since.is_some_and(|since| now.saturating_duration_since(since) < SHOWING)
+        {
             return Ok(Some(LOOK));
         }
         if self.turn.is_starting() {

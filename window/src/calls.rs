@@ -22,6 +22,7 @@ use std::{
 };
 
 pub use follower::{Heard, follow};
+use sofya_panes::agents::AGENTS;
 use sofya_wire::{Activity, Details, Doing, Past, Stop};
 
 use crate::{limiter::Limiter, link::News, signs::State, tab::one_line};
@@ -40,19 +41,6 @@ const MOMENT: Duration = Duration::from_secs(1);
 /// If an agent says that it's done this soon after its first answer, it did nothing else: it may only have waited for
 /// its hooks.
 const LAG: Duration = Duration::from_secs(10);
-
-/// Whether these words of an agent that works say that only commands are left. They're from the report of Claude Code
-/// after its turn (`1 shell, 2 monitors still running`). While a subagent works it doesn't say this. The reports of its
-/// parts don't help, since a subagent looks like a shell there. If the words ever change, it only counts as working
-/// again.
-fn only_left_commands(words: &str) -> bool {
-    let is_command = |one: &str| {
-        one.split_once(' ').is_some_and(|(count, what)| {
-            count.parse::<u32>().is_ok() && ["shell", "shells", "monitor", "monitors"].contains(&what)
-        })
-    };
-    words.strip_suffix(" still running").is_some_and(|all| all.split(", ").all(is_command))
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
@@ -231,7 +219,8 @@ impl Agent {
 
     /// Whether its turn is over, and only what it began goes on.
     fn waits(&self) -> bool {
-        self.stop.is_none() && self.tells() && self.doing.as_ref().is_some_and(|doing| only_left_commands(&doing.words))
+        let only_left_commands = |doing: &Doing| AGENTS.iter().any(|agent| (agent.only_left_commands)(&doing.words));
+        self.stop.is_none() && self.tells() && self.doing.as_ref().is_some_and(only_left_commands)
     }
 
     /// Its answer is there when this begins. How it is and its words come one after the other, so this is called after
@@ -712,23 +701,6 @@ mod tests {
         all.remove(&4);
         assert_eq!(next_call(&all, 9), None, "work calls nobody");
         assert_eq!(next_call(&HashMap::new(), 9), None);
-    }
-
-    #[test]
-    fn only_commands_are_no_work() {
-        for (words, wanted) in [
-            ("1 shell still running", true),
-            ("2 shells still running", true),
-            ("1 shell, 12 monitors still running", true),
-            ("1 background agent still running", false),
-            ("1 shell, 1 background agent still running", false),
-            ("the shell still running", false),
-            (" still running", false),
-            ("Run the tests", false),
-            ("", false),
-        ] {
-            assert_eq!(only_left_commands(words), wanted, "{words:?}");
-        }
     }
 
     /// As Claude Code reports a turn that leaves a server running, and then the end of that server.

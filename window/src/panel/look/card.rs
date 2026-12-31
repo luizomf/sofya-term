@@ -1,6 +1,10 @@
 //! The parts that only the panel beside the terminal has: a pane that is awake in two lines, the second for what goes
 //! on there, the line at the bottom that says how many sleep, and what shows when a search finds nothing.
 
+use std::sync::Arc;
+
+use sofya_panes::agents::{AGENTS, Agent};
+
 use super::{
     BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
     TITLE_OF_CHOSEN, border, chosen, halfway, mark_of, on_panel, solid, tint, whole, write_address, write_end,
@@ -13,7 +17,7 @@ use crate::{
     painter::{Mark, Part},
     panel::{
         ago::ago,
-        rows::{Entry, Group, Item, Program, Row},
+        rows::{Entry, Group, Item, Row},
     },
     row::rounded,
     signs::{State, from_line},
@@ -74,7 +78,7 @@ pub fn card(
     let first = [y + look.px(ABOVE), look.px(FIRST)];
     let mut marks = mark_of(entry, false).map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), first, look));
     let left = x + look.px(LEFT);
-    let picture = &look.pictures[usize::from(entry.runs == Program::Claude)];
+    let picture = look.pictures.of(entry.agent);
     let side = i32::from(picture.size[0]);
     let image = Some(Part { image: picture.clone(), from: [0, 0] });
     let ink = if entry.here && !is_chosen { blue } else { tint(TITLE_OF_CHOSEN) };
@@ -235,20 +239,26 @@ pub fn new(shown: &Shown<'_>, [x, y, wide, high]: [i32; 4], look: &mut Look) -> 
     marks
 }
 
-/// The picture of a program, in one color. With their own colors, pictures would stand out as much as a question.
-pub fn picture(program: Program, scale: f32) -> Image {
-    const THICK: f32 = 0.75;
-    let lines: Vec<_> = match program {
-        // The sign that Claude Code puts in its title.
-        Program::Claude => (0..10_u8)
-            .map(|ray| {
-                let (sin, cos) = (f32::from(ray) * std::f32::consts::PI / 5.0).sin_cos();
-                [1.6, 6.0].map(|far| [cos.mul_add(far, 7.0), sin.mul_add(far, 7.0)])
-            })
-            .collect(),
-        Program::Any => vec![[[2.0, 3.5], [5.5, 7.0]], [[5.5, 7.0], [2.0, 10.5]], [[7.5, 11.0], [12.0, 11.0]]],
-    };
-    drawn(&lines, THICK, scale)
+/// The picture of each agent, and that of any other program, in one color. With their own colors, pictures would stand
+/// out as much as a question.
+pub struct Pictures {
+    agents: [(&'static Agent, Arc<Image>); AGENTS.len()],
+    any: Arc<Image>,
+}
+
+impl Pictures {
+    pub fn new(scale: f32) -> Self {
+        const THICK: f32 = 0.75;
+        let drawn = |lines: &[_]| Arc::new(drawn(lines, THICK, scale));
+        Self {
+            agents: AGENTS.map(|agent| (agent, drawn(&(agent.sign)()))),
+            any: drawn(&[[[2.0, 3.5], [5.5, 7.0]], [[5.5, 7.0], [2.0, 10.5]], [[7.5, 11.0], [12.0, 11.0]]]),
+        }
+    }
+
+    fn of(&self, agent: Option<&Agent>) -> &Arc<Image> {
+        self.agents.iter().find(|(one, _)| Some(*one) == agent).map_or(&self.any, |(_, picture)| picture)
+    }
 }
 
 /// Draws these lines with round ends, `thick` to each side.

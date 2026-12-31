@@ -7,6 +7,7 @@
 // The server changes the list too, and a panic there takes the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+pub mod agents;
 pub mod back;
 mod conversation;
 mod covered;
@@ -25,7 +26,7 @@ mod tabs;
 mod target;
 pub mod text;
 
-pub use conversation::{Agent, Conversation};
+pub use conversation::{Conversation, Running};
 pub use covered::Holder;
 pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions, shell};
 pub use machine::chance;
