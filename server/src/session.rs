@@ -606,8 +606,9 @@ struct Session<'a> {
     size: Size,
     clients: Vec<Client>,
     outgoing: Outgoing,
-    /// Since when the text on its way waits for the program to read.
-    waits_since: Option<Instant>,
+    /// Since when the text on its way waits for the program to read what went before, and when some of that was last
+    /// seen unread.
+    waits_since: Option<(Instant, Instant)>,
     turn: Turn,
     hands: Hands,
     shown: Option<Instant>,

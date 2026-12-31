@@ -34,7 +34,8 @@ use crate::{
 /// How long a program may take to read what was typed. After this the Enter goes anyway, since it may never read.
 const READING: Duration = Duration::from_secs(1);
 /// After this long without output, a program has shown all that it read. One that never stops printing gets `SHOWING`.
-const SHOWN: Duration = Duration::from_millis(20);
+/// Gemini CLI takes an Enter that comes within 40 ms of a paste for one more line of it.
+const SHOWN: Duration = Duration::from_millis(60);
 const SHOWING: Duration = Duration::from_millis(150);
 const LOOK: Duration = Duration::from_millis(4);
 /// Between two searches for a text in what was printed, and between two `Details`.
@@ -206,11 +207,16 @@ impl Session<'_> {
                 return Ok(());
             }
             let now = Instant::now();
-            let since = *self.waits_since.get_or_insert(now);
+            let is_unread = self.is_unread();
+            let (since, read) = self.waits_since.get_or_insert((now, now));
+            if is_unread {
+                *read = now;
+            }
+            let (since, read) = (*since, *read);
             let waited = now.saturating_duration_since(since);
-            let still = now.saturating_duration_since(self.printed.max(since));
-            let shown = still >= SHOWN || waited >= SHOWING;
-            if waited < READING && (!shown || self.is_unread()) {
+            let still = now.saturating_duration_since(self.printed.max(read));
+            let shown = still >= SHOWN || now.saturating_duration_since(read) >= SHOWING;
+            if waited < READING && !shown {
                 return Ok(());
             }
             self.waits_since = None;

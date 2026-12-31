@@ -510,6 +510,41 @@ fn who_types_in_a_program_that_ends_meanwhile_is_told() {
     assert_eq!(talk.stop(), Stop::Ended(3));
 }
 
+/// Some agents take an Enter that comes within 40 ms of a paste for one more line of it. This one is slow to read, and
+/// counts from then on.
+#[test]
+fn an_enter_comes_well_after_the_text_was_read() {
+    const TIMES: &str = r#"
+zmodload zsh/datetime zsh/mathfunc; stty raw -echo; print -n 'ready\r\n'
+for time in 1 2 3; do
+    sleep 0.1; read -k 5; typeset -F read=$EPOCHREALTIME
+    read -k 1; print -n "after $(( int((EPOCHREALTIME - read) * 1000) )) ms\r\n"
+done
+sleep 60
+"#;
+    let home = Home::new("enter-later");
+    fs::write(home.folder.join("times"), TIMES).unwrap();
+    let pane = home.open(&["/bin/zsh", "-f", "times"]);
+    home.wait_to_see(pane, "ready");
+    let mut times: Vec<u32> = (1..=3)
+        .map(|time| {
+            let typed = home.talk(pane).write(Typing { awaited: false, anyway: true, ..line_of("hello") });
+            assert!(matches!(typed, Reply::Typed(_)), "{typed:?}");
+            let end = Instant::now() + PATIENCE;
+            loop {
+                let all = home.talk(pane).capture(Part::Rows([None, None]));
+                if let Some(line) = all.lines().filter_map(|line| line.strip_prefix("after ")).nth(time - 1) {
+                    break line.trim_end_matches(" ms").parse().unwrap();
+                }
+                assert!(Instant::now() < end, "{all}");
+                thread::sleep(Duration::from_millis(10));
+            }
+        })
+        .collect();
+    times.sort_unstable();
+    assert!(times[1] > 40, "{times:?}, and a busy machine only holds one of them up");
+}
+
 #[test]
 fn a_text_waits_while_somebody_has_a_line_begun() {
     let home = Home::new("begun");
