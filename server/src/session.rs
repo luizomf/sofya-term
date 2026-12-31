@@ -971,6 +971,7 @@ impl<'a> Session<'a> {
     fn listen(&mut self, buffer: &mut [u8]) -> Outcome<bool> {
         // Before the shell's next words: it may ask for the same reports in them.
         self.drop_reports()?;
+        let is_even_again = self.is_even_again();
         let started = Instant::now();
         let mut last = started;
         let mut lingers = false;
@@ -986,6 +987,7 @@ impl<'a> Session<'a> {
                     let is_still = arrived.duration_since(self.printed) > STILL;
                     self.note_words(words, is_still);
                     let words = if is_still { self.give_back(Some(words))? } else { words.into() };
+                    let words = self.put_at_the_left(words);
                     let mut bytes = &*words;
                     while !bytes.is_empty() {
                         bytes = self.image_files.write(&mut self.terminal, bytes)?;
@@ -1025,6 +1027,9 @@ impl<'a> Session<'a> {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
+        if is_even_again {
+            self.note_even();
+        }
         self.own_words();
         self.note_askers()?;
         self.note_taken()?;

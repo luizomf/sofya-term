@@ -19,13 +19,13 @@ use std::{borrow::Cow, mem};
 use libghostty_vt::{key::KittyKeyFlags, mode::Mode, screen::Screen};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    termios::{LocalModes, tcgetattr, tcgetpgrp},
+    termios::{LocalModes, OutputModes, tcgetattr, tcgetpgrp},
 };
 
 use super::{Asker, Effects, Session, TIDY, Told};
 use crate::{
     Outcome,
-    last_words::{LastWords, Left, at_the_left, to_show_again},
+    last_words::{LastWords, Left, at_the_left, ends_at_the_left, to_show_again},
     watched::LAST_LOOK,
 };
 
@@ -41,6 +41,9 @@ pub(super) struct Taken {
     words: LastWords,
     /// There was nothing more to read after the last of it.
     pub(super) is_all_read: bool,
+    /// The one that had the whole screen was killed, and may have left the terminal so that a line goes on right below where the
+    /// last one ended. What comes meanwhile is of a shell that has yet to undo that.
+    is_uneven: bool,
 }
 
 impl Session<'_> {
@@ -112,8 +115,34 @@ impl Session<'_> {
         // Some of it was on the whole screen already, and some may have yet to be seen for the first time.
         let seen = rest.len().saturating_sub(words.len());
         let (seen, new) = rest.split_at_checked(seen).unwrap_or_default();
-        self.say_again(&at_the_left(seen))?;
-        Ok(at_the_left(new).into())
+        self.taken.is_uneven = true;
+        let seen = self.put_at_the_left(seen.into());
+        self.say_again(&seen)?;
+        Ok(new.to_vec().into())
+    }
+
+    /// Has each line of a shell begin at the left, after a program that left it otherwise. See `at_the_left`: where a line goes
+    /// there by itself nothing changes.
+    pub(super) fn put_at_the_left<'b>(&mut self, words: Cow<'b, [u8]>) -> Cow<'b, [u8]> {
+        if !self.taken.is_uneven {
+            return words;
+        }
+        self.taken.is_uneven = ends_at_the_left(&words).is_none();
+        at_the_left(&words).into()
+    }
+
+    /// Whether that was undone, for a shell that doesn't mark its prompts. Asked before a look at what it says: all that was
+    /// printed until then is in that look, if nothing is left to read after it.
+    pub(super) fn is_even_again(&self) -> bool {
+        let goes_left = OutputModes::OPOST | OutputModes::ONLCR;
+        self.taken.is_uneven && tcgetattr(&self.pty).is_ok_and(|tty| tty.output_modes.contains(goes_left))
+    }
+
+    /// From now on a program that has a line go on below the last one did ask for that.
+    pub(super) const fn note_even(&mut self) {
+        if self.taken.is_all_read {
+            self.taken.is_uneven = false;
+        }
     }
 
     /// Writes the last words of a program on the screen of the shell, in lines of their own.

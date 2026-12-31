@@ -13,6 +13,8 @@ use std::mem;
 const MOST: usize = 64 * 1024;
 /// How a shell begins to say where its prompt is, and where a command ends.
 const MARK: &[u8] = b"\x1b]133;";
+/// What takes the whole screen.
+const WAYS_IN: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
 /// It asks for what's pasted in one piece. Without it each line of that would run.
 const PASTES: &[u8] = b"\x1b[?2004h";
 
@@ -178,10 +180,12 @@ fn plain(bytes: &[u8]) -> Vec<u8> {
     plain.split_off(begin)
 }
 
-/// The same, with each line at the left up to the first prompt. Some programs have the terminal go on right below where the last
-/// line ended, and one that is killed leaves it so: a shell undoes that, but first it says what happened to the program.
+/// The same, with each line at the left up to where `ends_at_the_left` says. Some programs have the terminal go on right below
+/// where the last line ended, and one that is killed leaves it so: a shell undoes that, but first it says what happened to the
+/// program.
 pub fn at_the_left(bytes: &[u8]) -> Vec<u8> {
-    let (before, rest) = bytes.split_at_checked(position(bytes, MARK).unwrap_or(bytes.len())).unwrap_or((bytes, &[]));
+    let end = ends_at_the_left(bytes).unwrap_or(bytes.len());
+    let (before, rest) = bytes.split_at_checked(end).unwrap_or((bytes, &[]));
     let mut lines = vec![];
     for byte in before {
         if *byte == b'\n' && lines.last() != Some(&b'\r') {
@@ -193,6 +197,11 @@ pub fn at_the_left(bytes: &[u8]) -> Vec<u8> {
     lines
 }
 
+/// Where the first prompt is, or the next program that takes the whole screen: from there on a line goes where it says.
+pub fn ends_at_the_left(bytes: &[u8]) -> Option<usize> {
+    [&[MARK], &WAYS_IN[..]].concat().into_iter().filter_map(|end| position(bytes, end)).min()
+}
+
 fn last_lines(text: &[u8], count: usize) -> &[u8] {
     let body = text.strip_suffix(b"\n").unwrap_or(text);
     let ends = body.iter().enumerate().rev().filter(|(_, byte)| **byte == b'\n');
@@ -202,8 +211,7 @@ fn last_lines(text: &[u8], count: usize) -> &[u8] {
 
 /// Just after the last thing in it that takes the whole screen.
 fn enters(bytes: &[u8]) -> Option<usize> {
-    let ways = [&b"\x1b[?1049h"[..], b"\x1b[?1047h", b"\x1b[?47h"];
-    ways.iter().filter_map(|way| Some(bytes.windows(way.len()).rposition(|part| part == *way)? + way.len())).max()
+    WAYS_IN.iter().filter_map(|way| Some(bytes.windows(way.len()).rposition(|part| part == *way)? + way.len())).max()
 }
 
 fn position(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
@@ -431,6 +439,7 @@ mod tests {
         let said = at_the_left(b"killed\n%  \r \r\x1b]133;A\x07a\nb");
         assert_eq!(said, b"killed\r\n%  \r \r\x1b]133;A\x07a\nb");
         assert_eq!(at_the_left(b"killed\r\n$ "), b"killed\r\n$ ");
+        assert_eq!(at_the_left(b"killed\n\x1b[?1049ha\nb"), b"killed\r\n\x1b[?1049ha\nb");
     }
 
     #[test]
