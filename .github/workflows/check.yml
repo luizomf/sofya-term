@@ -33,6 +33,8 @@ jobs:
           sudo apt-get -qq install --no-install-recommends fish fonts-dejavu fonts-noto-cjk fonts-noto-color-emoji imagemagick \
             libpango1.0-dev mesa-vulkan-drivers tmux vim zsh
           sudo ln -sf bash /bin/sh # as on Fedora and a Mac: the tests write for it
+          # Here anybody may write where zsh has its completions, and Ubuntu's own `zshrc` would stop to ask about that.
+          zsh -fc 'autoload -U compaudit; compaudit' | sudo xargs -r chmod go-w
           echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       # Which letter comes from which font is part of what's tested.
       - run: brew install --quiet --cask font-fira-code-nerd-font font-jetbrains-mono
