@@ -1,23 +1,33 @@
 #!/bin/bash
-# Make target/Sofya.app, to open from the Dock or the Finder.
+# Make target/Sofya.app, to open from the Dock or the Finder. With the word `try` it takes the programs that the tests left in
+# target/debug, in seconds, only to see that macOS would take them for one app, and deletes that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
-tools/build.sh
-tools/kits.sh
+if [[ ${1-} == try ]]; then
+  programs=${CARGO_TARGET_DIR:-target}/debug
+  new=target/try
+else
+  programs=target/release
+  new=target/new
+  command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
+  tools/build.sh
+  tools/kits.sh
+fi
 # The last one may be running, so it's only replaced when this one is complete.
-app=target/new/Sofya.app
-rm -rf target/new
+app=$new/Sofya.app
+rm -rf $new
 mkdir -p $app/Contents/{MacOS,Resources}
-cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
-cp -R target/kits $app/Contents/Resources/ # for other machines: see cli/src/bring.rs
-swift tools/icon.swift target/Sofya.iconset
-iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
-# Our license and those of all code inside, which includes a part of Rust itself.
-cp LICENSE $app/Contents/Resources/
-cp -R licenses $app/Contents/Resources/
-cargo about generate --workspace --locked --fail -o $app/Contents/Resources/licenses/crates.txt tools/notices.hbs
-cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $app/Contents/Resources/licenses/rust.html
+cp "$programs"/{sofya,sofya-server} $app/Contents/MacOS/
+if [[ $new == target/new ]]; then
+  cp -R target/kits $app/Contents/Resources/ # for other machines: see cli/src/bring.rs
+  swift tools/icon.swift target/Sofya.iconset
+  iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
+  # Our license and those of all code inside, which includes a part of Rust itself.
+  cp LICENSE $app/Contents/Resources/
+  cp -R licenses $app/Contents/Resources/
+  cargo about generate --workspace --locked --fail -o $app/Contents/Resources/licenses/crates.txt tools/notices.hbs
+  cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $app/Contents/Resources/licenses/rust.html
+fi
 # Before a program in Sofya gets to these, macOS asks the user, with this text. Without one it refuses or kills the program, and
 # never asks.
 wishes() {
@@ -62,7 +72,7 @@ $(wishes)
 </plist>
 END
 plutil -lint -s $app/Contents/Info.plist
-if grep -raqF "$HOME" $app; then
+if [[ $new == target/new ]] && grep -raqF "$HOME" $app; then
   echo "the path of your home is in the app: does RUSTFLAGS or a Cargo config replace the flag in build.sh?" >&2
   exit 1
 fi
@@ -73,6 +83,10 @@ python3 tools/uuid.py $app/Contents/MacOS/sofya $app/Contents/MacOS/sofya-server
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
 tools/one-app.sh $app
+if [[ $new == target/try ]]; then
+  rm -rf $new
+  exit
+fi
 rm -rf target/Sofya.app
 mv $app target/Sofya.app
 echo "$PWD/target/Sofya.app"

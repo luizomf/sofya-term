@@ -51,7 +51,7 @@ say why. Change it in System Settings, Privacy & Security, Local Network.
 
 After an update macOS may ask again for what you had [allowed](permissions.md). It does after each build that you make yourself, since that
 one has no certificate. The local network has two oddities: macOS asks once more for the shells that stayed open, and from a new one the first
-try may fail with `No route to host`. The next one works.
+tries may fail with `No route to host`: try again.
 
 ## On Linux
 

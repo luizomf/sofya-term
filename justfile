@@ -6,7 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
-check: format lint agents python shell workflows spelling dependencies messages test history
+check: format lint agents python shell workflows spelling dependencies messages test app-try history
 
 # What can be fixed by itself
 fix:
@@ -71,6 +71,11 @@ messages:
 [private]
 test:
     @cargo test --quiet --no-fail-fast {{ crates }} --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
+
+# On a Mac: that it takes the programs of the app for one, as tools/one-app.sh says. After `test`, which builds them.
+[private]
+app-try:
+    @{{ if os() == "macos" { "tools/bundle.sh try 2>&1 | { grep -v 'replacing existing signature' || true; }" } else { "true" } }}
 
 # Whoever gets the repository gets every commit of it: no secrets, no paths of someone's home.
 [private]
