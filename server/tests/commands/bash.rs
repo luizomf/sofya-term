@@ -78,6 +78,16 @@ fn a_bash_that_ends_at_a_failure_opens() {
     }
 }
 
+/// Whoever took one of theirs away left a gap, and ours goes after the last one, on none of them.
+#[test]
+fn a_bash_keeps_all_that_runs_before_a_prompt() {
+    let Some(bash) = new_bash() else { return };
+    let home = home("bash-gaps", "PS1='$ '; PROMPT_COMMAND=([0]=: [3]=: [4]='echo it runs > ~/kept')");
+    let pane = home.open_in(bash, &[], &[]);
+    assert_eq!(home.talk(pane).give("echo one"), Stop::Ended(0));
+    assert_eq!(until_there(&home.folder.join("kept")), "it runs\n");
+}
+
 #[test]
 fn a_bash_that_ran_nothing_says_no_code() {
     let Some(bash) = new_bash() else { return };

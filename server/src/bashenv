@@ -36,9 +36,10 @@ _sofya_mark() {
     PS0=$PS0'\e]133;C\a'
     PS2='\[\e]133;P;k=i\a\e]7501;state=clear:id=sofya/rest\a\]'$PS2
     # The last of them, since one of yours may print something or take long. It's in a subshell, or a DEBUG trap would run
-    # for it, and never the first, or $PROMPT_COMMAND would have it.
+    # for it, and never the first, or $PROMPT_COMMAND would have it. After the last, wherever that is: a list may have gaps.
+    own='(\builtin printf "\e]133;D;%s\a\e]133;A;redraw=last\a" "$?" >&2)'
     PROMPT_COMMAND+=()
-    PROMPT_COMMAND[${#PROMPT_COMMAND[@]} + 1]='(\builtin printf "\e]133;D;%s\a\e]133;A;redraw=last\a" "$?" >&2)'
+    if [[ ${#PROMPT_COMMAND[@]} == 0 ]]; then PROMPT_COMMAND[1]=$own; else PROMPT_COMMAND+=("$own"); fi
   fi
   return "$code"
 }
