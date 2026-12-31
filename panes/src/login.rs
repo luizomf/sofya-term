@@ -1,6 +1,6 @@
-//! A server that an ssh starts on a Mac belongs to the ssh, though it outlives it: the keychain is closed to it, and
-//! so to whoever signs in by it, for good. The login on the screen is another session, whose programs `launchd`
-//! starts. A job of it starts the server, as if the app had, and goes.
+//! A server that an ssh starts on a Mac belongs to the session of that ssh, even after it has ended. There the keychain
+//! is closed, for good, and so for everything that signs in with it. The login on the screen is another session, whose
+//! programs `launchd` starts. So a job of `launchd` starts the server, as if the app had, and is removed.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -20,37 +20,38 @@ use rustix::{
 
 use crate::text::quote;
 
-/// What the login itself has for its programs, and an ssh doesn't: the keys for ssh, and where temporary files go.
+/// What `launchd` gives the programs of the login and an ssh doesn't have: the agent for ssh keys, and the folder for
+/// temporary files.
 const OF_THE_LOGIN: [&str; 2] = ["SSH_AUTH_SOCK", "TMPDIR"];
 
-/// How the name of each begins. Then comes the process that made it, and how many it had made before.
+/// How the names of the jobs begin. Then come the process that made it, and how many it had made before.
 const NAME: &str = "sofya-start-";
 
-/// It goes, with its files, when whoever made it has what they wanted.
+/// A job of `launchd`. It's removed with its files when its server runs.
 pub struct Job {
     label: String,
-    /// What to run goes by a pipe: it may have a secret in it, and nothing of that stays on the disk.
+    /// The command goes through a pipe: it may contain secrets, and those must not stay on the disk.
     pipe: PathBuf,
     file: PathBuf,
-    /// Has the number of the process that it started.
+    /// Will contain the number of the process that it started.
     started: PathBuf,
 }
 
 impl Job {
-    /// Runs this, with its variables and in its folder. It fails when nobody is logged in there, as in a Mac that has
-    /// just started.
+    /// Runs this program, with its variables and in its folder. It fails if nobody is logged in on the screen, as on a
+    /// Mac that has just started.
     pub fn start(folder: &Path, program: &Command, log: &Path) -> io::Result<Self> {
-        static STARTED: AtomicU32 = AtomicU32::new(0); // two may start at once, and each ends its own job
+        static STARTED: AtomicU32 = AtomicU32::new(0);
         let before = folder.to_owned();
-        // Beside this one, which waits for none of it. What isn't done when this program ends is for the next.
+        // Beside this, which doesn't wait for it. If this program ends first, the next one does the rest.
         let _ = thread::Builder::new().name("sweep".into()).spawn(move || sweep(&before));
         let name = format!("{NAME}{}-{}", process::id(), STARTED.fetch_add(1, Ordering::Relaxed));
         let job = Self::named(folder, &name);
         if job.files().iter().any(|file| file.exists()) {
-            job.clear(); // of one that was killed, and had the number that this program has now
+            job.clear(); // left by a program that was killed, and had the same number
         }
         run(Command::new("/usr/bin/mkfifo").args(["-m", "600"]).arg(&job.pipe))?;
-        // A folder with a character that XML has for itself makes no job, and then it's as with nobody logged in.
+        // If a path has a character that is special in XML, the job isn't valid, and it's as if nobody was logged in.
         let about = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -83,13 +84,13 @@ impl Job {
         [&self.file, &self.pipe, &self.started]
     }
 
-    /// Ends what it started too, which the end of the job alone would leave there. macOS may be holding it, for as long as
-    /// nobody answers whether it may use the folder where it is, and it would go on with that answer.
+    /// Also ends what it has started, which would survive the job. macOS may be holding it with a question about the
+    /// folder where it is, and it would go on after the answer.
     pub fn give_up(self) {
         self.leave(); // first, so that it starts nothing more
         let process = fs::read_to_string(&self.started).ok().and_then(|said| said.trim().parse().ok());
         if let Some(process) = process.and_then(Pid::from_raw) {
-            let _ = kill_process(process, Signal::KILL); // it's gone if it could do nothing at all
+            let _ = kill_process(process, Signal::KILL); // it may be gone already
         }
     }
 
@@ -97,11 +98,11 @@ impl Job {
         let _ = run(Command::new("/bin/launchctl").arg("bootout").arg(format!("{}/{}", session(), self.label)));
     }
 
-    /// What it started goes on.
+    /// What it has started goes on.
     fn clear(&self) {
         self.leave();
         for file in self.files() {
-            let _ = fs::remove_file(file); // it's not there if it was never made
+            let _ = fs::remove_file(file); // it may not exist
         }
     }
 }
@@ -112,8 +113,8 @@ impl Drop for Job {
     }
 }
 
-/// Clears the jobs of those that were killed before they could. What each started may be a server with a shell by now, and
-/// goes on.
+/// Removes the jobs of programs that were killed before they could do so. What those have started may be a server with
+/// a shell by now, and goes on.
 fn sweep(folder: &Path) {
     let Ok(files) = fs::read_dir(folder) else { return };
     let name = |file: io::Result<fs::DirEntry>| Some(file.ok()?.file_name().to_str()?.split('.').next()?.to_owned());
@@ -125,19 +126,18 @@ fn sweep(folder: &Path) {
     }
 }
 
-/// The process that made the job with this name, if it's the name of one.
+/// The process that made the job with this name. None if it isn't such a name.
 fn maker(name: &str) -> Option<Pid> {
     let (process, count) = name.strip_prefix(NAME)?.split_once('-')?;
     let _: u32 = count.parse().ok()?;
     Pid::from_raw(process.parse().ok()?)
 }
 
-/// One of another user is there, and only refuses.
+/// A process of another user exists too, though it refuses the signal.
 fn is_gone(process: Pid) -> bool {
     test_kill_process(process) == Err(Errno::SRCH)
 }
 
-/// Of this user, on the screen.
 fn session() -> String {
     format!("gui/{}", geteuid().as_raw())
 }
@@ -147,14 +147,14 @@ fn run(command: &mut Command) -> io::Result<()> {
     if done.success() { Ok(()) } else { Err(io::Error::other(format!("{}: {done}", command.get_program().display()))) }
 }
 
-/// It waits for the shell to open the other end. If the pipe is gone by then no file takes its place, which would have the
-/// secrets in it.
+/// Waits until the shell opens the other end. If the pipe is gone by then, no file may be made in its place, since the
+/// secrets would be in it.
 fn tell(pipe: &Path, script: &[u8]) -> io::Result<()> {
     fs::File::options().write(true).open(pipe)?.write_all(script)
 }
 
-/// The same command as a line for a shell, which leaves it running. It has its own variables and those of the login, and
-/// no other that `launchd` gives to a job. The number of its process goes to `started`.
+/// The command as a script for a shell, which leaves it running. It gets its own variables and those of the login, but
+/// no others that `launchd` gives to a job. The number of its process goes to `started`.
 fn script(program: &Command, log: &Path, started: &Path) -> Vec<u8> {
     let mut words: Vec<OsString> = vec![];
     if let Some(folder) = program.get_current_dir() {

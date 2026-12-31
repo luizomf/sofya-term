@@ -1,35 +1,34 @@
-//! What sessions and windows are called.
+//! The names of sessions and windows.
 
 use std::{env, path::Path};
 
 use crate::list::Pane;
 
-/// For what begins in this folder. The user's own is `home`, and `~` would not do: a shell makes a path of it.
+/// The name for what begins in this folder. The user's own is `home`, since a shell would turn `~` into a path.
 #[must_use]
 pub fn name_after(folder: Option<&Path>) -> String {
     let Some(folder) = folder else { return "shell".into() };
     if env::home_dir().is_some_and(|home| home == folder) {
         return "home".into();
     }
-    let name = folder.file_name().unwrap_or(folder.as_os_str()); // the root has none
+    let name = folder.file_name().unwrap_or(folder.as_os_str()); // the root has no name
     readable(&name.to_string_lossy())
 }
 
-/// In one line, and with nothing that a terminal obeys: a folder may be called anything.
+/// The name in one line, without anything that a terminal obeys, since a folder may have any name.
 #[must_use]
 pub fn readable(name: &str) -> String {
     name.chars().map(|character| if is_hidden(character) { '?' } else { character }).collect()
 }
 
-/// Whether it can't be seen, but changes where the others go: a control code, the end of a line, or a turn
-/// to the other direction.
+/// Whether it's invisible but moves others: a control code, the end of a line, or a change of direction.
 const fn is_hidden(character: char) -> bool {
     character.is_control()
         || matches!(character, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-/// Whether a session may be called that: there has to be a way to say `session:window`, and to tell a name
-/// from an option and from the number of a pane.
+/// Whether a session may have this name. It must be possible to write `session:window`, and to tell the name from an
+/// option and from the number of a pane.
 pub fn check_session(name: &str) -> Result<(), String> {
     let why = if name.trim().is_empty() {
         "is empty"
@@ -45,7 +44,7 @@ pub fn check_session(name: &str) -> Result<(), String> {
     Err(format!("the name of a session {why}: {name:?}"))
 }
 
-/// This name, or the next one that no session has: `notes`, `notes-2` and so on.
+/// This name, or the first of `notes-2`, `notes-3` and so on that no session has.
 #[must_use]
 pub fn free_session(wanted: &str, panes: &[Pane]) -> String {
     let wanted = readable(wanted).replace(':', "-");

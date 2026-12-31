@@ -1,5 +1,5 @@
-//! The promise of the list: no pane ever disappears from it by itself, whoever changes it at the same time
-//! and however they die.
+//! The promise of the list: no pane ever disappears from it by itself, whoever changes it at the same time, and however
+//! they die.
 
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -17,7 +17,7 @@ use std::{
 
 use sofya_panes::{Damage, List, Pane, current, index, session, sessions};
 
-/// Says to a process of these tests that it's one of many, and what to do.
+/// Tells a process of these tests that it's one of many, and what to do.
 const ROLE: &str = "SOFYA_TEST_ROLE";
 
 struct Home(PathBuf);
@@ -33,7 +33,6 @@ impl Home {
         List::at(&self.0).unwrap()
     }
 
-    /// Another process, which does this.
     fn other(&self, role: &str) -> Child {
         let mut other = Command::new(env::current_exe().unwrap());
         other.args(["--exact", "another_process", "--ignored", "--nocapture"]);
@@ -52,8 +51,8 @@ fn add(list: &List, session: &str) -> Pane {
     list.add(|_| Ok::<_, io::Error>(Pane { session: session.into(), ..Pane::default() })).unwrap()
 }
 
-/// Asks until it's its turn. A `List` gives up after the time that somebody would wait at a screen, with nothing changed, and
-/// when many change it without a pause on a busy disk, one may wait longer.
+/// Tries until it succeeds. A `List` only waits as long as somebody would at a screen, and changes nothing after that.
+/// With many changes at once on a busy disk it may take longer.
 fn sure<T>(mut change: impl FnMut() -> io::Result<T>) -> T {
     let end = Instant::now() + Duration::from_secs(60);
     loop {
@@ -64,7 +63,7 @@ fn sure<T>(mut change: impl FnMut() -> io::Result<T>) -> T {
     }
 }
 
-/// What the other processes do. By itself it does nothing.
+/// What the other processes do. Without a role it does nothing.
 #[test]
 #[ignore = "the others start it"]
 fn another_process() {
@@ -89,7 +88,7 @@ fn another_process() {
         let pane = sure(|| list.add(|_| Ok(Pane { session: role.clone(), ..Pane::default() }))).number;
         sure(|| list.edit(pane, |pane| pane.name = turn.to_string()));
         sure(|| list.visit(pane));
-        // Of each five, four end.
+        // Four of five end.
         if turn % 5 != 0 {
             sure(|| list.remove(pane));
         }
@@ -123,7 +122,7 @@ fn a_thousand_windows_made_by_eight_processes_have_a_number_each_and_none_is_los
     assert!(add(&home.list(), "a").number > last, "even if the counter is lost, none that's there is used");
 }
 
-/// Whatever it was in the middle of.
+/// Whatever they were doing at that moment.
 #[test]
 fn whoever_dies_while_it_changes_the_list_takes_nothing_along() {
     let home = Home::new("dies");
@@ -132,7 +131,7 @@ fn whoever_dies_while_it_changes_the_list_takes_nothing_along() {
     for turn in 0..60 {
         let mut other = home.other("rename");
         thread::sleep(Duration::from_micros(15_000 + turn * 997));
-        other.kill().unwrap(); // with a -9
+        other.kill().unwrap();
         other.wait().unwrap();
         let panes = list.read().unwrap();
         assert_eq!(sessions(&panes).len(), 1, "all of them have the new name, or none: {panes:?}");
@@ -152,7 +151,7 @@ fn whoever_dies_while_it_moves_a_window_takes_nothing_along() {
     for turn in 0..40 {
         let mut other = home.other("move");
         thread::sleep(Duration::from_micros(15_000 + turn * 997));
-        other.kill().unwrap(); // with a -9
+        other.kill().unwrap();
         other.wait().unwrap();
         let row: Vec<_> = list.read().unwrap().iter().map(|pane| pane.number).collect();
         assert_eq!((row.len(), row.iter().copied().collect::<HashSet<_>>()), (20, numbers.clone()));
@@ -164,7 +163,7 @@ fn whoever_dies_while_it_moves_a_window_takes_nothing_along() {
     assert!(rows.len() > 1, "they died too early to say anything");
 }
 
-/// As with a full disk: one of them can't be written.
+/// As with a full disk: one of the files can't be written.
 #[test]
 fn a_session_whose_new_name_is_not_written_everywhere_is_still_one_session() {
     let home = Home::new("halves");
@@ -176,7 +175,7 @@ fn a_session_whose_new_name_is_not_written_everywhere_is_still_one_session() {
     list.rename_session("a", "b").unwrap().unwrap();
     assert_eq!((named("a"), named("b")), (vec![], numbers.clone()));
 
-    // Meanwhile everything else goes on, in both of them.
+    // Meanwhile everything else works, in both sessions.
     let [old, new] = ["a", "b"].map(|name| add(&list, name).number);
     let all = [&numbers[..], &[new]].concat();
     assert!(list.edit(1, |pane| pane.name = "x".into()).unwrap());
@@ -218,7 +217,7 @@ fn what_says_which_session_got_another_name_may_be_anything_and_no_window_is_los
     assert_eq!(add(&list, "b3").number, 4);
 }
 
-/// Whoever reads takes no turn, and a name begins and is done while they do.
+/// Readers don't take the lock, so names change while they read.
 #[test]
 fn a_reader_sees_one_session_while_it_gets_one_name_after_the_other() {
     let home = Home::new("spans");
@@ -248,7 +247,7 @@ fn a_reader_sees_one_session_while_it_gets_one_name_after_the_other() {
     });
 }
 
-/// Half of the list is read, and the other half waits in a pipe while a name begins and is done.
+/// Half of the list has been read, and the other half waits in a pipe while the name changes from beginning to end.
 #[test]
 fn a_reader_that_was_there_for_all_of_a_change_of_name_reads_again() {
     let home = Home::new("pipe");
@@ -283,7 +282,7 @@ fn a_name_that_was_given_does_not_reach_a_window_that_came_later() {
     assert_eq!(sessions(&list.read().unwrap()), ["a", "b"]);
 }
 
-/// What a build before this one left there, and one of its windows that nobody can read for now.
+/// An older version left this, and one of the windows can't be read for now.
 #[test]
 fn a_name_waits_for_the_one_that_cannot_be_read() {
     let home = Home::new("waits");
@@ -328,7 +327,7 @@ fn windows_change_places_and_go_to_another() {
     assert_eq!(session(&list.read().unwrap(), "b").count(), 1);
 }
 
-/// Whoever stops half way leaves two in the same place.
+/// A move that was stopped half way leaves two in the same place.
 #[test]
 fn windows_with_the_same_place_change_it_all_the_same() {
     let home = Home::new("same");
@@ -344,7 +343,7 @@ fn windows_with_the_same_place_change_it_all_the_same() {
     assert_eq!(row(), [three, one, two, four]);
 }
 
-/// The place of one that can't be read is there for when it can.
+/// Its place has to be free when it can be read again.
 #[test]
 fn one_that_cannot_be_read_has_its_place_when_the_others_move_around_it() {
     let home = Home::new("around");
@@ -371,7 +370,7 @@ fn a_reader_takes_no_turn_and_misses_no_window() {
             let (list, numbers) = (&list, &numbers);
             scope.spawn(move || {
                 for number in numbers.iter().skip(writer * 25).cycle().take_while(|_| Instant::now() < end) {
-                    // What a server does there: its files come and go beside the others.
+                    // What a server does: its files come and go beside the others.
                     fs::write(list.place(*number).log, "x").unwrap();
                     list.visit(*number).unwrap();
                     let _ = fs::remove_file(list.place(*number).log);
@@ -394,7 +393,7 @@ fn who_cannot_wait_is_told_so_and_everybody_can_read() {
     let hurried = list.without_waiting();
     assert_eq!(hurried.visit(pane).unwrap_err().kind(), ErrorKind::WouldBlock);
     assert_eq!(list.read().unwrap().len(), 1);
-    turn.unlock().unwrap(); // to close it isn't enough while another test starts a program
+    turn.unlock().unwrap(); // closing it isn't enough while another test starts a program
     assert!(hurried.visit(pane).unwrap());
 }
 
@@ -418,7 +417,7 @@ fn a_file_that_cannot_be_read_stays_and_so_does_what_a_newer_build_wrote() {
     assert_eq!(add(&list, "a").number, 3);
 }
 
-/// A folder in its place is the same to everybody, and who runs this may be allowed to read any file.
+/// A folder in place of the file, since whoever runs this test may be allowed to read any file.
 #[test]
 fn a_file_that_this_program_may_not_read_is_no_reason_to_say_that_its_window_is_damaged_or_gone() {
     let home = Home::new("unread");
@@ -470,7 +469,7 @@ fn the_current_window_is_the_one_visited_last_and_indexes_have_no_gaps() {
     assert_eq!(now(), (three, vec![1, 2]));
 }
 
-/// How much a change costs, since the app makes them while its user looks: just test-slow
+/// How long a change takes, since the app makes them while its user looks: `just test-slow`.
 #[test]
 #[ignore = "it measures"]
 fn how_long_a_change_takes() {

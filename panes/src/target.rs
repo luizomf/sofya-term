@@ -1,16 +1,14 @@
-//! How a pane is named in a command: `%17`, `session`, `session:2` or `session:name`.
-
 use std::str::FromStr;
 
 use crate::list::{Pane, current, index, session};
 
-/// Digits and nothing else: `parse` alone takes `+1` too.
+/// Only digits, since `parse` alone also takes `+1`.
 fn number<T: FromStr>(text: &str) -> Option<T> {
     text.bytes().all(|byte| byte.is_ascii_digit()).then(|| text.parse().ok()).flatten()
 }
 
-/// Which window of its session a pane is, as `find` takes it: `notes:2`. While one of the list can't be read it's
-/// `notes:-`, since nobody knows whether that one comes before it.
+/// The name of a pane that `find` understands: `notes:2`. If any pane of the list can't be read it's `notes:-`, since
+/// that one may come before this.
 #[must_use]
 pub fn address(panes: &[Pane], pane: &Pane) -> String {
     let is_sure = panes.iter().all(|pane| pane.damage.is_none());
@@ -18,13 +16,13 @@ pub fn address(panes: &[Pane], pane: &Pane) -> String {
     format!("{}:{index}", pane.session)
 }
 
-/// How tmux calls the first pane of a window, which here is the window.
+/// tmux adds this to a window for its first pane. Here a window has only one.
 const PANE: &str = ".0";
 
-/// The same as `find`, for who may leave the session out: from a window of `notes`, `3` and `:3` are `notes:3`, as
-/// the row says it.
+/// The same as `find`, but the session may be left out: from a window of `notes`, both `3` and `:3` are `notes:3`, the
+/// number that the row of windows shows.
 ///
-/// It's never the session `3` instead, which is `3:`, or a window that nobody meant would end.
+/// It never means the session `3`, which is `3:`. Otherwise a command could end a window that nobody meant.
 pub fn find_from<'a>(panes: &'a [Pane], target: &str, session: Option<&str>) -> Result<&'a Pane, String> {
     let window = target.strip_prefix(':').filter(|window| !window.is_empty());
     let is_session = || panes.iter().any(|pane| pane.session == target);
@@ -35,8 +33,8 @@ pub fn find_from<'a>(panes: &'a [Pane], target: &str, session: Option<&str>) -> 
         .map_err(|why| if is_session() { format!("{why}; the session {target} is {target}:") } else { why })
 }
 
-/// The window so many places after this one, for `+1`, or before it, for `-1`. The row ends at both sides. None if
-/// that isn't what `target` says.
+/// The window so many places after this one for `+1`, or before it for `-1`, without going around at the ends. None if
+/// `target` has another form.
 #[must_use]
 pub fn find_beside<'a>(panes: &'a [Pane], target: &str, own: &Pane) -> Option<Result<&'a Pane, String>> {
     let steps = target.strip_prefix(':').unwrap_or(target);
@@ -49,8 +47,7 @@ pub fn find_beside<'a>(panes: &'a [Pane], target: &str, own: &Pane) -> Option<Re
     Some(check_places(panes, target).and(found))
 }
 
-/// The session that this names, if it names no window of it. A number alone may be a window of the one where
-/// it's typed.
+/// The session that this names, if it names no window. Inside a session, a number alone may be one of its windows.
 #[must_use]
 pub fn only_session(target: &str, is_inside: bool) -> Option<&str> {
     let name = target.strip_prefix('=').unwrap_or(target);
@@ -61,7 +58,7 @@ pub fn only_session(target: &str, is_inside: bool) -> Option<&str> {
     }
 }
 
-/// While one can't be read, nobody knows which place the others have: it may have been before them.
+/// If any pane can't be read, the places of the others aren't certain, as it may come before them.
 fn check_places(panes: &[Pane], target: &str) -> Result<(), String> {
     panes.iter().find(|pane| pane.damage.is_some()).map_or(Ok(()), |lost| {
         let lost = lost.number;
@@ -69,10 +66,10 @@ fn check_places(panes: &[Pane], target: &str) -> Result<(), String> {
     })
 }
 
-/// The pane that this names, in a list that is in order. A session alone means the window that its user is
-/// in. Names are exact: one that's only the beginning of another names nothing.
+/// The pane that this names, in a list that is in order. A session alone means the window that its user is in. Names
+/// have to match exactly.
 pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
-    let target = target.strip_prefix('=').unwrap_or(target); // that's how tmux asks for an exact one
+    let target = target.strip_prefix('=').unwrap_or(target); // how tmux asks for an exact match
     if let Some(wanted) = target.strip_prefix('%') {
         let pane = number(wanted).and_then(|number: u32| panes.iter().find(|pane| pane.number == number));
         return pane.ok_or_else(|| format!("there's no window {target}"));
@@ -104,7 +101,7 @@ pub fn find<'a>(panes: &'a [Pane], target: &str) -> Result<&'a Pane, String> {
     }
 }
 
-/// Why there's none, and where a window is that somebody gave this name, for who left its session out.
+/// Why there's no such session. If a window has this name, it says where, for somebody who left out the session.
 fn no_session(panes: &[Pane], name: &str, window: &str) -> String {
     let (why, wanted) = if name.is_empty() {
         (format!(":{window} is for the session where it's typed, and this is in none: say SESSION:{window}"), window)
@@ -225,7 +222,7 @@ mod tests {
         }
         assert_eq!(address(&panes, &panes[1]), "a:-");
         assert_eq!(find_beside(&panes, "+1", &panes[0]).unwrap().ok(), None);
-        // The number of a window here is no reason to end another session's.
+        // The number of a window here must never lead to a window of another session.
         let panes =
             [pane(1, "a"), pane(4, "2"), Pane { damage: Some(Damage::Broken("half of it".into())), ..pane(5, "") }];
         assert_eq!(find_from(&panes, "2", Some("a")).ok(), None);

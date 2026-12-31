@@ -1,4 +1,4 @@
-//! Which sessions are plain, and that no other ever leaves the list by itself.
+//! Which sessions are plain, and that no others leave the list by themselves.
 
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -66,7 +66,7 @@ fn a_session_is_plain_until_somebody_gives_a_name_or_a_second_window() {
     assert!(list.has(one).unwrap() && list.has(two).unwrap());
 }
 
-/// Its tab looks as it did: it's only the list that knows.
+/// Its tab looks as before: only the list knows.
 #[test]
 fn one_that_a_command_uses_stays_with_its_name() {
     let (_home, list) = Home::new("kept");
@@ -84,7 +84,7 @@ fn one_that_a_command_uses_stays_with_its_name() {
     assert!(!list.keep(&pane).unwrap(), "and nobody brings it back");
 }
 
-/// The tab where it was opened may be the first to go, and then nobody ever named what is left.
+/// The tab where it was opened may go first, and nobody has ever named what is left.
 #[test]
 fn a_window_that_a_command_opened_out_of_sight_stays_when_it_is_the_last() {
     let (_home, list) = Home::new("last");
@@ -112,7 +112,7 @@ fn a_name_that_nobody_gave_is_there_for_whoever_wants_it() {
     assert_eq!(plain(&list), ["docs-3"]);
 }
 
-/// Its files have no `automatic`, and what it writes keeps that of others.
+/// Such a file has no `automatic`, and an older version keeps that field in the files that it writes.
 #[test]
 fn what_an_older_build_made_or_named_has_a_name() {
     let (_home, list) = Home::new("older");
@@ -134,7 +134,7 @@ fn what_an_older_build_made_or_named_has_a_name() {
     assert_eq!(plain(&list), [""; 0], "and nothing makes one of it later");
 }
 
-/// For half of them the name is only in `renaming` until somebody writes.
+/// Half of the files don't have the new name yet, which is only in `renaming` until the next change.
 #[test]
 fn a_name_that_is_not_in_its_file_yet_counts() {
     let (_home, list) = Home::new("half");
@@ -145,7 +145,7 @@ fn a_name_that_is_not_in_its_file_yet_counts() {
     assert!(!fs::read_to_string(list.place(pane).file).unwrap().contains("automatic"));
 }
 
-/// Its server would be there if its shell only waited.
+/// If its shell had only waited, it would still have a server.
 #[test]
 fn one_that_sleeps_stays() {
     let (_home, list) = Home::new("sleeps");
@@ -154,7 +154,7 @@ fn one_that_sleeps_stays() {
     assert!(!list.end_plain(99).unwrap());
 }
 
-/// All that there is in it is a folder.
+/// It has nothing but a folder.
 #[test]
 fn one_that_sleeps_goes_when_its_tab_is_closed_and_only_if_it_is_plain() {
     let (_home, list) = Home::new("closed");
@@ -175,7 +175,7 @@ fn one_that_sleeps_goes_when_its_tab_is_closed_and_only_if_it_is_plain() {
     assert_eq!(fs::read_dir(list.folder()).unwrap().count(), 6, "nor anything else of it");
 }
 
-/// Its server was made to end before it could take it off the list: the design says that it's there again, asleep.
+/// Its server was ended before it could take the pane off the list, so it's there again, asleep.
 #[test]
 fn one_that_was_there_as_its_mac_was_turned_off_stays() {
     let (_home, list) = Home::new("off");
@@ -186,7 +186,6 @@ fn one_that_was_there_as_its_mac_was_turned_off_stays() {
     assert!(list.close_plain(pane).unwrap(), "it was awake since");
 }
 
-/// It listens, and says nothing.
 #[test]
 fn one_whose_server_does_not_answer_stays() {
     let (_home, list) = Home::new("silent");

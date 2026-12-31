@@ -1,16 +1,15 @@
-//! The list: `panes/17.json` for the pane that has that number, which no other ever gets.
+//! The list of panes. `panes/17.json` is the pane with that number, which no other ever gets.
 //!
-//! Whoever changes it holds `list.lock` meanwhile, reads it again, and puts a whole new file in the place of
-//! the old one. Nothing here deletes a file but `List::remove`, which is for a pane whose shell ended by
-//! itself, or that its user wants gone, and `List::end_plain`, for a tab with nothing in it that was closed. One
-//! that can't be read is left where it is.
+//! Whoever changes the list holds `list.lock`, reads the list again, and replaces whole files. Only two things delete a
+//! file: `List::remove`, for a pane whose shell ended by itself or that its user wants gone, and `List::drop_in_turn`,
+//! for one that nobody sees any more and that has nothing to lose. A file that can't be read stays where it is.
 //!
-//! To read it takes files, and a program or a whole machine may have no more of them, or no memory, for a moment. Then nobody
-//! gets a list, not even one with fewer panes: that a pane isn't there is only what its folder says. See `List::is_gone`.
+//! Reading takes files too, and for a moment a program or the whole machine may have no more of them, or no memory.
+//! Then there's an error, never a list with fewer panes. Only the folder says that a pane is gone. See `List::is_gone`.
 //!
-//! A session's name is in the file of each of its panes, so another name is written down once in `renaming`,
-//! with their numbers, before any of them has it. From then on everybody reads the new one, and whoever changes
-//! the list next finishes what was left. It goes once they all have it.
+//! The name of a session is in the file of each of its panes. So a new name is first written down once, in `renaming`,
+//! with the numbers of the panes. From then on everybody reads the new name, and whoever changes the list next finishes
+//! what was left. The file goes when all the panes have the name.
 
 use std::{
     cmp::Reverse,
@@ -37,89 +36,89 @@ use crate::{
     text,
 };
 
-/// How long to wait for whoever is changing the list, which takes milliseconds: one that stopped in the
-/// middle of it holds nobody else for longer than this.
+/// How long to wait for whoever is changing the list. That takes milliseconds, and if one hangs in the middle of it,
+/// others don't wait for longer than this.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Held by whoever changes the list.
-/// The folder of how the commands ended whose panes are gone.
+/// The folder that says how the commands of panes that are gone ended.
 const ENDED: &str = "ended";
 const LONGEST_MEMORY: Duration = Duration::from_hours(24);
 const LOCK: &str = "list.lock";
 
-/// The file that says which session is getting another name.
 const RENAMING: &str = "renaming";
 
-/// How often to read them all again, when a session got another name meanwhile. That takes longer than reading.
+/// How often to read all of them again if a session was renamed meanwhile. That takes longer than reading.
 const TRIES: usize = 9;
 
-/// What's known of one, awake or not. Builds of several ages share these files, so a field never changes
-/// its meaning, and whoever writes one keeps what it doesn't know.
+/// What is known of a pane, awake or not. Several versions of Sofya may share these files. So a field never changes its
+/// meaning, and whoever writes a file keeps the fields that it doesn't know.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a field that other builds read")]
 pub struct Pane {
-    /// The one in the name of its file, for good.
+    /// The number in the name of its file. It never changes.
     #[serde(skip)]
     pub number: u32,
-    /// The session that it's in. There's nothing else to a session than the panes that say so.
+    /// A session is nothing more than the panes that name it.
     pub session: String,
-    /// The name that Sofya found for that session, when nobody gave one. See `Pane::is_unnamed`.
+    /// The name that Sofya found for the session, when nobody gave one. See `Pane::is_unnamed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automatic: Option<String>,
-    /// A command opened it out of sight, typed there or waited for it, so somebody who doesn't see it counts on its number,
-    /// and maybe on the name of its session. It never leaves the list by itself, and that name stays its own.
+    /// A command opened it out of sight, typed in it or waited for it. Somebody who doesn't see it counts on its
+    /// number, and maybe on the name of its session. So it never leaves the list by itself, and its session keeps that
+    /// name.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
-    /// It's the shell where an ssh went to another machine, which took its tab since. No list shows it until its user is back,
-    /// and it ends with that ssh or with the tab. As it's read, only while its holder is there. See `List::cover`.
+    /// An ssh went from here to another machine, which has the tab now. No list shows it until its user is back, and it
+    /// ends with that ssh or with the tab. After reading, this is only true while its holder runs. See `List::cover`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub covered: bool,
-    /// Who has it for that user, for this module and the file.
+    /// Who covered it. Only this module and the file need it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holder: Option<Holder>,
-    /// An ssh went from it so, and nobody was in it since, whether it's out of sight or not. It ends with the tab that came by it though
-    /// that ssh runs, and nobody is led there who didn't ask for it. Only as it's read: no file has it.
+    /// An ssh went from here, and nobody has been in it since, whether it's covered or not. It ends with the tab that
+    /// came through it, even while that ssh runs, and nobody is taken there unless they ask for it. It's found out when
+    /// the list is read, and never written.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub way: bool,
-    /// Empty for the name of its folder.
+    /// Empty if it's called after its folder.
     pub name: String,
-    /// It grows from one window of a session to the next.
+    /// Its place in the session: the next window has a higher one.
     pub order: u32,
-    /// Where its shell is, or was.
+    /// The folder of its shell, now or before it went to sleep.
     #[serde(with = "text::path")]
     pub folder: Option<PathBuf>,
-    /// What it was opened with. Empty for the user's shell.
+    /// The command that it was opened with. Empty for the user's shell.
     #[serde(with = "text::words")]
     pub command: Vec<OsString>,
-    /// Whether that runs again when it wakes. Otherwise it's a shell that wakes.
+    /// Whether that command runs again when it wakes. Otherwise a shell does.
     pub rerun: bool,
-    /// What an agent and its user were at there, until they're done with it. A shell that opens there offers to go on with
-    /// it, and nothing does so by itself.
+    /// The conversation that an agent had there, until its user is done with it. A shell that opens there offers to
+    /// continue it, and nothing does so by itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Conversation>,
     /// When somebody last went to it, in milliseconds since 1970, or 0.
     pub visited: u64,
     /// The columns and rows that it had last.
     pub size: Option<[u16; 2]>,
-    /// The server whose shell ended by itself, and that is about to delete this. While it's there the pane
-    /// isn't, and if it's made to end before that, the pane is asleep: see `List::retire`.
+    /// The number of a server whose shell ended by itself, and which is about to delete this file. While that server
+    /// runs, the pane counts as gone. If the server is ended before it deletes the file, the pane is asleep. See
+    /// `List::retire`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<u32>,
-    /// Why nothing else is known of it but its number.
+    /// Why nothing but its number is known.
     #[serde(skip)]
     pub damage: Option<Damage>,
-    /// What a later build wrote.
+    /// Fields of a later version.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
 
-/// What's the matter with the file of a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Damage {
-    /// It was read, and says nothing that anyone understands.
+    /// It was read, but makes no sense.
     Broken(String),
-    /// It's there, and this program can't read it. What it says may be as good as ever, and what runs there too.
+    /// It exists, but this program can't read it. Its contents may be fine, and so may what runs there.
     Unread(String),
 }
 
@@ -131,19 +130,16 @@ impl Display for Damage {
 }
 
 impl Pane {
-    /// How it's called in a list.
     #[must_use]
     pub fn label(&self) -> String {
         if self.name.is_empty() { name_after(self.folder.as_deref()) } else { self.name.clone() }
     }
 
-    /// What it runs when it wakes.
     #[must_use]
     pub fn runs(&self) -> &[OsString] {
         if self.rerun { &self.command } else { &[] }
     }
 
-    /// The name of that program.
     #[must_use]
     pub fn wakes_with(&self) -> String {
         let shell = shell();
@@ -152,8 +148,8 @@ impl Pane {
     }
 }
 
-/// What a window runs when nobody said: `$SHELL`, or the shell of the account where nothing sets that, as in a container or a service.
-/// An account that nobody is to log in to has none that opens.
+/// What a window runs by default: `$SHELL`, or the shell of the account if that isn't set, as in a container or a
+/// service. The shell of an account that nobody may log in to doesn't count.
 #[must_use]
 pub fn shell() -> OsString {
     let opens = |shell: &OsString| {
@@ -169,7 +165,7 @@ pub fn session<'a>(panes: &'a [Pane], name: &str) -> impl Iterator<Item = &'a Pa
     panes.iter().filter(move |pane| pane.session == name)
 }
 
-/// The one of a session that its user is in, or was last.
+/// The pane of a session that its user is in, or was last.
 #[must_use]
 pub fn current<'a>(panes: &'a [Pane], name: &str) -> Option<&'a Pane> {
     latest(session(panes, name))
@@ -179,24 +175,24 @@ fn latest<'a>(panes: impl Iterator<Item = &'a Pane>) -> Option<&'a Pane> {
     panes.max_by_key(|pane| (pane.visited, Reverse(pane.order), Reverse(pane.number)))
 }
 
-/// Where to go in a session: to the last one that its user was in out of those that are awake. One that was put
-/// to sleep wakes by this only when they all sleep.
+/// Where to go in a session: to the last pane that its user was in, among those that are awake. Only if all of them are
+/// asleep, one wakes.
 pub fn entry<'a>(panes: &'a [Pane], name: &str, awake: impl Fn(u32) -> bool) -> Option<&'a Pane> {
     latest(session(panes, name).filter(|pane| awake(pane.number))).or_else(|| current(panes, name))
 }
 
-/// The one of these that somebody was in last. None if nobody ever was in any, but in one that an ssh went from.
+/// The pane that somebody was in last. None if nobody has been in any. Those that an ssh went from don't count.
 pub fn last<'a>(panes: impl IntoIterator<Item = &'a Pane>) -> Option<&'a Pane> {
     panes.into_iter().filter(|pane| pane.visited > 0 && !pane.covered && !pane.way).max_by_key(|pane| pane.visited)
 }
 
-/// Its place in its session, from 1: there's never a gap.
+/// Its place in its session, from 1 and without gaps.
 #[must_use]
 pub fn index(panes: &[Pane], pane: &Pane) -> usize {
     session(panes, &pane.session).take_while(|one| one.number != pane.number).count() + 1
 }
 
-/// A session that gets another name, and the panes that it has then.
+/// A session that gets a new name, and the panes that it has at that time.
 #[derive(Debug, Serialize, Deserialize)]
 struct Renaming {
     old: String,
@@ -205,30 +201,28 @@ struct Renaming {
 }
 
 impl Renaming {
-    /// Whether it's one of those that didn't get it yet.
     fn is_late(&self, pane: &Pane) -> bool {
         pane.damage.is_none() && pane.session == self.old && self.panes.contains(&pane.number)
     }
 
-    /// Somebody gave this one, even if it's what Sofya had called it.
+    /// Somebody gave this name, even if it's the one that Sofya had found.
     fn give(&self, pane: &mut Pane) {
         pane.session.clone_from(&self.new);
         pane.automatic = None;
     }
 }
 
-/// The turn of whoever changes the list, until it goes.
+/// Whoever has this may change the list, until it's dropped.
 pub struct Turn(File);
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        // To close it isn't enough: a program that another thread is starting has a copy for a moment, and would
-        // keep the list with it.
+        // Closing it isn't enough. For a moment, a program that another thread is starting has a copy, and that would
+        // keep the lock.
         let _ = self.0.unlock();
     }
 }
 
-/// Where the list is.
 #[derive(Clone, Debug)]
 pub struct List {
     state: PathBuf,
@@ -237,7 +231,6 @@ pub struct List {
 }
 
 impl List {
-    /// The one of this program.
     pub fn open() -> io::Result<Self> {
         Self::at(&state()?)
     }
@@ -249,20 +242,18 @@ impl List {
         Ok(Self { state: state.into(), panes, patience: PATIENCE })
     }
 
-    /// The same, for who has something better to do than to wait: a change fails with `WouldBlock` while
-    /// somebody else makes one.
+    /// The same, but a change fails at once with `WouldBlock` while somebody else makes one.
     #[must_use]
     pub fn without_waiting(&self) -> Self {
         Self { patience: Duration::ZERO, ..self.clone() }
     }
 
-    /// For the other files of Sofya.
     #[must_use]
     pub fn state(&self) -> &Path {
         &self.state
     }
 
-    /// The folder that changes whenever the list does, or whenever a server starts.
+    /// The folder that changes whenever the list does, or a server starts.
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.panes
@@ -273,7 +264,7 @@ impl List {
         Place::inside(&self.panes, pane)
     }
 
-    /// All of them, by session and in order. One that can't be read is reported, and nothing else.
+    /// All panes, by session and in order. One that can't be read is reported and left out.
     pub fn read(&self) -> io::Result<Vec<Pane>> {
         let mut panes = self.read_all()?;
         panes.retain(|pane| {
@@ -283,7 +274,7 @@ impl List {
         Ok(panes)
     }
 
-    /// The same, with those that can't be read after the others, in no session.
+    /// The same, but those that can't be read come last, in no session.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
         let mut renamed = self.renamed()?;
         for _ in 1..TRIES {
@@ -292,17 +283,17 @@ impl List {
             if now == renamed {
                 return Ok(panes);
             }
-            // A session got another name meanwhile, from beginning to end, and only some of these have it.
+            // A session got a new name meanwhile, from beginning to end, and only some of these have it.
             renamed = now;
         }
-        // Names come faster than this reads, on a busy machine, so the next one waits. When somebody else has the turn for too long,
-        // this is as good as it gets.
+        // On a busy machine names may change faster than this reads, so this makes the next change wait. If somebody
+        // else holds the lock for too long, it has to do without.
         let _turn = self.lock();
         self.read_once()
     }
 
     fn read_once(&self) -> io::Result<Vec<Pane>> {
-        // Before and after: one that began meanwhile may be in some of the files only.
+        // Both before and after, since a change of name that began meanwhile may be in only some of the files.
         let before = self.renaming()?;
         let mut panes = self.files()?;
         for renaming in before.into_iter().chain(self.renaming()?) {
@@ -313,13 +304,13 @@ impl List {
         for pane in &mut panes {
             pane.way = pane.was_covered();
             pane.covered = pane.way && pane.is_held();
-            pane.holder = None; // of no use to anybody else, nor to another machine
+            pane.holder = None; // nobody else needs it, here or on another machine
         }
         sort(&mut panes);
         Ok(panes)
     }
 
-    /// Whether its server is about to delete it, or did since it was read. While nobody can tell it isn't.
+    /// Whether its server is about to delete it, or has done so since it was read. False if it can't be found out.
     fn is_over(&self, pane: &Pane) -> bool {
         pane.ended.is_some_and(|server| {
             self.process(pane.number).is_ok_and(|process| process == Some(server))
@@ -329,14 +320,14 @@ impl List {
 
     /// Whether it's in the list, awake or not.
     ///
-    /// # Errors
-    /// When nobody can tell.
+    ///  # Errors
+    ///  When it can't be found out.
     pub fn has(&self, number: u32) -> io::Result<bool> {
         self.place(number).file.try_exists()
     }
 
-    /// Whether it's known to be in the list no more. That it can't be read, or that somebody couldn't look, is no reason to
-    /// think so.
+    /// Whether it's certain that this pane is no longer in the list. An error, or a file that can't be read, doesn't
+    /// prove that.
     #[must_use]
     pub fn is_gone(&self, number: u32) -> bool {
         match self.file(number) {
@@ -346,7 +337,7 @@ impl List {
         }
     }
 
-    /// What the file of a pane says. None if it has none.
+    /// What the file of a pane says. None if there's no such file.
     pub(crate) fn file(&self, number: u32) -> io::Result<Option<Pane>> {
         let read = match fs::read(self.place(number).file) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -357,13 +348,11 @@ impl List {
         Ok(Some(Pane { number, ..pane }))
     }
 
-    /// What there is to go on with in this one.
     #[must_use]
     pub fn conversation(&self, number: u32) -> Option<Conversation> {
         self.file(number).ok()??.conversation
     }
 
-    /// What they all say.
     pub(crate) fn files(&self) -> io::Result<Vec<Pane>> {
         let mut panes = vec![];
         for entry in fs::read_dir(&self.panes)? {
@@ -383,11 +372,12 @@ impl List {
             read => Ok(read?),
         };
         let read = bytes.and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()));
-        // Without it the panes have the names that they say.
+        // Then the panes keep the names in their own files.
         Ok(read.inspect_err(|error| eprintln!("which session got another name can't be read: {error}")).ok())
     }
 
-    /// How many times a session got another name, for who reads without a turn. It's in the file of the lock.
+    /// How often sessions have been renamed, for those that read without the lock. The number is in the lock's own
+    /// file.
     fn renamed(&self) -> io::Result<Vec<u8>> {
         match fs::read(self.state.join(LOCK)) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(vec![]),
@@ -395,35 +385,35 @@ impl List {
         }
     }
 
-    /// Lets go of what says so, for who has the lock, when none of its panes needs it any more. One that can't be
-    /// read now may still say the old name.
+    /// Deletes `renaming` when none of its panes needs it any more. The caller has the lock. A file that can't be read
+    /// now may still have the old name.
     fn forget_renaming(&self, renaming: &Renaming, panes: &[Pane]) -> io::Result<()> {
         let mut its = panes.iter().filter(|pane| renaming.panes.contains(&pane.number));
         if its.any(|pane| pane.damage.is_some() || renaming.is_late(pane)) {
             return Ok(());
         }
         let count: u64 = String::from_utf8_lossy(&self.renamed()?).parse().unwrap_or(0);
-        fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())?; // before it's gone
+        fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())?; // before the file goes
         fs::remove_file(self.panes.join(RENAMING))
     }
 
-    /// Changes some of them, and returns what `change` does. It can't take one away.
+    /// Changes some panes, and returns what `change` does. It can't remove any.
     pub fn change<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
         let _turn = self.lock()?;
         self.change_in_turn(change)
     }
 
-    /// The same, for who has the lock. It also finishes a new name that some of them didn't get.
+    /// The same, for a caller with the lock. It also gives the new name to panes that didn't get it yet.
     fn change_in_turn<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
         let mut panes = self.files()?;
         if let Some(renaming) = self.renaming()? {
             let mut done = true;
             for pane in panes.iter_mut().filter(|pane| renaming.is_late(pane)) {
                 renaming.give(pane);
-                done &= self.write(pane).is_ok(); // if it can't, everybody goes on reading it as if it had
+                done &= self.write(pane).is_ok(); // if this fails, everybody still reads the new name
             }
             if done {
-                let _ = self.forget_renaming(&renaming, &panes); // or the next one does
+                let _ = self.forget_renaming(&renaming, &panes); // or the next change does it
             }
         }
         panes.retain(|pane| pane.damage.is_none() && !self.is_over(pane));
@@ -436,7 +426,7 @@ impl List {
         Ok(result)
     }
 
-    /// Changes this one. False if it isn't there any more: nobody brings it back.
+    /// Changes this pane. False if it's gone, since nothing may bring it back.
     pub fn edit(&self, number: u32, change: impl FnOnce(&mut Pane)) -> io::Result<bool> {
         let is_there =
             self.change(|panes| panes.iter_mut().find(|pane| pane.number == number).map(change).is_some())?;
@@ -448,16 +438,16 @@ impl List {
         }
     }
 
-    /// Has it be there for a command that is about to use it: see `Pane::kept`. False if it isn't any more.
+    /// Notes that a command is about to use it: see `Pane::kept`. False if it's gone.
     pub fn keep(&self, pane: &Pane) -> io::Result<bool> {
         if pane.kept {
             return Ok(true);
         }
-        // What it's used for from now on is more than the way of an ssh.
+        // From now on it's more than the way of an ssh.
         self.edit(pane.number, |pane| (pane.kept, pane.covered, pane.holder) = (true, false, None))
     }
 
-    /// Gives a session another name, which no other has. It has it from one moment to the next.
+    /// Gives a session a new name, unless another has it. All its panes change at the same moment.
     pub fn rename_session(&self, old: &str, new: &str) -> io::Result<Result<(), String>> {
         if let Err(why) = check_session(new) {
             return Ok(Err(why));
@@ -466,10 +456,10 @@ impl List {
             let its = |panes: &mut [Pane]| {
                 panes.iter_mut().filter(|pane| pane.session == old).for_each(|pane| pane.automatic = None);
             };
-            return self.change(its).map(Ok); // by now somebody wants it
+            return self.change(its).map(Ok); // from now on it's a name that somebody gave
         }
         let _turn = self.lock()?;
-        // This finishes the one before, too.
+        // This also finishes the change of name before this one.
         if self.change_in_turn(|panes| panes.iter().any(|pane| pane.session == new))? {
             return Ok(Err(format!("there's a session {new} already")));
         }
@@ -481,11 +471,11 @@ impl List {
         let panes = files.iter().filter(its).map(|pane| pane.number).collect();
         let renaming = Renaming { old: old.into(), new: new.into(), panes };
         replace(&self.panes.join(RENAMING), &serde_json::to_vec(&renaming)?)?;
-        let _ = self.change_in_turn(|_| ()); // it has the name by now, and whoever comes next tries again
+        let _ = self.change_in_turn(|_| ()); // it already has the name, and the next change tries again
         Ok(Ok(()))
     }
 
-    /// Two windows of a session change places. False if one of them isn't there, or is in another session.
+    /// Two windows of a session change places. False if one of them is gone, or is in another session.
     pub fn swap(&self, one: u32, other: u32) -> io::Result<bool> {
         self.arrange(one, |row| {
             let place = |number| row.iter().position(|one| *one == number);
@@ -494,7 +484,7 @@ impl List {
         })
     }
 
-    /// Puts a window in another place of its session: after the last of these that is there.
+    /// Moves a window of a session: after the last of these that is there, or to the beginning.
     pub fn move_after(&self, number: u32, left: &[u32]) -> io::Result<bool> {
         self.arrange(number, |row| {
             row.retain(|one| *one != number);
@@ -503,8 +493,8 @@ impl List {
         })
     }
 
-    /// Has the session of a window in the order that `change` leaves these numbers in, which are the same.
-    /// Whoever stops half way leaves some of them where they were.
+    /// Puts the windows of a session in the order in which `change` leaves their numbers. It has to keep all of them.
+    /// If this is stopped half way, some are still where they were.
     fn arrange(&self, number: u32, change: impl FnOnce(&mut Vec<u32>) -> bool) -> io::Result<bool> {
         self.change(|panes| {
             let Some(name) = panes.iter().find(|pane| pane.number == number).map(|pane| pane.session.clone()) else {
@@ -517,7 +507,8 @@ impl List {
             if row == before {
                 return changed; // and nothing to write
             }
-            // The places stay as they are, for one among them that can't be read now. Two may have the same.
+            // The same places are used again, so that one that can't be read now keeps its own. Two may have the same
+            // place.
             let mut free = 0;
             for (number, order) in row.into_iter().zip(orders) {
                 let order = order.max(free);
@@ -528,8 +519,8 @@ impl List {
         })
     }
 
-    /// Adds the one that `make` returns, looking at the others, after those of its session, which has no more of a
-    /// name than it had. Its number is one that no pane ever had.
+    /// Adds the pane that `make` returns, which gets to see the others. It comes last in its session, and doesn't give
+    /// that a name. Its number has never been used.
     pub fn add<E: From<io::Error>>(&self, make: impl FnOnce(&[Pane]) -> Result<Pane, E>) -> Result<Pane, E> {
         let _turn = self.lock()?;
         let panes = self.read()?;
@@ -541,19 +532,18 @@ impl List {
         Ok(pane)
     }
 
-    /// Notes that somebody is in this one now.
     pub fn visit(&self, number: u32) -> io::Result<bool> {
         self.note_visits(&[(number, SystemTime::now())])
     }
 
-    /// Notes that somebody was in each of these then, in the order that they went there. What others wrote down of later stays
-    /// later. False if one of them isn't there any more.
+    /// Notes when somebody was in these panes, in the order of their visits. A later visit that is already in the list
+    /// stays. False if one of the panes is gone.
     pub fn note_visits(&self, visits: &[(u32, SystemTime)]) -> io::Result<bool> {
         self.change(|panes| {
             let (now, mut before, mut all) = (since_1970(SystemTime::now()), 0, true);
             for (number, at) in visits {
                 let (then, last) = (since_1970(*at), panes.iter().map(|pane| pane.visited).max().unwrap_or(0));
-                // The clock may have gone back, and this is later than the others all the same.
+                // Even if the clock has gone back, this visit has to come after the others.
                 let at = if last > now || last == then { last.saturating_add(1) } else { then };
                 let at = at.max(before);
                 before = at.saturating_add(1);
@@ -568,15 +558,16 @@ impl List {
         })
     }
 
-    /// Takes one out of sight whose shell ended by itself, for its server, which waits a moment before it calls
-    /// `remove`. A Mac that's turned off ends the shell too, and many then say that they ended well. It ends
-    /// the server next, and then the pane is still there, asleep.
+    /// Takes a pane whose shell ended by itself out of sight. Its server calls this, and waits a moment before it calls
+    /// `remove`. When a Mac is turned off, that ends the shells too, and many of them then exit as if all was well. But
+    /// next it ends the servers, and so the pane is still there, asleep.
     pub fn retire(&self, number: u32) -> io::Result<bool> {
         self.edit(number, |pane| pane.ended = Some(process::id()))
     }
 
-    /// Takes back what a server said that was made to end just after its shell, for the next one, before that
-    /// answers: it may have the same number. And the shell that begins there now is not the one that an ssh went from.
+    /// Undoes `retire` for the next server, if the last one was ended before it could call `remove`. It has to come
+    /// before that server answers, since both may have the same number. The new shell isn't the one that an ssh went
+    /// from either.
     pub fn wake(&self, number: u32) -> io::Result<()> {
         if self.file(number)?.is_some_and(|pane| pane.ended.is_some() || pane.covered) {
             self.edit(number, |pane| (pane.ended, pane.covered, pane.holder) = (None, false, None))?;
@@ -584,8 +575,8 @@ impl List {
         Ok(())
     }
 
-    /// Takes one off the list: its shell ended by itself, or its user wants it gone. The only other way is
-    /// `end_plain`.
+    /// Takes a pane off the list: its shell ended by itself, or its user wants it gone. The only other way is
+    /// `drop_in_turn`.
     pub fn remove(&self, number: u32) -> io::Result<()> {
         let turn = self.lock()?;
         self.remove_in_turn(number, &turn)
@@ -593,7 +584,7 @@ impl List {
 
     pub(crate) fn remove_in_turn(&self, number: u32, _turn: &Turn) -> io::Result<()> {
         let Place { file, socket, lock, log } = self.place(number);
-        // What its server left is of no use after the first one, and `is_over` counts on this order.
+        // The pane's own file goes first: `is_over` needs this order, and without it the others are useless.
         for file in [file, socket, lock, log] {
             match fs::remove_file(file) {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
@@ -603,7 +594,7 @@ impl List {
         Ok(())
     }
 
-    /// Writes down how the command of a pane ended that is about to leave the list, for who asks after that.
+    /// Writes down how the command of a pane ended that is about to leave the list, for whoever asks later.
     pub fn note_end(&self, number: u32, code: i32) -> io::Result<()> {
         let folder = self.state.join(ENDED);
         make_private(&folder)?;
@@ -616,10 +607,10 @@ impl List {
         fs::write(folder.join(number.to_string()), code.to_string())
     }
 
-    /// How the command of one that left the list by itself ended, for a day.
+    /// How the command of a pane ended that has left the list. It's known for a day.
     ///
-    /// # Errors
-    /// When nobody can tell.
+    ///  # Errors
+    ///  When it can't be found out.
     pub fn end_of(&self, number: u32) -> io::Result<Option<i32>> {
         match fs::read_to_string(self.state.join(ENDED).join(number.to_string())) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -627,7 +618,7 @@ impl List {
         }
     }
 
-    /// Waits until nobody else changes the list, but not forever. It's let go of even if this program crashes.
+    /// Waits until nobody else changes the list, but not forever. If this program crashes, the lock is free again.
     pub(crate) fn lock(&self) -> io::Result<Turn> {
         let lock = File::options().create(true).truncate(false).write(true).open(self.state.join(LOCK))?;
         let end = Instant::now() + self.patience;
@@ -643,14 +634,14 @@ impl List {
         }
     }
 
-    /// The number for a new one, which is used by then even if nothing comes of it.
+    /// The number for a new pane. It's used up even if there never is such a pane.
     fn next(&self) -> io::Result<u32> {
         let counter = self.state.join("next");
         let said = match fs::read_to_string(&counter) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             said => said.unwrap_or_default().trim().parse().unwrap_or(1),
         };
-        // If the counter was lost, by what panes left behind.
+        // If the counter was lost, the files of the panes tell.
         let mut used = 0;
         for entry in fs::read_dir(&self.panes)? {
             used = used.max(number(&entry?.path()).unwrap_or(0));
@@ -666,14 +657,13 @@ impl List {
     }
 }
 
-/// Whether what went wrong is a matter of the file that was read, and the others say what they say. Anything else is of this
-/// program or of the machine, as having no more files to open, and may be over in a moment.
+/// Whether an error is about the file that was read, and not about this program or the machine, such as having no more
+/// files to open. Those may be over in a moment, and concern all files.
 fn is_of_this_file(error: &io::Error) -> bool {
     [ErrorKind::PermissionDenied, ErrorKind::IsADirectory].contains(&error.kind())
         || Errno::from_io_error(error) == Some(Errno::IO)
 }
 
-/// In milliseconds.
 pub fn since_1970(time: SystemTime) -> u64 {
     let time = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
@@ -687,24 +677,22 @@ fn sort(panes: &mut [Pane]) {
     });
 }
 
-/// The one in the name of a pane's file, whichever it is.
 fn number(path: &Path) -> Option<u32> {
     path.file_stem()?.to_str()?.parse().ok()
 }
 
-/// Puts this in a file, whole or not at all, even if the power goes.
+/// Writes a file as a whole or not at all, even if the power fails.
 pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     let draft = path.with_extension("new");
     let mut file = File::create(&draft)?;
     let written = file.write_all(contents).and_then(|()| sofya_kernel::write_before(&file));
     let done = written.and_then(|()| fs::rename(&draft, path));
     if done.is_err() {
-        let _ = fs::remove_file(draft); // half of one, on a disk that may be full
+        let _ = fs::remove_file(draft); // it may be incomplete, on a full disk
     }
     done
 }
 
-/// Those of each session, once.
 #[must_use]
 pub fn sessions(panes: &[Pane]) -> Vec<&str> {
     let mut seen = HashSet::new();

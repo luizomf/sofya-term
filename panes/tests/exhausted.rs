@@ -1,15 +1,14 @@
-//! What anyone hears of the list when their program may open no more files, or only a few. It's alone here: the tests of a
-//! file run in one program.
+//! Reading the list when the program can open no more files, or only a few. This test has a file of its own, since the
+//! tests of a file share a process.
 
 use std::{env, fs::File, io, process};
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use sofya_panes::{List, Pane, listen};
 
-/// More than all that this opens.
 const MOST: u64 = 64;
 
-/// All the files that there's room for, but for so many.
+/// Opens all files that the limit allows, except for this many.
 fn hoard(room: usize) -> Vec<File> {
     let mut files: Vec<_> = std::iter::from_fn(|| File::open("/dev/null").ok()).collect();
     files.truncate(files.len() - room);
@@ -22,7 +21,8 @@ fn whoever_has_no_files_left_never_hears_that_a_window_is_gone_or_asleep() {
     let automatic = |name: &str| Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
     let panes = ["a", "b", "c"].map(|name| list.add(|_| Ok::<_, io::Error>(automatic(name))).unwrap().number);
     let [awake, asleep, _] = panes;
-    // This says that it's its server. It answers nobody, so nothing here may take it for a shell that only waits.
+    // This process claims to be its server. It answers nobody, so the shell must never be taken for one that only
+    // waits.
     let place = list.place(awake);
     std::fs::write(&place.lock, format!("{} 1 1", process::id())).unwrap();
     let _listener = listen(&place.socket).unwrap();

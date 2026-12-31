@@ -1,13 +1,13 @@
-//! Plain sessions: the ones that nobody asked for. A new tab begins one, and shows it as a terminal with nothing
-//! around it. A session is plain while it has one window, and neither of them has a name that somebody gave.
+//! Plain sessions: those that nobody asked for. A new tab begins one, and shows it as a terminal with nothing around
+//! it. A session is plain while it has one window, and neither of the two has a name that somebody gave.
 //!
-//! One that is closed while its shell only waits leaves the list, as a tab of any terminal does. That's the one
-//! case in which something leaves it with nobody asking for that by its name, so whatever can't be told for sure
-//! keeps it there: at worst its user finds a shell too many.
+//! If a plain session is closed while its shell only waits, it leaves the list, as a tab of any terminal does. Apart
+//! from this and `List::end_after_ssh`, Sofya ends no shell that nobody named. So if anything is uncertain, it stays:
+//! at worst its user finds a shell too many.
 //!
-//! Three things say whether it may, and each is a fact: no app has a tab with it (`may_end`), no window shows it, and
-//! its shell waits with nothing of its user's to do (`waits`). A clock only says for how long to look again when one of them
-//! is about to change (`close`), and when it runs out the window stays.
+//! Three facts decide whether it may go: no app has a tab with it (`may_end`), no window shows it, and its shell waits
+//! with nothing to do (`waits`). A clock only limits how long to check again while one of them is about to change
+//! (`close`). When the time is over, the window stays.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -20,62 +20,61 @@ use sofya_wire::{COMMANDS, Details, Status};
 
 use crate::{List, Pane, free_session, list::Turn, session};
 
-/// The programs that wait for their user when they run nothing.
+/// Programs that wait for their user when they run nothing.
 pub const SHELLS: [&str; 12] =
     ["bash", "csh", "dash", "elvish", "fish", "ksh", "login", "nu", "pwsh", "sh", "tcsh", "zsh"];
 
-/// How long a server may take to notice that a window left, or to leave.
+/// How long a server may take to notice that a window has left, or to end.
 const PATIENCE: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(5);
 
-/// Between two looks at a shell: one that goes through many programs has none for an instant.
+/// Between two checks of a shell, since one that runs many programs in a row has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
 
-/// How long a shell may take to its first prompt.
+/// How long a shell may take until its first prompt.
 const TO_START: Duration = Duration::from_secs(3);
 
-/// Between two looks at one whose tab was closed, while it may end in a moment.
+/// Between two checks of a pane whose tab was closed, while it may end soon.
 const AGAIN: Duration = Duration::from_millis(50);
 
-/// For how long to look at most: what whoever showed a window may take to leave it, and a server that no window came to
-/// see to leave by itself, with every core taken.
+/// How long to check at most, on a machine with all cores busy. A window may take this long to leave, and so may a
+/// server that has never had a window to end by itself.
 const SLOWEST: Duration = Duration::from_secs(10);
 
 impl Pane {
-    /// Whether nobody gave a name to its session, nor to itself. In a file from before there was such a thing the
-    /// session has one. So it does if a build of then gives it another: that one leaves `automatic` as it was.
+    /// Whether nobody gave a name to its session or to itself. In a file of an older version, the session counts as
+    /// named. If such a version renames it, that counts too, since it leaves `automatic` as it was.
     #[must_use]
     pub fn is_unnamed(&self) -> bool {
         self.damage.is_none() && self.name.is_empty() && self.automatic.as_ref() == Some(&self.session)
     }
 }
 
-/// Whether this session is plain.
 #[must_use]
 pub fn is_plain(panes: &[Pane], name: &str) -> bool {
     let mut windows = session(panes, name);
     windows.next().is_some_and(Pane::is_unnamed) && windows.next().is_none()
 }
 
-/// Whether this session gives its name to whoever wants one called so. One that a command uses doesn't: what it types
-/// next would go to the other.
+/// Whether this session gives up its name to one that somebody wants to call so. One that a command uses doesn't, or
+/// the next command would type in the wrong session.
 #[must_use]
 pub fn gives_way(panes: &[Pane], name: &str) -> bool {
     is_plain(panes, name) && session(panes, name).all(|pane| !pane.kept)
 }
 
-/// What Sofya called a session, if none of its windows says that somebody gave it a name.
+/// The name that Sofya found for a session, unless one of its windows says that somebody gave it one.
 pub fn automatic(panes: &[Pane], name: &str) -> Option<String> {
     let mut windows = session(panes, name).map(|pane| &pane.automatic);
     windows.next()?.clone().filter(|first| first == name && windows.all(|other| other.as_ref() == Some(first)))
 }
 
 impl List {
-    /// Takes back the name that somebody gave to a session: from now on it's called `automatic`, which no other is,
-    /// and that's nobody's name.
+    /// Takes back the name that somebody gave to a session. From now on it's called `automatic`, which no other may be,
+    /// and counts as unnamed.
     ///
-    /// # Errors
-    /// When the list can't be read or changed.
+    ///  # Errors
+    ///  When the list can't be read or changed.
     pub fn unname_session(&self, name: &str, automatic: &str) -> io::Result<Result<(), String>> {
         let named = self.rename_session(name, automatic)?;
         if named.is_ok() {
@@ -87,40 +86,40 @@ impl List {
         Ok(named)
     }
 
-    /// Has a plain session give up this name for one that somebody wants to call so. It keeps one for commands, and
-    /// nobody sees the difference: it says neither. See `gives_way`.
+    /// Has a plain session give up this name for one that somebody wants to call so. See `gives_way`.
     ///
-    /// # Errors
-    /// When the list can't be read or changed.
+    ///  # Errors
+    ///  When the list can't be read or changed.
     pub fn free_name(&self, name: &str) -> io::Result<()> {
         let panes = self.read()?;
         if gives_way(&panes, name) {
-            // If somebody was faster it's no more than a name that's taken.
+            // If somebody was faster, the name is just taken.
             let _ = self.unname_session(name, &free_session(name, &panes))?;
         }
         Ok(())
     }
 
-    /// Ends the window of a plain session, and takes it off the list, if its shell waits for its user, no app has a tab
-    /// with it, and none shows it. False if it's not so, or if nobody can tell: then it's there, awake or not.
+    /// Ends the window of a plain session and takes it off the list, if its shell only waits, no app has a tab with it,
+    /// and no window shows it. False if that isn't so, or can't be found out. Then the window is still in the list,
+    /// awake or not.
     ///
-    /// It may take a second, when whoever showed it has just left.
+    /// It may take a second if a window has just left it.
     ///
-    /// # Errors
-    /// When the list can't be read or changed. It's there then, too.
+    ///  # Errors
+    ///  When the list can't be read or changed. The window is still in the list then, too.
     pub fn end_plain(&self, number: u32) -> io::Result<bool> {
         self.end_if(number, Self::may_end)
     }
 
-    /// Ends one that `may` go, by what the list says of it, if nobody sees it and its shell has nothing to do.
+    /// Ends a pane if the list says that it `may` go, nobody sees it and its shell has nothing to do.
     pub(crate) fn end_if(&self, number: u32, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
         if !may(self, number)? || !self.is_out_of_sight(number) || !self.is_idle(number) {
             return Ok(false);
         }
         thread::sleep(PAUSE);
         let Some(process) = self.process(number)? else { return Ok(false) };
-        self.keep_folder(number, process)?; // if this program ends half way it's asleep, and still in the list
-        // Whoever gives it a name now waits, and then finds that it went, or that it's as it was.
+        self.keep_folder(number, process)?; // if this program is stopped now, it's asleep and still in the list
+        // Whoever wants to give it a name now has to wait, and then finds it either gone or unchanged.
         let turn = self.lock()?;
         if !may(self, number)? || self.process(number)? != Some(process) || !self.is_idle(number) {
             return Ok(false);
@@ -129,11 +128,11 @@ impl List {
         self.drop_in_turn(number, &turn, may)
     }
 
-    /// The same for one whose tab its user has just closed, where one that sleeps has nothing to lose either: so do
-    /// all those of a tab that nobody has been to since the app opened.
+    /// The same for a pane whose tab was just closed, but one that is asleep goes too, as it has nothing to lose. Those
+    /// are the panes of a tab that nobody has been to since the app opened.
     ///
-    /// # Errors
-    /// As above.
+    ///  # Errors
+    ///  As above.
     pub fn close_plain(&self, number: u32) -> io::Result<bool> {
         if self.knock(number)?.is_some() {
             return self.end_plain(number);
@@ -142,92 +141,95 @@ impl List {
         self.drop_in_turn(number, &turn, Self::may_end)
     }
 
-    /// Does that for as long as it may come to something: the one way in which the shell of a closed tab ends, on the machine
-    /// that has it, whoever closed the tab and wherever. True if it's gone.
+    /// Does that for as long as it may still succeed. Only this ends the shell of a closed tab. It runs on
+    /// the machine that has the shell, wherever the tab was closed. True if the pane is gone.
     ///
-    /// A shell that has only begun is busy until its first prompt, and one that no window came to see has no shell at all: its
-    /// server leaves by itself, and then there's nothing to lose, unless one that sleeps isn't to go (`asleep_too`). And
-    /// whoever showed one whose shell only waits may take a moment to leave, as may its server to say so. All of that is over as soon as it has a
-    /// tab again, in any app, or when whoever asked `gives_up`.
+    /// A shell that has just begun is busy until its first prompt. One that no window came to see never starts: its
+    /// server ends by itself, and then nothing is lost, unless panes that sleep have to stay (`asleep_too`). And after
+    /// a tab was closed, its window and the server may need a moment. This stops when the pane has a tab again, in any
+    /// app, or when the caller `gives_up`.
     ///
-    /// A shell is new by its age alone, since nobody here knows whether its user typed something: a command of theirs that
-    /// ends by then goes with the tab, and on a machine so busy that the first prompt comes later the shell stays.
+    /// Only its age says whether a shell is new, since it isn't known whether its user has typed something. A command
+    /// of theirs that ends within that time goes with the tab. And if the machine is so busy that the first prompt
+    /// comes later, the shell stays.
     ///
-    /// # Errors
-    /// As above.
+    ///  # Errors
+    ///  As above.
     pub fn close(&self, number: u32, asleep_too: bool, gives_up: impl Fn() -> bool) -> io::Result<bool> {
         let late = Instant::now() + SLOWEST;
         let (mut had_shell, mut waits) = (!asleep_too, true);
         while self.may_end(number)? {
-            // One that had a shell and sleeps by now was put to sleep by somebody.
+            // If it had a shell and is asleep now, somebody put it to sleep.
             if if had_shell { self.end_plain(number)? } else { self.close_plain(number)? } {
                 return Ok(true);
             }
             let waited = waits;
             let server = self.process(number)?;
             had_shell |= server.map_or(Ok(None), sofya_kernel::child)?.is_some();
-            // One whose server is gone by now starts nothing.
+            // If its server is gone, nothing will start.
             let starts = !had_shell || server.is_some() && self.is_new(number);
-            // Only for one whose shell has nothing to do: one that was busy when its tab closed stays, whatever it does later.
+            // Only if its shell has nothing to do. One that was busy when its tab was closed stays, whatever it does
+            // later.
             let leaves =
                 || (self.is_way(number).unwrap_or_default() || self.rests(number)) && self.may_be_shown(number);
             waits = Instant::now() < late && !gives_up() && (starts || leaves());
-            // What it waited for may be over since the last try.
+            // What it waited for may have happened since the last try.
             if !(waits || waited) {
                 break;
             }
             thread::sleep(AGAIN);
         }
-        // It stays, and no tab goes back to it any more.
+        // It stays, and no tab will go back to it.
         if !gives_up() && self.is_way(number)? && !self.has_tab(number)? {
             self.cover(number, false)?;
         }
         Ok(false)
     }
 
-    /// Whether a window may still show it: its server says so, or doesn't say in time.
+    /// Whether a window may still show it: its server says so, or doesn't answer in time.
     fn may_be_shown(&self, number: u32) -> bool {
         let is_out_of_sight = |status: Option<Status>| status.is_some_and(|status| !status.shown);
         !matches!(self.process(number), Ok(None)) && !self.status_within(number, AGAIN).is_ok_and(is_out_of_sight)
     }
 
-    /// Whether its server has just begun. Until its shell is at its first prompt it runs what its user has it run
-    /// then, which nobody can tell from what they typed.
+    /// Whether its server has just started. Until its first prompt a shell runs its user's startup files, which look
+    /// the same as what they type.
     #[must_use]
     pub fn is_new(&self, number: u32) -> bool {
         let began = fs::metadata(self.place(number).socket).and_then(|socket| socket.modified());
         began.is_ok_and(|began| began.elapsed().is_ok_and(|age| age < TO_START))
     }
 
-    /// Whether `end_plain` would end this one now, with no tab, as far as anyone can tell without waiting.
+    /// Whether `end_plain` would end it now if it had no tab, as far as can be told without waiting.
     #[must_use]
     pub fn is_idle_plain(&self, number: u32) -> bool {
         self.may_go(number).unwrap_or_default() && self.is_idle(number)
     }
 
-    /// Whether nothing would be lost with its shell. Nor is anything with the ssh of a covered one, which its user left by another way.
+    /// Whether nothing would be lost with its shell. The ssh of a covered pane is no loss either, since its user left
+    /// by another way.
     fn is_idle(&self, number: u32) -> bool {
         self.is_way(number).unwrap_or_default() && self.has_only_its_ssh(number) || self.waits(number)
     }
 
-    /// Whether what it ran in front is over, or its shell is.
+    /// Whether its shell is in front again, or has ended.
     pub(crate) fn is_back_at_its_prompt(&self, number: u32) -> io::Result<bool> {
         let shell = self.shell(number)?;
         Ok(shell.is_none_or(|shell| is_shell(shell) && sofya_kernel::foreground(shell) == Some(shell)))
     }
 
-    /// Whether this one could go, and is in no tab of any app. One that is covered counts as any other: the tab that goes
-    /// back to it may be of the app of another machine, and only `end_after_ssh` ends one that a tab has.
+    /// Whether this pane may go, and no app has a tab with it. That includes covered panes, since the tab that goes
+    /// back to one may be in the app of another machine. Only `end_after_ssh` ends one that has a tab.
     ///
-    /// # Errors
-    /// When the list can't be read, or what has a tab.
+    ///  # Errors
+    ///  When the list, or which panes have a tab, can't be read.
     pub fn may_end(&self, number: u32) -> io::Result<bool> {
         Ok(self.may_go(number)? && !self.has_tab(number)?)
     }
 
-    /// Whether this is all that a plain session has, and a shell that no command uses. One that can't be read may be another window
-    /// of it. Nor may one go that `ended` as its Mac was turned off, and is asleep since: its user didn't end it. And a
-    /// conversation that somebody didn't go on with yet is something to lose.
+    /// Whether this pane is a plain session, and has a shell that no command uses. If any pane can't be read, that may
+    /// be another window of this session, so it stays. So does one that `ended` when its Mac was turned off, since its
+    /// user didn't end it, and one with a conversation to continue.
     pub(crate) fn may_go(&self, number: u32) -> io::Result<bool> {
         let panes = self.read_all()?;
         let pane = panes.iter().find(|pane| pane.number == number);
@@ -242,47 +244,48 @@ impl List {
             }))
     }
 
-    /// Takes one that sleeps off the list, if it still may go. Somebody may have given it a name meanwhile, or
+    /// Takes a pane that is asleep off the list, if it still may go. Meanwhile somebody may have given it a name or
     /// another window, or be waking it.
     fn drop_in_turn(&self, number: u32, turn: &Turn, may: fn(&Self, u32) -> io::Result<bool>) -> io::Result<bool> {
         if !may(self, number)? {
             return Ok(false);
         }
-        // A server has this for as long as it's there. One that starts now gives up, and the next finds no pane.
+        // A server holds this while it runs. One that starts now gives up, and the next one finds no pane.
         let server = File::options().create(true).truncate(false).write(true).open(self.place(number).lock)?;
         let end = Instant::now() + PATIENCE;
         while server.try_lock().is_err() {
             if self.knock(number)?.is_some() || Instant::now() > end {
                 return Ok(false);
             }
-            thread::sleep(MOMENT); // the last one is on its way out
+            thread::sleep(MOMENT); // the last server is about to end
         }
         self.remove_in_turn(number, turn)?;
         Ok(true)
     }
 
-    /// Whether no window shows it, now or in a moment. One that was just closed is still there for its server.
+    /// Whether no window shows it, now or in a moment. Its server may not have noticed yet that a window was closed.
     fn is_out_of_sight(&self, number: u32) -> bool {
         let end = Instant::now() + PATIENCE;
         loop {
             match self.status_within(number, PATIENCE) {
                 Ok(Some(status)) if !status.shown => return true,
                 Ok(Some(_)) if Instant::now() < end => thread::sleep(MOMENT),
-                _ => return false, // it's another app's, or nobody can tell
+                _ => return false, // another app shows it, or it can't be found out
             }
         }
     }
 
-    /// Whether the shell of a pane is at its prompt, as far as the system and the shell itself can tell. It has its terminal for itself: a
-    /// helper of its prompt has none, and what it runs does, whoever its user is and even if its own parent is gone. And
-    /// it takes each key as it comes, which it doesn't while it's busy with itself, in a loop or a `read`, and has read
-    /// all that came: a line that it has yet to read is a command that is about to run.
-    /// What else reads keys that way, only its marks tell.
+    /// Whether the shell of a pane is at its prompt, as far as the system and the shell can tell.
+    ///
+    /// Nothing else may use its terminal. The helpers of a prompt don't, but all that the shell runs does, even as
+    /// another user or after its parent has ended. And the shell has to take each key as it comes, which it doesn't
+    /// during a loop or a `read`. It also must have read all that was typed, since an unread line is a command that is
+    /// about to run. For anything else that reads keys this way, only the shell's marks tell.
     fn waits(&self, number: u32) -> bool {
         self.rests(number) && !self.is_busy_by_its_marks(number)
     }
 
-    /// The same, as far as the system alone can tell: its server may be slow to answer, and this asks it nothing.
+    /// The same, as far as the system alone can tell. This doesn't ask the server, which may be slow.
     fn rests(&self, number: u32) -> bool {
         let shell = self.shell(number).ok().flatten();
         shell.is_some_and(|shell| {
@@ -293,9 +296,9 @@ impl List {
         })
     }
 
-    /// Whether nothing would be lost with the shell of a pane, which sleeps, or waits for its user. Who asks may be what runs there: then
-    /// this program and the shells of `own`, its process group, count for nothing. Anything else in it does, as the editor where
-    /// somebody typed that.
+    /// Whether nothing would be lost with the shell of a pane: it's asleep, or waits. If the command that asks runs in
+    /// this pane itself, then this program and the shells of `own`, its process group, don't count. Anything else there
+    /// does, such as an editor from which it was run.
     #[must_use]
     pub fn is_at_rest(&self, number: u32, own: Option<u32>) -> bool {
         let Ok(shell) = self.shell(number) else { return false };
@@ -314,9 +317,9 @@ impl List {
         is_shell(shell) && beside.iter().all(|process| *process == shell || own.contains(process))
     }
 
-    /// Whether a shell that marks its commands is in the middle of one. The marks say nothing of what it left in the
-    /// background, nor of what it does before each prompt, so they're never enough to say that it waits. It's asked last:
-    /// its server knows of an Enter before the shell does.
+    /// Whether a shell that marks its commands is in the middle of one. The marks don't tell what it left in the
+    /// background or does before each prompt, so they never prove that it waits. This is asked last, since the server
+    /// knows of an Enter before the shell does.
     fn is_busy_by_its_marks(&self, number: u32) -> bool {
         let Ok(version) = self.version(number) else { return true };
         let may_be_busy = |details: Option<Details>| details.is_none_or(|details| details.at_prompt == Some(false));
@@ -325,8 +328,8 @@ impl List {
     }
 }
 
-/// Whether this is a shell with nothing to do but what its user types. Another program may have taken the place of
-/// the one that was started (`exec`).
+/// Whether this process is a shell that only runs what its user types. With `exec`, another program may have taken its
+/// place.
 pub fn is_shell(process: u32) -> bool {
     let program = sofya_kernel::program(process);
     let name = program.as_deref().and_then(|program| program.file_name()).and_then(OsStr::to_str);

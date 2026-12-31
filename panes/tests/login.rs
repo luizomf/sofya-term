@@ -1,5 +1,5 @@
-//! A program that is killed while the login on the screen starts a server for it leaves that job there. The next one that
-//! asks for a server takes it away.
+//! If a program is killed while the login on the screen starts a server for it, the job stays there. The next program
+//! that asks for a server removes it.
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -19,7 +19,7 @@ use rustix::fs::{FlockOperation, flock};
 use sofya_panes::{List, Pane, Start, listen};
 
 const PATIENCE: Duration = Duration::from_secs(10);
-/// The folder of the list, for the step below.
+/// Tells the step below the folder of the list.
 const FOLDER: &str = "SOFYA_TEST_FOLDER";
 
 fn launchctl(what: &str, name: &str) -> bool {
@@ -39,7 +39,8 @@ fn until(done: impl Fn() -> bool) -> bool {
     false
 }
 
-/// As a command that came by ssh does. What stands for the server says where it runs: only the login has a `TMPDIR` here.
+/// As a command that came by ssh does. A script stands for the server and says where it runs: only the login has a
+/// `TMPDIR` here.
 fn start(folder: &Path, pane: u32) -> Result<()> {
     let list = List::at(folder)?;
     let pane = list.read_all()?.into_iter().find(|one| one.number == pane).unwrap();
@@ -48,7 +49,7 @@ fn start(folder: &Path, pane: u32) -> Result<()> {
     list.start_with(&folder.join("server"), &pane, how).map(drop)
 }
 
-/// A test only to have a program to kill.
+/// Only a test so that there's a program to kill.
 #[test]
 #[ignore = "a step of the other"]
 fn step() {
@@ -56,7 +57,7 @@ fn step() {
     let _ = start(Path::new(&folder), 1);
 }
 
-/// One that asked for a server. It's killed in the end, and so is its job.
+/// A program that asked for a server. In the end it's killed, and its job is removed.
 struct Asker(Child);
 
 impl Asker {
@@ -101,7 +102,7 @@ fn the_job_of_one_that_was_killed_goes_with_the_next_and_no_other_does() {
     if !launchctl("print", "") {
         return; // nobody is logged in
     }
-    // Short: a socket's path has at most 104 bytes.
+    // A short path, since the one of a socket has at most 104 bytes.
     let folder = Path::new("/tmp").join(format!("sofya-killed-{}", process::id()));
     let list = List::at(&folder).unwrap();
     let server = folder.join("server");
@@ -110,7 +111,7 @@ fn the_job_of_one_that_was_killed_goes_with_the_next_and_no_other_does() {
     let [slow, answers] = [(); 2].map(|()| list.add(|_| Ok::<_, Error>(Pane::default())).unwrap().number);
     assert_eq!((slow, answers), (1, 2));
 
-    // While somebody has its lock a server is only slow, and whoever asked for it waits.
+    // While its lock is held a server counts as slow, and whoever asked for it waits.
     let lock = File::create(list.place(slow).lock).unwrap();
     flock(&lock, FlockOperation::LockExclusive).unwrap();
     let [mut killed, mut waits] = [(); 2].map(|()| Asker::new(&folder));
@@ -118,7 +119,8 @@ fn the_job_of_one_that_was_killed_goes_with_the_next_and_no_other_does() {
     killed.kill();
     assert!(killed.has_job() && !files(&folder, &killed.name()).is_empty(), "nobody takes it away by itself");
 
-    // One that had our number was killed too. And what only looks like a job, or is of a process of the system.
+    // The first is of a program that was killed and had our number. The others only look like jobs, or are of a process
+    // of the system.
     let ours = format!("sofya-start-{}-0", process::id());
     let others = ["sofya-start-1-0", "sofya-start-notes.txt", "sofya-start-99999999-x"];
     for name in [ours.as_str(), &format!("{ours}.process")].iter().chain(&others) {

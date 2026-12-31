@@ -1,5 +1,5 @@
-//! What the system calls a folder or an argument, for JSON and for a shell. It may be no text at all, and then it's its
-//! bytes.
+//! Writes paths and arguments as JSON, and as words for a shell. They may not be valid text, and then their bytes are
+//! written.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// As one word for a shell, whichever it is: fish makes something of a backslash between quotes too, so none is there.
+/// Quotes a word for any shell. fish gives a backslash a meaning even inside quotes, so there's never one there.
 #[must_use]
 pub fn quote(word: &OsStr) -> OsString {
     let mut quoted = vec![b'\''];

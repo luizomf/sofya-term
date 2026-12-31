@@ -1,4 +1,5 @@
-//! What asking for more files changes, and for whom. It's alone here: the limit is of the whole program.
+//! What changes when a program asks for more files, and for whom. This test has a file of its own, since the limit is
+//! for the whole process.
 
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use sofya_panes::files;

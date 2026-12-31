@@ -1,9 +1,9 @@
-//! The conversation that an agent has in a pane, and the line that goes on with it once the agent is gone, for a shell that
-//! opens there later.
+//! The conversation that an agent has in a pane, and the command that continues it, for a shell that opens there after
+//! the agent is gone.
 //!
-//! Only Claude Code's are known here. It keeps a file for each one that runs, by its process, which says what conversation it
-//! has by now: another begins with `/clear`. Nothing has to be set up for that, and nobody promised it: if a later version
-//! does it in another way, the shell opens as it always did.
+//! This only knows Claude Code. For each of its processes, it keeps a file that says which conversation is open there
+//! now, since `/clear` begins another. It needs no setup, but it isn't documented either: if a later version does this
+//! in another way, the shell just opens as usual.
 
 use std::{
     env,
@@ -18,33 +18,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::text::quote;
 
-/// What it was started with goes on the line only if it's one of these: a command line may have a password in it.
+/// The only options that are kept, since a command line may have a password in it.
 const ALONE: [&str; 7] =
     ["--allow-dangerously-skip-permissions", "--brief", "--chrome", "--ide", "--no-chrome", "--remote-control", SKIP];
 const SKIP: &str = "--dangerously-skip-permissions";
-/// These have a value, which has to look like one.
+/// Kept too, with their value, if that looks like one.
 const VALUED: [&str; 3] = ["--effort", "--model", "--permission-mode"];
-/// These say which conversation it was, which is known by now, or what it's called, which it remembers.
+/// Not needed any more: they say which conversation it was, which is known by now, or give it a name, which it
+/// remembers.
 const SPENT: [&str; 9] =
     ["--continue", "--fork-session", "--from-pr", "--name", "--resume", "--session-id", "-c", "-n", "-r"];
-/// What a value may have, past letters and digits, as in `opus[1m]`.
+/// What a value may have besides letters and digits, as in `opus[1m]`.
 const MARKS: &str = "-._:/[]";
 const LONGEST: usize = 100;
 
-/// A process begins, and says so in its file later. The kernel of a Linux tells when only to a hundredth, from a clock
-/// that may have been set since.
+/// The file is written after the process has started. And Linux only tells the start to a hundredth of a second, by a
+/// clock that may have been set since.
 const SLACK: Duration = Duration::from_secs(2);
 
-/// One that can be gone on with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Conversation {
     id: String,
-    /// How it was started, as far as that is known to be harmless.
+    /// The options that it was started with, as far as they're known to be harmless.
     options: Vec<String>,
 }
 
-/// What an agent that runs says of itself.
+/// What a running agent says about itself.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
@@ -52,12 +52,13 @@ pub struct Agent {
     kind: String,
     /// In milliseconds since 1970.
     started_at: u64,
-    /// When somebody last gave it something in this conversation, if they did since it began, or since it was resumed.
+    /// When its user last sent something, if they did since it began, or since it was resumed.
     prompted_at: Option<u64>,
 }
 
 impl Agent {
-    /// The one that is this process, if somebody talks with it there. One that a script runs (`claude -p`) keeps no file.
+    /// The agent that is this process, if somebody talks with it there. One that a script runs (`claude -p`) keeps no
+    /// file.
     #[must_use]
     pub fn of(process: u32) -> Option<Self> {
         let file = home()?.join("sessions").join(format!("{process}.json"));
@@ -65,19 +66,19 @@ impl Agent {
         (agent.kind == "interactive" && agent.is(process)).then_some(agent)
     }
 
-    /// One that was killed leaves its file, and another program may have its number by now.
+    /// An agent that was killed leaves its file, and another program may have its number by now.
     fn is(&self, process: u32) -> bool {
         let said = UNIX_EPOCH.checked_add(Duration::from_millis(self.started_at) + SLACK);
         sofya_kernel::began(process).zip(said).is_some_and(|(began, said)| began <= said)
     }
 
-    /// The conversation that it has, if there's anything in it. This reads a part of it when nobody said anything there yet,
-    /// as after `--resume`.
+    /// Its conversation, if there's anything in it. If nobody has sent anything yet, as after `--resume`, this reads a
+    /// part of the file.
     #[must_use]
     pub fn conversation(&self, process: u32) -> Option<Conversation> {
         let arguments = sofya_kernel::arguments(process)?;
         let conversation = Conversation { id: self.session_id.clone(), options: options(&arguments) };
-        // Whoever asked for it by its name knew that there was something in it, if only a question.
+        // Whoever asked for it by its ID knew that there was something in it.
         let has_some = self.prompted_at.is_some()
             || arguments.iter().any(|word| *word == *self.session_id)
             || conversation.file().and_then(first_model).is_some();
@@ -86,15 +87,15 @@ impl Agent {
 }
 
 impl Conversation {
-    /// What to type to go on with it, once it isn't open. None if there's nothing left of it, or if it was with a model
-    /// of somebody else, which takes more than this line: with it alone all that was said would go to another place.
+    /// The command that continues it once it's closed. None if its file is gone, or if it was with a model of another
+    /// provider: this command alone would then send all that was said to the wrong one.
     #[must_use]
     pub fn line(&self) -> Option<String> {
         let is_id = self.id.len() == 36 && self.id.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit());
         if !is_id || first_model(self.file()?).is_some_and(|model| !model.starts_with("claude")) {
             return None;
         }
-        // It was in a file since then, and is typed for a shell.
+        // This comes from a file, and will be typed for a shell.
         let words: Vec<_> = self.options.iter().map(OsString::from).collect();
         let mut line = vec!["claude".to_owned()];
         line.extend(options(&words).iter().map(|word| as_word(word)));
@@ -102,7 +103,7 @@ impl Conversation {
         Some(line.join(" "))
     }
 
-    /// Whether some agent has it now: elsewhere, or in a shell that ended, for as long as it takes to leave.
+    /// Whether an agent has it open now: elsewhere, or in a shell that has just ended, until the agent leaves.
     #[must_use]
     pub fn is_open(&self) -> bool {
         let files = home().and_then(|home| fs::read_dir(home.join("sessions")).ok());
@@ -112,23 +113,23 @@ impl Conversation {
         })
     }
 
-    /// Where all that was said is. Claude Code deletes it after some weeks.
+    /// The file with all that was said. Claude Code deletes it after some weeks.
     fn file(&self) -> Option<File> {
         let folders = fs::read_dir(home()?.join("projects")).ok()?;
         let name = format!("{}.jsonl", self.id);
-        // It's in the folder of the project where it began, which may be another by now.
+        // It's in the folder of the project where it began, which may not be this one.
         folders.flatten().find_map(|folder| File::open(folder.path().join(&name)).ok())
     }
 }
 
-/// The one that gave the first answer, if anybody did. It's near the beginning, however long the rest is. What somebody
-/// wrote has its quotes escaped, and never looks like this.
+/// The model that gave the first answer, if there's one. That's near the beginning of the file, however long the rest
+/// is. In what somebody wrote, quotes are escaped, so it never looks like this.
 fn first_model(conversation: File) -> Option<String> {
     let (mut lines, mut line) = (BufReader::new(conversation), vec![]);
     while lines.read_until(b'\n', &mut line).ok()? > 0 {
         let text = String::from_utf8_lossy(&line);
         let model = text.split_once(r#""model":""#).and_then(|(_, rest)| rest.split_once('"'));
-        // `<synthetic>` is what it says by itself, as when the network is gone.
+        // `<synthetic>` is for messages of Claude Code itself, as when there's no network.
         if let Some((model, _)) =
             model.filter(|(model, _)| !model.starts_with('<') && text.contains(r#""type":"assistant""#))
         {
@@ -139,7 +140,7 @@ fn first_model(conversation: File) -> Option<String> {
     None
 }
 
-/// Those that may stay, out of all that it was started with, its own name first.
+/// The options that may be kept, from the whole command line.
 fn options(arguments: &[OsString]) -> Vec<String> {
     let mut words = arguments.iter().map(|word| word.to_str().unwrap_or("-")).take_while(|word| *word != "--");
     let (mut kept, mut knows_all) = (vec![], true);
@@ -156,7 +157,7 @@ fn options(arguments: &[OsString]) -> Vec<String> {
             knows_all = false;
         }
     }
-    // What isn't known may be what kept it from doing harm, as `--tools` does, and then it's to ask first again.
+    // An unknown option may be what made it safe to skip questions, as `--tools` does. Then it has to ask again.
     kept.retain(|(name, value)| knows_all || *name != SKIP && (*name != "--permission-mode" || *value == Some("plan")));
     kept.into_iter().flat_map(|(name, value)| [Some(name), value]).flatten().map(str::to_owned).collect()
 }
@@ -168,12 +169,12 @@ fn is_value(word: &str) -> bool {
         && word.chars().all(|letter| letter.is_ascii_alphanumeric() || is_mark(letter))
 }
 
-/// `[` stands for other names in a shell.
+/// In a shell, `[` stands for other names.
 fn as_word(word: &str) -> String {
     if word.contains('[') { quote(word.as_ref()).to_string_lossy().into_owned() } else { word.into() }
 }
 
-/// Where Claude Code keeps what it knows.
+/// The folder of Claude Code's own files.
 fn home() -> Option<PathBuf> {
     let own = env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
     own.or_else(|| Some(env::home_dir()?.join(".claude")))

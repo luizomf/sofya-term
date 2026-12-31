@@ -1,8 +1,8 @@
-//! Which windows have a tab, in whatever app: the one of this machine and those of others, which say so by `sofya relay`.
-//! Each writes down its own, in a file that has the machine of that app for a name. A server only knows who shows its
-//! window now, and a tab that isn't in front, or whose app is closed or cut off, counts on its shell as much.
+//! Which panes have a tab, in any app: the one of this machine, and those of others, which report theirs by `sofya
+//! relay`. Each app has its own file here, named after its machine. A server only knows who shows its pane now, but a
+//! tab that isn't in front, or whose app is closed or offline, needs its shell too.
 //!
-//! An app that never comes back leaves its file, and then what it says stays: at worst, shells that nobody closes.
+//! If an app never comes back, its file stays, and at worst some shells are never closed.
 
 use std::{collections::BTreeSet, fs, io};
 
@@ -11,10 +11,10 @@ use crate::{List, list::replace, make_private};
 const FOLDER: &str = "tabs";
 
 impl List {
-    /// Takes the windows that have a tab in the app of this machine, in the place of those that it had.
+    /// Replaces the panes that have a tab in the app of this machine.
     ///
-    /// # Errors
-    /// When it can't be written down, or if that's no name of a machine.
+    ///  # Errors
+    ///  When it can't be written, or if this can't be the name of a machine.
     pub fn note_tabs(&self, machine: &str, windows: &BTreeSet<u32>) -> io::Result<()> {
         if machine.is_empty() || !machine.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(io::Error::other("that's no machine"));
@@ -31,10 +31,10 @@ impl List {
         replace(&file, &serde_json::to_vec(windows)?)
     }
 
-    /// Whether some app has a tab with this window.
+    /// Whether any app has a tab with this pane.
     ///
-    /// # Errors
-    /// When one of them can't be read, and may have it.
+    ///  # Errors
+    ///  When one of the files can't be read, since it may name this pane.
     pub fn has_tab(&self, number: u32) -> io::Result<bool> {
         let files = match fs::read_dir(self.state().join(FOLDER)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),

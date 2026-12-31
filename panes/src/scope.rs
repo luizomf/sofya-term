@@ -1,19 +1,20 @@
-//! What systemd does to one program of a unit it does to all of them. A service that ends takes along whatever it
-//! started, as a window that a job opened, and one program that takes all the memory ends every shell that is in the same
-//! scope as it, as those of an app that the desktop started. So what is anywhere under the user's own systemd starts each server in
-//! a scope of its own, which goes on when one of its programs is killed. What an ssh starts stays there when the login ends, unless
-//! logind was told to end that too (`KillUserProcesses`). Then what goes on is only what the user's own systemd has, if that
-//! goes on itself: for a user who lingers.
+//! What systemd does to one program of a unit, it does to all of them. When a service ends, so does all that it
+//! started, such as a window that a job opened. And if one program takes all the memory, every shell in the same scope
+//! ends with it, as with an app that the desktop started.
+//!
+//! So under the user's own systemd each server starts in a scope of its own, which goes on when one of its programs is
+//! killed. What an ssh starts belongs to a login, and survives that unless logind has `KillUserProcesses` set. Then
+//! only what is under the user's own systemd goes on, and only for a user who lingers.
 
 use std::{env, fs, io, path::Path, process::Command};
 
 /// Where logind has a file for each user who lingers.
 const LINGERS: &str = "/var/lib/systemd/linger";
 
-/// Whether a server needs one here.
+/// Whether a server needs its own scope here.
 ///
-/// # Errors
-/// When nobody can tell now: without one its shell could end with somebody else's program.
+///  # Errors
+///  When it can't be found out now. Without a scope its shell might end with another program.
 pub fn is_needed() -> io::Result<bool> {
     match fs::read_to_string("/proc/self/cgroup") {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -25,12 +26,12 @@ fn lingers() -> bool {
     env::var_os("USER").is_some_and(|user| !user.is_empty() && Path::new(LINGERS).join(user).exists())
 }
 
-/// Runs this program in a scope of its own. It fails where nobody makes one, as with no way to the user's bus.
+/// Runs this program in its own scope. It fails if there's no user bus to ask for one.
 pub fn command(program: &Path) -> Command {
-    // It becomes the program, with the same number.
+    // systemd-run becomes the program, with the same PID.
     let mut apart = Command::new("systemd-run");
     apart.args(["--user", "--scope", "--quiet", "--collect"]);
-    // A shell has no fewer programs or luck than in any other terminal.
+    // A shell gets the same limits as in any other terminal.
     if knows_luck() {
         apart.args(["-p", "OOMPolicy=continue"]);
     }
@@ -38,24 +39,25 @@ pub fn command(program: &Path) -> Command {
     apart
 }
 
-/// Whether this systemd takes that policy for a scope. One from before, as in Ubuntu 22.04, never ends a scope for want of memory,
-/// and makes none when it's asked for something that it doesn't know.
+/// Whether this systemd knows that policy for scopes. An older one, as in Ubuntu 22.04, never ends a scope because of
+/// memory, and makes none if it's given an unknown property.
 fn knows_luck() -> bool {
     let said = sofya_kernel::output(Command::new("systemd-run").arg("--version")).map_or_default(|done| done.stdout);
     version(&String::from_utf8_lossy(&said)).is_none_or(|version| version >= 252)
 }
 
-/// Of `systemd 249 (249.11-0ubuntu3)`.
+/// From `systemd 249 (249.11-0ubuntu3)`.
 fn version(said: &str) -> Option<u32> {
     said.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Whether the user's own systemd has it, and can make another. That of the whole system does nothing for a user.
+/// Whether it's under the user's own systemd, which can make another scope. The one of the system does nothing for a
+/// user.
 fn is_of_user(group: &str) -> bool {
     group.contains("/user@")
 }
 
-/// Whether it belongs to a login, and ends with it if logind says so.
+/// Whether it belongs to a login, and may end with it.
 fn is_of_login(group: &str) -> bool {
     group.contains("/session-")
 }

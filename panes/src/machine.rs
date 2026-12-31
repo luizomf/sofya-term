@@ -1,4 +1,4 @@
-//! Who a machine is, whatever name or address it's reached by.
+//! What identifies a machine, by whatever name or address it's reached.
 
 use std::{
     fs::{self, File},
@@ -7,10 +7,10 @@ use std::{
 
 use crate::{List, list::replace};
 
-/// A word that nobody else has, nor could guess.
+/// A random word that nobody else has or could guess.
 ///
-/// # Errors
-/// When the system gives none.
+///  # Errors
+///  When the system gives no random bytes.
 pub fn chance() -> io::Result<String> {
     let mut chance = [0; 16];
     File::open("/dev/urandom")?.read_exact(&mut chance)?;
@@ -18,8 +18,8 @@ pub fn chance() -> io::Result<String> {
 }
 
 impl List {
-    /// What tells this machine from any other, for who may have come back to where they are: `localhost`, its name and
-    /// its address are one. It's of the list, so another copy of Sofya with a list of its own is another.
+    /// A word that only this machine has. So a connection to `localhost`, to its name or to its address can be known to
+    /// lead back here. It belongs to the list: another copy of Sofya with its own list has another.
     pub fn machine(&self) -> io::Result<String> {
         let file = self.state().join("machine");
         let read = || match fs::read_to_string(&file) {
