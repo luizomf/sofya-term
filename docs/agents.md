@@ -99,8 +99,8 @@ runs before your Enter:
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls,
 and the commands below can wait for it. If it only says that it's idle after it worked, that's an answer too, unless you pressed `Esc` or
-`Ctrl+C` meanwhile. One that doesn't still gets a bell on its tab when it rings, and a notification when it sends one
-(OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
+`Ctrl+C` meanwhile, or it worked for less than half a second, as some do to clear the conversation. One that doesn't still gets a bell on its
+tab when it rings, and a notification when it sends one (OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
 
 One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
 that says which of its options may be typed for you. Sofya never types a command as a program gave it.

@@ -153,6 +153,7 @@ done
         window.ask(&Request::Key(enter()));
         window.ask(&Request::Text("w".into()));
         talk.until_reported((true, &Activity::Working));
+        thread::sleep(Duration::from_millis(600)); // less is no work that has an answer
         window.ask(&key.map_or_else(|| Request::Text("r".into()), Request::Key));
         talk.until_reported((true, wanted));
     }

@@ -26,6 +26,9 @@ const UNANSWERED: Duration = Duration::from_secs(5);
 /// A program that reports says when it takes something new to do. After this long without a word it either did it, as
 /// with one of its own commands, or didn't take it, and nobody can tell which.
 const UNHEARD: Duration = Duration::from_secs(15);
+/// A model takes longer than this to answer. Qwen Code says that it works for up to 100 ms while it clears its
+/// conversation, and `OpenCode` for as long when its user rejects what it asked.
+const ANSWER: Duration = Duration::from_millis(500);
 /// For the first word: of a shell that was started to mark its commands, with all that its user has it run at the
 /// start, and of any other.
 const LONGEST_START: Duration = Duration::from_secs(20);
@@ -108,6 +111,8 @@ pub struct Turn {
     pub runs: Runs,
     stage: Stage,
     reports: Vec<Report>,
+    /// Since when it says that it works, with no question between.
+    works: Option<Instant>,
     /// There were reports when the last command ended.
     reported: bool,
     stop: Option<Stop>,
@@ -153,6 +158,7 @@ impl Turn {
             runs,
             stage: Stage::Unmarked,
             reports: vec![],
+            works: None,
             reported: false,
             stop: None,
             since: now,
@@ -261,6 +267,7 @@ impl Turn {
                 self.stage = Stage::Over;
                 self.reported = !self.reports.is_empty();
                 self.reports.clear(); // that program isn't in front any more
+                self.works = None;
                 self.question = None;
                 self.halt(code.map_or(Stop::Idle, Stop::Ended), now);
             }
@@ -288,13 +295,12 @@ impl Turn {
         if self.is_the_shells() {
             return;
         }
-        let worked = self.says_it_works();
         self.reports.retain(|other| other.id != report.id);
         if self.reports.len() >= REPORTS {
             self.reports.remove(0);
         }
         self.reports.push(report);
-        self.follow_reports(worked, now);
+        self.follow_reports(now);
     }
 
     /// Drops a report and its parts. An empty id drops all.
@@ -303,13 +309,13 @@ impl Turn {
             return;
         }
         let is_part = |other: &str| other.strip_prefix(id).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-        let worked = self.says_it_works();
         self.reports.retain(|report| !id.is_empty() && !is_part(&report.id));
-        self.follow_reports(worked, now);
+        self.follow_reports(now);
     }
 
     pub fn end(&mut self, code: i32, now: Instant) {
         self.reports.clear();
+        self.works = None;
         self.question = None;
         self.stage = Stage::Unmarked;
         self.hasty = false;
@@ -320,14 +326,11 @@ impl Turn {
         *self = Self { number: self.number, ..Self::new(self.runs, now) };
     }
 
-    fn says_it_works(&self) -> bool {
-        summary(&self.reports) == Some(Record::Working)
-    }
-
-    /// `worked` tells whether it said until now that it works.
-    fn follow_reports(&mut self, worked: bool, now: Instant) {
+    fn follow_reports(&mut self, now: Instant) {
         self.answered = None;
         let summary = summary(&self.reports);
+        let worked = self.works.is_some_and(|since| now >= since + ANSWER);
+        self.works = (summary == Some(Record::Working)).then(|| self.works.unwrap_or(now));
         if !matches!(summary, Some(Record::Blocked(_))) {
             self.question = None;
         }
@@ -837,7 +840,7 @@ mod tests {
             turn.enter(true, now);
             turn.report(report("", Record::Working), now);
             keys(&mut turn, now);
-            turn.report(report("", Record::Idle), now);
+            turn.report(report("", Record::Idle), now + ANSWER);
             turn.activity(now + 2 * DOUBT)
         };
         let [idle, done] = [Stop::Idle, Stop::Done(String::new())].map(Activity::Stopped);
@@ -861,6 +864,27 @@ mod tests {
             turn.report(report("", Record::Working), now);
         };
         assert_eq!(rests(&again), done, "that was the turn before");
+    }
+
+    /// As with `/clear` in Qwen Code, and a permission that somebody rejects in `OpenCode`.
+    #[test]
+    fn a_rest_right_after_work_began_is_no_answer() {
+        let (mut turn, now) = turn(Runs::Command);
+        let [idle, done] = [Stop::Idle, Stop::Done(String::new())].map(Activity::Stopped);
+        turn.report(report("", Record::Idle), now);
+        turn.enter(true, now);
+        turn.report(report("", Record::Working), now);
+        turn.report(report("", Record::Idle), now + after(100));
+        assert_eq!(turn.activity(now + after(100)), idle);
+        for (rest, wanted) in [(4100, idle), (6000, done)] {
+            turn.enter(true, now + after(1000));
+            turn.report(report("", Record::Working), now + after(1000));
+            turn.report(report("", Record::Blocked("permission".into())), now + after(3000));
+            turn.enter(false, now + after(4000));
+            turn.report(report("", Record::Working), now + after(4000));
+            turn.report(report("", Record::Idle), now + after(rest));
+            assert_eq!(turn.activity(now + after(rest)), wanted, "{rest}");
+        }
     }
 
     /// As with `/clear` in Claude Code, after an answer. Until then it only seems to work, since it got an Enter.
