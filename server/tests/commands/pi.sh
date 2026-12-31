@@ -58,6 +58,8 @@ while read -r line; do
         tried=$((tried + 1))
       done
       ;;
+    skills) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" -ns --skill "$HOME/.pi/agent/skills" ;;
+    other-skills) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" -ns --skill "$HOME/skills" ;;
     unknown) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" --extension ./x.ts ;;
     another) report $$ "$(now)" "$OSC7577_TOKEN" /bin/sh -c "echo $id" ;;
     elsewhere) FOLDER=/ report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" ;;

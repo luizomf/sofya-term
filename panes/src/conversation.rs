@@ -1,7 +1,7 @@
 //! The conversation that an agent has in a pane, and the command that continues it, for a shell that opens there after
 //! the agent is gone. What differs from one agent to the next is in `agents`.
 
-use std::{ffi::OsString, time::UNIX_EPOCH};
+use std::{env, ffi::OsString, path::Path, time::UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,9 +99,8 @@ impl Conversation {
         let agent = AGENTS.into_iter().find(|agent| agent.files.is_none() && agent.program == program)?;
         let (before, rest) = words.split_at(words.iter().position(|word| word == agent.resume)?);
         let (id, after) = rest.split_first()?.1.split_first()?;
-        let options = [before, after].concat();
-        let is_known = is_id(id) && are_known(agent, &options);
-        is_known.then_some(Self { agent: agent.app.into(), id: id.clone(), options, owner: Owner::of(process) })
+        let options = known(agent, &[before, after].concat(), env::home_dir().as_deref()).filter(|_| is_id(id))?;
+        Some(Self { agent: agent.app.into(), id: id.clone(), options, owner: Owner::of(process) })
     }
 
     /// The command that continues it once it's closed. None if that alone wouldn't go on with it.
@@ -114,8 +113,8 @@ impl Conversation {
             Some(files) if (files.goes_on)(&self.id) => {
                 options(agent, files, &self.options.iter().map(OsString::from).collect::<Vec<_>>())
             }
-            None if are_known(agent, &self.options) => self.options.clone(),
-            _ => return None,
+            Some(_) => return None,
+            None => known(agent, &self.options, env::home_dir().as_deref())?,
         };
         let mut line = vec![agent.program.to_owned()];
         line.extend(options.iter().map(|word| as_word(word)));
@@ -158,17 +157,37 @@ fn options(agent: &Agent, files: &Files, arguments: &[OsString]) -> Vec<String> 
     kept.into_iter().flat_map(|(name, value)| [Some(name), value]).flatten().map(str::to_owned).collect()
 }
 
-/// Whether these are all options that are kept, each with its value.
-fn are_known(agent: &Agent, options: &[String]) -> bool {
+/// These options, if all of them are kept, each with its value, for a user with this home.
+///
+/// One that is there again and changes nothing by that is left out. Whoever has an alias or a script for the agent, with
+/// options in it, gets those again each time that the line goes through it, and the line would grow with each restart.
+/// Of `valued` all stay, since the last one may count.
+fn known(agent: &Agent, options: &[String], home: Option<&Path>) -> Option<Vec<String>> {
     let mut words = options.iter().map(String::as_str);
+    let mut kept: Vec<&str> = vec![];
     while let Some(word) = words.next() {
-        let is_known = agent.alone.contains(&word)
-            || agent.valued.contains(&word) && words.next().is_some_and(|value| is_value(agent, value));
-        if !is_known {
-            return false;
+        if agent.alone.contains(&word) {
+            if !kept.contains(&word) {
+                kept.push(word);
+            }
+        } else if agent.valued.contains(&word) {
+            kept.extend([word, words.next().filter(|value| is_value(agent, value))?]);
+        } else {
+            let (_, folder) = agent.usual.filter(|(name, _)| *name == word)?;
+            let is_usual = |value: &&str| is_value(agent, value) && is_at_home(value, folder, home);
+            let value = words.next().filter(is_usual)?;
+            if !kept.contains(&word) {
+                kept.extend([word, value]);
+            }
         }
     }
-    true
+    Some(kept.into_iter().map(str::to_owned).collect())
+}
+
+/// Whether this is that folder of the home, letter by letter, so nothing has to be looked up on the disk. Another way to
+/// write it, as with `..` or from the folder of the shell, may lead elsewhere by the time that the line is sent.
+fn is_at_home(word: &str, folder: &str, home: Option<&Path>) -> bool {
+    home.is_some_and(|home| home.is_absolute() && home.join(folder).as_os_str() == word)
 }
 
 /// Whether this is a UUID.
@@ -312,6 +331,95 @@ mod tests {
         assert_eq!(Conversation::reported(&[], 1), None);
     }
 
+    fn skills() -> String {
+        env::home_dir().unwrap().join(".pi/agent/skills").into_os_string().into_string().unwrap()
+    }
+
+    #[test]
+    fn a_folder_that_is_read_anyway_may_be_named() {
+        let skills = skills();
+        for (options, kept) in [
+            (format!("--skill {skills}"), format!("--skill {skills}")),
+            (format!("--no-skills --skill {skills}"), format!("--no-skills --skill {skills}")),
+            (format!("--skill {skills} -t read -ns"), format!("--skill {skills} -t read -ns")),
+        ] {
+            assert_eq!(reported(&format!("pi --session {ID} {options}")), Some(format!("pi {kept} --session {ID}")));
+        }
+        for options in [
+            "--skill".into(),
+            "--skill --no-skills".into(),
+            format!("--skill --no-skills {skills}"),
+            format!("--skill={skills}"),
+            format!("--skill {skills}/"),
+            format!("--skill {skills}/one"),
+            format!("--skill {skills}/../skills"),
+            format!("--skill {skills}/../../../work"),
+            format!("--skill /{skills}"),
+            format!("--skill {skills};reboot"),
+            format!("--skill {skills} {skills}"),
+            format!("--skill {skills} --skill /tmp/skills"),
+            format!("--skill /tmp/skills --skill {skills}"),
+            format!("--skill {skills} --extension ./x.ts"),
+            format!("--extension {skills}"),
+            format!("--tools --skill {skills}"),
+            "--skill /somebody/.pi/agent/skills".into(),
+            "--skill .pi/agent/skills".into(),
+            "--skill ~/.pi/agent/skills".into(),
+            "--skill $HOME/.pi/agent/skills".into(),
+        ] {
+            assert_eq!(reported(&format!("pi --session {ID} {options}")), None, "{options}");
+            assert_eq!(reported(&format!("pi {options} --session {ID}")), None, "{options}");
+        }
+    }
+
+    #[test]
+    fn a_home_that_is_no_whole_path_has_no_folder() {
+        let is_it = |word: &str, home: Option<&str>| is_at_home(word, ".pi/agent/skills", home.map(Path::new));
+        assert!(is_it("/home/a/.pi/agent/skills", Some("/home/a")));
+        assert!(!is_it("/home/a/.pi/agent/skills", Some("/home/b")));
+        assert!(!is_it("/home/a/.pi/agent/skills", None));
+        for home in ["", ".", "a"] {
+            let word = Path::new(home).join(".pi/agent/skills");
+            assert!(!is_it(word.to_str().unwrap(), Some(home)), "{home:?}");
+        }
+    }
+
+    /// The folder is typed as it is, so a home that a shell would read as anything else gives no line.
+    #[test]
+    fn a_home_that_a_shell_may_read_otherwise_has_no_folder() {
+        let is_kept = |home: &str| {
+            let options = ["--skill".to_owned(), format!("{home}/.pi/agent/skills")];
+            let kept = known(Agent::called("pi").unwrap(), &options, Some(Path::new(home)));
+            assert!(kept.as_ref().is_none_or(|kept| *kept == options));
+            kept.is_some()
+        };
+        assert!(is_kept("/home/a"));
+        let long = format!("/home/{}", "a".repeat(90));
+        for home in [
+            "/home/a b",
+            "/home/a;reboot",
+            "/home/$(reboot)",
+            "/home/a'b",
+            "/home/a\nb",
+            "/home/~a",
+            "/home/é",
+            "/home/a@b",
+            &long,
+        ] {
+            assert!(!is_kept(home), "{home:?}");
+        }
+    }
+
+    /// As when `pi` is an alias with options in it, which adds them to the line each time.
+    #[test]
+    fn a_line_does_not_grow_with_each_restart() {
+        let own = format!("--no-skills --skill {} --no-extensions", skills());
+        let line = reported(&format!("pi --session {ID} {own}")).unwrap();
+        assert_eq!(reported(&line.replacen("pi", &format!("pi {own}"), 1)), Some(line));
+        let command = format!("pi -t read -t bash -t read --session {ID}");
+        assert_eq!(reported(&command), Some(command), "the last one counts");
+    }
+
     #[test]
     fn what_was_written_down_of_a_report_is_looked_at_again() {
         let kept = |id: &str, options: &str| {
@@ -321,6 +429,10 @@ mod tests {
         assert_eq!(kept(ID, r#""-t", "read""#), Some(format!("pi -t read --session {ID}")));
         assert_eq!(kept(ID, r#""-t", "$(reboot)""#), None);
         assert_eq!(kept(ID, r#""--approve""#), None);
+        let skills = skills();
+        let line = format!("pi --skill {skills} --session {ID}");
+        assert_eq!(kept(ID, &format!(r#""--skill", "{skills}""#)), Some(line));
+        assert_eq!(kept(ID, r#""--skill", "/tmp/skills""#), None);
         assert_eq!(kept("1; reboot", ""), None);
     }
 

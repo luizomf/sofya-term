@@ -87,9 +87,11 @@ runs before your Enter:
 
 - Pi tells Sofya the way back itself, once it begins its first answer. What you quit is over, and leaves no line. Neither does one that was
   killed, once you've sent another command in that shell.
-- Sofya writes the line itself, from the id and the options that it knows: `--models`, `--tools`, `--exclude-tools`, and those that begin with
-  `--no-`. **With any other option that Pi reports there's no line,** since what's missing may be what kept it safe, or what it can't do without.
-  `pi --resume` has the conversation then. A folder of your own for Pi's files counts as such an option.
+- Sofya writes the line itself, from the id and the options that it knows: `--models`, `--tools`, `--exclude-tools`, those that begin with
+  `--no-`, and `--skill` when it names Pi's own folder, `~/.pi/agent/skills`, by its whole path and with no slash at the end. So
+  `pi --no-skills --skill ~/.pi/agent/skills`, which leaves a project's skills out, comes back too, unless the path of your home has a space, `@`,
+  `+` or an accent in it. **With any other option that Pi reports there's no line,** since what's missing may be what kept it safe, or what it
+  can't do without. `pi --resume` has the conversation then. A folder of your own for Pi's files counts as such an option.
 - Pi reports the options that say which tools, extensions, skills, prompts, themes and context files it has, and whether it trusts the folder.
   **Any other isn't in the line, and Sofya can't know that it was there:** `--offline`, and whatever an extension added, such as `--plan`. If one of
   those held Pi back, type it again before your Enter.

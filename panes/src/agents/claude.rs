@@ -31,6 +31,7 @@ pub const CLAUDE: Agent = Agent {
         SKIP,
     ],
     valued: &["--effort", "--model", MODE],
+    usual: None,
     marks: "-._:/[]", // as in `opus[1m]`
     files: Some(Files {
         running,

@@ -81,8 +81,9 @@ does have it, and so does whatever those start: the commands that an agent runs 
 one can speak for any program of yours that is in front in that window. It can't for the shell itself, nor while Claude Code is in front, which tells
 Sofya by its own files and never by this code. The most that it gets is a line for Pi with another conversation and with others of [the options that
 Sofya knows](agents.md#pi-where-you-left-it), or no line. So a Pi that you began with `--tools read` may come back with more tools or with all of
-them, and with `--no-extensions`, which you never typed, an extension that you set up to hold it back isn't loaded. Sofya takes only an id and those
-options, writes the line itself, and leaves the Enter to you.
+them, and with `--no-extensions`, which you never typed, an extension that you set up to hold it back isn't loaded. With `--skill` it also has those of
+your own skills that a setting of Pi turns off, and those in `~/.pi/agent/skills` even if `PI_CODING_AGENT_DIR` or another `HOME` has it keep its files
+elsewhere. Sofya takes only an id and those options, writes the line itself, and leaves the Enter to you.
 
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
 matters about a program that you don't trust.

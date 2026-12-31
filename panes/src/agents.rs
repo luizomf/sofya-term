@@ -23,10 +23,12 @@ pub struct Agent {
     /// The option before the ID of the conversation that it should go on with.
     pub resume: &'static str,
     /// The only options that are kept, since a command line may have a password in it. In a command that the agent
-    /// reported, another one means that it isn't offered.
+    /// reported, another one means that it isn't offered. Each says the same when it's there twice.
     pub alone: &'static [&'static str],
     /// Kept too, with their value, if that looks like one.
     pub valued: &'static [&'static str],
+    /// Kept too, but only with one value: this folder of the user's home, which the agent reads without the option too.
+    pub usual: Option<(&'static str, &'static str)>,
     /// What the value of such an option may have besides letters and digits. A shell must take each as it is, except `[`
     /// and `*`, which are quoted.
     pub marks: &'static str,

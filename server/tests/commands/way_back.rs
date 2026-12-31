@@ -125,10 +125,28 @@ fn what_is_not_signed_here_and_now_by_the_one_in_front_changes_nothing() {
     assert_eq!(place.known(), None, "whoever signed it is gone");
 }
 
+/// The folder is of the home that the server has, which is the one that its shell begins with.
+#[test]
+fn one_with_its_own_skills_and_no_others_comes_back_with_them() {
+    let place = Place::new("reported-skills");
+    let mut hand = place.go();
+    place.begin(&mut hand);
+    let before = place.known();
+    place.say(&mut hand, "skills");
+    place.until("it has them still", |place| place.known().is_some() && place.known() != before);
+    place.sleep();
+    let mut hand = place.go();
+    let line = place.line();
+    assert!(line.starts_with(&format!("pi -ns --skill {}/.pi/agent/skills --session ", place.home.folder.display())));
+    hand.ask(&Request::Key(enter()));
+    place.see("pi is here");
+    assert_eq!(format!("pi {}", place.started()[1]), line);
+}
+
 #[test]
 fn one_that_cannot_be_typed_as_it_is_leaves_none() {
     let place = Place::new("reported-unknown");
-    for word in ["unknown", "another", "elsewhere"] {
+    for word in ["unknown", "other-skills", "another", "elsewhere"] {
         let mut hand = place.go();
         place.begin(&mut hand);
         place.say(&mut hand, word);
