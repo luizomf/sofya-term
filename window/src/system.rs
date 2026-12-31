@@ -10,7 +10,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSColor, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
-use objc2_foundation::{NSRect, NSUserDefaults, ns_string};
+use objc2_foundation::{NSProcessInfo, NSRect, NSUserDefaults, ns_string};
 use winit::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::WindowEvent,
@@ -30,6 +30,8 @@ pub const MACHINE: &str = "this Mac";
 pub const BAR: bool = false;
 
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
+    // The menu of the app has this name in it, and it would be that of the program: "Quit sofya".
+    NSProcessInfo::processInfo().setProcessName(ns_string!("Sofya"));
     Ok(EventLoop::with_user_event().build()?)
 }
 
