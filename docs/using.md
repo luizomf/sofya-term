@@ -240,7 +240,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | **The app** | | |
 | larger letters, smaller, normal | `Cmd++`, `Cmd+-`, `Cmd+0` | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
-| show or hide the title bar | `Shift+Cmd+D` | `Ctrl+Shift+Alt+D` |
+| show or hide the title bar; new windows open as the last one was, also the next time | `Shift+Cmd+D` | `Ctrl+Shift+Alt+D` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | read [the settings](settings.md) again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
