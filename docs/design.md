@@ -70,7 +70,7 @@ In the code a **pane** is a shell with its server, which people call a window: `
 | `tabs/` | which panes have a tab, a file for each app |
 | `machines.json`, `machine` | the other machines, and a random number that says which one this is |
 | `ssh/`, `keys/` | the connections to other machines, and the key that `ssh` took from each |
-| `zsh/.zshenv` | the file that has zsh mark its commands |
+| `zsh/.zshenv`, `bash/env` | the files that have zsh and bash mark their commands |
 | `door` | the app's socket, where `sofya -e` and `sofya attach` ask it to show something |
 
 A copy outside an Applications folder uses `sofya-dev` instead, and `SOFYA_STATE_DIR` says another place, for tests.

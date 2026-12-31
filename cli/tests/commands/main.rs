@@ -705,6 +705,8 @@ fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
 #[test]
 fn what_a_window_cannot_tell_is_said_with_the_way_out() {
     let home = Home::new("way-out");
+    // One that no file of ours changes, whatever its version.
+    fs::write(home.folder.join(".bash_profile"), "export PROMPT_COMMAND=true\n").unwrap();
     let mut command = home.command(None, &["new", "-dP", "-F", "#{pane_id}", "-s", "bash"]);
     finish(command.env("SHELL", "/bin/bash"));
     let mut wake = home.command(None, &["type", "-t", "bash", "--enter", "--no-wait", "echo it-$((6 * 7))"]);
@@ -712,7 +714,7 @@ fn what_a_window_cannot_tell_is_said_with_the_way_out() {
     assert_eq!(home.run(&["wait-window", "-t", "bash", "--text", "it-42"]).unwrap(), "found");
     let refused = |line: &[&str]| home.run(line).unwrap_err().1;
     let why = refused(&["type", "-t", "bash", "--enter", "echo no-$((6 * 7))"]);
-    assert!(why.starts_with("sofya: nothing was typed: bash there ") && why.contains("~/.bashrc"), "{why}");
+    assert!(why.starts_with("sofya: nothing was typed: that bash ") && why.contains("~/.bashrc"), "{why}");
     let why = refused(&["capture-pane", "-t", "bash", "--output"]);
     assert!(why.contains("~/.bashrc"), "{why}");
     assert!(!home.run(&["capture-pane", "-t", "bash"]).unwrap().contains("no-"));

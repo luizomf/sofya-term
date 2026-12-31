@@ -1,0 +1,57 @@
+# shellcheck shell=bash
+# Sofya starts bash 5.1 or newer with this file, which reads yours and has bash mark where each command begins, where it
+# ends and how it did. That's how a window knows that a command is over, and what it printed.
+# https://gitlab.freedesktop.org/Per_Bothner/specifications/blob/master/proposals/semantic-prompts.md
+#
+# Only a bash in POSIX mode reads a file that a variable names, before its first prompt and instead of yours. So it
+# starts in that mode, and the first thing here is to leave it, with all that it had changed ("Bash POSIX Mode" and
+# "Bash Startup Files" in bash's manual).
+
+# Your files, and whatever they start, find no trace of this.
+if [[ -n ${SOFYA_ENV+set} ]]; then
+  ENV=$SOFYA_ENV
+  unset SOFYA_ENV
+else
+  unset ENV
+fi
+set +o posix
+shopt -u inherit_errexit
+[[ ${HISTFILE@a} == *x* ]] || HISTFILE=~/.bash_history
+[[ ${MAILCHECK@a} == *x* ]] || MAILCHECK=60
+
+# Runs once, after your files, and keeps the exit code that they left.
+_sofya_mark() {
+  builtin local code=$? own
+  builtin unset -f _sofya_mark
+  own=$(builtin declare -p PROMPT_COMMAND PS0 PS2 2> /dev/null)
+  # What marks already does it alone. One that may not change can't be added to, and one that is exported would reach a
+  # bash inside, which doesn't have the rest: then nothing is marked, and the window is told not to wait for it.
+  if [[ $own == *'133;C'* ]]; then
+    :
+  elif [[ $own == *'declare -'*([a-zA-Z])[rx]* ]]; then
+    builtin printf '\e]7501;state=clear:id=sofya/silent\a' >&2
+  else
+    PS0=${PS0-}'\e]133;C\a'
+    PS2='\[\e]133;P;k=i\a\e]7501;state=clear:id=sofya/rest\a\]'$PS2
+    # The last of them, since one of yours may print something or take long. It's in a subshell, or a DEBUG trap would run
+    # for it, and never the first, or $PROMPT_COMMAND would have it.
+    PROMPT_COMMAND+=() # with `set -u` nothing may be asked of one that isn't there
+    PROMPT_COMMAND[${#PROMPT_COMMAND[@]} + 1]='(\builtin printf "\e]133;D;%s\a\e]133;A;redraw=last\a" "$?" >&2)'
+  fi
+  return "$code"
+}
+
+# All of it is read before your files run, so no alias of theirs changes a word here. What an `if` or an `&&` asks for may
+# fail without ending a shell where they said `set -e`.
+{
+  if [[ -r /etc/profile ]]; then builtin source /etc/profile && :; fi
+  if
+    if [[ -r ~/.bash_profile ]]; then
+      builtin source ~/.bash_profile
+    elif [[ -r ~/.bash_login ]]; then
+      builtin source ~/.bash_login
+    elif [[ -r ~/.profile ]]; then
+      builtin source ~/.profile
+    fi
+  then _sofya_mark; else _sofya_mark && :; fi
+}

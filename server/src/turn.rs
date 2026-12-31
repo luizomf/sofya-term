@@ -77,6 +77,8 @@ pub enum Mark {
 pub enum Runs {
     /// A shell that was started so that it marks its commands, and it's yet to be seen if it does.
     MarkedShell,
+    /// The same, and nothing comes between its mark and its prompt.
+    MarkedBash,
     /// Any other shell, which may do so by itself.
     Shell,
     /// The command that the window was opened with, whose end shows.
@@ -155,6 +157,7 @@ enum Said {
 
 impl Turn {
     pub fn new(runs: Runs, now: Instant) -> Self {
+        let is_told_to = matches!(runs, Runs::MarkedShell | Runs::MarkedBash);
         Self {
             number: 0,
             runs,
@@ -173,7 +176,7 @@ impl Turn {
             worked: false,
             said: Said::Nothing,
             answered: None,
-            starts: Some(now + if runs == Runs::MarkedShell { LONGEST_START } else { START }),
+            starts: Some(now + if is_told_to { LONGEST_START } else { START }),
         }
     }
 
@@ -253,6 +256,9 @@ impl Turn {
             Mark::End(code) => {
                 // An empty line has no beginning, nor has one that somebody let go of, and no command had typed that.
                 self.has_text &= self.stage != Stage::Prompt || self.hasty;
+                // Nobody gave it anything, and bash says the last code again, or the one of its own start.
+                let is_first = self.stage == Stage::Unmarked && self.number == 0;
+                let code = code.filter(|_| self.stage != Stage::Prompt && !is_first);
                 self.stage = Stage::Over;
                 self.reported = !self.reports.is_empty();
                 self.reports.clear(); // who said it isn't in front any more
@@ -449,6 +455,11 @@ impl Turn {
     /// Between a command and the next prompt.
     pub const fn is_between(&self) -> bool {
         matches!(self.stage, Stage::Given | Stage::Over)
+    }
+
+    /// The shell says that it marks nothing, right before its first prompt.
+    pub fn expect_nothing(&mut self, now: Instant) {
+        self.starts = self.starts.map(|_| now + PAINT);
     }
 
     /// Nobody spoke yet, and somebody may.
@@ -859,15 +870,34 @@ mod tests {
         assert_eq!(verdict(&turn, now, now), stopped(Stop::Ended(137)), "a program left behind isn't in front");
     }
 
+    /// bash says a code at each prompt, and it's the one of what ran before.
+    #[test]
+    fn a_prompt_where_nobody_pressed_enter_has_no_code() {
+        let (mut turn, now) = turn(Runs::MarkedBash);
+        for code in [1, 130] {
+            turn.mark(Mark::End(Some(code)), now); // of its own files, and then of a Control C
+            turn.mark(Mark::Prompt, now);
+            assert_eq!(verdict(&turn, now, now), stopped(Stop::Idle));
+        }
+        turn.enter(true, now);
+        turn.mark(Mark::End(Some(2)), now); // it made no sense of the line
+        assert_eq!(verdict(&turn, now, now), stopped(Stop::Ended(2)));
+    }
+
     #[test]
     fn what_nobody_tells_is_said_so() {
-        for (runs, start) in [(Runs::Shell, START), (Runs::MarkedShell, LONGEST_START)] {
+        for (runs, start) in
+            [(Runs::Shell, START), (Runs::MarkedShell, LONGEST_START), (Runs::MarkedBash, LONGEST_START)]
+        {
             let (mut shell, now) = turn(runs);
             assert_eq!(verdict(&shell, now, now), Verdict::Later(None), "it may still speak");
             assert_eq!((shell.is_starting(), shell.next_look(now)), (true, Some(start)));
             shell.look_again(now + start);
             assert_eq!((verdict(&shell, now, now), shell.activity(now)), (Verdict::Untold, Activity::Untold));
         }
+        let (mut shell, now) = turn(Runs::MarkedBash);
+        shell.expect_nothing(now);
+        assert_eq!(shell.next_look(now), Some(PAINT), "and it says so");
         let (mut command, now) = turn(Runs::Command);
         assert_eq!(verdict(&command, now, now), Verdict::Later(None), "it will end");
         assert!(!command.will_tell(), "but says nothing of what is typed");

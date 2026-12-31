@@ -158,15 +158,17 @@ echo "$how"                                      # ended 101
 For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
 `--no-wait`. The text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
 
-<a id="bash"></a>**bash** needs this at the end of `~/.bashrc`, version 4.4 or newer. zsh needs nothing, nor does fish 4. fish 3 doesn't say when a command ends.
+zsh, fish 4 and bash 5.1 say when a command ends, with nothing to set up, and fish 3 doesn't. <a id="bash"></a>**An older bash**, 4.4 or 5.0, needs
+this at the end of `~/.bashrc`:
 
 ```sh
 PS0='\e]133;C\a'
 PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
 ```
 
-Without it, `type --enter` types nothing and says so, and `sofya type --help` has these lines too. After an `exec zsh` the window marks
-nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
+So does a bash that you begin inside another shell or an `ssh`, or one that exports its `PROMPT_COMMAND` or lets nobody change it. The
+`/bin/bash` of macOS is from 2007, and can't: use zsh there, or a newer bash. Without the lines `type --enter` types nothing and says so, and
+`sofya type --help` has them too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this: `wait-window` says how it ended, for a day.
 
 ### Give work to another agent

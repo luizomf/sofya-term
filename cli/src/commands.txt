@@ -22,8 +22,10 @@ nothing and exits with 3. In Claude Code, send-keys -t WINDOW C-s sets their
 draft aside, and it comes back once your message is sent. In a shell, use a
 new-window.
 
-bash says when a command is done only with these two lines at the end of
-~/.bashrc, from version 4.4 on. zsh and fish 4 need nothing.
+zsh, fish 4 and bash 5.1 say when a command is done, with nothing to set up.
+bash 4.4 and 5.0 need these two lines at the end of ~/.bashrc. So does one that
+you begin inside another shell or an ssh, or that exports its PROMPT_COMMAND.
+The /bin/bash of macOS is older than them all, and can't say it.
 
 PS0='\e]133;C\a'
 PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
@@ -53,8 +55,8 @@ sofya wait-window -t WINDOW [OPTIONS]
 
 <codes>
 
-bash says when a command is done only with two lines in ~/.bashrc:
-sofya type --help shows them.
+A bash older than 5.1 says when a command is done only with two lines in
+~/.bashrc: sofya type --help shows them.
 ---
 sofya capture-pane [-t WINDOW] [OPTIONS]
 also capturep
@@ -68,8 +70,8 @@ also capturep
   -J                    join the lines that were wrapped, as --output does
   -p                    nothing: it always prints, and tmux wants a -p
 
-bash marks where an output begins only with two lines in ~/.bashrc:
-sofya type --help shows them.
+A bash older than 5.1 marks where an output begins only with two lines in
+~/.bashrc: sofya type --help shows them.
 ---
 sofya display-message -p [-t WINDOW] [FORMAT]
 also display

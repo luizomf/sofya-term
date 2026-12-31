@@ -51,7 +51,7 @@ const SILENT: &str = "the program there doesn't say when it's done: --text waits
                       type --no-wait only types";
 const UNHEARD: &str = "the program there got it, and said nothing of it: it may have been a command of its own, and \
                        capture-pane shows what it did";
-const BASH: &str = "bash there doesn't say when a command is done, until its ~/.bashrc has the two lines that \
+const BASH: &str = "that bash doesn't say when a command is done, until its ~/.bashrc has the two lines that \
                     sofya type --help shows. Until then --text waits for something that it prints, type --no-wait only types, and capture-pane -S - has all \
                     that was printed";
 const UNMARKED: &str =
@@ -110,6 +110,7 @@ impl Session<'_> {
                     self.turn.clear(&id, now);
                 }
                 Told::Expands => self.expands = true,
+                Told::Silent => self.turn.expect_nothing(now),
                 Told::Asks(token) => self.pass_on(token),
             }
         }

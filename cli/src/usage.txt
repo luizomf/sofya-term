@@ -74,5 +74,5 @@ Exit codes
 
 The beginning of a name is enough when no other has it: sofya a -t notes. A
 command that ends a shell wants its whole name or a -t.
-In bash, type can't tell when a command is done until ~/.bashrc has two lines:
-sofya type --help shows them. zsh and fish 4 need nothing.
+A shell older than fish 4 or bash 5.1, as the bash of macOS, may not say when a
+command is done: sofya type --help has what to do. zsh always does.

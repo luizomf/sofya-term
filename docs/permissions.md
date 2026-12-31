@@ -10,7 +10,7 @@ runs as you can already do almost anything as you, and a terminal makes that eas
 - [Sofya on another machine](#sofya-on-another-machine), [tabs](#a-tab-of-another-machine),
   [clipboard](#what-another-machine-copies), [files](#files-for-another-machine) and [pages](#pages-of-another-machine) of another machine
 - [In a terminal that isn't Sofya's](#in-a-terminal-that-isnt-sofyas)
-- [Images](#images), [a file for zsh](#a-file-for-zsh), [who records the screen](#who-records-the-screen)
+- [Images](#images), [a file for your shell](#a-file-for-your-shell), [who records the screen](#who-records-the-screen)
 - [On Linux](#on-linux)
 
 ## What macOS asks
@@ -170,10 +170,14 @@ image or not:
 - a regular file in a temporary folder (`/tmp` or your own), if the program says that it's temporary and its path has
   `tty-graphics-protocol` anywhere, folders included.
 
-## A file for zsh
+## A file for your shell
 
 Sofya starts zsh with a file of its own, `~/.local/state/sofya/zsh/.zshenv`, and then zsh reads yours as always. It has zsh mark where each
 command begins and ends, with its exit code (OSC 133). It sets `ZDOTDIR` for that, and puts it back at once. None of your files change, and the programs that you run see nothing of it.
+
+bash 5.1 or newer gets `~/.local/state/sofya/bash/env` in the same way. bash reads a file that a variable names (`ENV`) only in POSIX mode, so it
+starts with `--posix`, and that file leaves the mode, puts `ENV` back, and then reads `/etc/profile` and yours, in the order that bash has. After them it
+adds a mark to `PS0`, to `PS2` and at the end of `PROMPT_COMMAND`, unless you have marks of your own there, or those variables are exported or read-only.
 
 ## Who records the screen
 

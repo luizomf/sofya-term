@@ -71,7 +71,7 @@ use crate::{
     kept::Kept,
     keys::{chooses, encode, gives, lets_go, takes_command, types},
     linger::{LINGER, Linger},
-    marks::{ask_for_marks, can_mark},
+    marks,
     mouse::{self, Mouse},
     outgoing::{Given, Outgoing},
     screen::{GridChanges, GridReader},
@@ -161,8 +161,7 @@ pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>
     };
     let (pty, mut pts) = open_pty(size)?;
     let runs = match command {
-        [] if can_mark(&shell()) => Runs::MarkedShell,
-        [] => Runs::Shell,
+        [] => marks::runs(&shell()),
         _ => Runs::Command,
     };
     let mut session = Session::new(pty, size, colors.as_ref(), clients, kept, runs)?;
@@ -278,8 +277,7 @@ fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()
 
 fn program(command: &[OsString], kept: &Kept) -> Command {
     let mut program = match command {
-        [] if can_mark(&shell()) => ask_for_marks(Command::new(shell()).arg("-l"), &kept.list),
-        [] => Command::new(shell()).arg("-l"),
+        [] => marks::start(&shell(), &kept.list),
         [name, arguments @ ..] => Command::new(name).args(arguments),
     };
     program = program.env("SHELL", shell()); // for what asks that, where nothing had set it
@@ -420,6 +418,8 @@ enum Told {
     Clear(String),
     /// The shell makes something else of a `!` in what is typed at this prompt.
     Expands,
+    /// The shell will mark nothing.
+    Silent,
     /// Somebody who came by an ssh asks for the window: see `Reply::Asks`. With what they're known by.
     Asks(String),
 }
@@ -482,6 +482,7 @@ impl OnProgramStatus for Effects {
                 Record::Blocked(kind.into())
             }
             Ok(ProgramStatusState::Clear) if id == EXPANDS => return self.told.push(Told::Expands),
+            Ok(ProgramStatusState::Clear) if id == SILENT => return self.told.push(Told::Silent),
             Ok(ProgramStatusState::Clear) if id == REST => return self.told.push(Told::Mark(Mark::Rest)),
             Ok(ProgramStatusState::Clear) => {
                 let asks = id.strip_prefix(COME).map(|token| Told::Asks(token.into()));
@@ -581,10 +582,12 @@ struct Asker {
     before: Option<Pid>,
 }
 
-/// What our own `zshenv` says at a prompt, as the end of a report that nobody made: that a `!` means something there, and
-/// that it's the prompt for the rest of a line, which the terminal takes for any other.
+/// What our own `zshenv` and `bashenv` say, as the end of a report that nobody made: that a `!` means something at this
+/// prompt, that it's the prompt for the rest of a line, which the terminal takes for any other, and that the shell can't
+/// be told to mark its commands.
 const EXPANDS: &str = "sofya/expands";
 const REST: &str = "sofya/rest";
+const SILENT: &str = "sofya/silent";
 /// What `sofya` says at the end of an ssh, before what it's known by there: see `come.rs`, of the commands.
 const COME: &str = "sofya/come/";
 

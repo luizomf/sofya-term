@@ -36,7 +36,7 @@ python:
 # ShellCheck doesn't read zsh, which gets its own look at the syntax.
 [private]
 shell:
-    @shellcheck --format gcc bench/*.sh cli/src/*.sh tools/*.sh tools/linux/*.sh .githooks/*
+    @shellcheck --format gcc server/src/bashenv bench/*.sh cli/src/*.sh tools/*.sh tools/linux/*.sh .githooks/*
     @for file in bench/*.zsh; do zsh -n "$file" || exit; done
 
 # Among other things, that an action from outside is pinned by its commit, and that no job may do more than it has to.

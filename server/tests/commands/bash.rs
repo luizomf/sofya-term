@@ -1,0 +1,173 @@
+//! A bash that's told to mark its commands: what a window hears from it, and that it's still the one of its user.
+
+use std::process::Command;
+
+use super::*;
+
+const TWO_LINES: &str = "PS0='\\e]133;C\\a'\nPS1='\\[\\e]133;D;$?\\a\\e]133;A\\a\\]'$PS1'\\[\\e]133;B\\a\\]'\n";
+
+/// All that somebody can see of a shell, but what differs by itself from one to the next, and ours.
+const LOOK: &str = r#"{ echo "$- $0 $# $SHLVL"; set -o; shopt; trap; alias; declare -F; bind -v; bind -p; umask; env; sh -c env
+declare -p; } 2>&1 | grep -Ev 'SOFYA_PANE=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
+
+/// This one, if it's new enough to be told. macOS has only an old one.
+fn new_bash() -> Option<&'static str> {
+    ["/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"].into_iter().find(|bash| {
+        let is_new = "((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501))";
+        Command::new(bash).args(["--norc", "-c", is_new]).status().is_ok_and(|status| status.success())
+    })
+}
+
+/// A home where bash finds this as it starts.
+fn home(name: &str, profile: &str) -> Home {
+    let home = Home::new(name);
+    fs::write(home.folder.join(".bash_profile"), profile).unwrap();
+    fs::write(home.folder.join(".profile"), "echo it only reads the first > wrong\n").unwrap();
+    home
+}
+
+fn until_there(file: &Path) -> String {
+    let end = Instant::now() + PATIENCE;
+    while !file.exists() {
+        assert!(Instant::now() < end, "there's no {}", file.display());
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::read_to_string(file).unwrap()
+}
+
+#[test]
+fn a_bash_says_when_a_command_is_over_with_nothing_to_set_up() {
+    let Some(bash) = new_bash() else { return };
+    // As many have it: the prompt is made again before each one.
+    for (name, profile) in [
+        ("plain", "PS1='$ '"),
+        ("prompt", "PROMPT_COMMAND='PS1=\"$? ${PIPESTATUS[*]} $ \"'"),
+        ("strict", "set -u; alias builtin=false local=false printf=false source=false; PS1='$ '"),
+        ("lines", TWO_LINES),
+    ] {
+        let home = home(&format!("bash-{name}"), profile);
+        let pane = home.open_in(bash, &[], &[]);
+        let mut talk = home.talk(pane);
+        for (line, stop, said) in [
+            ("echo one; (exit 7)", Stop::Ended(7), "one"),
+            ("echo -n two", Stop::Ended(0), "two"),
+            ("no-such-thing 2> /dev/null", Stop::Ended(127), ""),
+            ("false | true; echo ${PIPESTATUS[*]}", Stop::Ended(0), "1 0"),
+        ] {
+            assert_eq!(talk.give(line), stop, "{name}: {line}");
+            assert_eq!(talk.capture(Part::Output), said, "{name}: {line}");
+        }
+    }
+}
+
+#[test]
+fn a_bash_that_ran_nothing_says_no_code() {
+    let Some(bash) = new_bash() else { return };
+    let home = home("bash-idle", "PS1='$ '\nfalse\n");
+    let pane = home.open_in(bash, &[], &[]);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.stop(), Stop::Idle, "the end of its own files is no command's");
+    assert!(matches!(talk.write(line_of("echo 'open")), Reply::Typed(_)));
+    talk.ask(&Request::Wait(Until::Stop));
+    let open = talk.hear();
+    assert!(matches!(&open, Reply::Failed(why) if why.contains("the rest of a line")), "{open:?}");
+}
+
+/// bash draws only the last line of its prompt again when the width changes, and the ones above it have to stay.
+#[test]
+fn a_bash_has_one_whole_prompt_after_the_width_changes() {
+    let Some(bash) = new_bash() else { return };
+    let home = home("bash-width", "PS1='above\\n$ '");
+    let pane = home.open_in(bash, &[], &[]);
+    let mut window = home.talk(pane);
+    window.attach(SIZE);
+    let mut talk = home.talk(pane);
+    assert_eq!(talk.give("echo said"), Stop::Ended(0));
+    home.wait_to_see(pane, "said\nabove\n$");
+    window.ask(&Request::Text("a line begun".into()));
+    home.wait_to_see(pane, "$ a line begun");
+    let before = talk.capture(Part::Rows([None, None]));
+    for cols in [100, 60, 120, SIZE.cols] {
+        window.ask(&Request::Resize(Size { cols, ..SIZE }));
+        thread::sleep(Duration::from_millis(400));
+    }
+    assert_eq!(before.trim_end(), "above\n$ echo said\nsaid\nabove\n$ a line begun");
+    assert_eq!(talk.capture(Part::Rows([None, None])), before);
+}
+
+/// Beside one that nobody told anything, with the same files.
+#[test]
+fn a_bash_that_marks_its_commands_is_the_one_of_its_user() {
+    let Some(bash) = new_bash() else { return };
+    let much = "PS1='$ '; set -o vi; shopt -s histappend; alias ll=ls; set -- a b; HISTFILE=~/mine; f() { :; }; false";
+    let traps = "trap 'last=$BASH_COMMAND' DEBUG; trap 'echo bye > ~/bye' EXIT; trap : ERR USR1; set -uT";
+    let profiles = [
+        ("none", ""),
+        ("much", much),
+        ("traps", traps),
+        ("exported", "export PROMPT_COMMAND='echo mine' PS1='$ '"),
+        ("fixed", "readonly PROMPT_COMMAND=true"),
+        ("two", TWO_LINES),
+    ];
+    thread::scope(|scope| {
+        for (name, profile) in profiles {
+            scope.spawn(move || {
+                let home = home(&format!("bash-{name}"), profile);
+                fs::write(home.folder.join("look"), LOOK).unwrap();
+                fs::write(home.folder.join(".bash_logout"), "history > ~/history\n").unwrap();
+                let [plain, told] = [&[bash, "-l"][..], &[]].map(|command| home.see(bash, command));
+                let only = |these: &[String], those: &[String]| -> Vec<_> {
+                    these.iter().filter(|line| !those.contains(line)).cloned().collect()
+                };
+                assert!(plain.len() > 200, "{name}: {plain:?}");
+                assert_eq!((only(&plain, &told), only(&told, &plain)), (vec![], vec![]), "{name}");
+                assert_eq!(plain, told, "{name}: in the same order");
+                assert!(!home.folder.join("wrong").exists(), "{name}");
+            });
+        }
+    });
+}
+
+impl Home {
+    /// All that can be seen of a bash, and what it leaves behind. This also takes that away, for the next one.
+    fn see(&self, bash: &str, command: &[&str]) -> Vec<String> {
+        let pane = self.open_in(bash, command, &[("ENV", "/dev/null".as_ref()), ("MAILCHECK", "7".as_ref())]);
+        let last = "echo \"${PROMPT_COMMAND-none}\" $? >> looked";
+        for line in ["echo $$ > shell", "(exit 3)", ". ./look > looking; mv looking looked", last, "logout"] {
+            self.talk(pane).write(Typing { awaited: false, ..line_of(line) });
+            thread::sleep(Duration::from_millis(300)); // the plain one says nothing of when it's done
+        }
+        let end = Instant::now() + PATIENCE;
+        let shell = until_there(&self.folder.join("shell")).trim().parse().unwrap();
+        let shell = rustix::process::Pid::from_raw(shell).unwrap();
+        while rustix::process::test_kill_process(shell).is_ok() {
+            assert!(Instant::now() < end, "it never ended");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut seen = vec![];
+        for name in ["shell", "looked", "history", ".bash_history", "mine", "bye"] {
+            let file = self.folder.join(name);
+            let text = fs::read_to_string(&file).unwrap_or_else(|_| "there's none".into());
+            let _ = fs::remove_file(&file);
+            if name == "shell" {
+                continue;
+            }
+            seen.extend(text.lines().map(|line| format!("{name}: {line}")));
+        }
+        seen
+    }
+}
+
+/// The one of macOS reads no file of ours, and has to begin as it always did.
+#[test]
+fn an_old_bash_is_left_as_it_is() {
+    let home = home("bash-old", "PS1='$ '; echo read > read\n");
+    let old = home.folder.join("bash");
+    let script = "#!/bin/sh\n[ \"$1\" != --version ] || { echo 'GNU bash, version 5.0.18(1)-release'; exit; }\n\
+                  echo \"$* ${ENV-none}\" > asked; exec /bin/bash \"$@\"\n";
+    fs::write(&old, script).unwrap();
+    fs::set_permissions(&old, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    home.open_in(old.to_str().unwrap(), &[], &[]);
+    assert_eq!(until_there(&home.folder.join("read")), "read\n");
+    assert_eq!(until_there(&home.folder.join("asked")), "-l none\n");
+}

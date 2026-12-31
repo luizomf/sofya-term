@@ -4,7 +4,7 @@
 
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, DirBuilder},
     io::Write as _,
     os::unix::{fs::DirBuilderExt as _, net::UnixStream},
@@ -20,6 +20,8 @@ use sofya_wire::{
     VERSIONS, pack,
 };
 
+#[path = "commands/bash.rs"]
+mod bash;
 #[path = "commands/conversations.rs"]
 mod conversations;
 #[path = "commands/downs.rs"]
@@ -72,18 +74,28 @@ impl Home {
         self.open_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), command, false)
     }
 
+    /// The same with another shell, and with these variables too.
+    fn open_in(&self, shell: &str, command: &[&str], more: &[(&str, &OsStr)]) -> u32 {
+        let variables = [&[("SHELL", shell.as_ref())], more].concat();
+        self.start(Path::new(env!("CARGO_BIN_EXE_sofya-server")), command, &variables, false)
+    }
+
     fn open_with(&self, server: &Path, command: &[&str], from_afar: bool) -> u32 {
+        self.start(server, command, &[("SHELL", "/bin/zsh".as_ref())], from_afar)
+    }
+
+    fn start(&self, server: &Path, command: &[&str], more: &[(&str, &OsStr)], from_afar: bool) -> u32 {
         let pane = |_: &[Pane]| {
             Ok::<_, std::io::Error>(Pane { session: "a".into(), folder: Some(self.folder.clone()), ..Pane::default() })
         };
         let pane = self.list.add(pane).unwrap();
         let variables = [
             ("HOME", self.folder.as_os_str()),
-            ("SHELL", "/bin/zsh".as_ref()),
             ("PATH", "/usr/bin:/bin".as_ref()),
             ("SOFYA_STATE_DIR", self.folder.as_os_str()),
         ];
-        let environment = variables.map(|(name, value)| (name.into(), value.into()));
+        let environment: Vec<_> =
+            variables.iter().chain(more).map(|(name, value)| (name.into(), (*value).to_owned())).collect();
         let command: Vec<OsString> = command.iter().map(OsString::from).collect();
         let size = Some([SIZE.cols, SIZE.rows]);
         let how = Start { command: &command, environment: Some(&environment), size, from_afar };

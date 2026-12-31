@@ -41,8 +41,8 @@ sofya type -t $pane --enter 'just test'        # types it, waits, and prints: en
 sofya capture-pane -t $pane --output           # what the tests said
 ```
 
-The commands have tmux's names, which agents already know. Send yours to [the page for agents](docs/agents.md#for-the-agent). bash needs
-[two lines in your `~/.bashrc`](docs/agents.md#bash) for this, zsh and fish 4 nothing.
+The commands have tmux's names, which agents already know. Send yours to [the page for agents](docs/agents.md#for-the-agent). zsh, fish 4
+and bash 5.1 need nothing for this, and [an older bash two lines](docs/agents.md#bash).
 
 Claude Code has all of it today, with nothing to set up. Any other agent goes on without the window and can use the others. The signs and
 the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and only Claude Code's conversation comes back so far.

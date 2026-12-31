@@ -186,7 +186,7 @@ the scrollback, and a window keeps the last 30,000 lines. In vim, less or tmux, 
 screen.
 
 **Copy what the last command printed** with `Shift+Cmd+C`, all of it, however long. `sofya capture-pane --output` prints the same, for a
-file or another program. It works in zsh and fish 4, and in [bash with two lines](agents.md#bash).
+file or another program. It works in zsh, fish 4 and bash 5.1, and in [an older bash with two lines](agents.md#bash).
 
 **Pasting many lines into a program that would run each one** makes Sofya ask first. Inside tmux it can't ask, so look at what you
 paste there.
