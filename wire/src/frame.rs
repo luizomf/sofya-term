@@ -140,8 +140,9 @@ pub struct Span {
     pub current: bool,
 }
 
-/// Of all the pictures that a window holds for one screen, in bytes: what a server keeps for both of its own.
-const MOST: usize = 2 * IMAGES;
+/// Of all the pictures that a window holds for one screen, in bytes: what a server keeps for both of its own, where each pixel may
+/// have three bytes.
+const MOST: usize = 2 * (IMAGES / 3 * 4);
 
 /// How many bytes a picture of this size has. None if it's larger than any that a server keeps.
 fn whole(size: [u32; 2]) -> Option<usize> {
@@ -429,6 +430,19 @@ mod tests {
         }
         let held: usize = frame.pictures.values().map(|picture| picture.pixels.room()).sum();
         assert!(held <= MOST && frame.pictures.len() == 1 + MOST / (4 * 4096 * 4096), "{held}");
+    }
+
+    /// The server doesn't send again what it sent once.
+    #[test]
+    fn the_photos_of_the_next_screen_have_room_beside_those_of_this_one() {
+        const SIZE: [u32; 2] = [4000, 3000];
+        let bytes = SIZE.iter().map(|side| *side as usize).product::<usize>() * 3;
+        let count = (IMAGES / bytes) as u64; // as many as a server keeps, sent with three bytes for each pixel
+        let mut frame = Frame::default();
+        for picture in 0..2 * count {
+            frame.collect(picture, SIZE, &[1; 4]);
+        }
+        assert_eq!(frame.pictures.len() as u64, 2 * count);
     }
 
     #[test]
