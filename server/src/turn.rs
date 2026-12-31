@@ -26,9 +26,10 @@ const UNANSWERED: Duration = Duration::from_secs(5);
 /// A program that reports says when it takes something new to do. After this long without a word it either did it, as
 /// with one of its own commands, or didn't take it, and nobody can tell which.
 const UNHEARD: Duration = Duration::from_secs(15);
-/// A model takes longer than this to answer. Qwen Code says that it works for up to 100 ms while it clears its
-/// conversation, and `OpenCode` for as long when its user rejects what it asked.
-const ANSWER: Duration = Duration::from_millis(500);
+/// Work shorter than this is no answer. Qwen Code says that it works while it clears its conversation, for up to 110 ms,
+/// or 220 on a busy machine, and `OpenCode` when its user rejects what it asked. With a model that answers in 300 ms, a
+/// whole turn of `OpenCode` takes some 430.
+const ANSWER: Duration = Duration::from_millis(300);
 /// For the first word: of a shell that was started to mark its commands, with all that its user has it run at the
 /// start, and of any other.
 const LONGEST_START: Duration = Duration::from_secs(20);
@@ -876,7 +877,7 @@ mod tests {
         turn.report(report("", Record::Working), now);
         turn.report(report("", Record::Idle), now + after(100));
         assert_eq!(turn.activity(now + after(100)), idle);
-        for (rest, wanted) in [(4100, idle), (6000, done)] {
+        for (rest, wanted) in [(4220, idle), (4400, done)] {
             turn.enter(true, now + after(1000));
             turn.report(report("", Record::Working), now + after(1000));
             turn.report(report("", Record::Blocked("permission".into())), now + after(3000));
