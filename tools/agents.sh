@@ -8,10 +8,15 @@ found=$(
     [[ -e $source ]] || continue # deleted, and not committed yet
     for file in panes/src/agents/*.rs; do
       awk -v name="$(basename "$file" .rs)" -v file="$source" '
+        BEGIN {
+          first = substr(name, 1, 1)
+          capitals = name == "pi" ? "" : "|" toupper(name) # `PI` is a number
+          name = "([" first toupper(first) "]" substr(name, 2) capitals ")"
+        }
         /^#\[cfg\(test\)\]$/ { may_end = 1; next }
         may_end && /^mod tests/ { exit }
         { may_end = 0; line = $0; sub(/(^|[[:space:]])\/\/.*/, "", line) }
-        tolower(line) ~ "(^|[^a-z])" name "([^a-z]|$)" { print file ":" FNR ": " $0 }
+        line ~ "(^|[^a-z])" name "([^a-z]|$)" { print file ":" FNR ": " $0 }
       ' "$source"
     done
   done

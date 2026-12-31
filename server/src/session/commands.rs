@@ -114,6 +114,7 @@ impl Session<'_> {
                 Told::Expands => self.expands = true,
                 Told::Silent => self.turn.expect_nothing(now),
                 Told::Asks(token) => self.pass_on(token),
+                Told::WayBack(body) => self.hear_way_back(&body),
             }
         }
         Ok(())

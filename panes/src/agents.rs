@@ -2,13 +2,14 @@
 //! agent alone is in there: `just check` fails when it's named elsewhere.
 
 mod claude;
+mod pi;
 
 use std::fmt::{self, Debug, Formatter};
 
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 1] = [&claude::CLAUDE];
+pub const AGENTS: [&Agent; 2] = [&claude::CLAUDE, &pi::PI];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.
@@ -21,16 +22,16 @@ pub struct Agent {
     pub is: fn(&str) -> bool,
     /// The option before the ID of the conversation that it should go on with.
     pub resume: &'static str,
-    /// The only options that are kept, since a command line may have a password in it.
+    /// The only options that are kept, since a command line may have a password in it. In a command that the agent
+    /// reported, another one means that it isn't offered.
     pub alone: &'static [&'static str],
     /// Kept too, with their value, if that looks like one.
     pub valued: &'static [&'static str],
-    /// Not needed any more: they say which conversation it was, which is known by now, or give it a name, which it
-    /// remembers.
-    pub spent: &'static [&'static str],
-    /// Whether it may do more without asking, with this option and its value.
-    pub frees: fn(&str, Option<&str>) -> bool,
-    pub files: Files,
+    /// What the value of such an option may have besides letters and digits. A shell must take each as it is, except `[`
+    /// and `*`, which are quoted.
+    pub marks: &'static str,
+    /// None for one that reports the way back to each conversation itself (OSC 7577).
+    pub files: Option<Files>,
     /// Its input box, if what is in it can be told from the screen.
     pub input: Option<Input>,
     /// The key that sets a draft aside until the next message is sent, as `send-keys` takes it.
@@ -55,6 +56,11 @@ pub struct Files {
     pub goes_on: fn(&str) -> bool,
     /// Whether an agent has it open now.
     pub is_open: fn(&str) -> bool,
+    /// Options that aren't needed any more: they say which conversation it was, which is known by now, or give it a
+    /// name, which it remembers.
+    pub spent: &'static [&'static str],
+    /// Whether it may do more without asking, with this option and its value.
+    pub frees: fn(&str, Option<&str>) -> bool,
 }
 
 /// An input box: the rows between two rules, where the first row begins with a prompt.

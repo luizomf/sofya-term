@@ -31,14 +31,15 @@ pub const CLAUDE: Agent = Agent {
         SKIP,
     ],
     valued: &["--effort", "--model", MODE],
-    spent: &["--continue", "--fork-session", "--from-pr", "--name", "--resume", "--session-id", "-c", "-n", "-r"],
-    frees: |name, value| name == SKIP || name == MODE && value != Some("plan"),
-    files: Files {
+    marks: "-._:/[]", // as in `opus[1m]`
+    files: Some(Files {
         running,
         has_some: |id| file(id).and_then(first_model).is_some(),
         goes_on: |id| file(id).is_some_and(|file| first_model(file).is_none_or(|model| model.starts_with("claude"))),
         is_open,
-    },
+        spent: &["--continue", "--fork-session", "--from-pr", "--name", "--resume", "--session-id", "-c", "-n", "-r"],
+        frees: |name, value| name == SKIP || name == MODE && value != Some("plan"),
+    }),
     // ──────────────────── a name, if it has one ─
     // ❯ a draft
     //   and its second line

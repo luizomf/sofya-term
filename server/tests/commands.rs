@@ -34,6 +34,8 @@ mod killed;
 mod outputs;
 #[path = "commands/reports.rs"]
 mod reports;
+#[path = "commands/way_back.rs"]
+mod way_back;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };

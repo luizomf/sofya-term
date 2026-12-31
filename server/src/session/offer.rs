@@ -1,13 +1,21 @@
 //! The offer to go on with a conversation: a line typed at the prompt of a shell that somebody opened by going there,
 //! and never sent. It isn't a draft of anybody, so it goes away when something else is typed there.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use rustix::termios::{LocalModes, tcgetattr, tcgetpgrp};
+use rustix::{
+    process::{Pid, getpgid, test_kill_process},
+    termios::{LocalModes, tcgetattr, tcgetpgrp},
+};
 use sofya_panes::Conversation;
 
-use super::{Giver, Line, Session};
-use crate::{Outcome, conversation::Offer, turn::Runs};
+use super::{Giver, Line, Session, commands::since_1970};
+use crate::{
+    Outcome,
+    conversation::Offer,
+    resume::{self, Way},
+    turn::Runs,
+};
 
 /// Control U, which drops the whole line in every shell that edits it.
 const ERASE: &[u8] = b"\x15";
@@ -21,7 +29,7 @@ impl Session<'_> {
         if self.talk.offer != Offer::Due || self.printed.elapsed() < STILL || !self.reads_a_line() {
             return Ok(());
         }
-        let is_open = self.talk.conversation.as_ref().is_some_and(Conversation::is_open);
+        let is_open = self.talk.conversation.as_ref().is_some_and(|conversation| self.kept.list.is_open(conversation));
         if self.talk.is_held(is_open, Instant::now()) {
             return Ok(());
         }
@@ -60,6 +68,41 @@ impl Session<'_> {
         // A command that ran one ends with it, or says why it didn't, so its output tells.
         let says_how = self.turn.runs == Runs::Command || self.turn.marks();
         self.talk.look(tcgetpgrp(&self.pty).ok(), says_how, now);
+    }
+
+    /// Takes the way back that a program reported. One that isn't in front only has a say about its own, and any other
+    /// changes nothing, not even the time of the last one that counts.
+    ///
+    /// Only what was started here can sign a report, but any of that can, so this trusts no more of it than it needs.
+    /// See `resume` for what is true to the token, and `Conversation::reported` for what is taken from the command.
+    pub(super) fn hear_way_back(&mut self, body: &[u8]) {
+        let now = since_1970(SystemTime::now()) / 1000;
+        let Some(report) = self.token.as_ref().and_then(|token| resume::read(body, token, now)) else { return };
+        let Some(process) = Pid::from_raw(report.process).filter(|_| report.time >= self.reported) else { return };
+        let is_in_front = self.runs_in_front(process);
+        if !is_in_front && !self.talk.is_of(process) {
+            return;
+        }
+        self.reported = report.time;
+        let conversation = report
+            .way
+            .filter(|way| is_in_front && self.is_in_its_folder(process, way))
+            .and_then(|way| Conversation::reported(&way.command, process.as_raw_nonzero().get().unsigned_abs()));
+        self.talk.report(process, conversation);
+        self.kept.note_conversation(self.talk.conversation.as_ref());
+    }
+
+    /// Whether this is a process of this user, in front.
+    fn runs_in_front(&self, process: Pid) -> bool {
+        let is_of_user = test_kill_process(process).is_ok(); // nobody may send a signal to another's
+        is_of_user && getpgid(Some(process)).is_ok_and(|group| tcgetpgrp(&self.pty).is_ok_and(|front| front == group))
+    }
+
+    /// Whether its conversation is of the folder where the next shell will open, since an agent looks for it there.
+    fn is_in_its_folder(&self, process: Pid, way: &Way) -> bool {
+        let folder = |process: Pid| sofya_kernel::cwd(process.as_raw_nonzero().get().unsigned_abs());
+        let its = way.folder.clone().or_else(|| folder(process));
+        its.is_some_and(|its| self.leader.and_then(folder) == Some(its))
     }
 
     /// Whether this is an Enter from before the line was there: whoever woke the window with one Enter may press

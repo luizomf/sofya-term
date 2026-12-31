@@ -30,7 +30,7 @@ you](docs/agents.md#when-an-agent-needs-you), and `Cmd+J` goes to the next one t
 **They go on without the window.** Close the tab, or quit and press Enter when Sofya asks: they keep working. An agent on another machine
 goes on when the network drops or your laptop sleeps.
 
-**The conversation comes back.** A restart of the computer ends whatever ran, and agents too. Go to the window where Claude Code was: the
+**The conversation comes back.** A restart of the computer ends whatever ran, and agents too. Go to the window where Claude Code or Pi was: the
 command that resumes that conversation is already typed, and Enter runs it.
 
 **An agent can use another window.** It types a command there, waits for the end and reads the output, while you go on in yours:
@@ -45,7 +45,7 @@ The commands have tmux's names, which agents already know. Send yours to [the pa
 and bash 5.1 need nothing for this, and [an older bash two lines](docs/agents.md#bash).
 
 Claude Code has all of it today, with nothing to set up. Any other agent goes on without the window and can use the others. The signs and
-the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and only Claude Code's conversation comes back so far.
+the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and [Pi's conversation](docs/agents.md#pi) comes back too.
 
 ![Claude Code in a tab of another machine, asking whether it may edit a file](docs/pictures/agent.webp)
 
@@ -113,7 +113,7 @@ shell when you go there: that's what Sofya calls sleep. The guide has [all the k
 
 ## What it keeps, and what it doesn't do
 
-It writes down the name and folder of each window, the command that you began it with, if any, and which Claude Code conversation was
+It writes down the name and folder of each window, the command that you began it with, if any, and which conversation with an agent was
 in it. So keep passwords out of that command. What you type at a prompt and what programs print is only in memory.
 [Permissions](docs/permissions.md) has the rest, with the one way in which it's [less safe than Ghostty](docs/permissions.md#less-safe-than-in-ghostty).
 

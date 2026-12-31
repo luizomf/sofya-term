@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,12 +30,12 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code | one that sends OSC 7501 | any other program |
-| --- | --- | --- | --- |
-| goes on when you close the window | yes | yes | yes |
-| signs, and calls when it needs you | yes | yes | only when it rings or notifies |
-| another agent can give it work and wait for the answer | yes | yes | by a text that it prints |
-| its conversation comes back after a restart | yes | not yet | not yet |
+| | Claude Code | Pi | one that sends OSC 7501 | any other program |
+| --- | --- | --- | --- | --- |
+| goes on when you close the window | yes | yes | yes | yes |
+| signs, and calls when it needs you | yes | yes | yes | only when it rings or notifies |
+| another agent can give it work and wait for the answer | yes | yes | yes | by a text that it prints |
+| its conversation comes back after a restart | yes | yes | not yet | not yet |
 
 ### Claude Code
 
@@ -74,12 +74,33 @@ line goes away with your first letter. To change the line, begin with an arrow.
 - Sofya finds the conversation in the files that Claude Code keeps in `~/.claude`. If a new version of it changes those, the
   lines stop coming, and `claude --resume` works as always.
 
+### Pi
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="pi-where-you-left-it"></a>**After a restart** its way back is typed too, as [Claude Code's](#claude-code-where-you-left-it) is, and nothing
+runs before your Enter:
+
+```
+% pi --tools read,grep --no-extensions --session 019b7424-2d5e-7c11-8a55-0123456789ab
+```
+
+- Pi tells Sofya the way back itself, once it begins its first answer. What you quit is over, and leaves no line. Neither does one that was
+  killed, once you've sent another command in that shell.
+- Sofya writes the line itself, from the id and the options that it knows: `--models`, `--tools`, `--exclude-tools`, and those that begin with
+  `--no-`. **With any other option there's no line,** since what's missing may be what kept it safe, or what it can't do without. `pi --resume` has the
+  conversation then. A folder of your own for Pi's files counts as such an option.
+- It has to be in the folder of its shell, since Pi looks for its conversations there.
+
 ### Any other agent
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls,
 and the commands below can wait for it. If it only says that it's idle after it worked, that's an answer too, unless you pressed `Esc` or
 `Ctrl+C` meanwhile. One that doesn't still gets a bell on its tab when it rings, and a notification when it sends one
 (OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
+
+One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
+that says which of its options may be typed for you. Sofya never types a command as a program gave it.
 
 ## Let an agent use other windows
 

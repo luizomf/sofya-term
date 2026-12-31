@@ -8,7 +8,7 @@ const TWO_LINES: &str = "PS0='\\e]133;C\\a'\nPS1='\\[\\e]133;D;$?\\a\\e]133;A\\a
 
 /// All that can be seen of a shell, except what is ours or differs from one shell to the next.
 const LOOK: &str = r#"{ echo "$- $0 $# $SHLVL"; set -o; shopt; trap; alias; declare -F; bind -v; bind -p; umask; env; sh -c env
-declare -p; } 2>&1 | grep -Ev 'SOFYA_PANE=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
+declare -p; } 2>&1 | grep -Ev '(SOFYA_PANE|OSC7577_TOKEN)=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
 
 /// A bash that is new enough to mark. macOS only has an old one.
 fn new_bash() -> Option<&'static str> {

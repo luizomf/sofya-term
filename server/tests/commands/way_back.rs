@@ -1,0 +1,178 @@
+//! An agent that reports the way back to its conversation itself (OSC 7577): what is offered after it, and what never
+//! is, whoever asks for it.
+
+use std::collections::HashSet;
+
+use rustix::process::{Pid, Signal, kill_process};
+
+use super::{
+    conversations::{Place, letter},
+    *,
+};
+
+const OPTIONS: &str = "pi -t read,grep --no-extensions --session ";
+
+impl Place {
+    /// Begins one by hand, and waits until the list has it.
+    fn begin(&self, hand: &mut Talk) {
+        hand.ask(&Request::Text("clear; pi\r".into()));
+        self.see("pi is here");
+        self.say(hand, "hello");
+        self.until("it was never written down", |place| place.known().is_some());
+    }
+
+    fn say(&self, hand: &mut Talk, line: &str) {
+        hand.ask(&Request::Text(format!("{line}\r")));
+        self.see(&format!("answer to {line}"));
+    }
+
+    /// The agent in front. Its shell is the server's only child.
+    fn front(&self) -> Pid {
+        let server = self.home.list.process(self.pane).unwrap().unwrap();
+        let shell = sofya_kernel::child(server).unwrap().unwrap();
+        Pid::from_raw(sofya_kernel::foreground(shell).unwrap().try_into().unwrap()).unwrap()
+    }
+
+    fn line(&self) -> String {
+        self.see("--session ");
+        thread::sleep(Duration::from_millis(600)); // an Enter has to count
+        let screen = self.screen();
+        assert_eq!(screen.matches("--session").count(), 1, "{screen}");
+        screen.trim_end().rsplit_once("% ").unwrap().1.to_owned()
+    }
+
+    fn has_no_line(&self) {
+        self.see("%"); // the shell is there, and could have had one
+        thread::sleep(Duration::from_millis(500));
+        let screen = self.screen();
+        assert!(!screen.contains("--session"), "{screen}");
+    }
+}
+
+#[test]
+fn it_is_one_enter_away_and_nothing_runs_before_that() {
+    let place = Place::new("reported");
+    place.begin(&mut place.go());
+    assert_eq!(fs::read_to_string(place.home.folder.join("token")).unwrap(), "32\n");
+    let kept = fs::read_to_string(place.home.list.place(place.pane).file).unwrap();
+    assert!(kept.contains(r#""agent": "pi""#), "{kept}");
+    place.sleep();
+    drop(place.go());
+    let line = place.line();
+    assert!(line.starts_with(OPTIONS), "{line}");
+    place.sleep();
+    let mut hand = place.go();
+    assert_eq!(place.line(), line, "however often somebody looks");
+    assert_eq!(place.started().len(), 1, "nobody pressed Enter");
+    hand.ask(&Request::Key(enter()));
+    place.see("pi is here");
+    assert_eq!(format!("pi {}", place.started()[1]), line);
+    place.say(&mut hand, "hello");
+    place.until("it was forgotten", |place| place.known().is_some());
+}
+
+#[test]
+fn whoever_quits_it_is_done_with_it_and_whoever_kills_it_is_not() {
+    let place = Place::new("reported-end");
+    let mut hand = place.go();
+    place.begin(&mut hand);
+    hand.ask(&Request::Text("quit\r".into()));
+    place.until("it's still there", |place| place.known().is_none());
+    place.begin(&mut hand);
+    // It ends well, and says nothing of it. The machine may be going down, a program at a time.
+    kill_process(place.front(), Signal::TERM).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(place.known().is_some());
+    place.sleep();
+    let mut hand = place.go();
+    assert!(place.line().starts_with(OPTIONS));
+    hand.ask(&letter('x'));
+    hand.ask(&Request::Text("\x15true\r".into()));
+    place.until("they went on to something else", |place| place.known().is_none());
+    // After a crash too, once somebody goes on in that shell.
+    place.begin(&mut hand);
+    hand.ask(&Request::Text("crash\r".into()));
+    thread::sleep(Duration::from_millis(500));
+    assert!(place.known().is_some());
+    hand.ask(&Request::Text("true\r".into()));
+    place.until("they went on after the crash", |place| place.known().is_none());
+    place.sleep();
+    drop(place.go());
+    place.has_no_line();
+}
+
+/// Whatever prints there can try, such as the far end of an `ssh`.
+#[test]
+fn what_is_not_signed_here_and_now_by_the_one_in_front_changes_nothing() {
+    let place = Place::new("reported-forged");
+    let mut hand = place.go();
+    place.begin(&mut hand);
+    let known = place.known();
+    for word in ["forged", "forged-end", "late", "before", "foreign", "foreign-end", "foreign-ahead"] {
+        place.say(&mut hand, word);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(place.known(), known, "{word}");
+    }
+    // That one didn't make the word of the true one come too late either.
+    // The same from a file, with no agent there. It's signed here, and a moment ago.
+    hand.ask(&Request::Text("quit\r".into()));
+    place.until("it's still there", |place| place.known().is_none());
+    hand.ask(&Request::Text("clear; echo hello | pi > recorded; cat recorded; echo so it is\r".into()));
+    place.see("\nso it is");
+    let recorded = fs::read_to_string(place.home.folder.join("recorded")).unwrap();
+    assert!(recorded.contains("]7577;pid="), "{recorded}");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(place.known(), None, "whoever signed it is gone");
+}
+
+#[test]
+fn one_that_cannot_be_typed_as_it_is_leaves_none() {
+    let place = Place::new("reported-unknown");
+    for word in ["unknown", "another", "elsewhere"] {
+        let mut hand = place.go();
+        place.begin(&mut hand);
+        place.say(&mut hand, word);
+        // It isn't what it was before either.
+        place.until(word, |place| place.known().is_none());
+        place.sleep();
+        drop(place.go());
+        place.has_no_line();
+    }
+}
+
+/// The window that it was in knows only the process that is gone.
+#[test]
+fn one_that_goes_on_in_another_window_is_not_offered() {
+    let mut place = Place::new("reported-twice");
+    place.begin(&mut place.go());
+    let before = place.known();
+    place.sleep();
+    let mut hand = place.go();
+    place.line();
+    hand.ask(&Request::Key(enter()));
+    place.see("pi is here");
+    place.say(&mut hand, "hello");
+    place.until("it has another process", |place| place.known().is_some() && place.known() != before);
+    let pane = Pane { session: "b".into(), folder: Some(place.home.folder.clone()), ..Pane::default() };
+    let pane = Pane { conversation: before, ..pane };
+    place.pane = place.home.list.add(|_| Ok::<_, std::io::Error>(pane)).unwrap().number;
+    drop(place.go());
+    place.until("it still waits", |place| place.known().is_none());
+    place.has_no_line();
+}
+
+/// Another start is another terminal.
+#[test]
+fn no_two_starts_have_the_same_token() {
+    let place = Place::new("reported-token");
+    let mut tokens = HashSet::new();
+    for _ in 0..2 {
+        let mut hand = place.go();
+        hand.ask(&Request::Text("clear; echo \"$OSC7577_TOKEN\" | tee here\r".into()));
+        place.until("it has none", |place| place.home.folder.join("here").metadata().is_ok_and(|here| here.len() > 0));
+        tokens.insert(fs::read_to_string(place.home.folder.join("here")).unwrap());
+        fs::remove_file(place.home.folder.join("here")).unwrap();
+        place.sleep();
+    }
+    assert!(tokens.len() == 2 && tokens.iter().all(|token| token.trim().len() == 32));
+}

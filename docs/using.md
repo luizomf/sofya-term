@@ -10,7 +10,7 @@ Every day:
 
 With agents:
 
-- [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code comes back where you left it, and an agent or a script works in
+- [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code and Pi come back where you left them, and an agent or a script works in
   another window and knows how it went
 
 Further:
@@ -338,7 +338,7 @@ If `ssh` was refused, Sofya tries again after 5 minutes and then less often, or 
 finds no Sofya that works, after a few quick tries, since each one is a login there. Enter tries at once.
 
 **When that machine restarts,** the tab waits for it too. What ran there ended, so Enter begins a new shell in the same folder, with
-[Claude Code's line](agents.md#claude-code-where-you-left-it) if you were in a conversation.
+[Claude Code's line](agents.md#claude-code-where-you-left-it), or [Pi's](agents.md#pi-where-you-left-it), if you were in a conversation.
 
 **When you go on from `studio` to a third machine,** and the tab goes along, the window on `studio` where you typed that `ssh` is in no list:
 `Ctrl+B` `d` takes you back to it. If the app is away for more than half a minute, as when your laptop sleeps, `sofya ls` on `studio`
@@ -437,7 +437,7 @@ can do. `TERM_PROGRAM` is `sofya`.
 ## What Sofya keeps
 
 On disk, in `~/.local/state/sofya`, where only your user can enter: the name and folder of each window, the command it began with, its exit code for
-a day, the id of its Claude Code conversation, and which tabs you had. **What you type at a prompt and what programs print is only in memory,**
+a day, the id of its conversation with an agent, and which tabs you had. **What you type at a prompt and what programs print is only in memory,**
 passwords included, and is gone when the shell ends. A password in a command that you give to `sofya -e`, `new-window` or `new-session` is
 written down with it. Give it as `new-window -e NAME=VALUE` instead, which isn't. Your shell's history is your shell's.
 

@@ -353,6 +353,14 @@ impl List {
         self.file(number).ok()??.conversation
     }
 
+    /// Whether an agent has this conversation open now, in any pane or, if it tells by files of its own, anywhere.
+    #[must_use]
+    pub fn is_open(&self, conversation: &Conversation) -> bool {
+        let is_there =
+            |pane: Pane| pane.conversation.is_some_and(|other| other.is_with(conversation) && other.is_open());
+        conversation.is_open() || self.files().is_ok_and(|panes| panes.into_iter().any(is_there))
+    }
+
     pub(crate) fn files(&self) -> io::Result<Vec<Pane>> {
         let mut panes = vec![];
         for entry in fs::read_dir(&self.panes)? {

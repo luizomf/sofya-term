@@ -33,8 +33,9 @@ pub struct Talk {
     pub offer: Offer,
     /// When the line came to the prompt, or when the last Enter came that was too early to be for it.
     pub shown: Option<Instant>,
-    /// The last agent in front, and what it said of itself.
-    agent: Option<(Pid, Running)>,
+    /// The last agent in front, and what its files said. None for one that reports by itself: that one also says when
+    /// it's over, so if it leaves without a word it was killed.
+    agent: Option<(Pid, Option<Running>)>,
     gone: Option<Instant>,
     /// Since when the line waits for an agent that still has the conversation.
     held: Option<Instant>,
@@ -49,18 +50,33 @@ impl Talk {
 
     /// Looks at who is in front. `says_how` tells whether the shell will report how the command ended.
     pub fn look(&mut self, front: Option<Pid>, says_how: bool, now: Instant) {
-        if let Some((front, agent)) = front.and_then(|front| Some((front, Running::of(number(front))?))) {
-            if self.agent.as_ref() != Some(&(front, agent.clone())) {
-                self.conversation = agent.conversation(number(front));
-                self.agent = Some((front, agent));
+        if let Some((front, running)) = front.and_then(|front| Some((front, Running::of(number(front))?))) {
+            let agent = (front, Some(running));
+            if self.agent.as_ref() != Some(&agent) {
+                self.conversation = agent.1.as_ref().and_then(|running| running.conversation(number(front)));
+                self.agent = Some(agent);
             }
             self.gone = None;
-        } else if !says_how && self.is_gone() {
+        } else if !says_how && !self.reports() && self.is_gone() {
             let gone = *self.gone.get_or_insert(now);
             if now.saturating_duration_since(gone) >= GRACE {
                 (self.conversation, self.agent, self.gone) = (None, None, None);
             }
         }
+    }
+
+    /// This process reported the way back to its conversation, or that there's none any more.
+    pub fn report(&mut self, process: Pid, conversation: Option<Conversation>) {
+        if conversation.is_some() {
+            (self.conversation, self.agent, self.gone) = (conversation, Some((process, None)), None);
+        } else if self.is_of(process) {
+            (self.conversation, self.agent) = (None, None);
+        }
+    }
+
+    /// Whether this process reported the conversation.
+    pub fn is_of(&self, process: Pid) -> bool {
+        self.agent == Some((process, None))
     }
 
     /// Whether the line has to wait. `is_open` tells whether an agent still has the conversation: the one from the
@@ -79,8 +95,8 @@ impl Talk {
     }
 
     pub fn end(&mut self, code: Option<i32>) {
-        // A command that is only stopped is still there.
-        if self.is_gone() {
+        // A command that is only stopped is still there. And one that reports may end well when it's killed.
+        if self.is_gone() && !self.reports() {
             (self.agent, self.gone) = (None, None);
             if code == Some(0) {
                 self.conversation = None;
@@ -104,6 +120,10 @@ impl Talk {
             self.shown = Some(now);
         }
         is_so
+    }
+
+    const fn reports(&self) -> bool {
+        matches!(self.agent, Some((_, None)))
     }
 
     fn is_gone(&self) -> bool {

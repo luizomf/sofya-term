@@ -2348,6 +2348,7 @@ dependencies = [
  "libghostty-vt",
  "pty-process",
  "rustix 1.1.7",
+ "sha2",
  "sofya-kernel",
  "sofya-panes",
  "sofya-responsible",

@@ -6,18 +6,18 @@ use sofya_panes::Conversation;
 
 use super::*;
 
-const CLAUDE: &str = include_str!("claude.sh");
+const AGENTS: [(&str, &str); 2] = [("claude", include_str!("claude.sh")), ("pi", include_str!("pi.sh"))];
 
 const TOLD: &str = "claude --dangerously-skip-permissions --effort high --resume ";
 
-struct Place {
-    home: Home,
-    pane: u32,
+pub struct Place {
+    pub home: Home,
+    pub pane: u32,
     shell: &'static str,
 }
 
 impl Place {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         Self::with(name, "/bin/zsh", Pane::default())
     }
 
@@ -25,11 +25,13 @@ impl Place {
         use std::os::unix::fs::PermissionsExt as _;
         let home = Home::new(&format!("talk-{name}"));
         fs::create_dir(home.folder.join("bin")).unwrap();
-        let claude = home.folder.join("bin/claude");
-        let turn = sofya_kernel::alone();
-        fs::write(&claude, CLAUDE).unwrap();
-        drop(turn);
-        fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+        for (name, script) in AGENTS {
+            let file = home.folder.join("bin").join(name);
+            let turn = sofya_kernel::alone();
+            fs::write(&file, script).unwrap();
+            drop(turn);
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         // Some systems set a `PATH` of their own in a login shell.
         let path = "PATH=$HOME/bin:$PATH\n";
         fs::write(home.folder.join(".bash_profile"), format!("{path}PS1='% '\nunset HISTFILE\n")).unwrap();
@@ -56,7 +58,7 @@ impl Place {
         self.home.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &pane, how).unwrap();
     }
 
-    fn go(&self) -> Talk {
+    pub fn go(&self) -> Talk {
         if self.home.list.process(self.pane).unwrap().is_none() {
             self.wake(None);
         }
@@ -66,28 +68,28 @@ impl Place {
         hand
     }
 
-    fn see(&self, text: &str) {
+    pub fn see(&self, text: &str) {
         self.home.wait_to_see(self.pane, text);
     }
 
-    fn screen(&self) -> String {
+    pub fn screen(&self) -> String {
         self.home.talk(self.pane).capture(Part::Rows([None, None]))
     }
 
-    fn sleep(&self) {
+    pub fn sleep(&self) {
         assert!(self.home.list.sleep(self.pane).unwrap());
     }
 
-    fn started(&self) -> Vec<String> {
+    pub fn started(&self) -> Vec<String> {
         let started = fs::read_to_string(self.home.folder.join("started")).unwrap_or_default();
         started.lines().map(ToOwned::to_owned).collect()
     }
 
-    fn known(&self) -> Option<Conversation> {
+    pub fn known(&self) -> Option<Conversation> {
         self.home.list.conversation(self.pane)
     }
 
-    fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
         let end = Instant::now() + PATIENCE;
         while !done(self) {
             assert!(Instant::now() < end, "{what}: {:?}\n{}", self.known(), self.screen());
@@ -126,7 +128,7 @@ impl Place {
     }
 }
 
-fn letter(letter: char) -> Request {
+pub fn letter(letter: char) -> Request {
     let code = format!("Key{}", letter.to_ascii_uppercase());
     Request::Key(Key { code, plain: Some(letter), text: Some(letter.into()), ..enter() })
 }

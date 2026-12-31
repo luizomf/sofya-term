@@ -32,9 +32,10 @@ use libghostty_vt::{
     effect::{
         ClipboardMime, ClipboardWrite, ConformanceLevel, DesktopNotification, DeviceAttributeFeature, DeviceAttributes,
         DeviceType, OnBell, OnClipboardWrite, OnColorScheme, OnDesktopNotification, OnDeviceAttributes,
-        OnProgramStatus, OnProgressReport, OnPtyWrite, OnReset, OnSemanticPrompt, OnSize, OnTitleChanged, OnXtversion,
-        PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind, ProgramStatusState, ProgressReport, ProgressState,
-        PromptKind, Replied, SecondaryDeviceAttributes, SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
+        OnProgramStatus, OnProgressReport, OnPtyWrite, OnReset, OnSemanticPrompt, OnSize, OnTitleChanged,
+        OnUnknownSequence, OnXtversion, PrimaryDeviceAttributes, ProgramStatus, ProgramStatusKind, ProgramStatusState,
+        ProgressReport, ProgressState, PromptKind, Replied, SecondaryDeviceAttributes, SemanticPrompt,
+        SemanticPromptKind, TertiaryDeviceAttributes, UnknownSequence,
     },
     focus,
     grid_ref::TrackedGridRef,
@@ -54,7 +55,7 @@ use rustix::{
     process::{Pid, test_kill_process_group},
     termios::{tcgetpgrp, ttyname},
 };
-use sofya_panes::{files, own_program, shell};
+use sofya_panes::{chance, files, own_program, shell};
 use sofya_wire::{
     Colors, IMAGES, Key, Matches, Notice, Progress, Reply, Request, Rgb, Scroll, Scrolled, Size, State, Status,
 };
@@ -74,6 +75,7 @@ use crate::{
     marks,
     mouse::{self, Mouse},
     outgoing::{Given, Outgoing},
+    resume,
     screen::{GridChanges, GridReader},
     search::Search,
     stretch::stretch,
@@ -107,7 +109,7 @@ const TIDY: &str =
 const STILL: Duration = Duration::from_millis(5);
 /// Variables of a terminal, a tmux or an editor that Sofya may have been started from. They aren't true in here: tmux
 /// would refuse to start, as it does inside another tmux. A name that ends in `_` stands for all that begin so.
-const OTHERS: [&str; 25] = [
+const OTHERS: [&str; 26] = [
     "ALACRITTY_",
     "COLORFGBG",
     "GHOSTTY_",
@@ -121,6 +123,7 @@ const OTHERS: [&str; 25] = [
     "MallocLargeCache", // the window that started the server set it for the server alone
     "OMXTERM_",
     files::NAME,
+    resume::TOKEN,
     "STY",
     "TERMCAP",
     "TERMINFO",
@@ -274,7 +277,7 @@ fn sleep(waiting: &mut [PollFd<'_>], timeout: Option<Duration>) -> io::Result<()
     }
 }
 
-fn program(command: &[OsString], kept: &Kept) -> Command {
+fn program(command: &[OsString], kept: &Kept, token: Option<&str>) -> Command {
     let mut program = match command {
         [] => marks::start(&shell(), &kept.list),
         [name, arguments @ ..] => Command::new(name).args(arguments),
@@ -298,6 +301,9 @@ fn program(command: &[OsString], kept: &Kept) -> Command {
     }
     for (name, _) in env::vars_os().filter(|(name, _)| is_of_another(name)) {
         program = program.env_remove(name);
+    }
+    if let Some(token) = token {
+        program = program.env(resume::TOKEN, token);
     }
     program
         .env("TERM", TERM)
@@ -411,6 +417,8 @@ enum Told {
     Silent,
     /// A `sofya` at the end of an ssh asks for the window, with this word: see `Reply::Asks`.
     Asks(String),
+    /// How to come back to a program, as it reported that: see `resume`.
+    WayBack(Vec<u8>),
 }
 
 impl OnBell for Effects {
@@ -481,6 +489,16 @@ impl OnProgramStatus for Effects {
         };
         let [title, message] = [status.title(), status.message()].map(text);
         self.told.push(Told::Report(Report { id, record, title, message }, text(status.app())));
+    }
+}
+
+impl OnUnknownSequence for Effects {
+    fn on_unknown_sequence<'t>(&mut self, _: &'t Terminal<'_>, sequence: UnknownSequence<'t>) {
+        if let UnknownSequence::Osc { content, truncated: false, .. } = sequence
+            && let Some(body) = content.strip_prefix(resume::NUMBER)
+        {
+            self.told.push(Told::WayBack(body.into()));
+        }
     }
 }
 
@@ -663,6 +681,10 @@ struct Session<'a> {
     /// What clients that don't show the screen are told.
     watched: Watched,
     talk: Talk,
+    /// What the programs that were started here sign the way back with, new for each start, and the time of the last
+    /// one that was signed with it.
+    token: Option<String>,
+    reported: u64,
     /// When something was last typed here, by hand or by a command.
     typed_at: Instant,
     /// Whether something other than the shell was in front at the last look.
@@ -690,6 +712,7 @@ impl<'a> Session<'a> {
         // From everywhere that Ghostty takes them. A program may only name the file of an image, and waits for an
         // answer: `image_files` decides which files are read.
         terminal.set_kitty_image_storage_limit(Some(IMAGES as u64))?.allow_kitty_image_from_shared_mem(true)?;
+        terminal.set_unknown_max_bytes(resume::LONGEST)?;
         terminal.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal.enable_default_cursor_blink(true)?;
         terminal.vt_write(b"\x1b[0 q"); // the default applies once the cursor is reset
@@ -709,6 +732,7 @@ impl<'a> Session<'a> {
             .with_on_desktop_notification()?
             .with_on_progress_report()?
             .with_on_program_status()?
+            .with_on_unknown_sequence()?
             .with_on_semantic_prompt()?
             .with_on_title_changed()?
             .with_on_reset()?
@@ -768,6 +792,8 @@ impl<'a> Session<'a> {
             typed_at: now,
             is_busy: false,
             talk: Talk::default(),
+            token: None,
+            reported: 0,
             kept,
         };
         if let Some(colors) = colors {
@@ -781,10 +807,11 @@ impl<'a> Session<'a> {
         let program_name = command.first().cloned().unwrap_or_else(shell);
         let name = program_name.display();
         self.tty = tty_name(&pts);
+        (self.token, self.reported) = (chance().ok(), 0);
         // The thread that waits comes first: if there's no room for it, a shell that has begun would end with this
         // server.
         let started = Waiter::new().map_err(Into::into).and_then(|waiter| {
-            let child = files::as_before(|| program(command, self.kept).spawn(pts))?;
+            let child = files::as_before(|| program(command, self.kept, self.token.as_deref()).spawn(pts))?;
             Ok::<_, Box<dyn Error>>((waiter, child))
         });
         let (waiter, mut child) = match started {

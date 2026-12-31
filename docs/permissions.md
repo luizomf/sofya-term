@@ -72,6 +72,13 @@ could open the same socket by itself, or change the files that your shell reads.
 `cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
 draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun.
 
+**The line that brings an agent back is never what a program said to type.** An agent such as Pi reports its way back by a code that any output can
+have too (OSC 7577). So each shell gets a secret of its own in `$OSC7577_TOKEN`, new each time that one starts, and Sofya ignores a report
+that isn't signed with it. A file that you `cat` or a machine at the end of an `ssh` doesn't have it, unless you send it there: keep it out of the
+`SendEnv` of your `ssh`. Every program that you start in that window does have it. The most that such a one gets, while it's in front, is a line with
+another conversation of that agent, or without an option such as `--no-extensions`, or no line. Sofya takes only an id and
+[the options that it knows](agents.md#pi-where-you-left-it), writes the line itself, and leaves the Enter to you.
+
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
 matters about a program that you don't trust.
 
@@ -82,8 +89,9 @@ In `~/.local/state/sofya`, where only you can enter:
 - the name and the folder of each window, and the command that it began with, until it ends. **A password in a command that you gave to
   `sofya -e`, `new-window` or `new-session` is there too.** What `new-window -e NAME=VALUE` gives a command isn't written down;
 - the exit code of a window's command, for a day;
-- which Claude Code conversation was in a window, with [the options that hold no secret](agents.md#claude-code-where-you-left-it), until you're
-  done with it. To know that, Sofya reads the names and the beginning of the files in `~/.claude`, and what's said there goes nowhere;
+- which conversation with Claude Code or Pi was in a window, with [the options that hold no secret](agents.md#claude-code-where-you-left-it), and
+  for Pi the number of its process, until you're done with it. For Claude Code, Sofya reads the names and the beginning of the files in
+  `~/.claude`, and what's said there goes nowhere;
 - your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
   the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);
 - in `files`, what was sent here from another machine, for a week;
@@ -91,7 +99,7 @@ In `~/.local/state/sofya`, where only you can enter:
 
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.
 
-Before you press Enter on the line that brings Claude Code back, look at it: a sandbox or a variable that limited it from outside isn't in it.
+Before you press Enter on the line that brings an agent back, look at it: a sandbox or a variable that limited it from outside isn't in it.
 
 ## What goes out
 

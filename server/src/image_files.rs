@@ -116,7 +116,8 @@ fn names_a_file(command: &[u8]) -> bool {
             .is_some_and(|path| fs::metadata(Path::new(OsStr::from_bytes(&path))).is_ok_and(|found| found.is_file()))
 }
 
-fn decode(text: &[u8]) -> Option<Vec<u8>> {
+/// Reads base64, and leaves its padding out.
+pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let end = text.iter().rposition(|byte| *byte != b'=').map_or(0, |last| last + 1);
     let mut bytes = vec![];
     let (mut bits, mut held) = (0_u32, 0_u32);

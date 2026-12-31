@@ -1,18 +1,20 @@
 //! The conversation that an agent has in a pane, and the command that continues it, for a shell that opens there after
 //! the agent is gone. What differs from one agent to the next is in `agents`.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, time::UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agents::{AGENTS, Agent},
+    agents::{AGENTS, Agent, Files},
     text::quote,
 };
 
-/// What a value may have besides letters and digits, as in `opus[1m]`.
-const MARKS: &str = "-._:/[]";
 const LONGEST: usize = 100;
+
+/// Two answers of when a process began may differ by this much, in milliseconds: Linux counts from when the machine
+/// started, by a clock that may be set meanwhile.
+const SLACK: u64 = 2000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +25,16 @@ pub struct Conversation {
     id: String,
     /// The options that it was started with, as far as they're known to be harmless.
     options: Vec<String>,
+    /// The agent that reported it. One with files of its own tells by those whether it has it open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<Owner>,
+}
+
+/// A process, and when it began, in milliseconds since 1970: another one may have its number by now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Owner {
+    process: u32,
+    began: u64,
 }
 
 /// An agent that runs, by the files that it keeps.
@@ -39,22 +51,22 @@ impl Running {
     /// The agent that is this process, if somebody talks with it there.
     #[must_use]
     pub fn of(process: u32) -> Option<Self> {
-        AGENTS.into_iter().find_map(|agent| (agent.files.running)(process))
+        AGENTS.into_iter().find_map(|agent| (agent.files.as_ref()?.running)(process))
     }
 
     /// Its conversation, if there's anything in it. If nobody has sent anything yet, as after it was resumed, this
     /// reads a part of the file.
     #[must_use]
     pub fn conversation(&self, process: u32) -> Option<Conversation> {
-        let arguments = sofya_kernel::arguments(process)?;
+        let (files, arguments) = (self.agent.files.as_ref()?, sofya_kernel::arguments(process)?);
         // Whoever asked for it by its ID knew that there was something in it.
-        let has_some = self.prompted_at.is_some()
-            || arguments.iter().any(|word| *word == *self.id)
-            || (self.agent.files.has_some)(&self.id);
+        let has_some =
+            self.prompted_at.is_some() || arguments.iter().any(|word| *word == *self.id) || (files.has_some)(&self.id);
         has_some.then(|| Conversation {
             agent: self.agent.app.into(),
             id: self.id.clone(),
-            options: options(self.agent, &arguments),
+            options: options(self.agent, files, &arguments),
+            owner: None,
         })
     }
 }
@@ -62,23 +74,51 @@ impl Running {
 impl Default for Conversation {
     /// What an older version wrote down doesn't say which agent it's with, since there was only one.
     fn default() -> Self {
-        Self { agent: AGENTS[0].app.into(), id: String::new(), options: vec![] }
+        Self { agent: AGENTS[0].app.into(), id: String::new(), options: vec![], owner: None }
+    }
+}
+
+impl Owner {
+    fn of(process: u32) -> Option<Self> {
+        let began = sofya_kernel::began(process)?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Self { process, began: began.as_millis().try_into().ok()? })
+    }
+
+    fn lives(self) -> bool {
+        Self::of(self.process).is_some_and(|now| now.began.abs_diff(self.began) <= SLACK)
     }
 }
 
 impl Conversation {
+    /// What this process, an agent, reported as the command that goes on with its conversation. Only the ID and the
+    /// options are taken from it, and `line` makes a command of those. None if anything else is in it: an option that
+    /// is left out may be what kept the agent from doing more than its user wants.
+    #[must_use]
+    pub fn reported(command: &[String], process: u32) -> Option<Self> {
+        let (program, words) = command.split_first()?;
+        let agent = AGENTS.into_iter().find(|agent| agent.files.is_none() && agent.program == program)?;
+        let (before, rest) = words.split_at(words.iter().position(|word| word == agent.resume)?);
+        let (id, after) = rest.split_first()?.1.split_first()?;
+        let options = [before, after].concat();
+        let is_known = is_id(id) && are_known(agent, &options);
+        is_known.then_some(Self { agent: agent.app.into(), id: id.clone(), options, owner: Owner::of(process) })
+    }
+
     /// The command that continues it once it's closed. None if that alone wouldn't go on with it.
     #[must_use]
     pub fn line(&self) -> Option<String> {
         let agent = Agent::called(&self.agent)?;
-        let is_id = self.id.len() == 36 && self.id.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit());
-        if !is_id || !(agent.files.goes_on)(&self.id) {
-            return None;
-        }
         // This comes from a file, and will be typed for a shell.
-        let words: Vec<_> = self.options.iter().map(OsString::from).collect();
+        let options = match &agent.files {
+            _ if !is_id(&self.id) => return None,
+            Some(files) if (files.goes_on)(&self.id) => {
+                options(agent, files, &self.options.iter().map(OsString::from).collect::<Vec<_>>())
+            }
+            None if are_known(agent, &self.options) => self.options.clone(),
+            _ => return None,
+        };
         let mut line = vec![agent.program.to_owned()];
-        line.extend(options(agent, &words).iter().map(|word| as_word(word)));
+        line.extend(options.iter().map(|word| as_word(word)));
         line.extend([agent.resume.into(), self.id.clone()]);
         Some(line.join(" "))
     }
@@ -86,12 +126,18 @@ impl Conversation {
     /// Whether an agent has it open now: elsewhere, or in a shell that has just ended, until the agent leaves.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        Agent::called(&self.agent).is_some_and(|agent| (agent.files.is_open)(&self.id))
+        let files = Agent::called(&self.agent).and_then(|agent| agent.files.as_ref());
+        files.map_or_else(|| self.owner.is_some_and(Owner::lives), |files| (files.is_open)(&self.id))
+    }
+
+    /// Whether this is the same one, whoever has it.
+    pub(crate) fn is_with(&self, other: &Self) -> bool {
+        (&self.agent, &self.id) == (&other.agent, &other.id)
     }
 }
 
 /// The options that may be kept, from the whole command line.
-fn options(agent: &Agent, arguments: &[OsString]) -> Vec<String> {
+fn options(agent: &Agent, files: &Files, arguments: &[OsString]) -> Vec<String> {
     let mut words = arguments.iter().map(|word| word.to_str().unwrap_or("-")).take_while(|word| *word != "--");
     let (mut kept, mut knows_all) = (vec![], true);
     while let Some(word) = words.next() {
@@ -99,29 +145,49 @@ fn options(agent: &Agent, arguments: &[OsString]) -> Vec<String> {
         if agent.alone.contains(&word) {
             kept.push((word, None));
         } else if agent.valued.contains(&name) {
-            match value.or_else(|| words.next()).filter(|value| is_value(value)) {
+            match value.or_else(|| words.next()).filter(|value| is_value(agent, value)) {
                 Some(value) => kept.push((name, Some(value))),
                 None => knows_all = false,
             }
-        } else if name.starts_with('-') && !agent.spent.contains(&name) {
+        } else if name.starts_with('-') && !files.spent.contains(&name) {
             knows_all = false;
         }
     }
     // An unknown option may be what made it safe to skip questions, as `--tools` does. Then it has to ask again.
-    kept.retain(|(name, value)| knows_all || !(agent.frees)(name, *value));
+    kept.retain(|(name, value)| knows_all || !(files.frees)(name, *value));
     kept.into_iter().flat_map(|(name, value)| [Some(name), value]).flatten().map(str::to_owned).collect()
 }
 
-fn is_value(word: &str) -> bool {
-    let is_mark = |letter| MARKS.contains(letter);
+/// Whether these are all options that are kept, each with its value.
+fn are_known(agent: &Agent, options: &[String]) -> bool {
+    let mut words = options.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        let is_known = agent.alone.contains(&word)
+            || agent.valued.contains(&word) && words.next().is_some_and(|value| is_value(agent, value));
+        if !is_known {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether this is a UUID.
+fn is_id(word: &str) -> bool {
+    let is_dash = |at| [8, 13, 18, 23].contains(&at);
+    word.len() == 36
+        && word.bytes().enumerate().all(|(at, byte)| if is_dash(at) { byte == b'-' } else { byte.is_ascii_hexdigit() })
+}
+
+fn is_value(agent: &Agent, word: &str) -> bool {
+    let is_mark = |letter| agent.marks.contains(letter);
     (1..=LONGEST).contains(&word.len())
         && !word.starts_with('-')
         && word.chars().all(|letter| letter.is_ascii_alphanumeric() || is_mark(letter))
 }
 
-/// In a shell, `[` stands for other names.
+/// In a shell, `[` and `*` stand for other names.
 fn as_word(word: &str) -> String {
-    if word.contains('[') { quote(word.as_ref()).to_string_lossy().into_owned() } else { word.into() }
+    if word.contains(['[', '*']) { quote(word.as_ref()).to_string_lossy().into_owned() } else { word.into() }
 }
 
 #[cfg(test)]
@@ -129,7 +195,8 @@ mod tests {
     use super::*;
 
     fn kept(line: &str) -> String {
-        options(AGENTS[0], &line.split(' ').map(OsString::from).collect::<Vec<_>>()).join(" ")
+        options(AGENTS[0], AGENTS[0].files.as_ref().unwrap(), &line.split(' ').map(OsString::from).collect::<Vec<_>>())
+            .join(" ")
     }
 
     #[test]
@@ -146,6 +213,7 @@ mod tests {
             ("claude --dangerously-skip-permissions fix it", "--dangerously-skip-permissions"),
             ("claude --settings {\"key\":\"secret\"} --brief", "--brief"),
             ("claude --model $(reboot) --effort", ""),
+            ("claude --model a,b --effort *", ""),
             ("claude --model a;b --effort a\nb --permission-mode 'x'", ""),
             ("claude --permission-mode plan", "--permission-mode plan"),
         ] {
@@ -180,5 +248,90 @@ mod tests {
         let later = old.replace(r#""options""#, r#""agent": "of-later", "more": {}, "options""#);
         let conversation: Conversation = serde_json::from_str(&later).unwrap();
         assert_eq!((conversation.line(), conversation.is_open()), (None, false));
+    }
+
+    const ID: &str = "019b7424-2d5e-7c11-8a55-0123456789ab";
+
+    fn reported(command: &str) -> Option<String> {
+        let command: Vec<_> = command.split(' ').map(ToOwned::to_owned).collect();
+        Conversation::reported(&command, 1)?.line()
+    }
+
+    #[test]
+    fn a_reported_command_is_made_again_from_what_is_known_of_it() {
+        for (command, line) in [
+            (format!("pi --session {ID}"), format!("pi --session {ID}")),
+            (
+                format!("pi --session {ID} -t read,grep --no-extensions"),
+                format!("pi -t read,grep --no-extensions --session {ID}"),
+            ),
+            (format!("pi -xt mcp__a_* --session {ID} -nc"), format!("pi -xt 'mcp__a_*' -nc --session {ID}")),
+            (format!("pi --session {ID} --models any[1m]"), format!("pi --models 'any[1m]' --session {ID}")),
+        ] {
+            assert_eq!(reported(&command), Some(line), "{command}");
+        }
+    }
+
+    #[test]
+    fn one_with_anything_else_in_it_is_not_offered() {
+        for command in [
+            "pi",
+            "pi --session",
+            "pi --session 1",
+            "pi --session ------------------------------------",
+            "pi --session /tmp/a.jsonl",
+            &format!("pi --session {ID}\n"),
+            &format!("pi --session {ID};reboot"),
+            &format!("pi --session={ID}"),
+            &format!("pi {ID}"),
+            &format!("pi --session {ID} --session {ID}"),
+            &format!("pi --session {ID} do this"),
+            &format!("pi --session {ID} "),
+            &format!("pi --session {ID} -- -nt"),
+            &format!("pi --session {ID} --extension ./x.ts"),
+            &format!("pi --session {ID} --system-prompt x"),
+            &format!("pi --session {ID} --approve"),
+            &format!("pi --agent-dir /tmp/x --session {ID}"),
+            &format!("pi --session {ID} --tools"),
+            &format!("pi --session {ID} --tools --no-mcp"),
+            &format!("pi --session {ID} --tools $(reboot)"),
+            &format!("pi --session {ID} --tools a;b"),
+            &format!("pi --session {ID} --tools {{a,b}}"),
+            &format!("pi --session {ID} --tools a'b"),
+            &format!("pi --session {ID} --tools ~/x"),
+            &format!("pi --session {ID} --tools =x"),
+            &format!("pi --session {ID} --tools {}", "a".repeat(101)),
+            &format!("/tmp/pi --session {ID}"),
+            &format!("Pi --session {ID}"),
+            &format!("sh --session {ID}"),
+            // This one tells by its files, and nobody else for it.
+            &format!("claude --resume {ID}"),
+        ] {
+            assert_eq!(reported(command), None, "{command}");
+        }
+        assert_eq!(Conversation::reported(&[], 1), None);
+    }
+
+    #[test]
+    fn what_was_written_down_of_a_report_is_looked_at_again() {
+        let kept = |id: &str, options: &str| {
+            let kept = format!(r#"{{"agent": "pi", "id": "{id}", "options": [{options}], "owner": null}}"#);
+            serde_json::from_str::<Conversation>(&kept).unwrap().line()
+        };
+        assert_eq!(kept(ID, r#""-t", "read""#), Some(format!("pi -t read --session {ID}")));
+        assert_eq!(kept(ID, r#""-t", "$(reboot)""#), None);
+        assert_eq!(kept(ID, r#""--approve""#), None);
+        assert_eq!(kept("1; reboot", ""), None);
+    }
+
+    #[test]
+    fn an_agent_has_it_open_while_it_lives() {
+        let command = ["pi", "--session", ID].map(ToOwned::to_owned);
+        let mut conversation = Conversation::reported(&command, std::process::id()).unwrap();
+        assert!(conversation.is_open());
+        conversation.owner.as_mut().unwrap().began -= 60_000;
+        assert!(!conversation.is_open(), "it's another one with its number");
+        conversation.owner = None;
+        assert!(!conversation.is_open());
     }
 }

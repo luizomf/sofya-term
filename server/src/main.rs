@@ -18,6 +18,7 @@ mod marks;
 mod mouse;
 mod outgoing;
 mod png;
+mod resume;
 mod screen;
 mod search;
 mod session;
