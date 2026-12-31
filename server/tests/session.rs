@@ -74,6 +74,15 @@ impl Server {
         Self { process, home, list, place }
     }
 
+    /// Waits for the file `said`, which a script writes in its home after something that no window shows.
+    fn until_it_said(&self) {
+        let end = Instant::now() + PATIENCE;
+        while !self.home.join("said").exists() {
+            assert!(Instant::now() < end, "it said nothing");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn knock(&self) -> UnixStream {
         let end = Instant::now() + PATIENCE;
         loop {
@@ -270,8 +279,8 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
 
 #[test]
 fn only_the_user_can_reach_the_socket() {
-    let server = Server::start("private", &sh("sleep 60"));
-    drop(server.knock());
+    let server = Server::start("private", &sh("echo ready; sleep 60"));
+    server.window().see("ready"); // it's ready to be reached a moment before it has these permissions
     let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&server.place.socket), 0o600);
     assert_eq!(mode(server.place.socket.parent().unwrap()), 0o700);
@@ -560,12 +569,12 @@ fn a_window_that_says_which_screens_it_took_has_few_on_their_way() {
     let mut window = server.stranger();
     window.ask(&Request::Seen);
     window.ask(&attach());
-    window.stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-    let mut screens = 0;
-    while window.inbox.fill(&mut window.stream).is_ok() {
-        screens += std::iter::from_fn(|| window.inbox.take::<Reply>().unwrap()).count();
+    for _ in 0..UNSEEN {
+        assert!(matches!(window.hear(), Some(Reply::Screen(_))));
     }
-    assert_eq!(screens, usize::try_from(UNSEEN).unwrap());
+    window.stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    let has_more = window.inbox.take::<Reply>().unwrap().is_some() || window.inbox.fill(&mut window.stream).is_ok();
+    assert!(!has_more, "no more of them");
     window.ask(&Request::Seen);
     assert!(window.inbox.fill(&mut window.stream).unwrap(), "and then another one");
 }
@@ -1281,12 +1290,14 @@ fn what_scrolled_away_is_still_there() {
 
 #[test]
 fn what_is_printed_leaves_the_view_alone_and_typing_goes_back_to_the_prompt() {
-    let server = Server::start("back", &sh("echo first; seq 100; read -r word; echo printed; read -r word; sleep 60"));
+    let script = "echo first; seq 100; read -r word; echo printed; : > said; read -r word; sleep 60";
+    let server = Server::start_as("back", &sh(script), at_home);
     let mut window = server.window();
     window.see("100");
     window.type_in("\r");
     window.point(0, 0, Act::Wheel(-1_000_000));
     window.see("first");
+    server.until_it_said();
     window.ask(&Request::Copy); // with nothing to copy
     thread::sleep(Duration::from_millis(100));
     assert!(window.frame.text().starts_with("first"), "{}", window.frame.text());
@@ -1791,11 +1802,16 @@ fn a_program_can_ring_and_tell_and_says_it_once_however_loud_it_is() {
 
 #[test]
 fn what_rang_with_no_window_is_old_news() {
-    let server = Server::start("rang", &sh(r"echo ready; sleep 0.5; printf '\a\033]9;old\033\\later'; sleep 60"));
+    let script =
+        r"echo ready; until [ -e gone ]; do sleep 0.05; done; printf '\a\033]9;old\033\\later'; : > said; sleep 60";
+    let server = Server::start_as("rang", &sh(script), at_home);
     let mut window = server.window();
     window.see("ready");
     drop(window);
-    thread::sleep(Duration::from_secs(1));
+    thread::sleep(Duration::from_millis(500));
+    fs::write(server.home.join("gone"), "").unwrap();
+    server.until_it_said();
+    thread::sleep(Duration::from_millis(500));
     let mut next = server.window();
     next.see("later");
     next.type_in("typed");
