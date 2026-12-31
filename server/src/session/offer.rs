@@ -19,8 +19,8 @@ use crate::{
 
 /// Control U, which drops the whole line in every shell that edits it.
 const ERASE: &[u8] = b"\x15";
-/// How long the shell has to be silent before the line comes. One that has just read an early Enter still seems to be
-/// at its prompt, and would show the line twice.
+/// How long the shell has to be silent before the line comes. One that has just read an Enter still seems to be at its
+/// prompt, and would show the line twice.
 const STILL: Duration = Duration::from_millis(50);
 
 impl Session<'_> {
@@ -47,7 +47,8 @@ impl Session<'_> {
     pub(super) fn wait_to_offer(&self) -> Option<Duration> {
         let left = STILL.saturating_sub(self.printed.elapsed());
         // Nothing tells this server when an agent elsewhere ends, so it looks now and then.
-        let left = if self.talk.waits_for_an_agent() { left.max(STILL) } else { left };
+        let looks = self.talk.waits_for_an_agent() || self.may_be_late();
+        let left = if looks { left.max(STILL) } else { left };
         (self.talk.offer == Offer::Due && !left.is_zero()).then_some(left)
     }
 
@@ -61,6 +62,13 @@ impl Session<'_> {
             && self.outgoing.is_empty()
             && edits()
             && !self.is_unread()
+            && !self.may_be_late()
+    }
+
+    /// Whether the shell may have read an Enter from before its prompt and not have shown it yet, as on a busy machine.
+    /// One that never marks its commands doesn't tell.
+    fn may_be_late(&self) -> bool {
+        !self.turn.is_unmarked() && self.turn.is_in_doubt(Instant::now())
     }
 
     /// Notes which conversation goes on there.

@@ -203,7 +203,7 @@ impl Turn {
     }
 
     /// Whether the last stop may be of what ran when the Enter came, with that one still unread.
-    fn is_in_doubt(&self, now: Instant) -> bool {
+    pub fn is_in_doubt(&self, now: Instant) -> bool {
         self.hasty && (self.stop.is_none() || self.stage == Stage::Over || now < self.settles())
     }
 

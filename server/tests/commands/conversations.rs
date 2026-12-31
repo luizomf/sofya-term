@@ -429,6 +429,22 @@ fn it_is_there_once_however_long_the_shell_takes_to_read() {
     place.offered();
 }
 
+/// On a busy machine it may have read an Enter from before its prompt, and take a while until it shows that.
+#[test]
+fn it_is_there_once_though_the_shell_takes_long_over_an_early_enter() {
+    let place = Place::new("late-enter");
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    let slow = "PS1=$'\\n%% '\nunset HISTFILE\nzmodload zsh/zselect\nlate() { zselect -t 30 }\nprecmd_functions+=(late)\n\
+                accept-line() { zselect -t 20; zle .accept-line }\nzle -N accept-line\n";
+    fs::write(place.home.folder.join(".zshrc"), slow).unwrap();
+    place.wake(None);
+    let mut hand = place.home.talk(place.pane);
+    hand.attach(SIZE);
+    hand.ask(&Request::Key(enter()));
+    place.offered();
+}
+
 #[test]
 fn one_that_is_stopped_is_still_there() {
     let place = Place::new("stopped");
@@ -445,6 +461,19 @@ fn one_that_is_stopped_is_still_there() {
 #[test]
 fn a_bash_has_it_though_it_marks_nothing() {
     has_it("bash", "/bin/bash");
+}
+
+/// Nothing tells when it has read that Enter.
+#[test]
+fn a_bash_has_it_after_an_early_enter_too() {
+    let place = Place::with("bash-early", "/bin/bash", Pane::default());
+    place.converse(&mut place.go(), "claude");
+    place.sleep();
+    place.wake(None);
+    let mut hand = place.home.talk(place.pane);
+    hand.attach(SIZE);
+    hand.ask(&Request::Key(enter()));
+    place.see("--resume ");
 }
 
 #[test]
