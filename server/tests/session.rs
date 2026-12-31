@@ -1982,6 +1982,30 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     assert!(last[last.len() / 2] < Duration::from_millis(100), "{last:?}");
 }
 
+/// Its text comes in two reads, after a program whose images go with the whole screen.
+#[test]
+fn a_link_that_comes_in_two_after_a_program_with_images_is_whole() {
+    let image = r"\033[?1049h\033_Ga=T,i=2,f=24,s=1,v=1,C=1,q=2;/wAA\033\\";
+    let script = format!(
+        r"printf '{image}'; read x; printf '\033[?1049l\033]8;;https://example.com/a\033\\ab'; read x; printf 'cd\033]8;;\033\\\n'; sleep 60"
+    );
+    let server = Server::start_as("link-in-two", &["/bin/sh", "-c", &format!("stty -echo; {script}")], |_| {});
+    let mut window = server.window();
+    window.until(|frame| picture(frame).is_some(), "an image");
+    window.type_in("\n");
+    window.see("ab");
+    window.type_in("\n");
+    window.see("abcd");
+    window.until(|frame| frame.placements.is_empty(), "no image");
+    window.ask(&Request::Find([3, 0]));
+    let link = loop {
+        if let Reply::Link(link) = window.hear().expect("the server is there") {
+            break link.expect("a link");
+        }
+    };
+    assert_eq!((link.start, link.cells), ([0, 0], 4));
+}
+
 /// tmux only passes them on to a terminal that it knows by name.
 #[test]
 #[ignore = "it needs tmux"]

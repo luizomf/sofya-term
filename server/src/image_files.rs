@@ -7,7 +7,7 @@
 
 use std::{env, ffi::OsStr, fs, os::unix::ffi::OsStrExt, path::Path};
 
-use libghostty_vt::{Terminal, mode::Mode, terminal::Boundary};
+use libghostty_vt::{Terminal, mode::Mode, screen::Screen, terminal::Boundary};
 
 /// The longest beginning of a command that is kept: enough to name any file in base64, with what comes before it.
 const LONGEST: usize = 4096;
@@ -18,7 +18,7 @@ pub struct ImageFiles {
     /// The beginning of the command that is coming, up to a byte past `LONGEST`.
     command: Option<Vec<u8>>,
     /// A command came on the alternate screen, from a program that went there by the mode that clears it.
-    pub on_alternate: bool,
+    on_alternate: bool,
 }
 
 impl ImageFiles {
@@ -44,6 +44,12 @@ impl ImageFiles {
                 self.command = None;
                 (bytes, until) = (rest, 1);
             }
+            // The program may leave that screen here, by a sequence that ends in this letter.
+            if self.on_alternate
+                && let Some(end) = bytes.iter().take(until).position(|byte| *byte == b'l')
+            {
+                until = end + 1;
+            }
             if opens {
                 allow_files(terminal, true)?;
             }
@@ -58,12 +64,25 @@ impl ImageFiles {
             if self.command.is_some() {
                 self.on_alternate |= terminal.mode(Mode::ALT_SCREEN_SAVE)?;
             }
+            self.drop_images(terminal)?;
             bytes = bytes.get(stop.map_or(until, |stop| stop.consumed)..).unwrap_or_default();
             if stop.is_some_and(|stop| stop.reached.contains(Boundary::OSC_END)) {
                 return Ok(bytes);
             }
         }
         Ok(bytes)
+    }
+
+    /// Drops the images of the alternate screen once a program leaves it. The next one finds that screen empty, so
+    /// nobody would see them again, and the terminal keeps them until then, as Ghostty does.
+    pub fn drop_images(&mut self, terminal: &mut Terminal<'_>) -> libghostty_vt::error::Result<()> {
+        if self.on_alternate && terminal.active_screen()? == Screen::Primary && terminal.is_vt_ground()? {
+            self.on_alternate = false;
+            // Goes there and back by the one mode that erases nothing and leaves the saved cursor alone. It ends a link
+            // that is open, so this can't wait until one begins.
+            terminal.vt_write(b"\x1b[?47h\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?47l");
+        }
+        Ok(())
     }
 }
 

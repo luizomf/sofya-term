@@ -975,7 +975,6 @@ impl<'a> Session<'a> {
                     let words = self.put_at_the_left(words);
                     self.take_in(&words, arrived)?;
                     self.bring_title_back()?;
-                    self.drop_images()?;
                     last = Instant::now();
                     (self.printed, self.printed_at) = (last, SystemTime::now());
                     self.parsing += last - arrived;
@@ -1049,18 +1048,6 @@ impl<'a> Session<'a> {
                 let title = title.clone();
                 self.terminal.set_title(title.as_slice())?;
             }
-        }
-        Ok(())
-    }
-
-    /// Drops the images of the alternate screen once a program leaves it. The next one finds that screen empty, so
-    /// nobody would see them again, and the terminal keeps them until then, as Ghostty does.
-    fn drop_images(&mut self) -> Outcome<()> {
-        let is_over = self.image_files.on_alternate && self.terminal.active_screen()? == Screen::Primary;
-        if is_over && self.terminal.is_vt_ground()? {
-            self.image_files.on_alternate = false;
-            // Goes there and back by the one mode that erases nothing and leaves the saved cursor alone.
-            self.terminal.vt_write(b"\x1b[?47h\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?47l");
         }
         Ok(())
     }
