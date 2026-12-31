@@ -193,7 +193,7 @@ impl Talk {
     fn capture(&mut self, part: Part) -> String {
         self.ask(&Request::Capture(Capture { part, joined: true, colored: false }));
         match self.hear() {
-            Reply::Captured { text, .. } => text,
+            Reply::Captured { text, .. } => without_complaint(text),
             other => panic!("{other:?}"),
         }
     }
@@ -211,6 +211,40 @@ impl Talk {
     fn attach(&mut self, size: Size) {
         let colors = Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] };
         self.ask(&Request::Attach { size, colors: Box::new(colors) });
+    }
+}
+
+/// Without what any bash says now and then on a Mac. It puts each command in a process group of its own from both sides, itself
+/// and the new process. When both ask at once, the kernel may refuse one of them, though the group is there.
+fn without_complaint(mut text: String) -> String {
+    const END: &str = "): Operation not permitted";
+    while let Some(start) = text.find("bash: child setpgid (") {
+        let line = text[start..].lines().next().unwrap_or_default();
+        let Some(length) = line.find(END) else { break };
+        let end = start + length + END.len();
+        let has_more = text[end..].starts_with('\n');
+        text.replace_range(start..end + usize::from(has_more), "");
+        if !has_more && text.ends_with('\n') {
+            text.pop();
+        }
+    }
+    text
+}
+
+#[test]
+fn a_complaint_of_bash_goes_with_its_line() {
+    let complaint = "bash: child setpgid (24172 to 24172): Operation not permitted";
+    for (before, after) in [
+        (complaint.into(), ""),
+        (format!("{complaint}\n1 0"), "1 0"),
+        (format!("said\n{complaint}"), "said"),
+        (format!("no line of its own{complaint}\nabove\n{complaint}\n$"), "no line of its ownabove\n$"),
+        (
+            "bash: child setpgid (1 to 2): No such process\nrm (it): Operation not permitted".into(),
+            "bash: child setpgid (1 to 2): No such process\nrm (it): Operation not permitted",
+        ),
+    ] {
+        assert_eq!(without_complaint(before.clone()), after, "{before}");
     }
 }
 

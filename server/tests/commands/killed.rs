@@ -91,7 +91,7 @@ fn a_killed_program_leaves_the_screen_as_it_was() {
 fn after_a_kill(name: &str, lines: &str, wanted: &str) -> (Home, u32) {
     let home = Home::new(name);
     fs::write(home.folder.join("far"), format!("{FAR}echo $$ > number; exec sleep 100\n")).unwrap();
-    fs::write(home.folder.join("shell"), format!("set -m\nsh far\n{lines}\nsleep 100\n")).unwrap();
+    fs::write(home.folder.join("shell"), format!("exec 2</dev/tty; set -m\nsh far\n{lines}\nsleep 100\n")).unwrap();
     let pane = home.open(&["/bin/sh", "shell"]);
     home.wait_to_see(pane, "picture");
     outlive();

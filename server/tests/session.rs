@@ -13,7 +13,7 @@ use std::{
         net::UnixStream,
     },
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{self, Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -54,8 +54,12 @@ impl Server {
     }
 
     fn start_as(name: &str, command: &[&str], prepare: impl FnOnce(&mut Command)) -> Self {
+        // bash may say on a Mac that it couldn't put a job in its group, and that would be on the screen.
+        let has_jobs = command.iter().any(|word| word.contains("set -m") || *word == "-ic");
+        let is_quiet = command.iter().any(|word| word.contains("exec 2</dev/tty") || word.contains("exec 2>/dev/null"));
+        assert!(is_quiet || !has_jobs, "begin that script with `exec 2</dev/tty`");
         // Short: a socket's path has at most 104 bytes.
-        let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
+        let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", process::id()));
         DirBuilder::new().mode(0o700).create(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
         server.args(["--pane", "7"]).args(command).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
@@ -478,12 +482,12 @@ fn whoever_watches_hears_when_an_agent_has_the_screen_itself() {
 /// The leader may be a script that runs the program that matters.
 #[test]
 fn a_status_names_all_the_programs_in_front() {
-    let server = Server::start("programs", &sh("set -m; sh -c 'sleep 100; :'; :"));
+    let server = Server::start("programs", &sh("exec 2</dev/tty; set -m; sh -c 'cat /etc/hosts -; :'; :"));
     let _window = server.window();
     let shell = |name: &str| ["sh", "bash", "dash", "busybox", "zsh"].contains(&name);
-    // The second process is still the shell until it becomes the program.
-    let sleeps = |name: &str| ["sleep", "busybox"].contains(&name);
-    let both = |programs: &[String]| matches!(programs, [first, second] if shell(first) && sleeps(second));
+    // It prints something once it's there, which makes the server look, however late it began.
+    let shows = |name: &str| ["cat", "busybox"].contains(&name);
+    let both = |programs: &[String]| matches!(programs, [first, second] if shell(first) && shows(second));
     status(&mut watcher(&server), "in both", |status| both(&status.programs));
 }
 
@@ -845,10 +849,10 @@ fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
 /// It never turned off the reports of the theme, the size and the focus.
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
-    // With `set -m` each program is a job, as in an interactive shell. The bash of a Mac sometimes complains that it
-    // can't make one, and still does, so the words that count begin a line. `head` would read more than the byte it's
-    // asked for.
-    let script = r#"stty raw -echo; set -m
+    // With `set -m` each program is a job, as in an interactive shell. It needs a terminal in the place of the errors, and
+    // this one can't be written to: on a Mac bash now and then complains there that it can't make a job, and still does.
+    // `head` would read more than the byte it's asked for.
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m
         sh -c 'printf "\033[?1004;2031;2048h\r\nasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
         printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports", &sh(script));
@@ -867,7 +871,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
 
 #[test]
 fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
-    let script = r#"stty raw -echo; set -m
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m
         sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2'
         sh -c 'printf "\033[?1004h\r\nagain "; head -c 3 | tr "\033" E; sleep 60'"#;
     let server = Server::start("reports-again", &sh(script));
@@ -887,7 +891,7 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
     let leaves = r#"sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 &'"#;
     for (name, first) in [("stopped", stopped), ("leaves", leaves)] {
         let script = format!(
-            r#"stty raw -echo; set -m
+            r#"stty raw -echo; exec 2</dev/tty; set -m
             {first}
             stty raw -echo # which the shell undid for the one that stopped
             sh -c 'printf "\033[?1004h\r\nagain "; head -c 3 | tr "\033" E; sleep 60'
@@ -911,9 +915,13 @@ fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
         sh -c 'printf "\r\nanother "; sleep .3' # which is in front right before the one that asks
         sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2'
         printf "\r\nprompt "; read -r line; set +m; printf %s "$line" | tr "\033" E; sleep 60"#;
-    let server = Server::start_as("reports-inner", &sh(r#"stty raw -echo; set -m; sh -c "$INNER"; :"#), |server| {
-        server.env("INNER", inner);
-    });
+    let server = Server::start_as(
+        "reports-inner",
+        &sh(r#"stty raw -echo; exec 2</dev/tty; set -m; sh -c "$INNER"; :"#),
+        |server| {
+            server.env("INNER", inner);
+        },
+    );
     let mut window = server.window();
     window.see("inner");
     window.type_in("\n");
@@ -932,7 +940,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
         (sleep 1; kill -9 $FIRST; printf gone) &
         sh -c 'printf "\033[?1004h\033[H\033[2Jagain "; head -c 3 | tr "\033" E'
         printf "\r\nprompt "; read -r line; set +m; printf %s "$line" | tr "\033" E; sleep 60"#;
-    let outer = r#"stty raw -echo; set -m
+    let outer = r#"stty raw -echo; exec 2</dev/tty; set -m
         sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         FIRST=$(jobs -p) sh -c "$INNER"; :"#;
     let server = Server::start_as("reports-outside", &["/bin/sh", "-ic", outer], |server| {
@@ -957,7 +965,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
 /// No process group is in front when the server hears of it: the shell hasn't taken its terminal back.
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
-    let script = r#"stty raw -echo; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
         sh -c 'kill -STOP $PPID; printf "\033[?1004h\r\nasked"; echo > done'
         printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start_as("reports-at-once", &sh(script), at_home);
@@ -989,7 +997,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
 /// One that asked and ended at once is taken for the shell, until the next one ends.
 #[test]
 fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
-    let script = r#"stty raw -echo; set -m; printf '\033[?1004h\r\nasked'; dd bs=1 count=1 2>/dev/null >&2
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf '\033[?1004h\r\nasked'; dd bs=1 count=1 2>/dev/null >&2
         sh -c 'printf "\r\nnext "; dd bs=1 count=1 2>/dev/null >&2'
         printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports-unseen", &sh(script));
@@ -1007,7 +1015,7 @@ fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
 /// As fish does at each prompt.
 #[test]
 fn a_shell_hears_what_it_asked_for_itself() {
-    let script = r#"stty raw -echo; set -m; printf '\033[?1004hfirst'; head -c 3 | tr '\033' E
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf '\033[?1004hfirst'; head -c 3 | tr '\033' E
         printf '\033[?1004l'; sh -c 'printf "\r\nprogram "; dd bs=1 count=1 2>/dev/null >&2'
         printf '\033[?1004h\r\nsecond '; IFS= read -r -n 3 heard; set +m; printf %s "$heard" | tr '\033' E; sleep 60"#;
     let server = Server::start("reports-own", &sh(script));
@@ -1369,7 +1377,7 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
         ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"))),
         ("--tabs", 1, "sofya-server: unknown argument --tabs;"),
     ] {
-        let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", std::process::id()));
+        let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", process::id()));
         fs::create_dir(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
         server.arg(argument).env("SOFYA_STATE_DIR", &home).env("HOME", &home).stdin(Stdio::null());
@@ -1391,14 +1399,19 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
 
 #[test]
 fn a_held_frame_waits_for_the_program_to_let_go() {
-    let script =
-        "printf 'before\\033[?2026h'; sleep 0.3; printf ' half'; sleep 0.3; printf ' whole\\033[?2026l'; sleep 60";
-    let server = Server::start("held", &sh(script));
+    let script = ": > begun; printf 'before\\033[?2026h'; sleep 0.3; printf ' half'; sleep 0.3; \
+                  printf ' whole\\033[?2026l'; sleep 60";
+    let server = Server::start_as("held", &sh(script), at_home);
     let mut window = server.window();
-    window.wait(|screen| !screen.is_empty(), "anything");
-    let first = window.frame.text();
-    assert!(first == "before" || first == "before half whole", "a half-drawn screen: {first}");
-    window.see("before half whole");
+    // After a second it's shown as it is, and on a busy machine the program may take that long.
+    let begun = || fs::metadata(server.home.join("begun")).unwrap().modified().unwrap();
+    let is_due = || begun().elapsed().unwrap() > Duration::from_secs(1);
+    let all = "before half whole";
+    let look = |screen: &str| {
+        assert!(!screen.contains("half") || screen == all || is_due(), "a half-drawn screen: {screen}");
+        screen == all
+    };
+    window.wait(look, all);
 }
 
 #[test]
@@ -1996,9 +2009,9 @@ impl Drop for Tmux<'_> {
 #[ignore = "it needs tmux and vim"]
 fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     const LINES: usize = 200;
-    let file = PathBuf::from(format!("/tmp/sofya-{}", std::process::id()));
+    let file = PathBuf::from(format!("/tmp/sofya-{}", process::id()));
     fs::write(&file, "line\n".repeat(1000)).unwrap();
-    let socket = format!("sofya-vim-{}", std::process::id());
+    let socket = format!("sofya-vim-{}", process::id());
     let vim = format!("vim -u NONE --cmd 'set shortmess=F' -c 'set laststatus=2 statusline=at-%l-' {}", file.display());
     let tmux = Tmux(&socket);
     let server = Server::start("vim", &["tmux", "-L", tmux.0, "new-session", &vim]);
@@ -2063,7 +2076,7 @@ fn a_link_that_comes_in_two_after_a_program_with_images_is_whole() {
 #[test]
 #[ignore = "it needs tmux"]
 fn links_and_progress_get_through_tmux() {
-    let socket = format!("sofya-link-{}", std::process::id());
+    let socket = format!("sofya-link-{}", process::id());
     let tmux = Tmux(&socket);
     let script = "sleep 1; printf '\\033]9;4;1;50\\033\\\\\\033]8;;https://example.com/hidden\\033\\\\text\\033]8;;\\033\\\\'; sleep 60";
     let server = Server::start("link", &["tmux", "-f", "/dev/null", "-L", tmux.0, "new-session", script]);
@@ -2083,7 +2096,7 @@ fn links_and_progress_get_through_tmux() {
 #[test]
 #[ignore = "it needs tmux"]
 fn an_image_gets_through_tmux() {
-    let socket = format!("sofya-image-{}", std::process::id());
+    let socket = format!("sofya-image-{}", process::id());
     let tmux = Tmux(&socket);
     // What passes through tmux before it shows the window is lost.
     let script = "sleep 0.5; printf '\\033Ptmux;\\033\\033_Ga=T,U=1,i=7,c=1,r=1,f=24,s=1,v=1,q=2;/wAA\\033\\033\\\\\\033\\\\'; \
@@ -2099,7 +2112,7 @@ fn an_image_gets_through_tmux() {
 #[test]
 #[ignore = "it needs tmux"]
 fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
-    let socket = format!("sofya-mouse-{}", std::process::id());
+    let socket = format!("sofya-mouse-{}", process::id());
     let tmux = Tmux(&socket);
     let script = "i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo line-$i-end; done; sleep 60";
     let start = [
@@ -2159,7 +2172,7 @@ fn how_fast_it_prints() {
 
 fn print_much(name: &str) -> Duration {
     const LINES: usize = 1_000_000;
-    let file = PathBuf::from(format!("/tmp/sofya-lines-{}", std::process::id()));
+    let file = PathBuf::from(format!("/tmp/sofya-lines-{}", process::id()));
     let line = "a line as long as those that a compiler prints, or a log, with nothing in it that is hard to parse\n";
     fs::write(&file, line.repeat(LINES)).unwrap();
     let server = Server::start(name, &["/bin/cat", file.to_str().unwrap()]);

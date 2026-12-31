@@ -33,7 +33,7 @@ impl Drop for Others {
 #[test]
 fn a_key_costs_little_after_a_program_that_was_killed_and_left_a_child() {
     const KEYS: u64 = 500;
-    let script = r#"stty raw -echo; set -m; sh -c "$EDITOR"; printf '\r\n~prompt '; cat"#;
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; sh -c "$EDITOR"; printf '\r\n~prompt '; cat"#;
     let server = Server::start_as("left", &sh(script), |server| {
         server.env("EDITOR", EDITOR);
     });

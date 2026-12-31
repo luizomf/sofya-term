@@ -26,8 +26,7 @@ fn signal(process: u32, signal: Signal) {
     kill_process(i32::try_from(process).ok().and_then(Pid::from_raw).unwrap(), signal).unwrap();
 }
 
-/// Whether these come in this order, with nothing of the picture that a program drew. The shell of a Mac sometimes
-/// complains of `set -m`, so other words may come between two of them.
+/// Whether these come in this order, with nothing of the picture that a program drew.
 fn follow(screen: &str, words: &[&str]) -> bool {
     let next = |from: usize, word: &&str| Some(from + screen.get(from..)?.find(*word)? + word.len());
     words.iter().try_fold(0, next).is_some() && !["editing", "editor"].iter().any(|drawn| screen.contains(drawn))
@@ -36,7 +35,7 @@ fn follow(screen: &str, words: &[&str]) -> bool {
 /// A program whose last words come together with those of the shell, while the server is busy and reads a key first.
 /// The shell shows that key and the next four. `after` is what the program does before it ends.
 fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Server, Window) {
-    let script = r#"stty raw -echo; set -m; printf before
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf before
         sh -c 'printf "$FIRST"; dd bs=1 count=1 2>/dev/null >&2; echo > read
             until [ -e go ]; do sleep 0.01; done; printf "$LAST"; eval "$AFTER"'
         printf ' prompt '; echo > done; head -c 5 | tr "\033" E; read -r line"#;
@@ -66,7 +65,8 @@ fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Serve
 
 #[test]
 fn a_shell_has_its_screen_and_its_keys_back() {
-    let script = format!("stty raw -echo; set -m; printf before; sh -c \"$EDITOR\"; {PROMPT}; sleep 60");
+    let script =
+        format!("stty raw -echo; exec 2</dev/tty; set -m; printf before; sh -c \"$EDITOR\"; {PROMPT}; sleep 60");
     let server = start("killed", &script);
     let mut window = server.window();
     window.see("editing");
@@ -83,7 +83,7 @@ fn a_shell_has_its_screen_and_its_keys_back() {
 
 #[test]
 fn the_next_program_with_the_whole_screen_has_plain_keys_too() {
-    let script = r#"stty raw -echo; set -m; sh -c "$EDITOR"
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; sh -c "$EDITOR"
         printf "\r\n~prompt"; read -r line
         sh -c 'printf "\033[?1049hnext "; head -c 2 | tr "\033" E; sleep 60'; :"#;
     let server = start("killed-next", script);
@@ -102,7 +102,10 @@ fn the_next_program_with_the_whole_screen_has_plain_keys_too() {
 #[test]
 fn a_shell_has_its_keys_back_from_a_program_that_left_the_screen_alone() {
     let agent = r#"sh -c 'printf "\033[>1u\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -9 $$'"#;
-    let server = Server::start("killed-inline", &sh(&format!("stty raw -echo; set -m\n{agent}\n{PROMPT}; sleep 60")));
+    let server = Server::start(
+        "killed-inline",
+        &sh(&format!("stty raw -echo; exec 2</dev/tty; set -m\n{agent}\n{PROMPT}; sleep 60")),
+    );
     let mut window = server.window();
     window.see("asked");
     window.type_in("q");
@@ -116,7 +119,7 @@ fn a_shell_has_its_keys_back_from_a_program_that_left_the_screen_alone() {
 /// Some shells ask for the keys, and then run something before each prompt, such as what marks it.
 #[test]
 fn a_shell_keeps_the_keys_that_it_asked_for_when_what_it_runs_ends() {
-    let script = r#"stty raw -echo; set -m; printf "\033]133;A\007\033[>1uasks"; read -r line
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf "\033]133;A\007\033[>1uasks"; read -r line
         sh -c 'printf " marks"; dd bs=1 count=1 2>/dev/null >&2'
         printf " prompt "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
     let server = Server::start("killed-none", &sh(script));
@@ -137,7 +140,7 @@ fn keys_that_nobody_turned_off_go_with_the_next_program() {
     for (name, prompt, command) in
         [("killed-abandoned", r"\033]133;A\007", r"\033]133;C\007"), ("killed-unmarked", "", "")]
     {
-        let script = r#"stty raw -echo; set -m; printf "$PROMPT\033[>1uasks"; read -r line; printf "$COMMAND"
+        let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf "$PROMPT\033[>1uasks"; read -r line; printf "$COMMAND"
             sh -c 'printf " next"; dd bs=1 count=1 2>/dev/null >&2'
             printf " prompt "; set +m; head -c 2 | tr "\033" E; sleep 60"#;
         let server = Server::start_as(name, &sh(script), |server| {
@@ -191,7 +194,7 @@ fn a_program_that_ends_by_itself_still_has_the_place_that_it_saved() {
 /// As an ssh whose link was cut: it says so on the screen of the editor that ran on the other side.
 #[test]
 fn the_last_words_of_a_program_stay_above_the_prompt() {
-    let script = r#"stty raw -echo; set -m; printf before
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf before
         sh -c 'printf "\033[?1049h\033[2;1Heditor"; dd bs=1 count=1 2>/dev/null >&2
             printf "\r\nthe link was cut\r\n"; exit 255'
         read -r -t 1 line; printf 'prompt'; read -r line"#;
@@ -223,7 +226,7 @@ fn what_a_program_asked_for_as_it_drew_ends_with_it() {
 /// The prompt goes back to a place that it saved, which the last words may be in.
 #[test]
 fn a_prompt_that_draws_goes_over_no_last_words() {
-    let script = r#"stty raw -echo; set -m; printf before
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf before
         sh -c 'printf "\033[?1049h\033[Heditor"; dd bs=1 count=1 2>/dev/null >&2
             printf "\r\nthe link was cut\r\n"; exit 255'
         printf '\0337\033[1;30H12:12\0338$ prompt'; read -r line"#;
@@ -237,7 +240,7 @@ fn a_prompt_that_draws_goes_over_no_last_words() {
 /// Of a shell that doesn't mark its prompt.
 #[test]
 fn a_prompt_that_comes_at_once_takes_no_last_words_away() {
-    let script = r#"stty raw -echo; set -m
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m
         for time in 1 2 3 4 5 6 7 8 9 10; do
             printf "\033[H\033[2Jbefore"
             sh -c 'printf "\033[?1049h\033[2;1Heditor $0"; dd bs=1 count=1 2>/dev/null >&2
@@ -259,7 +262,7 @@ fn a_prompt_that_comes_at_once_takes_no_last_words_away() {
 
 #[test]
 fn a_last_line_as_wide_as_the_window_stays_whole() {
-    let script = r#"stty raw -echo; set -m; printf before
+    let script = r#"stty raw -echo; exec 2</dev/tty; set -m; printf before
         sh -c 'printf "\033[?1049h\033[Heditor"; dd bs=1 count=1 2>/dev/null >&2; printf "\r\n%37send" cut; exit 255'
         read -r -t 1 line; printf 'prompt'; read -r line"#;
     let server = Server::start("killed-wide", &sh(script));
@@ -273,7 +276,8 @@ fn a_last_line_as_wide_as_the_window_stays_whole() {
 #[test]
 fn the_prompt_stays_when_a_child_of_the_program_ends_after_it() {
     let editor = r#"printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 & kill -9 $$"#;
-    let script = format!("stty raw -echo; set -m; printf before; sh -c \"$CHILD\"; {PROMPT}; sleep 60");
+    let script =
+        format!("stty raw -echo; exec 2</dev/tty; set -m; printf before; sh -c \"$CHILD\"; {PROMPT}; sleep 60");
     let server = Server::start_as("killed-child", &sh(&script), |server| {
         server.env("CHILD", editor);
     });
@@ -332,7 +336,7 @@ fn a_program_that_only_stopped_keeps_what_it_took() {
     let editor = r#"sh -c 'printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$
         stty raw -echo; printf " again "; head -c 5 | tr "\033" E; sleep 60'"#;
     let script = format!(
-        "stty raw -echo; printf before\n{editor}\nstty raw -echo; printf ' shell '; head -c 5 | tr '\\033' E; fg; :"
+        "stty raw -echo; exec 2</dev/tty; printf before\n{editor}\nstty raw -echo; printf ' shell '; head -c 5 | tr '\\033' E; fg; :"
     );
     let server = Server::start("killed-stopped", &["/bin/sh", "-ic", &script]);
     let mut window = server.window();
@@ -351,7 +355,7 @@ fn a_program_that_only_stopped_keeps_what_it_took() {
 /// The earlier one was stopped with the whole screen, and ends while the next one has it.
 #[test]
 fn a_program_keeps_what_it_took_when_one_from_before_ends() {
-    let script = r#"stty raw -echo; printf before
+    let script = r#"stty raw -echo; exec 2</dev/tty; printf before
         sh -c 'printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         first=$(jobs -p); (sleep 1; kill -9 $first) &
         stty raw -echo # which the shell undid for the one that stopped
@@ -370,7 +374,7 @@ fn a_program_keeps_what_it_took_when_one_from_before_ends() {
 /// As an editor with a shell inside, where a program is killed that had set the keys its own way.
 #[test]
 fn a_program_keeps_what_it_took_when_one_that_it_started_is_killed() {
-    let editor = r#"stty raw -echo; set -m; printf before; sh -c "$EDITOR_TEXT"; :"#;
+    let editor = r#"stty raw -echo; exec 2</dev/tty; set -m; printf before; sh -c "$EDITOR_TEXT"; :"#;
     let inside = r#"printf "\033[?1049h\033[>1uediting"; sleep 0.3; set -m
         sh -c 'printf "\033[?1049h\r\ninside"; dd bs=1 count=1 2>/dev/null >&2; kill -9 $$'
         printf "\r\nback "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
@@ -387,7 +391,7 @@ fn a_program_keeps_what_it_took_when_one_that_it_started_is_killed() {
 
 #[test]
 fn a_program_keeps_its_keys_when_one_that_it_started_had_the_whole_screen() {
-    let outer = r#"stty raw -echo; set -m; sh -c "$AGENT"; :"#;
+    let outer = r#"stty raw -echo; exec 2</dev/tty; set -m; sh -c "$AGENT"; :"#;
     let agent = r#"printf "\033[>1uagent"; sleep 0.3; set -m; sh -c "$EDITOR"
         printf "\r\n~back "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
     let server = Server::start_as("killed-agent", &sh(outer), |server| {
@@ -404,7 +408,7 @@ fn a_program_keeps_its_keys_when_one_that_it_started_had_the_whole_screen() {
 /// A shell function may call `tput smcup`, which ends at once and reads no keys. What comes after it may.
 #[test]
 fn a_program_that_only_changes_the_screen_leaves_it_so() {
-    let script = r#"printf before; set -m; sh -c 'printf "\033[?1049h"; sleep 0.2'; sleep 0.2; printf 'drawn '
+    let script = r#"printf before; exec 2</dev/tty; set -m; sh -c 'printf "\033[?1049h"; sleep 0.2'; sleep 0.2; printf 'drawn '
         read -r line; sh -c 'stty raw; printf "over "; sleep 0.2; stty -raw'; sleep 0.2; printf 'still '; read -r line; printf '\033[?1049l'; sleep 60"#;
     let server = Server::start("killed-tput", &sh(script));
     let mut window = server.window();

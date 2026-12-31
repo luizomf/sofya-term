@@ -219,7 +219,7 @@ fn a_box_that_a_program_left_behind_says_nothing() {
     let home = Home::new("behind");
     let rule = "─".repeat(SIZE.cols.into());
     let script = format!(
-        r#"set -m
+        r#"exec 2</dev/tty; set -m
         /bin/sh -c 'stty raw -echo; printf "\033]7501;state=idle:app=claude-code\a{rule}\r\n❯\302\240\r\n{rule}\033[A\033[3G"
         dd bs=1 count=1 2> /dev/null > gone'
         /bin/sh -c 'touch ready; cat > got'"#
