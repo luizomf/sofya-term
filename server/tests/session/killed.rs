@@ -122,6 +122,15 @@ fn the_last_words_stay_though_a_prompt_that_draws_comes_at_once() {
     window.wait(|screen| follow(screen, &["before", "\nthe link was cut\n", "$ prompt"]), "the reason");
 }
 
+/// The rows that end a picture are read the same way, and are no words: the program went on to another place, and
+/// didn't come back as a prompt does.
+#[test]
+fn the_last_rows_of_a_picture_are_no_last_words() {
+    let last = r"editing one\r\nediting two\r\n\033[5;1H";
+    let (_server, mut window) = after_last_words("killed-rows", r"\033[?1049h\033[Hfirst", [last, ""]);
+    window.wait(|screen| follow(screen, &["before", "prompt"]), "the prompt and no picture");
+}
+
 #[test]
 fn a_program_that_leaves_by_itself_draws_nothing_on_the_screen_of_the_shell() {
     let (_server, mut window) =

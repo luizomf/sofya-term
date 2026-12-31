@@ -134,15 +134,16 @@ fn said_from(bytes: &[u8], starts: &[usize], drawn: usize) -> usize {
 }
 
 /// The lines that came before a drawing which is the shell's as likely as the program's: the last words and the prompt may
-/// be read at once, and then nothing tells who drew. Those of a picture don't count, since they come after a drawing in
-/// the same write.
+/// be read at once, and then nothing tells who drew. Only before a drawing that comes back, though, as the clock of a
+/// prompt does: a picture goes on from wherever it is, and its last rows may begin a write too. Its other lines don't
+/// count either, since they come after a drawing in the same write.
 fn lines_before(bytes: &[u8], starts: &[usize], drawn: usize) -> Vec<u8> {
     let (mut lines, mut from, mut at) = (vec![], 0, 0);
     for piece in Pieces(bytes.get(..drawn).unwrap_or_default()) {
         let end = at + piece.bytes.len();
         if draws(&piece, false) {
             let start = starts.iter().copied().find(|start| (from..at).contains(start));
-            let text = start.and_then(|start| bytes.get(start..at)).unwrap_or_default();
+            let text = start.filter(|_| comes_back(&piece)).and_then(|start| bytes.get(start..at)).unwrap_or_default();
             let whole = text.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
             lines.extend_from_slice(text.get(..whole).unwrap_or_default());
             from = end;
@@ -150,6 +151,11 @@ fn lines_before(bytes: &[u8], starts: &[usize], drawn: usize) -> Vec<u8> {
         at = end;
     }
     lines
+}
+
+/// Whether this saves where the cursor is, to go back there after a drawing.
+fn comes_back(piece: &Piece<'_>) -> bool {
+    [&b"\x1b7"[..], b"\x1b[s"].contains(&piece.bytes)
 }
 
 /// Where the program's part ends if it was cut in the middle of a string, such as an image: the rest of that is no
@@ -427,6 +433,11 @@ mod tests {
             assert_eq!(left(&[picture, first, &[last, clock].concat()], 2, false), [REASON, "$ "]);
             let frame = format!("\x1b[2;1Hone\r\ntwo\r\n{clock}");
             assert_eq!(left(&[picture, &frame], 1, false), ["", "$ "], "the lines of a picture");
+            let saved = "\x1b[s\x1b[1;70H12:12\x1b[u$ ";
+            assert_eq!(left(&[picture, &[REASON, saved].concat()], 1, false), [REASON, "$ "], "saved the other way");
+            let rows = "one\r\ntwo\r\n\x1b[5;1H";
+            assert_eq!(left(&[picture, rows, "$ "], 1, false), ["", "$ "], "the rows that end a picture");
+            assert_eq!(left(&[picture, &[rows, "$ "].concat()], 1, false), ["", "$ "], "and with the prompt");
         }
     }
 
