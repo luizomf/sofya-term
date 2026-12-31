@@ -231,10 +231,31 @@ fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
     whole.map_or_else(begun, |one| vec![one])
 }
 
+/// The command that somebody may have meant, if a letter or two are all that's wrong.
+fn nearest(name: &OsStr) -> Option<&'static str> {
+    let names = || COMMANDS.iter().flat_map(|(long, short, _)| [*long, *short]).filter(|name| !name.is_empty());
+    let most = (name.len() / 2).min(2);
+    (1..=most).find_map(|slips| names().find(|one| is_near(name.as_encoded_bytes(), one.as_bytes(), slips)))
+}
+
+/// Whether one becomes the other with this many letters added, taken away or changed.
+fn is_near(one: &[u8], other: &[u8], slips: usize) -> bool {
+    match (one, other) {
+        ([], rest) | (rest, []) => rest.len() <= slips,
+        ([a, one @ ..], [b, other @ ..]) if a == b => is_near(one, other, slips),
+        ([_, less @ ..], [_, fewer @ ..]) => {
+            slips > 0 && [(less, fewer), (less, other), (one, fewer)].iter().any(|(a, b)| is_near(a, b, slips - 1))
+        }
+    }
+}
+
 fn named(name: &OsStr) -> Result<&'static (&'static str, &'static str, Command), Failure> {
     match name.to_str().map_or_default(commands).as_slice() {
         [] => Err(Failure::Unknown(elsewhere(name).map_or_else(
-            || format!("there's no command {}", name.display()),
+            || {
+                let near = nearest(name).map_or_default(|near| format!(", and the nearest is {near}"));
+                format!("there's no command {}{near}", name.display())
+            },
             |why| format!("there's no {} here{}{why}", name.display(), if why.is_empty() { "" } else { ": " }),
         ))),
         [one] => Ok(one),
@@ -971,6 +992,26 @@ mod tests {
             ["", "lss", "x", "can", "candl", "candles", "-", "-e", "--help", "--hosts", "swapww", "new-session-"]
         {
             assert!(!is_command(name.as_ref()), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_slip_finds_the_command_that_was_meant() {
+        for (name, meant) in [
+            ("lss", Some("ls")),
+            ("tape", Some("type")),
+            ("sent-key", Some("send-keys")),
+            ("kill-widow", Some("kill-window")),
+            ("new-windows", Some("new-window")),
+            ("", None),
+            ("x", None),
+            ("-e", None),
+            ("close-window", None),
+        ] {
+            assert_eq!(nearest(name.as_ref()), meant, "{name:?}");
+        }
+        for name in ["candl", CANDLE, "candles"] {
+            assert_eq!(nearest(name.as_ref()), None, "nothing tells of it");
         }
     }
 

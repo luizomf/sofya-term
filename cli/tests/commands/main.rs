@@ -473,7 +473,11 @@ fn the_beginning_of_a_command_is_enough_and_an_unclear_one_says_what_it_may_be()
     let (code, why) = home.run(&["kill", "-t", "a"]).unwrap_err();
     assert!(code == 2 && why.contains("kill may be any of these: kill-session, kill-window, kill-pane"), "{why}");
     assert_eq!(home.panes().len(), 1);
-    assert!(home.run(&["lss"]).unwrap_err().1.starts_with("Sofya Term: "));
+    for (name, near) in [("lss", ", and the nearest is ls"), ("open", "")] {
+        let why = format!("sofya: there's no command {name}{near}; sofya --help lists what there is");
+        assert_eq!(home.run(&[name]), Err((2, why)));
+    }
+    assert!(home.run(&["help"]).unwrap().starts_with("Sofya Term: "));
 }
 
 #[test]
