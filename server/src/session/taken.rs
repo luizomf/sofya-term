@@ -20,7 +20,7 @@ use rustix::{
     termios::{LocalModes, OutputModes, tcgetattr, tcgetpgrp},
 };
 
-use super::{Asker, Effects, Session, TIDY, Told};
+use super::{Asker, Effects, Session, TIDY, Told, is_gone};
 use crate::{
     Outcome,
     last_words::{LastWords, Left, at_the_left, ends_at_the_left, to_show_again},
@@ -97,7 +97,7 @@ impl Session<'_> {
         if heir.is_some() {
             return as_they_are;
         }
-        let Left { reason, rest } = self.taken.words.take(self.size.rows.into());
+        let Left { reason, rest, is_apart } = self.taken.words.take(self.size.rows.into());
         self.leave_screen()?;
         // If the program that had the keys before is still there, it keeps the rest too.
         if self.taken.keys.is_none_or(|taker| self.has_ended(taker.group)) {
@@ -107,6 +107,9 @@ impl Session<'_> {
         self.watched.stir();
         if !is_whole {
             return as_they_are;
+        }
+        if is_apart {
+            self.go_to_new_line()?;
         }
         self.say_last(&reason)?;
         // Some of it was shown on the whole screen already, and some may be new.
@@ -177,13 +180,21 @@ impl Session<'_> {
         }
     }
 
-    fn is_taker_there(&self) -> bool {
-        let taker = self.taken.screen.map(|taker| taker.group).or(self.leader);
-        self.taken.is_whole && tcgetpgrp(&self.pty).ok() == taker
+    /// Nothing more was left to read. Whether the program is still there counts now, since the shell may print a moment
+    /// later.
+    pub(super) fn note_all_read(&mut self) {
+        if !mem::replace(&mut self.taken.is_all_read, true) {
+            self.own_words();
+        }
     }
 
-    /// If the program is still there after a read, all of that is its own. Not checked at each read, which would take
-    /// longer than reading.
+    fn is_taker_there(&self) -> bool {
+        let taker = self.taken.screen.map(|taker| taker.group).or(self.leader);
+        self.taken.is_whole && taker.is_some_and(|taker| tcgetpgrp(&self.pty) == Ok(taker) && !is_gone(taker))
+    }
+
+    /// While the program is there, or has ended and the shell doesn't know yet, all that was read is its own. Not checked
+    /// at each read, which would take longer than reading.
     pub(super) fn own_words(&mut self) {
         if self.is_taker_there() {
             self.taken.words.own();
@@ -223,7 +234,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    fn has_words(&self) -> bool {
+    pub(super) fn has_words(&self) -> bool {
         let mut waiting = [PollFd::new(&self.pty, PollFlags::IN)];
         poll(&mut waiting, Some(&Timespec::default())).is_ok_and(|ready| ready > 0)
     }

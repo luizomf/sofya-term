@@ -37,7 +37,7 @@ fn follow(screen: &str, words: &[&str]) -> bool {
 /// The shell shows that key and the next four. `after` is what the program does before it ends.
 fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Server, Window) {
     let script = r#"stty raw -echo; set -m; printf before
-        sh -c 'printf "$FIRST"; dd bs=1 count=1 2>/dev/null >&2
+        sh -c 'printf "$FIRST"; dd bs=1 count=1 2>/dev/null >&2; echo > read
             until [ -e go ]; do sleep 0.01; done; printf "$LAST"; eval "$AFTER"'
         printf ' prompt '; echo > done; head -c 5 | tr "\033" E; read -r line"#;
     let server = Server::start_as(name, &sh(script), |server| {
@@ -47,16 +47,19 @@ fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Serve
     let mut window = server.window();
     window.see("first");
     window.type_in("q");
-    thread::sleep(Duration::from_millis(100)); // it has to reach the program
+    let wait_for = |file: &str| {
+        let end = Instant::now() + PATIENCE;
+        while !server.home.join(file).exists() {
+            assert!(Instant::now() < end, "there's no {file}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for("read");
     signal(server.process.id(), Signal::STOP);
     thread::sleep(Duration::from_millis(100)); // it takes a moment to stop
     window.type_in("x"); // the server reads this before those words
     fs::write(server.home.join("go"), "").unwrap();
-    let end = Instant::now() + PATIENCE;
-    while !server.home.join("done").exists() {
-        assert!(Instant::now() < end, "the shell never went on");
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for("done");
     signal(server.process.id(), Signal::CONT);
     (server, window)
 }
@@ -108,6 +111,15 @@ fn a_shell_has_its_keys_back_from_a_program_that_left_the_screen_alone() {
     window.type_in("xxxx");
     window.see("prompt Exxxx");
     window.see("asked");
+}
+
+/// They are read together with a prompt that goes to other places on the screen.
+#[test]
+fn the_last_words_stay_though_a_prompt_that_draws_comes_at_once() {
+    let prompt = r"\0337\033[1;30H12:12\0338$";
+    let last = format!(r"\r\nthe link was cut\r\n{prompt}");
+    let (_server, mut window) = after_last_words("killed-merged", r"\033[?1049h\033[Hfirst", [&last, ""]);
+    window.wait(|screen| follow(screen, &["before", "\nthe link was cut\n", "$ prompt"]), "the reason");
 }
 
 #[test]

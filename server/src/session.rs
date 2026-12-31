@@ -981,7 +981,7 @@ impl<'a> Session<'a> {
                     self.parsing += last - arrived;
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    self.taken.is_all_read = true;
+                    self.note_all_read();
                     if mem::replace(&mut is_even_again, self.is_even_again()) {
                         self.taken.is_uneven = false; // all of the output from before that was read
                     } else if is_even_again {
@@ -1008,6 +1008,9 @@ impl<'a> Session<'a> {
             self.watched.printed |= !self.is_shown();
             self.watched.stir();
             if started.elapsed() > FRAME {
+                if !self.has_words() {
+                    self.note_all_read();
+                }
                 break;
             }
         }

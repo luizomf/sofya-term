@@ -37,6 +37,8 @@ pub struct Left {
     /// What came after them. From the first mark of a shell on, it's exactly as it came. So is the rest, if the program
     /// drew nothing there.
     pub rest: Vec<u8>,
+    /// The program went to a new line and said nothing there yet, so the rest may begin with its last words.
+    pub is_apart: bool,
 }
 
 impl LastWords {
@@ -103,7 +105,10 @@ impl LastWords {
         let begins = own.len() - said.len();
         let is_line = said.ends_with(b"\n") && starts.contains(&begins);
         let is_said = said.contains(&b'\n') || rested >= begins;
-        let reason = if is_said && (drawn == 0 || is_line) { last_lines(&plain(said), lines).to_vec() } else { vec![] };
+        let surely = if is_said && (drawn == 0 || is_line) { said } else { &[] };
+        let words = [surely, &lines_before(between, &later, drawn)].concat();
+        let reason = last_lines(&plain(&words), lines).to_vec();
+        let is_apart = reason.is_empty() && said.contains(&b'\n');
         let from = match said_from(between, &later, drawn) {
             _ if drawn == 0 => 0,
             // It may be the prompt.
@@ -113,7 +118,7 @@ impl LastWords {
         let between = between.get(from..).unwrap_or_default();
         // What the program asked for as it drew, such as the mouse, ends with it.
         let between = if drawn == 0 { between.to_vec() } else { to_show_again(between) };
-        Left { reason, rest: [&between, shell].concat() }
+        Left { reason, rest: [&between, shell].concat(), is_apart }
     }
 }
 
@@ -126,6 +131,25 @@ fn said_from(bytes: &[u8], starts: &[usize], drawn: usize) -> usize {
     let end = start.unwrap_or(bytes.len());
     // If it has a line end, it may be a reason that was read together with the end of the picture.
     if bytes.get(drawn..end).is_some_and(|text| text.contains(&b'\n')) { drawn } else { end }
+}
+
+/// The lines that came before a drawing which is the shell's as likely as the program's: the last words and the prompt may
+/// be read at once, and then nothing tells who drew. Those of a picture don't count, since they come after a drawing in
+/// the same write.
+fn lines_before(bytes: &[u8], starts: &[usize], drawn: usize) -> Vec<u8> {
+    let (mut lines, mut from, mut at) = (vec![], 0, 0);
+    for piece in Pieces(bytes.get(..drawn).unwrap_or_default()) {
+        let end = at + piece.bytes.len();
+        if draws(&piece, false) {
+            let start = starts.iter().copied().find(|start| (from..at).contains(start));
+            let text = start.and_then(|start| bytes.get(start..at)).unwrap_or_default();
+            let whole = text.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
+            lines.extend_from_slice(text.get(..whole).unwrap_or_default());
+            from = end;
+        }
+        at = end;
+    }
+    lines
 }
 
 /// Where the program's part ends if it was cut in the middle of a string, such as an image: the rest of that is no
@@ -145,14 +169,19 @@ fn end_of_string(bytes: &[u8], own: usize) -> usize {
     own
 }
 
-/// The end of the last thing that is put in a place of its own. If some of it may be a shell's, what a prompt does in
-/// its own line doesn't count. Going up does, since the shell's older text is there.
+/// Whether this puts something in a place of its own. If it may be a shell's, what a prompt does in its own line doesn't
+/// count. Going up does, since the shell's older text is there.
+fn draws(piece: &Piece<'_>, is_own: bool) -> bool {
+    piece.kind == Kind::Place || piece.kind == Kind::Near && (is_own || piece.bytes.ends_with(b"A"))
+}
+
+/// The end of the last thing that is put in a place of its own.
 fn last_drawn(bytes: &[u8], is_own: bool) -> usize {
     let mut drawn = 0;
     let mut at = 0;
     for piece in Pieces(bytes) {
         at += piece.bytes.len();
-        if piece.kind == Kind::Place || piece.kind == Kind::Near && (is_own || piece.bytes.ends_with(b"A")) {
+        if draws(&piece, is_own) {
             drawn = at;
         }
     }
@@ -312,7 +341,7 @@ mod tests {
                 words.own();
             }
         }
-        let Left { reason, rest } = words.take(10);
+        let Left { reason, rest, .. } = words.take(10);
         [reason, rest].map(|bytes| String::from_utf8(bytes).unwrap())
     }
 
@@ -386,6 +415,37 @@ mod tests {
         }
     }
 
+    /// The server looks late on a busy machine, and reads all of it at once.
+    #[test]
+    fn a_reason_stays_though_nobody_knows_who_drew_after_it() {
+        for picture in PICTURES {
+            let clock = "\x1b7\x1b[1;70H12:12\x1b8$ ";
+            for after in [vec![REASON, clock], vec![&[REASON, clock].concat()], vec!["\r\n", REASON, clock]] {
+                assert_eq!(left(&[vec![picture], after.clone()].concat(), 1, false), [REASON, "$ "], "{after:?}");
+            }
+            let [first, last] = REASON.split_at(REASON.find('\n').unwrap() + 1).into();
+            assert_eq!(left(&[picture, first, &[last, clock].concat()], 2, false), [REASON, "$ "]);
+            let frame = format!("\x1b[2;1Hone\r\ntwo\r\n{clock}");
+            assert_eq!(left(&[picture, &frame], 1, false), ["", "$ "], "the lines of a picture");
+        }
+    }
+
+    #[test]
+    fn a_new_line_of_the_program_is_known_before_what_it_says_there() {
+        let is_apart = |pieces: &[&str]| {
+            let mut words = LastWords::default();
+            for piece in pieces {
+                words.add(piece.as_bytes(), true, false);
+                words.own();
+            }
+            words.add(REASON.as_bytes(), true, false);
+            words.take(10).is_apart
+        };
+        assert!(is_apart(&["\x1b[Hediting", "\r\n"]));
+        assert!(!is_apart(&["\x1b[Hediting"]));
+        assert!(!is_apart(&["\x1b[Hediting", "\r\nthe end\r\n"]), "those are its last words");
+    }
+
     #[test]
     fn what_was_drawn_last_is_no_reason() {
         assert_eq!(left(&["\x1b[3;1Hediting", "$ "], 1, true), ["", "$ "]);
@@ -448,7 +508,7 @@ mod tests {
             assert!(words.bytes.len() <= 2 * MOST + line.len());
         }
         words.add(b"$ ", true, true);
-        let Left { reason, rest } = words.take(2);
+        let Left { reason, rest, .. } = words.take(2);
         assert_eq!((reason.as_slice(), rest.as_slice()), (&b"a long line\r\na long line\r\n"[..], &b"$ "[..]));
     }
 
