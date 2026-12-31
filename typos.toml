@@ -1,5 +1,5 @@
 [files]
-# Hashes of commits, which spell nothing, and notices, which stay as they came.
+# One has hashes of commits, and the notices have to stay as they came.
 extend-exclude = ["bench/results.jsonl", "licenses"]
 
 [default.extend-words]

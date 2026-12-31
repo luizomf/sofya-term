@@ -1,16 +1,15 @@
 #!/bin/bash
-# Runs a test, for cargo: see .cargo/config.toml. It has an empty home of its own, so the shells that it starts don't run what you have
-# for yours. If something is written there, that's a failure: whoever starts that test by hand, to run many copies of it or beside an
-# older server, would find it in their own.
+# Runs a test, for cargo: see .cargo/config.toml. The test gets an empty home, so that its shells don't run your startup files. It
+# fails if it writes there, since it would write in your own home when you run it without this.
 #
-# On a Mac what opens a file in your Desktop, Documents or Downloads is killed too. Without this macOS would ask you whether the
-# program may, in a box that comes back with each build, and whatever else looks in those folders waits until you answer.
+# On a Mac, a program that opens a file in your Desktop, Documents or Downloads is killed. Otherwise macOS would ask you about it
+# again after each build, and every other program that looks in those folders would wait for your answer.
 #
-# By hand there, for a build that you try with your own home: tools/fence.sh PROGRAM ARGUMENTS. Then those folders only refuse.
+# To try a build there with your own home: tools/fence.sh PROGRAM ARGUMENTS. Then those folders only refuse.
 set -euo pipefail
 kill='(with send-signal SIGKILL)'
-# What launchd starts is out of any fence, so it takes no request from in here, and Sofya starts the server itself. A few tests
-# are about just that, and may ask: what they start is no program of this folder, which may be in the Desktop too.
+# What launchd starts is outside the sandbox. So tests can't run launchctl, and Sofya starts the server itself. A few tests are about
+# launchd and may, since what they start isn't in this folder, which may be on the Desktop.
 launchctl='(literal "/bin/launchctl")'
 is_test=yes
 case $1 in
@@ -26,7 +25,7 @@ if [[ $(uname) == Darwin ]]; then
   root=$(cd "$(dirname "$0")/.." && pwd -P)
   yours=
   for name in Desktop Documents Downloads; do yours+=" (subpath \"$HOME/$name\")"; done
-  # ps and top belong to root, and those run in no fence. The folder in /tmp stands for yours in the tests of this.
+  # ps and top are setuid root, and those can't run in a sandbox. The folder in /tmp stands for yours in the test of this script.
   fence=(/usr/bin/sandbox-exec -p "(version 1)
 (allow default)
 (allow process-exec* (with no-sandbox) (literal \"/bin/ps\") (literal \"/usr/bin/top\") $launchctl)
@@ -36,17 +35,17 @@ if [[ $(uname) == Darwin ]]; then
 fi
 [[ -n $is_test ]] || exec "${fence[@]}" "$@"
 home=$(mktemp -d /tmp/sofya-home-XXXXXX)
-# It's deleted at the end, so it's never anything but the new folder that was asked for, whatever this `mktemp` says.
+# It's deleted at the end, so it has to be the new folder, whatever `mktemp` printed.
 [[ $home =~ ^/tmp/sofya-home-[[:alnum:]]+$ && -d $home && ! -L $home ]] || { echo "no home for the tests: '$home'" >&2; exit 1; }
-trap 'rm -rf "$home" || true' EXIT # what a test left running may write there meanwhile, which says nothing of the test
-# Which letter comes from which font is part of what's tested, and on Linux yours may be in your home.
+trap 'rm -rf "$home" || true' EXIT # it fails if something that a test left running writes there meanwhile
+# The tests need some fonts, which may be in your home on Linux.
 if [[ -d ${HOME-}/.local/share/fonts ]]; then
   mkdir -p "$home/.local/share"
   ln -s "$HOME/.local/share/fonts" "$home/.local/share/fonts"
 fi
 code=0
 env -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME HOME="$home" ${fence[@]+"${fence[@]}"} "$@" || code=$?
-# What libraries keep to go faster is nobody's.
+# Libraries may write in their caches.
 left=$(find "$home" -type f ! -path "$home/.cache/*" 2>/dev/null) || true # a file may go while it looks
 if [[ -n $left ]]; then
   echo "these tests wrote in the home of whoever runs them:"

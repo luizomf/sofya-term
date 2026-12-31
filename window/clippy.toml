@@ -1,10 +1,9 @@
-# A test that panics is a test that says something. It's as in the folder above, which counts for nothing here.
+# As in the clippy.toml of the folder above, which Clippy doesn't read for a crate that has its own.
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
-# What runs here starts programs while it makes sockets, on several threads: see kernel/src/apart.rs. The one of `panes` is
-# this same file.
+# This crate starts programs while other threads make sockets: see kernel/src/apart.rs. panes/clippy.toml is a link to this file.
 disallowed-methods = [
   { path = "std::process::Command::spawn", replacement = "sofya_kernel::start" },
   { path = "std::process::Command::status", replacement = "sofya_kernel::start" },

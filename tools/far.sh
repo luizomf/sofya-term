@@ -1,9 +1,8 @@
 #!/bin/bash
-# Tests the commands and the app on another machine with a real ssh: a container with an sshd, and a user for each shell that
-# someone may have there, who are a machine each, as Sofya sees it. Its port is only open to this machine, and the keys
-# last as long as the test.
-# The container also comes back here, by an sshd that listens only to this machine. It begins in the folder of a test, and that's no
-# fence: for as long as this runs, the container can run anything here as you.
+# Tests the commands and the app on another machine with a real ssh. That machine is a container with an sshd and a user for each
+# shell, and Sofya sees each user as a machine. Its port is only open to this machine, and the keys last as long as the test.
+# The container also connects back here, to an sshd that only listens to this machine. That starts in the folder of a test, but isn't
+# a sandbox: while this runs, the container can run anything here as you.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tools/linux.sh build
@@ -12,7 +11,7 @@ box=sofya-far-$$
 trap 'docker rm -f "$box" "$box-bare" "$box-again" >/dev/null 2>&1; [[ ! -e $folder/pid ]] || kill "$(<"$folder/pid")"; rm -rf "$folder"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/host"
-# `$folder/here` says which test is this machine now.
+# `$folder/here` says which test stands for this machine now.
 cat > "$folder/enter" <<ENTER
 #!/bin/sh
 . "$folder/here"
@@ -26,7 +25,7 @@ back=$((20000 + RANDOM % 20000))
   -o AuthorizedKeysFile="$folder/key.pub" -o StrictModes=no -o UsePAM=no -o PasswordAuthentication=no \
   -o KbdInteractiveAuthentication=no -o ForceCommand="$folder/enter" -E "$folder/sshd.log"
 again=$((20000 + RANDOM % 20000))
-# A machine, by its name, and what else its container has.
+# Starts a machine with this name. The other arguments go to `docker run`.
 machine() {
   docker run -d --init --name "$@" -v "$(tools/linux.sh target):/target:ro" -e KEY="$(<"$folder/key.pub")" \
   -e PRIVATE="$(<"$folder/key")" -e BACK="$back" -e AGAIN="$again" -e ME="$(id -un)" --add-host=host.docker.internal:host-gateway \
@@ -53,7 +52,7 @@ machine() {
       touch $home/.zshrc
       chown -R $shell $home
     done
-    # The same machine by another key, as one that says the word of another would be.
+    # The same machine with another host key, as one would be that copies the identity of another.
     ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/second
     touch /ready
     }
@@ -61,9 +60,9 @@ machine() {
     exec /usr/sbin/sshd -D -e -o MaxStartups=100 -o AllowTcpForwarding=yes -o PasswordAuthentication=no' >/dev/null
 }
 machine "$box" -p 127.0.0.1::22 -p 127.0.0.1::2222
-# One that restarts in the middle of a test. Its port is the same after that only if it's said here.
+# One that restarts in the middle of a test. It only keeps its port if that is given here.
 machine "$box-again" -p "127.0.0.1:$again:22"
-# One more, with no Sofya, whose prompts say who and where, as those of Debian do. What it gets is packed as `kits.sh` does.
+# One without Sofya, whose prompts show the user and the machine, as on Debian. It gets a kit that is packed as in `kits.sh`.
 docker run -d --rm --init --name "$box-bare" --hostname bare -p 127.0.0.1::22 -e KEY="$(<"$folder/key.pub")" alpine:3 sh -euc '
   apk add -q --no-cache bash openssh-server
   ssh-keygen -q -A

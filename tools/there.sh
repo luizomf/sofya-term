@@ -1,8 +1,8 @@
 #!/bin/bash
-# Puts the kits on what people have on a server, by a real ssh to containers that go away with this, as root and as somebody else: it
-# has to run there, go on when the ssh is over, and go away with the line that `install` says. Where it can't go nothing may be
-# left. `just test-kits` has kits.sh make them first; `tools/there.sh debian:13/amd64` is for one system alone.
-# Docker runs the other processor by an emulator, which may take: docker run --rm --privileged tonistiigi/binfmt --install amd64
+# Installs the kits on the systems that servers have, by a real ssh to containers, as root and as another user. Sofya has to run
+# there, go on after the ssh ends, and be gone after the command that `install` prints. Where it can't be installed, nothing may be
+# left. `just test-kits` makes the kits first. `tools/there.sh debian:13/amd64` only tests one system.
+# For the other processor Docker needs an emulator: docker run --rm --privileged tonistiigi/binfmt --install amd64
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $# -eq 0 ]]; then
@@ -18,9 +18,9 @@ clean() {
 }
 trap clean EXIT
 ssh-keygen -q -t ed25519 -N '' -C test -f "$folder/key"
-# The settings of whoever runs this, and the machines that they know, stay out of it.
+# With its own settings and known hosts, and none of yours.
 on() { /usr/bin/ssh -F "$folder/config" "$@"; }
-# The ssh that sofya finds. A slow one goes no further than the middle.
+# The ssh that sofya finds. While `is-slow` exists, it stops after about 1 MB.
 cat > "$folder/ssh" <<END
 #!/bin/bash
 [[ -e "$folder/is-slow" ]] || exec /usr/bin/ssh -F "$folder/config" "\$@"
@@ -33,7 +33,7 @@ export PATH=$folder:$PATH SOFYA_STATE_DIR=$folder/state SOFYA_KITS=$PWD/target/k
 mkdir -m 700 "$SOFYA_STATE_DIR"
 sofya() { target/debug/sofya-cli --host "$@" < /dev/null; }
 fail() { echo "$system, $user: $*" >&2; exit 1; }
-# Everything in the home there, but what an ssh leaves by itself.
+# All files in the home there, except those that a login leaves.
 home() { on "$1" 'cd && find . ! -name .bash_history ! -name .ash_history' | sort; }
 until_it() {
   for _ in {1..150}; do
@@ -43,7 +43,7 @@ until_it() {
   fail "it never came to this: $*"
 }
 
-# Users for whom it can't work, each for a reason. The kit has 2.3 MB, and what's in it 5.4.
+# Users whose homes only have so many MB. The kit has 2.3 MB, and its files 5.4.
 full=(full1 full3 full6)
 make() {
   # shellcheck disable=SC2016 # that's for the container
@@ -73,7 +73,7 @@ begin() {
   until_it on root true
 }
 
-# Whatever is wrong there, it says why, and all is as it was.
+# It has to say why it can't be installed, and leave everything as it was.
 refuses() {
   local before said
   before=$(home "$user")
@@ -103,7 +103,7 @@ works() {
   echo "  $user: it works, stays and goes away"
 }
 
-# The ssh ends in the middle, by what $2 does.
+# Installs, and ends the ssh in the middle with the command after $1.
 is_cut() {
   local before install
   before=$(home "$user")
@@ -120,8 +120,8 @@ is_cut() {
   echo "  $user: nothing is left when $1"
 }
 
-# Two bring one at the same time, and the first gives up: it takes the folders that it made, and the other is whole all the same.
-# Something else has their turn until both wait for it, or it would be by luck.
+# Two install at the same time, and the first gives up and removes the folders that it made. The second has to work all the same.
+# Something else holds the lock until both wait for it, so that this doesn't depend on luck.
 one_gives_up() {
   local before said first second
   before=$(home "$user" | grep -vx './\.local\(/bin\|/share\|/state\)\{0,1\}')
@@ -138,7 +138,7 @@ one_gives_up() {
   sofya "$user" install > "$folder/second" 2>&1 &
   second=$!
   until_it wait_there 2
-  # The oldest is of the first. Its shell hears of the end once what it waits for is over.
+  # The oldest `flock` is the one of the first. Its shell only handles the signal once that has ended.
   # shellcheck disable=SC2016 # that's for the container
   docker exec $box sh -c 'for one in $(ls -d /proc/[0-9]* | sort -t / -k 3 -n); do
     [ "$(tr "\0" " " < $one/cmdline)" = "flock 0 " ] || continue
@@ -162,7 +162,6 @@ one_gives_up() {
 
 for system; do
   echo "$system"
-  # Any small image tells.
   if ! docker run --rm --platform "linux/${system#*/}" alpine:3 true 2> /dev/null; then
     echo "  left out: Docker has no emulator for ${system#*/} here"
     continue
@@ -178,7 +177,7 @@ for system; do
   for user in "${full[@]}"; do refuses "full\|No space left"; done
   for user in root me; do
     is_cut "whoever sent it ends" pkill -9 -f "ssh -F $folder/config"
-    # An emulated one doesn't show whose it is, nor what waits there.
+    # The rest looks in the list of processes, which is of no use when they're emulated.
     [[ ${system#*/} == "$(docker version -f '{{.Server.Arch}}')" ]] || continue
     one_gives_up
     # shellcheck disable=SC2016 # that's for the container
@@ -187,7 +186,7 @@ for system; do
   done
   docker rm -f $box > /dev/null
   begin $box-closed --read-only --tmpfs /run/sshd --tmpfs /tmp
-  # For root the shell of Alpine doesn't know before it tries.
+  # For root, the shell of Alpine only notices when it tries to write.
   for user in root me; do refuses "write in\|Read-only"; done
   docker rm -f $box-closed > /dev/null
   docker rmi -f $box > /dev/null

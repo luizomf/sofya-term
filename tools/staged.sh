@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds both programs and puts all that a package has in its place, for rpm.sh and deb.sh: staged.sh FOLDER LICENSES, where
-# LICENSES is the folder where that system has those of a package.
+# Builds both programs and lays out all files of a package, for rpm.sh and deb.sh: staged.sh FOLDER LICENSES, where LICENSES is
+# the folder that the system has for the licenses of a package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }

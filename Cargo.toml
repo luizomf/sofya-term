@@ -15,8 +15,7 @@ block2 = "0.6.2"
 compact_str = { version = "0.10.0", features = ["serde"] }
 libc = "0.2.192"
 # Not on crates.io yet: the first revision that builds the released libghostty-vt 1.1.0.
-# A newer one may bring other code: its deps/libghostty-vt-third-party.json says what is linked, and the
-# notice of each is in licenses.
+# A newer one may link other code, whose notices have to go in licenses: see its deps/libghostty-vt-third-party.json.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "2ebb50d", default-features = false, features = ["kitty-graphics", "png", "vendored"] }
 memmap2 = "0.9.12"
 objc2 = "0.6.5"
@@ -38,11 +37,11 @@ sofya-responsible = { path = "responsible" }
 sofya-wayland = { path = "wayland" }
 sofya-wire = { path = "wire" }
 wgpu = { version = "31.0.1", default-features = false, features = ["metal", "std", "wgsl"] }
-# Without X11, where nothing here was ever tried.
+# Without X11, where Sofya was never tested.
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita", "wayland-dlopen"] }
 
-# The emulator as people have it. It checks all of a page for each line in a debug build, at 10 KB of output a second on Linux, and a
-# server that's busy with that hears nobody.
+# In a debug build the emulator checks a whole page for each line. On Linux that leaves 10 KB of output a second, and the busy
+# server answers nobody.
 [profile.dev.package.libghostty-vt-sys]
 debug = false
 

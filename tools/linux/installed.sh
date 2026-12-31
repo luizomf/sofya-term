@@ -1,11 +1,11 @@
 #!/bin/bash
-# Installs the package that comes in, uses it and removes it. For `packages.sh test`, in a container that goes away with it.
+# Installs the package from its input, uses it and removes it, in a container. For `packages.sh test`.
 set -euo pipefail
 cd /tmp
 cat > package
-as() { su - someone -c "$1"; } # each time a login of its own, which ends
+as() { su - someone -c "$1"; } # each time a login of its own
 quietly() { "$@" > quietly.txt 2>&1 || { cat quietly.txt; exit 1; }; }
-# Without what a package only recommends, or it would never show that something is missing.
+# Without recommended packages, so that a missing dependency shows.
 if command -v apt-get > /dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   mv package sofya.deb
@@ -38,20 +38,20 @@ as "sofya type -t $pane --enter --no-wait 'echo it-\$word'"
 said() { [[ $(as "sofya capture-pane -t $pane") == *it-stays* ]]; }
 until_it said
 echo "a session stays"
-# It says so before it looks for an ssh, which isn't here.
+# If the package had no kits, this would say so before it looks for an ssh, which isn't here.
 went=$(as 'sofya --host nowhere install' 2>&1) || true
 [[ $went != *"came without"* ]] || { echo "$went" >&2; exit 1; }
-# And what it would put on another machine runs, on one like this.
+# The kit for another machine runs.
 mkdir kit
 tar -xzf "/usr/share/sofya-term/kits/$(uname -m).tar.gz" -C kit
 kit/sofya --version
 kit/sofya-server --version
 
-# With no desktop it says what to do, and nothing of who built it.
+# Without a desktop it says what to do, in one line and without a source file.
 went=$(as sofya 2>&1) && exit 1
 [[ $went == *"sofya a "* && $went != *.rs:* && $went != *$'\n'* ]] || { echo "with no desktop: $went" >&2; exit 1; }
 
-# A desktop that nobody sees, and a driver that needs no GPU. The driver is what the package recommends.
+# An invisible desktop, and the recommended driver, which needs no GPU.
 fetch weston mesa-vulkan-drivers $ps
 mkdir -m 700 /tmp/desk
 chown someone /tmp/desk

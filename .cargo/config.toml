@@ -1,4 +1,4 @@
-# What cargo runs as a test goes by there: it gets an empty home, and on a Mac none of the files of whoever runs it.
+# Gives each test an empty home, and on a Mac keeps it out of your Desktop, Documents and Downloads.
 [target.'cfg(target_os = "linux")']
 runner = "tools/fence.sh"
 [target.'cfg(target_os = "macos")']

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Make target/deb/sofya-term_VERSION.deb with what is built on this machine, so for its release of Debian or Ubuntu and newer
-# ones. For all that are in support, packages.sh runs it on the oldest.
+# Makes target/deb/sofya-term_VERSION.deb, for the release of Debian or Ubuntu that this machine has, and newer ones. packages.sh
+# runs this on the oldest that is supported.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 folder=$PWD/target/deb
@@ -9,15 +9,15 @@ doc=/usr/share/doc/sofya-term
 rm -rf "$folder"
 tools/staged.sh "$staged" $doc
 mv "$staged$doc/LICENSE" "$staged$doc/copyright" # the name that it has there
-# What is linked says by itself which version it takes, as of when these were built. It reads the name in a file of theirs.
+# dpkg-shlibdeps finds the libraries that these need, with their versions. It wants a file with the name of the package.
 mkdir "$folder/debian"
 printf 'Source: sofya-term\n\nPackage: sofya-term\nArchitecture: any\n' > "$folder/debian/control"
 linked=$(cd "$folder" && dpkg-shlibdeps -O staged/usr/bin/*)
-# By when it was committed: a lower number than what is installed would be a step back.
+# When it was committed, so that a newer build has a higher number.
 when=$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)
 version=$(cargo pkgid -p sofya | sed 's/.*[#@]//')
 mkdir "$staged/DEBIAN"
-# Vulkan and Wayland aren't linked: they're looked for when it runs.
+# Vulkan and Wayland aren't linked but loaded when it runs, so dpkg-shlibdeps doesn't find them.
 cat > "$staged/DEBIAN/control" <<END
 Package: sofya-term
 Version: $version-$when

@@ -2,7 +2,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# What isn't macOS's builds elsewhere too. The tests of the others are programs that only a Mac has something for.
+# The crates for macOS alone are left out elsewhere: their tests do nothing there.
 crates := "--workspace" + if os() == "macos" { "" } else { " --exclude sofya-app --exclude sofya-canvas --exclude sofya-insert --exclude sofya-notify" }
 
 # What a push needs. Each line stands alone: run the one that failed until it passes.
@@ -20,7 +20,7 @@ fix:
 format:
     @cargo fmt --check -- -l || { echo "not formatted: run just fix"; exit 1; }
 
-# Without the advice to turn a lint off, which CLAUDE.md has a better answer to.
+# Leaves out Clippy's advice to turn a lint off: CLAUDE.md has a better one.
 [private]
 lint:
     @cargo clippy --quiet {{ crates }} --all-targets --locked -- -D warnings 2>&1 | sed '/= help: to override/d; /= help: for further/d'
@@ -33,13 +33,13 @@ python:
     @mkdir -p target
     @ty check --output-format concise . > target/ty.txt 2>&1 || { cat target/ty.txt; exit 1; }
 
-# ShellCheck doesn't read zsh, which gets its own look at the syntax.
+# ShellCheck can't read zsh, so zsh checks the syntax of those.
 [private]
 shell:
     @shellcheck --format gcc server/src/bashenv bench/*.sh cli/src/*.sh tools/*.sh tools/linux/*.sh .githooks/*
     @for file in bench/*.zsh; do zsh -n "$file" || exit; done
 
-# Among other things, that an action from outside is pinned by its commit, and that no job may do more than it has to.
+# Among other things, that actions are pinned by commit, and that no job has more permissions than it needs.
 [private]
 workflows:
     @actionlint
@@ -58,7 +58,7 @@ dependencies:
     @cargo about generate --workspace --locked --fail -o target/crates.txt tools/notices.hbs > target/about.txt 2>&1 || { cat target/about.txt; exit 1; }
     @cargo shear --locked > target/shear.txt 2>&1 || { cat target/shear.txt; exit 1; }
 
-# What a nightly or a release said to a server is never said in another way. `wire/src/lib.rs` has how something new goes in.
+# Once a nightly or a release has been out, its messages never change. `wire/src/lib.rs` says how to add one.
 [private]
 messages:
     @for tag in $(git tag --merged HEAD --list nightly 'v*'); do git diff --exit-code --diff-filter=a --stat "$tag" -- 'wire/tests/version*.bin' || { echo "$tag was installed with these messages as they were: put them back, and the new ones in a new version"; exit 1; }; done

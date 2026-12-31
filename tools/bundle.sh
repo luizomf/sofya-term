@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 command -v cargo-about > /dev/null || { echo "cargo-about isn't here: brew install cargo-about, or see docs/linux.md" >&2; exit 1; }
 tools/build.sh
 tools/kits.sh
-# Made beside the last one, which may be running, and takes its place when it's whole.
+# The last one may be running, so it's only replaced when this one is complete.
 app=target/new/Sofya.app
 rm -rf target/new
 mkdir -p $app/Contents/{MacOS,Resources}
@@ -13,13 +13,13 @@ cp target/release/sofya target/release/sofya-server $app/Contents/MacOS/
 cp -R target/kits $app/Contents/Resources/ # for other machines: see cli/src/bring.rs
 swift tools/icon.swift target/Sofya.iconset
 iconutil -c icns -o $app/Contents/Resources/Sofya.icns target/Sofya.iconset
-# Ours, and what the others ask to go with their code: a part of Rust itself is inside too.
+# Our license and those of all code inside, which includes a part of Rust itself.
 cp LICENSE $app/Contents/Resources/
 cp -R licenses $app/Contents/Resources/
 cargo about generate --workspace --locked --fail -o $app/Contents/Resources/licenses/crates.txt tools/notices.hbs
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" $app/Contents/Resources/licenses/rust.html
-# macOS asks the user, in the name of the app, before a program inside it gets to these. Without a
-# text here it kills the program, or refuses, and never asks.
+# Before a program in Sofya gets to these, macOS asks the user, with this text. Without one it refuses or kills the program, and
+# never asks.
 wishes() {
   while read -r key wish; do
     echo "  <key>NS${key}UsageDescription</key><string>A program running in Sofya would like to $wish.</string>"
@@ -37,8 +37,7 @@ SpeechRecognition turn speech into text
 END
 }
 id=io.github.luizomf.sofya-term
-# By when it was committed, as in rpm.sh. macOS takes two apps with the same number for one, and shows the icon of the first in
-# notifications.
+# When it was committed, as in rpm.sh. If two builds have the same number, notifications show the icon of the first.
 when=$(git log -1 --format=%ct 2> /dev/null || date +%s)
 cat > $app/Contents/Info.plist <<END
 <?xml version="1.0" encoding="UTF-8"?>
@@ -65,11 +64,9 @@ if grep -raqF "$HOME" $app; then
   echo "the path of your home is in the app: does RUSTFLAGS or a Cargo config replace the flag in build.sh?" >&2
   exit 1
 fi
-# For everybody to read, whatever the modes are here.
 chmod -R u=rwX,go=rX $app
-# Without a certificate: enough for the Mac that made it. sign.sh gives it the one that a release has.
-# The server goes by the app's identifier here. Signed with a certificate it gets one of its own, with
-# `.sofya-server` at the end. macOS ties what the user allowed to it, so neither should change.
+# Without a certificate, which is enough for this Mac. sign.sh signs a release. macOS ties what the user allowed to the identifier,
+# so none should change: here the server has the app's, and in a release its own, with `.sofya-server` at the end.
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
 rm -rf target/Sofya.app

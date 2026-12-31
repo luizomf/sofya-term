@@ -5,7 +5,7 @@ Release: %{when}%{?dist}
 Summary: A terminal that stays when its window closes
 License: MIT
 URL: https://github.com/luizomf/sofya-term
-# Vulkan has no name that rpm would find in the program: it's looked for when it runs, as Wayland's is.
+# Vulkan and Wayland aren't linked but loaded when it runs, so rpm doesn't find them.
 Requires: vulkan-loader, libwayland-client, libxkbcommon, fontconfig
 Recommends: mesa-vulkan-drivers, xdg-utils, pipewire-utils, google-noto-color-emoji-fonts, (kdialog or zenity)
 

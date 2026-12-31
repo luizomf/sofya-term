@@ -1,8 +1,8 @@
-# Where packages.sh makes the packages: the oldest release that they're for, with what the build takes.
+# Where packages.sh makes the packages: the oldest supported release, with what the build needs.
 FROM ubuntu:22.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates curl dpkg-dev file gcc git libpango1.0-dev rpm xz-utils && rm -rf /var/lib/apt/lists
-# What comes from outside is what it was when it was chosen. A new version brings its sums, one for each processor.
+# Downloads are checked against these checksums, one for each processor. A new version needs new ones.
 RUN case $(uname -m) in \
     x86_64) sum=1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026 ;; \
     aarch64) sum=9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8 ;; \

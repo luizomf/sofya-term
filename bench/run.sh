@@ -5,8 +5,8 @@
 # window in front, of the same size whichever it is; leave the machine alone meanwhile.
 # ONLY=film takes a minute and a half. What a film costs moves by a tenth from run to run, so
 # compare in turns: ONLY=film bench/run.sh sofya ghostty ghostty sofya sofya ghostty
-# Two programs of yours, both optional. FILM is a command that draws in full color, 30 frames a
-# second, for over a minute. TERMBENCH is the path to termbench, whose insides scenes.py knows.
+# Two optional programs: FILM is a command that draws in full color, 30 frames a second, for over a minute. TERMBENCH is the path
+# to termbench, which scenes.py runs.
 set -euo pipefail
 [[ -z ${TMUX:-} ]] || { echo "not inside tmux: it would be measured too" >&2; exit 1; }
 cd "$(dirname "$0")/.."
