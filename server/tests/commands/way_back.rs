@@ -152,6 +152,21 @@ fn whoever_tries_every_process_is_heard_no_more() {
     assert_eq!(place.known(), known);
 }
 
+/// An agent whose way back was refused still says that it's over, perhaps when it's no longer in front. That is no guess
+/// at who is there, and it changes nothing anyway.
+#[test]
+fn one_that_only_says_that_it_is_over_is_never_too_many() {
+    let place = Place::new("reported-over");
+    let mut hand = place.go();
+    hand.ask(&Request::Text("clear; pi\r".into()));
+    place.see("pi is here");
+    for _ in 0..20 {
+        hand.ask(&Request::Text("foreign-end\r".into()));
+    }
+    place.say(&mut hand, "hello");
+    place.until("it was heard no more", |place| place.known().is_some());
+}
+
 /// The shell is in front at its prompt, and what it left running behind has the token. A word about the shell would stay
 /// through every command, since the shell never ends before its window does.
 #[test]

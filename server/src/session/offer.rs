@@ -88,7 +88,8 @@ impl Session<'_> {
         let Some(process) = Pid::from_raw(report.process).filter(|_| report.time >= self.reported) else { return };
         let is_in_front = self.runs_in_front(process);
         if !is_in_front && !self.talk.is_of(process) {
-            self.strangers = self.strangers.saturating_add(1);
+            // One that only says that it's over may be an agent that has just left, and changes nothing.
+            self.strangers = self.strangers.saturating_add(u8::from(report.way.is_some()));
             if self.strangers >= resume::STRANGERS {
                 self.token = None;
             }

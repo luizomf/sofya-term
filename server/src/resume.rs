@@ -20,7 +20,7 @@ pub const NUMBER: &[u8] = b"7577;";
 pub const LONGEST: usize = 4096;
 /// How far its time may be from now, in seconds. So one that was recorded is soon worth nothing.
 const WINDOW: u64 = 60;
-/// How many may name a process that isn't in front before none is read any more, until the next start. Whoever has the
+/// How many may give a way back for a process that isn't in front before none is read any more, until the next start. Whoever has the
 /// token and still has to try who is in front got it far from here, as by an `ssh` that sends its variables along, and
 /// there are few enough processes to try them all.
 pub const STRANGERS: u8 = 16;
