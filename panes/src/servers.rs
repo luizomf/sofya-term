@@ -16,7 +16,7 @@ use rustix::{
     io::Errno,
     process::{Pid, Signal, kill_process},
 };
-use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, Until, pack};
+use sofya_wire::{Activity, COMMANDS, Details, Inbox, REPORTED, Reply, Request, Status, pack};
 
 use crate::{List, Pane, Running, files, own_program};
 
@@ -291,20 +291,6 @@ impl List {
             Reply::Reported { printed, .. } => Some(printed),
             _ => None,
         })
-    }
-
-    /// How many times somebody gave its shell an Enter. None as in `details`.
-    pub(crate) fn enters_within(&self, pane: u32, patience: Duration) -> io::Result<Option<u64>> {
-        if self.version(pane)?.is_none_or(|version| version < COMMANDS) {
-            return Ok(None);
-        }
-        // No text is always there, so this waits for nothing.
-        let enters = self.ask(pane, &Request::Wait(Until::Text(String::new())), patience, |reply| match reply {
-            Reply::Waited { turn, .. } => Some(Some(turn)),
-            Reply::Failed(_) => Some(None),
-            _ => None,
-        })?;
-        Ok(enters.flatten())
     }
 
     /// The first reply that answers this request. None if there's no server, if it doesn't understand, or if it ends.

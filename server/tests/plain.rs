@@ -16,7 +16,7 @@ use std::{
 };
 
 use sofya_panes::{List, Pane, Start, last};
-use sofya_wire::{Colors, Request, Rgb, Size, VERSIONS, pack};
+use sofya_wire::{Action, Colors, Key, Request, Rgb, Size, VERSIONS, pack};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -266,28 +266,44 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane).unwrap());
 }
 
-/// On a busy machine, what a shell runs before its first prompt may take longer than anybody would guess.
+/// A shell runs a command for a key that its user chose, or for an Enter that Sofya took for a line break. So no Enter
+/// doesn't mean that nobody gave it something to do.
 #[test]
-fn a_shell_that_takes_long_to_start_goes_unless_somebody_gave_it_something() {
-    let home = Home::new("slow");
-    fs::write(home.path.join(".profile"), "touch began; sleep 4.5\n").unwrap();
-    let begin = |name: &str| {
-        let (automatic, folder) = (Some(name.into()), Some(home.path.clone()));
-        let pane = Pane { session: name.into(), automatic, folder, ..Pane::default() };
+fn a_shell_that_works_with_no_enter_stays() {
+    let key = |code: &str, letter: char, ctrl: bool| {
+        let (action, text) = (Action::Press, (!ctrl).then(|| letter.to_string()));
+        Request::Key(Key { code: code.into(), action, shift: false, ctrl, alt: false, plain: Some(letter), text })
+    };
+    let enter = Key {
+        code: "Enter".into(),
+        action: Action::Press,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        plain: None,
+        text: None,
+    };
+    let a_key = vec![key("KeyG", 'g', true)];
+    let line = "touch began; sleep 2; echo ";
+    let mut after_a_backslash: Vec<Request> = line.chars().map(|letter| Request::Text(letter.into())).collect();
+    after_a_backslash.extend([key("Backslash", '\\', false), key("Backslash", '\\', false), Request::Key(enter)]);
+    for (name, typed) in [("key", a_key), ("backslash", after_a_backslash)] {
+        let home = Home::new(name);
+        fs::write(home.path.join(".profile"), "bind -x '\"\\C-g\": \"touch began; sleep 2\"'\n").unwrap();
+        let (automatic, folder) = (Some("docs".into()), Some(home.path.clone()));
+        let pane = Pane { session: "docs".into(), automatic, folder, ..Pane::default() };
         let pane = home.list.add(|_| Ok::<_, Error>(pane)).unwrap();
         home.start(&pane, &[], "/bin/bash");
         let window = home.show(pane.number);
+        home.until_it_waits(pane.number);
+        thread::sleep(Duration::from_secs(4)); // by now it's no new shell
+        for request in &typed {
+            say(&window, request);
+        }
         until(|| home.path.join("began").exists());
-        fs::remove_file(home.path.join("began")).unwrap();
-        (pane.number, window)
-    };
-    let (pane, window) = begin("docs");
-    leave(window);
-    assert!(home.list.close(pane, true, || false).unwrap() && !home.list.has(pane).unwrap());
-    let (pane, window) = begin("docs");
-    say(&window, &Request::Text("echo hello\r".into()));
-    leave(window);
-    assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "it has something to do");
+        leave(window);
+        assert!(!home.list.close(pane.number, true, || false).unwrap() && home.is_awake(pane.number), "{name}");
+    }
 }
 
 /// The helpers of some prompts run like this.

@@ -31,7 +31,7 @@ const MOMENT: Duration = Duration::from_millis(5);
 /// Between two checks of a shell, since one that runs many programs in a row has none for an instant.
 const PAUSE: Duration = Duration::from_millis(40);
 
-/// How long a shell may take until its first prompt, if its server can't say whether anybody gave it something to do.
+/// How long a shell may take until its first prompt.
 const TO_START: Duration = Duration::from_secs(3);
 
 /// Between two checks of a pane whose tab was closed, while it may end soon.
@@ -149,15 +149,15 @@ impl List {
     /// a tab was closed, its window and the server may need a moment. This stops when the pane has a tab again, in any
     /// app, or when the caller `gives_up`.
     ///
-    /// Until somebody gives a shell an Enter, all that it runs is of its startup files. If that takes longer than
-    /// `SLOWEST`, the shell stays. The server of an older version, or one that has yet to answer, doesn't say whether
-    /// there was one, and then the shell's age has to do.
+    /// Only its age says whether a shell is new, since it isn't known whether its user has typed something. A command
+    /// of theirs that ends within that time goes with the tab. And if the machine is so busy that the first prompt
+    /// comes later, the shell stays.
     ///
     ///  # Errors
     ///  As above.
     pub fn close(&self, number: u32, asleep_too: bool, gives_up: impl Fn() -> bool) -> io::Result<bool> {
         let late = Instant::now() + SLOWEST;
-        let (mut had_shell, mut waits, mut is_unused) = (!asleep_too, true, None);
+        let (mut had_shell, mut waits) = (!asleep_too, true);
         while self.may_end(number)? {
             // If it had a shell and is asleep now, somebody put it to sleep.
             if if had_shell { self.end_plain(number)? } else { self.close_plain(number)? } {
@@ -166,13 +166,8 @@ impl List {
             let waited = waits;
             let server = self.process(number)?;
             had_shell |= server.map_or(Ok(None), sofya_kernel::child)?.is_some();
-            // Its last answer holds while it's too slow for another. To wait for one would take so long that a command
-            // which ran when the tab was closed could be over by the next look.
-            if let Ok(Some(enters)) = self.enters_within(number, AGAIN) {
-                is_unused = Some(enters == 0);
-            }
             // If its server is gone, nothing will start.
-            let starts = !had_shell || server.is_some() && is_unused.unwrap_or_else(|| self.is_new(number));
+            let starts = !had_shell || server.is_some() && self.is_new(number);
             // Only if its shell has nothing to do. One that was busy when its tab was closed stays, whatever it does
             // later.
             let leaves =
