@@ -124,7 +124,8 @@ tmux keeps your shells, and Ghostty draws them. Sofya does both jobs, so it take
 the other, keep them. It has ideas from five programs that I like, and each does a lot that Sofya doesn't:
 
 - **[tmux](https://github.com/tmux/tmux)** gave it sessions, windows, `Ctrl+B`, the names of the commands, and some fifteen years of
-  my life. The ideas are theirs. The code was written from nothing, so the bugs are ours.
+  my life. The ideas are theirs, after [GNU screen](https://www.gnu.org/software/screen/), which did it first, in 1987. The code was written
+  from nothing, so the bugs are ours.
 - **[Ghostty](https://ghostty.org)** is [the engine](https://lib.ghostty.org/vt/) that runs inside. It has splits, hundreds of
   themes, and many more people testing it.
 - **[Rex](https://superlogical.com/rex)**, by the people behind Ghostty, gave it the agent that comes back in its window, and
@@ -136,12 +137,12 @@ the other, keep them. It has ideas from five programs that I like, and each does
   [Gabriel Albuquerque Alencar](https://github.com/Gaalbu), [Francisco Juan](https://github.com/Juan-Severiano),
   [Jay](https://github.com/jay23606) and [MayurK-cmd](https://github.com/MayurK-cmd) wrote parts of it.
 
-Thank you, all five, and tmux most of all.
+Thank you, all five, and tmux most of all. Many more people have work in here: [thanks to them too](docs/thanks.md).
 
 ## More
 
 [Using Sofya](docs/using.md) · [agents](docs/agents.md) · [on Linux](docs/linux.md) · [settings](docs/settings.md) · [permissions](docs/permissions.md) ·
-[how it works, and why](docs/design.md) · [building and testing](docs/developing.md) · [a security problem](SECURITY.md)
+[how it works, and why](docs/design.md) · [building and testing](docs/developing.md) · [thanks](docs/thanks.md) · [a security problem](SECURITY.md)
 
 MIT License, © 2026 Luiz Otávio Miranda. Code that came from another project says so where it is, and [`licenses`](licenses) has
 the notices.
