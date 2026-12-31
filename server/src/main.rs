@@ -5,6 +5,7 @@
 mod client;
 mod conversation;
 mod draft;
+mod erases;
 mod fit;
 mod hands;
 mod history;

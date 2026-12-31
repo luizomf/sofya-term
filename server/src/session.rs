@@ -64,6 +64,7 @@ use crate::{
     client::{Client, Errand},
     conversation::Talk,
     draft::Draft,
+    erases::Erases,
     fit::Fit,
     hands::Hands,
     image_files::ImageFiles,
@@ -635,6 +636,7 @@ struct Session<'a> {
     /// nothing in another process.
     so: (Instant, u64),
     image_files: ImageFiles,
+    erases: Erases,
     linger: Linger,
     parsing: Duration,
     stale: bool,
@@ -744,6 +746,7 @@ impl<'a> Session<'a> {
             next_details: now,
             so: (now, commands::since_1970(SystemTime::now())),
             image_files: ImageFiles::default(),
+            erases: Erases::default(),
             linger: Linger::default(),
             parsing: Duration::ZERO,
             stale: true,
@@ -970,11 +973,7 @@ impl<'a> Session<'a> {
                     self.note_words(words, is_still);
                     let words = if is_still { self.give_back(Some(words))? } else { words.into() };
                     let words = self.put_at_the_left(words);
-                    let mut bytes = &*words;
-                    while !bytes.is_empty() {
-                        bytes = self.image_files.write(&mut self.terminal, bytes)?;
-                        self.hear(arrived)?;
-                    }
+                    self.take_in(&words, arrived)?;
                     self.bring_title_back()?;
                     self.drop_images()?;
                     last = Instant::now();
@@ -1018,6 +1017,23 @@ impl<'a> Session<'a> {
         self.note_askers()?;
         self.note_taken()?;
         Ok(true)
+    }
+
+    /// Gives the output to the terminal, and hears what it tells before what comes after that.
+    fn take_in(&mut self, output: &[u8], now: Instant) -> Outcome<()> {
+        let mut left = output;
+        while !left.is_empty() {
+            let (mut bytes, erase, rest) = self.erases.split(left);
+            while !bytes.is_empty() {
+                bytes = self.image_files.write(&mut self.terminal, bytes)?;
+                self.hear(now)?;
+            }
+            if let Some(erase) = erase {
+                self.follow_erase(erase)?;
+            }
+            left = rest;
+        }
+        Ok(())
     }
 
     /// Drops a title that was set in the alternate screen once that ends, and brings back the one before. Many shells

@@ -21,6 +21,7 @@ use crate::{
     Outcome,
     client::{Client, Errand},
     draft::{self, Draft, Shown},
+    erases::Erase,
     hands::Hands,
     history::bash_changes,
     keys::{encode, gives},
@@ -165,6 +166,20 @@ impl Session<'_> {
                 }
             }
             Mark::Prompt | Mark::Rest => {}
+        }
+        Ok(())
+    }
+
+    /// The output of a command begins again where it cleared the screen. A shell that draws its prompt erases too, and
+    /// then none runs.
+    pub(super) fn follow_erase(&mut self, erase: Erase) -> Outcome<()> {
+        let is_output = self.output.from.is_some() && self.output.to.is_none();
+        if !is_output || self.terminal.active_screen()? == Screen::Alternate {
+            return Ok(());
+        }
+        if erase == Erase::All || [self.terminal.cursor_x()?, self.terminal.cursor_y()?] == [0, 0] {
+            words::begin_again(&self.terminal, &mut self.output.from)?;
+            words::begin_again(&self.terminal, &mut self.given)?;
         }
         Ok(())
     }

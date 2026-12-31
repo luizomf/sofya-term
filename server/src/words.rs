@@ -37,6 +37,16 @@ pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'stati
     terminal.track_grid_ref(Point::Active(at)).map(Some)
 }
 
+/// Moves a reference to the top of the screen, which was just erased: the text it was beside is gone, and what comes now
+/// begins there. One that has scrolled away stays, with all that was printed since.
+pub fn begin_again(terminal: &Terminal<'static>, reference: &mut Option<TrackedGridRef<'static>>) -> Result<()> {
+    let row = reference.as_ref().map(|reference| reference.point(Space::Screen)).transpose()?.flatten();
+    if row.is_some_and(|at| at.y >= first_row(terminal).unwrap_or(0)) {
+        *reference = Some(terminal.track_grid_ref(Point::Active(Coordinate { x: 0, y: 0 }))?);
+    }
+    Ok(())
+}
+
 /// Where the cursor is. After a letter in the last column the terminal keeps it over that letter, and this gives the
 /// cell after it.
 fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
@@ -119,8 +129,8 @@ fn since(
     // A reference to a line that is gone leads to the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
     let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
-    // A `clear` moves the cursor above the reference, which stays where it was. Everything on the screen came after
-    // that.
+    // A program may go above the reference and write there, without erasing the screen first. Everything on the screen
+    // may be its own.
     let start = if end.y < start.y { Coordinate { x: 0, y: end.y.min(first_row(terminal)?) } } else { start };
     up_to(terminal, start, end)
 }
