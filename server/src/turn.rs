@@ -245,9 +245,10 @@ impl Turn {
                 // An empty line, or one that was dropped, marks no beginning, and no command typed it.
                 self.has_text &= self.stage != Stage::Prompt || self.hasty;
                 // At a prompt where nobody gave it anything, bash repeats the last code, or gives the one of its
-                // startup files.
+                // startup files. An end that is said twice, as by marks of the user's besides ours, is still that end.
                 let is_first = self.stage == Stage::Unmarked && self.number == 0;
-                let code = code.filter(|_| self.stage != Stage::Prompt && !is_first);
+                let is_again = code.is_some_and(|code| self.stop == Some(Stop::Ended(code)));
+                let code = code.filter(|_| is_again || self.stage != Stage::Prompt && !is_first);
                 self.stage = Stage::Over;
                 self.reported = !self.reports.is_empty();
                 self.reports.clear(); // that program isn't in front any more
@@ -862,6 +863,24 @@ mod tests {
         turn.enter(true, now);
         turn.mark(Mark::End(Some(2)), now); // a syntax error
         assert_eq!(verdict(&turn, now, now), stopped(Stop::Ended(2)));
+    }
+
+    /// As with marks of its user's besides ours: each says the same end, one after the other.
+    #[test]
+    fn an_end_that_is_said_twice_keeps_its_code() {
+        for runs in [Runs::MarkedShell, Runs::MarkedBash, Runs::Shell] {
+            let (mut turn, mut now) = turn(runs);
+            for code in [0, 7] {
+                turn.enter(true, now);
+                turn.mark(Mark::Output, now);
+                for _ in 0..2 {
+                    turn.mark(Mark::End(Some(code)), now);
+                    turn.mark(Mark::Prompt, now);
+                }
+                now += 2 * DOUBT;
+                assert_eq!(verdict(&turn, now, now), stopped(Stop::Ended(code)), "{runs:?}");
+            }
+        }
     }
 
     #[test]
