@@ -7,20 +7,47 @@
 
 # Sofya Term
 
-A terminal for macOS, and more recently Linux, that keeps your shells running when you close its window.
+A terminal for macOS, and more recently Linux, made to work with AI agents. Close the window, and they keep going.
 
-I lived in tmux for years, and I still like it. But tmux is a second terminal between your program and the window, and
-things get lost there: images, some keys, a search over the whole scrollback. In Sofya each shell runs in a server of its
-own, and the window only draws it. Close the window in the middle of a build, open it again, and the build is
-still going. Sessions, windows and `Ctrl+B` come from tmux. The emulator inside is Ghostty's.
+An agent works for an hour. Meanwhile you close its tab, forget where another one was, or restart the computer. In Sofya each shell
+runs in a server of its own, and the window only draws it: close it in the middle of the work, open it again, and the work is still going.
+It calls you when an agent needs you, and an agent can use its windows as you do.
 
-I started it on December 26, 2026. I direct, Claude writes the code, and it's the terminal I work in. Expect rough edges.
-It's open source, under the MIT license.
+I started it on December 26, 2026, and agents have worked in it since that day. I direct, Claude writes the code, and it's the terminal I
+work in. Expect rough edges. It's open source, under the MIT license.
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/pictures/work-phone.webp">
   <img src="docs/pictures/work.webp" alt="An editor in the first of three tabs. A panel lists the windows of three machines, and a yellow dot marks the one where Claude Code waits for an answer.">
 </picture>
+
+## With agents
+
+**You see all of them at once.** `Cmd+P` lists every window, on this machine and the others where you work, with a sign beside it: a ring that turns while an agent
+works, a green check when it has answered, a yellow dot when it needs you. If you're somewhere else, [Sofya calls
+you](docs/agents.md#when-an-agent-needs-you), and `Cmd+J` goes to the next one that waits.
+
+**They go on without the window.** Close the tab, or quit and press Enter when Sofya asks: they keep working. An agent on another machine
+goes on when the network drops or your laptop sleeps.
+
+**The conversation comes back.** A restart of the computer ends whatever ran, and agents too. Go to the window where Claude Code was: the
+command that resumes that conversation is already typed, and Enter runs it.
+
+**An agent can use another window.** It types a command there, waits for the end and reads the output, while you go on in yours:
+
+```sh
+pane=$(sofya new-window -dP -F '#{pane_id}')   # a window out of sight: %17
+sofya type -t $pane --enter 'just test'        # types it, waits, and prints: ended 1
+sofya capture-pane -t $pane --output           # what the tests said
+```
+
+The commands have tmux's names, which agents already know. Send yours to [the page for agents](docs/agents.md#for-the-agent). bash needs
+[two lines in your `~/.bashrc`](docs/agents.md#bash) for this, zsh and fish 4 nothing.
+
+Claude Code has all of it today, with nothing to set up. Any other agent goes on without the window and can use the others. The signs and
+the calls work with every program that [says how it's doing](docs/agents.md#any-other-agent), and only Claude Code's conversation comes back so far.
+
+![Claude Code in a tab of another machine, asking whether it may edit a file](docs/pictures/agent.webp)
 
 ## Afraid of the terminal?
 
@@ -28,22 +55,15 @@ Maybe an agent sent you here, and you never asked for a terminal. Sofya is for y
 
 - **Closed it by accident?** What was running still is, and `Shift+Cmd+T` brings the tab back, output and all. If nothing was running, you get a new
   shell in the same folder.
-- **It finished, or it needs you?** Sofya calls you: a notification, and a mark on the tab. Claude Code works with
-  this today, and so does any program that [says how it's doing](docs/agents.md#when-an-agent-needs-you).
+- **Your agent finished, or needs you?** Sofya calls you: a notification, and a mark on the tab. That's Claude Code today, and any other
+  that [says how it's doing](docs/agents.md#any-other-agent).
 - **Lost?** `Cmd+P` lists all that you have open, by name. Type a few letters and press Enter.
 
 ## Used to it?
 
-**Agents can drive it.** A script or an agent types in another window, waits for the command to end, and reads the output:
-
-```sh
-pane=$(sofya new-window -dP -F '#{pane_id}')   # a window out of sight: %17
-sofya type -t $pane --enter 'just test'        # types it, waits, prints: ended 1, and fails as it did
-sofya capture-pane -t $pane --output           # what the tests said
-```
-
-bash needs [two lines in your `~/.bashrc`](docs/agents.md#bash) for it, zsh and fish 4 nothing. The commands have tmux's names, which agents
-already know.
+I lived in tmux for years, and I still like it. But tmux is a second terminal between your program and the window, and
+things get lost there: images, some keys, a search over the whole scrollback. Here there's only one. Sessions, windows and `Ctrl+B` come
+from tmux, and the emulator inside is Ghostty's.
 
 **Tabs can be other machines.** `ssh studio`, type `sofya` there, and the tab belongs to `studio`. It's one big tmux, whichever
 machine you're on. Drop a file on the tab and it goes there. `Cmd`+click on its `localhost:5173` and the page opens here. If the
@@ -52,9 +72,10 @@ network drops, what runs there goes on. All it takes is your `ssh` key: if a Lin
 **Any terminal shows your windows.** From a phone, or somebody else's machine, `ssh` home and type `sofya a`: the window opens
 [right there](docs/using.md#in-any-other-terminal), as with `tmux attach`.
 
-**Claude Code comes back.** After a restart, go to its window: the command that resumes the conversation is already typed.
+**Programs can draw images.** This is `kitten icat`, which comes with [kitty](https://sw.kovidgoyal.net/kitty/kittens/icat/). Any program that
+uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 
-![Claude Code in a tab of another machine, asking whether it may edit a file](docs/pictures/agent.webp)
+![A sunset over hills and firs, drawn in the terminal by kitten icat, between one prompt and the next](docs/pictures/images.webp)
 
 ## Install
 
@@ -119,7 +140,7 @@ Thank you, all five, and tmux most of all.
 
 ## More
 
-[Using Sofya](docs/using.md) · [on Linux](docs/linux.md) · [settings](docs/settings.md) · [permissions](docs/permissions.md) ·
+[Using Sofya](docs/using.md) · [agents](docs/agents.md) · [on Linux](docs/linux.md) · [settings](docs/settings.md) · [permissions](docs/permissions.md) ·
 [how it works, and why](docs/design.md) · [building and testing](docs/developing.md) · [a security problem](SECURITY.md)
 
 MIT License, © 2026 Luiz Otávio Miranda. Code that came from another project says so where it is, and [`licenses`](licenses) has
