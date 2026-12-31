@@ -28,6 +28,10 @@ echo "claude is here"
 while read -r line; do
   case $line in
     quit) leave 0 ;;
+    tool)
+      SPEAKS_FOR=$$ pi # what it runs has its environment
+      echo "answer to $line"
+      ;;
     /clear)
       number=$((number + 1)) prompted=null
       id=$(id $number)

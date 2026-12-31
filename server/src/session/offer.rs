@@ -7,7 +7,7 @@ use rustix::{
     process::{Pid, getpgid, test_kill_process},
     termios::{LocalModes, tcgetattr, tcgetpgrp},
 };
-use sofya_panes::Conversation;
+use sofya_panes::{Conversation, Running};
 
 use super::{Giver, Line, Session, commands::since_1970};
 use crate::{
@@ -75,9 +75,16 @@ impl Session<'_> {
     ///
     /// Only what was started here can sign a report, but any of that can, so this trusts no more of it than it needs.
     /// See `resume` for what is true to the token, and `Conversation::reported` for what is taken from the command.
+    ///
+    /// While an agent that tells by its files is in front, none counts: that agent never reports, and whatever it runs
+    /// has the token and could name it.
     pub(super) fn hear_way_back(&mut self, body: &[u8]) {
         let now = since_1970(SystemTime::now()) / 1000;
         let Some(report) = self.token.as_ref().and_then(|token| resume::read(body, token, now)) else { return };
+        let tells_by_files = |front: Pid| Running::of(front.as_raw_nonzero().get().unsigned_abs()).is_some();
+        if tcgetpgrp(&self.pty).is_ok_and(tells_by_files) {
+            return;
+        }
         let Some(process) = Pid::from_raw(report.process).filter(|_| report.time >= self.reported) else { return };
         let is_in_front = self.runs_in_front(process);
         if !is_in_front && !self.talk.is_of(process) {

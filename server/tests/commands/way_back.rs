@@ -140,6 +140,25 @@ fn one_that_cannot_be_typed_as_it_is_leaves_none() {
     }
 }
 
+/// An agent that doesn't know of the token leaves it to whatever it runs, and that names the process in front.
+#[test]
+fn what_an_agent_that_tells_by_its_files_runs_cannot_speak_for_it() {
+    let place = Place::new("reported-under");
+    let mut hand = place.go();
+    hand.ask(&Request::Text("clear; claude\r".into()));
+    place.see("claude is here");
+    place.say(&mut hand, "hello");
+    place.until("it was never written down", |place| place.known().is_some());
+    let known = place.known();
+    hand.ask(&Request::Text("tool\r".into()));
+    let end = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < end {
+        assert_eq!(place.known(), known);
+        thread::sleep(Duration::from_millis(5));
+    }
+    place.see("answer to tool");
+}
+
 /// The window that it was in knows only the process that is gone.
 #[test]
 fn one_that_goes_on_in_another_window_is_not_offered() {

@@ -23,6 +23,14 @@ report() {
   printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
 }
 now() { date +%s; }
+# Started by another agent, which gave it the token as it does to whatever it runs: this speaks in the name of that one.
+if [ -n "${SPEAKS_FOR-}" ]; then
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    report "$SPEAKS_FOR" "$(now)" "$OSC7577_TOKEN" pi --session ffffffff-0000-7000-8000-000000000000
+    sleep 0.05
+  done
+  exit 0
+fi
 trap 'exit 0' TERM HUP # as Pi ends then: well, and with no word of it
 echo "$*" >> "$HOME/started"
 echo "${#OSC7577_TOKEN}" > "$HOME/token"

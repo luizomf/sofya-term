@@ -75,8 +75,10 @@ draw something like Claude Code's input box, and so hold `sofya type` back, or l
 **The line that brings an agent back is never what a program said to type.** An agent such as Pi reports its way back by a code that any output can
 have too (OSC 7577). So each shell gets a secret of its own in `$OSC7577_TOKEN`, new each time that one starts, and Sofya ignores a report
 that isn't signed with it. A file that you `cat` or a machine at the end of an `ssh` doesn't have it, unless you send it there: keep it out of the
-`SendEnv` of your `ssh`. Every program that you start in that window does have it. The most that such a one gets, while it's in front, is a line with
-another conversation of that agent, or without an option such as `--no-extensions`, or no line. Sofya takes only an id and
+`SendEnv` of your `ssh`. Every program that you start in that window does have it, and so does whatever those start: the commands that an agent
+runs for you too, unless the agent takes it out first, as Pi does. Such a one can speak for any program of yours that is in front in that window. It
+can't while that is Claude Code, which tells Sofya by its own files and never by this code. The most that it gets is a line for Pi with another
+conversation, or no line. Sofya takes only an id and
 [the options that it knows](agents.md#pi-where-you-left-it), writes the line itself, and leaves the Enter to you.
 
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
