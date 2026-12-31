@@ -108,7 +108,7 @@ When a window sleeps or ends, or you close its tab, you go to the last window yo
 machine, unless [another terminal](#in-any-other-terminal) shows it. `Ctrl+B` `x` and `&` ask first if something runs there. The commands don't ask.
 
 `Ctrl+B` `l` and `L` wake nothing, and say so when there's nothing awake to go back to. A window wakes when you go to it by its number, `n` or `p`,
-a click, the panel or `sofya attach`.
+a click, the panel or `sofya attach`, and when `sofya type` types in it.
 
 `Ctrl+B` `d` leaves the session running and gives you back the prompt where you typed `sofya`. When the shell of that prompt ends, the tab
 closes, as after a tmux that you left. The panel still has the session.

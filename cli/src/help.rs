@@ -32,9 +32,10 @@ There are no conditions.";
 
 const BEGINS: &str = "\
 Without a COMMAND, -d leaves the window asleep until somebody uses it. A window
-with a COMMAND closes when that ends well, and what it printed goes with it:
-wait-window says how it ended, for a day. To read the output too, leave the
-COMMAND out, and type --enter it there. One that fails stays, to be read.
+with a COMMAND closes when that ends well, and what it printed goes with it. The
+exit code is kept for a day after that, and wait-window says it. To read the
+output too, leave the COMMAND out, and type --enter it there. One that fails
+stays, to be read.
 A program in a window here that has no terminal to type in shows the new one to
 nobody, even without -d. Few variables go with it: -e adds one.";
 

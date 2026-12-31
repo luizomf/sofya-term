@@ -1,4 +1,4 @@
-sofya type -t WINDOW [OPTIONS] [TEXT...]
+sofya type -t WINDOW [--enter [--text WORDS]] [OPTIONS] [TEXT...]
 
   -t WINDOW             where to type; one that sleeps wakes for it
   --enter               press Enter after the text, and wait until it's done
@@ -50,8 +50,8 @@ back once your message is sent.
 ---
 sofya wait-window -t WINDOW [OPTIONS]
 
-  -t WINDOW             which one; its %17 says how a command ended even after
-                        the window is gone, for a day
+  -t WINDOW             which one. For a day after it's gone, its %17 still says
+                        how its command ended, with the exit code
   --text WORDS          wait until it prints WORDS. If it did since the last
                         Enter there, that's found at once
   --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
@@ -123,8 +123,9 @@ also neww
   -P                    print which one it is, as notes:2
   -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
   -t SESSION            where it opens; without it, the session where you type
-                        this. Typed outside of Sofya it begins one if there's
-                        none yet, and wants a -t if there is
+                        this. Typed outside of Sofya with no session yet, it
+                        begins one, named after the folder. From then on it
+                        wants a -t there
   -n NAME               its name
   -c FOLDER             where it begins; without it, this folder
   -e NAME=VALUE         a variable for it. It may come more than once
@@ -196,6 +197,9 @@ sofya list-sessions [-F FORMAT]
 also ls
 
   -F FORMAT             what to print of each
+
+With no session it prints nothing. To ask for one in a script, sofya has-session
+-t NAME tells by its exit code whether it's there.
 
 <formats>
 ---

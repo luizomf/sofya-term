@@ -119,8 +119,8 @@ sofya kill-window -t $pane                       # when you're done with it
 
 - Work in windows that you opened. The others belong to the person or to another agent.
 - Keep the `%17`. It never changes and is never used again, while `notes:2` is another window as soon as the row changes.
-- `new-window` adds to the session where you type it, and begins one where `sofya ls` shows nothing yet. Outside of Sofya's windows, give it
-  the `-t` of a session that's there, or use `new-session`, with the same `-dP -F`.
+- `new-window` adds to the session where you type it, and begins one, named after the folder, where `sofya ls` shows nothing yet. From then on,
+  outside of Sofya's windows, give it the `-t` of a session that's there, or use `new-session`, with the same `-dP -F`.
 - `sofya attach` shows a window to a person, and nothing to you. Every other command takes `-t`, with no need to go there.
 - `sofya --host studio COMMAND` does any of these on [another machine](using.md#commands-on-another-machine).
 
@@ -171,7 +171,7 @@ PS1='\[\e]133;D;$?\a\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
 So does a bash that you begin inside another shell or an `ssh`, or one that exports its `PROMPT_COMMAND` or lets nobody change it. The
 `/bin/bash` of macOS is from 2007, and can't: use zsh there, or a newer bash. Without the lines `type --enter` types nothing and says so, and
 `sofya type --help` has them too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
-this: `wait-window` says how it ended, for a day. It closes when that ends well, and its output goes with it.
+this. It closes when that ends well, and its output goes with it. The exit code is kept for a day after that, and `wait-window` says it.
 
 ### Give work to another agent
 
