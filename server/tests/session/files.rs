@@ -1,10 +1,10 @@
-//! How many files a server may open, and its shell, and what it does with none left.
+//! How many files the server and its shell may open, and what the server does with none left.
 
 use rustix::process::{Resource, getrlimit};
 
 use super::*;
 
-/// The server and the app that starts it ask for more. Some programs misbehave with many.
+/// The server and the app ask for more, and some programs misbehave with many.
 #[test]
 fn a_shell_may_open_as_many_files_as_with_no_sofya_around_it() {
     let own = getrlimit(Resource::Nofile);
@@ -17,7 +17,7 @@ fn a_shell_may_open_as_many_files_as_with_no_sofya_around_it() {
     told.window().see(&expected(Some(123)));
 }
 
-/// How long it has had a processor for.
+/// The processor time that it has used, in seconds.
 fn worked(process: u32) -> f64 {
     let said = Command::new("ps").args(["-o", "time=", "-p", &process.to_string()]).output().unwrap();
     let said = String::from_utf8(said.stdout).unwrap();

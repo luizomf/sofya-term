@@ -1,47 +1,46 @@
-//! What a program with the whole screen said just before it ended, as an ssh does of a link that was cut, told from the picture that
-//! was there. Both come by the same way, and nothing says which is which. But a picture is drawn: each part of it goes to its place,
-//! and what is only said goes on from wherever the cursor was, in one piece of its own. And a program that goes on after it said
-//! something had more to say than that.
+//! Finds the last words of a program that had the whole screen, such as an ssh saying that its link was cut, in all
+//! that it printed there. Nothing marks where they begin. But a picture is drawn, with each part put in its place,
+//! while words just go on from where the cursor was, in one piece. And a program that goes on afterwards had more to
+//! say.
 //!
-//! After them come those of whoever has the terminal next, and these are kept with the marks that a prompt has around it, which no
-//! screen can give back.
+//! What comes after them is of the program that has the terminal next, usually a shell. It's kept with the marks around
+//! its prompt, which no screen can give back.
 
 use std::mem;
 
-/// As much of it as is kept, in bytes: far more than any last words, and enough for some commands at a prompt that came before
-/// anybody could tell that the program was over.
+/// In bytes. It's much more than any last words, with room for some commands at a prompt that came before it was known
+/// that the program was over.
 const MOST: usize = 64 * 1024;
-/// How a shell begins to say where its prompt is, and where a command ends.
+/// Begins the marks of a shell, for its prompt and its commands.
 const MARK: &[u8] = b"\x1b]133;";
 /// What takes the whole screen.
 const WAYS_IN: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
-/// It asks for what's pasted in one piece. Without it each line of that would run.
+/// Asks for pastes to be marked. Without it each line of one would run.
 const PASTES: &[u8] = b"\x1b[?2004h";
 
-/// What came since the program began, or since it last went on for a while after it said something.
+/// What was printed since the program began, or since it last went on after a silence.
 #[derive(Debug, Default)]
 pub struct LastWords {
     bytes: Vec<u8>,
-    /// Where something came after all before it was read, and so where somebody began to write.
+    /// Where output began after all before it was read, so where a write began.
     starts: Vec<usize>,
-    /// The last of these that came after nothing had for a while.
+    /// The last of these that came after a silence.
     rested: usize,
-    /// Up to here the program was still there.
+    /// The program was still there when this much was read.
     own: usize,
 }
 
-/// What goes to the screen of the shell.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Left {
     /// The last words of the program: text and its colors.
     pub reason: Vec<u8>,
-    /// What came after it. All of it is as it came from the first mark of a shell on, and so is the rest if the program drew nothing
-    /// there.
+    /// What came after them. From the first mark of a shell on, it's exactly as it came. So is the rest, if the program
+    /// drew nothing there.
     pub rest: Vec<u8>,
 }
 
 impl LastWords {
-    /// `starts` is whether there was nothing more to read before this, and `is_still` whether that was so for a while.
+    /// `starts` tells whether everything before this was read, and `is_still` whether that was a while ago.
     pub fn add(&mut self, bytes: &[u8], starts: bool, is_still: bool) {
         if self.bytes.len() > 2 * MOST {
             self.shorten();
@@ -56,17 +55,17 @@ impl LastWords {
         self.bytes.extend_from_slice(bytes);
     }
 
-    /// The program is still there, so all this is from it.
+    /// The program is still there, so all of this is its own.
     pub const fn own(&mut self) {
         self.own = self.bytes.len();
     }
 
-    /// Whether somebody took the whole screen after the program was last there.
+    /// Whether another program took the whole screen after this one was last there.
     pub fn is_taken_again(&self) -> bool {
         enters(self.bytes.get(self.own..).unwrap_or_default()).is_some()
     }
 
-    /// From the beginning of a line, or what's left could begin in the middle of a sequence.
+    /// Drops whole lines, or the rest could begin in the middle of a sequence.
     fn shorten(&mut self) {
         let from = self.bytes.len() - MOST;
         let line = self.bytes.iter().skip(from).position(|byte| *byte == b'\n').map_or(0, |at| at + 1);
@@ -79,7 +78,7 @@ impl LastWords {
         self.starts = self.starts.iter().filter_map(|start| start.checked_sub(count)).collect();
     }
 
-    /// Takes it all, with at most so many lines of the program's.
+    /// Takes everything, with at most this many lines of the program.
     pub fn take(&mut self, lines: usize) -> Left {
         let mut words = mem::take(self);
         if let Some(at) = enters(words.bytes.get(words.own..).unwrap_or_default()) {
@@ -89,18 +88,18 @@ impl LastWords {
         let own = end_of_string(&bytes, own);
         let (own, after) = bytes.split_at_checked(own).unwrap_or_default();
         let later: Vec<_> = starts.iter().filter_map(|start| start.checked_sub(own.len())).collect();
-        // Between the program and the first mark of a shell may be the last that the program drew.
+        // The last things that the program drew may come before the first mark of a shell.
         let mark = position(after, MARK);
         let (between, shell) = after.split_at_checked(mark.unwrap_or(after.len())).unwrap_or_default();
         let drawn = last_drawn(between, false);
-        // Lines that came by themselves are no end of a sequence that was cut before them, as a link that closes may leave one.
+        // Lines after the last escape are plain text, even if a sequence before them was cut, as when a link closes.
         let plain_from = own.iter().rposition(|byte| *byte == 0x1b).map_or(0, |at| at + 1);
         let line =
             starts.iter().copied().find(|start| *start >= plain_from && own.ends_with(b"\n")).unwrap_or(own.len());
         let picture = own.get(..line).unwrap_or_default();
         let said = own.get(said_from(own, &starts, last_drawn(picture, true))..).unwrap_or_default();
-        // One that went on to draw had said nothing. But a prompt may draw too, and a line that came by itself is worth more.
-        // Words with no end of a line are of the picture if they came right after the rest of it.
+        // If something was drawn after them, they weren't the last words. But a prompt draws too, so a line that came
+        // in a write of its own still counts. Words with no line end belong to the picture if they came right after it.
         let begins = own.len() - said.len();
         let is_line = said.ends_with(b"\n") && starts.contains(&begins);
         let is_said = said.contains(&b'\n') || rested >= begins;
@@ -112,24 +111,25 @@ impl LastWords {
             from => from,
         };
         let between = between.get(from..).unwrap_or_default();
-        // What a program asks for as it draws, such as the mouse, ends with it.
+        // What the program asked for as it drew, such as the mouse, ends with it.
         let between = if drawn == 0 { between.to_vec() } else { to_show_again(between) };
         Left { reason, rest: [&between, shell].concat() }
     }
 }
 
-/// Where the words begin that follow the last thing that was drawn, which ends at `drawn`. What was drawn there may be a word too.
+/// Where the words after the last drawing begin. `drawn` is its end, though what was drawn there may be a word too.
 fn said_from(bytes: &[u8], starts: &[usize], drawn: usize) -> usize {
     if starts.contains(&drawn) {
         return drawn;
     }
     let start = starts.iter().copied().find(|start| *start > drawn && *start < bytes.len());
     let end = start.unwrap_or(bytes.len());
-    // A line that ended may be a reason that was read together with the last of the picture.
+    // If it has a line end, it may be a reason that was read together with the end of the picture.
     if bytes.get(drawn..end).is_some_and(|text| text.contains(&b'\n')) { drawn } else { end }
 }
 
-/// Where the program's part ends, if that's in the middle of a string, as of an image: what's left of that is no text.
+/// Where the program's part ends if it was cut in the middle of a string, such as an image: the rest of that is no
+/// text.
 fn end_of_string(bytes: &[u8], own: usize) -> usize {
     let mut end = 0;
     for piece in Pieces(bytes) {
@@ -145,8 +145,8 @@ fn end_of_string(bytes: &[u8], own: usize) -> usize {
     own
 }
 
-/// Just after the last thing in it that goes to a place of its own. If it isn't all from the program, what a prompt does to its own
-/// line doesn't count, unless it goes up, where the shell has what was there before.
+/// The end of the last thing that is put in a place of its own. If some of it may be a shell's, what a prompt does in
+/// its own line doesn't count. Going up does, since the shell's older text is there.
 fn last_drawn(bytes: &[u8], is_own: bool) -> usize {
     let mut drawn = 0;
     let mut at = 0;
@@ -163,8 +163,8 @@ fn only(bytes: &[u8], is_wanted: impl Fn(&Piece<'_>) -> bool) -> Vec<u8> {
     Pieces(bytes).filter(is_wanted).flat_map(|piece| piece.bytes).copied().collect()
 }
 
-/// What of this goes to another screen than the one where it was shown: the text, what a prompt does around its cursor, and what it
-/// says of itself. All else was done then, as a bell, or was for the program that had the screen, as the mouse.
+/// What can be shown again on another screen: text, what a prompt does around its cursor, and its marks. The rest, such
+/// as a bell or a mode of the mouse, was done already or was only for the program that ended.
 pub fn to_show_again(bytes: &[u8]) -> Vec<u8> {
     only(bytes, |piece| match piece.kind {
         Kind::Text | Kind::Color | Kind::Near => true,
@@ -173,16 +173,14 @@ pub fn to_show_again(bytes: &[u8]) -> Vec<u8> {
     })
 }
 
-/// Only the text and its colors.
 fn plain(bytes: &[u8]) -> Vec<u8> {
     let mut plain = at_the_left(&only(bytes, |piece| [Kind::Text, Kind::Color].contains(&piece.kind)));
     let begin = plain.iter().position(|byte| !b"\r\n".contains(byte)).unwrap_or(plain.len());
     plain.split_off(begin)
 }
 
-/// The same, with each line at the left up to where `ends_at_the_left` says. Some programs have the terminal go on right below
-/// where the last line ended, and one that is killed leaves it so: a shell undoes that, but first it says what happened to the
-/// program.
+/// Has each line begin at the left, up to `ends_at_the_left`. Some programs set a mode where a line feed only goes
+/// down, and one that is killed leaves it on. The shell undoes it, but only after it has said how the program ended.
 pub fn at_the_left(bytes: &[u8]) -> Vec<u8> {
     let end = ends_at_the_left(bytes).unwrap_or(bytes.len());
     let (before, rest) = bytes.split_at_checked(end).unwrap_or((bytes, &[]));
@@ -197,7 +195,8 @@ pub fn at_the_left(bytes: &[u8]) -> Vec<u8> {
     lines
 }
 
-/// Where the first prompt is, or the next program that takes the whole screen: from there on a line goes where it says.
+/// Where the first prompt begins, or the next program that takes the whole screen: from there on the lines are left as
+/// they are.
 pub fn ends_at_the_left(bytes: &[u8]) -> Option<usize> {
     [&[MARK], &WAYS_IN[..]].concat().into_iter().filter_map(|end| position(bytes, end)).min()
 }
@@ -209,7 +208,6 @@ fn last_lines(text: &[u8], count: usize) -> &[u8] {
     text.get(from..).unwrap_or_default()
 }
 
-/// Just after the last thing in it that takes the whole screen.
 fn enters(bytes: &[u8]) -> Option<usize> {
     WAYS_IN.iter().filter_map(|way| Some(bytes.windows(way.len()).rposition(|part| part == *way)? + way.len())).max()
 }
@@ -222,11 +220,10 @@ fn position(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
 enum Kind {
     Text,
     Color,
-    /// It goes to some place of the screen, or to one that was saved, or changes what's there.
+    /// It goes to a place on the screen or to a saved one, or changes what is there.
     Place,
-    /// The same, not far from the cursor: a prompt may do it too.
+    /// The same, but close to the cursor, as a prompt does too.
     Near,
-    /// Nothing that shows.
     Other,
 }
 
@@ -236,7 +233,7 @@ struct Piece<'b> {
     bytes: &'b [u8],
 }
 
-/// The text and the sequences, one by one. One that something cuts ends there.
+/// The text and the sequences, one by one. A sequence that is cut ends there.
 struct Pieces<'b>(&'b [u8]);
 
 impl<'b> Iterator for Pieces<'b> {
@@ -262,7 +259,7 @@ impl<'b> Iterator for Pieces<'b> {
                 (Kind::Other, 2 + inside + end)
             }
             [0x1b, b'D' | b'E' | b'M' | b'c' | b'7' | b'8', ..] => (Kind::Place, 2),
-            [0x1b, b' '..=b'/', _, ..] => (Kind::Other, 3), // which letters it has
+            [0x1b, b' '..=b'/', _, ..] => (Kind::Other, 3), // chooses a character set
             [0x1b, 0x1b, ..] | [0x1b] => (Kind::Other, 1),
             [0x1b, _, ..] => (Kind::Other, 2),
             bytes => match bytes.iter().take_while(|byte| is_text(**byte)).count() {
@@ -280,12 +277,12 @@ const fn is_text(byte: u8) -> bool {
     matches!(byte, b'\t' | b'\n' | b'\r' | 0x08 | b' '..)
 }
 
-/// Of a sequence with parameters, by what's inside and the letter that ends it.
+/// Tells a sequence by its parameters and its last letter.
 fn kind(inside: &[u8], end: u8) -> Kind {
     match inside {
         [b'<'..=b'?', ..] | [.., b' '..=b'/'] => Kind::Other,
         _ if end == b'm' => Kind::Color,
-        [b'2' | b'3', ..] if end == b'J' => Kind::Place, // all of the screen, and not what's below
+        [b'2' | b'3', ..] if end == b'J' => Kind::Place, // the whole screen, and not only what is below
         _ if b"@EFHILMPSTXZ`abdefrsu".contains(&end) => Kind::Place,
         _ if b"ABCDGJK".contains(&end) => Kind::Near,
         _ => Kind::Other,
@@ -296,7 +293,7 @@ fn kind(inside: &[u8], end: u8) -> Kind {
 mod tests {
     use super::*;
 
-    /// What an ssh said at the end, and the last that a tmux, a vim and a less at its other side drew.
+    /// What an ssh said at its end, after the last drawing of the tmux, vim and less on its other side.
     const REASON: &str = "Connection to host closed by remote host.\r\nConnection to host closed.\r\n";
     const PICTURES: [&str; 4] = [
         "\x1b[1;23r\x1b[23;1H\n\x1b[Aflowing text\r\n\x1b[K\x1b[1;24r\x1b[23;1H",
@@ -306,7 +303,7 @@ mod tests {
     ];
     const PROMPT: &str = "\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m   \r \r\x1b]133;D;137\x07\x1b]133;A;redraw=1\x07\r\x1b[0m\x1b[J$ \x1b[K\x1b[?2004h";
 
-    /// Each of these begins after all before it was read. The program was there after `own` of them.
+    /// Each piece begins after all before it was read. The program was still there after the first `own` of them.
     fn left(pieces: &[&str], own: usize, is_still: bool) -> [String; 2] {
         let mut words = LastWords::default();
         for (index, piece) in pieces.iter().enumerate() {
@@ -333,7 +330,7 @@ mod tests {
         }
     }
 
-    /// A link may be cut as a tmux far away draws, and all of it is read together.
+    /// The link of an ssh may be cut while a tmux on its other side draws, and all of it is read at once.
     #[test]
     fn what_a_program_asked_for_ends_with_it() {
         let asks = "\x1b[5;17H\x1b[?1006h\x1b[?1000h\x1b[?1002h\x1b]0;far\x07\x1b[>1u";
@@ -350,7 +347,7 @@ mod tests {
         assert_eq!(to_show_again(PROMPT.as_bytes()), PROMPT.as_bytes());
     }
 
-    /// Of an image, or of what goes to the clipboard.
+    /// As of an image, or of a text for the clipboard.
     #[test]
     fn a_string_that_the_kill_cut_is_no_text() {
         for (drawing, rest) in
@@ -361,7 +358,6 @@ mod tests {
         }
     }
 
-    /// Those of a shell are strings too.
     #[test]
     fn a_mark_that_comes_first_stays() {
         let prompt = "\x1b]133;D;137\x07\x1b]133;A\x07$ ";
@@ -369,7 +365,7 @@ mod tests {
         assert_eq!(left(&["\x1b[3;1Hediting", REASON, prompt], 2, false), [REASON, prompt]);
     }
 
-    /// Some draw only from where they are, and it would go over what the shell has above.
+    /// Going up would write over what the shell has there.
     #[test]
     fn nothing_goes_up_before_the_prompt() {
         let frame = "\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[Gone\r\ntwo\r\n";
@@ -377,14 +373,14 @@ mod tests {
         assert!(!rest.split("\x1b]133").next().unwrap().contains("\x1b[1A"), "{rest:?}");
     }
 
-    /// Some shells say nothing of where their prompt is.
+    /// Not every shell marks its prompt.
     #[test]
     fn no_prompt_takes_the_reason_away() {
         for prompt in ["$ ", "\r\n~/x \x1b[K\r\n\x1b[32m$ \x1b[0m\x1b[J", "\x1b7\x1b[1;70H12:12\x1b8$ "] {
             for is_still in [false, true] {
                 let [reason, rest] = left(&[PICTURES[0], REASON, prompt], 2, is_still);
                 assert_eq!(reason, REASON);
-                // One that draws loses what's before that: it may have been of the program.
+                // If the prompt draws, what is before that is lost, since it may be the program's.
                 assert!(rest == prompt || rest == "$ ", "{rest:?}");
             }
         }
@@ -403,7 +399,7 @@ mod tests {
         assert_eq!(left(&["\x1b[3;1H", "the end", PROMPT], 2, true), ["the end", PROMPT]);
     }
 
-    /// It was killed as it drew, and its last words are read together with the first ones of the shell.
+    /// A program was killed while it drew, and its last output is read together with the first of the shell.
     #[test]
     fn a_prompt_is_whole_though_nobody_knows_where_it_begins() {
         let drawing = "\x1b[3;1Hediting\x1b[3;1Hedit";
@@ -419,7 +415,7 @@ mod tests {
         assert_eq!(left(&["\x1b[3;1Hediting\x1b[38;5", "sh: killed\r\n$ "], 1, false)[1], "sh: killed\r\n$ ");
     }
 
-    /// Another program took the screen before anybody saw that the first was over.
+    /// The second program took the screen before it was known that the first had ended.
     #[test]
     fn only_the_last_program_counts() {
         assert_eq!(left(&["one\r\n", "\x1b[?1049h\x1b[Htwo", "\r\nthree\r\n"], 1, true), ["", "\r\nthree\r\n"]);

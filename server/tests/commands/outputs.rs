@@ -1,9 +1,8 @@
-//! What a window gets of the last command, for its user's clipboard.
+//! The output of the last command, which a window copies for its user.
 
 use super::*;
 
 impl Talk {
-    /// What a window that shows it is told, among the screens.
     fn copy_output(&mut self) -> Result<String, String> {
         self.ask(&Request::Capture(Capture { part: Part::Output, joined: true, colored: false }));
         loop {
@@ -16,7 +15,7 @@ impl Talk {
     }
 }
 
-/// To the shell that was opened, an ssh is a command like any other, and all that was done there is what it printed.
+/// To the first shell an ssh is one command, and all that was done in it is its output.
 #[test]
 fn a_shell_inside_that_marks_nothing_has_no_output_to_copy() {
     let home = Home::new("inside");

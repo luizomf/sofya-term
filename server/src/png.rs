@@ -1,4 +1,4 @@
-//! Reads PNG for the terminal, but not one too large to keep.
+//! Decodes PNG images for the terminal, except those that are too large to keep.
 
 use libghostty_vt::{
     alloc::Allocator,
@@ -7,8 +7,8 @@ use libghostty_vt::{
 
 use sofya_wire::IMAGES;
 
-/// A few hundred KB can say that they hold 400 MB, and the terminal finds out that it has no room for
-/// them only once it has them all.
+/// A file of a few hundred KB can hold 400 MB of pixels, and the terminal only finds that it has no room once it has
+/// them all.
 #[derive(Debug)]
 pub struct Decoder(RustPngDecoder);
 
@@ -24,8 +24,8 @@ impl DecodePng for Decoder {
     }
 }
 
-/// How many bytes its pixels take, by what it says at the start: the width and the height come after a
-/// signature, the length of the first chunk and its name.
+/// The size of the pixels in bytes, from the header: the width and the height come after the signature and the length
+/// and name of the first chunk.
 fn weight(png: &[u8]) -> Option<u64> {
     let ([width, height], _) = png.get(16..24)?.as_chunks::<4>() else { return None };
     let [width, height] = [width, height].map(|side| u64::from(u32::from_be_bytes(*side)));

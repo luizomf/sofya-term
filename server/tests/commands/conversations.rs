@@ -1,5 +1,5 @@
-//! A conversation with an agent that ended with its shell: the line that goes on with it is at the prompt of the next one,
-//! for whoever goes there, and only then.
+//! An agent that ended with its shell: the line that goes on with its conversation is at the prompt of the next shell,
+//! only for somebody who goes there.
 
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use sofya_panes::Conversation;
@@ -10,7 +10,6 @@ const CLAUDE: &str = include_str!("claude.sh");
 
 const TOLD: &str = "claude --dangerously-skip-permissions --effort high --resume ";
 
-/// A window whose shell finds that program, and somebody at it.
 struct Place {
     home: Home,
     pane: u32,
@@ -31,7 +30,7 @@ impl Place {
         fs::write(&claude, CLAUDE).unwrap();
         drop(turn);
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
-        // Some systems begin with a `PATH` of their own in a login shell.
+        // Some systems set a `PATH` of their own in a login shell.
         let path = "PATH=$HOME/bin:$PATH\n";
         fs::write(home.folder.join(".bash_profile"), format!("{path}PS1='% '\nunset HISTFILE\n")).unwrap();
         fs::write(home.folder.join(".zprofile"), path).unwrap();
@@ -57,7 +56,6 @@ impl Place {
         self.home.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), &pane, how).unwrap();
     }
 
-    /// Somebody goes there, and it wakes if it sleeps.
     fn go(&self) -> Talk {
         if self.home.list.process(self.pane).unwrap().is_none() {
             self.wake(None);
@@ -97,7 +95,7 @@ impl Place {
         }
     }
 
-    /// Begins a conversation by hand, up to where it's written down.
+    /// Begins a conversation by hand, and waits until the list has it.
     fn converse(&self, hand: &mut Talk, line: &str) {
         hand.ask(&Request::Text(format!("{line}\r")));
         self.see("claude is here");
@@ -112,10 +110,9 @@ impl Place {
         processes.find(|process| test_kill_process(*process).is_ok()).unwrap()
     }
 
-    /// The one line that is at the prompt, once there is one.
     fn offered(&self) -> String {
         self.see("--resume ");
-        thread::sleep(Duration::from_millis(600)); // for a second one to come, and for an Enter to count
+        thread::sleep(Duration::from_millis(600)); // a second one may come, and an Enter has to count
         let screen = self.screen();
         assert_eq!(screen.matches("--resume").count(), 1, "{screen}");
         let line = screen.lines().rfind(|line| line.contains("--resume")).unwrap();
@@ -141,7 +138,7 @@ fn it_is_one_enter_away_after_a_sleep_and_nothing_runs_before_that() {
     let place = Place::new("back");
     place.converse(&mut place.go(), TYPED);
     place.sleep();
-    // As many times as somebody looks and leaves it there.
+    // It stays, however often somebody looks and leaves.
     for _ in 0..2 {
         drop(place.go());
         assert!(place.offered().starts_with(TOLD));
@@ -154,7 +151,7 @@ fn it_is_one_enter_away_after_a_sleep_and_nothing_runs_before_that() {
     place.see("claude is here");
     let started = place.started();
     assert_eq!(format!("claude {}", started[1]), line);
-    // It's the same one, though nobody said anything since, and even if it never got an answer.
+    // The same conversation, though nobody said anything since, and even if it never got an answer.
     let id = line.rsplit(' ').next().unwrap();
     fs::write(place.home.folder.join(format!(".claude/projects/here/{id}.jsonl")), "{}\n").unwrap();
     place.until("it was forgotten", |place| place.known().is_some());
@@ -208,8 +205,8 @@ fn it_is_there_after_a_crash_and_after_a_mac_that_ends_one_program_after_another
 fn whoever_quits_is_done_with_it() {
     let place = Place::new("quit");
     let mut hand = place.go();
-    // At once, and not with the next thing that is written down, or a tab closed right then would leave a window behind. A
-    // busy machine may be late, but not each time.
+    // At once, and not with the next look: a tab that is closed right then would leave a window behind. A busy machine
+    // may be late, but not each time.
     let is_fast = (0..5).any(|_| {
         place.converse(&mut hand, "clear; claude");
         hand.ask(&Request::Text("quit\r".into()));
@@ -235,7 +232,6 @@ fn another_one_takes_its_place_and_an_empty_one_is_none() {
     place.until("the second is not there", |place| place.known().is_some());
     let second = place.known().unwrap();
     assert_ne!(first, second);
-    // Two in a row in one shell, and the last one counts.
     hand.ask(&Request::Text("quit\r".into()));
     place.until("the second is still there", |place| place.known().is_none());
     hand.ask(&Request::Text("clear; claude --model 'any[1m]' --settings '{\"key\":\"secret\"}' tell me\r".into()));
@@ -260,7 +256,6 @@ fn what_a_command_types_there_is_not_held_nor_mixed_with_it() {
     assert_eq!(place.home.talk(place.pane).give("print only > there"), Stop::Ended(0));
     assert!(began.elapsed() < Duration::from_secs(5), "it was held");
     assert_eq!(fs::read_to_string(place.home.folder.join("there")).unwrap(), "only\n");
-    // An Enter alone would have sent it.
     place.sleep();
     let _hand = place.go();
     assert_eq!(place.offered(), line, "it's still what somebody was at there");
@@ -302,7 +297,7 @@ fn whoever_types_something_else_types_only_that() {
     assert!(place.known().is_some(), "nothing was sent yet");
     hand.ask(&Request::Key(enter()));
     place.until("they went on to something else", |place| place.known().is_none());
-    // A paste too, and a space goes on with the line.
+    // A paste too. And a space adds to the line.
     place.converse(&mut hand, "clear; claude");
     place.sleep();
     let mut hand = place.go();
@@ -314,7 +309,7 @@ fn whoever_types_something_else_types_only_that() {
     place.offered();
     hand.ask(&Request::Text(" --model opus".into()));
     place.see(&format!("{line} --model opus"));
-    // By now it's a draft like any other.
+    // It's now a draft like any other.
     let held = Typing { patience: Some(100), ..line_of("print no > there") };
     assert!(matches!(place.home.talk(place.pane).write(held), Reply::Held));
 }
@@ -330,7 +325,7 @@ fn whoever_taps_enter_while_the_shell_opens_runs_nothing() {
     place.wake(None);
     let mut hand = place.home.talk(place.pane);
     hand.attach(SIZE);
-    // Until the server did what it says, by what it answers to who asks something else after it.
+    // The answer to another client tells that the server has done what came before it.
     let mut other = place.home.talk(place.pane);
     let mut tap = || {
         hand.ask(&Request::Key(enter()));
@@ -344,7 +339,7 @@ fn whoever_taps_enter_while_the_shell_opens_runs_nothing() {
     for _ in 0..8 {
         let before = Instant::now();
         tap();
-        // On a machine that holds this up for so long it's an Enter as any other. `Talk::is_too_soon` is tested with no clock.
+        // On a machine this slow it's an Enter like any other. `Talk::is_too_soon` has a test without a clock.
         if last.elapsed() >= Duration::from_millis(400) {
             return;
         }
@@ -400,11 +395,11 @@ fn whoever_types_before_the_prompt_has_no_line_in_the_way() {
     hand.ask(&Request::Text("pwd".into()));
     place.see("% pwd");
     place.has_no_offer();
-    // They never saw it, so to send that says nothing of it.
+    // They never saw the line, so sending another one doesn't drop it.
     hand.ask(&Request::Key(enter()));
     place.see(&place.home.folder.display().to_string());
     place.sleep();
-    // But for an Enter, as the second of who woke it with the first.
+    // Except for an Enter, which may be the second of somebody who woke it with the first.
     place.wake(None);
     let mut hand = place.home.talk(place.pane);
     hand.attach(SIZE);
@@ -416,20 +411,18 @@ fn whoever_types_before_the_prompt_has_no_line_in_the_way() {
     assert_eq!(place.started().len(), 1);
 }
 
-/// The terminal itself shows what's typed before the shell reads, and then the shell shows it again.
+/// What is typed before the shell reads is shown by the terminal, and then again by the shell.
 #[test]
 fn it_is_there_once_however_long_the_shell_takes_to_read() {
     let place = Place::new("slow");
     place.converse(&mut place.go(), "claude");
     place.sleep();
-    // After the mark of the prompt, and with no other program in front.
     let slow =
         "PS1=$'\\n%% '\nunset HISTFILE\nzmodload zsh/zselect\nlate() { zselect -t 70 }\nprecmd_functions+=(late)\n";
     fs::write(place.home.folder.join(".zshrc"), slow).unwrap();
     place.wake(None);
     let mut hand = place.home.talk(place.pane);
     hand.attach(SIZE);
-    // With one, the terminal is back to showing what's typed until the next prompt reads.
     hand.ask(&Request::Key(enter()));
     place.offered();
 }
@@ -455,7 +448,7 @@ fn a_bash_has_it_though_it_marks_nothing() {
 #[test]
 fn a_fish_has_it() {
     if Path::new("/usr/bin/fish").exists() {
-        has_it("fish", "/usr/bin/fish"); // as where the tests for Linux run
+        has_it("fish", "/usr/bin/fish"); // where the tests for Linux run
     }
 }
 
@@ -491,7 +484,6 @@ fn one_that_goes_on_elsewhere_or_with_the_model_of_another_is_not_offered() {
     other.has_no_offer();
     let hers = Place { pane: other.pane - 1, ..other };
     hers.sleep();
-    // And one that is gone for good.
     let id = line.rsplit(' ').next().unwrap();
     let file = hers.home.folder.join(format!(".claude/projects/here/{id}.jsonl"));
     fs::remove_file(file).unwrap();
@@ -506,7 +498,7 @@ fn one_that_goes_on_elsewhere_or_with_the_model_of_another_is_not_offered() {
     place.has_no_offer();
 }
 
-/// What `sofya -e claude` opened runs again when it wakes, and would begin another one.
+/// What `sofya -e claude` opened runs again when it wakes, and would begin a new conversation.
 #[test]
 fn a_command_that_runs_again_gives_way_to_it() {
     let command = vec!["claude".into(), "--effort".into(), "high".into()];
@@ -523,7 +515,6 @@ fn a_command_that_runs_again_gives_way_to_it() {
     assert_eq!(place.started().len(), 1);
 }
 
-/// A tab that sleeps since the Mac started may be closed before anybody looked at it.
 #[test]
 fn a_plain_window_that_has_one_stays_when_its_tab_is_closed() {
     let pane = Pane { automatic: Some("a".into()), ..Pane::default() };

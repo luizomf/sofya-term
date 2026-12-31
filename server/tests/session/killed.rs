@@ -1,15 +1,14 @@
-//! What a program that was killed had taken for itself: the whole screen, and the keys in its own terms. The shell gets
-//! both back, with no more of what was on that screen than its last words, and nobody else loses them.
+//! The shell gets the screen and the keys back that a killed program had taken, with only its last words. No other
+//! program loses them.
 
 use super::*;
 
-/// Takes the whole screen and all that comes with it, and is killed in the middle of a sequence once it gets a byte. The
-/// shell says which command that was, as it was typed: so the scripts here have it in a variable.
+/// Takes the whole screen and all that comes with it. Once it gets a byte, it's killed in the middle of a sequence. The
+/// shell shows the command that was killed as it was written, so the scripts here have it in a variable.
 const EDITOR: &str = r#"printf "\033[?1049h\033[>1u\033[>4;2m\033[?1;1000;1006;2004h\033[5;8r\033[?25l"
     printf "\033[2;1Hediting"; dd bs=1 count=1 2>/dev/null >&2; printf "\033[38;5"; kill -9 $$"#;
-/// A shell at its prompt, which shows the next five bytes that it gets. It may be so quick that its first letter ends the
-/// sequence that was cut: that's the `~`, which nobody looks for. Without `set +m` the one of a Mac now and then
-/// complains in the middle of it.
+/// A shell at its prompt, which shows the next five bytes. Its first letter may end the sequence that was cut: that's
+/// what the `~` is for. Without `set +m` the shell of a Mac may complain in the middle.
 const PROMPT: &str = r"set +m; printf '\r\n~prompt '; head -c 5 | tr '\033' E";
 
 fn start(name: &str, script: &str) -> Server {
@@ -27,21 +26,20 @@ fn signal(process: u32, signal: Signal) {
     kill_process(i32::try_from(process).ok().and_then(Pid::from_raw).unwrap(), signal).unwrap();
 }
 
-/// Each of these is there, after the one before it, and nothing is of the picture that a program drew. The shell of a Mac now and then
-/// complains of its `set -m` as a program begins, so other words may be between two of them.
+/// Whether these come in this order, with nothing of the picture that a program drew. The shell of a Mac sometimes
+/// complains of `set -m`, so other words may come between two of them.
 fn follow(screen: &str, words: &[&str]) -> bool {
     let next = |from: usize, word: &&str| Some(from + screen.get(from..)?.find(*word)? + word.len());
     words.iter().try_fold(0, next).is_some() && !["editing", "editor"].iter().any(|drawn| screen.contains(drawn))
 }
 
-/// What shows when the last words of a program come together with those of the shell, to a server that had no time for
-/// them and has to hear a key first. The shell shows that one, and the next four.
-/// `after` is what the program does before it ends.
+/// A program whose last words come together with those of the shell, while the server is busy and reads a key first.
+/// The shell shows that key and the next four. `after` is what the program does before it ends.
 fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Server, Window) {
     let script = r#"stty raw -echo; set -m; printf before
         sh -c 'printf "$FIRST"; dd bs=1 count=1 2>/dev/null >&2
             until [ -e go ]; do sleep 0.01; done; printf "$LAST"; eval "$AFTER"'
-        printf ' prompt '; echo > done; head -c 5 | tr "\033" E; read -r line"#; // by itself, as at a prompt
+        printf ' prompt '; echo > done; head -c 5 | tr "\033" E; read -r line"#;
     let server = Server::start_as(name, &sh(script), |server| {
         at_home(server);
         server.env("FIRST", first).env("LAST", last).env("AFTER", after);
@@ -52,7 +50,7 @@ fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Serve
     thread::sleep(Duration::from_millis(100)); // it has to reach the program
     signal(server.process.id(), Signal::STOP);
     thread::sleep(Duration::from_millis(100)); // it takes a moment to stop
-    window.type_in("x"); // which it hears before those words
+    window.type_in("x"); // the server reads this before those words
     fs::write(server.home.join("go"), "").unwrap();
     let end = Instant::now() + PATIENCE;
     while !server.home.join("done").exists() {
@@ -71,7 +69,6 @@ fn a_shell_has_its_screen_and_its_keys_back() {
     window.see("editing");
     window.type_in("q");
     window.wait(|screen| follow(screen, &["before", "prompt"]), "the screen of the shell");
-    // Neither the click nor what the keys would be for the editor.
     window.point(2, 2, Act::Press(Button::Left));
     window.point(2, 2, Act::Release(Button::Left));
     window.press("Escape", None);
@@ -81,7 +78,6 @@ fn a_shell_has_its_screen_and_its_keys_back() {
     window.until(|frame| frame.cursor.is_some(), "a cursor");
 }
 
-/// Each of the two screens has its own keys.
 #[test]
 fn the_next_program_with_the_whole_screen_has_plain_keys_too() {
     let script = r#"stty raw -echo; set -m; sh -c "$EDITOR"
@@ -99,7 +95,7 @@ fn the_next_program_with_the_whole_screen_has_plain_keys_too() {
     window.see("next Ex");
 }
 
-/// As an agent that shows what it does below the prompt.
+/// As an agent that draws below the prompt.
 #[test]
 fn a_shell_has_its_keys_back_from_a_program_that_left_the_screen_alone() {
     let agent = r#"sh -c 'printf "\033[>1u\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -9 $$'"#;
@@ -122,7 +118,6 @@ fn a_program_that_leaves_by_itself_draws_nothing_on_the_screen_of_the_shell() {
     window.wait(done, "the prompt after its last words");
 }
 
-/// It goes back to a place that it saved.
 #[test]
 fn a_program_that_ends_by_itself_still_has_the_place_that_it_saved() {
     let first = r"\033[>1u\r\nfirst \0337\r\nmore";
@@ -130,7 +125,7 @@ fn a_program_that_ends_by_itself_still_has_the_place_that_it_saved() {
     window.wait(|screen| follow(screen, &["first here", "more"]), "the prompt after its last words");
 }
 
-/// As an ssh whose link was cut, with an editor at the other side: it says so on the screen that the editor had.
+/// As an ssh whose link was cut: it says so on the screen of the editor that ran on the other side.
 #[test]
 fn the_last_words_of_a_program_stay_above_the_prompt() {
     let script = r#"stty raw -echo; set -m; printf before
@@ -144,15 +139,15 @@ fn the_last_words_of_a_program_stay_above_the_prompt() {
     window.wait(|screen| follow(screen, &["before", "\nthe link was cut\nprompt"]), "the reason");
 }
 
-/// As when a link is cut while a tmux at its other side draws, and all of it comes together. Something that the program started may
-/// be there a moment longer, and then the prompt was on the whole screen before.
+/// As when a link is cut while a tmux on its other side draws, and all of it is read at once. A child of the program
+/// may live a moment longer, and then the prompt comes on the whole screen first.
 #[test]
 fn what_a_program_asked_for_as_it_drew_ends_with_it() {
     let last = r"\033[2;5H\033[?1000h\033[?1006h\033[>1u\r\nthe link was cut\r\n";
     for (name, after, wait) in [("killed-asking", "", 0), ("killed-asking-late", "(exec sleep 1) &", 1500)] {
         let (_server, mut window) = after_last_words(name, r"\033[?1049h\033[Hfirst editing", [last, after]);
         window.wait(|screen| screen.contains("prompt"), "the prompt");
-        thread::sleep(Duration::from_millis(wait)); // until it's gone too
+        thread::sleep(Duration::from_millis(wait)); // until the child is gone too
         window.press("Escape", None);
         window.wait(|screen| follow(screen, &["before", "\nthe link was cut\n", "prompt"]), "the reason");
         window.point(2, 2, Act::Press(Button::Left));
@@ -162,7 +157,7 @@ fn what_a_program_asked_for_as_it_drew_ends_with_it() {
     }
 }
 
-/// It goes back to a place that it saved, and where it did that may not show again.
+/// The prompt goes back to a place that it saved, which the last words may be in.
 #[test]
 fn a_prompt_that_draws_goes_over_no_last_words() {
     let script = r#"stty raw -echo; set -m; printf before
@@ -176,7 +171,7 @@ fn a_prompt_that_draws_goes_over_no_last_words() {
     window.wait(|screen| follow(screen, &["before", "\nthe link was cut\n", "$ prompt"]), "the reason");
 }
 
-/// Of a shell that says nothing of where it begins, and draws at its own line.
+/// Of a shell that doesn't mark its prompt.
 #[test]
 fn a_prompt_that_comes_at_once_takes_no_last_words_away() {
     let script = r#"stty raw -echo; set -m
@@ -211,7 +206,7 @@ fn a_last_line_as_wide_as_the_window_stays_whole() {
     window.wait(|screen| follow(screen, &["before", "cutend\nprompt"]), "all of the line");
 }
 
-/// What it started may take a moment longer, and the prompt comes before that.
+/// A child may live a moment longer than the program, and the prompt comes before its end.
 #[test]
 fn the_prompt_stays_when_a_child_of_the_program_ends_after_it() {
     let editor = r#"printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 & kill -9 $$"#;
@@ -229,8 +224,8 @@ fn the_prompt_stays_when_a_child_of_the_program_ends_after_it() {
     window.wait(|screen| follow(screen, &["before", "prompt Exxxx"]), "the same prompt");
 }
 
-/// Its last words and those of the shell come in one go, and nothing tells them apart. The kill may cut a sequence in two,
-/// and then the first letter of the shell ends it, in any terminal: here that's one that nobody looks for.
+/// What the program and the shell printed is read at once, and nothing tells them apart. The kill may cut a sequence in
+/// two, which the first letter of the shell then ends: the `~`.
 #[test]
 fn the_prompt_shows_though_the_program_was_printing() {
     let script = r#"stty raw -echo; exec 2>/dev/null; n=0
@@ -244,16 +239,15 @@ fn the_prompt_shows_though_the_program_was_printing() {
     let mut window = server.window();
     for time in 1..=10 {
         let [before, prompt] = ["before", "prompt"].map(|word| format!("{word} {time}."));
-        // One that's gone before the server looks is nobody it knows of.
+        // The server doesn't know a program that ended before it looked.
         window.wait(|screen| screen.contains("editing") && !screen.contains("before"), "the program");
         fs::write(server.home.join("go"), "").unwrap();
-        // A word that was drawn may stay before it.
         window.wait(|screen| screen.starts_with(&before) && screen.contains(&prompt), &prompt);
         window.type_in("\n");
     }
 }
 
-/// zsh takes the terminal as the last program left it for what the next ones should have.
+/// zsh gives the next programs the terminal as the last one left it.
 #[test]
 fn control_c_works_in_what_zsh_runs_after_a_program_that_was_killed() {
     let server = Server::start_as("killed-tty", &[], |server| {
@@ -270,7 +264,6 @@ fn control_c_works_in_what_zsh_runs_after_a_program_that_was_killed() {
     window.see("left 0");
 }
 
-/// It's still there, for whoever wants it back in front.
 #[test]
 fn a_program_that_only_stopped_keeps_what_it_took() {
     let editor = r#"sh -c 'printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$
@@ -287,12 +280,12 @@ fn a_program_that_only_stopped_keeps_what_it_took() {
     window.until(|frame| has(frame, "E[27u", "before"), "the keys as the program wants them");
     window.see("again");
     window.press("Escape", None);
-    // Some shells say the whole command again at `fg`, and what comes after it may go on in the next line.
+    // Some shells repeat the command at `fg`, and what follows may wrap.
     let twice = |frame: &Frame| frame.text().replace('\n', "").matches("E[27u").count() == 2;
     window.until(|frame| twice(frame) && !frame.text().contains("before"), "the same after it's back");
 }
 
-/// The one before was stopped, with the whole screen still its own, and ends while the next one has it.
+/// The earlier one was stopped with the whole screen, and ends while the next one has it.
 #[test]
 fn a_program_keeps_what_it_took_when_one_from_before_ends() {
     let script = r#"stty raw -echo; printf before
@@ -311,7 +304,7 @@ fn a_program_keeps_what_it_took_when_one_from_before_ends() {
     window.until(|frame| has(frame, "again E[27u", "before"), "the keys as the second wants them");
 }
 
-/// Such as an editor with a shell inside, where something is killed that had its own idea of the keys.
+/// As an editor with a shell inside, where a program is killed that had set the keys its own way.
 #[test]
 fn a_program_keeps_what_it_took_when_one_that_it_started_is_killed() {
     let editor = r#"stty raw -echo; set -m; printf before; sh -c "$EDITOR_TEXT"; :"#;
@@ -329,7 +322,6 @@ fn a_program_keeps_what_it_took_when_one_that_it_started_is_killed() {
     window.until(|frame| has(frame, "back E[27u", "before"), "the keys as the editor wants them");
 }
 
-/// The keys on the screen of the shell are still those of whoever took them there.
 #[test]
 fn a_program_keeps_its_keys_when_one_that_it_started_had_the_whole_screen() {
     let outer = r#"stty raw -echo; set -m; sh -c "$AGENT"; :"#;
@@ -346,7 +338,7 @@ fn a_program_keeps_its_keys_when_one_that_it_started_had_the_whole_screen() {
     window.see("back E[27u");
 }
 
-/// `tput smcup` in a function of the shell: it did what it was for, and reads no keys. What comes after it may.
+/// A shell function may call `tput smcup`, which ends at once and reads no keys. What comes after it may.
 #[test]
 fn a_program_that_only_changes_the_screen_leaves_it_so() {
     let script = r#"printf before; set -m; sh -c 'printf "\033[?1049h"; sleep 0.2'; sleep 0.2; printf 'drawn '

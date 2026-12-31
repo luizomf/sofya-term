@@ -1,5 +1,5 @@
-//! When the window of a plain session leaves the list as its tab is closed: only while its shell waits, and nothing
-//! else is known of it. With real shells, since that's what the system has to tell apart.
+//! Closing the tab of a plain session ends its pane only if its shell waits at the prompt and nobody has another use
+//! for it. With real shells, since the system has to tell them apart.
 
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -34,7 +34,6 @@ impl Home {
         Self { path, list }
     }
 
-    /// A plain session, as a new tab begins one, whose shell is at its prompt.
     fn begin(&self, session: &str) -> u32 {
         self.begin_with(session, &[])
     }
@@ -70,7 +69,6 @@ impl Home {
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
     }
 
-    /// A window of an app that shows it, until it's let go of.
     fn show(&self, pane: u32) -> UnixStream {
         let stream = self.list.knock(pane).unwrap().unwrap();
         let color = Rgb::default();
@@ -81,18 +79,17 @@ impl Home {
         stream
     }
 
-    /// Types this there, and waits for it to leave a file, which goes.
+    /// Types this there, waits for the file that it leaves, and deletes it.
     fn run(&self, pane: u32, line: &str, file: &str) {
         let window = self.show(pane);
         say(&window, &Request::Text(format!("{line}\r")));
         until(|| self.path.join(file).exists());
         fs::remove_file(self.path.join(file)).unwrap();
         leave(window);
-        // What `line` ran may be on its way out.
+        // What `line` ran may still be ending.
         thread::sleep(Duration::from_millis(100));
     }
 
-    /// Until its shell is back at its prompt, which on a busy machine is a while after what it ran has left a file.
     fn until_it_waits(&self, pane: u32) {
         until(|| {
             self.list
@@ -103,7 +100,7 @@ impl Home {
         });
     }
 
-    /// What stands for an ssh, by its name, until there's a file called so.
+    /// A program with the name of ssh, which runs until the file `over` exists.
     fn ssh(&self, over: &str) -> String {
         const WAITS: &str =
             "#include <unistd.h>\nint main(int n, char **over) { while (access(over[n - 1], F_OK)) usleep(10000); }";
@@ -129,7 +126,7 @@ impl Drop for Home {
     }
 }
 
-/// As an app does when a tab is closed. A server doesn't notice at once that a window left without a word.
+/// As an app does when a tab is closed. The server may notice a moment later.
 fn leave(window: UnixStream) {
     say(&window, &Request::Detach);
     drop(window);
@@ -202,7 +199,7 @@ fn a_command_that_it_was_opened_with_stays() {
     assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane), "even if it's a shell");
 }
 
-/// Of which nobody but root may ask much. This is one that everybody may run.
+/// Only root may ask much about `top`, though everybody may run it.
 #[cfg(target_os = "macos")]
 #[test]
 fn what_runs_there_as_another_user_keeps_it_too() {
@@ -212,7 +209,7 @@ fn what_runs_there_as_another_user_keeps_it_too() {
     assert!(!home.list.end_plain(pane).unwrap() && home.is_awake(pane));
 }
 
-/// Its own work between Enter and the command that was typed, with no program for the system to show.
+/// Between the Enter and the command, a shell has work of its own, and the system shows no program for it.
 #[test]
 fn a_command_that_a_shell_is_about_to_run_keeps_it() {
     if !Path::new("/bin/zsh").exists() {
@@ -231,11 +228,10 @@ fn a_command_that_a_shell_is_about_to_run_keeps_it() {
         fs::remove_file(home.path.join("it")).unwrap();
         thread::sleep(Duration::from_millis(100));
     }
-    until(|| home.list.end_plain(pane).unwrap()); // once it's at its prompt, which takes a moment on a busy machine
+    until(|| home.list.end_plain(pane).unwrap());
 }
 
-/// All of these take each key as it comes, just as the prompt does, and only what the shell says of itself tells them
-/// from it.
+/// Each of these reads key by key, as the prompt does, so only the marks of the shell tell them from it.
 #[test]
 fn a_shell_that_marks_its_commands_says_when_it_waits() {
     if !Path::new("/bin/zsh").exists() {
@@ -250,7 +246,7 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
         say(&window, &Request::Text(format!("touch it; {line}; touch over\r")));
         until(|| home.path.join("it").exists());
         fs::remove_file(home.path.join("it")).unwrap();
-        // For it to be there, as the system sees it.
+        // Until the system shows it.
         thread::sleep(Duration::from_millis(200));
         assert_eq!(details().at_prompt, Some(false), "{line}");
         leave(window);
@@ -270,12 +266,12 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane).unwrap());
 }
 
-/// Something that was left on purpose, out of the terminal, as the helpers of some prompts are.
+/// The helpers of some prompts run like this.
 #[test]
 fn what_has_no_terminal_keeps_nothing() {
     let home = Home::new("helper");
     let pane = home.begin("docs");
-    // A Mac has no program for this, and not every Linux has Perl.
+    // A Mac has no `setsid`, and not every Linux has Perl.
     let helper = if cfg!(target_os = "linux") {
         "set +m; setsid /bin/sh -c 'touch it; sleep 5' &"
     } else {
@@ -315,7 +311,6 @@ fn one_that_an_app_shows_stays() {
     assert!(home.list.end_plain(pane).unwrap());
 }
 
-/// Somebody names it, opens a second window or wakes it, at any moment while it goes.
 #[test]
 fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
     let home = Home::new("races");
@@ -350,7 +345,6 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
     assert!((1..48).contains(&stayed), "{stayed} stayed: they always came too early, or too late");
 }
 
-/// Its shell has an ssh that goes on for as long as nobody ends it. Once somebody is there, that may be anything.
 #[test]
 fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
     let home = Home::new("way");
@@ -375,7 +369,7 @@ fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
         assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "and what runs there goes on");
     }
 
-    // It has a tab in an app that nobody hears of any more.
+    // Its tab is in an app that is gone.
     let lost = begin("lost");
     home.list.note_tabs("a1", &[lost].into()).unwrap();
     assert!(!home.list.close(lost, true, || false).unwrap() && is_covered(lost), "its user may be back");
@@ -383,7 +377,7 @@ fn one_that_an_ssh_went_from_ends_with_its_tab_until_somebody_is_in_it() {
     assert!(!is_covered(lost) && home.is_awake(lost));
 }
 
-/// Whoever goes back to it was away, and it was in the lists. What somebody did there meanwhile isn't theirs to end.
+/// What somebody did there meanwhile isn't for the first tab to end.
 #[test]
 fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
     let home = Home::new("found");
@@ -413,7 +407,7 @@ fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
     home.list.visit(visited).unwrap();
     is_theirs(visited, "somebody went to it");
 
-    // Whoever had it was killed, and by the clock, which went back since, that was yet to be.
+    // The app that had it was killed, and the clock went back since, so that is still to come.
     let early = begin("early");
     let mut gone = sofya_kernel::start(&mut Command::new("true")).unwrap();
     gone.wait().unwrap();
@@ -436,7 +430,6 @@ fn one_that_somebody_found_while_its_tab_was_away_is_not_taken_back() {
     is_theirs(again, "it's another shell, as after a restart of the machine");
 }
 
-/// Whoever typed the ssh may have had more to do there than that, and nobody has to have been in it since.
 #[test]
 fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
     let home = Home::new("jobs");
@@ -464,7 +457,6 @@ fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
     let whole = cover("whole", &format!("touch it; {ssh} | cat"));
     assert!(home.list.close(whole, true, || false).unwrap(), "that's all of the same line");
 
-    // With its tab still there, once the ssh is over.
     let over = home.ssh("over");
     let busy = cover("busy", &format!("sleep 100 & touch it; {over}"));
     let next = cover("next", &format!("touch it; {over}; sleep 100"));
@@ -475,7 +467,7 @@ fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
     });
     fs::write(home.path.join("over"), "").unwrap();
     until(|| !home.list.has(only).unwrap());
-    thread::sleep(Duration::from_secs(3)); // longer than it took to look at the others
+    thread::sleep(Duration::from_secs(3)); // longer than the looks at the others took
     assert!(home.is_awake(busy) && home.is_awake(next));
     for pane in [busy, next] {
         home.list.cover(pane, false).unwrap();
@@ -485,7 +477,6 @@ fn one_that_an_ssh_went_from_stays_with_what_else_its_user_runs_there() {
     }
 }
 
-/// To give it a name is to want it, though nobody went there.
 #[test]
 fn one_that_got_a_name_or_a_second_window_while_its_tab_was_away_stays_in_the_lists() {
     let home = Home::new("wanted");

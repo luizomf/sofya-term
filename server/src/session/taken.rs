@@ -1,18 +1,16 @@
-//! What a program takes for itself while it runs, and gives back when it ends: the whole screen, and the keys written as
-//! Kitty's protocol has them. One that is killed gives nothing back, and what is typed at the prompt after it would come
-//! out as codes.
+//! Gives back what a program took and left when it was killed: the whole screen, and the keys in the form of Kitty's
+//! protocol. Without this, what is typed at the next prompt would come out as codes.
 //!
-//! Ghostty leaves it all as it is, and so do most terminals: they only see what is printed. The server also sees which
-//! programs there are. By their end alone it would be wrong, though: `tput smcup` changes the screen for the function of a
-//! shell that called it, and ends. So what counts is a program that read the keys by itself when it took something.
+//! Most terminals, Ghostty too, leave it all as it is, since they only see what is printed. The server also sees the
+//! processes. The end of one isn't enough, though: `tput smcup` changes the screen for the shell function that called
+//! it, and ends. So only a program counts that was reading the keys itself when it took something.
 //!
-//! The shell has its screen as it was, as when a program leaves by itself. Of what was on the whole one, only the last words
-//! of the program go there, as the reason why an ssh ended, and what came after them: a prompt, if it came before anybody
-//! could tell. `last_words.rs` tells these from the picture. To stay on the whole screen would be worse than it looks: the
-//! next program that has it takes away all that was printed since.
+//! The shell then has its screen as it was. From the whole screen it only gets the last words of the program, such as
+//! why an ssh ended, and what came after them, such as a prompt. `last_words.rs` tells them from the picture. Staying
+//! on the whole screen would be worse than it looks: the next program to use it would erase all that was printed since.
 //!
-//! Who took it is who is in front when the server looks. With every core busy that may be late: a function that calls
-//! `tput smcup` and then a program that reads keys may lose its screen when that one ends.
+//! Who took something is whoever is in front when the server looks, which on a busy machine may be late. A function
+//! that calls `tput smcup` and then a program that reads keys may lose its screen when that program ends.
 
 use std::{borrow::Cow, mem};
 
@@ -29,25 +27,24 @@ use crate::{
     watched::LAST_LOOK,
 };
 
-/// Who took each, if it's known. Each of the two screens has its own keys, and here they are those of the shell's: the
-/// others go with the whole screen.
+/// Who took each, if it's known. Each screen has its own state of the keys. Here it's that of the shell's screen, since
+/// the other one goes with the whole screen.
 #[derive(Default)]
 pub(super) struct Taken {
     screen: Option<Asker>,
     keys: Option<Asker>,
-    /// The whole screen was somebody's at the last look.
+    /// At the last look, a program had the whole screen.
     is_whole: bool,
-    /// What was printed there since then.
     words: LastWords,
-    /// There was nothing more to read after the last of it.
+    /// Nothing more was left to read after that.
     pub(super) is_all_read: bool,
-    /// The one that had the whole screen was killed, and may have left the terminal so that a line goes on right below where the
-    /// last one ended. What comes meanwhile is of a shell that has yet to undo that.
+    /// The program that had the whole screen was killed, and may have left the terminal in a mode where a line feed
+    /// doesn't go back to the left. The shell hasn't undone that yet.
     pub(super) is_uneven: bool,
 }
 
 impl Session<'_> {
-    /// Writes down who took what since the last look.
+    /// Notes who took what since the last look.
     pub(super) fn note_taken(&mut self) -> Outcome<()> {
         let is_whole = self.terminal.active_screen()? == Screen::Alternate;
         let takes_screen = is_whole && !self.taken.is_whole;
@@ -61,7 +58,7 @@ impl Session<'_> {
         }
         let takes_keys = !is_whole && has_keys && self.taken.keys.is_none();
         let reads_keys = || tcgetattr(&self.pty).is_ok_and(|tty| !tty.local_modes.contains(LocalModes::ICANON));
-        // Asked before who it is: the shell reads the keys too, once it's back in front.
+        // Asked first: once the shell is back in front, it reads the keys too.
         if !(takes_screen || takes_keys) || !reads_keys() {
             return Ok(());
         }
@@ -74,8 +71,8 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Gives the shell back what a program took and is no longer there to give. If it can, before the first words of the
-    /// shell: `next` are those that have yet to be shown, if they were read. Returns what's left of them to show.
+    /// Gives the shell back what a program took, once that is gone. If possible before the first words of the shell:
+    /// `next` has output that was read and not shown yet. Returns what is left of it to show.
     pub(super) fn give_back<'b>(&mut self, next: Option<&'b [u8]>) -> Outcome<Cow<'b, [u8]>> {
         let words = next.unwrap_or_default();
         let as_they_are = Ok(words.into());
@@ -85,7 +82,7 @@ impl Session<'_> {
         let is_whole = self.terminal.active_screen()? == Screen::Alternate;
         let taker = if is_whole { self.taken.screen } else { self.taken.keys };
         let Some(taker) = taker.filter(|taker| self.has_ended(taker.group)) else { return as_they_are };
-        // The last words of the program may be there too, and give it all back.
+        // The last output of the program may be in there, and give it all back.
         let may_leave = next.map_or_else(|| self.has_words(), |words| is_whole && leaves(words));
         if may_leave {
             return as_they_are;
@@ -102,7 +99,7 @@ impl Session<'_> {
         }
         let Left { reason, rest } = self.taken.words.take(self.size.rows.into());
         self.leave_screen()?;
-        // Who had the keys before it, if it's still there, has the rest too.
+        // If the program that had the keys before is still there, it keeps the rest too.
         if self.taken.keys.is_none_or(|taker| self.has_ended(taker.group)) {
             self.tidy()?;
         }
@@ -112,7 +109,7 @@ impl Session<'_> {
             return as_they_are;
         }
         self.say_last(&reason)?;
-        // Some of it was on the whole screen already, and some may have yet to be seen for the first time.
+        // Some of it was shown on the whole screen already, and some may be new.
         let seen = rest.len().saturating_sub(words.len());
         let (seen, new) = rest.split_at_checked(seen).unwrap_or_default();
         self.taken.is_uneven = true;
@@ -121,8 +118,8 @@ impl Session<'_> {
         Ok(new.to_vec().into())
     }
 
-    /// Has each line of a shell begin at the left, after a program that left it otherwise. See `at_the_left`: where a line goes
-    /// there by itself nothing changes.
+    /// Has each line begin at the left after a program that left the terminal otherwise: see `at_the_left`. In the
+    /// usual mode this changes nothing.
     pub(super) fn put_at_the_left<'b>(&mut self, words: Cow<'b, [u8]>) -> Cow<'b, [u8]> {
         if !self.taken.is_uneven {
             return words;
@@ -131,14 +128,14 @@ impl Session<'_> {
         at_the_left(&words).into()
     }
 
-    /// Whether that was undone, for a shell that doesn't mark its prompts. If nothing is left to read after this, all that was
-    /// printed before it was undone was read, and from then on a program that has a line go on below the last one did ask for that.
+    /// Whether the shell has undone that, for one that doesn't mark its prompts. Nothing is left to read, so everything
+    /// from before was read too. From now on, a program that uses that mode did ask for it.
     pub(super) fn is_even_again(&self) -> bool {
         let goes_left = OutputModes::OPOST | OutputModes::ONLCR;
         self.taken.is_uneven && tcgetattr(&self.pty).is_ok_and(|tty| tty.output_modes.contains(goes_left))
     }
 
-    /// Writes the last words of a program on the screen of the shell, in lines of their own.
+    /// Writes the last words of a program on the shell's screen, in lines of their own.
     pub(super) fn say_last(&mut self, reason: &[u8]) -> Outcome<()> {
         if !reason.is_empty() {
             self.go_to_new_line()?;
@@ -156,7 +153,8 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Shows what was on the whole screen on that of the shell, with the marks at their places there. What they say was heard then.
+    /// Shows on the shell's screen what was on the whole one, with its marks in their new places. Its reports were
+    /// taken the first time.
     fn say_again(&mut self, bytes: &[u8]) -> Outcome<()> {
         let bytes = to_show_again(bytes);
         let mut bytes = &*bytes;
@@ -171,7 +169,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Keeps what's printed on the whole screen, before it's shown there. See `LastWords::add`.
+    /// Keeps what is printed on the whole screen: see `LastWords::add`.
     pub(super) fn note_words(&mut self, bytes: &[u8], is_still: bool) {
         let starts = mem::take(&mut self.taken.is_all_read);
         if self.taken.is_whole {
@@ -179,37 +177,35 @@ impl Session<'_> {
         }
     }
 
-    /// Whether the program that has the whole screen is still the one in front.
     fn is_taker_there(&self) -> bool {
         let taker = self.taken.screen.map(|taker| taker.group).or(self.leader);
         self.taken.is_whole && tcgetpgrp(&self.pty).ok() == taker
     }
 
-    /// If the program is still there after something was read, that's its own. Not asked for each thing that's read: that takes
-    /// longer than to read it.
+    /// If the program is still there after a read, all of that is its own. Not checked at each read, which would take
+    /// longer than reading.
     pub(super) fn own_words(&mut self) {
         if self.is_taker_there() {
             self.taken.words.own();
         }
     }
 
-    /// What a program said and then went on for a while weren't its last words.
+    /// What a program said wasn't its last words if it went on for a while.
     pub(super) fn forget_words(&mut self) {
         if self.printed.elapsed() >= LAST_LOOK && self.is_taker_there() {
             self.taken.words = LastWords::default();
         }
     }
 
-    /// Those of the command that ran instead of a shell, which has ended.
     pub(super) fn last_words(&mut self) -> Vec<u8> {
         self.taken.words.own();
         self.taken.words.take(self.size.rows.into()).reason
     }
 
-    /// Back to the screen of the shell. The one that had it whole keeps no keys for the next program there.
+    /// Goes back to the shell's screen, where the next program finds the usual keys.
     pub(super) fn leave_screen(&mut self) -> Outcome<()> {
         if self.terminal.active_screen()? == Screen::Alternate {
-            // Only the first of these goes back to where the cursor was. On the other screen it would still move it.
+            // Only the first of these puts the cursor back. In the others that would still move it.
             let modes = if self.terminal.mode(Mode::ALT_SCREEN_SAVE)? { "1049" } else { "47;1047" };
             self.terminal.vt_write(format!("\x1b[=0u\x1b[?{modes}l").as_bytes());
             self.bring_title_back()?;
@@ -219,7 +215,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Undoes the rest, with the cursor where it is. The one that was saved is the program's, which may have yet to use it.
+    /// Undoes the rest, and leaves the cursor where it is. The saved cursor is the program's, which may still use it.
     pub(super) fn tidy(&mut self) -> Outcome<()> {
         let [column, row] = [self.terminal.cursor_x()?, self.terminal.cursor_y()?].map(|place| place + 1);
         self.terminal.vt_write(format!("{TIDY}\x1b[{row};{column}H").as_bytes());
@@ -227,15 +223,14 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Whether something was printed that nobody has read.
     fn has_words(&self) -> bool {
         let mut waiting = [PollFd::new(&self.pty, PollFlags::IN)];
         poll(&mut waiting, Some(&Timespec::default())).is_ok_and(|ready| ready > 0)
     }
 }
 
-/// Whether these words, the last ones of a program, give the whole screen back. What it draws before that isn't for the
-/// screen of the shell.
+/// Whether the last output of a program gives the whole screen back. What it draws before that isn't for the shell's
+/// screen.
 fn leaves(words: &[u8]) -> bool {
     [&b"1049l"[..], b"1047l", b"?47l", b"\x1bc"].iter().any(|end| words.windows(end.len()).any(|word| word == *end))
 }

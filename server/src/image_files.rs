@@ -1,31 +1,29 @@
-//! What a program prints, on its way to the terminal, but for the images that it asks for by the name
-//! of a file: those wait for a look at the file.
+//! Passes the output of a program to the terminal, except for images that are named by a file: this looks at the file
+//! first.
 //!
-//! The terminal opens the file before it sees what it is, and a named pipe holds whoever opens it until
-//! somebody writes there, which may be never: the shell would freeze, with all that runs in it. So files
-//! are off limits, but for as long as one byte takes: the one that ends a command that names a real
-//! one. What's refused gets the terminal's own answer.
+//! The terminal would open the file before it knows what it is, and opening a named pipe waits until somebody writes to
+//! it, which may be never. The shell would freeze with everything in it. So the terminal may not read files, except for
+//! the one byte that ends a command that names a regular file. For the others it gives its own error.
 
 use std::{env, ffi::OsStr, fs, os::unix::ffi::OsStrExt, path::Path};
 
 use libghostty_vt::{Terminal, mode::Mode, terminal::Boundary};
 
-/// As much of a command as it takes to name any file, in base64, with what goes before it.
+/// The longest beginning of a command that is kept: enough to name any file in base64, with what comes before it.
 const LONGEST: usize = 4096;
 
-/// The filter of image files: it follows the commands of the Kitty graphics protocol, which are strings of
-/// the kind called APC.
+/// Follows the commands of the Kitty graphics protocol, which are strings of the kind called APC.
 #[derive(Debug, Default)]
 pub struct ImageFiles {
-    /// What came so far of the one that's coming, up to a byte past `LONGEST`.
+    /// The beginning of the command that is coming, up to a byte past `LONGEST`.
     command: Option<Vec<u8>>,
-    /// Whether one came on the alternate screen, from a program that went there by the mode that finds it empty.
+    /// A command came on the alternate screen, from a program that went there by the mode that clears it.
     pub on_alternate: bool,
 }
 
 impl ImageFiles {
-    /// Returns what's left, if a string of the kind called OSC ended: that's how a program tells of itself, which is
-    /// for the caller to see before what comes next.
+    /// Stops after a string of the kind called OSC, and returns what is left: programs report with those, and the
+    /// caller has to take a report before what comes after it.
     pub fn write<'b>(
         &mut self,
         terminal: &mut Terminal<'_>,
@@ -69,8 +67,7 @@ impl ImageFiles {
     }
 }
 
-/// Whether the terminal opens a file that a command names, there or in the folder for temporary ones,
-/// from where it then deletes it.
+/// Whether the terminal may open files that a command names. It also deletes those in the folder for temporary files.
 fn allow_files(terminal: &mut Terminal<'_>, allow: bool) -> libghostty_vt::error::Result<()> {
     let temporary = env::temp_dir();
     terminal
@@ -79,13 +76,12 @@ fn allow_files(terminal: &mut Terminal<'_>, allow: bool) -> libghostty_vt::error
         .map(drop)
 }
 
-/// Whether a string with this byte in it ends there: Escape, those that cancel it, and the other
-/// controls that have eight bits.
+/// Whether this byte ends a string: Escape, the ones that cancel it, and the 8-bit controls.
 const fn ends(byte: u8) -> bool {
     matches!(byte, 0x18 | 0x1a | 0x1b | 0x80..=0x9f)
 }
 
-/// Whether it asks for what's in a regular file. Any doubt is a no.
+/// Whether the command names a regular file. In doubt it's a no.
 fn names_a_file(command: &[u8]) -> bool {
     if command.len() > LONGEST {
         return false;
@@ -101,7 +97,6 @@ fn names_a_file(command: &[u8]) -> bool {
             .is_some_and(|path| fs::metadata(Path::new(OsStr::from_bytes(&path))).is_ok_and(|found| found.is_file()))
 }
 
-/// From base64, with or without the padding.
 fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let end = text.iter().rposition(|byte| *byte != b'=').map_or(0, |last| last + 1);
     let mut bytes = vec![];

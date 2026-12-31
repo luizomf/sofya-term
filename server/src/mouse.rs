@@ -1,5 +1,4 @@
-//! The mouse. It belongs to the program that asked for it, and otherwise it selects and scrolls.
-//! With Shift it always does.
+//! The mouse. It belongs to the program that asked for it. Otherwise, and always with Shift, it selects and scrolls.
 
 use std::time::{Duration, Instant};
 
@@ -22,17 +21,15 @@ use sofya_wire::{Act, Button, Pointer, Size};
 use crate::words::address_at;
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
-/// Between one line and the next, while a selection is dragged past the edge.
+/// The time between two lines while a selection is dragged past the edge.
 pub const TICK: Duration = Duration::from_millis(15);
 
-/// Who gets what a pressed button does, until it's let go.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Program,
     Selection,
 }
 
-/// The state of the mouse: what it presses, selects, or is telling the program.
 pub struct Mouse {
     encoder: Encoder<'static>,
     event: Event<'static>,
@@ -41,18 +38,15 @@ pub struct Mouse {
     drag: DragEvent<'static>,
     tick: AutoscrollTickEvent<'static>,
     release: ReleaseEvent<'static>,
-    /// While a button is down.
     owner: Option<(Owner, Button)>,
-    /// Where it was last.
     pointer: Option<Pointer>,
-    /// Where two clicks took an address, which stays whole until the mouse leaves that cell.
+    /// The cell where a double click took an address, which stays whole until the mouse leaves that cell.
     address: Option<Coordinate>,
-    /// The drag moves an end of what was selected before, and doesn't select anew.
+    /// The drag moves an end of an earlier selection, instead of starting a new one.
     adjusting: bool,
-    /// What it adjusts is a block.
+    /// That selection is a block.
     block: bool,
-    /// Where Shift and the button went down in a program that has the mouse, until it's known
-    /// whether it's a click.
+    /// Where a click with Shift began in a program that has the mouse, until it's known whether it becomes a drag.
     undecided: Option<Pointer>,
     started: Instant,
 }
@@ -81,8 +75,8 @@ impl Mouse {
         })
     }
 
-    /// Does what `pointer` means, and appends to `out` what the program has to know of it.
-    /// Returns whether the screen may look different.
+    /// Does what `pointer` asks for, and appends to `out` what the program has to know. Returns whether the screen may
+    /// look different.
     pub fn follow(
         &mut self,
         terminal: &mut Terminal<'_>,
@@ -108,12 +102,11 @@ impl Mouse {
         Ok(owner == Owner::Selection && (pointer.act != Act::Move || self.selecting()))
     }
 
-    /// Whether a selection is being dragged past the edge, and wants a `tick` now and then.
+    /// Whether a selection is dragged past the edge, and needs a `tick` now and then.
     pub fn scrolls(&self, terminal: &Terminal<'_>) -> Result<bool> {
         Ok(self.selecting() && self.gesture.query(terminal).autoscroll()? != Autoscroll::None)
     }
 
-    /// Moves the view by a line, and the selection with it.
     pub fn tick(&mut self, terminal: &Terminal<'_>, size: Size) -> Result<()> {
         let Some(pointer) = self.pointer else { return Ok(()) };
         let [x, y] = pointer.at.map(f64::from);
@@ -123,7 +116,7 @@ impl Mouse {
         Ok(())
     }
 
-    /// Selects nothing yet, or a word, or an address, or a line if it's the second or the third click.
+    /// Begins a selection: empty at the first click, a word or an address at the second, a line at the third.
     fn begin(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
         (self.adjusting, self.block) = (false, false);
         let [x, y] = pointer.at.map(f64::from);
@@ -139,22 +132,21 @@ impl Mouse {
         Ok(())
     }
 
-    /// Selects up to the mouse.
     fn stretch(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
         let [x, y] = pointer.at.map(f64::from);
         self.drag.set_position(x, y)?.set_rectangle(pointer.alt || self.block)?;
         let at = terminal.grid_ref(Point::Viewport(cell(pointer, size)))?;
         let selected = self.drag.apply(&mut self.gesture, terminal, at, geometry(size))?;
-        // What was selected before isn't lost by a hand that went too far.
+        // Going too far with the hand doesn't drop the earlier selection.
         if selected.is_some() || !self.adjusting {
             terminal.set_selection(selected)?;
         }
         Ok(())
     }
 
-    /// Brings the nearer end of the selection to the mouse, as browsers do. In Ghostty it's always
-    /// the last one that moved, and to fix one end loses the other. The gesture learns of a press
-    /// at the end that stays, and the rest is a drag from there.
+    /// Brings the nearer end of the selection to the mouse, as browsers do. In Ghostty it's always the end that moved
+    /// last, so fixing the other one is impossible. The gesture is told that the press was at the end that stays, and
+    /// the rest is a drag from there.
     fn adjust(&mut self, terminal: &Terminal<'_>, size: Size, pointer: Pointer) -> Result<()> {
         let Some(selection) = terminal.selection()? else { return Ok(()) };
         let selection = selection.to_ordered(Order::Forward)?;
@@ -169,7 +161,7 @@ impl Mouse {
         self.block = selection.rectangle();
         self.adjusting = true;
         let width = u64::from(size.cell[0].max(1));
-        // In pixels, and as if all the rows were one, unless each has its own part of a block.
+        // The distance in pixels, as if all rows were one, unless each row has its own part of a block.
         let along = |at: Coordinate| {
             let row = if self.block { 0 } else { u64::from(at.y) * u64::from(size.cols) };
             (row + u64::from(at.x)) * width
@@ -180,12 +172,12 @@ impl Mouse {
         let up_from_end = if self.block { mouse.y.abs_diff(start.y) <= mouse.y.abs_diff(end.y) } else { from_end };
         let fixed =
             Coordinate { x: if from_end { end.x } else { start.x }, y: if up_from_end { end.y } else { start.y } };
-        // The side of the cell says whether it's in or out when the mouse goes past it.
+        // The side of the cell decides whether the drag includes it.
         let edge = u32::from(fixed.x) * u32::from(size.cell[0])
             + if from_end { u32::from(size.cell[0].max(1)) - 1 } else { 0 };
         self.gesture.reset(terminal);
         self.press.set_position(edge.into(), 0.0)?;
-        self.press.set_time(Duration::ZERO)?; // so that no click after it counts as its second
+        self.press.set_time(Duration::ZERO)?; // or the next click would count as its second
         self.press.apply(&mut self.gesture, terminal, terminal.grid_ref(Point::Screen(fixed))?)?;
         self.stretch(terminal, size, pointer)
     }
@@ -239,7 +231,7 @@ impl Mouse {
                 if !only_shift || terminal.selection()?.is_none() {
                     self.begin(terminal, size, pointer)?;
                 } else if terminal.is_mouse_tracking()? {
-                    // There, a drag with Shift is the only way to select something else.
+                    // In such a program, a drag with Shift is the only way to begin a new selection.
                     self.undecided = Some(pointer);
                 } else {
                     self.adjust(terminal, size, pointer)?;
@@ -273,7 +265,7 @@ impl Mouse {
     }
 }
 
-/// Through what was printed, or, in a program that takes the whole screen, by its arrow keys.
+/// Scrolls through what was printed. A program with the whole screen gets arrow keys instead.
 fn scroll(terminal: &mut Terminal<'_>, size: Size, lines: i32, out: &mut Vec<u8>) -> Result<()> {
     if terminal.active_screen()? == Screen::Alternate && terminal.mode(Mode::ALT_SCROLL)? {
         let arrow = match (lines < 0, terminal.mode(Mode::DECCKM)?) {
@@ -290,7 +282,7 @@ fn scroll(terminal: &mut Terminal<'_>, size: Size, lines: i32, out: &mut Vec<u8>
     terminal.scroll_viewport(ScrollViewport::Delta(isize::try_from(lines).unwrap_or(0)))
 }
 
-/// The nearest one, when it's outside.
+/// The cell under the pointer, or the nearest one when it's outside.
 fn cell(pointer: Pointer, size: Size) -> Coordinate {
     let nearest = |pixels: i32, step: u16, count: u16| {
         let last = i32::from(count.saturating_sub(1));
@@ -330,12 +322,10 @@ mod tests {
         terminal
     }
 
-    /// In the middle of a cell.
     fn over(col: i32, row: i32, act: Act) -> Pointer {
         Pointer { act, at: [col * 10 + 5, row * 20 + 10], shift: false, ctrl: false, alt: false }
     }
 
-    /// What the program hears of it.
     fn sent(terminal: &mut Terminal<'_>, pointers: &[Pointer]) -> String {
         let (mut mouse, mut out) = (Mouse::new().unwrap(), vec![]);
         for &pointer in pointers {
@@ -344,7 +334,7 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    /// From the left of a cell to the right of another: the middle of one doesn't take it.
+    /// From the left side of a cell to the right side of another, since stopping in the middle leaves that cell out.
     fn drag(from: [i32; 2], to: [i32; 2]) -> [Pointer; 3] {
         let at = |[col, row]: [i32; 2], x: i32, act| Pointer { at: [col * 10 + x, row * 20 + 10], ..over(0, 0, act) };
         [at(from, 1, Act::Press(Button::Left)), at(to, 9, Act::Move), at(to, 9, Act::Release(Button::Left))]
@@ -403,13 +393,13 @@ mod tests {
         assert_eq!(selected(&terminal).unwrap().unwrap(), "bc\nfg");
     }
 
-    /// With Shift: at the left of a cell, or at its right.
+    /// A click with Shift, on the left or the right side of a cell.
     fn shift_click(col: i32, row: i32, right: bool) -> [Pointer; 2] {
         let at = [col * 10 + if right { 9 } else { 1 }, row * 20 + 10];
         [Act::Press(Button::Left), Act::Release(Button::Left)].map(|act| Pointer { at, shift: true, ..over(0, 0, act) })
     }
 
-    /// What is selected after each of these, all by the same mouse.
+    /// What is selected after each of these steps of the same mouse.
     fn selections(terminal: &mut Terminal<'_>, steps: &[&[Pointer]]) -> Vec<String> {
         let (mut mouse, mut out) = (Mouse::new().unwrap(), vec![]);
         let mut step = |pointers: &&[Pointer]| {
@@ -449,7 +439,7 @@ mod tests {
         assert_eq!(selections(&mut terminal, &steps), ["345", "34567", "3456789", "012", "012"]);
     }
 
-    /// Where a click alone is the program's, there would be no other way to start over.
+    /// A plain click belongs to the program, so there would be no other way to start over.
     #[test]
     fn in_a_program_that_has_the_mouse_a_drag_with_shift_selects_anew() {
         let mut terminal = terminal("0123456789\x1b[?1002;1006h");

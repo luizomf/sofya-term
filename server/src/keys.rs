@@ -1,5 +1,5 @@
-//! From a key to the bytes a program expects, by way of Ghostty's encoder. The program chooses
-//! among several ways to write a key, so this belongs beside the terminal.
+//! Turns a key into the bytes that a program expects, with Ghostty's encoder. A program chooses among several
+//! encodings, so this belongs beside the terminal.
 
 use libghostty_vt::{
     Terminal,
@@ -8,7 +8,7 @@ use libghostty_vt::{
 };
 use sofya_wire::{Action, Key};
 
-/// Appends to `out` what `press` means to the program running in `terminal`, along with Command or not.
+/// Appends to `out` what this key is for the program in `terminal`. `command` tells whether Command was down.
 pub fn encode(
     encoder: &mut Encoder<'_>,
     terminal: &Terminal<'_>,
@@ -21,7 +21,7 @@ pub fn encode(
     mods.set(Mods::CTRL, press.ctrl);
     mods.set(Mods::ALT, press.alt);
     mods.set(Mods::SUPER, command);
-    // Shift is spent when all it did was choose the character.
+    // Shift has done its work when it only chose the character.
     let shifted = press.text.as_deref().is_some_and(|text| press.plain.is_none_or(|plain| !text.starts_with(plain)));
     let mut event = Event::new()?;
     event
@@ -40,9 +40,9 @@ pub fn encode(
     encoder.set_options_from_terminal(terminal).set_macos_option_as_alt(OptionAsAlt::True).encode_to_vec(&event, out)
 }
 
-/// Whether a key with Command is for the program: only if it asked for Kitty's protocol. As any other
-/// it would spoil the line at a shell's prompt, and tmux, which makes an Alt of it, may have one inside.
-/// The terminal doesn't tell, but in that protocol Escape isn't a lone byte.
+/// Whether the program gets keys with Command: only if it asked for Kitty's protocol. In other encodings such a key
+/// would spoil the line at a prompt, and tmux turns it into Alt for the program inside. The terminal doesn't tell which
+/// protocol is on, but in that one Escape isn't a single byte.
 pub fn takes_command(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>) -> Result<bool> {
     let mut bytes = vec![];
     let mut escape = Event::new()?;
@@ -51,7 +51,7 @@ pub fn takes_command(encoder: &mut Encoder<'_>, terminal: &Terminal<'_>) -> Resu
     Ok(bytes != b"\x1b")
 }
 
-/// Ghostty names keys after the W3C `code` values too, so most of this is the same word twice.
+/// Ghostty also names keys after the W3C `code` values, so most names are just the same.
 fn named(code: &str) -> key::Key {
     macro_rules! translate {
         ($($same:ident)* $(, $from:ident => $to:ident)*) => {
@@ -78,14 +78,14 @@ fn named(code: &str) -> key::Key {
     )
 }
 
-/// Whether it's more than a hand on its way to a chord, or off a key. Some programs ask for those too.
+/// False for a modifier alone, or a key that goes up. Some programs ask for those too.
 pub fn types(key: &Key) -> bool {
     let modifier = ["Shift", "Control", "Alt", "Super", "CapsLock"].iter().any(|name| key.code.starts_with(name));
     key.action != Action::Release && !modifier
 }
 
-/// Whether what was typed gives a program something to do: an Enter that nothing makes another thing of, as Shift does
-/// where a program can tell, or Alt.
+/// Whether the program gets an Enter that sends something. With Shift, where a program can tell, or with Alt, it does
+/// something else.
 pub fn gives(key: &Key, bytes: &[u8]) -> bool {
     let plain = !(key.shift || key.ctrl || key.alt);
     key.action != Action::Release
@@ -94,12 +94,12 @@ pub fn gives(key: &Key, bytes: &[u8]) -> bool {
             || plain && !bytes.is_empty() && ["Enter", "NumpadEnter"].contains(&&*key.code))
 }
 
-/// Whether it may answer a question by itself, as a letter does, a number or Escape.
+/// Whether the key alone may answer a question: a letter, a number or Escape.
 pub fn chooses(key: &Key) -> bool {
     key.action != Action::Release && (key.text.is_some() || key.code == "Escape" || lets_go(key))
 }
 
-/// Whether the line that somebody was typing is gone with it: Control C, D and U.
+/// Whether the key drops the line that was being typed: Control C, D and U.
 pub fn lets_go(key: &Key) -> bool {
     key.ctrl && key.plain.is_some_and(|plain| ['c', 'd', 'u'].contains(&plain))
 }
@@ -117,7 +117,7 @@ mod tests {
         Key { code: code.into(), action: Action::Press, shift: false, ctrl: false, alt: false, plain: None, text: None }
     }
 
-    /// The bytes `press` sends to a program that first printed `output`.
+    /// What a program gets for `press` after it has printed `output`.
     fn sent_after(output: &[u8], press: Key) -> Vec<u8> {
         sent_with(false, output, press)
     }
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(sent_after(b"\x1b[?1h", named_key("ArrowUp")), b"\x1bOA");
         assert_eq!(sent_after(b"\x1b[>1u", Key { ctrl: true, ..letter('i', "i") }), b"\x1b[105;5u");
         assert_eq!(sent_after(b"\x1b[>1u", Key { shift: true, ..named_key("Enter") }), b"\x1b[13;2u");
-        // Claude Code asks in every way it knows, for a new line with Shift+Enter.
+        // Claude Code asks for Shift+Enter in both ways that exist.
         let ask = b"\x1b[>5u\x1b[>4;2m";
         assert_eq!(sent_after(ask, Key { shift: true, ..named_key("Enter") }), b"\x1b[13;2u");
         // What tmux asks for with `extended-keys`.

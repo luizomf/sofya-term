@@ -9,8 +9,8 @@ use libghostty_vt::{
 };
 use sofya_wire::{Action, Key};
 
-/// Brings the end that moved last to where `key` says, and into view. False if it isn't for that, or
-/// nothing is selected: then it's for the program.
+/// Moves the end of the selection that moved last, and scrolls to it. False if this key doesn't do that or nothing is
+/// selected: then it's for the program.
 pub fn stretch(terminal: &mut Terminal<'_>, key: &Key) -> Result<bool> {
     let Some(adjustment) = adjustment(key) else { return Ok(false) };
     let Some(mut selection) = terminal.selection()? else { return Ok(false) };
@@ -56,7 +56,7 @@ mod tests {
         Key { code: code.into(), action: Action::Press, shift: true, ctrl: false, alt: false, plain: None, text: None }
     }
 
-    /// With what was printed, and the letter at the start of this row of the view selected.
+    /// A terminal with this output, and the first letter of this row selected.
     fn selected(output: &str, row: u32) -> Terminal<'static> {
         let mut terminal = Terminal::new(10, 3).unwrap();
         terminal.vt_write(output.as_bytes());

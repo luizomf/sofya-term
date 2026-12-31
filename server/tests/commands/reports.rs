@@ -1,4 +1,4 @@
-//! Whether a program says how it is by itself, and when it last printed something, for one that follows.
+//! What a follower hears: whether a program reports how it is, and when it last printed.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,7 +6,7 @@ use sofya_wire::{DOING, PAST, Past, REPORTED};
 
 use super::*;
 
-/// As at the other end of an ssh: a shell that marks nothing, and an agent that takes back what it said as it leaves it.
+/// As the other side of an ssh: a shell with no marks, and an agent that takes its reports back as it leaves.
 const LEAVES: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=working:app=agent'; echo began; read -r _
@@ -26,7 +26,6 @@ fn since_1970() -> u64 {
 }
 
 impl Talk {
-    /// Whether it reports, and what it does, as soon as that is so.
     fn until_reported(&mut self, wanted: (bool, &Activity)) -> u64 {
         let end = Instant::now() + PATIENCE;
         loop {
@@ -53,14 +52,13 @@ fn whoever_follows_hears_that_an_agent_left_though_nothing_says_what_goes_on() {
     old.details("the end", |details| details.activity == done);
     enter();
     new.until_reported((false, &Activity::Working));
-    // One from before hears what it always did, and nothing else.
     match old.hear() {
         Reply::Details(details) => assert_eq!(details.activity, Activity::Working),
         other => panic!("{other:?}"),
     }
 }
 
-/// A key that was typed while it worked leaves its end in doubt for a moment: a shell may still run what that asked for.
+/// A key typed while it worked leaves the end in doubt for a moment, since a shell may still run what was asked.
 #[test]
 fn an_agent_that_dies_at_work_did_not_leave_before_it_ended() {
     let home = Home::new("agent-dies");
@@ -80,7 +78,7 @@ fn an_agent_that_dies_at_work_did_not_leave_before_it_ended() {
         assert!(Instant::now() < end, "it's not there");
         thread::sleep(Duration::from_millis(10));
     };
-    thread::sleep(Duration::from_millis(300)); // nothing more of that Enter is on its way
+    thread::sleep(Duration::from_millis(300)); // until nothing of that Enter is on its way
     let agent = rustix::process::Pid::from_raw(agent).unwrap();
     rustix::process::kill_process(agent, rustix::process::Signal::KILL).unwrap();
     loop {
@@ -116,7 +114,7 @@ fn when_something_was_last_printed_can_be_asked() {
 }
 
 impl Talk {
-    /// What whoever comes now hears of what came before, and then of what goes on.
+    /// What a new client hears first: what came before it, and what goes on.
     fn past(&mut self) -> (Past, Activity) {
         let Reply::Past(past) = self.hear() else { panic!("it comes first") };
         loop {
@@ -127,7 +125,7 @@ impl Talk {
     }
 }
 
-/// As an app that starts while its agents are at work.
+/// As an app that starts while its agents work.
 #[test]
 fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_it_ended() {
     let home = Home::new("past");
@@ -160,7 +158,6 @@ fn whoever_comes_later_hears_whose_the_work_is_and_whether_a_window_showed_how_i
     let asks = Activity::Stopped(Stop::Blocked { kind: "permission".into(), why: "let me".into() });
     until(Past { by_hand: true, seen: false }, &asks);
 
-    // One from before this hears what it always did.
     let mut old = follow(&home, pane, DOING);
     assert!(matches!(old.hear(), Reply::Doing(_)));
 }

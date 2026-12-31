@@ -1,4 +1,4 @@
-//! A server and its shell have none of what was open in the program that started them.
+//! The server and its shell keep nothing open that the program that started them had open.
 
 use std::{
     env, fs,
@@ -12,14 +12,14 @@ use rustix::{
 };
 use sofya_panes::{List, Pane, Start};
 
-/// Alone in its file: whatever another test started meanwhile would have the pipe too.
+/// Alone in its file, since whatever another test starts meanwhile would have the pipe too.
 #[test]
 fn whoever_waits_for_the_end_of_a_pipe_gets_it_while_the_window_lives() {
     let server = Path::new(env!("CARGO_BIN_EXE_sofya-server"));
     // Short: a socket's path has at most 104 bytes.
     let home = Path::new("/tmp").join(format!("sofya-inherited-{}", std::process::id()));
     let list = List::at(&home).unwrap();
-    // From an app it begins twice: see `sofya_responsible`.
+    // From an app it starts itself again: see `sofya_responsible`.
     let app = home.join("Contents/MacOS");
     fs::create_dir_all(&app).unwrap();
     fs::copy(server, app.join("sofya-server")).unwrap();
@@ -30,7 +30,7 @@ fn whoever_waits_for_the_end_of_a_pipe_gets_it_while_the_window_lives() {
         fcntl_setfd(&far, FdFlags::empty()).unwrap();
 
         let command = ["/bin/sleep".into(), "60".into()];
-        // Not the one of the project, which may be in the Desktop: macOS would ask whether this program may use it.
+        // The folder of the project may be in the Desktop, and macOS would ask whether this program may use it.
         let pane = Pane { session: "docs".into(), folder: Some(home.clone()), ..Pane::default() };
         let pane = list.add(|_| Ok::<_, Error>(pane)).unwrap();
         let environment = [("SOFYA_STATE_DIR".into(), home.clone().into_os_string())];

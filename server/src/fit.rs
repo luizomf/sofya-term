@@ -1,24 +1,26 @@
-//! When the terminal takes a new size. At a prompt it takes away what the shell drew there, since that one draws it again as soon as
-//! it hears of the size. But it doesn't if it has a line to run by then, nor if the size is the old one again before it
-//! looked, and then the prompt would be gone for good. So the next size waits until the shell is done with what it got last.
+//! When the terminal takes a new size.
+//!
+//! At a prompt the terminal erases what the shell drew there, since the shell draws it again when it hears of the size.
+//! But a shell doesn't if it has a line to run by then, or if the size is back to the old one before it looked, and the
+//! prompt would be lost. So the next size waits until the shell is done with what it got last.
 
 use std::time::{Duration, Instant};
 
 use sofya_wire::Size;
 
-/// A shell that says nothing for so long won't.
+/// A shell that has said nothing after this long won't.
 const LONGEST: Duration = Duration::from_millis(500);
-/// A quick command is over, and the shell at its next prompt, before the terminal has read that it began. A size that came in between
-/// would have two prompts drawn.
+/// A quick command may be over, with the shell at its next prompt, before the terminal has read that it began. A size
+/// in between would leave two prompts.
 const SETTLING: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Owes {
     #[default]
     Nothing,
-    /// To run the line that it was given then, or to ask for the rest of it.
+    /// To run its line, or ask for the rest of it, since then.
     Line(Instant),
-    /// To draw its prompt again, for the size that it got then.
+    /// To draw its prompt again for the size that it got then.
     Prompt(Instant),
 }
 
@@ -26,17 +28,15 @@ enum Owes {
 pub struct Fit {
     next: Option<Size>,
     owes: Owes,
-    /// When it last said where it is.
     marked: Option<Instant>,
 }
 
 impl Fit {
-    /// The terminal is to have this size.
     pub const fn ask(&mut self, size: Size) {
         self.next = Some(size);
     }
 
-    /// The size to take now, if there's one, by whether the shell is at its prompt.
+    /// The size to apply now, if any. It depends on whether the shell is at its prompt.
     pub fn take(&mut self, at_prompt: bool, now: Instant) -> Option<Size> {
         if !at_prompt {
             self.owes = Owes::Nothing;
@@ -44,34 +44,31 @@ impl Fit {
         if self.left(now).is_zero() { self.next.take() } else { None }
     }
 
-    /// The shell at its prompt has another size now.
     pub const fn change(&mut self, now: Instant) {
         self.owes = Owes::Prompt(now);
     }
 
-    /// Somebody ended a line.
     pub const fn enter(&mut self, now: Instant) {
         self.owes = Owes::Line(now);
     }
 
-    /// The shell printed something.
     pub const fn print(&mut self) {
         if matches!(self.owes, Owes::Prompt(_)) {
             self.owes = Owes::Nothing;
         }
     }
 
-    /// It said that it runs a line, or wants another.
+    /// The shell said that it runs a line, or wants more of it.
     pub const fn go_on(&mut self, now: Instant) {
         (self.owes, self.marked) = (Owes::Nothing, Some(now));
     }
 
-    /// Whoever types saw the prompt already: nothing of what it said is on its way.
+    /// Somebody types, so they saw the prompt, and nothing of it is still on its way.
     pub const fn settle(&mut self) {
         self.marked = None;
     }
 
-    /// How long until the size that waits won't any more.
+    /// How long until a size that waits may be applied.
     pub fn wait(&self, now: Instant) -> Option<Duration> {
         self.next.map(|_| self.left(now))
     }

@@ -1,5 +1,5 @@
-//! Whose is what a program does: of who types in a window, or of whoever has commands type there. The app that shows the window
-//! knows by the keys that go through it, and this is for the next one, which begins in the middle of it.
+//! Whether a person or a command gave a program what it does. The app that shows the window knows that by the keys that
+//! go through it. This is for the next app, which begins in the middle.
 
 use std::time::{Duration, Instant};
 
@@ -7,16 +7,16 @@ use sofya_wire::{Activity, Stop};
 
 use crate::turn::Turn;
 
-/// What an agent begins this long after it was opened didn't come of the line that opened it.
+/// What an agent begins this long after it was opened doesn't come from the line that opened it.
 const CHAT: Duration = Duration::from_mins(1);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Opening {
     #[default]
     Over,
-    /// The last Enter began the program that is in front, which said nothing of itself yet.
+    /// The last Enter began the program in front, which hasn't reported yet.
     Begins,
-    /// It did, and has had nothing to do since then.
+    /// It has reported, and had nothing to do since.
     Rests(Instant),
 }
 
@@ -27,8 +27,8 @@ pub struct Hands {
 }
 
 impl Hands {
-    /// An Enter is about to go to who is in front. An agent stays with who gave it something by hand, whatever commands give it
-    /// after that, and one that works for others does when somebody only answers its question.
+    /// An Enter is about to go to the program in front. An agent that a person gave something to stays theirs, whatever
+    /// commands give it later. One that works for a command stays so when a person only answers its question.
     pub fn enter(&mut self, by_hand: bool, turn: &Turn, now: Instant) {
         let is_agent = !turn.reports().is_empty();
         let asks = matches!(turn.activity(now), Activity::Stopped(Stop::Blocked { .. }));
@@ -39,7 +39,6 @@ impl Hands {
         }
     }
 
-    /// The program said how it is.
     pub fn follow(&mut self, turn: &Turn, now: Instant) {
         let rests = turn.activity(now) == Activity::Stopped(Stop::Idle);
         self.opening = match self.opening {
@@ -59,7 +58,6 @@ mod tests {
     use super::*;
     use crate::turn::{Mark, Record, Report, Runs};
 
-    /// A shell with marks, and the seconds that go by.
     struct Stage {
         turn: Turn,
         hands: Hands,
@@ -85,7 +83,7 @@ mod tests {
             self
         }
 
-        /// By the shell, which gives it the terminal.
+        /// Runs a program, which gets the terminal.
         fn opens(&mut self, by_hand: bool) -> &mut Self {
             self.enter(by_hand);
             self.turn.mark(Mark::Output, self.now);

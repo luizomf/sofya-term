@@ -1,57 +1,53 @@
-//! The conversation that somebody has with an agent in this shell: which one it is while it goes on, whether it's over
-//! once the agent is gone, and whether the line that goes on with it is at the prompt.
+//! The conversation that somebody has with an agent in this shell: which one it is, whether it's over once the agent is
+//! gone, and whether the line that goes on with it is at the prompt.
 //!
-//! They're done with it when the agent leaves as it's told to, and not when it's made to end. A Mac that's turned off ends
-//! it a moment before the shell or the server, and then it's still what they were at.
+//! It's over when the agent leaves because it was told to, and not when it's killed. A Mac that is turned off kills it
+//! a moment before the shell or the server, and its user wasn't done with it.
 
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, test_kill_process};
 use sofya_panes::{Agent, Conversation};
 
-/// For a shell that doesn't say how a command ended: as long as a Mac that's turned off may take from one program to the
-/// next.
+/// For a shell that doesn't tell how a command ended: the time that a Mac may take from one program to the next as it's
+/// turned off.
 const GRACE: Duration = Duration::from_secs(3);
-/// Nobody has read the line so soon: an Enter is one more of somebody who taps it while the shell opens.
+/// Nobody reads the line this fast: such an Enter is one more from somebody who taps it while the shell opens.
 const TO_READ: Duration = Duration::from_millis(400);
 
-/// How long an agent may take to leave after its shell did, and it has more to do then on a busy machine. One that is
-/// still there after that goes on elsewhere.
+/// How long an agent may take to leave after its shell did. One that is still there after that goes on elsewhere.
 const TO_LEAVE: Duration = Duration::from_secs(10);
 
-/// The line that goes on with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Offer {
     #[default]
     None,
-    /// Once the shell is ready for it.
+    /// It comes once the shell is ready.
     Due,
-    /// It's at the prompt, and nobody touched it.
     Shown,
 }
 
 #[derive(Debug, Default)]
 pub struct Talk {
-    /// What there is to go on with.
     pub conversation: Option<Conversation>,
     pub offer: Offer,
-    /// When its line came to the prompt of this shell, for its user to see, or the last Enter that was too early to be for it.
+    /// When the line came to the prompt, or when the last Enter came that was too early to be for it.
     pub shown: Option<Instant>,
-    /// The one that was in front last, and what it said of itself.
+    /// The last agent in front, and what it said of itself.
     agent: Option<(Pid, Agent)>,
     gone: Option<Instant>,
-    /// Since when its line waits for an agent that still has the conversation.
+    /// Since when the line waits for an agent that still has the conversation.
     held: Option<Instant>,
 }
 
 impl Talk {
-    /// What was left there, for a shell that was opened by somebody who goes there, or not.
+    /// Begins with the conversation that was left there. `may_offer` is for a shell opened by somebody who goes there.
     pub fn new(conversation: Option<Conversation>, may_offer: bool) -> Self {
         let offer = if may_offer && conversation.is_some() { Offer::Due } else { Offer::None };
         Self { conversation, offer, ..Self::default() }
     }
 
-    /// Looks at who is in front. `says_how` is whether the shell tells how a command ended, by `end`.
+    /// Looks at who is in front. `says_how` tells whether the shell will report how the command ended.
     pub fn look(&mut self, front: Option<Pid>, says_how: bool, now: Instant) {
         if let Some((front, agent)) = front.and_then(|front| Some((front, Agent::of(number(front))?))) {
             if self.agent.as_ref() != Some(&(front, agent.clone())) {
@@ -67,7 +63,8 @@ impl Talk {
         }
     }
 
-    /// Whether its line has to wait, by whether some agent still has the conversation: the one of the shell before this.
+    /// Whether the line has to wait. `is_open` tells whether an agent still has the conversation: the one from the
+    /// shell before this.
     pub fn is_held(&mut self, is_open: bool, now: Instant) -> bool {
         self.held = is_open.then(|| self.held.unwrap_or(now));
         self.held.is_some_and(|since| now.saturating_duration_since(since) < TO_LEAVE)
@@ -77,14 +74,12 @@ impl Talk {
         self.held.is_some()
     }
 
-    /// How long until it's worth another look, though nothing happens.
     pub fn wait(&self) -> Option<Duration> {
         self.gone.map(|gone| GRACE.saturating_sub(gone.elapsed()))
     }
 
-    /// A command of the shell ended, with this code.
     pub fn end(&mut self, code: Option<i32>) {
-        // One that is only stopped is still there.
+        // A command that is only stopped is still there.
         if self.is_gone() {
             (self.agent, self.gone) = (None, None);
             if code == Some(0) {
@@ -93,15 +88,15 @@ impl Talk {
         }
     }
 
-    /// Somebody sent a line of their own to the shell, or let go of the one that was there. One that they never saw there
-    /// is still to be offered, by the next shell.
+    /// Somebody sent another line to the shell, or dropped this one. If they never saw it, the next shell still offers
+    /// it.
     pub fn move_on(&mut self) {
         if if self.agent.is_some() { self.is_gone() } else { self.shown.is_some() } {
             (self.conversation, self.agent, self.gone) = (None, None, None);
         }
     }
 
-    /// Whether an Enter by hand comes too soon after the line to be for it. One after another, none of them is.
+    /// Whether an Enter by hand comes too soon after the line to be for it. Of several in a row, all of them are.
     pub fn is_too_soon(&mut self, now: Instant) -> bool {
         let since = |shown| now.saturating_duration_since(shown);
         let is_so = self.offer == Offer::Shown && self.shown.is_some_and(|shown| since(shown) < TO_READ);
@@ -111,7 +106,6 @@ impl Talk {
         is_so
     }
 
-    /// Whether there was one, and its process isn't there any more.
     fn is_gone(&self) -> bool {
         self.agent.as_ref().is_some_and(|(process, _)| test_kill_process(*process).is_err())
     }

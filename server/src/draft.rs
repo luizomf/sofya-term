@@ -23,39 +23,38 @@ use libghostty_vt::{
 };
 use rustix::process::Pid;
 
-/// Who draws it, as its reports call it.
+/// The name that its reports have.
 pub const PROGRAM: &str = "claude-code";
 
 const RULE: char = '─';
 const PROMPT: char = '❯';
-/// In the place of the other when what's typed is for a shell.
+/// In place of `❯` when the text is for a shell.
 const SHELL_PROMPT: char = '!';
-/// After any of them. Other lists of the same program have a `❯` too, with a plain space.
+/// Follows either of them. Other lists of the same program have a `❯` with a plain space.
 const GAP: char = '\u{a0}';
-/// How the suggestion begins in the view of a subagent, whose box is the same: what's typed there goes to that one, and not
-/// to who has the window.
+/// How the suggestion begins in the view of a subagent. Its box looks the same, but what is typed there goes to that
+/// agent.
 const TO_ANOTHER: &str = "Message @";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
     Empty,
     Text,
-    /// There's no box where the cursor is, or it's a subagent's: a menu, a list or a question has the keyboard, or the
-    /// draft is taller than the screen.
+    /// The cursor is in no such box, or in one of a subagent. A menu, a list or a question may have the keyboard, or
+    /// the draft is taller than the screen.
     Nowhere,
 }
 
-/// What's known of who types there.
 #[derive(Debug, Default)]
 pub struct Draft {
-    /// When somebody last typed by hand, if no command did after it. So a text in the box is theirs.
+    /// When somebody last typed by hand, with no command after it. So the text in the box is theirs.
     pub by_hand: Option<Instant>,
-    /// The last of it was a `\`, and an Enter after that breaks the line.
+    /// It ended with a `\`, so an Enter would only break the line.
     pub breaks: bool,
-    /// The process group in front when it said that it's the program whose box is known here. What another left on the
-    /// screen, as a file that somebody printed, counts for nothing once it's gone.
+    /// The process group in front when that program reported its name. A box that is left on the screen, or printed
+    /// from a file, doesn't count once this one is gone.
     pub program: Option<Pid>,
-    /// And it has shown it. One that never did may be of a version that draws another, and only the keys tell then.
+    /// This program has shown its box. If it never did, its version may draw another one, and only the keys count.
     pub was_seen: bool,
 }
 
@@ -91,7 +90,6 @@ pub fn look(terminal: &Terminal<'_>) -> Result<Shown> {
     })
 }
 
-/// The first of them that is so.
 fn find(places: impl IntoIterator<Item = u16>, is_so: impl Fn(&u16) -> Result<bool>) -> Result<Option<u16>> {
     for place in places {
         if is_so(&place)? {
@@ -105,7 +103,7 @@ fn cell<'t>(terminal: &'t Terminal<'_>, x: u16, y: u16) -> Result<GridRef<'t>> {
     terminal.grid_ref(Point::Active(Coordinate { x, y: y.into() }))
 }
 
-/// Of a cell with more than one, as a letter and its accent, any that's none of those looked for here.
+/// A cell with several characters, such as a letter and its accent, is none of those looked for here.
 fn letter(cell: GridRef<'_>) -> Result<char> {
     let mut letter = ['\0'];
     match cell.graphemes(&mut letter) {
@@ -120,7 +118,7 @@ mod tests {
 
     const WIDTH: u16 = 40;
 
-    /// What Claude Code 2.1 draws around `rows`, with the cursor so many rows above the last rule, at this column.
+    /// What Claude Code 2.1 draws around `rows`, with the cursor `up` rows above the last rule, at this column.
     fn shown(rows: &str, [up, column]: [u16; 2]) -> Shown {
         let rule = "─".repeat(WIDTH.into());
         screen(&format!("❯ older\r\n{rule}\r\n{rows}\r\n{rule}\r\n  auto mode on\x1b[{}A\x1b[{column}G", up + 1))
@@ -164,7 +162,7 @@ mod tests {
         let menu = format!("❯ /model\r\n{rule}\r\n  Select model\r\n  ❯ 1. One\r\n    2. Two\r\n");
         assert_eq!(screen(&menu), Shown::Nowhere);
         assert_eq!(screen(&format!("\x1b[?25l{menu}")), Shown::Nowhere);
-        // The list of agents, whose own box begins one.
+        // The list of agents, which has a box of its own for a new one.
         assert_eq!(shown("❯ describe a task", [1, 3]), Shown::Nowhere);
         assert_eq!(shown("❯\u{a0}\x1b[2mMessage @explorer…\x1b[m", [1, 3]), Shown::Nowhere, "a subagent's");
         assert_eq!(shown("❯\u{a0}", [0, 3]), Shown::Nowhere, "the cursor is on the rule");

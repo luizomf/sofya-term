@@ -1,4 +1,4 @@
-//! What the commands ask for: to type, to wait, to see, and to follow how it goes.
+//! Requests of the commands: to type, to wait, to read the screen, and to follow what goes on.
 
 use std::{
     fs::File,
@@ -29,25 +29,23 @@ use crate::{
     words::{self, Printed},
 };
 
-/// How long a program may take to read what was typed, before the Enter goes anyway: it may not read at all.
+/// How long a program may take to read what was typed. After this the Enter goes anyway, since it may never read.
 const READING: Duration = Duration::from_secs(1);
-/// It has read the last of it, and shows it, when it printed nothing for so long. One that never stops printing gets
-/// `SHOWING`.
+/// After this long without output, a program has shown all that it read. One that never stops printing gets `SHOWING`.
 const SHOWN: Duration = Duration::from_millis(20);
 const SHOWING: Duration = Duration::from_millis(150);
-/// Between looks at whether it did.
 const LOOK: Duration = Duration::from_millis(4);
-/// Between searches of what was printed, for who waits for a text, and between two `Details`.
+/// Between two searches for a text in what was printed, and between two `Details`.
 const PACE: Duration = Duration::from_millis(100);
-/// Since the last key that somebody pressed, until what a program shows is what came of it. It's also how long they may
-/// stop to think with nothing written.
+/// How long after the last key a program may take to show it. Somebody who stops to think with nothing written has the
+/// same time.
 const SETTLED: Duration = Duration::from_secs(1);
-/// A shell that shows its prompt reads what's typed once it can tell pastes apart. Some never can.
+/// A shell at its prompt reads what is typed once it can tell pastes apart. Some never can, and get this long.
 const PROMPT: Duration = Duration::from_millis(500);
-/// All that its user has it do before each prompt.
+/// The longest that hooks may take before a prompt.
 const LONGEST_PROMPT: Duration = Duration::from_secs(10);
 
-// Each says the way out, for one that reads only this.
+// Each message says what to do instead, since its reader may know nothing else.
 const SILENT: &str = "the program there doesn't say when it's done: --text waits for something that it prints, and \
                       type --no-wait only types";
 const UNHEARD: &str = "the program there got it, and said nothing of it: it may have been a command of its own, and \
@@ -73,25 +71,22 @@ const HISTORY: &str = "bash there would take a ! or a ^ of that for something of
                        none: put it between single quotes, or type set +H there first. type --anyway types it as it is";
 const TOO_LATE: &str = "the program there ended before all of it was typed";
 
-/// At the beginning of a line it has zsh take each `!` of it as it is, and goes away by itself (`zshexpn`, History
+/// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
 const UNCHANGED: &str = "!\"";
 
-/// How far what a client asked for is.
 enum Progress {
     Done(Reply),
-    /// To look at again after this long at most, or only when something happens.
+    /// Look again after this time, or when something happens.
     Going(Errand, Option<Duration>),
 }
 
-/// In milliseconds.
 pub(super) fn since_1970(time: SystemTime) -> u64 {
     let time = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     u64::try_from(time).unwrap_or(u64::MAX)
 }
 
 impl Session<'_> {
-    /// What the shell and the program just said of what they do.
     pub(super) fn hear(&mut self, now: Instant) -> Outcome<()> {
         for told in mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.told) {
             match told {
@@ -101,7 +96,7 @@ impl Session<'_> {
                     self.turn.mark(mark, now);
                 }
                 Told::Report(report, app) => {
-                    // One without a name is of the same program.
+                    // A report without a name is of the same program.
                     if !app.is_empty() {
                         self.draft.program = self.who_reports().filter(|_| app == draft::PROGRAM);
                     }
@@ -109,7 +104,7 @@ impl Session<'_> {
                     self.hands.follow(&self.turn, now);
                 }
                 Told::Clear(id) => {
-                    self.fit.go_on(now); // it asks for the rest of a line
+                    self.fit.go_on(now);
                     self.turn.clear(&id, now);
                 }
                 Told::Expands => self.expands = true,
@@ -120,7 +115,8 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// The window finds the way by the ssh that it sees here, and not by what was printed, which any file may have.
+    /// Passes on the word of a `sofya` at the end of an ssh. The way there isn't in it: the window reads that from the
+    /// ssh in front, since any file may hold such a word.
     fn pass_on(&mut self, token: String) {
         let front = self.in_front();
         let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some() && client.speaks(COMING))
@@ -142,7 +138,7 @@ impl Session<'_> {
                 self.hands = Hands::default();
                 self.talk.end(code);
                 self.kept.note_conversation(self.talk.conversation.as_ref());
-                self.expands = false; // until it says so again
+                self.expands = false;
                 self.draft.was_seen = false;
                 self.place_mark(mark)?;
                 if self.line == Line::Taken {
@@ -155,8 +151,8 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Where the output of a command begins and ends. On the whole screen that's nowhere, until what came there goes to
-    /// the screen of the shell.
+    /// Marks where the output of a command begins and ends. The alternate screen has no such place, unless its text
+    /// goes to the shell's screen later.
     pub(super) fn place_mark(&mut self, mark: Mark) -> Outcome<()> {
         match mark {
             Mark::Output => {
@@ -173,11 +169,12 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Writes what the program has room for, up to where something waits until it has read the rest.
+    /// Writes what the program has room for, up to a piece that waits until the rest was read.
     pub(super) fn write(&mut self) -> Outcome<()> {
         loop {
             let given = match self.outgoing.write(&mut self.pty) {
-                // So says a Mac once the program is gone. How it ended comes next, and whoever was typing hears it then.
+                // A Mac gives this error once the program is gone. How it ended comes next, and is told to whoever was
+                // typing.
                 Err(error) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
                     self.outgoing.clear();
                     vec![]
@@ -225,37 +222,35 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Whether there's something typed that no program has read. In a terminal that gives them whole lines, only those
-    /// count.
+    /// Whether something was typed that no program has read. A terminal that gives whole lines only counts those.
     pub(super) fn is_unread(&self) -> bool {
         let flags = i32::try_from((OFlags::NOCTTY | OFlags::NONBLOCK).bits()).unwrap_or(0);
-        // Not kept open: it would seem in use after its last program is gone.
+        // Opened each time: the terminal would seem in use after its last program is gone.
         let tty = File::options().read(true).custom_flags(flags).open(&self.tty);
         tty.is_ok_and(|tty| ioctl_fionread(&tty).is_ok_and(|unread| unread > 0))
     }
 
-    /// Whether what runs gets each line whole, as those that have no prompt of their own do.
+    /// Whether the program gets whole lines, as one with no prompt of its own does.
     fn gives_lines(&self) -> bool {
         tcgetattr(&self.pty).is_ok_and(|tty| tty.local_modes.contains(LocalModes::ICANON))
     }
 
-    /// Somebody types by hand.
     pub(super) fn begin_line(&mut self) {
-        // To ask at each letter is only worth it while the shell isn't the one that reads.
+        // Asking the terminal for each letter only pays while something other than the shell reads.
         self.line = if self.turn.edits() || self.gives_lines() { Line::Begun } else { Line::Taken };
     }
 
-    /// Somebody typed by hand, and perhaps a `\` at the end.
+    /// Notes something typed by hand, and whether it ends with a `\`.
     pub(super) fn note_hand(&mut self, breaks: bool) -> Outcome<()> {
         if !self.draft.was_seen && self.knows_box() {
-            self.draft.was_seen = draft::look(&self.terminal)? != Shown::Nowhere; // before a menu takes its place
+            self.draft.was_seen = draft::look(&self.terminal)? != Shown::Nowhere; // now, since a menu may take its place
         }
         (self.draft.by_hand, self.draft.breaks) = (Some(Instant::now()), breaks);
         Ok(())
     }
 
-    /// Whether this key, pressed by hand, only breaks a line that a program reads letter by letter: an Enter after a `\`,
-    /// or Control J in an agent. Elsewhere that's often an Enter, as in Python.
+    /// Whether this key, pressed by hand, only breaks a line in a program that reads letter by letter: an Enter after a
+    /// `\`, or Control J in an agent. In others, such as Python, Control J is an Enter.
     pub(super) fn breaks_line(&mut self, key: &Key, bytes: &[u8]) -> Outcome<bool> {
         let after_backslash = self.draft.breaks;
         self.note_hand(key.text.as_deref() == Some("\\"))?;
@@ -274,8 +269,8 @@ impl Session<'_> {
         self.draft.program.is_some() && !self.turn.reports().is_empty() && self.draft.program == self.who_reports()
     }
 
-    /// Whether somebody is in the middle of something there, and how long until it's worth another look, though nothing
-    /// happens. The keys tell, but for a program whose input box is known: then it's what that shows.
+    /// Whether somebody is in the middle of something there, and how long until the next look, even if nothing happens.
+    /// It goes by the keys, but in a program whose input box is known it goes by what that shows.
     fn is_held(&mut self, anyway: bool, now: Instant) -> Outcome<Option<Duration>> {
         let by_keys = (self.line != Line::None).then_some(Duration::MAX);
         if !self.knows_box() {
@@ -297,8 +292,8 @@ impl Session<'_> {
                 (self.line, self.has_text) = (Line::None, false);
                 None
             }
-            // What a command left there is for another to go on with. A draft may also come back with no key, as one that was
-            // set aside does once another message is sent.
+            // Another command may go on with what a command left there. And a draft can come back without a key: one
+            // that was set aside does when another message is sent.
             Shown::Text => {
                 (by_keys.is_some() || self.draft.by_hand.is_some() || !self.has_text).then_some(Duration::MAX)
             }
@@ -308,7 +303,7 @@ impl Session<'_> {
         })
     }
 
-    /// Whether these are keys with an Enter among them, and no text of whoever sends them.
+    /// Whether these are only keys, with an Enter among them.
     fn is_only_an_enter(&mut self, steps: &[Step]) -> Outcome<bool> {
         let mut has_enter = false;
         for step in steps {
@@ -320,8 +315,8 @@ impl Session<'_> {
         Ok(has_enter)
     }
 
-    /// Whether an Enter would send what somebody else has begun: a line, or a draft in a box that is known. In any other program
-    /// it may be for a menu, and it's how a question is answered.
+    /// Whether an Enter would send what somebody else has begun: a line, or a draft in an input box that is known. In
+    /// any other program it may be for a menu, or answer a question.
     fn has_a_line_to_send(&self, now: Instant) -> Outcome<bool> {
         if self.turn.is_blocked() {
             return Ok(false);
@@ -330,22 +325,22 @@ impl Session<'_> {
             return Ok(self.line == Line::Begun);
         }
         let is_by_hand = self.line != Line::None;
-        // It may have yet to show.
+        // It may not show yet.
         let is_new = |typed: Instant| now.saturating_duration_since(typed) < SETTLED;
         if is_by_hand && self.draft.by_hand.is_some_and(is_new) {
             return Ok(true);
         }
-        // What a command left there is for another to send.
+        // Another command may send what a command left there.
         Ok((is_by_hand || !self.has_text) && draft::look(&self.terminal)? == Shown::Text)
     }
 
-    /// Whether this key leaves no line begun, if there was none: an Escape has a program stop.
+    /// Whether this key begins no line: an Escape only has a program stop.
     pub(super) fn begins_nothing(&self, key: &Key) -> bool {
         let is_plain = !(key.shift || key.ctrl || key.alt);
         self.line == Line::None && self.turn.has_program() && is_plain && key.code == "Escape"
     }
 
-    /// Does what the clients asked for, as far as it goes now.
+    /// Goes on with what the clients asked for, as far as it can now.
     pub(super) fn attend(&mut self) -> Outcome<()> {
         self.next_look = None;
         let now = Instant::now();
@@ -388,7 +383,6 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// How long until one of them may have what it waits for, though nothing happens.
     pub(super) fn wait_for_commands(&self) -> Option<Duration> {
         let back = self.clients.iter().any(|client| client.is_back).then_some(Duration::ZERO);
         let look = self.next_look.map(|next| next.saturating_duration_since(Instant::now()));
@@ -416,8 +410,8 @@ impl Session<'_> {
         if let Some(trouble) = trouble {
             return Ok(Progress::Done(Reply::Failed(format!("nothing was typed: {trouble}"))));
         }
-        // No bash can be told at the line itself to leave a `!` as it is. After an error of that it marks nothing, and
-        // a wait would never end.
+        // Unlike zsh, bash has no way to be told in the line itself to leave a `!` alone. If it finds nothing for one, it
+        // marks nothing, and a wait would never end.
         let is_bash = self.turn.runs == Runs::MarkedBash;
         let changes = |step: &Step| matches!(step, Step::Paste(text) | Step::Text(text) if bash_changes(text));
         if is_bash && self.expands && !typing.anyway && self.is_first(now) && typing.steps.iter().any(changes) {
@@ -436,12 +430,12 @@ impl Session<'_> {
             });
         }
         if typing.patience.is_some() {
-            self.draft.by_hand = None; // it was free, and what's there from now on is a command's
+            self.draft.by_hand = None; // nobody had a line there, and what comes now is a command's
         }
         let who = Giver::Command;
         self.withdraw_offer();
-        // Only where the shell reads it: what's typed ahead may be for the program that runs. Whoever types a `!` by hand
-        // may want what zsh makes of it, and has the line before them.
+        // Only where the shell reads it: text typed ahead may be for the program that runs. A `!` typed by hand is left
+        // alone, since its user sees the line and may want zsh to expand it.
         let mut expands = self.expands && !is_bash && self.is_first(now);
         let mut wrote = false;
         for step in typing.steps {
@@ -478,8 +472,8 @@ impl Session<'_> {
         self.line == Line::None && !self.has_text && self.turn.waits_by_marks(now) == Some(true)
     }
 
-    /// How long until whoever is in front may read what's typed, if not now: a shell that is starting, or between a
-    /// command and its prompt, would take it for something else.
+    /// How long until the program in front will read what is typed, if it doesn't now. A shell that starts, or is between
+    /// a command and its prompt, would misread it.
     fn wait_to_read(&mut self, now: Instant) -> Outcome<Option<Duration>> {
         // A frame is half drawn.
         if self.knows_box() && self.held_since.is_some_and(|since| now.saturating_duration_since(since) < SHOWING) {
@@ -489,7 +483,7 @@ impl Session<'_> {
             return Ok(Some(self.turn.next_look(now).unwrap_or(PROMPT)));
         }
         if self.turn.is_between() {
-            // It may also be in the middle of a line that goes on.
+            // It may also want the rest of a line.
             let left = PROMPT.saturating_sub(now.saturating_duration_since(self.turn.since));
             return Ok(Some(left).filter(|left| !left.is_zero()));
         }
@@ -505,7 +499,7 @@ impl Session<'_> {
         Ok(Some(left).filter(|left| !left.is_zero()))
     }
 
-    /// `next` is when to look for a text again: a long output isn't read all over for each line of it.
+    /// `next` is when to look for the text again: a long output isn't searched once for each of its lines.
     fn look_for(&self, until: Until, next: Instant, asked: u64, now: Instant) -> Outcome<Progress> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
@@ -546,14 +540,15 @@ impl Session<'_> {
     pub(super) fn capture(&self, wanted: &Capture, client: &Client) -> Outcome<Reply> {
         let found = words::capture(&self.terminal, wanted, &self.output)?;
         let is_empty = found.as_ref().is_some_and(|(text, _)| text.is_empty());
-        // Typed here, it's the last command by itself, and whoever typed it means the one before.
+        // The command that asks is itself the last one, and means the one before.
         if wanted.part == Part::Output && is_empty && self.output.to.is_none() && self.is_in_front(client) {
             return Ok(match words::capture(&self.terminal, wanted, &self.before)? {
                 Some((text, is_cut)) => Reply::Captured { text, is_cut },
                 None => Reply::Failed("no command printed anything here before this one".into()),
             });
         }
-        // An ssh, or a shell inside: to this one all that was done there is what a command printed, and nobody at its prompt means that.
+        // To this shell, everything that was done in an ssh or in a shell inside is the output of one command, which
+        // nobody means.
         let is_going = found.is_some() && self.output.to.is_none();
         if wanted.part == Part::Output && client.attached.is_some() && is_going && !self.gives_lines() {
             return Ok(Reply::Failed("what runs there doesn't mark where an output begins".into()));
@@ -568,25 +563,23 @@ impl Session<'_> {
         })
     }
 
-    /// This, or what to do about it where the shell is a bash, which only its user can have say more.
+    /// Adds what to do about it where the shell is a bash, which only its user can set up to mark its commands.
     fn why_silent(&self, why: &'static str) -> &'static str {
         let program = self.in_front().and_then(sofya_kernel::program);
         let is_bash = self.turn.runs != Runs::Command && program.is_some_and(|program| program.ends_with("bash"));
         if is_bash { BASH } else { why }
     }
 
-    /// The program that has the keys.
     fn in_front(&self) -> Option<u32> {
         tcgetpgrp(&self.pty).ok().and_then(|front| u32::try_from(front.as_raw_nonzero().get()).ok())
     }
 
-    /// Whether whoever asks is the program in front here, or a part of it.
     fn is_in_front(&self, client: &Client) -> bool {
         let front = self.in_front().map_or_default(sofya_kernel::members);
         sofya_kernel::peer(&client.stream).is_some_and(|peer| front.contains(&peer))
     }
 
-    /// Tells those who follow how it is, if that changed, and not faster than they need.
+    /// Tells those who follow what goes on, if it changed, at a slower pace than frames.
     pub(super) fn tell_followers(&mut self) {
         if !self.clients.iter().any(|client| client.follows) {
             return;
@@ -615,7 +608,7 @@ impl Session<'_> {
         }
     }
 
-    /// What was on its way goes nowhere: the program that it was for ended.
+    /// Drops what is still on its way: the program that it was for has ended.
     pub(super) fn drop_typing(&mut self) {
         self.outgoing.clear();
         (self.line, self.has_text, self.draft) = (Line::None, false, Draft::default());
@@ -626,7 +619,8 @@ impl Session<'_> {
         }
     }
 
-    /// The shell ended by itself, or the command did well or its user is done with it, and the window goes with it.
+    /// Tells the clients that the shell ended by itself, or that the command went well or was closed. The pane goes
+    /// with it.
     pub(super) fn say_goodbye(&mut self, is_shell: bool) {
         let code = self.turn.code().unwrap_or(0);
         let stop = if is_shell { Stop::Gone } else { Stop::Ended(code) };

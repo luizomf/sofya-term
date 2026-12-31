@@ -1,4 +1,4 @@
-//! A client of the server: a window, or something that hasn't said what it is yet.
+//! A client of the server: a window, or something that hasn't said yet what it is.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -14,60 +14,52 @@ use sofya_wire::{
     Scrolled, Status, Typing, UNSEEN, Until, VERSIONS, pack,
 };
 
-/// Of a picture, in bytes: a message is moved as it's written, and a small one costs little.
+/// A picture is sent in messages of this many bytes. A message is moved in memory while it's written, so small ones
+/// cost less.
 const PIECE: usize = 1 << 16;
-/// For a whole screen at once, in bytes. macOS gives a socket 8 KB, and each time that it fills up, this
-/// side and the window wake once more.
+/// Room in the socket for a whole screen, in bytes. macOS gives 8 KB, and each time that it's full both sides have to
+/// wake up once more.
 const ROOM: usize = 1 << 18;
 
-/// What a client asked for that takes its time. What it asks next is heard after that.
+/// A request that takes time. The next one is heard after it.
 #[derive(Debug)]
 pub enum Errand {
-    /// To type this, since then.
+    /// To type this, asked at that moment.
     Type(Box<Typing>, Instant),
-    /// It's on its way to the program.
+    /// The text is on its way to the program.
     Typing,
-    /// To wait for this, and not to look for it before then.
+    /// To wait for this, and not to check before that moment.
     Wait(Until, Instant),
 }
 
-/// A connection to the server's socket, with what came and what has yet to leave.
+/// A connection to the server's socket, with the messages in both directions.
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Client {
-    /// No other has it, nor had.
     pub id: u64,
     pub stream: UnixStream,
     inbox: Inbox,
-    /// Messages on their way, each forgotten as it leaves.
     outbox: VecDeque<Vec<u8>>,
-    /// Since when it shows the screen.
     pub attached: Option<Instant>,
-    /// It has to be shown every line, and not only those that change.
+    /// The next frame has to have every line, and not only the changes.
     pub fresh: bool,
-    /// It hears how the shell is.
     pub watches: bool,
-    /// The last that it heard of that.
     status: Option<(Status, Option<Pid>)>,
     pub errand: Option<Errand>,
-    /// The turn that it waits for.
     pub asked: Option<u64>,
-    /// It may have asked for something else during its errand.
+    /// It may have sent another request during its errand.
     pub is_back: bool,
-    /// Heard before there was a shell to do it.
+    /// A request that came before there was a shell to do it.
     early: Option<Request>,
-    /// It hears the details.
     pub follows: bool,
-    /// The last that it heard of those, and whether a program there reports, if it hears that.
+    /// The last details that it was told, and whether a program there reports, if it's told that.
     details: Option<(Details, bool)>,
     doing: Option<Doing>,
     past: Option<Past>,
-    /// The same, of where the screen is.
     scrolled: Scrolled,
-    /// The last that it heard of the alternate screen.
     alternate: Option<bool>,
-    /// The version that it speaks, once it said so.
+    /// The version that it speaks, once it has said so.
     version: Option<u32>,
-    /// The screens on their way to it, if it says when it took one.
+    /// How many screens are on their way, if it reports each one that it took.
     unseen: Option<u32>,
     /// The pictures that it has: those of its last frame.
     pictures: HashSet<u64>,
@@ -77,7 +69,7 @@ impl Client {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
         static LAST: AtomicU64 = AtomicU64::new(0);
         stream.set_nonblocking(true)?;
-        let _ = set_socket_send_buffer_size(&stream, ROOM); // or it's only slower
+        let _ = set_socket_send_buffer_size(&stream, ROOM); // if it fails, this is only slower
         Ok(Self {
             id: LAST.fetch_add(1, Ordering::Relaxed),
             stream,
@@ -107,12 +99,11 @@ impl Client {
         if self.outbox.is_empty() { PollFlags::IN } else { PollFlags::IN | PollFlags::OUT }
     }
 
-    /// A slow window gets the newest frame next, not each one it missed.
+    /// Whether it may get another frame. A slow window gets the newest one next, and not each one that it missed.
     pub fn ready(&self) -> bool {
         self.attached.is_some() && self.outbox.is_empty() && self.unseen.is_none_or(|unseen| unseen < UNSEEN)
     }
 
-    /// Takes in what it sent. An error when it left.
     pub fn listen(&mut self) -> io::Result<()> {
         match self.inbox.fill(&mut self.stream) {
             Ok(true) => Ok(()),
@@ -122,7 +113,7 @@ impl Client {
         }
     }
 
-    /// What it asked next, if anything. An error when it makes no sense to this version.
+    /// The next request, if there's one. An error when this version can't make sense of it.
     pub fn request(&mut self) -> io::Result<Option<Request>> {
         if self.errand.is_some() {
             return Ok(None);
@@ -149,18 +140,16 @@ impl Client {
         }
     }
 
-    /// Whether it may be a window about to show the shell: it has asked for nothing else, nor only to hear of it.
+    /// Whether it may become a window that shows the shell: it hasn't asked for anything else, nor only to watch.
     pub const fn may_attach(&self) -> bool {
         !self.watches && self.early.is_none()
     }
 
-    /// Keeps it for whoever asks next.
     pub fn put_back(&mut self, request: Request) {
         self.early = Some(request);
         self.is_back = true;
     }
 
-    /// Its errand is over, and it hears how it went.
     pub fn answer(&mut self, reply: &Reply) {
         (self.errand, self.is_back) = (None, true);
         let _ = self.tell(reply); // if it's gone, the next `poll` says so
@@ -170,7 +159,7 @@ impl Client {
         self.pictures.contains(&picture)
     }
 
-    /// Sends one that the next frame shows, in pieces: the ones that have left take no memory here.
+    /// Sends a picture for the next frame, in pieces, which take no memory here once they have left.
     pub fn give(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) -> io::Result<()> {
         for piece in pixels.chunks(PIECE) {
             self.tell(&Reply::Pixels { picture, size, pixels: piece.into() })?;
@@ -185,20 +174,20 @@ impl Client {
         self.tell(&Reply::Screen(Box::new(screen)))
     }
 
-    /// How the shell is, unless it knows. One that doesn't listen hears later how it is by then.
-    /// It asks the kernel what the process in `front` was given, so it hears of another one too.
+    /// Tells it how the shell is, unless it knows. If it doesn't read, it gets the latest once it does. Another process
+    /// in `front` counts as a change even if it looks the same, since the client asks the kernel for its arguments.
     pub fn inform(&mut self, status: &Status, front: Option<Pid>) {
         if self.outbox.is_empty() && self.status.as_ref().is_none_or(|(known, of)| (known, *of) != (status, front)) {
             self.status = Some((status.clone(), front));
-            let _ = self.tell(&Reply::Status(Box::new(status.clone()))); // if it's gone, the next `poll` says so
+            let _ = self.tell(&Reply::Status(Box::new(status.clone())));
         }
     }
 
-    /// Whether a program has the alternate screen, unless it knows, or comes from a build that knew nothing of this.
+    /// Tells it whether a program has the alternate screen, unless it knows, or is too old for that.
     pub fn inform_of_alternate(&mut self, alternate: bool) {
         if self.speaks(ALTERNATE) && self.outbox.is_empty() && self.alternate != Some(alternate) {
             self.alternate = Some(alternate);
-            let _ = self.tell(&Reply::Alternate(alternate)); // if it's gone, the next `poll` says so
+            let _ = self.tell(&Reply::Alternate(alternate));
         }
     }
 
@@ -206,32 +195,32 @@ impl Client {
         self.version.is_some_and(|spoken| spoken >= version)
     }
 
-    /// Where the next screen is, unless it knows, or comes from a build that knew nothing of this.
+    /// Tells it how far back the next screen is, unless it knows, or is too old for that.
     pub fn inform_of_scroll(&mut self, scrolled: Scrolled) {
         if self.speaks(SCROLLED) && self.scrolled != scrolled {
             self.scrolled = scrolled;
-            let _ = self.tell(&Reply::Scrolled(scrolled)); // if it's gone, the next `poll` says so
+            let _ = self.tell(&Reply::Scrolled(scrolled));
         }
     }
 
-    /// What goes on, for one that follows, if that changed. What it's about comes right after it.
+    /// Tells a follower what goes on, if that changed. The details that it's about come right after.
     pub fn inform_of_doing(&mut self, doing: &Doing) {
         let hears = self.follows && self.speaks(DOING) && self.outbox.is_empty();
         if hears && self.doing.as_ref() != Some(doing) {
             self.doing = Some(doing.clone());
-            let _ = self.tell(&Reply::Doing(doing.clone())); // the same as below
+            let _ = self.tell(&Reply::Doing(doing.clone()));
         }
     }
 
-    /// What came before, for one that follows, if that changed. What it's about comes right after it.
+    /// Tells a follower about the past of what goes on, if that changed. The details that it's about come right after.
     pub fn inform_of_past(&mut self, past: Past) {
         if self.follows && self.speaks(PAST) && self.outbox.is_empty() && self.past != Some(past) {
             self.past = Some(past);
-            let _ = self.tell(&Reply::Past(past)); // the same as below
+            let _ = self.tell(&Reply::Past(past));
         }
     }
 
-    /// More of how it is, and whether a program there `reports`, for one that follows, if that changed. With it goes when
+    /// Tells a follower the details, and whether a program there `reports`, if that changed. It also gets when
     /// something was last `printed`.
     pub fn inform_of_details(&mut self, details: &Details, reports: bool, printed: u64) {
         if !self.follows || !self.speaks(COMMANDS) || !self.outbox.is_empty() {
@@ -243,11 +232,11 @@ impl Client {
             self.details = Some(news);
             let details = Box::new(details.clone());
             let news = if hears { Reply::Reported { details, reports, printed } } else { Reply::Details(details) };
-            let _ = self.tell(&news); // if it's gone, the next `poll` says so
+            let _ = self.tell(&news);
         }
     }
 
-    /// Something that isn't worth keeping for one that doesn't listen.
+    /// Sends something that is dropped if the client doesn't read.
     pub fn mention(&mut self, news: &Reply) {
         if self.outbox.is_empty() {
             let _ = self.tell(news);
@@ -261,7 +250,7 @@ impl Client {
         self.flush()
     }
 
-    /// Writes what the socket has room for; `poll` says when there's more.
+    /// Writes what the socket has room for. `poll` says when there's more.
     pub fn flush(&mut self) -> io::Result<()> {
         while let Some(message) = self.outbox.front_mut() {
             write_some(&mut self.stream, message)?;
@@ -274,7 +263,6 @@ impl Client {
     }
 }
 
-/// Moves what fits from `bytes` to `stream`, which doesn't block.
 pub fn write_some(stream: &mut impl Write, bytes: &mut Vec<u8>) -> io::Result<()> {
     let mut written = 0;
     let result = loop {
@@ -305,11 +293,11 @@ mod tests {
         let (stream, _window) = UnixStream::pair().unwrap();
         let mut client = Client::new(stream).unwrap();
         client.attached = Some(Instant::now());
-        client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // as much as a large one with many colors
+        client.tell(&Reply::Clipboard("x".repeat(200_000))).unwrap(); // the size of a large frame with many colors
         assert!(client.ready(), "for the next one, with the window yet to read it");
     }
 
-    /// Whoever hears it asks the kernel what the program was given, such as the host of an `ssh`.
+    /// The client asks the kernel for the program's arguments, such as the host of an `ssh`.
     #[test]
     fn a_program_that_took_the_place_of_one_that_looks_the_same_is_told() {
         let (stream, window) = UnixStream::pair().unwrap();

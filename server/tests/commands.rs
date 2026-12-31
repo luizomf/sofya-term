@@ -1,4 +1,4 @@
-//! The server as the commands use it, which show nothing: what they type, wait for and read.
+//! The server as the commands use it, which show no screen: they type, wait and read.
 
 #![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -37,7 +37,7 @@ mod reports;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const SIZE: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
-/// Reports how it is as an agent does, and answers once it said that it's done.
+/// Reports how it is, as an agent does, and answers just after it has said that it's done.
 const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -51,7 +51,6 @@ while read -r line; do
 done
 "#;
 
-/// A list of its own, with the servers that start in it.
 struct Home {
     folder: PathBuf,
     list: List,
@@ -63,18 +62,16 @@ impl Home {
         let folder = PathBuf::from("/tmp").join(format!("sofya-do-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
-        // With no history, which a shell writes as it ends, in a folder that is going away.
+        // A shell writes its history as it ends, when this folder may be gone.
         fs::write(folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
         let list = List::at(&folder).unwrap();
         Self { folder, list }
     }
 
-    /// A window with a zsh that has few habits, or with this command.
     fn open(&self, command: &[&str]) -> u32 {
         self.open_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), command, false)
     }
 
-    /// The same with another shell, and with these variables too.
     fn open_in(&self, shell: &str, command: &[&str], more: &[(&str, &OsStr)]) -> u32 {
         let variables = [&[("SHELL", shell.as_ref())], more].concat();
         self.start(Path::new(env!("CARGO_BIN_EXE_sofya-server")), command, &variables, false)
@@ -139,14 +136,13 @@ impl Talk {
         self.ask_all([request]);
     }
 
-    /// At once, for a server that may leave after the first.
+    /// In one write, for a server that may leave after the first.
     fn ask_all<'a>(&mut self, requests: impl IntoIterator<Item = &'a Request>) {
         let mut bytes = vec![];
         requests.into_iter().for_each(|request| pack(request, &mut bytes).unwrap());
         self.stream.write_all(&bytes).unwrap();
     }
 
-    /// None when the server left.
     fn next(&mut self) -> Option<Reply> {
         loop {
             if let Some(reply) = self.inbox.take().unwrap() {
@@ -169,7 +165,7 @@ impl Talk {
         self.hear()
     }
 
-    /// Gives it something to do and waits, as `type --enter`.
+    /// As `type --enter`.
     fn give(&mut self, line: &str) -> Stop {
         assert!(matches!(self.write(line_of(line)), Reply::Typed(_)), "{line}");
         self.stop()
@@ -183,8 +179,7 @@ impl Talk {
         }
     }
 
-    /// Waits for the prompt. A command is over before there's one, and what is typed in between the terminal shows by itself,
-    /// in front of it.
+    /// Waits for the prompt. What is typed between the end of a command and the prompt shows twice.
     fn see_prompt(&mut self) {
         let end = Instant::now() + PATIENCE;
         while !self.capture(Part::Rows([None, None])).trim_end().ends_with("\n%") {
@@ -201,7 +196,6 @@ impl Talk {
         }
     }
 
-    /// The first that is like this, for one that follows.
     fn details(&mut self, wanted: &str, done: impl Fn(&Details) -> bool) -> Details {
         let end = Instant::now() + PATIENCE;
         loop {
@@ -236,7 +230,7 @@ fn agent(home: &Home) -> u32 {
     home.open(&["/bin/sh", "agent"])
 }
 
-/// As macOS does to a program in the Desktop folder, until somebody at the screen says whether it may be there.
+/// Holds a program as macOS does in the Desktop folder, until somebody at the screen says whether it may be there.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_server_that_the_login_holds_is_ended_and_one_starts_without_it() {
@@ -244,12 +238,11 @@ fn a_server_that_the_login_holds_is_ended_and_one_starts_without_it() {
 
     let screen = format!("gui/{}", rustix::process::geteuid().as_raw());
     if !Command::new("launchctl").args(["print", &screen]).output().unwrap().status.success() {
-        return; // nobody is logged in, and nothing starts by the login
+        return; // nobody is logged in to the desktop
     }
     let home = Home::new("held");
     let folder = home.folder.display();
     let server = home.folder.join("server");
-    // Only the first is held.
     let script = format!(
         "#!/bin/sh\nmkdir '{folder}/held' 2>/dev/null && echo $$ > '{folder}/held/process' && exec sleep 100\nexec '{}' \"$@\"\n",
         env!("CARGO_BIN_EXE_sofya-server")
@@ -302,12 +295,11 @@ fn a_command_is_over_when_it_ends_and_never_before() {
     }
 }
 
-/// A wait that says that it's over too early is worse than none, and that would be rare: at once, after a while, with a
-/// slow prompt, and typed while the one before still runs.
+/// A wait that ends too early is worse than none, and it would be rare. So this tries many: at once, after a while,
+/// with a slow prompt, and typed while the last one still runs.
 #[test]
 #[ignore = "two minutes, for just test-slow"]
 fn five_hundred_waits_of_each_kind_and_none_is_early() {
-    // Before our own mark, and after it.
     const SLOW: &str = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nprecmd() { zselect -t 3 }\n\
                         late() { zselect -t 8 }\nprecmd_functions+=(late)\n";
     let waits = |home: &Home, pane, times, pause: &str, ahead: bool| {
@@ -329,7 +321,7 @@ fn five_hundred_waits_of_each_kind_and_none_is_early() {
         for number in 0..500 {
             let pane = home.open(&["/bin/sh", "-c", &format!("exit {code}")]);
             thread::sleep(Duration::from_millis(number % 20));
-            // One that did well may be gone by now, and only then the list says how it ended.
+            // A pane that ended well may have left the list by now, and only then does the list say how it ended.
             let stream = home.list.knock(pane).unwrap();
             let how = stream.and_then(|stream| {
                 let mut talk = Talk { stream, inbox: Inbox::default() };
@@ -377,7 +369,6 @@ fn a_command_typed_while_another_runs_is_waited_for_too() {
     assert!(home.folder.join("there").exists());
 }
 
-/// Whoever comes while a short command runs isn't told that nobody there will say when it's done.
 #[test]
 fn a_command_that_has_just_begun_may_be_about_to_end() {
     let home = Home::new("begins");
@@ -475,7 +466,6 @@ fn a_text_is_looked_for_only_since_the_last_enter() {
     assert!(matches!(talk.hear(), Reply::Waited { how: How::Stopped(Stop::Ended(0)), .. }), "that was before");
     talk.ask(&Request::Wait(Until::Text("another".into())));
     assert!(matches!(talk.hear(), Reply::Waited { how: How::Appeared, .. }), "though it was there before this wait");
-    // As with `clear`, by whoever runs the same thing again.
     assert_eq!(talk.give("seq 1 10; printf '\\033[H\\033[2J\\033[3J'; print ne''w"), Stop::Ended(0));
     assert_eq!(talk.capture(Part::Output), "new", "all that's left of it");
     talk.ask(&Request::Wait(Until::Text("new".into())));
@@ -490,8 +480,7 @@ fn a_text_is_looked_for_only_since_the_last_enter() {
     assert_eq!(last.lines().count(), 3, "{last}");
 }
 
-/// By hand, with the keys that leave nothing behind.
-/// People press it all day in an agent, to stop it.
+/// People press Escape in an agent all day, to stop it.
 #[test]
 fn a_lone_escape_in_a_program_holds_nobody() {
     let home = Home::new("escape");
@@ -506,7 +495,7 @@ fn a_lone_escape_in_a_program_holds_nobody() {
     assert!(matches!(talk.write(quick), Reply::Typed(_)));
 }
 
-/// It reads a letter and never the rest, which the Enter waits for.
+/// The program reads one letter and never the rest, and the Enter waits for that.
 #[test]
 fn who_types_in_a_program_that_ends_meanwhile_is_told() {
     let home = Home::new("leaves");
@@ -521,7 +510,6 @@ fn who_types_in_a_program_that_ends_meanwhile_is_told() {
     assert_eq!(talk.stop(), Stop::Ended(3));
 }
 
-/// What a person typed so far is theirs, and nothing goes in the middle of it.
 #[test]
 fn a_text_waits_while_somebody_has_a_line_begun() {
     let home = Home::new("begun");
@@ -544,7 +532,6 @@ fn a_text_waits_while_somebody_has_a_line_begun() {
     assert_eq!(said, ["by hand", "by an agent"], "{screen}");
 }
 
-/// Whoever asked may have had less patience than it said.
 #[test]
 fn what_waits_for_its_turn_is_dropped_with_who_asked() {
     let home = Home::new("left");
@@ -602,7 +589,6 @@ fn texts_of_any_size_arrive_whole_and_none_in_another() {
     assert_eq!(got, order.into_iter().map(text).collect::<String>());
 }
 
-/// Two agents and a person at the same keyboard, so to say. Nobody's words land in another's line.
 #[test]
 fn two_agents_and_a_person_never_mix() {
     mix(&Home::new("mix"), 40);
@@ -614,7 +600,6 @@ fn two_agents_and_a_person_never_mix_in_many_messages() {
     mix(&Home::new("mix2"), 200);
 }
 
-/// So many from each of the agents.
 fn mix(home: &Home, messages: usize) {
     let pane = home.open(&["/bin/sh", "-c", "stty -echo; echo ready; cat > got"]);
     let mut talk = home.talk(pane);
@@ -685,7 +670,6 @@ fn the_commands_leave_the_window_and_its_size_alone() {
     }
 }
 
-/// The user's own files are read as ever, and nothing of ours reaches what the shell starts.
 #[test]
 fn a_zsh_that_marks_its_commands_is_the_one_of_its_user() {
     let home = Home::new("zsh");
@@ -699,7 +683,7 @@ fn a_zsh_that_marks_its_commands_is_the_one_of_its_user() {
     assert_eq!(talk.capture(Part::Output), "yes yes none none\n0");
 }
 
-/// As with a row of tabs that comes and goes: the shell finds the size that it had, and draws nothing.
+/// As when the row of tabs comes and goes: the shell finds the size that it had, and draws nothing.
 #[test]
 fn a_prompt_is_still_there_after_a_size_that_came_and_went() {
     let home = Home::new("prompt");
@@ -722,7 +706,7 @@ fn a_prompt_is_still_there_after_a_size_that_came_and_went() {
     }
 }
 
-/// Whoever closes a panel in the same instant as they press Enter changes the size while the shell looks elsewhere.
+/// As when somebody closes a panel right after an Enter.
 #[test]
 fn a_prompt_is_still_there_after_a_size_that_came_with_enter() {
     let home = Home::new("enter");
@@ -731,7 +715,7 @@ fn a_prompt_is_still_there_after_a_size_that_came_with_enter() {
     let size = |cols, rows| Size { cols, rows, ..SIZE };
     window.attach(size(100, 30));
     let mut talk = home.talk(pane);
-    // As with what many have in their shell: it has the line, and is yet to say that it runs.
+    // As in many a shell: it has read the line, and hasn't said yet that it runs.
     assert_eq!(talk.give("preexec() { sleep 0.1 }"), Stop::Ended(0));
     for time in 0..4 {
         let line = format!("echo {time}{time}");
@@ -746,7 +730,6 @@ fn a_prompt_is_still_there_after_a_size_that_came_with_enter() {
     }
 }
 
-/// Right after a prompt a size waits a little, and a line that comes after it doesn't run before it.
 #[test]
 fn a_command_runs_with_the_size_that_came_before_it() {
     let home = Home::new("before");
@@ -766,7 +749,6 @@ fn a_command_runs_with_the_size_that_came_before_it() {
     assert_eq!(screen.matches("% stty size").count(), 20, "{screen}");
 }
 
-/// zsh draws its prompt again when the width changes, and what it drew before has to go: all of it, and nothing else.
 #[test]
 fn a_shell_has_one_prompt_after_the_width_changes() {
     let home = Home::new("width");
@@ -788,7 +770,7 @@ fn a_shell_has_one_prompt_after_the_width_changes() {
             window.ask(&Request::Resize(size(cols)));
             thread::sleep(Duration::from_millis(400));
         }
-        // One too many stays, and one that isn't there yet is on its way.
+        // A prompt too many stays, and one that is missing may be on its way.
         let (end, mut after) = (Instant::now() + PATIENCE, talk.capture(Part::Rows([None, None])));
         while after != before && Instant::now() < end {
             thread::sleep(Duration::from_millis(10));

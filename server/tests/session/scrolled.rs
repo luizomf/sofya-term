@@ -1,10 +1,10 @@
-//! Whether the screen is at the end, which a window has to be told: what it gets is only the screen.
+//! Whether the screen is at the end, which a window can't tell from the screen alone.
 
 use sofya_wire::{SCROLLED, Scrolled};
 
 use super::*;
 
-/// Of a screen with 10 rows: 100 lines and the one of the cursor.
+/// For a screen of 10 rows: 100 lines, and the one with the cursor.
 const LINES: &str = "i=1; while [ $i -le 100 ]; do echo line $i; i=$((i+1)); done; printf end";
 const ABOVE: u32 = 91;
 
@@ -23,7 +23,6 @@ fn a_window_knows_when_its_screen_is_not_at_the_end() {
     window.ask(&Request::Scroll(Scroll::Top));
     window.until(|frame| is_at(frame, 0), "the beginning");
 
-    // A window that comes later shows what this one left.
     drop(window);
     let mut window = server.window();
     window.until(|frame| is_at(frame, 0), "the same place");
@@ -55,7 +54,7 @@ fn what_is_printed_goes_below_a_screen_that_somebody_scrolled_and_above_any_othe
     assert_eq!(window.frame.scrolled.above, first.above, "and it stays where it is");
 }
 
-/// It would take it for noise, and close the tab.
+/// It wouldn't know the message, and would close the tab.
 #[test]
 fn a_window_from_before_is_told_nothing_that_it_does_not_know() {
     let server = Server::start("scrolled-old", &sh(&format!("{LINES}; sleep 60")));

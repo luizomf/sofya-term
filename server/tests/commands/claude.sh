@@ -1,5 +1,5 @@
 #!/bin/sh
-# Keeps the files that Claude Code does, as far as Sofya looks at them, and writes down how it was started.
+# Keeps the files of Claude Code that Sofya reads, and writes down how it was started.
 state=$HOME/.claude
 mkdir -p "$state/sessions" "$state/projects/here"
 id() { printf '00000000-0000-4000-8000-%012d' "$$$1"; }

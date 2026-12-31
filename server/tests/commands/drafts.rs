@@ -1,13 +1,12 @@
-//! Somebody's draft in a program that has an input box of its own: what a command types waits for it, and only for it.
+//! Somebody's draft in a program with an input box of its own: what a command types waits for it.
 
 use super::*;
 
-/// A program that draws its box as Claude Code does, and writes each message that it's sent to `sent`, with a `|` for a
-/// line break. An Enter after a `\` breaks the line, after an `@` it completes a name, and after `/menu` it opens one,
-/// which has the keyboard until an Escape. Control S sets the draft aside until the next message is sent.
+/// Draws its box as Claude Code does, and writes each message to `sent`, with a `|` for a line break. An Enter after a
+/// `\` breaks the line, after an `@` completes a name, and after `/menu` opens a menu, which has the keyboard until an
+/// Escape. Control S sets the draft aside until the next message is sent.
 const BOXED: &str = include_str!("boxed.zsh");
 
-/// A window with that program, and somebody at it.
 struct Boxed {
     home: Home,
     pane: u32,
@@ -35,12 +34,12 @@ impl Boxed {
         keys.into_iter().for_each(|key| self.hand.ask(&Request::Key(key)));
     }
 
-    /// As `type --enter --no-wait`, by somebody who waits this long.
+    /// As `type --enter --no-wait`, with this patience.
     fn give(&self, text: &str, patience: u64) -> Reply {
         self.home.talk(self.pane).write(typing(text, patience))
     }
 
-    /// It's held for longer than any key takes to show, and nothing is sent.
+    /// It waits for longer than any key takes to show.
     fn is_held(&self) {
         let before = self.sent();
         assert_eq!(self.give("an agent's", 2000), Reply::Held);
@@ -83,7 +82,6 @@ fn control(letter: char) -> Key {
     Key { code: format!("Key{}", letter.to_ascii_uppercase()), ctrl: true, plain: Some(letter), ..enter() }
 }
 
-/// The program that says who it is shows what's in its box, and in another only the keys tell.
 #[test]
 fn a_draft_with_a_broken_line_is_never_sent_with_what_a_command_types() {
     for (name, app) in [("broken", "claude-code"), ("keys", "another")] {
@@ -128,7 +126,6 @@ fn a_menu_gets_nothing_that_was_for_the_box() {
     boxed.press(letters("/menu").chain([enter()]));
     boxed.see("Pick one");
     boxed.is_held();
-    // As `send-keys 1`, which is for whatever is there.
     let answer = Typing { steps: vec![Step::Text("1".into())], anyway: true, ..typing("", 10_000) };
     assert!(matches!(boxed.home.talk(boxed.pane).write(answer), Reply::Typed(_)));
     boxed.wait_for_last("picked 1");
@@ -166,7 +163,7 @@ fn keys(keys: impl IntoIterator<Item = Key>) -> Typing {
     Typing { steps, patience: None, anyway: true, awaited: false }
 }
 
-/// As `send-keys Enter`, which has no text to wait with. It's still what answers a menu, and what sends a text that a command left.
+/// As `send-keys Enter`. It has no text to wait with, and it still answers a menu, or sends what a command left.
 #[test]
 fn an_enter_by_itself_sends_no_draft_of_somebody_else() {
     let mut boxed = Boxed::new("enter", "claude-code");
@@ -178,7 +175,7 @@ fn an_enter_by_itself_sends_no_draft_of_somebody_else() {
     for them in [&[enter()][..], &[named("ArrowUp"), enter()]] {
         assert_eq!(presses(&boxed, them), Reply::Held, "{them:?}");
     }
-    // One that comes back when an agent's own message is sent is theirs too.
+    // A draft that comes back when another message is sent is theirs too.
     assert!(matches!(presses(&boxed, &[control('s')]), Reply::Typed(_)));
     boxed.takes("an agent's");
     boxed.see("❯\u{a0}mine");
@@ -199,7 +196,6 @@ fn an_enter_by_itself_sends_no_draft_of_somebody_else() {
     boxed.wait_for_last("picked ");
 }
 
-/// Half of what somebody was about to run is no command of theirs.
 #[test]
 fn an_enter_by_itself_runs_no_line_that_somebody_began() {
     let home = Home::new("enter-shell");
@@ -217,7 +213,7 @@ fn an_enter_by_itself_runs_no_line_that_somebody_began() {
     assert!(!home.folder.join("half").exists());
 }
 
-/// Somebody has a line begun in a program that shows nothing of it, under a box that one before it drew.
+/// Somebody has begun a line in a program that shows no box, under one that an earlier program left on the screen.
 #[test]
 fn a_box_that_a_program_left_behind_says_nothing() {
     let home = Home::new("behind");
@@ -242,7 +238,7 @@ fn a_box_that_a_program_left_behind_says_nothing() {
     assert_eq!(home.talk(pane).write(typing("an agent's", 2000)), Reply::Held);
 }
 
-/// As in Python, which reads each key by itself and reports nothing.
+/// Python reads each key by itself too, and reports nothing.
 #[test]
 fn a_control_j_sends_the_line_in_a_program_that_is_no_agent() {
     let home = Home::new("plain-j");
@@ -257,7 +253,7 @@ fn a_control_j_sends_the_line_in_a_program_that_is_no_agent() {
     assert!(matches!(reply, Reply::Typed(_)), "{reply:?}");
 }
 
-/// It may be of a version that draws another box.
+/// Its version may draw another box.
 #[test]
 fn a_program_that_never_showed_the_box_takes_what_is_typed() {
     let home = Home::new("boxless");

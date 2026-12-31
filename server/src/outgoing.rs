@@ -1,5 +1,5 @@
-//! What's on its way to the program, in the order it was typed: what one command types is never in the middle of what
-//! another does, nor of a line that somebody types by hand.
+//! What is on its way to the program, in the order it was typed. The text of one command is never mixed with that of
+//! another, nor with a line typed by hand.
 
 use std::{
     collections::VecDeque,
@@ -9,21 +9,21 @@ use std::{
 
 use crate::client::write_some;
 
-/// What comes to be when all that went before it was written.
+/// What happens once everything before it was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Given {
-    /// Whoever is in front has something to do, given `by_hand` in a window or by a command.
+    /// An Enter went, by hand in a window or from a command.
     Enter { has_text: bool, by_hand: bool },
-    /// It's an answer, if there was a question.
+    /// A key that answers a question, if there's one.
     Choice,
-    /// All that this client had to type.
+    /// Everything that this client had to type.
     All(u64),
 }
 
 #[derive(Debug, Default)]
 struct Piece {
     bytes: Vec<u8>,
-    /// It only goes when the program has read what went before.
+    /// Goes only after the program has read what went before.
     waits: bool,
     then: Option<Given>,
 }
@@ -49,12 +49,11 @@ impl Outgoing {
         }
     }
 
-    /// What comes after this waits until the program has read what came before.
+    /// What is added next waits until the program has read everything before it.
     pub fn wait(&mut self) {
         self.0.push_back(Piece { waits: true, ..Piece::default() });
     }
 
-    /// The last piece, if there's room for more in it.
     fn last(&mut self) -> Option<&mut Piece> {
         self.0.back_mut().filter(|piece| piece.then.is_none())
     }
@@ -63,12 +62,11 @@ impl Outgoing {
         self.0.is_empty()
     }
 
-    /// Whether the next one has to wait for the program.
     pub fn waits(&self) -> bool {
         self.0.front().is_some_and(|piece| piece.waits)
     }
 
-    /// The program read it all, or won't.
+    /// The program has read everything, or won't.
     pub fn go_on(&mut self) {
         if let Some(piece) = self.0.front_mut() {
             piece.waits = false;
@@ -79,7 +77,7 @@ impl Outgoing {
         self.0.clear();
     }
 
-    /// Writes what `stream` has room for, up to the next that waits, and says what came to be.
+    /// Writes what `stream` has room for, up to a piece that waits, and returns what happened by that.
     pub fn write(&mut self, stream: &mut impl Write) -> io::Result<Vec<Given>> {
         let mut given = vec![];
         while let Some(piece) = self.0.front_mut().filter(|piece| !piece.waits) {

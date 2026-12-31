@@ -1,4 +1,4 @@
-//! Text, read off the screen: what is selected, and the addresses in it.
+//! Text read off the screen: the selection, the output of a command, and addresses.
 
 use libghostty_vt::{
     Terminal,
@@ -11,16 +11,15 @@ use libghostty_vt::{
 };
 use sofya_wire::{Capture, Link, Part};
 
-/// What a window knows how to open.
 const SCHEMES: [&str; 4] = ["https://", "http://", "mailto:", "file://"];
-/// How the name of a site ends, for one written without its scheme. Not all there are: what's also the
-/// ending of a file or a folder, as in `main.rs`, `README.md` and `Some.app/`, isn't here.
+/// Endings of site names, for an address without its scheme. Those that are also the ending of a file or a folder, as
+/// in `main.rs`, `README.md` and `Some.app/`, are left out.
 const ENDINGS: [&str; 39] = [
     "ai", "ar", "at", "au", "be", "br", "ca", "ch", "cl", "co", "com", "de", "dev", "dk", "edu", "es", "eu", "fi",
     "fr", "gg", "gov", "ie", "io", "it", "jp", "ly", "me", "mx", "net", "nl", "no", "org", "pt", "se", "tv", "uk",
     "us", "uy", "xyz",
 ];
-/// None of these is in an address. The first is a cell where nothing was written.
+/// Characters that are never part of an address. The first is an empty cell.
 const EDGES: [char; 14] = ['\0', ' ', '\t', '"', '\'', '`', '<', '>', '{', '}', '|', '│', '┃', '║'];
 
 pub fn selected(terminal: &Terminal<'_>) -> Result<Option<String>> {
@@ -28,7 +27,8 @@ pub fn selected(terminal: &Terminal<'_>) -> Result<Option<String>> {
     Ok(Some(text(terminal, selection)?).filter(|text| !text.is_empty()))
 }
 
-/// Where the cursor is, wherever that goes from now on. Never in the alternate screen, which keeps nothing.
+/// A reference to where the cursor is now, which follows the text as it scrolls. None in the alternate screen, where
+/// nothing is kept.
 pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'static>>> {
     if terminal.active_screen()? == Screen::Alternate {
         return Ok(None);
@@ -37,28 +37,29 @@ pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'stati
     terminal.track_grid_ref(Point::Active(at)).map(Some)
 }
 
-/// After a letter in the last column it stays over it until the next one, and here it's past it.
+/// Where the cursor is. After a letter in the last column the terminal keeps it over that letter, and this gives the
+/// cell after it.
 fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
     let x = terminal.cursor_x()? + u16::from(terminal.is_cursor_pending_wrap()?);
     Ok(Coordinate { x, y: first_row(terminal)? + u32::from(terminal.cursor_y()?) })
 }
 
-/// The first of the screen, below all that scrolled away.
+/// The first row of the screen, below what has scrolled away.
 fn first_row(terminal: &Terminal<'_>) -> Result<u32> {
     let total = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX);
     Ok(total.saturating_sub(terminal.rows()?.into()))
 }
 
-/// What the last command printed, from where it began to where it ended, if it did.
+/// The place of a command's output. `to` is None while it runs.
 #[derive(Debug, Default)]
 pub struct Printed {
     pub from: Option<TrackedGridRef<'static>>,
     pub to: Option<TrackedGridRef<'static>>,
 }
 
-/// None if there's no such part.
+/// The text that was asked for, or None if there's no such part.
 ///
-/// And whether its beginning is lost: that scrolled away and wasn't kept, or was erased.
+/// Also whether its beginning is missing, because it scrolled out of what is kept or was erased.
 pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> Result<Option<(String, bool)>> {
     let (rows, total) = (u32::from(terminal.rows()?), u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX));
     let part = match wanted.part {
@@ -85,7 +86,6 @@ pub fn capture(terminal: &Terminal<'_>, wanted: &Capture, output: &Printed) -> R
     Ok(Some((text, is_cut)))
 }
 
-/// All that's from one cell to another.
 fn read(terminal: &Terminal<'_>, [start, end]: [Coordinate; 2], how: &Capture) -> Result<String> {
     let [start, end] = [terminal.grid_ref(Point::Screen(start))?, terminal.grid_ref(Point::Screen(end))?];
     let mut formatter = Formatter::new(terminal)?;
@@ -98,7 +98,7 @@ fn read(terminal: &Terminal<'_>, [start, end]: [Coordinate; 2], how: &Capture) -
     Ok(String::from_utf8_lossy(&formatter.format_alloc(None)?).replace("\r\n", "\n"))
 }
 
-/// Whether this is in what was printed since then, or else on the screen.
+/// Whether this text is in the output since `from`, or on the screen if there's no `from`.
 pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'static>>) -> Result<bool> {
     let screen = Capture { part: Part::Rows([Some(0), None]), joined: true, colored: false };
     let is_whole = terminal.active_screen()? == Screen::Alternate;
@@ -110,21 +110,21 @@ pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'st
     Ok(printed.is_some_and(|printed| printed.contains(text)))
 }
 
-/// The first and the last cell from one place to just before the other, or up to the cursor. None if there's none.
+/// The first and the last cell of the output, up to the cursor if it hasn't ended. None if it's empty.
 fn since(
     terminal: &Terminal<'_>,
     from: &TrackedGridRef<'static>,
     to: Option<&TrackedGridRef<'static>>,
 ) -> Result<Option<[Coordinate; 2]>> {
-    // What went too far up to be kept, or was erased, leaves its place at the first row.
+    // A reference to a line that is gone leads to the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
     let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
-    // A `clear` erases the screen and goes up, but that place stays where it was: all that's on the screen came after.
+    // A `clear` moves the cursor above the reference, which stays where it was. Everything on the screen came after
+    // that.
     let start = if end.y < start.y { Coordinate { x: 0, y: end.y.min(first_row(terminal)?) } } else { start };
     up_to(terminal, start, end)
 }
 
-/// The first cell and the one just before the end. None if there's none.
 fn up_to(terminal: &Terminal<'_>, start: Coordinate, end: Coordinate) -> Result<Option<[Coordinate; 2]>> {
     if (end.y, end.x) <= (start.y, start.x) {
         return Ok(None);
@@ -136,14 +136,14 @@ fn up_to(terminal: &Terminal<'_>, start: Coordinate, end: Coordinate) -> Result<
     Ok(Some([start, last]))
 }
 
-/// A line that went on in the next row for lack of room is one line.
+/// A line that wrapped to the next row is still one line.
 fn text<'t>(terminal: &'t Terminal<'_>, selection: Selection<'t>) -> Result<String> {
     let mut formatter = Formatter::new(terminal)?;
     formatter.set_format(Format::Plain)?.set_unwrap(true)?.set_trim(true)?.set_selection(Some(selection))?;
     Ok(String::from_utf8_lossy(&formatter.format_alloc(None)?).into_owned())
 }
 
-/// The address at this column and row of the view, given by the program or just written there.
+/// The address at this column and row of the view: a link of the program, or one written in the text.
 pub fn link(terminal: &Terminal<'_>, [col, row]: [u16; 2]) -> Result<Option<Link>> {
     let (cols, rows) = (terminal.cols()?, terminal.rows()?);
     if col >= cols || row >= rows {
@@ -162,13 +162,13 @@ pub fn link(terminal: &Terminal<'_>, [col, row]: [u16; 2]) -> Result<Option<Link
     Ok(Some(found(address, first, last - first + 1, cols)))
 }
 
-/// Counting from the first one of the view.
+/// The cell with this number, counted from the first one in view.
 fn cell<'t>(terminal: &'t Terminal<'_>, index: u32, cols: u16) -> Result<GridRef<'t>> {
     let [x, y] = place(index, cols);
     terminal.grid_ref(Point::Viewport(Coordinate { x, y: y.into() }))
 }
 
-/// Where the program said that this cell leads, or nothing.
+/// The link that the program gave to this cell, or nothing.
 fn target(cell: GridRef<'_>) -> Result<String> {
     let mut buffer = vec![0; 256];
     let length = match cell.hyperlink_uri(&mut buffer) {
@@ -182,7 +182,7 @@ fn target(cell: GridRef<'_>) -> Result<String> {
     Ok(String::from_utf8_lossy(&buffer).into_owned())
 }
 
-/// All of the address written at this cell of the view, if there's one.
+/// The whole address written at this cell of the view, if there's one.
 pub fn address_at<'t>(terminal: &'t Terminal<'_>, at: Coordinate) -> Result<Option<Selection<'t>>> {
     let cols = terminal.cols()?;
     let index = at.y * u32::from(cols) + u32::from(at.x);
@@ -190,11 +190,10 @@ pub fn address_at<'t>(terminal: &'t Terminal<'_>, at: Coordinate) -> Result<Opti
     Ok(Some(Selection::new(terminal, cell(terminal, first, cols)?, cell(terminal, end - 1, cols)?, false)))
 }
 
-/// The address in the text around `cell`, if it's in one, with the first cell that has it and the one
-/// after the last.
+/// The address in the text around `cell`, with its first cell and the one after its last.
 fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) -> Result<Option<(String, u32, u32)>> {
     let Some(word) = terminal.select_word(cell).with_boundary_codepoints(&EDGES).finish()? else { return Ok(None) };
-    // None when it starts above the view.
+    // None when it begins above the view.
     let Some(start) = terminal.point_from_grid_ref(word.start(), Space::Viewport)? else { return Ok(None) };
     let text = text(terminal, word)?;
     let Some((before, address, scheme)) = address(&text) else { return Ok(None) };
@@ -203,7 +202,7 @@ fn written(terminal: &Terminal<'_>, cell: GridRef<'_>, index: u32, cols: u16) ->
     Ok((first..end).contains(&index).then(|| (format!("{scheme}{address}"), first, end)))
 }
 
-/// What comes before the address in this word, the address, and the scheme that it lacks.
+/// Splits a word into what comes before the address, the address, and the scheme that it lacks.
 fn address(word: &str) -> Option<(&str, &str, &str)> {
     let site = without_punctuation(word.trim_start_matches(['(', '[', '*']));
     if is_site(site) {
@@ -214,8 +213,8 @@ fn address(word: &str) -> Option<(&str, &str, &str)> {
     Some((before, without_punctuation(address), ""))
 }
 
-/// Whether this is surely the address of a site: `www.` or a path tells it from any other name with a
-/// point in it. Ghostty takes none of these.
+/// Whether this is surely the address of a site, though it has no scheme: `www.` or a path tells it from other names
+/// with a dot. Ghostty finds none of these.
 fn is_site(address: &str) -> bool {
     let (host, has_path) = address.split_once('/').map_or((address, false), |(host, _)| (host, true));
     let is_label = |label: &str| {
@@ -227,11 +226,11 @@ fn is_site(address: &str) -> bool {
     (has_path || is_named) && name.split('.').all(is_label) && ENDINGS.contains(&ending)
 }
 
-/// The cell after `text`, which is written from `index` on. A cell may have several characters, as
-/// a letter and its accent, and one character may take two, or leave one empty at the edge.
+/// The cell after `text`, which is written from `index` on. A cell may hold several characters, as a letter and its
+/// accent. A character may take two cells, or leave one empty at the edge.
 fn after(terminal: &Terminal<'_>, mut index: u32, text: &str, cols: u16) -> Result<u32> {
     let mut left = text.chars().count();
-    // Until what was written ends, if the text somehow has more.
+    // Stops where the written text ends, if `text` somehow has more.
     while let Ok(next) = cell(terminal, index, cols) {
         if left == 0 && next.cell()?.wide()? != CellWide::SpacerTail {
             break;
@@ -246,7 +245,7 @@ fn after(terminal: &Terminal<'_>, mut index: u32, text: &str, cols: u16) -> Resu
     Ok(index)
 }
 
-/// Without what belongs to the sentence around it.
+/// Drops the punctuation of the sentence around it.
 fn without_punctuation(mut address: &str) -> &str {
     let mut left = address.chars();
     while let Some(last) = left.next_back() {
@@ -264,7 +263,6 @@ fn without_punctuation(mut address: &str) -> &str {
     address
 }
 
-/// The column and row of a cell, counting from the first one.
 fn place(index: u32, cols: u16) -> [u16; 2] {
     [index % u32::from(cols), index / u32::from(cols)].map(|at| u16::try_from(at).unwrap_or(u16::MAX))
 }
@@ -286,7 +284,7 @@ mod tests {
         assert!(guide.contains(&format!("a window keeps the last {lines}")), "it's {lines}");
     }
 
-    /// On a screen of 20 columns.
+    /// The link in this output, on a screen of 20 columns.
     fn link_in(output: &str, at: [u16; 2]) -> Option<(String, [u16; 2], u16)> {
         let mut terminal = Terminal::new(20, 4).unwrap();
         terminal.vt_write(output.as_bytes());
@@ -370,7 +368,7 @@ mod tests {
         assert_eq!(link_in(output, [3, 1]), Some(whole));
     }
 
-    /// An accent of its own takes no cell, and an ideograph two, or one more at the edge.
+    /// A separate accent takes no cell. An ideograph takes two, or three at the edge.
     #[test]
     fn an_address_is_as_long_as_the_cells_it_takes() {
         let wide = "漢 https://a.b/漢字x end";

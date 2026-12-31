@@ -1,21 +1,19 @@
-//! What a shell that marks its commands has after a program with the whole screen was killed: all that was there before it, its
-//! prompt with the marks around it, and between the two only why the program ended.
+//! What a shell that marks its commands shows after a program with the whole screen was killed: everything from before,
+//! then why the program ended, then its prompt with its marks.
 
 use super::*;
 
-/// What a tmux at the other side of an ssh shows: a shell, whose words go on from wherever the cursor is, and a line below it.
+/// As a tmux on the other side of an ssh: a shell, whose words go on from where the cursor is, with a line below it.
 const FAR: &str = r"stty raw -echo
 printf '\033[?1049h\033[?1h\033=\033[H\033[2J\033[30;1H\033[30m\033[42mpicture\033(B\033[m\033[?25h\033[1;1H'
 printf 'far$ picture\r\n'
 ";
-/// As an ssh, once the other side is gone.
 const REASON: &str = "Connection to host closed by remote host.\nConnection to host closed.";
-/// Waits until somebody wants it to end, for longer than it takes to know that the last thing it said wasn't the end.
+/// Waits for longer than the server needs to know that this program has more to say.
 const WAIT: &str = "echo > ready; while [ ! -e go ]; do sleep 0.02; done; rm go ready\n";
 const SAY: &str =
     r"printf 'Connection to host closed by remote host.\r\n'; printf 'Connection to host closed.\r\n'; exit 255";
 
-/// A zsh where forty lines were printed, and a program with the whole screen that was there for a while.
 struct Case {
     home: Home,
     pane: u32,
@@ -40,7 +38,6 @@ impl Case {
         self.talk.capture(Part::Rows([None, None])).trim_end().into()
     }
 
-    /// Runs this line until its program waits.
     fn begin(&mut self, line: &str) {
         assert!(matches!(self.talk.write(line_of(line)), Reply::Typed(_)), "{line}");
         self.wait_for("ready", true);
@@ -59,7 +56,6 @@ impl Case {
         fs::write(self.home.folder.join("go"), "").unwrap();
     }
 
-    /// Everything above the command is as it was, and so is what's below it, up to the prompt.
     fn see_after(&mut self, before: &str, line: &str, said: &str) {
         let said = if said.is_empty() { String::new() } else { format!("{said}\n") };
         let wanted = format!("{before} {line}\n{said}%");
@@ -75,7 +71,7 @@ impl Case {
     }
 }
 
-/// How long until what a program said isn't the end of it.
+/// Waits until what a program said no longer counts as its last words.
 fn outlive() {
     thread::sleep(Duration::from_millis(1500));
 }
@@ -87,12 +83,11 @@ fn a_killed_program_leaves_the_screen_as_it_was() {
     case.begin("sh far");
     outlive();
     kill(&case.home);
-    // zsh says so too.
     case.see_after(&before, "sh far", "zsh: killed     sh far");
 }
 
-/// A shell with no marks where a program with the whole screen was killed, and the lines of the shell after that. The server looks
-/// all the time whether the program is still there, as it does for whoever types or has a window open.
+/// A shell with no marks where a program with the whole screen was killed, and then `lines`. The server checks all the
+/// time whether the program is there, as it does while somebody types.
 fn after_a_kill(name: &str, lines: &str, wanted: &str) -> (Home, u32) {
     let home = Home::new(name);
     fs::write(home.folder.join("far"), format!("{FAR}echo $$ > number; exec sleep 100\n")).unwrap();
@@ -105,14 +100,13 @@ fn after_a_kill(name: &str, lines: &str, wanted: &str) -> (Home, u32) {
     (home, pane)
 }
 
-/// Whoever wrote its number down there.
 fn kill(home: &Home) {
     let number = fs::read_to_string(home.folder.join("number")).unwrap();
     let number = rustix::process::Pid::from_raw(number.trim().parse().unwrap()).unwrap();
     rustix::process::kill_process(number, rustix::process::Signal::KILL).unwrap();
 }
 
-/// But for what the shell itself says of its programs, which each shell does in its own way.
+/// Leaves out what the shell says of its programs, which each does in its own way.
 fn see_all(home: &Home, pane: u32, wanted: &str) {
     let end = Instant::now() + PATIENCE;
     loop {
@@ -133,7 +127,7 @@ fn what_a_shell_says_after_a_kill_goes_to_the_left_whenever_it_comes() {
     after_a_kill("kill-late", r"sleep 0.3; printf 'said\nnext'", "said\nnext");
 }
 
-/// Some draw with that.
+/// A line feed that only goes down, which some programs draw with.
 #[test]
 fn a_program_after_a_kill_goes_right_below_if_it_asks_for_that() {
     let lines = r"stty sane; echo even; while [ ! -e go ]; do sleep 0.02; done; stty raw; printf 'down\nstairs'";
@@ -151,7 +145,6 @@ fn the_reason_of_an_ssh_is_all_that_stays_of_it() {
     case.go();
     case.see_after(&before, "sh far", REASON);
     assert_eq!(case.talk.capture(Part::Output).trim_end(), REASON);
-    // And the same once more, now that there's one above.
     let before = case.all();
     case.begin("sh far");
     outlive();
@@ -159,8 +152,8 @@ fn the_reason_of_an_ssh_is_all_that_stays_of_it() {
     case.see_after(&before, "sh far", REASON);
 }
 
-/// With the prompt already on the whole screen, since something of the program was still there. The width changes before any
-/// Enter, and zsh draws its prompt again: the terminal takes the old one away by its marks.
+/// The prompt is on the whole screen already, since a child of the program was still there. When the width changes, the
+/// terminal takes the old prompt away by its marks, and zsh draws it again.
 #[test]
 fn a_prompt_that_came_too_soon_keeps_its_marks() {
     let helper = "(exec sleep 1) & ";
@@ -180,7 +173,6 @@ fn a_prompt_that_came_too_soon_keeps_its_marks() {
     case.see_after(&before, "sh far", REASON);
 }
 
-/// The commands that somebody ran there too, before the last of the program was gone.
 #[test]
 fn what_was_done_at_a_prompt_that_came_too_soon_stays() {
     let mut case = Case::new("gone-soon", &format!("{WAIT}(exec sleep 3) & {SAY}"));
@@ -196,7 +188,6 @@ fn what_was_done_at_a_prompt_that_came_too_soon_stays() {
     assert_eq!(case.talk.capture(Part::Output).trim_end(), "two");
 }
 
-/// It's over with the program, and not with the next one of the same line.
 #[test]
 fn the_next_program_of_a_line_takes_no_screen_that_it_did_not_ask_for() {
     let mut case = Case::new("gone-next", &format!("{WAIT}{SAY}"));
@@ -213,7 +204,6 @@ fn the_next_program_of_a_line_takes_no_screen_that_it_did_not_ask_for() {
     case.see_after(&before, line, REASON);
 }
 
-/// The tab of an ssh has no shell to go back to.
 #[test]
 fn a_window_for_one_command_says_why_that_ended() {
     let home = Home::new("gone-alone");

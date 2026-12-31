@@ -1,4 +1,4 @@
-//! The server as a window sees it: over its socket, one process to another.
+//! The server as a window sees it: over its socket, from another process.
 
 #![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -41,7 +41,6 @@ mod scrolled;
 const SIZE: Size = Size { cols: 40, rows: 10, cell: [10, 20] };
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// A server of its own, in a directory of its own.
 struct Server {
     process: Child,
     home: PathBuf,
@@ -54,14 +53,14 @@ impl Server {
         Self::start_as(name, command, |_| {})
     }
 
-    /// Whoever starts it may leave it an environment, a folder and so on.
     fn start_as(name: &str, command: &[&str], prepare: impl FnOnce(&mut Command)) -> Self {
         // Short: a socket's path has at most 104 bytes.
         let home = PathBuf::from("/tmp").join(format!("sofya-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
         server.args(["--pane", "7"]).args(command).env("SOFYA_STATE_DIR", &home).stdin(Stdio::null());
-        // Not that of whoever runs this, where a shell would write what was typed. Nor here, as it ends and the folder goes.
+        // Not the home of whoever runs this, where a shell would write its history. Nor is it written here, since the
+        // folder goes away as the shell ends.
         server.env("HOME", &home).env("HISTFILE", "/dev/null");
         prepare(&mut server);
         let list = List::at(&home).unwrap();
@@ -85,7 +84,7 @@ impl Server {
         }
     }
 
-    /// A window that hasn't said it is one.
+    /// A connection that hasn't said yet what it is.
     fn stranger(&self) -> Window {
         let mut window =
             Window { stream: self.knock(), inbox: Inbox::default(), frame: Frame::default(), clipboard: None };
@@ -108,13 +107,12 @@ impl Drop for Server {
     }
 }
 
-/// What it writes goes with it.
 fn at_home(server: &mut Command) {
     let home = server.get_envs().find(|(name, _)| *name == "SOFYA_STATE_DIR").and_then(|(_, home)| home);
     server.current_dir(PathBuf::from(home.unwrap()));
 }
 
-/// Instead of the one that whoever runs the tests has.
+/// Not the shell of whoever runs the tests.
 fn plain_shell(server: &mut Command) {
     server.env("SHELL", "/bin/sh");
 }
@@ -127,7 +125,6 @@ const fn colors() -> Colors {
     Colors { foreground: [1; 3], background: [2; 3], cursor: [3; 3], palette: [[4; 3]; 16] }
 }
 
-/// What a window is, without the pixels.
 struct Window {
     stream: UnixStream,
     inbox: Inbox,
@@ -146,20 +143,17 @@ impl Window {
         self.ask(&Request::Text(text.into()));
     }
 
-    /// A key without text, or Control and a letter.
     fn press(&mut self, code: &str, letter: Option<char>) {
         let (code, ctrl, text) = (code.into(), letter.is_some(), letter.map(String::from));
         let key = Key { code, action: Action::Press, shift: false, ctrl, alt: false, plain: letter, text };
         self.ask(&Request::Key(key));
     }
 
-    /// The mouse, at the right of a cell.
     fn point(&mut self, col: i32, row: i32, act: Act) {
         let at = [col * 10 + 9, row * 20 + 10];
         self.ask(&Request::Pointer(Pointer { act, at, shift: false, ctrl: false, alt: false }));
     }
 
-    /// Waits for text to come for the clipboard.
     fn copied(&mut self) -> String {
         loop {
             match self.hear().expect("the server is there") {
@@ -170,7 +164,6 @@ impl Window {
         }
     }
 
-    /// None when the server hung up.
     fn hear(&mut self) -> Option<Reply> {
         loop {
             if let Some(reply) = self.inbox.take().unwrap() {
@@ -206,7 +199,6 @@ impl Window {
     }
 }
 
-/// What there is of the pane.
 fn files(server: &Server) -> Vec<String> {
     let files = fs::read_dir(server.list.folder()).unwrap();
     files.map(|file| file.unwrap().file_name().into_string().unwrap()).collect()
@@ -222,13 +214,13 @@ fn a_program_outlives_the_window_and_the_next_one_finds_the_screen_as_it_was() {
     let mut first = server.window();
     first.type_in("PS1='$ '; clear; echo \"Olá 👋\"\r");
     first.wait(|screen| screen.starts_with("Olá 👋\n$"), "the greeting, and a prompt after it");
-    // It answers only if it's the same one, still there.
+    // It counts, so the right answer tells that it's the same shell.
     first.type_in("n=0; echo now; while read -r word; do n=$((n+1)); echo \"$word number $n\"; done\r");
-    first.see("\nnow"); // a shell may drop what is typed ahead of the next one
+    first.see("\nnow"); // a shell may drop what is typed before that
     first.type_in("line\r");
     first.see("line number 1");
     let before = first.frame.text();
-    drop(first); // as when it's killed: the kernel closes the socket
+    drop(first); // as when the app is killed: the kernel closes the socket
 
     let mut second = server.window();
     second.wait(|screen| screen == before, "the same screen");
@@ -247,7 +239,7 @@ fn what_is_printed_with_no_window_is_there_later() {
     server.window().see("later");
 }
 
-/// As when a link from another machine is cut before its window said a word. Whoever only looks doesn't keep it.
+/// As when a link from another machine is cut too early. Clients that only look don't keep it awake.
 #[test]
 fn a_pane_that_no_window_came_to_see_sleeps_again() {
     let mut left = Server::start("no-window", &sh("echo > began; sleep 60"));
@@ -269,7 +261,7 @@ fn a_pane_that_no_window_came_to_see_sleeps_again() {
     assert!(left.list.has(7).unwrap() && left.list.knock(7).unwrap().is_none() && !left.home.join("began").exists());
     thread::sleep(Duration::from_secs(1));
     window.ask(&attach());
-    window.see("ready"); // this one was there all the time
+    window.see("ready");
 }
 
 #[test]
@@ -309,7 +301,6 @@ fn a_window_from_another_version_is_told_so() {
     assert_eq!(rude.hear(), None, "it has to say its version first");
 }
 
-/// The versions that a server speaks are where whoever connects can read them first.
 #[test]
 fn an_older_window_goes_on_with_a_newer_server() {
     let server = Server::start("older", &sh("printf 'hello\\033[?25l'; sleep 60"));
@@ -324,7 +315,6 @@ fn an_older_window_goes_on_with_a_newer_server() {
     }
 }
 
-/// The next status that says this.
 fn status(watcher: &mut Window, wanted: &str, done: impl Fn(&Status) -> bool) -> Status {
     let end = Instant::now() + PATIENCE;
     loop {
@@ -345,7 +335,7 @@ fn watcher(server: &Server) -> Window {
 #[test]
 fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     // The shell of Alpine asks where the cursor is, and loses what is typed before the answer. It doesn't ask when
-    // there's something to read already, so it starts with its first line waiting.
+    // there's input already.
     let server = Server::start_as("watch", &sh("read -r _; exec /bin/sh"), at_home);
     let mut watcher = watcher(&server);
     assert_eq!(status(&mut watcher, "there", |_| true), Status::default(), "nothing runs before there's a window");
@@ -353,7 +343,7 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     let now = status(&mut watcher, "running", |status| status.shell.is_some() && status.shown);
     assert_eq!(now.folder.map(PathBuf::from), Some(server.home.canonicalize().unwrap()));
     window.type_in("\rPS1=; cd /; printf '\\033]2;a title\\a'; sleep 100\r");
-    // On some systems one file is all the programs.
+    // On some systems busybox is all of these programs.
     let in_sleep = |status: &Status| [["sleep"], ["busybox"]].iter().any(|one| status.programs == one);
     let now = status(&mut watcher, "in a sleep", |status| in_sleep(status) && status.title == "a title");
     assert_eq!((now.folder, now.shown, now.printed), (Some("/".into()), true, false));
@@ -366,14 +356,14 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
 }
 
-/// The server looks when something is printed or typed, and for half a second more.
+/// The server looks for half a second after something is printed or typed.
 #[test]
 fn whoever_comes_to_watch_hears_of_what_was_done_in_silence() {
     let script = r#"printf ready; while [ ! -e go ]; do sleep 0.1; done; cd /; : > "$OLDPWD/there"; exec sleep 100"#;
     let server = Server::start_as("silence", &sh(script), at_home);
     let mut window = server.window();
     window.see("ready");
-    thread::sleep(Duration::from_millis(1500)); // it looks no more
+    thread::sleep(Duration::from_millis(1500)); // it no longer looks
     fs::write(server.home.join("go"), "").unwrap();
     let end = Instant::now() + PATIENCE;
     while !server.home.join("there").exists() {
@@ -383,7 +373,6 @@ fn whoever_comes_to_watch_hears_of_what_was_done_in_silence() {
     assert_eq!(status(&mut watcher(&server), "there", |_| true).folder, Some("/".into()));
 }
 
-/// Whoever goes to another window by itself leaves alone the ones that somebody has just come to.
 #[test]
 fn a_window_that_comes_or_leaves_is_known_at_once() {
     let server = Server::start_as("shown", &["/bin/sh"], at_home);
@@ -397,7 +386,7 @@ fn a_window_that_comes_or_leaves_is_known_at_once() {
     }
 }
 
-/// A window decides by it whom a key is for. One from a build that knew nothing of it would take it for noise, and hang up.
+/// A window decides by this where a key goes. An older one wouldn't know the message, and hang up.
 #[test]
 fn whoever_watches_hears_of_the_alternate_screen_if_its_version_has_a_word_for_it() {
     let script =
@@ -433,33 +422,32 @@ fn whoever_watches_hears_of_the_alternate_screen_if_its_version_has_a_word_for_i
     }
 }
 
-/// The one that leads the group comes first, and it may be a script that runs the program one cares about.
+/// The leader may be a script that runs the program that matters.
 #[test]
 fn a_status_names_all_the_programs_in_front() {
     let server = Server::start("programs", &sh("set -m; sh -c 'sleep 100; :'; :"));
     let _window = server.window();
     let shell = |name: &str| ["sh", "bash", "dash", "busybox", "zsh"].contains(&name);
-    // The second is the shell too until it becomes the program.
+    // The second process is still the shell until it becomes the program.
     let sleeps = |name: &str| ["sleep", "busybox"].contains(&name);
     let both = |programs: &[String]| matches!(programs, [first, second] if shell(first) && sleeps(second));
     status(&mut watcher(&server), "in both", |status| both(&status.programs));
 }
 
-/// Whoever hears it asks the kernel what the program was given, such as the host of an `ssh`.
+/// A client asks the kernel for the arguments of the program, such as the host of an `ssh`.
 #[test]
 fn a_program_right_after_one_that_looks_the_same_is_told_too() {
     let server = Server::start("alike", &["/bin/sh"]);
     let mut window = server.window();
     let mut watcher = watcher(&server);
     let runs = |status: &Status| [["cat"], ["busybox"]].iter().any(|one| status.programs == one);
-    // They print, as an ssh does: a server that nobody writes to nor prints anything in has no reason to look.
+    // They print something, as an ssh does, since that's what makes the server look.
     window.type_in("cat /etc/hosts -; cat /etc/hosts -\r");
     status(&mut watcher, "there", runs);
     window.type_in("\u{4}");
     status(&mut watcher, "told of the next one", runs);
 }
 
-/// The window that shows it hears it, and otherwise those who watch, who may light a tab.
 #[test]
 fn a_bell_with_no_window_reaches_those_who_watch() {
     let script =
@@ -503,12 +491,12 @@ fn a_window_that_lost_its_shell_to_another_may_have_it_back() {
     assert_eq!(call(&mut second), Reply::Taken);
     first.type_in("two");
     first.see("onetwo");
-    first.ask(&attach()); // with other colors, and from the same one
+    first.ask(&attach());
     first.type_in("three");
     first.see("onetwothree");
 }
 
-/// As when something far away carries the messages, and keeps megabytes of them.
+/// As when an ssh carries the messages, which holds megabytes of them.
 #[test]
 fn a_window_that_says_which_screens_it_took_has_few_on_their_way() {
     let server = Server::start("unseen", &sh("while printf x; do sleep 0.01; done"));
@@ -525,8 +513,8 @@ fn a_window_that_says_which_screens_it_took_has_few_on_their_way() {
     assert!(window.inbox.fill(&mut window.stream).unwrap(), "and then another one");
 }
 
-/// As a script does to what it starts with `&`. The shell starts no program, since a Control C that comes
-/// just then may reach neither.
+/// As a script does to what it starts with `&`. The shell starts no program, since a Control C at that moment may reach
+/// neither.
 #[test]
 fn control_c_works_though_who_started_the_server_ignores_it() {
     let server = Server::start_as("deaf", &sh("trap 'echo over' INT; printf ready; read -r _; read -r _"), |server| {
@@ -551,7 +539,6 @@ fn the_server_leaves_with_the_shell() {
     assert!(!server.place.socket.exists());
 }
 
-/// With a window or without one.
 #[test]
 fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it() {
     let mut server = Server::start("well", &sh("sleep 0.3"));
@@ -563,7 +550,7 @@ fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it
         let mut window = server.window();
         window.see("$");
         window.type_in(&format!("sleep 0.3; {end}\r"));
-        // Or it would leave with the window, before it was typed. A long prompt has it in two lines.
+        // Or it would leave with the window, before the line was typed. A long prompt breaks the line in two.
         window.wait(|screen| screen.replace('\n', "").contains("$ sleep"), "what was typed");
         drop(window);
         server.process.wait().unwrap();
@@ -571,7 +558,7 @@ fn a_pane_whose_shell_ended_leaves_the_list_and_one_that_was_killed_sleeps_in_it
     }
 }
 
-/// A Mac that's turned off ends the two a moment apart, and many programs then say that they did well.
+/// A Mac that is turned off ends the two a moment apart, and many programs then give the code of success.
 #[test]
 fn a_shell_that_ends_just_before_its_server_is_made_to_leaves_its_pane_asleep() {
     for script in ["read -r _", "trap 'exit 0' TERM; kill $$; sleep 9"] {
@@ -594,7 +581,6 @@ fn a_shell_that_ends_just_before_its_server_is_made_to_leaves_its_pane_asleep() 
     }
 }
 
-/// Whatever another program does with the list, or if it hangs in the middle of it.
 #[test]
 fn a_shell_goes_on_while_somebody_else_has_the_list() {
     let server = Server::start_as("busy", &[], |server| {
@@ -607,7 +593,7 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
     for number in 0..5 {
         window.type_in(&format!("cd /usr; echo $(({number} + 70))\r"));
         window.see(&format!("{}", number + 70));
-        thread::sleep(Duration::from_millis(400)); // it looks where the shell is
+        thread::sleep(Duration::from_millis(400)); // until the server looks where the shell is
     }
     assert!(started.elapsed() < Duration::from_secs(5), "it waited: {:?}", started.elapsed());
     let folder = || server.list.read().unwrap().remove(0).folder;
@@ -620,7 +606,7 @@ fn a_shell_goes_on_while_somebody_else_has_the_list() {
     }
 }
 
-/// It's all there is to wake it by.
+/// It takes these to wake it.
 #[test]
 fn the_list_knows_where_a_shell_is_and_how_large_and_forgets_nothing_else() {
     let server = Server::start_as("kept", &[], |server| {
@@ -661,7 +647,7 @@ fn a_server_for_a_pane_that_is_not_in_the_list_does_not_start() {
     assert_eq!(String::from_utf8_lossy(&other.stderr), "sofya-server: there's no pane %8\n");
 }
 
-/// As one that a command makes, while its user looks elsewhere.
+/// As a command opens one while its user is elsewhere.
 #[test]
 fn with_a_size_a_program_starts_before_there_is_a_window() {
     let script = "stty size > size; echo \"$SOFYA_PANE\" > pane; echo ready; sleep 60";
@@ -682,7 +668,7 @@ fn with_a_size_a_program_starts_before_there_is_a_window() {
     server.window().see("ready");
 }
 
-/// As ssh does when the network isn't there yet.
+/// As an ssh does with no network yet.
 #[test]
 fn a_command_that_failed_stays_until_its_user_decides() {
     let script = "echo \"$(cat tries)x\" > tries; printf '\\033[?1049h\\033[?1003h\\033[>1u'; cat tries; exit 7";
@@ -694,7 +680,7 @@ fn a_command_that_failed_stays_until_its_user_decides() {
     window.see("sh ended with status 7");
     let tries = || fs::read_to_string(server.home.join("tries")).unwrap();
     assert_eq!(tries(), "x\n", "it doesn't try again by itself, nor for a new window");
-    window.point(3, 3, Act::Move); // whoever asked for the mouse is gone
+    window.point(3, 3, Act::Move); // the program that asked for the mouse is gone
     window.press("Enter", None);
     let end = Instant::now() + PATIENCE;
     while tries() != "xx\n" {
@@ -709,7 +695,7 @@ fn a_command_that_failed_stays_until_its_user_decides() {
     assert!(!server.place.file.exists(), "its user is done with it");
 }
 
-/// A Mac has nowhere to put what comes once the program is gone, and the window went too, with the reason.
+/// On a Mac, writing to a PTY whose program is gone fails, and that once closed the window with the reason in it.
 #[test]
 fn whoever_types_on_as_a_program_ends_sees_how_it_ended() {
     for round in 0..20 {
@@ -733,7 +719,6 @@ fn whoever_types_on_as_a_program_ends_sees_how_it_ended() {
     }
 }
 
-/// It isn't the end of a shell, which closes the window and says nothing.
 #[test]
 fn a_window_hears_that_a_shell_did_not_start_and_why() {
     let mut server = Server::start_as("absent", &[], |server| {
@@ -773,7 +758,7 @@ fn the_program_starts_with_the_size_of_the_window() {
     server.window().see("10 40");
 }
 
-/// The loop ends with the server: a hangup that comes while it starts a program may be lost.
+/// The loop ends with the server, since a hangup that comes while it starts a program may be lost.
 #[test]
 fn a_resize_reaches_the_program_and_the_screen() {
     let server =
@@ -788,10 +773,10 @@ fn a_resize_reaches_the_program_and_the_screen() {
 #[test]
 fn a_program_that_asks_who_we_are_gets_an_answer() {
     let server = Server::start("who", &sh("stty raw -echo; printf '\\033[c'; head -c 12 | tr '\\033' E; sleep 60"));
-    server.window().see("E[?62;22;52c"); // with colors, and a clipboard to copy to
+    server.window().see("E[?62;22;52c"); // with colors and a clipboard
 }
 
-/// Neovim picks its colors by it, and changes them along with the window.
+/// Neovim chooses its colors by this.
 #[test]
 fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
     let script = "stty raw -echo; printf '\\033[?996n\\033[?2031h'; head -c 9 | tr '\\033' E; \
@@ -804,12 +789,12 @@ fn a_program_knows_whether_the_window_is_light_and_hears_when_that_changes() {
     window.see("E[?997;1n");
 }
 
-/// It never took back that it wanted to hear of the theme, the size and the focus.
+/// It never turned off the reports of the theme, the size and the focus.
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
-    // With `set -m` each program is a job, as in a shell that someone types in. The bash of a Mac now and then
-    // complains on the screen that it can't make one, and does: so what counts begins a line. And `head` would
-    // take more than the byte it's asked for.
+    // With `set -m` each program is a job, as in an interactive shell. The bash of a Mac sometimes complains that it
+    // can't make one, and still does, so the words that count begin a line. `head` would read more than the byte it's
+    // asked for.
     let script = r#"stty raw -echo; set -m
         sh -c 'printf "\033[?1004;2031;2048h\r\nasked"; until [ "$(dd bs=1 count=1 2>/dev/null)" = q ]; do :; done'
         printf '\r\nprompt '; read -r line; set +m; printf %s "$line" | tr '\033' E; sleep 60"#;
@@ -827,7 +812,6 @@ fn a_shell_hears_nothing_that_a_program_that_died_asked_for() {
     window.see("prompt typed");
 }
 
-/// The shell says nothing between the two.
 #[test]
 fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
     let script = r#"stty raw -echo; set -m
@@ -842,7 +826,7 @@ fn the_program_after_one_that_died_still_hears_what_it_asked_for() {
     window.see("again E[O");
 }
 
-/// The one before is stopped and then killed, or leaves something of its own running for a while.
+/// The earlier one was stopped and is then killed, or leaves a child running for a while.
 #[test]
 fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
     let stopped = r#"sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
@@ -856,7 +840,7 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
             sh -c 'printf "\033[?1004h\r\nagain "; head -c 3 | tr "\033" E; sleep 60'
             :"# // or the shell would become its last program
         );
-        // Only a shell that someone types in goes on when a program is stopped.
+        // Only an interactive shell goes on when a program is stopped.
         let server = Server::start(&format!("reports-{name}"), &["/bin/sh", "-ic", &script]);
         let mut window = server.window();
         window.see("asked");
@@ -868,7 +852,6 @@ fn a_program_goes_on_hearing_what_it_asked_for_when_one_from_before_ends() {
     }
 }
 
-/// The shell in front when the program is gone may not be the first one.
 #[test]
 fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
     let inner = r#"set -m; printf inner; read -r _ # by itself, as a shell does at its prompt
@@ -909,7 +892,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     window.type_in("\n");
     window.see("again");
     window.see("gone");
-    thread::sleep(Duration::from_millis(300)); // until the outer shell has buried it
+    thread::sleep(Duration::from_millis(300)); // until the outer shell has noticed
     window.ask(&Request::Focus(false));
     window.see("E[O");
     window.see("prompt");
@@ -918,7 +901,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     window.see("prompt typed");
 }
 
-/// The server hears of it when nobody is in front: the shell has yet to take its terminal back.
+/// No process group is in front when the server hears of it: the shell hasn't taken its terminal back.
 #[test]
 fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
     let script = r#"stty raw -echo; set -m; echo $$ > shell; printf ready; dd bs=1 count=1 2>/dev/null >&2; sleep 0.5
@@ -939,7 +922,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
         assert!(Instant::now() < end, "it never asked");
         thread::sleep(Duration::from_millis(10));
     }
-    thread::sleep(Duration::from_millis(200)); // and is gone
+    thread::sleep(Duration::from_millis(200)); // until it's gone
     signal(server.process.id(), Signal::CONT);
     window.see("asked");
     let shell = fs::read_to_string(server.home.join("shell")).unwrap();
@@ -950,7 +933,7 @@ fn a_shell_hears_nothing_that_a_program_that_died_at_once_asked_for() {
     window.see("prompt typed");
 }
 
-/// One that asked and died at once is taken for the shell itself, until the next one ends.
+/// One that asked and ended at once is taken for the shell, until the next one ends.
 #[test]
 fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
     let script = r#"stty raw -echo; set -m; printf '\033[?1004h\r\nasked'; dd bs=1 count=1 2>/dev/null >&2
@@ -968,7 +951,7 @@ fn what_nobody_was_seen_to_ask_for_ends_with_the_next_program() {
     window.see("prompt typed");
 }
 
-/// As fish does at each prompt, which takes it back before it runs something.
+/// As fish does at each prompt.
 #[test]
 fn a_shell_hears_what_it_asked_for_itself() {
     let script = r#"stty raw -echo; set -m; printf '\033[?1004hfirst'; head -c 3 | tr '\033' E
@@ -985,7 +968,7 @@ fn a_shell_hears_what_it_asked_for_itself() {
     window.see("second E[O");
 }
 
-/// Those that draw pictures ask for pixels, and Neovim wants to hear of each new size by itself.
+/// Programs that draw pictures ask for the pixels.
 #[test]
 fn a_program_that_asks_for_the_size_gets_it_and_hears_when_it_changes() {
     let script = "stty raw -echo; printf '\\033[14t\\033[16t\\033[18t'; head -c 32 | tr '\\033' E; \
@@ -1013,7 +996,6 @@ fn a_program_that_asks_whether_we_draw_images_hears_yes() {
     assert_eq!(window.frame.text().trim(), "E_Gi=31;OKE\\ done");
 }
 
-/// The picture on the screen, when there's one.
 fn picture(frame: &Frame) -> Option<&Picture> {
     frame.pictures.get(&frame.placements.first()?.picture)
 }
@@ -1065,7 +1047,7 @@ fn a_file_that_would_hold_whoever_opens_it_is_refused() {
 
 #[test]
 fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
-    // More than the library lets in by itself, on the other screen and after a reset.
+    // More than the library allows by default, which also applies to the other screen and after a reset.
     let script = "f=$(mktemp); head -c 16000000 /dev/zero | tr '\\0' a > $f; \
                   printf '\\033[?1049h\\033_Ga=T,f=32,s=2000,v=2000,t=f,q=2;%s\\033\\\\' $(printf $f | base64); \
                   read x; printf '\\033c'; echo reset; read x; \
@@ -1087,7 +1069,7 @@ fn a_large_image_comes_from_a_file_in_pieces_and_cmd_k_takes_it_away() {
     window.until(|frame| frame.placements.is_empty(), "no image");
 }
 
-/// What a process takes from everybody else now, in millions of bytes. On a Mac `ps` also counts what it gave back and nobody has
+/// The memory of a process, in millions of bytes. On a Mac, `ps` also counts what it has given back and nobody has
 /// taken yet.
 fn weight(process: u32) -> u64 {
     let process = process.to_string();
@@ -1102,7 +1084,6 @@ fn weight(process: u32) -> u64 {
     bytes.unwrap_or_else(|| panic!("no number: {said}")) * unit / 1_000_000
 }
 
-/// Until it has as much as that, in millions of bytes.
 fn weighs(server: &Server, wanted: RangeInclusive<u64>, when: &str) {
     let end = Instant::now() + PATIENCE;
     loop {
@@ -1115,7 +1096,8 @@ fn weighs(server: &Server, wanted: RangeInclusive<u64>, when: &str) {
     }
 }
 
-/// Whoever looks at a few images has no terminal of 300 MB for the rest of the day. Each time ten of 16 MB, more than once.
+/// Whoever looks at a few images shouldn't have a terminal of 300 MB for the rest of the day. This shows ten of 16 MB,
+/// more than once.
 #[test]
 fn the_memory_of_images_comes_back_when_they_go() {
     let draw = "for i in 1 2 3 4 5 6 7 8 9 10; do \
@@ -1128,12 +1110,12 @@ fn the_memory_of_images_comes_back_when_they_go() {
          sh -c \"$ALONE; kill -9 \\$\\$\"; printf '\\033[?1049l'; echo killed; read x; sleep 60"
     );
     let server = Server::start_as("weight", &sh(&script), |server| {
-        server.env("ALONE", alone).env("MallocLargeCache", "0"); // as whoever starts one does
+        server.env("ALONE", alone).env("MallocLargeCache", "0"); // as the app does
     });
     let mut window = server.window();
     let many = 160..=260;
     window.see("first");
-    let few = 0..=weight(server.process.id()) + 40; // an allocator may keep some of what it cut in pieces
+    let few = 0..=weight(server.process.id()) + 40; // an allocator may keep some of it
     for _ in 0..2 {
         window.type_in("\r");
         window.until(|frame| frame.pictures.len() == 10, "ten images");
@@ -1152,7 +1134,7 @@ fn the_memory_of_images_comes_back_when_they_go() {
     }
 }
 
-/// With all of it in one piece, as from a program that's quick.
+/// All in one read, as from a quick program.
 #[test]
 fn what_goes_with_the_other_screen_is_not_of_the_first() {
     let script = "red() { printf '\\033_Ga=T,i=%s,f=24,s=1,v=1,C=1,q=2;/wAA\\033\\\\' $1; }; \
@@ -1177,7 +1159,7 @@ fn an_image_that_moves_goes_on_by_itself() {
     }
 }
 
-/// Programs pick how to draw by it, and tmux what to let through.
+/// Programs choose how to draw by this, and tmux what to pass on.
 #[test]
 fn a_program_that_asks_our_name_gets_it() {
     let server = Server::start("name", &sh("stty raw -echo; printf '\\033[>q'; head -c 30 | tr '\\033' E; sleep 60"));
@@ -1198,8 +1180,8 @@ fn more_typing_than_the_pty_holds_neither_blocks_nor_gets_lost() {
 
 #[test]
 fn what_a_window_said_last_arrives_though_it_left_without_looking() {
-    // It waits, or what `yes` was writing when it was killed may come after the words. And the shell of a Mac
-    // loses what it's writing itself when it hears that a child died.
+    // It waits, or what `yes` was writing when it was killed could come after the words. And the shell of a Mac loses
+    // its own output when a child dies.
     let script = "stty raw -echo; yes flood & head -c 20000 >/dev/null; kill $!; wait; printf '\\r\\nall of it'; cat";
     let server = Server::start("last-words", &sh(script));
     let mut window = server.window();
@@ -1217,7 +1199,7 @@ fn a_letter_comes_with_the_first_frame_after_its_key() {
     let server = Server::start("echo", &sh("stty raw -echo; printf ready; sleep 0.1; exec cat"));
     let mut window = server.window();
     window.see("ready");
-    thread::sleep(Duration::from_millis(300)); // for `cat`, and so that no frame has to wait for the last
+    thread::sleep(Duration::from_millis(300)); // for `cat`, and so that no frame waits for the last one
     for typed in ["a", "ab", "abc"] {
         window.type_in(&typed[typed.len() - 1..]);
         let Some(Reply::Screen(screen)) = window.hear() else { panic!("no frame") };
@@ -1244,7 +1226,7 @@ fn what_is_printed_leaves_the_view_alone_and_typing_goes_back_to_the_prompt() {
     window.type_in("\r");
     window.point(0, 0, Act::Wheel(-1_000_000));
     window.see("first");
-    window.ask(&Request::Copy); // nothing to copy, and nothing to move
+    window.ask(&Request::Copy); // with nothing to copy
     thread::sleep(Duration::from_millis(100));
     assert!(window.frame.text().starts_with("first"), "{}", window.frame.text());
     window.type_in("typed");
@@ -1290,7 +1272,7 @@ fn a_shell_whose_last_command_failed_is_over_like_any_other() {
     }
 }
 
-/// After what is in the PATH, so that nothing of the user's changes.
+/// At the end of the PATH, so that nothing of the user's changes.
 #[test]
 fn a_shell_finds_sofya_beside_its_server() {
     let own = PathBuf::from(env!("CARGO_BIN_EXE_sofya-server")).canonicalize().unwrap();
@@ -1402,7 +1384,7 @@ fn a_paste_is_marked_for_programs_that_ask_and_cannot_pretend_to_end() {
     window.see("b [201~cE[201~");
 }
 
-/// `sh` and `cat` are such programs, and so is a password prompt.
+/// Such as `sh`, `cat` and a password prompt.
 #[test]
 fn a_paste_with_a_line_break_waits_for_an_answer_where_it_would_run() {
     let server = Server::start("risky", &sh("cat"));
@@ -1474,7 +1456,6 @@ fn the_keys_go_through_what_scrolled_away_and_select_it_all() {
     assert_eq!((copied.lines().next(), copied.lines().last()), (Some("line 1"), Some("line 50")));
 }
 
-/// Lines that all have the word, each with its number, and wait for more.
 const LINES: &str = "n=0; while [ $n -lt 500 ]; do n=$((n+1)); echo \"Line $n é日 end\"; done; cat";
 
 fn found(frame: &Frame) -> (u32, Option<u32>) {
@@ -1515,7 +1496,7 @@ fn a_search_that_finds_far_too_much_ends_and_the_next_one_begins() {
     let mut window = server.window();
     window.see("end");
     window.ask(&Request::Search("x".into()));
-    // It may be over before there's any to show. In a frame that has this letter, no matches means that.
+    // The search may end before there's a match to show. So this waits for a frame with this letter.
     window.type_in("k");
     window.until(|frame| frame.too_many && frame.matches.is_none() && frame.text().contains('k'), "it gave up");
     window.ask(&Request::Search("end".into()));
@@ -1643,7 +1624,7 @@ fn shift_and_an_arrow_are_for_the_selection_while_there_is_one() {
     window.see("E[1;2C");
 }
 
-/// As tmux, which keeps what scrolled away for itself.
+/// As tmux, which keeps its own lines.
 #[test]
 fn in_a_program_that_has_the_whole_screen_only_that_is_searched() {
     let script = format!(
@@ -1715,7 +1696,6 @@ fn a_new_window_looks_for_nothing_and_can_ask_what_is_selected() {
     assert_eq!(answer, Some(Reply::Selected("word".into())));
 }
 
-/// The next reply that isn't a frame.
 fn call(window: &mut Window) -> Reply {
     loop {
         match window.hear().expect("the server is there") {
@@ -1807,10 +1787,10 @@ fn the_title_comes_with_the_screen_and_a_new_window_knows_it() {
     assert_eq!(second.frame.title, "Olá");
 }
 
-/// Many shells give none, and would go by that of a tmux that ended.
+/// Many shells set none, and would keep that of a tmux that ended.
 #[test]
 fn a_title_ends_with_the_whole_screen_of_its_program() {
-    const ENTER: &str = r"\033[?1049h\033[22;0;0t"; // as the terminfo of most systems has it, title stack included
+    const ENTER: &str = r"\033[?1049h\033[22;0;0t"; // as in the terminfo of most systems, with the title stack
     const LEAVE: &str = r"\033[?1049l\033[23;0;0t";
     const NEXT: &str = "left'; read -r line; printf '"; // once the server has seen that the one before is gone
     let [before, tmux, after] = ["before", "tmux", "after"].map(|title| format!(r"\033]2;{title}\007"));
@@ -1818,14 +1798,14 @@ fn a_title_ends_with_the_whole_screen_of_its_program() {
         (&[&before, ENTER, &tmux], "tmux"),
         (&[&before, ENTER, &tmux, LEAVE], "before"),
         (&[ENTER, &tmux, LEAVE], ""),
-        (&[&before, ENTER, &tmux, LEAVE, &after], "after"), // the shell that is back gives its own
+        (&[&before, ENTER, &tmux, LEAVE, &after], "after"), // the shell sets its own again
         (&[&before, ENTER, &tmux, LEAVE, r"\033]2;\007"], ""),
-        (&[&before, ENTER, &tmux, LEAVE, NEXT, ENTER], "before"), // the next has yet to give any
+        (&[&before, ENTER, &tmux, LEAVE, NEXT, ENTER], "before"), // the next one hasn't set any yet
         (&[&before, r"\033[?47h", &tmux, r"\033[?47l"], "before"),
-        (&[&before, ENTER, &tmux, r"\033c"], ""), // a reset leaves no title at all
+        (&[&before, ENTER, &tmux, r"\033c"], ""), // a reset leaves no title
     ];
     for (index, (parts, title)) in cases.into_iter().enumerate() {
-        // All in one read, and each part in its own.
+        // In one read, and then in one for each part.
         for (way, between) in ["", "'; sleep 0.05; printf '"].into_iter().enumerate() {
             let script = format!("printf '{}ready'; sleep 60", parts.join(between));
             let server = Server::start(&format!("titles-{index}-{way}"), &sh(&script));
@@ -1853,7 +1833,7 @@ fn an_impossible_request_costs_nothing_but_itself() {
     window.see("still here");
 }
 
-/// "Attention", with every key held. A dead key's letter comes from the input method as text.
+/// "Attention" in Portuguese, with every key held. An input method gives an accented letter as text.
 #[test]
 fn accents_reach_the_program_once_for_each_repeat() {
     let script = "stty raw -echo; printf ready; head -c 27 | od -An -tx1 -v | tr -d ' \\n'; sleep 60";
@@ -1873,11 +1853,11 @@ fn accents_reach_the_program_once_for_each_repeat() {
         }
     }
     let sent = "AAATTTEEENNNÇÇÇÃÃÃOOO".bytes().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().concat();
-    // The screen has 40 columns, and "ready" takes the first five.
+    // The screen has 40 columns, so the text wraps.
     window.wait(|screen| screen.replace('\n', "").ends_with(&sent), "each letter three times");
 }
 
-/// The fastest a Mac repeats a held key is once every 15 ms.
+/// A Mac repeats a held key every 15 ms at most.
 #[test]
 fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
     let server = Server::start("held-key", &["/bin/cat"]);
@@ -1897,8 +1877,8 @@ fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
         took
     };
     show(Action::Press); // it waits for the program to start
-    // On a machine with more to do a key now and then waits for a core, but not every time that one is held. What the server
-    // holds back is there each time, even if it's only a few keys. So none may be late, in one time of five.
+    // On a busy machine a key may wait for a core now and then. What the server holds back would be there each time. So
+    // one try of five without a late key is enough.
     let mut slowest = vec![];
     while slowest.last().is_none_or(|took| *took >= Duration::from_millis(100)) {
         assert!(slowest.len() < 5, "a key was late each time: {slowest:?}");
@@ -1906,7 +1886,7 @@ fn a_held_key_shows_as_it_repeats_and_stops_when_it_is_let_go() {
     }
 }
 
-/// What the shell creates is as open as anywhere else, whatever the socket needs.
+/// The socket needs another umask.
 #[test]
 fn the_shell_keeps_the_umask_of_the_user() {
     let own = Command::new("/bin/sh").args(["-c", "umask"]).output().unwrap().stdout;
@@ -1915,7 +1895,7 @@ fn the_shell_keeps_the_umask_of_the_user() {
     server.window().see(own.trim());
 }
 
-/// A whole one: ssh would take half of it, `LC_CTYPE=UTF-8`, to machines that have no such thing.
+/// In full: with only `LC_CTYPE=UTF-8`, ssh would pass on a locale that other machines don't have.
 #[test]
 #[cfg(target_os = "macos")]
 fn programs_have_a_locale_when_nobody_chose_one() {
@@ -1934,7 +1914,7 @@ fn programs_have_a_locale_when_nobody_chose_one() {
     Server::start_as("lang", &sh(script), chosen).window().see("lang pt_BR.UTF-8");
 }
 
-/// tmux refuses to start where it finds TMUX, and others draw for the terminal they find named.
+/// tmux refuses to start where it finds TMUX, and some programs draw for the terminal that they find named.
 #[test]
 fn what_the_terminal_around_us_said_of_itself_stays_out() {
     let script = "env | grep -cE '^(TMUX|TMUX_PANE|TERMINFO|TERM_SESSION_ID|KITTY_PID|ZELLIJ|MallocLargeCache)='; \
@@ -1949,7 +1929,7 @@ fn what_the_terminal_around_us_said_of_itself_stays_out() {
     server.window().wait(|screen| screen == "0\nsofya, mine, 1.", "none of them, and what the user chose");
 }
 
-/// It would outlive the test.
+/// Ends the tmux server, which would outlive the test.
 struct Tmux<'a>(&'a str);
 
 impl Drop for Tmux<'_> {
@@ -1958,7 +1938,7 @@ impl Drop for Tmux<'_> {
     }
 }
 
-/// With the tmux of whoever runs it, settings included, and `j` held at the fastest a Mac does.
+/// Uses the tmux settings of whoever runs it, and repeats `j` as fast as a Mac does.
 #[test]
 #[ignore = "it needs tmux and vim"]
 fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
@@ -1995,14 +1975,14 @@ fn a_held_key_in_vim_inside_tmux_stops_when_it_is_let_go() {
     let mut late: Vec<_> = late.collect();
     hand.join().unwrap();
     fs::remove_file(&file).unwrap();
-    // Those that pile up make each one later than the one before. A core that comes late does it to a few.
+    // Frames that pile up make each one later than the one before. A busy machine delays only a few.
     let last = &mut late[LINES * 3 / 4..];
     last.sort_unstable();
     println!("the last ones came {:?} after they were due", last[last.len() / 2]);
     assert!(last[last.len() / 2] < Duration::from_millis(100), "{last:?}");
 }
 
-/// It only passes them on to a terminal that knows them, and tells that by our name.
+/// tmux only passes them on to a terminal that it knows by name.
 #[test]
 #[ignore = "it needs tmux"]
 fn links_and_progress_get_through_tmux() {
@@ -2022,7 +2002,7 @@ fn links_and_progress_get_through_tmux() {
     assert_eq!((link.address.as_str(), link.start, link.cells), ("https://example.com/hidden", [0, 0], 4));
 }
 
-/// Sent past tmux, and shown where the characters that stand for it are, which tmux moves.
+/// The picture is sent past tmux, and characters that tmux can move show where it goes.
 #[test]
 #[ignore = "it needs tmux"]
 fn an_image_gets_through_tmux() {
@@ -2068,9 +2048,9 @@ fn tmux_scrolls_with_the_wheel_and_copies_what_is_dragged() {
     window.point(3, 3, Act::Wheel(-4));
     window.wait(|screen| !screen.contains("line-50-end"), "what was above");
     let screen = window.frame.text();
-    // Not the first one: there tmux scrolls while the button is down.
+    // Not the first line, where tmux scrolls while the button is down.
     let line = screen.lines().nth(4).unwrap().trim().to_owned();
-    // tmux leaves out the character it ends on, unless it's told to work as vi does.
+    // tmux leaves out the last character, unless its keys are those of vi.
     let last = i32::try_from(line.len()).unwrap();
     window.point(0, 4, Act::Press(Button::Left));
     for col in 1..=last {
@@ -2117,14 +2097,14 @@ fn print_much(name: &str) -> Duration {
     took
 }
 
-/// From one end of the socket and back, with the program's answer on the screen: what the window adds is
-/// the same for each. Alone, and in something that draws all of a large window 30 times a second.
+/// From one end of the socket and back, with the answer of the program on the screen. Measured alone, and in a program
+/// that draws all of a large window 30 times a second.
 #[test]
 #[ignore = "it measures, and wants a release build and python3"]
 fn how_long_a_key_takes() {
     const KEYS: usize = 600;
     const LARGE: Size = Size { cols: 145, rows: 48, cell: [8, 16] };
-    // Whoever draws also answers, or its picture would have the answer in the middle.
+    // The program that draws also answers, or its picture would have the answer in the middle.
     let film = r#"
 import os, select, time
 cells = "".join(f"\x1b[38;2;{at % 256};90;60;48;2;20;{at // 32};40m+" for at in range(145 * 47))
@@ -2158,7 +2138,6 @@ while True:
     }
 }
 
-/// Through the most lines that there can be.
 #[test]
 #[ignore = "it measures, and wants a release build"]
 fn how_fast_it_finds() {

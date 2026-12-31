@@ -1,4 +1,4 @@
-//! The terminal's screen, read into the plain data that a window gets.
+//! Reads the terminal's screen into the plain data that goes to a window.
 
 use std::process;
 
@@ -14,28 +14,26 @@ use libghostty_vt::{
 };
 use sofya_wire::{Cell, Cursor, Layer, Line, Look, Placement, Rgb, Screen, Shape, Underline};
 
-/// Reads the terminal's screen, and keeps what that needs between frames, so that only the rows that
-/// changed are read again.
+/// Keeps what it needs between frames, so that only the rows that changed are read again.
 pub struct GridReader {
     state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     images: ImageIterator<'static>,
-    /// The text of one cell.
     text: String,
 }
 
-/// Of images on one screen. Far more than anybody can tell apart, and few enough to send.
+/// The most images on one screen: more than anybody can tell apart, and still few enough to send.
 const MOST_PLACEMENTS: usize = 4096;
 
-/// What changed on the screen since it was last read, ready to send.
+/// What changed since the last read, ready to send.
 pub struct GridChanges {
     pub screen: Screen,
-    /// Of each placement, the number by which the terminal knows its image.
+    /// For each placement, the number that the terminal has for its image.
     pub images: Vec<u32>,
 }
 
-/// Stands for a part of an image, which its colors tell: text that programs such as tmux move around
+/// Stands for a part of an image, which its colors choose. It's text, so programs such as tmux can move it around
 /// without knowing what it is.
 const PLACEHOLDER: char = '\u{10eeee}';
 
@@ -50,7 +48,7 @@ impl GridReader {
         })
     }
 
-    /// What changed since the last time, or `everything`. A cell has so many pixels.
+    /// Reads what changed since the last time, or `everything`. `cell` is the size of a cell in pixels.
     pub fn read(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<GridChanges> {
         let snapshot = self.state.update(terminal)?;
         let colors = snapshot.colors()?;
@@ -98,7 +96,7 @@ impl GridReader {
     }
 }
 
-/// By one more cell: the next one of the last line, or the first of another.
+/// Adds a cell to the last overline, or begins another.
 fn extend(overlines: &mut Vec<[u16; 2]>, col: u16) {
     match overlines.last_mut() {
         Some([_, last]) if *last + 1 == col => *last = col,
@@ -106,13 +104,13 @@ fn extend(overlines: &mut Vec<[u16; 2]>, col: u16) {
     }
 }
 
-/// The terminal counts the images of this process. The tabs of a window have one each, and of those of this machine no two
-/// pictures have the same number.
+/// A number that no other picture on this machine has. The terminal only counts the images of its own process, and the
+/// tabs of a window belong to different ones.
 fn number(generation: u64) -> u64 {
     u64::from(process::id()) << 40 | generation
 }
 
-/// Those in sight, in the order to draw them, and the images that they show.
+/// The placements in sight, in the order to draw them, with their images.
 fn placements(
     images: &mut ImageIterator<'static>,
     snapshot: &Snapshot<'static, '_>,
@@ -148,7 +146,7 @@ fn placements(
     Ok(found.into_iter().map(|((_, _, image), placement)| (image, placement)).unzip())
 }
 
-/// And whether there's a line above it.
+/// Reads a cell, and whether it has an overline.
 fn read_cell(source: &CellIteration<'_, '_>, colors: &Colors, text: &mut String) -> Result<(Cell, bool)> {
     let style = source.style()?;
     let mut cell = Cell::default();
@@ -264,7 +262,7 @@ mod tests {
         );
     }
 
-    /// As editors do, and what is being typed has to go somewhere all the same.
+    /// Editors hide the cursor, and an input method still has to know where the text goes.
     #[test]
     fn a_hidden_cursor_is_still_somewhere() {
         let (mut terminal, mut reader, _) = film(5, 2, b"one\r\ntwo\x1b[?25l");
@@ -319,8 +317,7 @@ mod tests {
         assert_eq!(frame.cells[1].fg, frame.cells[0].fg);
     }
 
-    /// A terminal of 20 columns that takes images, with this printed on it, and what a window has to
-    /// draw then.
+    /// What a window has to draw after a terminal of 20 columns got this output.
     fn draw(output: &str) -> (Terminal<'static>, Vec<Placement>) {
         let mut terminal = Terminal::new(20, 5).unwrap();
         terminal.resize(20, 5, CELL[0].into(), CELL[1].into()).unwrap();
@@ -331,7 +328,7 @@ mod tests {
         (terminal, changes.screen.placements)
     }
 
-    /// Four red pixels, two in each of two rows.
+    /// Four red pixels, in two rows of two.
     const RED: &str = "f=24,s=2,v=2;/wAA/wAA/wAA/wAA";
 
     #[test]
@@ -357,7 +354,7 @@ mod tests {
         assert!(placements[2].picture > placements[3].picture, "the later one is behind, by its z");
     }
 
-    /// How images get through tmux: the picture is sent past it, and the text says where it goes.
+    /// How images get through tmux: the picture is sent past it, and this text shows where it goes.
     #[test]
     fn placeholders_show_their_image_and_no_text() {
         let row = |row: char| format!("\u{10eeee}{row}\u{305}\u{10eeee}{row}\u{30d}");

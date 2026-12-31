@@ -1,4 +1,4 @@
-//! How the shell is, for those who don't look at it.
+//! How the shell is, for clients that don't show its screen.
 
 use std::{
     ffi::OsString,
@@ -8,38 +8,35 @@ use std::{
 use rustix::process::Pid;
 use sofya_wire::Status;
 
-/// It takes some questions to the kernel, so no more often than this.
+/// A look asks the kernel several things, so there's one at most this often.
 const PACE: Duration = Duration::from_millis(100);
-/// The same, after so many looks that found nothing new, as in a film.
+/// The same after several looks that found nothing new, as during a film.
 const SLOW_PACE: Duration = Duration::from_millis(500);
 const MANY: u8 = 10;
-/// A look waits so long for something else to wake the server, which a film does at each frame: to wake up
-/// only for this costs more than the look.
+/// A look that is due waits this long for something else to wake the server, as a film does at each frame. Waking up
+/// only for this would cost more than the look itself.
 const SLACK: Duration = Duration::from_millis(50);
-/// A program may start, or a folder change, after the last thing that was printed. By then it also had time to end after its last
-/// words: see `Session::forget_words`.
+/// A program may start, or a folder change, after the last output. This is also enough time for a program to end after
+/// its last words: see `Session::forget_words`.
 pub const LAST_LOOK: Duration = Duration::from_millis(500);
 
-/// The status, and when to look at it again.
 #[derive(Default)]
 pub struct Watched {
-    /// As it was at the last look.
     pub status: Status,
-    /// The process group that was in front then. Another one may look the same: one `ssh` after another.
+    /// The process group in front at the last look. Another one may look the same, as one `ssh` after another.
     pub front: Option<Pid>,
-    /// Since a window showed it.
     pub printed: bool,
     pub rang: bool,
     last: Option<Instant>,
     due: Option<Instant>,
-    /// Nothing happened since the look that is due was planned.
+    /// Nothing happened since the next look was planned.
     settled: bool,
-    /// The last looks that found nothing new.
+    /// How many looks in a row found nothing new.
     unchanged: u8,
 }
 
 impl Watched {
-    /// Something happened: it may be another by now.
+    /// Something happened, so the status may have changed.
     pub fn stir(&mut self) {
         let pace = if self.unchanged >= MANY { SLOW_PACE } else { PACE };
         let next = self.last.map_or_else(Instant::now, |last| last + pace);
@@ -47,13 +44,13 @@ impl Watched {
         self.settled = false;
     }
 
-    /// Something happened that somebody waits to see.
+    /// The same, when somebody is waiting to see it.
     pub fn hurry(&mut self) {
         self.unchanged = 0;
         self.stir();
     }
 
-    /// How long to sleep at most. It may be due before that, for a server that's awake.
+    /// How long to sleep at most. A server that is awake anyway may look sooner.
     pub fn wait(&self) -> Option<Duration> {
         self.due.map(|due| (due + SLACK).saturating_duration_since(Instant::now()))
     }
@@ -62,7 +59,7 @@ impl Watched {
         self.due.is_some_and(|due| due <= Instant::now())
     }
 
-    /// Looks again: at what the kernel knows of the shell and of the process in front of it, and the rest.
+    /// Asks the kernel about the shell and the process in front, and updates the status.
     pub fn look(&mut self, shell: Option<Pid>, front: Option<Pid>, title: String, shown: bool) {
         let now = Instant::now();
         self.last = Some(now);
@@ -78,7 +75,7 @@ impl Watched {
     }
 }
 
-/// Of a process group, by the names of their files. The one that gives it its number comes first.
+/// The programs of a process group, by the names of their files, with its leader first.
 fn programs(group: u32) -> Vec<String> {
     let mut members = sofya_kernel::members(group);
     members.sort_by_key(|member| (*member != group, *member));
