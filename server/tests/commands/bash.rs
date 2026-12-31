@@ -6,6 +6,20 @@ use super::*;
 
 const TWO_LINES: &str = "PS0='\\e]133;C\\a'\nPS1='\\[\\e]133;D;$?\\a\\e]133;A\\a\\]'$PS1'\\[\\e]133;B\\a\\]'\n";
 
+/// Has pasted text marked and asks for the keys, and then runs something before its prompt, as a bash with ble.sh.
+const EDITOR: &str = r#"stty raw -echo; set -m
+while :; do
+  printf "\033[?2004h$keys"
+  keys='\033[>1u' # before the first prompt it didn't know yet whether the terminal has them
+  read -r -t 1 -n 1 # the server sees who asked
+  (printf '\033]133;D;0\007\033]133;A\007'; sleep 0.2)
+  printf '\r\n%% '
+  read -r -n 100 line # letter by letter, up to the Enter
+  line=${line#$'\033[200~'}
+  printf '\033[?2004l\033[<u\r\n\033]133;C\007'
+  eval "${line%$'\033[201~'}"
+done"#;
+
 /// All that can be seen of a shell, except what is ours or differs from one shell to the next.
 const LOOK: &str = r#"{ echo "$- $0 $# $SHLVL"; set -o; shopt; trap; alias; declare -F; bind -v; bind -p; umask; env; sh -c env
 declare -p; } 2>&1 | grep -Ev '(SOFYA_PANE|OSC7577_TOKEN)=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
@@ -228,4 +242,19 @@ fn an_old_bash_is_left_as_it_is() {
     home.open_in(old.to_str().unwrap(), &[], &[]);
     assert_eq!(until_there(&home.folder.join("read")), "read\n");
     assert_eq!(until_there(&home.folder.join("asked")), "-l none\n");
+}
+
+/// If it lost what it asked for, each line would first wait for a prompt that takes pasted text, up to 10 s.
+#[test]
+fn a_bash_with_an_editor_of_its_own_takes_one_line_after_another() {
+    let home = Home::new("bash-editor");
+    fs::write(home.folder.join("editor"), EDITOR).unwrap();
+    let mut talk = home.talk(home.open(&["/bin/bash", "editor"]));
+    for line in ["echo one", "echo two", "echo three"] {
+        talk.see_prompt();
+        let began = Instant::now();
+        assert!(matches!(talk.write(line_of(line)), Reply::Typed(_)), "{line}");
+        assert!(began.elapsed() < Duration::from_secs(8), "{line}: it waited for the prompt that was there");
+        assert_eq!(talk.stop(), Stop::Ended(0), "{line}");
+    }
 }

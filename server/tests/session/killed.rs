@@ -113,6 +113,48 @@ fn a_shell_has_its_keys_back_from_a_program_that_left_the_screen_alone() {
     window.see("asked");
 }
 
+/// Some shells ask for the keys, and then run something before each prompt, such as what marks it.
+#[test]
+fn a_shell_keeps_the_keys_that_it_asked_for_when_what_it_runs_ends() {
+    let script = r#"stty raw -echo; set -m; printf "\033]133;A\007\033[>1uasks"; read -r line
+        sh -c 'printf " marks"; dd bs=1 count=1 2>/dev/null >&2'
+        printf " prompt "; set +m; head -c 5 | tr "\033" E; sleep 60"#;
+    let server = Server::start("killed-none", &sh(script));
+    let mut window = server.window();
+    window.see("asks");
+    window.type_in("\n");
+    window.see("marks");
+    window.type_in("q");
+    window.see("prompt");
+    window.press("Escape", None);
+    window.see("prompt E[27u");
+}
+
+/// They may be of a program that died before the server looked, for which the shell itself stands here. If they are still
+/// on when a command begins, or if the shell marks nothing, they go with the next program that ends.
+#[test]
+fn keys_that_nobody_turned_off_go_with_the_next_program() {
+    for (name, prompt, command) in
+        [("killed-abandoned", r"\033]133;A\007", r"\033]133;C\007"), ("killed-unmarked", "", "")]
+    {
+        let script = r#"stty raw -echo; set -m; printf "$PROMPT\033[>1uasks"; read -r line; printf "$COMMAND"
+            sh -c 'printf " next"; dd bs=1 count=1 2>/dev/null >&2'
+            printf " prompt "; set +m; head -c 2 | tr "\033" E; sleep 60"#;
+        let server = Server::start_as(name, &sh(script), |server| {
+            server.env("PROMPT", prompt).env("COMMAND", command);
+        });
+        let mut window = server.window();
+        window.see("asks");
+        window.type_in("\n");
+        window.see("next");
+        window.type_in("q");
+        window.see("prompt");
+        window.press("Escape", None);
+        window.type_in("x");
+        window.see("prompt Ex");
+    }
+}
+
 /// They are read together with a prompt that goes to other places on the screen.
 #[test]
 fn the_last_words_stay_though_a_prompt_that_draws_comes_at_once() {

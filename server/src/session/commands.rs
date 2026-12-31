@@ -169,6 +169,7 @@ impl Session<'_> {
             Mark::Output => {
                 self.given = words::mark(&self.terminal)?;
                 self.output = Printed { from: words::mark(&self.terminal)?, to: None };
+                self.note_command()?;
             }
             Mark::End(_) => {
                 if self.output.from.is_some() && self.output.to.is_none() {

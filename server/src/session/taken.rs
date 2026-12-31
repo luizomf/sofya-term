@@ -11,6 +11,10 @@
 //!
 //! Who took something is whoever is in front when the server looks, which on a busy machine may be late. A function
 //! that calls `tput smcup` and then a program that reads keys may lose its screen when that program ends.
+//!
+//! A shell may also ask for the keys itself, as bash does with ble.sh, and then run something before its prompt. If the
+//! shell marks its commands, whoever comes in front after that took nothing. If the server only looks once that is there,
+//! it still takes it for the one that asked, and `tidy` undoes what the shell asked for until its next prompt.
 
 use std::{borrow::Cow, mem};
 
@@ -33,6 +37,8 @@ use crate::{
 pub(super) struct Taken {
     screen: Option<Asker>,
     keys: Option<Asker>,
+    /// Who else may have asked for the keys that are on.
+    otherwise: Otherwise,
     /// At the last look, a program had the whole screen.
     is_whole: bool,
     words: LastWords,
@@ -41,6 +47,18 @@ pub(super) struct Taken {
     /// The program that had the whole screen was killed, and may have left the terminal in a mode where a line feed
     /// doesn't go back to the left. The shell hasn't undone that yet.
     pub(super) is_uneven: bool,
+}
+
+/// Whose the keys are when no program is known to have taken them.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Otherwise {
+    #[default]
+    Unknown,
+    /// The shell was in front when they were seen with nobody to have taken them, and nothing says otherwise yet.
+    Shells,
+    /// They were still on when a command began. Shells that ask for them turn them off before that, so a program may have
+    /// asked and died before the server looked. They go with the next program that ends.
+    Abandoned,
 }
 
 impl Session<'_> {
@@ -54,20 +72,35 @@ impl Session<'_> {
         }
         let has_keys = self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED;
         if !is_whole && !has_keys {
-            self.taken.keys = None;
+            (self.taken.keys, self.taken.otherwise) = (None, Otherwise::Unknown);
         }
-        let takes_keys = !is_whole && has_keys && self.taken.keys.is_none();
+        let is_free = self.taken.keys.is_none() && self.taken.otherwise != Otherwise::Shells;
+        let takes_keys = !is_whole && has_keys && is_free;
         let reads_keys = || tcgetattr(&self.pty).is_ok_and(|tty| !tty.local_modes.contains(LocalModes::ICANON));
         // Asked first: once the shell is back in front, it reads the keys too.
         if !(takes_screen || takes_keys) || !reads_keys() {
             return Ok(());
         }
-        let taker = self.asker(tcgetpgrp(&self.pty).ok());
+        let front = tcgetpgrp(&self.pty).ok();
+        let taker = self.asker(front);
         if takes_screen {
             self.taken.screen = taker;
         } else {
             self.taken.keys = taker;
+            // In a shell that never marks where a command begins, nothing would tell later that they were abandoned. One
+            // that only marks its prompt isn't told apart here.
+            let may_be_shells = self.taken.otherwise == Otherwise::Unknown && self.turn.marks();
+            if may_be_shells && front.is_some() && front == self.leader {
+                self.taken.otherwise = Otherwise::Shells;
+            }
         }
+        Ok(())
+    }
+
+    /// The shell says that a command begins.
+    pub(super) fn note_command(&mut self) -> Outcome<()> {
+        let has_keys = self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED;
+        self.taken.otherwise = if has_keys { Otherwise::Abandoned } else { Otherwise::Unknown };
         Ok(())
     }
 
