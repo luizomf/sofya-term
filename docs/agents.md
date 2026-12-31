@@ -42,7 +42,18 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 It says how it's doing by itself, and there's nothing to set up.
 
 **When it answers and leaves a command running,** such as a server or a watcher, that's an answer: the ring stops, and Sofya calls you.
-While a subagent works the ring goes on, and the call comes with the answer at the end.
+While a subagent works the ring goes on, and the call comes at the end of it all.
+
+That's enough for most. If you also want to be called for what it answers while a subagent still works, which Claude Code doesn't report,
+one hook does it at the end of each turn. In `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "[ -z \"$SOFYA_PANE\" ] || echo '{\"terminalSequence\":\"\\u001b]777;notify;Claude Code;Answered, and still at work\\u0007\"}'" }] }]
+  }
+}
+```
 
 <a id="claude-code-where-you-left-it"></a>**After a restart,** or when you go back to a window that slept with a Claude Code in the middle of
 something, the way back is already typed:
