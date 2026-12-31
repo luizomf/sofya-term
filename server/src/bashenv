@@ -26,8 +26,8 @@ _sofya_mark() {
   builtin unset -f _sofya_mark
   builtin set +u
   own=${PROMPT_COMMAND@a}${PS0@a}${PS2@a}
-  # What marks already does it alone. One that may not change can't be added to, and one that is exported would reach a
-  # bash inside, which doesn't have the rest: then nothing is marked, and the window is told not to wait for it.
+  # If yours mark already, they do it alone. A readonly variable can't be added to, and an exported one would reach a bash
+  # inside, which doesn't have the rest. Then nothing is marked, and the window is told not to wait for marks.
   if [[ ${PROMPT_COMMAND[*]}$PS0$PS2 == *'133;C'* ]]; then
     :
   elif [[ $own == *[rx]* ]]; then
@@ -35,8 +35,8 @@ _sofya_mark() {
   else
     PS0=$PS0'\e]133;C\a'
     PS2='\[\e]133;P;k=i\a\e]7501;state=clear:id=sofya/rest\a\]'$PS2
-    # The last of them, since one of yours may print something or take long. It's in a subshell, or a DEBUG trap would run
-    # for it, and never the first, or $PROMPT_COMMAND would have it. After the last, wherever that is: a list may have gaps.
+    # Ours runs last, since one of yours may print something or take long. It runs in a subshell, so that a DEBUG trap
+    # doesn't run for it. It's never the first, which is what $PROMPT_COMMAND shows, and `+=` finds the end of a list with gaps.
     # It also says when a `!` in what is typed would be taken for something of the history.
     # shellcheck disable=SC2016 # bash reads it before each prompt
     own='(\builtin printf "\e]133;D;%s\a\e]133;A;redraw=last\a" "$?"; if [[ $- == *H* && ${histchars-!} == !* ]]; then'
@@ -47,8 +47,8 @@ _sofya_mark() {
   return "$code"
 }
 
-# All of it is read before your files run, so no alias of theirs changes a word here. What an `if` or an `&&` asks for may
-# fail without ending a shell where they said `set -e`.
+# bash reads this whole block before your files run, so no alias of theirs changes a word here. In an `if`, or before an `&&`, a
+# command may fail without ending a shell that has `set -e`.
 {
   if [[ -r /etc/profile ]]; then builtin source /etc/profile && :; fi
   if

@@ -20,7 +20,7 @@ if [[ -o interactive ]]; then
     # A program that was killed leaves the terminal as it had it, and zsh would give that to the next ones: Control C
     # does nothing there, and Enter ends no line.
     (( _sofya_ran && code > 128 )) && builtin command stty isig icanon iexten echo icrnl opost < "$TTY" 2> /dev/null
-    # So that a `!` in what a command types there is only that. By hand it does what it always did.
+    # Says that zsh would expand a `!`, so that a command that types one there can avoid it. By hand it works as always.
     [[ -o bang_hist && "$histchars" == '!'* ]] && expands=$'\e]7501;state=clear:id=sofya/expands\a'
     builtin typeset -gi _sofya_ran=0
     builtin print -rn -- $'\e]133;D'"$end"$'\a\e]133;A;redraw=1\a'"$expands" > "$TTY"

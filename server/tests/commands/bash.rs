@@ -1,4 +1,4 @@
-//! A bash that's told to mark its commands: what a window hears from it, and that it's still the one of its user.
+//! A bash that marks its commands: what a window hears from it, and that it's otherwise still its user's.
 
 use std::process::Command;
 
@@ -6,11 +6,11 @@ use super::*;
 
 const TWO_LINES: &str = "PS0='\\e]133;C\\a'\nPS1='\\[\\e]133;D;$?\\a\\e]133;A\\a\\]'$PS1'\\[\\e]133;B\\a\\]'\n";
 
-/// All that somebody can see of a shell, but what differs by itself from one to the next, and ours.
+/// All that can be seen of a shell, except what is ours or differs from one shell to the next.
 const LOOK: &str = r#"{ echo "$- $0 $# $SHLVL"; set -o; shopt; trap; alias; declare -F; bind -v; bind -p; umask; env; sh -c env
 declare -p; } 2>&1 | grep -Ev 'SOFYA_PANE=|^declare -[a-zA-Z-]+ (BASHPID|PPID|S?RANDOM|EPOCH.*|SECONDS|_|LINENO|PROMPT_COMMAND|PS0|PS2)='"#;
 
-/// This one, if it's new enough to be told. macOS has only an old one.
+/// A bash that is new enough to mark. macOS only has an old one.
 fn new_bash() -> Option<&'static str> {
     ["/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"].into_iter().find(|bash| {
         let is_new = "((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501))";
@@ -18,7 +18,7 @@ fn new_bash() -> Option<&'static str> {
     })
 }
 
-/// A home where bash finds this as it starts.
+/// A home with this `.bash_profile`.
 fn home(name: &str, profile: &str) -> Home {
     let home = Home::new(name);
     fs::write(home.folder.join(".bash_profile"), profile).unwrap();
@@ -38,7 +38,7 @@ fn until_there(file: &Path) -> String {
 #[test]
 fn a_bash_says_when_a_command_is_over_with_nothing_to_set_up() {
     let Some(bash) = new_bash() else { return };
-    // As many have it: the prompt is made again before each one.
+    // Common setups, where the prompt is made again each time.
     for (name, profile) in [
         ("plain", "PS1='$ '"),
         ("prompt", "PROMPT_COMMAND='PS1=\"$? ${PIPESTATUS[*]} $ \"'"),
@@ -60,7 +60,8 @@ fn a_bash_says_when_a_command_is_over_with_nothing_to_set_up() {
     }
 }
 
-/// What its files ask of every command that fails, they don't ask of ours: such a shell opened, and then ended.
+/// The user's files may have the shell end, or run a trap, when a command fails. Ours may never cause that, or the
+/// shell ends as soon as it opens.
 #[test]
 fn a_bash_that_ends_at_a_failure_opens() {
     let Some(bash) = new_bash() else { return };
@@ -78,7 +79,7 @@ fn a_bash_that_ends_at_a_failure_opens() {
     }
 }
 
-/// Whoever took one of theirs away left a gap, and ours goes after the last one, on none of them.
+/// If one of the user's was removed, the list has a gap. Ours goes after the last one, and replaces none.
 #[test]
 fn a_bash_keeps_all_that_runs_before_a_prompt() {
     let Some(bash) = new_bash() else { return };
@@ -88,7 +89,7 @@ fn a_bash_keeps_all_that_runs_before_a_prompt() {
     assert_eq!(until_there(&home.folder.join("kept")), "it runs\n");
 }
 
-/// bash runs another line for it, or says that there's no such event, and then marks nothing: a wait would never end.
+/// bash would run another line, or say that there's no such event and mark nothing. Then a wait would never end.
 #[test]
 fn a_bash_gets_no_line_that_it_would_take_for_its_history() {
     let Some(bash) = new_bash() else { return };
@@ -108,7 +109,7 @@ fn a_bash_gets_no_line_that_it_would_take_for_its_history() {
     assert!(!talk.capture(Part::Rows([None, None])).contains("two"), "nothing of what was refused got there");
 }
 
-/// Our file would take one of them back, as it does for a bash that only has it from the mode it began in.
+/// Our file resets one of them if it only comes from POSIX mode, and may not do so here.
 #[test]
 fn a_bash_keeps_the_options_that_its_environment_gives_it() {
     let Some(bash) = new_bash() else { return };
@@ -130,7 +131,7 @@ fn a_bash_that_ran_nothing_says_no_code() {
     assert!(matches!(&open, Reply::Failed(why) if why.contains("the rest of a line")), "{open:?}");
 }
 
-/// bash draws only the last line of its prompt again when the width changes, and the ones above it have to stay.
+/// When the width changes bash only draws the last line of its prompt again, and those above have to stay.
 #[test]
 fn a_bash_has_one_whole_prompt_after_the_width_changes() {
     let Some(bash) = new_bash() else { return };
@@ -152,7 +153,7 @@ fn a_bash_has_one_whole_prompt_after_the_width_changes() {
     assert_eq!(talk.capture(Part::Rows([None, None])), before);
 }
 
-/// Beside one that nobody told anything, with the same files.
+/// Compared with one without marks that has the same files.
 #[test]
 fn a_bash_that_marks_its_commands_is_the_one_of_its_user() {
     let Some(bash) = new_bash() else { return };
@@ -186,13 +187,13 @@ fn a_bash_that_marks_its_commands_is_the_one_of_its_user() {
 }
 
 impl Home {
-    /// All that can be seen of a bash, and what it leaves behind. This also takes that away, for the next one.
+    /// All that can be seen of a bash, and what it leaves behind, which this also deletes for the next one.
     fn see(&self, bash: &str, command: &[&str]) -> Vec<String> {
         let pane = self.open_in(bash, command, &[("ENV", "/dev/null".as_ref()), ("MAILCHECK", "7".as_ref())]);
         let last = "echo \"${PROMPT_COMMAND-none}\" $? >> looked";
         for line in ["echo $$ > shell", "(exit 3)", ". ./look > looking; mv looking looked", last, "logout"] {
             self.talk(pane).write(Typing { awaited: false, ..line_of(line) });
-            thread::sleep(Duration::from_millis(300)); // the plain one says nothing of when it's done
+            thread::sleep(Duration::from_millis(300)); // the one without marks doesn't tell when it's done
         }
         let end = Instant::now() + PATIENCE;
         let shell = until_there(&self.folder.join("shell")).trim().parse().unwrap();
@@ -215,7 +216,7 @@ impl Home {
     }
 }
 
-/// The one of macOS reads no file of ours, and has to begin as it always did.
+/// The one of macOS never reads our file, and has to start as usual.
 #[test]
 fn an_old_bash_is_left_as_it_is() {
     let home = home("bash-old", "PS1='$ '; echo read > read\n");
