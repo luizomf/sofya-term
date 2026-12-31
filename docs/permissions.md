@@ -3,7 +3,7 @@
 What Sofya can do on your computer, what a program in it can do to you, and what another machine can. The short version: a program that
 runs as you can already do almost anything as you, and a terminal makes that easier to see.
 
-- [What macOS asks](#what-macos-asks)
+- [What macOS asks](#what-macos-asks), and [programs that read the keyboard or control the Mac](#programs-that-read-the-keyboard-or-control-the-mac)
 - [Typing in other windows](#typing-in-other-windows)
 - [What stays on the disk](#what-stays-on-the-disk), and [what goes out](#what-goes-out)
 - [Less safe than in Ghostty](#less-safe-than-in-ghostty)
@@ -29,6 +29,25 @@ name of Sofya, as in other terminals. What a yes means:
   Downloads, macOS may ask. Sofya only reads names there, and a no is fine.
 - Keep the app in Applications. Elsewhere macOS may ask whether Sofya can read its own folder, and no shell starts until you answer.
 - `just app` signs without a certificate, so macOS takes each new build for another app and asks again.
+
+### Programs that read the keyboard or control the Mac
+
+Such as a script with pynput, or an agent that clicks for you. The permission has to go to Sofya, the app, and not to the program. In System
+Settings, Privacy & Security:
+
+| The program | Allow Sofya in |
+| --- | --- |
+| only listens to the keyboard | Input Monitoring |
+| types, clicks or controls other apps | System & App Protection Override. macOS 27.0 to 27.2 call it Device Control and Data Access, and older ones Accessibility |
+
+- **Either one is for all that runs in Sofya,** agents included, so turn it off when you're done. The second opens nearly everything: macOS 27.3
+  shows a red page with the list.
+- **It's allowed, and the program still fails without a word?** Sofya may have a *no* in Input Monitoring, and then the other yes isn't enough. This
+  takes the *no* away:
+
+  ```sh
+  tccutil reset ListenEvent io.github.luizomf.sofya-term
+  ```
 
 ## Typing in other windows
 
@@ -91,8 +110,8 @@ Building Sofya is another matter: that downloads its libraries, and the source o
 ## Less safe than in Ghostty
 
 **There is no secure keyboard entry.** Ghostty turns it on at a password prompt, so that no other app can read the keys. Here, an app that you
-allowed to monitor the keyboard (System Settings, Privacy & Security, Input Monitoring or Accessibility) reads what you type, passwords
-included.
+allowed in Input Monitoring or in [the list for those that control the Mac](#programs-that-read-the-keyboard-or-control-the-mac) reads what you type,
+passwords included.
 
 ## Sofya on another machine
 
