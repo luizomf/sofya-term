@@ -1151,6 +1151,7 @@ impl<'a> Session<'a> {
             if stirred || mem::take(&mut client.is_back) {
                 // It fails when the window has left, and what it said before that still counts.
                 let _ = client.flush();
+                let watched = client.watches;
                 let mut heard = client.listen().and_then(|()| client.request());
                 while let Ok(Some(request)) = heard {
                     // What a window got wrong is no reason to lose the shell.
@@ -1158,6 +1159,9 @@ impl<'a> Session<'a> {
                         eprintln!("a request failed: {error}");
                     }
                     heard = client.request();
+                }
+                if client.watches && !watched {
+                    self.watched.stir(); // a program may have begun since the last look, and printed nothing
                 }
                 if heard.is_err() {
                     if client.attached.is_some() {

@@ -366,6 +366,23 @@ fn whoever_watches_hears_how_the_shell_is_and_sees_nothing_of_it() {
     let _ = status(&mut watcher, "seen again", |status| status.shown && !status.printed);
 }
 
+/// The server looks when something is printed or typed, and for half a second more.
+#[test]
+fn whoever_comes_to_watch_hears_of_what_was_done_in_silence() {
+    let script = r#"printf ready; while [ ! -e go ]; do sleep 0.1; done; cd /; : > "$OLDPWD/there"; exec sleep 100"#;
+    let server = Server::start_as("silence", &sh(script), at_home);
+    let mut window = server.window();
+    window.see("ready");
+    thread::sleep(Duration::from_millis(1500)); // it looks no more
+    fs::write(server.home.join("go"), "").unwrap();
+    let end = Instant::now() + PATIENCE;
+    while !server.home.join("there").exists() {
+        assert!(Instant::now() < end, "it never went there");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(status(&mut watcher(&server), "there", |_| true).folder, Some("/".into()));
+}
+
 /// Whoever goes to another window by itself leaves alone the ones that somebody has just come to.
 #[test]
 fn a_window_that_comes_or_leaves_is_known_at_once() {
