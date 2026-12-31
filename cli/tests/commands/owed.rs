@@ -68,7 +68,8 @@ fn one_that_ends_its_turn_without_a_word_is_told_of_once() {
     home.give("$SOFYA type -t %2 --enter --no-wait hello");
     home.is_told(1, "The agent in %2 ended its turn and wrote nothing to you");
     // Somebody clears up meanwhile, and nobody goes round in circles for that.
-    fs::remove_dir_all(home.folder.join("between")).unwrap();
+    // Who watches may write there at the same time.
+    home.until("the folder is gone", || fs::remove_dir_all(home.folder.join("between")).is_ok());
     home.run(&["type", "-t", "%1", "--enter", "--no-wait", "hm"]).unwrap();
     thread::sleep(LATE);
     assert_eq!(home.told(1).len(), 1, "once: {:?}", home.told(1));

@@ -87,6 +87,11 @@ fn runs(process: u32) -> bool {
     sofya_kernel::program(process).is_some()
 }
 
+/// It may outlive the server of its pane for a moment.
+fn until_over(process: u32) {
+    until("what ran there is over", || !runs(process), String::new);
+}
+
 #[test]
 fn one_that_woke_and_runs_something_since_the_panel_showed_it_is_never_ended_without_a_question() {
     let (mut app, _) = App::with_garden("woke", 1);
@@ -109,7 +114,8 @@ fn one_that_woke_and_runs_something_since_the_panel_showed_it_is_never_ended_wit
     app.say("keys garden");
     app.end_chosen();
     app.until_asleep(2);
-    assert!(!runs(process) && app.list() == [1, 2], "until its user leaves the panel");
+    until_over(process);
+    assert_eq!(app.list(), [1, 2], "until its user leaves the panel");
     app.leave_panel();
     app.until_list("it's gone", &[1]);
 }
@@ -129,7 +135,8 @@ fn what_begins_while_the_question_is_open_goes_on() {
     fs::remove_file(keeps).unwrap();
     app.until_asleep(2);
     app.until_it_says("not all of garden ended");
-    assert!(!runs(asked_about) && runs(later));
+    until_over(asked_about);
+    assert!(runs(later));
     app.leave_panel();
     app.until_list("only what slept is gone", &[1, 3]);
     assert!(runs(later));
@@ -154,7 +161,8 @@ fn a_yes_is_not_for_what_runs_there_after_it_slept_and_woke() {
     app.until_it_says("garden:1 goes on");
     app.leave_panel();
     thread::sleep(NOTHING_LOST);
-    assert!(!runs(before) && runs(after) && app.list() == [1, 2]);
+    until_over(before);
+    assert!(runs(after) && app.list() == [1, 2]);
 }
 
 #[test]
