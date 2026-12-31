@@ -99,10 +99,14 @@ impl Session<'_> {
         self.kept.note_conversation(self.talk.conversation.as_ref());
     }
 
-    /// Whether this is a process of this user, in front.
+    /// Whether this is a process of this user, in front. The shell that was started here is no agent, though it's in
+    /// front at its prompt: what was said of it would stay through every command, since it's never gone.
     fn runs_in_front(&self, process: Pid) -> bool {
+        let is_shell = self.turn.runs != Runs::Command && self.leader == Some(process);
         let is_of_user = test_kill_process(process).is_ok(); // nobody may send a signal to another's
-        is_of_user && getpgid(Some(process)).is_ok_and(|group| tcgetpgrp(&self.pty).is_ok_and(|front| front == group))
+        let is_in_front =
+            || getpgid(Some(process)).is_ok_and(|group| tcgetpgrp(&self.pty).is_ok_and(|front| front == group));
+        !is_shell && is_of_user && is_in_front()
     }
 
     /// Whether its conversation is of the folder where the next shell will open, since an agent looks for it there.

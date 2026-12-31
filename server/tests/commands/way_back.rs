@@ -140,6 +140,20 @@ fn one_that_cannot_be_typed_as_it_is_leaves_none() {
     }
 }
 
+/// The shell is in front at its prompt, and what it left running behind has the token. A word about the shell would stay
+/// through every command, since the shell never ends before its window does.
+#[test]
+fn nobody_speaks_for_the_shell() {
+    let place = Place::new("reported-shell");
+    let mut hand = place.go();
+    hand.ask(&Request::Text("clear; SPEAKS_FOR=$$ pi > /dev/tty &\r".into()));
+    let end = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < end {
+        assert_eq!(place.known(), None);
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// An agent that doesn't know of the token leaves it to whatever it runs, and that names the process in front.
 #[test]
 fn what_an_agent_that_tells_by_its_files_runs_cannot_speak_for_it() {
