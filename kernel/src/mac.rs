@@ -1,5 +1,5 @@
 use std::{
-    ffi::{CStr, OsString, c_char, c_int},
+    ffi::{CStr, OsString, c_char, c_int, c_void},
     fs::File,
     io::{self, Read},
     mem::MaybeUninit,
@@ -25,14 +25,26 @@ pub fn child(pid: u32) -> io::Result<Option<u32>> {
 /// Finds as many as there's room for. The rest of `found` doesn't change.
 fn children(pid: u32, found: &mut [c_int]) -> io::Result<()> {
     let pid = pid.try_into().map_err(io::Error::other)?;
+    // SAFETY: it writes no more than there's room for.
+    list(found, |to, room| unsafe { libc::proc_listchildpids(pid, to, room) })
+}
+
+/// The same for the processes of a group.
+fn find_members(group: u32, found: &mut [c_int]) -> io::Result<()> {
+    let group = group.try_into().map_err(io::Error::other)?;
+    // SAFETY: it writes no more than there's room for.
+    list(found, |to, room| unsafe { libc::proc_listpgrppids(group, to, room) })
+}
+
+/// Calls a function of the system that writes a list of processes, with where to and how many bytes there's room for.
+fn list(found: &mut [c_int], write: impl FnOnce(*mut c_void, c_int) -> c_int) -> io::Result<()> {
     let room = c_int::try_from(size_of_val(found)).map_err(io::Error::other)?;
     // It returns 0 both if there's none and if it failed, and only `errno` tells which. SAFETY: it's this thread's own,
     // and always exists.
     let errno = unsafe { libc::__error() };
     // SAFETY: as above.
     unsafe { *errno = 0 };
-    // SAFETY: it writes no more than there's room for.
-    let written = unsafe { libc::proc_listchildpids(pid, found.as_mut_ptr().cast(), room) };
+    let written = write(found.as_mut_ptr().cast(), room);
     let error = io::Error::last_os_error();
     if written > 0 || [Some(0), Some(libc::ESRCH)].contains(&error.raw_os_error()) { Ok(()) } else { Err(error) }
 }
@@ -111,21 +123,46 @@ pub fn takes_keys(pid: u32) -> bool {
     terminal(pid).and_then(open).is_some_and(|terminal| crate::takes_keys_from(&terminal))
 }
 
+/// At most 64.
 #[must_use]
 pub fn members(group: u32) -> Vec<u32> {
-    let mut found: [c_int; 64] = [0; 64];
-    let (Ok(group), Ok(room)) = (c_int::try_from(group), c_int::try_from(size_of_val(&found))) else { return vec![] };
-    // SAFETY: it writes no more than there's room for.
-    unsafe { libc::proc_listpgrppids(group, found.as_mut_ptr().cast(), room) };
-    // As in `child`, unused places are 0.
-    found.into_iter().filter_map(|process| process.try_into().ok()).filter(|process| *process > 0).collect()
+    let mut found = [0; 64];
+    let _ = find_members(group, &mut found); // then there are none
+    numbers(&found).collect()
 }
 
-/// Whether all processes of a process group have ended, even if their numbers still exist. launchd waits for all
-/// orphans, so here the kernel's own answer for the group is enough.
+/// As in `child`, unused places are 0.
+fn numbers(found: &[c_int]) -> impl Iterator<Item = u32> {
+    found.iter().filter_map(|process| u32::try_from(*process).ok()).filter(|process| *process > 0)
+}
+
+/// Whether all processes of a process group have ended, even if the kernel still has the group.
+///
+/// Each keeps its number until whoever started it asks how it ended, or launchd for an orphan. And the group may stay
+/// for a moment after the last one is gone. On a busy Mac both take some hundredths of a second. False if it can't be
+/// found out.
 #[must_use]
-pub const fn all_ended(_group: u32) -> bool {
-    false
+pub fn all_ended(group: u32) -> bool {
+    let (mut found, mut later) = ([0; 64], [0; 64]);
+    find_members(group, &mut found).is_ok()
+        && found.contains(&0) // or there may be more
+        && numbers(&found).all(has_ended)
+        // One of them may have started another and ended since the list was written.
+        && find_members(group, &mut later).is_ok()
+        && later.iter().all(|process| found.contains(process))
+}
+
+/// For a process of any user. The kernel tells nothing any more of one that has ended.
+fn has_ended(pid: u32) -> bool {
+    let mut about = MaybeUninit::<libc::proc_bsdshortinfo>::uninit();
+    let (Ok(pid), Ok(room)) = (c_int::try_from(pid), c_int::try_from(size_of_val(&about))) else { return false };
+    // SAFETY: it's this thread's own, and always exists.
+    let errno = unsafe { libc::__error() };
+    // SAFETY: as above.
+    unsafe { *errno = 0 }; // or it could be of the call before
+    // SAFETY: it writes no more than there's room for.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, about.as_mut_ptr().cast(), room) };
+    written <= 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// The process at the other end of a socket of this machine, as of when it connected.
@@ -304,7 +341,30 @@ impl Notices {
 
 #[cfg(test)]
 mod tests {
+    use std::{os::unix::process::CommandExt as _, process::Command, thread, time::Duration};
+
     use super::*;
+
+    /// Until this process asks, both keep their numbers, as an orphan does until launchd has noticed.
+    #[test]
+    fn a_group_ended_though_nobody_asked_how() {
+        let mut first = Command::new("true").process_group(0).spawn().unwrap();
+        let group = first.id();
+        let mut second = Command::new("sleep").arg("60").process_group(group.cast_signed()).spawn().unwrap();
+        while !has_ended(group) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!all_ended(group), "the second runs");
+        second.kill().unwrap();
+        while !all_ended(group) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(members(group).len(), 2, "their numbers are there");
+        first.wait().unwrap();
+        second.wait().unwrap();
+        assert!(all_ended(group), "nobody is left in it, though it may still be there itself");
+        assert!(!has_ended(1), "of another user, and it runs");
+    }
 
     /// A shell may be ended because it has no child.
     #[test]
