@@ -1,4 +1,3 @@
-//! What a view has to show after each frame.
 #![cfg(target_os = "macos")]
 
 use std::{
@@ -43,7 +42,7 @@ fn main() {
     assert_eq!(canvas.show(fill(RED)), Fate::Shown);
     assert_eq!(size(&shown(&view)), [60, 30]);
 
-    // While the compositor reads one, nothing is painted on it.
+    // While the compositor reads a sheet, nothing is painted on it.
     let reading = shown(&view);
     reading.increment_use_count();
     for _ in 0..5 {
@@ -52,7 +51,7 @@ fn main() {
     assert_eq!(pixel(&reading), [0, 0, 255, 255]);
     reading.decrement_use_count();
 
-    // And if it kept them all, there would be no more of them.
+    // If the compositor kept all of them, no more would be made.
     let mut kept = vec![];
     while canvas.show(fill(GREEN)) == Fate::Shown {
         kept.push(shown(&view));
@@ -67,7 +66,7 @@ fn main() {
     canvas.rest();
     assert_eq!((canvas.sheets(), pixel(&shown(&view))), (1, [0, 0, 255, 255]), "what shows stays");
 
-    // One that takes too long isn't waited for, and shows by itself when it's done.
+    // A frame that takes too long isn't waited for, and shows later.
     let mut much = 20;
     toil(&device, &queue, much);
     while canvas.show(fill(RED)) == Fate::Shown {
@@ -76,7 +75,7 @@ fn main() {
     }
     device.poll(wgpu::PollType::wait_indefinitely()).expect("it ends");
     assert!(canvas.catch_up());
-    toil(&device, &queue, much * 4); // for sure, and for long enough to look at it
+    toil(&device, &queue, much * 4); // long enough to look at it meanwhile
     assert_eq!(canvas.show(fill(GREEN)), Fate::Late);
     assert_eq!(canvas.show(|_| panic!("the GPU is busy")), Fate::Unpainted);
     assert_eq!(pixel(&shown(&view)), [0, 0, 255, 255], "the one before");
@@ -92,7 +91,7 @@ fn main() {
     assert!(unsafe { view.layer().expect("its own").sublayers() }.is_none_or(|layers| layers.is_empty()));
 }
 
-/// Keeps the GPU busy, for so many times a few milliseconds.
+/// Keeps the GPU busy, for a few milliseconds each time.
 fn toil(device: &wgpu::Device, queue: &wgpu::Queue, times: u32) {
     let code = "@group(0) @binding(0) var<storage, read_write> sum: atomic<u32>;
         @compute @workgroup_size(1) fn toil() {
@@ -149,9 +148,9 @@ fn clear(device: &wgpu::Device, queue: &wgpu::Queue, sheet: &wgpu::TextureView, 
 fn shown(view: &NSView) -> Retained<IOSurfaceRef> {
     // SAFETY: nothing else changes the layers of this view.
     let layers = unsafe { view.layer().expect("its own").sublayers() }.expect("the canvas's");
-    // SAFETY: only what a canvas gave its layer.
+    // SAFETY: the contents are what a canvas gave its layer.
     let contents = unsafe { layers.objectAtIndex(0).contents() }.expect("a frame");
-    // SAFETY: that's an `IOSurface`.
+    // SAFETY: they're an `IOSurface`.
     unsafe { Retained::cast_unchecked(contents) }
 }
 
@@ -159,9 +158,9 @@ fn size(surface: &IOSurfaceRef) -> [u32; 2] {
     [surface.width(), surface.height()].map(|side| u32::try_from(side).expect("a small one"))
 }
 
-/// The first one: blue, green, red and alpha.
+/// The first pixel: blue, green, red and alpha.
 fn pixel(surface: &IOSurfaceRef) -> [u8; 4] {
-    // SAFETY: a null seed is for whoever doesn't want it.
+    // SAFETY: the seed may be null.
     unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, ptr::null_mut()) };
     // SAFETY: it's locked, and has more than four bytes.
     let bytes = unsafe { slice::from_raw_parts(surface.base_address().as_ptr().cast::<u8>(), 4) };

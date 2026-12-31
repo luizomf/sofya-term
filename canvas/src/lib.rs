@@ -1,9 +1,8 @@
 //! Shows what wgpu paints in a window.
 //!
-//! wgpu has surfaces for that, and on a Mac each is a `CAMetalLayer`, which does a lot around every
-//! frame: a changing number, such as a clock's, cost twice the CPU with it. Here a frame is painted in
-//! memory that the compositor reads in place, an `IOSurface`, and a plain layer is told to show it.
-//! Ghostty does this too.
+//! wgpu has surfaces for this. On a Mac each is a `CAMetalLayer`, which does so much around every frame that a changing
+//! number, such as a clock, cost twice the CPU. Here a frame is painted in an `IOSurface`, memory that the compositor
+//! reads in place, and a plain layer shows it. Ghostty does this too.
 #![cfg(target_os = "macos")]
 
 use std::time::Duration;
@@ -24,44 +23,43 @@ use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTextureDescriptor, MTLTextureTyp
 use objc2_quartz_core::{CAAction, CAAutoresizingMask, CALayer};
 use wgpu::hal::{self, api::Metal};
 
-/// Not sRGB: text blends in gamma space, as macOS and browsers do.
+/// Not sRGB, so that text blends in gamma space, as in macOS and in browsers.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-/// How long to wait for a frame. Most take a few milliseconds, and whoever waits hears no key meanwhile.
+/// How long to wait for a frame. Most take a few milliseconds, and meanwhile no key is handled.
 const PATIENCE: Duration = Duration::from_millis(100);
-/// Films and floods take up to four. If the compositor ever keeps more, memory stays where it is.
+/// Films and floods of text need up to four. If the compositor ever keeps more, this stops the memory from growing.
 const MOST_SHEETS: usize = 6;
 
-/// A layer that shows what wgpu paints, with the memory for its frames.
+/// A layer in a view, with the memory for its frames.
 pub struct Canvas {
     device: wgpu::Device,
     layer: Retained<CALayer>,
     /// In pixels.
     size: [u32; 2],
-    /// As many as it took so far, and the last one painted goes last.
+    /// As many as were needed so far. The last one painted is at the end.
     sheets: Vec<Sheet>,
-    /// The GPU has yet to finish a frame that took too long.
+    /// The GPU hasn't finished the last frame, which took too long.
     late: bool,
 }
 
-/// What became of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fate {
     Shown,
-    /// It's painted, and the GPU has yet to finish it: `catch_up` shows it then.
+    /// It's painted, but the GPU hasn't finished: `catch_up` shows it later.
     Late,
-    /// There's no sheet for it, or the GPU is still busy with the one before.
+    /// There's no free sheet, or the GPU is still busy with the last frame.
     Unpainted,
 }
 
-/// What a frame is painted on.
+/// The memory that a frame is painted on.
 struct Sheet {
     surface: CFRetained<IOSurfaceRef>,
     view: wgpu::TextureView,
 }
 
 impl Canvas {
-    /// A canvas that fills `view` from now on. None if it has no layer to put this one on.
+    /// Adds a canvas that fills `view`. None if the view has no layer.
     #[must_use]
     pub fn new(view: &NSView, device: &wgpu::Device) -> Option<Self> {
         view.setWantsLayer(true);
@@ -70,7 +68,7 @@ impl Canvas {
         layer.setOpaque(true);
         layer.setFrame(below.bounds());
         layer.setAutoresizingMask(CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable);
-        // Or each frame would fade into the next.
+        // Otherwise each frame would fade into the next.
         let null = NSNull::null();
         let still: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*null);
         let keys = [ns_string!("contents"), ns_string!("bounds"), ns_string!("position")];
@@ -79,22 +77,21 @@ impl Canvas {
         Some(Self { device: device.clone(), layer, size: [0; 2], sheets: vec![], late: false })
     }
 
-    /// Sets the size of the next frames, in pixels.
+    /// In pixels.
     pub fn resize(&mut self, size: [u32; 2]) {
         if self.size != size {
             self.size = size;
-            self.sheets.clear(); // the layer keeps the one it shows
+            self.sheets.clear(); // the layer keeps the one that it shows
         }
     }
 
-    /// Paints and shows a frame: `paint` puts it on a sheet, which shows once the GPU is done, unless that
-    /// takes too long.
+    /// Paints a frame, and shows it when the GPU has finished, unless that takes too long.
     pub fn show(&mut self, paint: impl FnOnce(&wgpu::TextureView)) -> Fate {
-        // To wait again for the same frame would be to hang along with it.
+        // Don't wait again for the same frame, which may never end.
         if !self.catch_up() {
             return Fate::Unpainted;
         }
-        // The compositor may still be reading one that is no longer the last.
+        // The compositor may still read a sheet that is no longer the last.
         let before = self.sheets.split_last().map_or(&[][..], |(_, before)| before);
         let sheet = match before.iter().position(|sheet| !sheet.surface.is_in_use()) {
             Some(free) => self.sheets.remove(free),
@@ -114,7 +111,7 @@ impl Canvas {
         Fate::Shown
     }
 
-    /// Shows the frame that was late, if there's one and the GPU is done with it. False if it isn't.
+    /// Shows a late frame if the GPU has finished it. False if it hasn't.
     pub fn catch_up(&mut self) -> bool {
         if self.late && self.device.poll(wgpu::PollType::Poll).is_ok_and(|status| status.is_queue_empty()) {
             self.late = false;
@@ -123,21 +120,19 @@ impl Canvas {
         !self.late
     }
 
-    /// The last one painted, on the screen.
     fn put(&self) {
         let Some(sheet) = self.sheets.last() else { return };
         let contents: &AnyObject = (*sheet.surface).as_ref();
-        // SAFETY: an `IOSurface` is one of the things that a layer shows.
+        // SAFETY: a layer can show an `IOSurface`.
         unsafe { self.layer.setContents(Some(contents)) };
     }
 
-    /// Frees the memory of all frames but what's on the screen, once nothing has changed for a while.
+    /// Frees the memory of all frames except the one on the screen, once nothing has changed for a while.
     pub fn rest(&mut self) {
         self.sheets.drain(..self.sheets.len().saturating_sub(1));
-        let _ = self.device.poll(wgpu::PollType::Poll); // it frees them now, or with the next frame
+        let _ = self.device.poll(wgpu::PollType::Poll); // if this fails, the next frame does it
     }
 
-    /// How many frames it has memory for.
     #[must_use]
     pub const fn sheets(&self) -> usize {
         self.sheets.len()
@@ -170,7 +165,7 @@ impl Sheet {
             metal.raw_device().newTextureWithDescriptor_iosurface_plane(&about, &surface, 0)?
         };
         let size = hal::CopyExtent { width, height, depth: 1 };
-        // SAFETY: what it says of the texture is what `about` asked for.
+        // SAFETY: this describes the texture as `about` did.
         let texture =
             unsafe { hal::metal::Device::texture_from_raw(texture, FORMAT, MTLTextureType::Type2D, 1, 1, size, None) };
         let about = wgpu::TextureDescriptor {
@@ -184,7 +179,7 @@ impl Sheet {
             view_formats: &[],
             texture_binding_view_dimension: None,
         };
-        // SAFETY: it comes from this device, it's as described, and nothing is said to be in it yet.
+        // SAFETY: the texture is from this device and as described, and counts as empty.
         let texture = unsafe {
             device.create_texture_from_hal::<Metal>(texture, &about, wgpu::TextureUses::UNINITIALIZED, false)
         };
@@ -192,24 +187,24 @@ impl Sheet {
     }
 }
 
-/// Memory for so many pixels, whose colors are sRGB's: with no name for them they would be the
-/// screen's own, and louder on a wide one.
+/// Memory for this many pixels, in the color space sRGB. Without a color space the colors would be the screen's own,
+/// and too strong on one with a wide gamut.
 fn surface([width, height]: [u32; 2]) -> Option<CFRetained<IOSurfaceRef>> {
     if width == 0 || height == 0 {
         return None;
     }
     let numbers = [width, height, 4, u32::from_be_bytes(*b"BGRA")].map(|number| CFNumber::new_i64(number.into()));
-    // SAFETY: names that the system defines, and never change.
+    // SAFETY: constants of the system.
     let keys: [&CFString; 4] =
         unsafe { [kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement, kIOSurfacePixelFormat] };
     let about = CFDictionary::<CFString, CFNumber>::from_slices(&keys, &numbers.each_ref().map(|number| &**number));
     // SAFETY: each key has a number, as it should.
     let surface = unsafe { IOSurfaceRef::new(about.as_opaque()) }?;
-    // SAFETY: another such name.
+    // SAFETY: a constant of the system.
     let name = unsafe { kCGColorSpaceSRGB };
     let colors = CGColorSpace::with_name(Some(name))?.property_list()?;
     let colors: &CFType = &colors;
-    // SAFETY: that's what this key takes.
+    // SAFETY: this key takes a color space in this form.
     unsafe { surface.set_value(kIOSurfaceColorSpace, colors) };
     Some(surface)
 }
