@@ -697,7 +697,7 @@ struct Session<'a> {
     strangers: u8,
     /// When something was last typed here, by hand or by a command.
     typed_at: Instant,
-    /// Whether something other than the shell was in front at the last look.
+    /// Whether something other than the shell was in front since then, as far as the looks tell.
     is_busy: bool,
     kept: &'a mut Kept,
 }
@@ -1106,9 +1106,7 @@ impl<'a> Session<'a> {
             let [last, before] = self.fronts;
             self.fronts = [front, last.filter(|last| !is_gone(*last)).or(before)];
         }
-        if front.is_some() {
-            self.is_busy = front != self.leader;
-        }
+        self.is_busy |= front.is_some() && front != self.leader;
         front
     }
 
@@ -1457,8 +1455,9 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Whether a key ended the shell: it was typed shortly before, with no prompt since, and nothing else was in front.
-    /// After a `reboot` there's a prompt, or it's still in front when the machine ends both.
+    /// Whether a key ended the shell: it was typed shortly before, with neither a prompt nor anything else in front since.
+    /// After a `reboot` there's a prompt, or it's still in front when the machine ends both. Then the shell may take the
+    /// terminal back for its last moment.
     fn is_ended_by_a_key(&self) -> bool {
         self.typed_at > self.prompt && self.typed_at.elapsed() < JUST_NOW && !self.is_busy
     }
@@ -1467,7 +1466,11 @@ impl<'a> Session<'a> {
     /// delay the one with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
         self.typed_at = Instant::now();
-        self.front(); // noted before this line runs something, which may end before the next look
+        // Noted before this line runs something, which may end before the next look. If nobody is in front, the shell may
+        // have ended already, and this key had no part in that.
+        if self.front().is_some_and(|front| Some(front) == self.leader) {
+            self.is_busy = false;
+        }
         self.watched.hurry();
         self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;

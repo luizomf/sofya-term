@@ -19,6 +19,10 @@ impl Home {
     fn goes_down(&self, pane: u32, talk: &mut Talk) {
         let server = self.list.process(pane).unwrap().unwrap();
         end(sofya_kernel::child(server).unwrap().unwrap(), Signal::HUP);
+        self.stays(pane, server, talk);
+    }
+
+    fn stays(&self, pane: u32, server: u32, talk: &mut Talk) {
         let until = Instant::now() + PATIENCE;
         while sofya_kernel::child(server).unwrap().is_some() {
             assert!(Instant::now() < until, "its shell is still there");
@@ -67,6 +71,49 @@ fn so_does_one_whose_machine_goes_down_by_what_was_just_typed_there() {
     home.wait_to_see(pane, "\ndown");
     thread::sleep(Duration::from_millis(300)); // less than a key has to end it
     home.goes_down(pane, &mut talk);
+}
+
+/// zsh takes the terminal back from what it ran, and may have more to do before it ends.
+#[test]
+fn so_does_one_whose_shell_is_in_front_again_as_it_ends() {
+    let home = Home::new("last");
+    let slow = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nzshexit() { zselect -t 60 }\n";
+    fs::write(home.folder.join(".zshrc"), slow).unwrap();
+    let pane = home.open(&[]);
+    let mut talk = home.talk(pane);
+    talk.attach(SIZE);
+    home.talk(pane).give("true");
+    home.talk(pane).see_prompt();
+    talk.ask(&Request::Text("/bin/sh -c 'echo down; sleep 100'\r".into()));
+    home.wait_to_see(pane, "\ndown");
+    thread::sleep(Duration::from_millis(300)); // the server looks now and then who is in front
+    home.goes_down(pane, &mut talk);
+}
+
+/// Somebody presses Enter again since nothing happens, and the server is too busy to have seen the end of the shell.
+#[test]
+fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
+    let home = Home::new("after");
+    let pane = home.open(&[]);
+    let mut talk = home.talk(pane);
+    talk.attach(SIZE);
+    home.talk(pane).give("true");
+    home.talk(pane).see_prompt();
+    talk.ask(&Request::Text("/bin/sh -c 'echo down; sleep 100'\r".into()));
+    home.wait_to_see(pane, "\ndown");
+    thread::sleep(Duration::from_millis(300)); // as above
+    let server = home.list.process(pane).unwrap().unwrap();
+    let shell = sofya_kernel::child(server).unwrap().unwrap();
+    end(server, Signal::STOP);
+    end(shell, Signal::HUP);
+    let until = Instant::now() + PATIENCE;
+    while sofya_kernel::program(shell).is_some() {
+        assert!(Instant::now() < until, "the shell is still there");
+        thread::sleep(Duration::from_millis(5));
+    }
+    talk.ask(&Request::Key(enter()));
+    end(server, Signal::CONT);
+    home.stays(pane, server, &mut talk);
 }
 
 #[test]
