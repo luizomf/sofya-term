@@ -1,5 +1,5 @@
-//! What a click in the Dock, or `open`, sends to an app that runs, and the keys that come when it
-//! has no window: macOS has to find who hears them. And that this Mac woke.
+//! Whether macOS finds the handlers for a click in the Dock or `open`, for keys without a window, and for this Mac
+//! waking up.
 #![cfg(target_os = "macos")]
 
 use std::time::{Duration, Instant};
@@ -39,9 +39,9 @@ impl ApplicationHandler<String> for App {
         event.sendEventWithOptions_timeout_error(NSAppleEventSendOptions::NoReply, 5.0).expect("it was sent");
         let proxy = self.proxy.clone();
         sofya_app::when_it_wakes(move || proxy.send_event("woke".into()).expect("the loop runs"));
-        // SAFETY: a name that macOS gives.
+        // SAFETY: a constant of the system.
         let woke = unsafe { NSWorkspaceDidWakeNotification };
-        // SAFETY: as macOS posts it, with nothing else to say.
+        // SAFETY: as macOS posts it, without an object.
         unsafe { NSWorkspace::sharedWorkspace().notificationCenter().postNotificationName_object(woke, None) };
         let proxy = self.proxy.clone();
         sofya_app::watch_keys(move |letter, shift| proxy.send_event(format!("{letter} {shift}")).is_ok());

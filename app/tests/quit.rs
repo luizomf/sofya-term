@@ -1,5 +1,5 @@
-//! Who's asked before the app quits, and that a logout never waits for an answer, not even with a question
-//! open: the one before quitting, or another that came while winit was busy.
+//! Who is asked before the app quits. A logout never waits for an answer, even if a question is open: the one before
+//! quitting, or another that came while winit was busy.
 #![cfg(target_os = "macos")]
 
 use std::{
@@ -21,7 +21,7 @@ use winit::{
     window::WindowId,
 };
 
-/// What each copy of this program tries, and what it says until it's over.
+/// What each copy of this program tries, and what it prints.
 const PARTS: [(&str, &str); 6] = [
     ("nothing to ask", ""),
     ("no and then yes", "asked 1\nasked 2\n"),
@@ -81,16 +81,16 @@ fn ask() -> bool {
     answer.is_some()
 }
 
-/// So many seconds from now, with a question open or not.
+/// Quits after this many seconds, even if a question is open.
 fn quit_after(seconds: f64, is_logout: bool) {
     let tell = RcBlock::new(move |_| quit(is_logout));
     // SAFETY: the block stays on this thread, whose loop runs the timer.
     let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(seconds, false, &tell) };
-    // SAFETY: it's the name of the modes that a question's is among.
+    // SAFETY: a constant of the system. The mode of an alert is one of these.
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
 }
 
-/// As the Dock does, or whoever ends the user's session, which says why.
+/// Sends the event that the Dock sends, or the one of a logout, which says why.
 fn quit(is_logout: bool) {
     let [class, quit, why, reason] = [*b"aevt", *b"quit", *b"why?", *b"rlgo"].map(u32::from_be_bytes);
     let event = NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(

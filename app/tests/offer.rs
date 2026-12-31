@@ -1,4 +1,4 @@
-//! Which key is which answer to a question that comes by itself: nothing that was typed for something else is a yes.
+//! Which key gives which answer to an unexpected question: nothing that was typed for something else is a yes.
 #![cfg(target_os = "macos")]
 
 use std::cell::Cell;
@@ -13,7 +13,7 @@ use objc2_foundation::{NSPoint, NSRunLoop, NSString, NSTimer};
 
 type Key = (&'static str, u16);
 const ENTER: Key = ("\r", 36);
-/// That of the keypad, and Fn Enter on a laptop.
+/// Also Fn Enter on a laptop.
 const KEYPAD_ENTER: Key = ("\u{3}", 76);
 const ESCAPE: Key = ("\u{1b}", 53);
 const TAB: Key = ("\t", 48);
@@ -24,11 +24,10 @@ const LETTER: Key = ("p", 35);
 enum Answer {
     Yes,
     No,
-    /// It's still open.
     None,
 }
 
-/// Does this once a question is open, so many seconds later.
+/// Does this so many seconds after a question has opened.
 fn later(seconds: f64, does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Retained<NSTimer> {
     let does = RcBlock::new(move |_| {
         let main = MainThreadMarker::new().expect("timers run there");
@@ -37,7 +36,7 @@ fn later(seconds: f64, does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Re
     });
     // SAFETY: the block stays on this thread, whose loop runs the timer.
     let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(seconds, false, &does) };
-    // SAFETY: it's the name of the mode of a question.
+    // SAFETY: a constant of the system, for the mode of an alert.
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) };
     timer
 }
@@ -46,7 +45,7 @@ thread_local! {
     static GIVEN_UP: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Asks, and does this once the question is there, in no window that anybody sees.
+/// Asks, and does this while the question is open. Its window is never visible.
 fn answer_to(does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Answer {
     GIVEN_UP.set(false);
     let does = later(0.1, does);
@@ -66,7 +65,6 @@ fn answer_to(does: impl Fn(&NSApplication, &NSWindow) + 'static) -> Answer {
 
 const YES: &str = "Put It There";
 
-/// What these keys answer, pressed one after the other.
 fn answer(keys: &[Key], held: Flags) -> Answer {
     let keys = keys.to_vec();
     answer_to(move |app, window| {
@@ -76,13 +74,12 @@ fn answer(keys: &[Key], held: Flags) -> Answer {
                 NSEventType::KeyDown, NSPoint::ZERO, held, 0.0, window.windowNumber(), None, &letter, &letter, false, *code,
             )
             .expect("a key");
-            // By the way of all keys, past whoever looks at them first.
+            // Through the queue of events, past the monitors.
             app.postEvent_atStart(&event, true);
         }
     })
 }
 
-/// The button that says this, wherever the question keeps it.
 fn button(view: &NSView, says: &str) -> Option<Retained<NSButton>> {
     let found = view.downcast_ref::<NSButton>().filter(|button| button.title().to_string() == says);
     found.map(NSButton::retain).or_else(|| view.subviews().to_vec().iter().find_map(|inside| button(inside, says)))
@@ -100,7 +97,7 @@ fn main() {
         }
     }
     assert_eq!(answer(&[LETTER, TAB, SPACE, ENTER], Flags::empty()), Answer::No, "a line that was for a shell");
-    // It's full screen in a window of this app, and what goes to a tab from its panel.
+    // In a window of this app these are full screen, or go from the panel to a tab.
     for held in
         [Flags::Command, Flags::Command | Flags::Shift, Flags::Command | Flags::Option, Flags::Command | Flags::Control]
     {
@@ -111,7 +108,7 @@ fn main() {
     let click = |says| {
         answer_to(move |_, window| {
             let all = window.contentView().expect("a question has a view");
-            // SAFETY: nobody sent it, and a button asks nothing of who does.
+            // SAFETY: a button doesn't care who the sender is, so there's none.
             unsafe { button(&all, says).expect("a button").performClick(None) };
         })
     };

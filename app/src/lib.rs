@@ -1,6 +1,5 @@
-//! What macOS asks and tells an app, and winit keeps to itself. Most of it goes to the app's
-//! delegate: winit's doesn't answer these, and winit takes no other, so this adds the answers to
-//! the one it has.
+//! What macOS asks an app and tells it, and winit doesn't pass on. Most of it goes to the delegate of the app. winit's
+//! delegate doesn't answer these, and winit accepts no other, so this adds the methods to that one.
 #![cfg(target_os = "macos")]
 
 mod question;
@@ -34,37 +33,36 @@ use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
 pub use question::{ask, offer};
 pub use recorded::{is_heard, is_screen_watched};
 
-/// In the event that ends the user's session: why it does. One from the Dock doesn't say.
+/// The parameter of a quit event that says why the user's session ends. A quit from the Dock doesn't have it.
 const REASON: u32 = u32::from_be_bytes(*b"why?");
 
-/// A question to ask before the app quits. The answer is whether it may.
+/// Asks before the app quits, and returns whether it may.
 pub type Question = Box<dyn FnOnce() -> bool>;
 
 static ASK: OnceLock<fn() -> Option<Question>> = OnceLock::new();
-/// A question of these is open, or about to be.
+/// Such a question is open, or about to be.
 static ASKING: AtomicBool = AtomicBool::new(false);
-/// The app is about to end, and there's nothing left to ask.
+/// The app is about to end, and nothing is left to ask.
 static DECIDED: AtomicBool = AtomicBool::new(false);
 static TELL: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
-/// Sets the handler that decides whether to quit: `ask` hears when somebody quits the app, by Command Q, the
-/// menu or the Dock. It gives the question that there is to ask first, if there's one.
+/// Sets the handler for when somebody quits the app, by Command Q, the menu or the Dock. `ask` returns the question to
+/// ask first, if there's one.
 ///
-/// A logout or a shutdown doesn't wait for anyone, and never asks.
+/// A logout or a shutdown never waits, so then nothing is asked.
 ///
-/// False when that can't be arranged: the event loop has to be there already, and it works only
-/// once.
+/// False if this fails: the event loop has to exist already, and it only works once.
 #[must_use]
 pub fn ask_first(ask: fn() -> Option<Question>) -> bool {
     let answer: extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> Answer = answer;
-    // SAFETY: a function's address. The one who calls it gives it the type back, as the text below says.
+    // SAFETY: a function's address. The caller gives it its type back, by the text below.
     let answer: Imp = unsafe { mem::transmute(answer) };
     // It returns an NSUInteger (Q), and takes an object (@), the selector (:) and another object (@).
     ASK.set(ask).is_ok() && add(sel!(applicationShouldTerminate:), answer, c"Q@:@")
 }
 
-/// Sets the handler for when the app is opened again: `tell` hears of each click on the app in the Dock, and
-/// of whoever opens it while it runs. False when that can't be arranged, as above.
+/// Sets the handler for when the app is opened again: by a click in the Dock, or by somebody who opens it while it
+/// runs. False if this fails, as above.
 #[must_use]
 pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     let opened: extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, Bool) -> Bool = opened;
@@ -75,18 +73,17 @@ pub fn when_opened_again(tell: impl Fn() + Send + Sync + 'static) -> bool {
     TELL.set(Box::new(tell)).is_ok() && add(sel!(applicationShouldHandleReopen:hasVisibleWindows:), opened, types)
 }
 
-/// Sets a handler for when this Mac wakes: `tell` hears of it each time.
 pub fn when_it_wakes(tell: impl Fn() + 'static) {
     let tell = RcBlock::new(move |_: NonNull<NSNotification>| tell());
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
-    // SAFETY: a name that macOS gives.
+    // SAFETY: a constant of the system.
     let woke = unsafe { NSWorkspaceDidWakeNotification };
-    // SAFETY: with no queue the block runs where the notice is posted, which for this one is the main thread.
+    // SAFETY: without a queue the block runs where the notification is posted, which is the main thread for this one.
     let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(woke), None, None, &tell) };
     mem::forget(observer); // for as long as the app runs
 }
 
-/// How long nobody has touched this Mac, by its keyboard, its mouse or anything else.
+/// How long nobody has used this Mac: no keyboard, no mouse, nothing else.
 #[must_use]
 pub fn untouched() -> Duration {
     const ANY: CGEventType = CGEventType(u32::MAX);
@@ -94,13 +91,11 @@ pub fn untouched() -> Duration {
     Duration::try_from_secs_f64(seconds).unwrap_or_default()
 }
 
-/// Sets the handler of shortcuts for when no window has the keyboard: `take` gets the letters that come with
-/// Command.
-///
-/// It hears whether Shift is down too, and says whether the letter was for it.
+/// Sets the handler of shortcuts for when no window has the keyboard: `take` gets the letter that was pressed with
+/// Command, and whether Shift is down. It returns whether it used the letter.
 pub fn watch_keys(take: impl Fn(&str, bool) -> bool + 'static) {
     let watch = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-        // SAFETY: macOS lends it for the time of the call.
+        // SAFETY: the event is valid during the call.
         let key = unsafe { event.as_ref() };
         let nobody =
             MainThreadMarker::new().is_some_and(|main| NSApplication::sharedApplication(main).keyWindow().is_none());
@@ -115,7 +110,7 @@ pub fn watch_keys(take: impl Fn(&str, bool) -> bool + 'static) {
     mem::forget(monitor); // for as long as the app runs
 }
 
-/// Whether Shift is down, when Command is and no other.
+/// Whether Shift is down too. None unless Command is down, without Option or Control.
 fn with_command(flags: Flags) -> Option<bool> {
     let held = flags & (Flags::Command | Flags::Shift | Flags::Option | Flags::Control);
     let shift = held.contains(Flags::Shift);
@@ -128,7 +123,7 @@ pub fn is_asking() -> bool {
     ASKING.load(Relaxed) || question::is_open()
 }
 
-/// Gives the delegate a method that it doesn't have. `types` is what it returns and takes.
+/// Adds a method to the delegate. `types` encodes what it returns and takes.
 fn add(selector: Sel, method: Imp, types: &CStr) -> bool {
     let Some(main) = MainThreadMarker::new() else { return false };
     let Some(delegate) = NSApplication::sharedApplication(main).delegate() else { return false };
@@ -140,8 +135,8 @@ fn add(selector: Sel, method: Imp, types: &CStr) -> bool {
 extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: &AnyObject) -> Answer {
     if is_logout() {
         if question::is_open() {
-            // Whoever asked waits further down for an answer, and winit would panic: it hears of the end
-            // while it's still busy with what brought the question.
+            // Returning isn't possible: the caller further down waits for an answer, and winit would panic if it heard
+            // of the end while it's still busy with the event that brought the question.
             process::exit(0);
         }
         DECIDED.store(true, Relaxed);
@@ -163,8 +158,8 @@ extern "C-unwind" fn answer(_: &AnyObject, _: Sel, _: &AnyObject) -> Answer {
     Answer::TerminateCancel
 }
 
-/// Until this one has its answer macOS takes no other quit, not even that of a logout, so it's no now, and
-/// the app quits by itself if that's what the user wants.
+/// Answers macOS at once with a no, and asks after that. While a quit has no answer macOS accepts no other, not even
+/// from a logout. If the user agrees, the app quits by itself.
 fn ask_later(question: Question) {
     let question = Cell::new(Some(question));
     let ask = RcBlock::new(move || {
@@ -178,7 +173,7 @@ fn ask_later(question: Question) {
             NSApplication::sharedApplication(main).terminate(None);
         }
     });
-    // SAFETY: the block stays on this thread, which is the main one, whose loop runs it.
+    // SAFETY: the block stays on the main thread, whose loop runs it.
     unsafe { NSRunLoop::currentRunLoop().performBlock(&ask) };
 }
 
@@ -191,5 +186,5 @@ extern "C-unwind" fn opened(_: &AnyObject, _: Sel, _: &AnyObject, _: Bool) -> Bo
     if let Some(tell) = TELL.get() {
         tell();
     }
-    Bool::YES // and macOS brings back a window that was minimized
+    Bool::YES // then macOS brings back a minimized window
 }
