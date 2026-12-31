@@ -131,7 +131,7 @@ impl Talk {
 fn an_agent_that_rests_after_its_work_has_answered_unless_a_key_stopped_it() {
     const RESTS: &str = r#"
 say() { printf '\033]7501;state=%s:app=agent\a' "$1"; }
-say idle; stty raw -echo
+stty raw -echo; say idle
 while key=$(dd bs=1 count=1 2>/dev/null); do
     case $key in
         w) say working; echo began >> log ;;
