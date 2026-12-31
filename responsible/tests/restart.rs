@@ -1,4 +1,4 @@
-//! macOS has this call only for itself, and may change it without a word.
+//! This call is private to macOS, and may change without notice.
 #![cfg(target_os = "macos")]
 
 use std::{env, fs, process::Command};
@@ -7,15 +7,15 @@ unsafe extern "C" {
     safe fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
-/// Runs one of the two steps below, which are tests only to have a program to be in.
+/// Runs one of the two steps below. They're only tests so that they have a program to run in.
 const fn step(name: &str) -> [&str; 4] {
     ["--ignored", "--exact", "--nocapture", name]
 }
 
 #[test]
 fn a_program_that_restarts_answers_for_itself() {
-    // From the Desktop or the Documents, where the project may be, it would need permission to read
-    // its own file, and wait for somebody to give it.
+    // The project may be on the Desktop or in the Documents, where the program would need permission to read its own
+    // file, and wait for somebody to give it.
     let place = env::temp_dir().join(format!("sofya-restart-{}", std::process::id()));
     fs::create_dir(&place).unwrap();
     let program = place.join("restart");
@@ -27,7 +27,7 @@ fn a_program_that_restarts_answers_for_itself() {
     let (before, after) = (run("second_step"), run("first_step"));
     fs::remove_dir_all(&place).unwrap();
     if before.contains("itself: true") {
-        // Whoever started the tests is gone, as nohup leaves them, and then every program does.
+        // Whoever started the tests is gone, as with nohup, and then every program is responsible for itself.
         return println!("nothing to see from here");
     }
     assert!(before.contains("itself: false"), "{before}");

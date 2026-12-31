@@ -1,14 +1,14 @@
-//! When a program wants the microphone, the calendar or a folder, macOS asks the user about the
-//! app *responsible* for it: the one that started it, or that started what started it. Once that
-//! app is gone, each program answers for itself, and what was allowed is lost.
+//! When a program wants the microphone, the calendar or a folder, macOS asks the user about the app *responsible* for
+//! it: the one that started it, directly or through others. Once that app has ended, each program answers for itself,
+//! and what the user allowed is lost.
 //!
-//! A server that outlives its window has to be the responsible one from the start. macOS has no
-//! public way to say so, and the one it has is what iTerm2, Chromium and LLDB use.
+//! A server that outlives its window has to be responsible from the start. macOS has no public way to say so. This uses
+//! the private one that iTerm2, Chromium and LLDB use too.
 
 use std::{ffi::OsString, io};
 
-/// Starts this program again, in the same process, responsible for itself and for what it runs.
-/// Like `exec`, it only returns when it fails.
+/// Starts this program again, in the same process, now responsible for itself and for what it runs. Like `exec`, it
+/// only returns if it fails.
 #[cfg(target_os = "macos")]
 pub fn restart(arguments: impl IntoIterator<Item = OsString>) -> io::Error {
     match mac::command(arguments) {
@@ -17,7 +17,7 @@ pub fn restart(arguments: impl IntoIterator<Item = OsString>) -> io::Error {
     }
 }
 
-/// Only macOS has such a thing.
+/// Only macOS has this.
 #[cfg(not(target_os = "macos"))]
 #[must_use]
 pub fn restart(_: impl IntoIterator<Item = OsString>) -> io::Error {
@@ -38,7 +38,6 @@ mod mac {
 
     type Disclaim = unsafe extern "C" fn(*mut posix_spawnattr_t, c_int) -> c_int;
 
-    /// This program, and what to give it.
     pub fn command(arguments: impl IntoIterator<Item = OsString>) -> io::Result<(CString, Vec<CString>)> {
         let program = env::current_exe()?.into_os_string();
         let arguments = iter::once(program.clone()).chain(arguments);
@@ -60,14 +59,14 @@ mod mac {
             code = unsafe { libc::posix_spawnattr_setflags(&raw mut how, flags) };
         }
         if code == 0 {
-            // SAFETY: `how` was filled above, and the function has the type that its other users give it.
+            // SAFETY: `how` was filled above, and the function has the type that others use it with.
             code = unsafe { disclaim(&raw mut how, 1) };
         }
         if code == 0 {
-            // SAFETY: always there, for as long as the process.
+            // SAFETY: it always exists, for as long as the process.
             let environment = unsafe { libc::_NSGetEnviron() };
-            // SAFETY: nobody changes it meanwhile: `env::set_var` is unsafe, and whoever calls it promises that
-            // no other thread is reading.
+            // SAFETY: nobody changes it meanwhile: `env::set_var` is unsafe, and its caller promises that no other
+            // thread is reading.
             let environment = unsafe { environment.read() };
             // SAFETY: the texts live until the end of this function, and both lists end in null.
             code = unsafe {
@@ -84,9 +83,9 @@ mod mac {
         io::Error::from_raw_os_error(code)
     }
 
-    /// Looked up by name: macOS may drop it one day, and the program should start all the same.
+    /// Looked up by name, so that the program still starts if macOS drops it one day.
     fn disclaim() -> Option<Disclaim> {
-        // SAFETY: the name ends in null.
+        // SAFETY: the name ends in a zero.
         let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"responsibility_spawnattrs_setdisclaim".as_ptr()) };
         // SAFETY: a null pointer is None, and anything else is that function.
         unsafe { mem::transmute::<*mut libc::c_void, Option<Disclaim>>(found) }
