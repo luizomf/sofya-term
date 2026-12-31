@@ -39,9 +39,14 @@ pub fn mark(terminal: &Terminal<'static>) -> Result<Option<TrackedGridRef<'stati
 
 /// After a letter in the last column it stays over it until the next one, and here it's past it.
 fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
-    let above = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX).saturating_sub(terminal.rows()?.into());
     let x = terminal.cursor_x()? + u16::from(terminal.is_cursor_pending_wrap()?);
-    Ok(Coordinate { x, y: above + u32::from(terminal.cursor_y()?) })
+    Ok(Coordinate { x, y: first_row(terminal)? + u32::from(terminal.cursor_y()?) })
+}
+
+/// The first of the screen, below all that scrolled away.
+fn first_row(terminal: &Terminal<'_>) -> Result<u32> {
+    let total = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX);
+    Ok(total.saturating_sub(terminal.rows()?.into()))
 }
 
 /// What the last command printed, from where it began to where it ended, if it did.
@@ -114,6 +119,8 @@ fn since(
     // What went too far up to be kept, or was erased, leaves its place at the first row.
     let start = from.point(Space::Screen)?.unwrap_or(Coordinate { x: 0, y: 0 });
     let end = if let Some(to) = to { to.point(Space::Screen)?.unwrap_or(start) } else { cursor(terminal)? };
+    // A `clear` erases the screen and goes up, but that place stays where it was: all that's on the screen came after.
+    let start = if end.y < start.y { Coordinate { x: 0, y: end.y.min(first_row(terminal)?) } } else { start };
     up_to(terminal, start, end)
 }
 

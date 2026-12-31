@@ -19,21 +19,24 @@ How a wait ends, as it prints it
                         Code does: look, and answer with send-keys. One that
                         only reads, such as read, less or an editor, is a
                         command that still runs
-  found                 the text of --text came";
+  found                 the WORDS of --text came";
 
 const FORMATS: &str = "\
 A FORMAT has these names of tmux, as in '#{pane_id} #{pane_title}':
 session_name (#S), session_windows, session_attached, window_id, window_index
 (#I), window_name (#W), window_active, window_activity, pane_id (#D), pane_index
 (#P), pane_active, pane_pid, pane_tty, pane_current_command, pane_current_path
-and pane_title (#T). Two are Sofya's: window_asleep, and pane_status, which is
-working, or how a wait there would end. There are no conditions.";
+and pane_title (#T). Two are Sofya's: window_asleep, 1 or 0, and pane_status,
+which is working, or how a wait there would end, or nothing in one that sleeps.
+There are no conditions.";
 
 const BEGINS: &str = "\
-Without a COMMAND, -d leaves the window asleep until somebody uses it. With one,
-wait-window says how it ended, for a day. A program in a window here that has no
-terminal to type in shows it to nobody, even without -d. Few variables go with
-it: -e adds one.";
+Without a COMMAND, -d leaves the window asleep until somebody uses it. A window
+with a COMMAND closes when that ends well, and what it printed goes with it:
+wait-window says how it ended, for a day. To read the output too, leave the
+COMMAND out, and type --enter it there. One that fails stays, to be read.
+A program in a window here that has no terminal to type in shows the new one to
+nobody, even without -d. Few variables go with it: -e adds one.";
 
 /// Whether this asks for it. No command has an option called so.
 pub fn asks(argument: &OsStr) -> bool {

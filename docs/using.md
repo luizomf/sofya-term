@@ -87,7 +87,7 @@ other key.
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
 | the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
 | go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
-| see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya ls`, `sofya list-windows -a` |
+| see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
 | move the window along the row | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |

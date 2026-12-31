@@ -3,7 +3,7 @@ sofya type -t WINDOW [OPTIONS] [TEXT...]
   -t WINDOW             where to type; one that sleeps wakes for it
   --enter               press Enter after the text, and wait until it's done
   --no-wait             don't wait, for what doesn't end, such as a server
-  --text TEXT           wait until the window prints TEXT, for a program that
+  --text WORDS          wait until the window prints WORDS, for a program that
                         doesn't say when it's done, such as Python or an ssh
   --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
                         long as the work does
@@ -11,6 +11,11 @@ sofya type -t WINDOW [OPTIONS] [TEXT...]
                         program there asks something
   TEXT                  what to type, after all the options, or after a -- if it
                         begins with one. Without it, what comes in: < FILE
+
+To start a server, and go on once it's ready:
+
+  $ sofya type -t %17 --enter --text 'ready on' 'npm start'
+  found
 
 <waits>
 
@@ -47,7 +52,8 @@ sofya wait-window -t WINDOW [OPTIONS]
 
   -t WINDOW             which one; its %17 says how a command ended even after
                         the window is gone, for a day
-  --text TEXT           wait until it prints TEXT
+  --text WORDS          wait until it prints WORDS. If it did since the last
+                        Enter there, that's found at once
   --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
                         long as the work does
 
@@ -93,6 +99,11 @@ also lsw
 Without -F it prints where it is, its id, how it is, the program, the folder,
 and its name if it has one: notes:2 %17 awake vim ~/notes (draft)
 
+To see whether each one works, is done or asks something:
+
+  $ sofya list-windows -a -F '#{pane_id} #{pane_status}, #{window_name}'
+  %17 working, tests
+
 <formats>
 ---
 sofya list-panes [-as] [-t WINDOW] [-F FORMAT]
@@ -112,7 +123,8 @@ also neww
   -P                    print which one it is, as notes:2
   -F FORMAT             what -P prints, such as '#{pane_id}' for its %17
   -t SESSION            where it opens; without it, the session where you type
-                        this, or a new one if there's none yet
+                        this. Typed outside of Sofya it begins one if there's
+                        none yet, and wants a -t if there is
   -n NAME               its name
   -c FOLDER             where it begins; without it, this folder
   -e NAME=VALUE         a variable for it. It may come more than once

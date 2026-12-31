@@ -26,7 +26,7 @@ fn a_new_window_begins_a_session_when_there_is_none() {
     assert_eq!(home.run(&new_window).unwrap(), "%1");
     assert_eq!(home.run(&["ls", "-F", "#S"]).unwrap(), "home", "as new-session calls it, by its folder");
     let (code, why) = home.run(&new_window).unwrap_err();
-    assert!(code == 2 && why.contains("say which one with -t"), "now there's one to say: {code}, {why}");
+    assert!(code == 2 && why.contains("there are sessions already") && why.contains("-t home"), "{code}, {why}");
     assert_eq!(home.run_in(Some(1), &new_window).unwrap(), "%2");
     assert_eq!(home.panes()[1].session, "home", "and one typed in a window is beside it");
 }

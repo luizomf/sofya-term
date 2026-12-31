@@ -493,6 +493,7 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
         (&["wait-window", "-t", "abc", "--quiet", "2"], 2, "sofya: there's no --quiet"),
         (&["display-message", "-t", "abc", "hi"], 2, "sofya: display-message shows nothing in a window"),
         (&["type", "x"], 2, "sofya: "),
+        (&["type", "-t", "abc", "--text", "y", "x"], 2, "sofya: --text waits for what comes after an --enter"),
         (&["type", "-t", "abc", "x", "--enter"], 2, "sofya: "),
         (&["wait-window", "-t", "abc"], 1, "sofya: %1 is asleep"),
         (&["kill-session", "abc"], 2, "sofya: kill-session doesn't take abc; "),
@@ -611,7 +612,8 @@ fn an_agent_uses_another_window() {
     let printed: u64 = mine(&["display", "-p", "-t", "%2", "#{window_activity}"]).1.parse().unwrap();
     assert!((now - 20..=now).contains(&printed), "{printed}, and now it's {now}");
 
-    assert_eq!(mine(&["type", "-t", "%2", "--enter", "--no-wait", "cat > got"]), good(""));
+    assert_eq!(mine(&["type", "-t", "%2", "--no-wait", "cat > "]), good(""), "which is what it does anyway");
+    assert_eq!(mine(&["type", "-t", "%2", "--enter", "--no-wait", "got"]), good(""));
     let (code, said) = mine(&["wait-window", "-t", "%2", "--timeout", "0.2"]);
     assert_eq!(code, 124, "{said}");
     assert_eq!(mine(&["send-keys", "-t", "%2", "one two", "Enter", "C-d"]), good(""));

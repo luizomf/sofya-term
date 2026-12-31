@@ -36,8 +36,8 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     check_order(&given, arguments)?;
     let timeout = seconds(&given, "timeout")?;
     let until = until(&given)?;
-    if !enter && (until.is_some() || given.has_word("no-wait")) {
-        return Err(Failure::Usage("type only waits after an --enter".into()));
+    if !enter && until.is_some() {
+        return Err(Failure::Usage("--text waits for what comes after an --enter, and there's none".into()));
     }
     if until.is_some() && given.has_word("no-wait") {
         return Err(Failure::Usage("--no-wait is for not waiting".into()));

@@ -701,6 +701,14 @@ fn new_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("new-window", arguments, "dP", "tnceF")?;
     make(list, &given, |panes, folder| match target(list, panes, &given) {
         Err(_) if !given.has('t') && has_none(panes) => Ok(unnamed(panes, folder)),
+        // The same command did well while there was no session, so this says what changed.
+        Err(Failure::Usage(_)) if !given.has('t') => {
+            let one = panes.iter().find(|pane| !pane.covered).map_or("notes", |pane| &pane.session);
+            Err(Failure::Usage(format!(
+                "there are sessions already, and this isn't typed in any of them: say which one with -t, as in -t {one}, \
+                 or begin another with new-session"
+            )))
+        }
         found => Ok(found?.session.clone()),
     })
 }

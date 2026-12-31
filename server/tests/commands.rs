@@ -474,7 +474,15 @@ fn a_text_is_looked_for_only_since_the_last_enter() {
     talk.ask(&Request::Wait(Until::Text("first".into())));
     assert!(matches!(talk.hear(), Reply::Waited { how: How::Stopped(Stop::Ended(0)), .. }), "that was before");
     talk.ask(&Request::Wait(Until::Text("another".into())));
-    assert!(matches!(talk.hear(), Reply::Waited { how: How::Appeared, .. }));
+    assert!(matches!(talk.hear(), Reply::Waited { how: How::Appeared, .. }), "though it was there before this wait");
+    // As with `clear`, by whoever runs the same thing again.
+    assert_eq!(talk.give("seq 1 10; printf '\\033[H\\033[2J\\033[3J'; print ne''w"), Stop::Ended(0));
+    assert_eq!(talk.capture(Part::Output), "new", "all that's left of it");
+    talk.ask(&Request::Wait(Until::Text("new".into())));
+    assert!(
+        matches!(talk.hear(), Reply::Waited { how: How::Appeared, .. }),
+        "that it's above the line typed says nothing"
+    );
     assert_eq!(talk.give("seq 1 100"), Stop::Ended(0));
     let output = talk.capture(Part::Output);
     assert_eq!((output.lines().next(), output.lines().count()), (Some("1"), 100), "though most scrolled away");
