@@ -1,7 +1,7 @@
-//! Notifications of macOS: what a program has to say to a user who is elsewhere, and the click on it.
+//! Notifications of macOS, and the clicks on them.
 //!
-//! macOS asks the user for permission, once, when the first one comes. It takes them only from an
-//! app: without a bundle, as when `sofya` runs from a build folder, nothing here does anything.
+//! macOS asks the user for permission when the first one comes. It only takes them from an app: without a bundle, as
+//! when `sofya` runs from a build folder, nothing here does anything.
 #![cfg(target_os = "macos")]
 
 use std::sync::OnceLock;
@@ -23,19 +23,19 @@ type Tell = Box<dyn Fn(String) + Send + Sync>;
 
 static TELL: OnceLock<Tell> = OnceLock::new();
 
-/// Sets the handler of clicks: `tell` hears who sent each notification that the user clicks on.
+/// Sets the handler of clicks. `tell` gets the sender of the notification.
 pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     static LISTENER: OnceLock<Retained<Listener>> = OnceLock::new();
     let Some(center) = center() else { return };
     if TELL.set(Box::new(tell)).is_ok() {
-        // The center doesn't keep it, so it stays here.
+        // The center doesn't keep the listener alive.
         let listener = LISTENER.get_or_init(Listener::new);
         center.setDelegate(Some(ProtocolObject::from_ref(&**listener)));
     }
 }
 
-/// Shows a notification, in place of what the same one sent before, with a sound if it's `loud`. The first time, macOS
-/// asks first.
+/// Shows a notification, in place of the last one of the same sender, with a sound if it's `loud`. The first time,
+/// macOS asks its user first.
 pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool) {
     let Some(center) = center() else { return };
     let content = UNMutableNotificationContent::new();
@@ -45,7 +45,7 @@ pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool)
     content.setSound(loud.then(UNNotificationSound::defaultSound).as_deref());
     let sender = NSString::from_str(sender);
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&sender, &content, None);
-    // It answers at once when the user already did.
+    // If the user has answered before, this comes at once.
     let answered = RcBlock::new(move |granted: Bool, _: *mut NSError| {
         if let Some(center) = self::center().filter(|_| granted.as_bool()) {
             center.addNotificationRequest_withCompletionHandler(&request, None);
@@ -55,24 +55,24 @@ pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool)
     center.requestAuthorizationWithOptions_completionHandler(wanted, &answered);
 }
 
-/// None without an app around us: asking for it then ends the program.
+/// None without a bundle, since asking for it would then end the program.
 fn center() -> Option<Retained<UNUserNotificationCenter>> {
     NSBundle::mainBundle().bundleIdentifier()?;
     Some(UNUserNotificationCenter::currentNotificationCenter())
 }
 
 define_class!(
-    // SAFETY: NSObject asks nothing of those that come from it, and this has no `Drop`.
+    // SAFETY: NSObject has no rules for its subclasses, and this has no `Drop`.
     #[unsafe(super(NSObject))]
     #[name = "SofyaNotificationListener"]
     struct Listener;
 
-    // SAFETY: it asks nothing else.
+    // SAFETY: it has no rules either.
     unsafe impl NSObjectProtocol for Listener {}
 
     // SAFETY: the methods have the types that the protocol gives them.
     unsafe impl UNUserNotificationCenterDelegate for Listener {
-        /// Without this macOS keeps quiet while the app is in front, whatever tab it shows.
+        /// Otherwise macOS shows nothing while the app is in front, whatever tab that shows.
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(&self, _: &UNUserNotificationCenter, _: &UNNotification, show: &DynBlock<dyn Fn(Options)>) {
             show.call((Options::Banner | Options::List | Options::Sound,));
@@ -90,7 +90,7 @@ define_class!(
 
 impl Listener {
     fn new() -> Retained<Self> {
-        // SAFETY: that's how any object of Objective-C begins.
+        // SAFETY: the initializer of NSObject.
         unsafe { msg_send![Self::alloc(), init] }
     }
 }
@@ -99,7 +99,7 @@ impl Listener {
 mod tests {
     use super::*;
 
-    /// The tests have no bundle, and neither has a build that's run by hand.
+    /// Tests have no bundle, and neither has a build that is run by hand.
     #[test]
     fn without_an_app_nothing_happens() {
         assert!(center().is_none());
