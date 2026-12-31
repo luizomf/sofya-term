@@ -1,5 +1,5 @@
-//! Where its user goes by something else than a tab or a row: to a session that begins in a folder or by a
-//! name of theirs, or to whoever calls them.
+//! Ways to a session other than its tab or its row: beginning one in a folder or with a name, and going to the agent
+//! that calls.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,8 @@ use crate::{
 };
 
 impl App {
-    /// Begins a session in this folder of this machine, in the tab that shows if it's one of here, or in a new one.
+    /// Begins a session in this folder of this machine. It's shown in the tab in front if that's of this machine, or
+    /// else in a new one.
     pub(super) fn begin_in(
         &mut self,
         events: &ActiveEventLoop,
@@ -30,7 +31,7 @@ impl App {
         self.show(events, pane.number, from)
     }
 
-    /// Begins a session with this name in the tab that shows, in the folder of the window there and on its machine.
+    /// Begins a session with this name in the tab in front, in the same folder and on the same machine.
     pub(super) fn begin_as(&mut self, events: &ActiveEventLoop, id: WindowId, name: String) -> Outcome<()> {
         let Some(window) = self.windows.iter().find(|window| window.id() == id) else { return Ok(()) };
         let from = window.view().pane.number;
@@ -42,13 +43,13 @@ impl App {
         self.show(events, pane.number, Some(self.tab_for(HERE, from)))
     }
 
-    /// Goes to the next window whose agent needs its user, or answered them, on any machine. With none, it says so.
+    /// Goes to the next pane, on any machine, whose agent needs its user or has answered. If there's none, it says so.
     pub(super) fn go_to_call(&mut self, events: &ActiveEventLoop, id: WindowId) -> Outcome<()> {
         let panes = self.list.read()?;
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return Ok(()) };
         let here = window.view().pane.number;
         let mut told = self.calls.told();
-        told.retain(|number, _| panes.iter().any(|pane| pane.number == *number)); // it may have just ended
+        told.retain(|number, _| panes.iter().any(|pane| pane.number == *number)); // one may have just ended
         let Some(next) = next_call(&told, here) else {
             let is_here = told.get(&here).and_then(|told| told.sign) == Some(Sign::Needs);
             window.remark(if is_here { "no other window needs you" } else { "no window needs you" }.into());

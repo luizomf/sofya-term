@@ -1,5 +1,5 @@
-//! `sofya` typed at the end of an ssh, in each way that two or three machines may be around it. As in far.rs a machine is a
-//! folder here.
+//! `sofya` typed at the end of an ssh, for each way that two or three machines may be involved. As in far.rs, each
+//! machine is a folder.
 
 use super::{
     far::{Machine, far, until},
@@ -7,14 +7,14 @@ use super::{
 };
 
 impl App {
-    /// An ssh by hand, in the shell that has the keyboard, until the shell at its end answers.
+    /// Types an ssh into the shell in front, and waits until the shell at its end answers.
     pub(super) fn ssh(&mut self, name: &str, home: &Path) {
         let machines = self.folder.join("far");
         self.say(&format!("text FAR={0} {0}/bin/ssh {name}", machines.display()));
         assert_eq!(self.place(), home);
     }
 
-    /// Those of this machine that show in a list, and all that there are.
+    /// The panes of this machine that show in a list, and all of them.
     pub(super) fn seen(&self) -> [Vec<u32>; 2] {
         let mut panes = self.list.read().unwrap();
         panes.sort_unstable_by_key(|pane| pane.number);
@@ -26,7 +26,7 @@ impl App {
         until(what, || self.seen() == [seen, all], || format!("{:?}", self.seen()));
     }
 
-    /// What a command prints for whoever is at this machine.
+    /// What a command prints for somebody at this machine.
     fn printed(&self, command: &str) -> String {
         let mut sofya = Command::new(SOFYA);
         sofya.arg(command).env("SOFYA_STATE_DIR", &self.folder).env_remove("SOFYA_PANE");
@@ -34,7 +34,6 @@ impl App {
     }
 }
 
-/// Where somebody was last.
 fn last_of(list: &List) -> u32 {
     list.read().unwrap().iter().max_by_key(|pane| pane.visited).unwrap().number
 }
@@ -79,7 +78,7 @@ fn sofya_in_an_ssh_makes_its_tab_one_of_that_machine_and_its_prompt_is_there_on_
     app.close_tab();
     app.until_tabs("closed", &[&deep]);
 
-    // A name typed there goes to it in this tab too.
+    // A command typed there with a name also goes to it in this tab.
     app.type_in("new -s garden -c /usr");
     let garden = App::there(1, "garden");
     app.until_tabs("a session that somebody made there", &[&garden]);
@@ -141,7 +140,7 @@ fn a_tab_that_closes_and_an_app_that_quits_leave_no_ssh_behind() {
 fn an_ssh_to_the_same_machine_goes_to_what_is_there_and_never_around() {
     let (mut app, machines, here, home) = begin("same", &["box"]);
     let there = &machines[0];
-    // C to C: from here to here.
+    // From this machine to itself.
     app.type_in("new -s garden");
     app.until("a session", &["garden"], 2);
     app.open_tab();
@@ -157,9 +156,9 @@ fn an_ssh_to_the_same_machine_goes_to_what_is_there_and_never_around() {
     app.until_panes("the one with the ssh", &[3]);
     let _ = here;
 
-    // S to C: from here to there, and from there to here again.
+    // From another machine to this one, and back.
     app.say("text exit");
-    assert_eq!(app.place(), app.folder); // the ssh may take with it what's typed as it leaves
+    assert_eq!(app.place(), app.folder); // the ssh may swallow what is typed as it ends
     app.ssh("box", &there.home());
     app.say("text sofya");
     app.until_panes("there", &[far(1, 1)]);
@@ -170,7 +169,7 @@ fn an_ssh_to_the_same_machine_goes_to_what_is_there_and_never_around() {
     there.until_numbers("nothing is left of the way around", &[]);
     assert_eq!(app.panes().len(), 1);
 
-    // S to S: in a tab of there, to there.
+    // From another machine to itself, in a tab of its own.
     app.type_in("--host box");
     until("a tab there", || app.panes().len() == 2, || format!("{:?}", app.panes()));
     app.place();
@@ -212,7 +211,7 @@ fn a_third_machine_is_reached_through_the_second_and_each_way_back_is_one_step()
         assert_eq!(app.place(), home, "at the prompt of the ssh there");
     }
 
-    // Through a machine whose tab nobody took, there's no way that the window can see.
+    // Nobody took the tab of the machine in between, so the window can't see a way there.
     app.ssh("cave", &third.home());
     let said = third.home().join("said");
     app.say("text sofya 2> said; echo $? >> said");

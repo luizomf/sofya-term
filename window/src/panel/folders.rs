@@ -1,5 +1,5 @@
-//! Where a session could begin: the Git repositories beside those that already have one. A disk may take long to
-//! answer, or never do, so nobody waits for it: what was found the last time is there meanwhile.
+//! Finds where a session could begin: the Git repositories beside those that already have one. A disk may take long, or
+//! never answer, so this runs on other threads and the last result shows meanwhile.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -9,11 +9,10 @@ use std::{
     thread,
 };
 
-/// Of the user's home folder: macOS asks before an app looks in these, and nobody asked for that.
+/// In the home folder. macOS asks the user before an app looks in these.
 const GUARDED: [&str; 8] =
     ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"];
 
-/// What was found next to the folders that are in one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     beside: PathBuf,
@@ -23,12 +22,12 @@ pub struct Found {
 #[derive(Debug, Default)]
 pub struct Folders {
     known: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
-    /// Those that are being read, which one at a time is enough for.
+    /// The folders that are being read, so that none is read twice at a time.
     busy: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl Folders {
-    /// Reads them again, for these folders of sessions. `tell` runs on other threads.
+    /// Reads them again, for the folders of these sessions. `tell` runs on other threads.
     pub fn read(&mut self, sessions: &[&Path], home: Option<&Path>, tell: impl Fn(Found) + Clone + Send + 'static) {
         self.read_with(sessions, home, tell, repositories);
     }
@@ -69,7 +68,7 @@ impl Folders {
         self.known.insert(beside, folders);
     }
 
-    /// By name, without those where a session is, or was last.
+    /// Sorted by name, without the folders where a session is or was last.
     pub fn without(&self, sessions: &[&Path]) -> Vec<PathBuf> {
         let all: BTreeSet<_> = self.known.values().flatten().collect();
         let mut free: Vec<_> =
@@ -83,8 +82,8 @@ fn lock(busy: &Mutex<HashSet<PathBuf>>) -> std::sync::MutexGuard<'_, HashSet<Pat
     busy.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Where the project of this folder is. A shell may be deep inside a repository, and then it's the
-/// repository's. None for what is nobody's place for projects: the root, and where homes are.
+/// The folder that this project is in. For a folder deep inside of a repository, that's the one the repository is in.
+/// None for places that aren't for projects: the root, and where the homes are.
 fn place_of(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
     if home == Some(folder) {
         return None;
@@ -96,7 +95,7 @@ fn place_of(folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
     (place.parent().is_some() && !is_above_home).then(|| place.into())
 }
 
-/// The Git repositories in a folder. Neither those that are hidden, nor any deeper. One that can't be read has none.
+/// The Git repositories right inside of a folder, without the hidden ones. None if it can't be read.
 fn repositories(place: &Path, home: Option<&Path>) -> Vec<PathBuf> {
     let mut found = vec![];
     for entry in fs::read_dir(place).into_iter().flatten().flatten() {
@@ -136,9 +135,9 @@ mod tests {
         let root = Folder::new();
         make(&root, &["work/one/.git", "work/one/src/deep", "work/Two/.git", "work/three/.git", "work/plain"]);
         make(&root, &["work/.hidden/.git", "home/a/.git", "home/Desktop/.git", "home/b", "other/x/.git"]);
-        fs::write(root.join("work/plain/.git"), "gitdir: elsewhere").unwrap(); // as a worktree has
+        fs::write(root.join("work/plain/.git"), "gitdir: elsewhere").unwrap();
         let home = root.join("home");
-        // One is deep in its repository, and one is in the user's home, which has folders of its own.
+        // One is deep in its repository. Another is in the home folder, which other folders are in too.
         let sessions =
             [root.join("work/one/src/deep"), root.join("home/b"), home.clone(), "relative".into(), "/".into()];
         let sessions: Vec<_> = sessions.iter().map(PathBuf::as_path).collect();

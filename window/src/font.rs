@@ -1,9 +1,8 @@
-//! The system's fonts, drawn by the system, which decides which font has a character and how its
-//! outline becomes pixels: what it does for this is in `typeface.rs`.
+//! The fonts of the system, which decides which font has a character and draws it: see `typeface.rs`.
 //!
-//! The way glyphs are measured and drawn, and which fonts stand in for the first, follow Ghostty
-//! 1.4.0's `font/face/coretext.zig` and `font/Collection.zig`, so that the pixels are the same.
-//! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
+//! How glyphs are measured and drawn, and which fonts stand in for the first, follows Ghostty 1.4.0's
+//! `font/face/coretext.zig` and `font/Collection.zig`, so that the pixels are the same. Copyright (c) 2024 Mitchell
+//! Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
 use std::{cell::RefCell, collections::HashMap, slice};
 
@@ -20,22 +19,18 @@ use crate::{
     },
 };
 
-/// How far an upright letter leans when the font has no italic: 15 degrees.
 const SLANT: f64 = 0.267_949;
 
-/// An image in one of the atlas's formats, and where it goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
-    /// From the upper left corner of the cell. It may start before it.
+    /// From the upper left corner of the cell. May be negative.
     pub offset: [i16; 2],
     pub size: [u16; 2],
-    /// It brings its own colors, as an emoji does.
     pub colored: bool,
-    /// Premultiplied RGBA when it's colored, and otherwise a byte each: how much ink there is.
+    /// Premultiplied RGBA if it's colored. Otherwise a byte for each pixel, with how much ink there is.
     pub pixels: Vec<u8>,
 }
 
-/// What to draw, and in how much room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Style {
     pub bold: bool,
@@ -46,37 +41,35 @@ pub struct Style {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Room {
     Cell,
-    /// The next cell is blank, and it may use that one too.
+    /// The next cell is blank, so it may use both.
     Spare,
-    /// The character takes two cells.
     Wide,
 }
 
-/// A font, and what is missing from it that has to be made up.
+/// A font, and what has to be imitated since it's missing.
 struct Face {
     font: Typeface,
     characters: Characters,
     slanted: bool,
-    /// How thick a line around the letters makes them bold.
+    /// The width of a line around the letters that makes them bold.
     outline: Option<f64>,
 }
 
 pub struct Font {
     metrics: Metrics,
-    /// How many ems a letter x is tall, and an ideograph wide, in the first font.
+    /// The height of an x and the width of an ideograph in the first font, in ems.
     x_height: f64,
     ideograph: f64,
-    /// By style, regular, bold, italic and both: the first font, and those that stand in for it in
-    /// the order they are asked.
+    /// For each style, which are regular, bold, italic and both: the first font, and those that stand in for it, in
+    /// order.
     faces: [Vec<Face>; 4],
     emoji: Typeface,
     emoji_characters: Characters,
-    /// Those that the system picked, by name, once they agree with the first on what a size is.
+    /// Fonts that the system picked, by name, scaled to match the first one.
     matched: RefCell<HashMap<String, Typeface>>,
 }
 
 impl Font {
-    /// `size` is in pixels.
     pub fn new(size: f64) -> Self {
         let chosen = &settings::now().family;
         let mut families = chosen.iter().map(String::as_str).chain(FAMILIES);
@@ -103,7 +96,7 @@ impl Font {
             let mut faces = vec![Face::new(&regular, bold, italic)];
             faces.extend(stand_in(STYLED_FALLBACK, bold, italic));
             if bold || italic {
-                // The plain sign from a font we know is better than a fake bold from another.
+                // A regular sign from a font that we know is better than a fake bold one from another.
                 faces.push(Face::new(&regular, false, false));
                 faces.extend(stand_in(STYLED_FALLBACK, false, false));
             }
@@ -118,7 +111,7 @@ impl Font {
         &self.metrics
     }
 
-    /// Fonts disagree on how large a letter of the same size is. This makes `other` agree.
+    /// Scales `other` so that its letters are as large as those of the first font.
     fn match_size(&self, other: &Typeface) -> Typeface {
         let size = size(other);
         let ideograph = shape("水", other);
@@ -133,8 +126,8 @@ impl Font {
         sized(other, size * factor)
     }
 
-    /// The plainest style in which `text` looks the same as in `style`: no font has an ideograph in
-    /// bold, and there are thousands of them to draw.
+    /// The plainest style in which `text` looks the same as in `style`. No font has bold ideographs, and there are
+    /// thousands of them to draw.
     pub fn simplest(&self, text: &str, style: Style) -> Style {
         let plain = Style { bold: false, italic: false, room: style.room };
         let styled = |character| self.faces(style).iter().any(|face| face.characters.has(character));
@@ -163,8 +156,7 @@ impl Font {
 
         let [left, bottom] = [to.x.floor(), to.y.floor()];
         let size = [to.width + to.x - left, to.height + to.y - bottom].map(|length| whole(length.ceil()));
-        // A text with no end, as a server of another machine may send for a cell: there's no room to keep it anywhere, and
-        // none to draw it on.
+        // A server of another machine may send a text of any length for a cell. It has to fit in the atlas.
         let widest = if colored { ATLAS / 4 } else { ATLAS } - 4;
         if size.iter().any(|side| !(1..=widest).contains(&u32::from(side.unsigned_abs()))) {
             return Image::default();
@@ -194,11 +186,10 @@ impl Font {
         &self.faces[usize::from(style.bold) + 2 * usize::from(style.italic)]
     }
 
-    /// The glyphs for `text`, from the first font that has them all.
     fn find(&self, text: &str, style: Style) -> (Vec<Run>, &Face) {
         let faces = self.faces(style);
-        // Asking a font to set a character that it doesn't have is slow, since the system looks for
-        // another one that does. So look in its table first.
+        // A font that doesn't have a character asks the system for another one, which is slow. So look in its table
+        // first.
         let lacks = |characters: &Characters| lone(text, style).is_some_and(|character| !characters.has(character));
         if style.room == Room::Wide && !is_text(text) && !lacks(&self.emoji_characters) {
             let runs = shape(text, &self.emoji);
@@ -212,7 +203,7 @@ impl Font {
                 return (runs, face);
             }
         }
-        // The system's choice, which knows every font there is.
+        // The system chooses from all of its fonts.
         let regular = &self.faces[0][0];
         let mut runs = shape(text, &regular.font);
         for run in &mut runs {
@@ -227,12 +218,11 @@ impl Font {
         (runs, regular)
     }
 
-    /// Where in the cell the glyph goes.
     fn place(&self, text: &str, style: Style, from: &Area, colored: bool, foreign: bool) -> Area {
         let glyph = Area { y: from.y + self.metrics.baseline, ..*from };
         let first = text.chars().next().unwrap_or(' ');
         let cells = if style.room == Room::Cell { 1 } else { 2 };
-        // Another font may draw the same sign larger. Ghostty lets it into the next cell.
+        // Another font may draw the same sign larger. As in Ghostty, it may reach into the next cell.
         let spills = foreign && glyph.x + glyph.width > f64::from(self.metrics.cell[0] * u16::from(cells));
         let fit = if colored {
             Some(&Fit::EMOJI)
@@ -244,7 +234,7 @@ impl Font {
             to.x += self.metrics.centering();
         }
         if colored {
-            // It's a picture already, and stays sharp only in whole pixels.
+            // It's a picture, and only stays sharp at whole pixels.
             let [left, bottom] = [to.x.round(), to.y.round()];
             to.width = (to.x + to.width).round() - left;
             to.height = (to.y + to.height).round() - bottom;
@@ -254,16 +244,15 @@ impl Font {
     }
 }
 
-/// Whether text that takes two cells isn't an emoji, though it could be one: it says so, or it's
-/// one of the six that Unicode has as text unless they say otherwise. All the others are emoji even
-/// when a font for text has them, as Fira Code has 🌐 and ⚡. Ghostty takes the font's, and this is
-/// where we differ on purpose.
+/// Whether text that takes two cells isn't an emoji, though it could be. Either it says so, or it's one of the six that
+/// Unicode shows as text by default. All others are emoji, even if a font for text has them, as Fira Code has 🌐 and ⚡.
+/// In this we differ from Ghostty on purpose, which takes the font's.
 fn is_text(text: &str) -> bool {
     text.ends_with('\u{fe0e}') || ["〰", "〽", "㊗", "㊙", "🈂", "🈷"].contains(&text)
 }
 
-/// The wide character that `text` is, if it's one. A narrow one may be drawn as a letter and its
-/// accent, by a font whose table doesn't have the two together.
+/// The wide character of `text`, if it has only one. A narrow one with an accent may be drawn as two glyphs, by a font
+/// whose table doesn't have the combination.
 fn lone(text: &str, style: Style) -> Option<char> {
     let mut characters = text.chars();
     characters.next().filter(|_| style.room == Room::Wide && characters.next().is_none())
@@ -292,7 +281,7 @@ pub fn is_installed(family: &str) -> bool {
     find(family, 1.0).is_some()
 }
 
-/// Whether two fonts are the same but for the size.
+/// Whether two fonts are the same apart from their size.
 fn same(one: &Typeface, other: &Typeface) -> bool {
     name(one) == name(other)
 }
@@ -301,8 +290,7 @@ fn written_in(font: &Typeface, runs: &[Run]) -> bool {
     runs.iter().all(|run| same(&run.font, font))
 }
 
-/// Draws glyphs as they are, for no cell in particular. The offset is from the start of the line's
-/// baseline.
+/// Draws glyphs without fitting them to a cell. The offset is from the start of the baseline.
 pub fn draw_run(run: &Run) -> Image {
     let runs = slice::from_ref(run);
     let ink = ink(runs);
@@ -319,7 +307,7 @@ pub fn draw_run(run: &Run) -> Image {
     Image { offset, size: size.map(i16::unsigned_abs), colored, pixels: canvas.pixels() }
 }
 
-/// The rectangle that the glyphs cover, from the start of the line's baseline.
+/// The rectangle that the glyphs cover, from the start of the baseline.
 fn ink(runs: &[Run]) -> Area {
     let boxes = runs.iter().flat_map(|run| {
         run.glyphs.iter().zip(&run.places).map(|(glyph, place)| {
@@ -340,14 +328,13 @@ fn area([left, bottom]: [f64; 2], [right, top]: [f64; 2]) -> Area {
     Area { x: left, y: bottom, width: right - left, height: top - bottom }
 }
 
-/// The box around `ink` once it leans.
 fn lean(ink: Area, slant: f64) -> Area {
     let [bottom, top] = [ink.y, ink.y + ink.height];
     let [left, right] = [slant.mul_add(bottom, ink.x), slant.mul_add(top, ink.x + ink.width)];
     area([left, bottom], [right, top])
 }
 
-/// Characters that may use the blank cell after them, as a sign or an icon does.
+/// Whether a character may use the blank cell after it, as signs and icons do.
 pub const fn is_symbol(character: char) -> bool {
     matches!(
         character,
@@ -372,12 +359,12 @@ mod tests {
 
     const PLAIN: Style = Style { bold: false, italic: false, room: Room::Cell };
 
-    /// What a good font on a screen of twice the density makes of 24 points.
+    /// A font of 24 points, on a screen of twice the density.
     fn font() -> Font {
         Font::new(48.0)
     }
 
-    /// Where the image starts and ends, from the left of its cell.
+    /// The left and the right of the image, from the left of its cell.
     fn span(image: &Image) -> [i32; 2] {
         let left = i32::from(image.offset[0]);
         [left, left + i32::from(image.size[0])]
@@ -422,7 +409,7 @@ mod tests {
         assert!(left >= 0 && right <= 2 * cell && right - left > cell * 3 / 2, "from {left} to {right}");
     }
 
-    /// Whatever draws one by its parts has a glyph for each.
+    /// A font that draws one by its parts has a glyph for each.
     #[test]
     fn a_korean_syllable_is_one_letter() {
         let font = font();
@@ -506,7 +493,7 @@ mod tests {
         assert!(left >= 0 && right > cell && right <= 2 * cell, "from {left} to {right}");
         let [left, right] = span(&folder(Room::Cell));
         assert!(left >= -1 && right <= cell + 1, "from {left} to {right}");
-        // Nothing touches the border of the image with all its strength: it ends there by itself.
+        // If the edge of the image had full ink, the glyph would be cut.
         let image = folder(Room::Spare);
         let row = usize::from(image.size[0]);
         assert!(image.pixels.chunks(row).any(|row| row[row.len() - 1] < 255));
@@ -516,7 +503,7 @@ mod tests {
     fn a_bold_icon_is_not_fattened() {
         let font = font();
         if same(&font.faces[1][0].font, &font.faces[0][0].font) {
-            return; // no bold to compare with on this machine
+            return; // this machine has no bold to compare with
         }
         for icon in ["\u{f09b}", "\u{e7a8}", "\u{f489}"] {
             let [plain, bold] = [false, true].map(|bold| ink(&font.draw(icon, Style { bold, ..PLAIN })));
@@ -548,7 +535,7 @@ mod tests {
                 weighed / ink.sum::<f64>()
             })
             .collect();
-        // Slanting the finished picture gives steps of a whole pixel, one each four rows.
+        // Slanting the finished picture would move it by a whole pixel every four rows.
         for rows in centers[2..centers.len() - 2].windows(2) {
             assert!((rows[0] - rows[1] - SLANT).abs() < 0.05, "a step of {} pixels", rows[0] - rows[1]);
         }

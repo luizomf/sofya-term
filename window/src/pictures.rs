@@ -1,4 +1,4 @@
-//! Draws the pictures of a frame. Until there's one, this holds nothing.
+//! Draws the pictures of a frame. Until there's one, this holds no memory.
 
 use std::{collections::HashMap, ops::Range};
 
@@ -7,7 +7,7 @@ use sofya_wire::{Frame, Layer, Picture, Placement};
 
 use crate::painter::filled_buffer;
 
-/// One placement, as the shader takes it.
+/// A placement, as the shader reads it.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Tile {
@@ -37,11 +37,10 @@ pub struct Pictures {
     device: wgpu::Device,
     format: wgpu::TextureFormat,
     pipeline: Option<wgpu::RenderPipeline>,
-    /// Those of the last frame, on the GPU.
+    /// The pictures of the last frame, on the GPU.
     known: HashMap<u64, wgpu::BindGroup>,
-    /// The pane that they're of: servers of two machines may give two pictures the same number.
+    /// The pane of these pictures, since servers of two machines may use the same number.
     pane: u32,
-    /// What to draw, from the back to the front.
     tiles: Vec<(Layer, u64)>,
     places: Option<wgpu::Buffer>,
 }
@@ -51,7 +50,6 @@ impl Pictures {
         Self { device, format, pipeline: None, known: HashMap::new(), pane: 0, tiles: vec![], places: None }
     }
 
-    /// The next frames are of this pane.
     pub fn turn_to(&mut self, pane: u32) {
         if self.pane != pane {
             self.pane = pane;
@@ -59,7 +57,7 @@ impl Pictures {
         }
     }
 
-    /// Gets ready to draw what this frame shows, and lets go of what it doesn't.
+    /// Uploads the pictures of this frame, and drops all others.
     pub fn prepare(&mut self, frame: &Frame, target: [u32; 2], origin: [i16; 2]) {
         self.tiles.clear();
         self.places = None;
@@ -81,7 +79,7 @@ impl Pictures {
         }
     }
 
-    /// None if there are more or fewer pixels than it says, or more than the GPU takes.
+    /// None if the number of pixels is wrong, or more than the GPU takes.
     fn upload(&mut self, Picture { size, pixels }: &Picture) -> Option<wgpu::BindGroup> {
         let whole = u64::from(size[0]).checked_mul(size[1].into())?.checked_mul(4)?;
         let most = self.device.limits().max_storage_buffer_binding_size;
@@ -89,7 +87,7 @@ impl Pictures {
             return None;
         }
         let pipeline = self.pipeline.get_or_insert_with(|| new_pipeline(&self.device, self.format));
-        // Written in place, as the painter does with the characters, and for the same reason.
+        // Written in place, for the same reason as the atlas: see `Painter::prepare`.
         let buffer = filled_buffer(&self.device, wgpu::BufferUsages::STORAGE, pixels);
         Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("picture"),
@@ -102,7 +100,7 @@ impl Pictures {
         self.tiles.is_empty()
     }
 
-    /// Draws those of a layer, inside these pixels: a program has no say over the rest of the window.
+    /// Draws the pictures of a layer, only inside of these pixels: the rest of the window isn't the program's.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer, [across, down]: [Range<u32>; 2]) {
         let (Some(pipeline), Some(places)) = (&self.pipeline, &self.places) else { return };
         if across.is_empty() || down.is_empty() {

@@ -1,5 +1,5 @@
-//! Whether somebody typed the name of Sofya in a window, on a line that they sent a moment ago. What a program prints can ask for
-//! anything, and only keys that were pressed here say that its user wanted it: see `app/come.rs`.
+//! Whether somebody has just typed `sofya` in a pane and sent that line. A program can print a request for anything,
+//! and only keys that were pressed here prove that its user wanted it: see `app/come.rs`.
 
 use std::{
     path::Path,
@@ -8,24 +8,24 @@ use std::{
 
 use sofya_wire::{Action, Key, Request};
 
-/// The command, however its file was reached.
+/// The command, whatever the path to it.
 const NAME: &str = "sofya";
-/// The keys that send a line.
 const ENTERS: [&str; 2] = ["Enter", "NumpadEnter"];
-/// Of a line, in bytes. One that's longer had the name near its beginning, or it's of no use.
+/// The most of a line to keep, in bytes. In a longer one the name was near its beginning, or it doesn't matter.
 const LONGEST: usize = 512;
-/// How long what was asked for by a line may take to come: a `sofya` at the end of an ssh waits less than this for its window.
+/// How long a request may take to come after the line. A `sofya` at the end of an ssh waits less than this for its
+/// window.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// What went to a program from the keyboard since the last Enter, and what that Enter sent.
+/// What was typed since the last Enter, and what that Enter sent.
 pub struct Typed {
-    /// None when it can't be told, as after an arrow, or a paste.
+    /// None if it isn't known, as after an arrow or a paste.
     line: Option<String>,
-    /// When a line with the name on it was last sent, and which program had the keyboard then, where that can be told.
+    /// When a line with the command was last sent, and the process in front at that time, if it's known.
     named: Option<(Instant, Option<u32>)>,
-    /// The last key is a part of something longer, as a letter is.
+    /// The last key begins or continues something, as a letter does.
     goes_on: bool,
-    /// That line asked for a window there, and for nothing that only a `sofya` can do.
+    /// That line only asked for a window, and not for something that only `sofya` can do.
     is_alone: bool,
 }
 
@@ -36,12 +36,13 @@ impl Default for Typed {
 }
 
 impl Typed {
-    /// Takes note of what goes to the program, which `front` tells. Whether that sends a line that runs the command.
+    /// Notes a request on its way to the program. `front` gives the process in front. Returns whether this sends a line
+    /// that runs the command.
     pub fn note(&mut self, request: &Request, now: Instant, front: impl FnOnce() -> Option<u32>) -> bool {
         self.goes_on = goes_on(request).unwrap_or(self.goes_on);
         match request {
             Request::Text(text) if !text.contains(char::is_control) => self.add(text),
-            // A clipboard has what any program put there.
+            // Any program may have put this into the clipboard.
             Request::Text(_) | Request::Paste(_) | Request::PasteAnyway(_) => self.line = None,
             Request::Key(key) if key.action != Action::Release => return self.press(key, now, front),
             _ => {}
@@ -49,19 +50,19 @@ impl Typed {
         false
     }
 
-    /// Whether a line that was sent to the program `front` ran the command, a moment ago at most. What's typed after it changes
-    /// nothing, as the answer takes its time. What's typed at a prompt of here is for a shell, and not for the ssh that comes later.
+    /// Whether a line that was sent to the process `front` has just run the command. What is typed after it doesn't
+    /// matter, since the answer takes a while. A line that went to a local shell doesn't count for an ssh that started
+    /// later.
     pub fn named(&self, now: Instant, front: Option<u32>) -> bool {
         self.named.is_some_and(|(when, to)| to == front && now.saturating_duration_since(when) <= PATIENCE)
     }
 
-    /// Whether its user is in the middle of something.
     pub const fn goes_on(&self) -> bool {
         self.goes_on
     }
 
-    /// Whether the last of those lines asked for a window there, as `sofya` alone does. The others, such as `sofya ls`, have
-    /// something else to do, which one that isn't there does nothing of.
+    /// Whether the last such line only asked for a window, as `sofya` alone does. A command such as `sofya ls` does
+    /// something else, which a machine without Sofya can't do.
     pub const fn is_alone(&self) -> bool {
         self.is_alone
     }
@@ -88,7 +89,8 @@ impl Typed {
                 }
             }
             "KeyC" | "KeyU" if key.ctrl => self.line = Some(String::new()),
-            // The line stays as it is: one clears the screen around it, and the other ends a shell only where there's none.
+            // The line stays: Control L only clears the screen around it, and Control D only ends a shell if the line
+            // is empty.
             "KeyL" | "KeyD" if key.ctrl && !key.alt => {}
             "Backspace" if is_plain => {
                 self.line.as_mut().and_then(String::pop);
@@ -103,15 +105,14 @@ impl Typed {
     }
 }
 
-/// Whether something comes after this, as far as anyone can tell. None if it says nothing of that: what completes a word, or moves in
-/// a line, leaves its user where they were.
+/// Whether its user will go on after this. None if it doesn't tell, as a key that completes a word or moves the cursor.
 pub fn goes_on(request: &Request) -> Option<bool> {
     match request {
-        // Its line breaks are only typed: a program that would run them asks first.
+        // Its line breaks are only typed. If the program would run them, Sofya asks first.
         Request::Paste(_) => Some(true),
         Request::Text(text) | Request::PasteAnyway(text) => Some(!text.ends_with(['\r', '\n'])),
         Request::Key(key) if key.action != Action::Release => {
-            // With another key down, Enter is a line break for the agents.
+            // With a modifier, agents take Enter for a line break.
             let is_plain = !key.ctrl && !key.alt;
             let ends = is_plain && !key.shift && ENTERS.contains(&key.code.as_str())
                 || key.ctrl && ["KeyC", "KeyJ", "KeyM", "KeyU"].contains(&key.code.as_str());
@@ -123,7 +124,7 @@ pub fn goes_on(request: &Request) -> Option<bool> {
     }
 }
 
-/// Whether a shell may run something by this. A paste asks first, where it could.
+/// Whether a shell may run something because of this. For a paste that could, Sofya asks first.
 pub fn runs(request: &Request) -> bool {
     match request {
         Request::Text(text) | Request::PasteAnyway(text) => text.contains(['\r', '\n']),
@@ -135,13 +136,13 @@ pub fn runs(request: &Request) -> bool {
     }
 }
 
-/// One that does nothing alone.
+/// Whether a key does nothing alone.
 fn is_held(code: &str) -> bool {
     ["Shift", "Control", "Alt", "Meta", "CapsLock"].iter().any(|held| code.starts_with(held))
 }
 
-/// The words that a line gives to the command each time that it runs it, as a shell would read it: it's the first word of one of
-/// its parts.
+/// The arguments of the command, for each time that the line runs it. As in a shell, it has to be the first word of a
+/// part of the line.
 fn given_in(line: &str) -> impl Iterator<Item = Vec<&str>> {
     line.split(|one| ";&|()".contains(one)).filter_map(|part| {
         let mut words = part.split_whitespace();

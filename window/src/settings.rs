@@ -1,5 +1,5 @@
-//! What there is to choose: the theme and the font. They're in a file that belongs to its user, which
-//! is only read. What's wrong in it is told by its name, and all the rest counts.
+//! The settings: the theme and the font. They're in a file of the user, which is only read. Whatever is wrong in it is
+//! reported, and all the rest still counts.
 
 use std::{
     env,
@@ -22,15 +22,14 @@ use crate::{
     window::{FONT_SIZE, FONT_SIZES},
 };
 
-/// In bytes, and far more than anyone writes by hand.
+/// In bytes, which is far more than anyone writes by hand.
 const LARGEST: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
-    /// Of the font. None for the one that Sofya likes.
+    /// The font. None for the default.
     pub family: Option<String>,
-    /// In logical pixels.
     pub size: f32,
 }
 
@@ -42,12 +41,11 @@ impl Default for Settings {
 
 static NOW: LazyLock<RwLock<Arc<Settings>>> = LazyLock::new(RwLock::default);
 
-/// The ones in use.
 pub fn now() -> Arc<Settings> {
     Arc::clone(&NOW.read().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Puts in use what the file says by now, and tells what's wrong with it.
+/// Reads the file again, and reports what is wrong with it.
 pub fn load() {
     let (settings, wrong) = file().map_or_else(Default::default, |file| read(&file));
     *NOW.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(settings);
@@ -61,7 +59,6 @@ fn file() -> Option<PathBuf> {
     Some(base.or_else(|| Some(env::home_dir()?.join(".config")))?.join("sofya/settings.json"))
 }
 
-/// Having no file is fine.
 fn read(file: &Path) -> (Settings, Vec<String>) {
     let mut settings = Settings::default();
     let mut wrong = Wrong { file, found: vec![] };
@@ -105,14 +102,13 @@ fn font_size(size: f64) -> Option<f32> {
     FONT_SIZES.contains(&size).then_some(size)
 }
 
-/// A path starts at home, or in the folder of the file that has it.
+/// A path may start with `~`, and is otherwise relative to the folder of the file.
 fn place(path: &str, file: &Path) -> PathBuf {
     let home = path.strip_prefix("~/").and_then(|path| Some(env::home_dir()?.join(path)));
     home.unwrap_or_else(|| file.parent().unwrap_or(file).join(path))
 }
 
-/// What's in a file. The name may lead to a pipe, which holds whoever reads it until somebody writes
-/// there, or to a device that never ends.
+/// Reads only a regular file. A named pipe would block until somebody writes to it, and a device may never end.
 fn contents(path: &Path) -> io::Result<Vec<u8>> {
     let file = OpenOptions::new().read(true).custom_flags(OFlags::NONBLOCK.bits().cast_signed()).open(path)?;
     if !file.metadata()?.is_file() {
@@ -125,14 +121,13 @@ fn contents(path: &Path) -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
-/// `#rrggbb`
 fn color(text: &str) -> Option<Rgb> {
     let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6 && !digits.starts_with('+'))?;
     let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
     Some([r, g, b])
 }
 
-/// What's wrong in a file.
+/// Collects what is wrong in a file.
 struct Wrong<'a> {
     file: &'a Path,
     found: Vec<String>,
@@ -143,7 +138,6 @@ impl Wrong<'_> {
         self.found.push(format!("{}: {field} {what}.", self.file.display()));
     }
 
-    /// The fields of the file.
     fn open(&mut self) -> Option<Map<String, Value>> {
         let text = contents(self.file).map_err(|error| match error.kind() {
             ErrorKind::NotFound => "it isn't there".into(),
@@ -158,7 +152,7 @@ impl Wrong<'_> {
         }
     }
 
-    /// The theme in the file, with our own color for each one that it doesn't have.
+    /// The theme in the file, with our own color for each one that is missing.
     fn theme(&mut self) -> Theme {
         let Some(mut fields) = self.open() else { return OWN };
         let Some(Value::Object(colors)) = fields.remove("colors") else {
@@ -182,7 +176,7 @@ mod tests {
     use super::*;
     use crate::folder::Folder;
 
-    /// What a file with this in it says, beside a theme.
+    /// The settings from a file with this text, with a theme beside it.
     fn said(text: &str) -> (Settings, Vec<String>) {
         let folder = Folder::new();
         let mut colors = Map::new();
@@ -212,7 +206,7 @@ mod tests {
 
     #[test]
     fn the_theme_and_the_font_are_the_ones_in_the_file() {
-        // One that isn't the usual one there.
+        // A family that isn't the default there.
         let family = if cfg!(target_os = "macos") { "Courier New" } else { "Sans" };
         let (settings, wrong) =
             said(&format!(r#"{{ "theme": "whole.json", "font": {{ "family": "{family}", "size": 14.5 }} }}"#));

@@ -1,23 +1,41 @@
-// Loaded into the app by tabs.rs: its windows never reach the screen or the Dock, and it's typed in by lines of the
-// standard input. `text ls` is that and Enter, and `prefix 7 x` is Control B and the key 7, which types an x.
-// `keys garden` presses each letter, `down 35 p` a key that stays down, and `again` and `up` go on with it. After any
-// of these three, `shift+command`, `control` or `option` are down too, and `down 36 enter` is Enter. `click 100 300` is one that far
-// from the left and from the top, and `copy ls` puts that in a clipboard of its own, which is all that the app sees, with a `\n` for the end of a line.
-// `copy-file /a b.png` puts a file there, as the Finder does, `copy-picture /a.png` only what's in it, and `drop /a b.png` drags one in.
-// `copied` has a file of that name say what text is in it.
-// `quit` is Command Q, and to a question the answer is the second one, which ends what runs, and the question goes to a file, `asked`. With a file `leave` it's the first one. What Enter would press goes to `enter`. `size 700 640` is how wide and how high the window is from then on, and `compose ´` an accent that waits for its letter. `composing` has a file of that name say whether one still does. `wheel 700 200 -3` turns the wheel there, three notches down.
-// `point 100 18` holds Command over that place, and `click 100 18 command` clicks there with it down. What the app would open in another one
-// goes to a file, `opened`, a line for each, and nothing opens.
-// `without-window t shift+command` waits until there's no window, and presses that. With a file `stays` the app is as one that was opened
-// from the Dock, and goes on then. `without-window dock` is a click on it there.
-// What it would notify goes to a file, `called`: the window, the title, what's under it and the text, a line for each. `answer 7` is a
-// click on that of the window 7. `focus` has the window know that it has the keyboard, which nothing else tells it here, and `blur`
-// that another app does. Of a window that asks to be in front a file, `raised`, says whether it's the `first`,
-// which is where all of this is typed, or `another`.
-// With a file `keeps` a question waits until that goes, and then the answer is the last one, which is Cancel.
-// `hoard 3` opens files until there's room for three more, and `hoard none` lets go of them all. `limit` has a file of that name say
-// how many the app may open.
-// What has ` then ` in between comes all at once, as to an app that was busy meanwhile.
+// Loaded into the app by the tests in tabs/. Its windows never reach the screen or the Dock, and each line of the
+// standard input tells it to do something:
+//
+// - `text ls`: types that and Enter. `keys garden` presses each letter instead.
+// - `down 35 p`: presses the key with this code. `again` repeats it, and `up` releases it. After the key may come others
+//   that are held, such as `shift+command`, `control` or `option`. `down 36 enter` is Enter.
+// - `prefix 7 x`: Control B, and then this key.
+// - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
+// - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
+// - `point 100 18`: moves the mouse there, with Command held.
+// - `wheel 700 200 -3`: turns the wheel there, three notches down.
+// - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
+// - `copy-file /a b.png`: the same for a file, as the Finder does it. `copy-picture /a.png` takes only what is in it.
+// - `copied`: writes the text of the clipboard to a file.
+// - `drop /a b.png`: drags this file into the window.
+// - `size 700 640`: the new width and height of the window.
+// - `focus` and `blur`: the window gets the keyboard, or another app does. Nothing else tells it that here.
+// - `answer 7`: a click on the notification of the pane 7.
+// - `without-window t shift+command`: waits until there's no window, and presses that. `without-window dock` clicks on
+//   the app in the Dock.
+// - `quit`: Command Q.
+// - `hoard 3`: opens files until only three more can be opened. `hoard none` closes them all.
+// - `limit`: writes to a file how many files the app may open.
+//
+// `composing`, `copied` and `limit` write to a file of that name. Lines with ` then ` between them run at once, as in an
+// app that was busy meanwhile.
+//
+// What would reach the user goes to files, in the folder of the app's state:
+//
+// - `asked`: the last question, and `enter`: the button that Enter would press. The answer is the second button, which
+//   ends what runs, or the first one if there's a file `leave`. If there's a file `keeps`, the question waits until that
+//   is gone, and the answer is the last button, Cancel.
+// - `called`: the notifications, one for each line: the pane, the title, the subtitle and the text.
+// - `opened`: what the app would have the system open, one for each line.
+// - `raised`: whether the last window that asked to be in front is the `first`, which gets all of the above, or
+//   `another`.
+//
+// If there's a file `stays`, the app runs as if it was opened from the Dock, and goes on without a window.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <crt_externs.h>
@@ -51,7 +69,7 @@ static void press(NSView *view, NSString *text, NSString *plain, int code, NSEve
     key(view, text, plain, code, modifiers, 'u');
 }
 
-// Where the letters are on the keyboard that every Mac knows.
+// The key codes of the letters, the same on every Mac.
 static int place(unichar letter) {
     static const char keys[] = "asdfhgzxcv\0bqweryt1234";
     for (int code = 0; code < (int)sizeof keys - 1; code++) if (keys[code] == letter) return code;
@@ -80,14 +98,14 @@ static void click(NSView *view, double x, double y, NSEventModifierFlags modifie
 static void turn(NSView *view, double x, double y, int up) {
     NSPoint at = [view convertPoint:NSMakePoint(x, view.isFlipped ? y : view.bounds.size.height - y) toView:nil];
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, up);
-    // Of one that has no window, the place is on the screen, and is told from the top.
+    // Without a window the place is on the screen, counted from the top.
     CGEventSetLocation(event, CGPointMake(at.x, CGDisplayBounds(CGMainDisplayID()).size.height - at.y));
     [view scrollWheel:[NSEvent eventWithCGEvent:event]];
     CFRelease(event);
 }
 
-// One that no other process has. A `pasteboardWithUniqueName` has the time for a name, and two apps that ask at the same
-// instant get the same. Whoever started this lets go of it, by the folder: see `let_go_of_clipboards`.
+// A clipboard that no other process has. `pasteboardWithUniqueName` makes the name from the time, so two apps that ask
+// at the same instant get the same one. The test releases it, by the folder: see `let_go_of_clipboards`.
 static NSPasteboard *board(NSString *name) {
     return [NSPasteboard pasteboardWithName:[NSString stringWithFormat:@"sofya-%@-%s", name, getenv("SOFYA_STATE_DIR")]];
 }
@@ -105,20 +123,20 @@ static void put_file(NSPasteboard *board, NSString *path) {
     [board writeObjects:@[item]];
 }
 
-// As much of a drag as the app asks about.
+// The part of a drag that the app asks about.
 @interface Drag : NSObject
 @property NSPasteboard *draggingPasteboard;
 @end
 @implementation Drag
 @end
 
-// With a file `watched` somebody records the screen: this one is found before the one of macOS.
+// If there's a file `watched`, somebody records the screen. The app finds this function before the one of macOS.
 bool CGSIsScreenWatcherPresent(void) {
     NSString *watched = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"watched"];
     return access(watched.fileSystemRepresentation, F_OK) == 0;
 }
 
-// Stands for the notifications of macOS, which would ask somebody whether it may, and for a click on one.
+// In place of the notifications of macOS, which would ask for permission, and of a click on one.
 @interface Center : NSObject
 @property(weak) id<UNUserNotificationCenterDelegate> delegate;
 @property(copy) NSString *identifier;
@@ -145,8 +163,8 @@ static Center *center(void) {
     return own = own ?: [Center new];
 }
 
-// Stands for `/usr/bin/open`, which would show a page or a folder to whoever is there, and for `/usr/bin/osascript`, which would show a
-// box. What that one says goes to a file too, `boxes`.
+// In place of `/usr/bin/open`, which would show a page or a folder, and of `/usr/bin/osascript`, which would show a
+// box. The text of a box goes to the file `boxes`.
 static int run(pid_t *pid, const char *path, const posix_spawn_file_actions_t *files, const posix_spawnattr_t *how,
     char *const words[], char *const environment[]) {
     BOOL opens = !strcmp(path, "/usr/bin/open");
@@ -160,7 +178,8 @@ static int run(pid_t *pid, const char *path, const posix_spawn_file_actions_t *f
     return posix_spawnp(pid, path, files, how, words, environment);
 }
 
-// With a file `labels` each text that the app sets for its window goes there, a line for each: names, and what it says over a terminal.
+// If there's a file `labels`, each text that the app sets for its window is added to it: names, and messages over a
+// terminal.
 static CTLineRef set(CFAttributedStringRef text) {
     NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"labels"];
     int labels = open(file.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CLOEXEC);
@@ -184,7 +203,7 @@ static BOOL takes_keys(NSWindow *window) {
     return [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
 }
 
-// The app hears of these from macOS, and not from a window.
+// The app gets these from macOS, and not from a window.
 static BOOL press_without_window(NSString *letter, NSString *held) {
     for (NSWindow *window in NSApp.windows) if (takes_keys(window)) return NO;
     if ([letter isEqual:@"dock"]) return [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO], YES;
@@ -203,7 +222,7 @@ static BOOL press_without_window(NSString *letter, NSString *held) {
     return YES;
 }
 
-// The system says no to whatever opens a file next, as it does to an app with many windows.
+// After this the system refuses to open more files, as it does for an app with many windows.
 static void hoard(NSString *left) {
     static int hoarded[1 << 16], count;
     while (count > 0) close(hoarded[--count]);
@@ -220,7 +239,7 @@ static void tell_limit(void) {
     [@(limit.rlim_cur).stringValue writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 
-// Whether there was a window to take it.
+// False if there was no window for it.
 static BOOL type(NSString *line) {
     NSArray<NSString *> *words = [line componentsSeparatedByString:@" "];
     if ([words[0] isEqual:@"hoard"]) return hoard(words[1]), YES;
@@ -312,8 +331,8 @@ __attribute__((constructor)) static void start(void) {
         NSString *which = first != NSNotFound && NSApp.windows[first] == window ? @"first" : @"another";
         [which writeToFile:raised atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     });
-    // Or the app asks none to be in front. Only the app hears that: AppKit would tell other apps of a window that they can't find, and
-    // now and then macOS ends whoever does.
+    // Otherwise the app would never ask for a window to be in front. Only the app gets this answer: AppKit would tell
+    // other apps of a window that they can't find, and macOS sometimes ends an app that does so.
     BOOL (*is_visible)(id, SEL) = (void *)[NSWindow instanceMethodForSelector:@selector(isVisible)];
     replace(NSWindow.class, @selector(isVisible), ^BOOL(id window) {
         Dl_info asks;
@@ -324,7 +343,7 @@ __attribute__((constructor)) static void start(void) {
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});
     replace(NSWindow.class, @selector(isKeyWindow), ^BOOL(id window) { return YES; });
-    // The system keeps the size of the letters for all the apps of whoever runs the tests, those of another checkout too.
+    // The system stores the font size for all apps of whoever runs the tests, those of another checkout too.
     replace(NSUserDefaults.class, @selector(setFloat:forKey:), ^(id defaults, float number, NSString *name) {});
     float (*kept)(id, SEL, id) = (void *)[NSUserDefaults instanceMethodForSelector:@selector(floatForKey:)];
     replace(NSUserDefaults.class, @selector(floatForKey:), ^float(id defaults, NSString *name) {
@@ -346,7 +365,7 @@ __attribute__((constructor)) static void start(void) {
         if (waits) return NSAlertFirstButtonReturn + (NSInteger)alert.buttons.count - 1;
         return access(leave.fileSystemRepresentation, F_OK) == 0 ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
     });
-    // It takes a bundle to have notifications, and here there's none.
+    // Notifications need a bundle, and there's none here.
     replace(NSBundle.class, @selector(bundleIdentifier), ^NSString *(NSBundle *bundle) {
         return bundle == NSBundle.mainBundle ? @"sofya.test" : bundle.infoDictionary[@"CFBundleIdentifier"];
     });
@@ -364,7 +383,6 @@ __attribute__((constructor)) static void start(void) {
             line[length - 1] = 0;
             NSString *said = @(line);
             NSArray<NSString *> *parts = [said componentsSeparatedByString:@" then "];
-            // An app that has just started has no window yet.
             for (__block NSUInteger done = 0; done < parts.count; done < parts.count ? usleep(10000) : 0) {
                 dispatch_sync(dispatch_get_main_queue(), ^{ while (done < parts.count && type(parts[done])) done++; });
             }

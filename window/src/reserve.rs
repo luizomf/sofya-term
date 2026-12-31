@@ -1,5 +1,5 @@
-//! Files that the app holds for nothing, so that it can always ask and tell its user something: with none left to open macOS
-//! can't even make the box, and the app would end over it.
+//! Keeps some files open for nothing, so that the app can always ask its user something. If it has no file left, macOS
+//! can't open the alert, and the app would crash.
 
 use std::{
     fs::File,
@@ -10,21 +10,21 @@ use std::{
     },
 };
 
-/// A box takes some, and `ps` a few, to know what to ask.
+/// An alert opens some, and `ps`, which tells what to ask, a few.
 const FILES: usize = 32;
 
 static KEPT: Mutex<Vec<File>> = Mutex::new(vec![]);
-/// How many do something with them now: a question may open over another.
+/// How many are using them now, since a question may open over another.
 static USERS: AtomicUsize = AtomicUsize::new(0);
 
-/// Takes as many as it's short of, or as there are.
+/// Opens as many as are missing, or as can be opened.
 pub fn keep() {
     let mut kept = kept();
     let missing = FILES.saturating_sub(kept.len());
     kept.extend(iter::repeat_with(|| File::open("/dev/null")).map_while(Result::ok).take(missing));
 }
 
-/// Does something with those let go.
+/// Closes them while `act` runs.
 pub fn with<T>(act: impl FnOnce() -> T) -> T {
     USERS.fetch_add(1, Relaxed);
     kept().clear();

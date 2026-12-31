@@ -1,10 +1,10 @@
-//! An agent that leaves, where no shell says what goes on, as at the other end of an ssh: what comes after it there is of any
-//! other program.
+//! An agent that exits where no shell marks its commands, as at the other end of an ssh: what comes after it is from
+//! any other program.
 
 use super::*;
 
-/// It says how it is, and takes that back as it leaves. What it's done with is in a file. Before that comes what a shell says of
-/// the ssh that it runs, whose end it never sees here.
+/// Reports its state, and takes that back as it exits. It writes what it has done to a file. First it prints the mark
+/// of a shell that runs an ssh, whose end this shell never sees.
 const AGENT: &str = r#"
 printf '\033]133;C\a'
 say() { printf '\033]7501;%s\a' "$1"; }

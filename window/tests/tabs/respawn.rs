@@ -1,5 +1,3 @@
-//! A window that gets another shell while a tab shows it.
-
 use super::{far::until, *};
 
 #[test]
@@ -38,7 +36,7 @@ fn a_tab_goes_on_with_the_other_shell_of_a_window_on_another_machine() {
     let before = there.list.process(1).unwrap();
     app.type_in("respawn-window");
     let is_another = || there.list.process(1).unwrap().is_some_and(|now| Some(now) != before);
-    // By itself: an Enter would bring it too.
+    // By itself, since an Enter would bring it too.
     until(
         "another shell in it",
         || is_another() && there.list.status(1).unwrap().is_some_and(|it| it.shown),
@@ -46,12 +44,12 @@ fn a_tab_goes_on_with_the_other_shell_of_a_window_on_another_machine() {
     );
     assert_eq!(app.place(), there.home());
     assert_eq!((app.tabs(), there.numbers()), (tabs.to_vec(), vec![1]));
-    // One that is put to sleep stays so, though it was in front.
+    // One that is put to sleep stays so, even if it's in front.
     app.type_in("sleep-window");
     there.until_awake("it sleeps", &[]);
     thread::sleep(Duration::from_secs(1));
     there.until_awake("it still does", &[]);
-    // And an Enter wakes it before the window says so.
+    // An Enter wakes it even before the window shows that it sleeps.
     app.enter();
     there.until_awake("until somebody wakes it", &[1]);
 }

@@ -1,13 +1,12 @@
-//! What is pasted, told apart: a file manager gives files as a list of their addresses.
+//! Tells pasted files from text: a file manager gives files as a list of their addresses.
 //!
-//! How a path is typed is Ghostty 1.4.0's way in `Ghostty.Shell.swift`, as in `../../../insert/src/dropped.rs`.
-//! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
+//! A path is typed as in Ghostty 1.4.0's `Ghostty.Shell.swift`, and as in `../../../insert/src/dropped.rs`. Copyright
+//! (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
 use std::{fmt::Write as _, path::PathBuf};
 
 use crate::open::file;
 
-/// One of the things that are pasted together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
     File(PathBuf),
@@ -15,14 +14,15 @@ pub enum Piece {
     Text(String),
 }
 
-/// Those of a `text/uri-list`, whose notes begin with a `#`. Only what comes as such a list is a file. Any page can have its reader
-/// drag or copy a text that reads as the address of one, and in a tab of another machine the file would go there.
+/// The parts of a `text/uri-list`, whose comments begin with a `#`. Only such a list has files. A page could make its
+/// reader copy or drag a text that looks like the address of a file, and in a tab of another machine that file would be
+/// sent there.
 pub fn listed(list: &str) -> Vec<Piece> {
     let lines = list.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with('#'));
     lines.map(|line| file(line).map_or_else(|| Piece::Text(line.into()), |path| Piece::File(path.into()))).collect()
 }
 
-/// What to type for these: the paths of files as a shell wants them, and any other text as it is.
+/// What to type for these: the paths of files, quoted for a shell, and other text as it is.
 pub fn typed(pieces: &[Piece]) -> String {
     let texts = pieces.iter().map(|piece| match piece {
         Piece::File(path) => escaped(&path.to_string_lossy()),
@@ -31,8 +31,8 @@ pub fn typed(pieces: &[Piece]) -> String {
     texts.collect::<Vec<_>>().join(" ")
 }
 
-/// The path as someone would type it, a backslash before each character that means something to a shell. One with a line
-/// break, which could run what is on the line, or with another control code, goes in `$'…'`, where they're letters.
+/// A path with a backslash before each character that means something to a shell. If it has a control code, such as a
+/// line break that could run the line, it goes in `$'…'`, where that is only text.
 fn escaped(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     let has_codes = path.contains(char::is_control);
@@ -43,7 +43,7 @@ fn escaped(path: &str) -> String {
         if character.is_control() {
             let mut bytes = [0; 4];
             for byte in character.encode_utf8(&mut bytes).bytes() {
-                let _ = write!(out, "\\{byte:03o}"); // a string takes anything
+                let _ = write!(out, "\\{byte:03o}"); // writing to a string can't fail
             }
             continue;
         }
@@ -81,7 +81,7 @@ mod tests {
         for shell in ["/bin/bash", "/bin/sh"] {
             for path in hard {
                 if shell == "/bin/sh" && path.contains('\n') {
-                    continue; // not every one of these knows $'…'
+                    continue; // not every shell knows $'…'
                 }
                 let line = typed(&[Piece::File(path.into())]);
                 assert!(!line.contains(char::is_control), "{line}");

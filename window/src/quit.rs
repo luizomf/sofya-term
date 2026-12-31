@@ -1,7 +1,9 @@
-//! What ends shells, and asks first when something runs in them: Command Q puts them all to sleep, and
-//! Control B one, or ends it for good as Shift Command W does. Command Q asks too when some have no tab:
-//! they're easily forgotten. Of these, those that nobody named and that only wait aren't missed, and leave the list,
-//! unless their user leaves what runs.
+//! Ends shells, and asks first if something runs in them. Command Q puts all of them to sleep, Control B a single one,
+//! or ends it for good, as Shift Command W does. Command Q also asks if some shells have no tab, since they're easily
+//! forgotten.
+//!
+//! Sessions with no name whose shell only waits are leftovers: they leave the list without a question, unless their
+//! user chooses to leave the shells running.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -26,7 +28,6 @@ use crate::{
     system::{Question, ask, confirm},
 };
 
-/// The server of a pane, and whether somebody sees what it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Server {
     pane: u32,
@@ -36,38 +37,38 @@ struct Server {
     is_leftover: bool,
 }
 
-/// What the question left out. They end as the app leaves, when it knows which panes its tabs have: what is written
-/// down may be older, and the server of a tab that isn't in front hears that nobody shows it.
+/// Leftovers, which the question doesn't mention. They end when the app quits, since only then does it know which panes
+/// its tabs have. The file may be older, and the server of a tab in the background says that nobody shows it.
 static LEFTOVERS: Mutex<Vec<Server>> = Mutex::new(vec![]);
 
-/// Whether its user quits the app, and was asked what there was to ask.
+/// The user quits the app, and has answered if there was a question.
 static QUITS: AtomicBool = AtomicBool::new(false);
 
-/// Whether the app leaves because its user quit it: its shells sleep by then, or stay because they said so, and nothing is
-/// left to wait for.
+/// Whether the app quits because its user wants that. Then the shells sleep or were left running, and nothing is left
+/// to wait for.
 pub fn is_quitting() -> bool {
     QUITS.load(Relaxed)
 }
 
-/// All that run, of whatever version.
+/// All servers that run, of any version.
 fn servers(list: &List) -> Outcome<Vec<Server>> {
-    let panes = list.read_all()?; // those that can't be read run too
+    let panes = list.read_all()?; // those with an unreadable entry run too
     let tabs: Vec<_> =
         Saved::read(list)?.unwrap_or_default().windows.into_iter().flat_map(|window| window.tabs).collect();
     let mut found = vec![];
     for pane in &panes {
         if let Some(process) = list.process(pane.number)? {
-            // The terminal that a tab was before its session is a part of it.
+            // The terminal that a tab was before its session belongs to it too.
             let is_in = |tab: &SavedTab| tab.is_of(pane) || tab.session == pane.session || tab.has_behind(pane);
             let has_tab = tabs.iter().any(is_in) || list.has_tab(pane.number)?;
             let shown = match list.status(pane.number) {
-                Err(error) if error.kind() == ErrorKind::WouldBlock => false, // it hangs, and says nothing
+                Err(error) if error.kind() == ErrorKind::WouldBlock => false, // it hangs, and doesn't answer
                 status => status?.is_some_and(|status| status.shown),
             };
             let seen = has_tab || shown;
-            // Whatever its server says: it may not know yet that a window has just left. `end_plain` waits. One that a tab
-            // of this app came by goes with the others, and its ssh is no question. That of another machine's app is
-            // theirs: it has a tab, and something runs in it.
+            // Doesn't ask the server, which may not know yet that a window has just left. `end_plain` waits for that. A
+            // pane that a tab of this app went through goes with the others, and its ssh is no reason to ask. One that
+            // an app of another machine went through belongs to that app, which has a tab, and something runs in it.
             let is_way = pane.covered && tabs.iter().any(|tab| tab.has_behind(pane));
             let is_leftover = (!has_tab || is_way) && list.is_idle_plain(pane.number);
             found.push(Server { pane: pane.number, process, seen, is_leftover });
@@ -76,13 +77,13 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
     Ok(found)
 }
 
-/// The options of ssh that have a value, which may be the next word.
+/// The options of ssh that take a value, which may be the next word.
 const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 
-/// What to ask before the app quits. With nothing to ask its shells end, and it may.
+/// What to ask before the app quits. If there's nothing to ask, this ends the shells, and the app may quit.
 pub fn before_quitting() -> Option<Question> {
     QUITS.store(true, Relaxed);
-    // With what's kept for the question it knows more of what to ask.
+    // Uses the reserved files, or it may not find out all that runs.
     let look = || {
         let found = List::open().map_err(Into::into).and_then(|list| servers(&list))?;
         let (leftovers, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|server| server.is_leftover);
@@ -92,7 +93,7 @@ pub fn before_quitting() -> Option<Question> {
     let (leftovers, found, asked) = match reserve::with(look) {
         Ok(looked) => looked,
         Err(error) => {
-            let trouble = error.to_string(); // on Linux the question is asked in another thread
+            let trouble = error.to_string(); // on Linux another thread asks the question
             return Some(Box::new(move || note_quits(may_quit_blindly(&trouble))));
         }
     };
@@ -111,21 +112,21 @@ fn note_quits(quits: bool) -> bool {
     quits
 }
 
-/// The same when nobody can tell what runs. It could be anything, so nothing ends.
+/// Asks when it's unknown what runs. Nothing is ended, since it could be anything.
 fn may_quit_blindly(trouble: &str) -> bool {
     let details = format!("{trouble}\n\nWhatever runs goes on, and is there when you open Sofya again.");
     ask("Quit Sofya? It can't tell now what runs in your windows.", &details, &["Quit and Leave Them"]).is_some()
 }
 
-/// Has them end as the app leaves.
+/// Lets these end when the app quits.
 fn leave(leftovers: Vec<Server>) {
     *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner) = leftovers;
 }
 
-/// Ends what the question said nothing of, as the app leaves. One of a tab only sleeps, as the others did, and so does
-/// one that can't leave the list. What began to run since then goes on: nobody was asked about it.
+/// Ends the leftovers as the app quits. If a tab has one, or it can't leave the list, it only sleeps. If something runs
+/// in it by now it stays, since nobody was asked about that.
 pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
-    // The Mac may be about to go, and the server of an older build writes down no conversation.
+    // The Mac may be shutting down, and the server of an older build doesn't save the conversation.
     for pane in list.read().unwrap_or_default() {
         if let Err(error) = list.keep_conversation(pane.number) {
             eprintln!("%{} won't offer to go on with what was said there: {error}", pane.number);
@@ -148,30 +149,29 @@ pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
     });
 }
 
-/// Whether it's what the user wants, now that the shells are gone, or stay. Who leaves them leaves the `leftovers` too,
-/// of which the question says nothing.
+/// Whether the app may quit, after ending the shells or leaving them. If its user leaves them, the `leftovers` stay
+/// too.
 fn may_quit(question: &str, details: &str, found: &[Server], leftovers: Vec<Server>) -> bool {
     let answers = match found {
         [_] => ["Quit and Leave It", "Quit and End It"],
         _ => ["Quit and Leave Them", "Quit and End Them"],
     };
-    // Enter is for what can be undone: Command Q is beside Command W.
+    // Enter should be for what can be undone, since Command Q is beside Command W.
     let answer = ask(question, details, &answers);
     if answer == Some(1) {
         leave(leftovers);
         if let Err(error) = end_all(found) {
-            report(&*error); // those that are left come back with the next window
+            report(&*error); // those that still run come back with the next window
         }
     }
     answer.is_some()
 }
 
-/// They stay in the list, asleep. The answer may have taken long, and nobody was asked about those that
-/// came meanwhile.
+/// Puts them to sleep, but only those that were found: others may have started while the question was open.
 fn end_all(found: &[Server]) -> Outcome<()> {
     let list = List::open()?;
     let asked = found.iter().filter(|server| list.process(server.pane).is_ok_and(|now| now == Some(server.process)));
-    // All at once, or the last would wait for the slowest of each of the others.
+    // All at once, since each may take some time.
     #[expect(clippy::needless_collect, reason = "or each would begin after the one before it ended")]
     let ended: Vec<_> = thread::scope(|scope| {
         let ends: Vec<_> = asked.map(|server| scope.spawn(|| list.sleep(server.pane))).collect();
@@ -180,7 +180,7 @@ fn end_all(found: &[Server]) -> Outcome<()> {
     ended.into_iter().try_for_each(|end| end.map(drop)).map_err(Into::into)
 }
 
-/// The question and its details, or None if nobody would miss these: shells in sight that only wait.
+/// The question and its details, or None if nobody would miss these: all have a tab, and only wait.
 fn what_to_ask(servers: &[Server], busy: &[String]) -> Option<(String, String)> {
     let all = servers.len();
     let unseen = servers.iter().filter(|server| !server.seen).count();
@@ -205,14 +205,13 @@ fn still_running(busy: &[String]) -> String {
     format!("Still running: {}.", busy.join(", "))
 }
 
-/// What to do with a window: put it to sleep, or end it for good.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fate {
     Sleep,
     End,
 }
 
-/// Whether its user doesn't mind, if anything runs there. `later` is as in `confirm`.
+/// Asks, if anything runs there. `later` is as in `confirm`.
 pub fn may_end(fate: Fate, busy: &[String], later: impl FnOnce() + Send + 'static) -> bool {
     let (question, yes) = match fate {
         Fate::Sleep => ("Put this window to sleep, and end what is running in it?", "Sleep"),
@@ -221,7 +220,8 @@ pub fn may_end(fate: Fate, busy: &[String], later: impl FnOnce() + Send + 'stati
     busy.is_empty() || confirm(question, &still_running(busy), yes, later)
 }
 
-/// Does it, if its user doesn't mind. `later` is as in `confirm`, and gets the process of its server.
+/// Ends or puts to sleep a pane, after asking if need be. `later` is as in `confirm`, and gets the process of its
+/// server.
 pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32>) + Send + 'static) -> Outcome<()> {
     let process = list.process(pane)?;
     if let Some(process) = process {
@@ -233,7 +233,7 @@ pub fn end_one(list: &List, pane: u32, fate: Fate, later: impl FnOnce(Option<u32
     end_same(list, pane, process, fate).map(drop)
 }
 
-/// The answer may have taken long, and what runs there now may be something else: then it's left alone, and this is false.
+/// False if another server has the pane now, since the answer may have taken long. Then it's left alone.
 pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Outcome<bool> {
     if list.process(pane)? != process {
         return Ok(false);
@@ -248,9 +248,9 @@ pub fn end_same(list: &List, pane: u32, process: Option<u32>, fate: Fate) -> Out
 struct Process<'a> {
     id: u32,
     parent: u32,
-    /// It's on some terminal. One that isn't was left on purpose, as a helper of a shell's prompt.
+    /// It has a terminal. If not, it was meant to run in the background, such as a helper of a shell's prompt.
     attached: bool,
-    /// As it was started, with its arguments.
+    /// The command with its arguments.
     line: &'a str,
 }
 
@@ -264,7 +264,7 @@ fn parse(listed: &str) -> Vec<Process<'_>> {
     listed.lines().filter_map(parse_line).collect()
 }
 
-/// The first one, and what comes after it.
+/// The first word, and the rest.
 fn word(line: &str) -> Option<(&str, &str)> {
     let line = line.trim_start();
     line.split_once(' ').or_else(|| (!line.is_empty()).then_some((line, "")))
@@ -276,8 +276,8 @@ fn what_runs(servers: &[Server]) -> Vec<String> {
     busy(servers, &parse(&listed), |process| host(&sofya_kernel::arguments(process)?).map(Into::into))
 }
 
-/// What would be lost: the names of programs that aren't a shell waiting for its user. A server
-/// that isn't among the processes means that they're not all there, and nobody can tell.
+/// What would be lost: the names of the programs other than a shell that waits. If a server isn't among the processes
+/// the list is incomplete, and nothing can be said.
 fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Option<String>) -> Vec<String> {
     if servers.iter().any(|server| processes.iter().all(|process| process.id != server.process)) {
         return vec!["something that Sofya could not see".into()];
@@ -292,13 +292,13 @@ fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Opt
         while let Some(parent) = left.pop() {
             for process in children.get(&parent).into_iter().flatten() {
                 match name(process.line) {
-                    // Its sessions have a server of their own, which stays.
+                    // Its sessions have a server of their own, which goes on.
                     "tmux" => {}
                     shell if SHELLS.contains(&shell) && !has_script(process.line) => left.push(process.id),
-                    // What it runs in turn is its own business.
+                    // Don't look at what that has started.
                     program => {
-                        // Two of these would look the same. Nothing else that it was started with is
-                        // shown: there may be a password.
+                        // Two ssh would look the same without the host. No other argument is shown, since there may be
+                        // a password.
                         let host = if program == "ssh" { host(process.id) } else { None };
                         let host = host.map_or_default(|host| format!(" to {host}"));
                         busy.push(format!("{program}{host}{}", if server.seen { "" } else { " (no tab)" }));
@@ -310,17 +310,17 @@ fn busy(servers: &[Server], processes: &[Process<'_>], host: impl Fn(u32) -> Opt
     busy
 }
 
-/// Of a program, without its folder and the dash that says it's the first shell.
+/// The name of a program, without its folder and the dash of a login shell.
 fn name(line: &str) -> &str {
     let program = word(line).map_or("", |(program, _)| program);
     Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or(program).trim_start_matches('-')
 }
 
-/// Where an ssh goes, by what it was started with. None if that doesn't look like the name of a host.
+/// The host of an ssh, from its arguments. None if that doesn't look like a host.
 pub fn host(arguments: &[OsString]) -> Option<&str> {
     let (program, mut words) = arguments.split_first().map(|(program, words)| (program, words.iter()))?;
     if name(program.to_str()?) != "ssh" {
-        return None; // the one that was listed has just left, and this one took its number
+        return None; // the ssh has just ended, and this process took its number
     }
     while let Some(word) = words.next() {
         let word = word.to_str()?;
@@ -335,13 +335,12 @@ pub fn host(arguments: &[OsString]) -> Option<&str> {
     None
 }
 
-/// Whether this looks like the name of a host, whoever says it.
 pub fn is_host(name: &str) -> bool {
     let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b".-_:".contains(&byte);
     (1..=253).contains(&name.len()) && name.bytes().all(is_part)
 }
 
-/// A shell that was given something to do, and not only options.
+/// Whether a shell was started with a script or a command, and not only with options.
 fn has_script(line: &str) -> bool {
     line.split_whitespace().skip(1).any(|argument| !argument.starts_with('-'))
 }
@@ -464,7 +463,7 @@ mod tests {
         }
     }
 
-    /// A program that runs nothing stands for a server whose shell waits.
+    /// A program that does nothing stands for a server whose shell waits.
     #[test]
     fn one_window_ends_or_sleeps_and_the_others_go_on() {
         let folder = Folder::new();
@@ -476,7 +475,7 @@ mod tests {
         for (number, program) in numbers.iter().zip(&programs) {
             fs::write(list.place(*number).lock, format!("{} 1 1", program.id())).unwrap();
         }
-        // The last one's isn't there: nobody answers, and the number may be anyone's.
+        // The last one has no socket: nobody answers, and the process number may be another program's.
         let listening = [0, 1, 2].map(|index| listen(&list.place(numbers[index]).socket).unwrap());
         let mut listening = listening.into_iter().peekable();
         for (index, fate) in [(0, Fate::End), (1, Fate::Sleep), (3, Fate::End)] {
@@ -484,7 +483,7 @@ mod tests {
             thread::scope(|scope| {
                 if let Some((listener, program)) = server {
                     scope.spawn(move || {
-                        program.wait().unwrap(); // until it's told to end
+                        program.wait().unwrap();
                         drop(listener);
                     });
                 }

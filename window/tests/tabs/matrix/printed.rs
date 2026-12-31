@@ -1,9 +1,9 @@
-//! A machine whose shell prints, at each login, what `sofya` would to have the window come, with the file that it would leave.
-//! Nobody types a thing there.
+//! A machine whose shell prints at each login what `sofya` prints to ask for the window, and leaves the same file.
+//! Nobody types anything there.
 
 use super::*;
 
-/// What the shell of a login there reads, until the test is over.
+/// The startup file of that user's shell, removed at the end of the test.
 struct Profile(&'static str);
 
 impl Drop for Profile {

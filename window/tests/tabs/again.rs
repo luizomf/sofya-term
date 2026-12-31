@@ -1,4 +1,4 @@
-//! What the app knows of agents that were at work before it started, as after an update: what their servers tell.
+//! What the app learns from the servers of agents that were at work before it started, as after an update.
 
 use super::{
     calls::{AGENT, let_go, until_logged},
@@ -7,7 +7,7 @@ use super::{
 };
 
 impl App {
-    /// Quits it and leaves what runs, as before an update, and opens the next one.
+    /// Quits the app, leaves the shells running as before an update, and opens it again.
     fn start_again(&mut self) {
         fs::write(self.folder.join("leave"), "").unwrap();
         self.quit();
@@ -19,7 +19,7 @@ impl App {
         self.press("38 j", "command");
     }
 
-    /// Has the agent of the tab that shows wait for `name` before it asks, and leaves it there for the session `other`.
+    /// Has the agent of the tab in front wait for `name` before it asks, and leaves it there for the session `other`.
     fn leave_agent(&mut self, name: &str, other: &str, pane: u32) -> PathBuf {
         let log = self.begin_agent();
         self.say(&format!("text ask {name}"));
@@ -30,7 +30,6 @@ impl App {
     }
 }
 
-/// It passes with a server of any build that knows of commands: that it asks is enough.
 #[test]
 fn an_agent_that_asks_after_the_app_starts_again_calls_its_user_and_a_key_goes_there() {
     let mut app = App::open("again");
@@ -47,7 +46,7 @@ fn an_agent_that_asks_after_the_app_starts_again_calls_its_user_and_a_key_goes_t
     app.jump();
     app.until("a key goes there", &[&first], 1);
 
-    // It still asks as the next one starts, which has nothing new to say of that.
+    // It still asks as the next app starts, but says nothing new about that.
     app.call_panel();
     app.say("text garden");
     app.until("they went away again", &["garden"], 2);
@@ -63,8 +62,8 @@ fn an_agent_that_asks_after_the_app_starts_again_calls_its_user_and_a_key_goes_t
     assert_eq!(app.called(), [call], "once");
 }
 
-/// Its user gave both something to do. Another gave one of them something after that, which changes nothing, and is all that the
-/// third ever got.
+/// Its user gave work only to the agent in `garden`. Later a command gives both something, which doesn't change whose
+/// they are.
 #[test]
 fn an_app_that_starts_again_knows_whose_the_work_is() {
     let mut app = App::open("whose");
@@ -81,7 +80,7 @@ fn an_app_that_starts_again_knows_whose_the_work_is() {
         app.say(&format!("text {session}"));
         app.until("they have been in both", &[session], pane);
     }
-    app.say("text go now"); // in the garden
+    app.say("text go now");
     let garden = app.folder.join("garden");
     until_logged(&garden, "go now");
     app.call_panel();
@@ -106,10 +105,10 @@ fn a_key_goes_to_an_agent_of_another_machine_that_asked_before_the_app_started_a
     app.until_the_shell_answers();
     app.type_in("--host box");
     app.until_panes("a tab there", &[1, far(1, 1)]);
-    app.place(); // it's there
+    app.place();
     let log = app.begin_agent();
     app.say("text ask now");
-    until_logged(&log, "ask now"); // and it said all that it had to
+    until_logged(&log, "ask now");
     app.press("18 1", "command");
     app.until("they went away", &[&first, &app.tabs()[1]], 1);
     let called = app.called();

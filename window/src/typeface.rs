@@ -1,5 +1,5 @@
-//! What Core Text and Core Graphics do for the letters: which fonts there are, how text becomes glyphs, and
-//! how those become pixels. `linux/typeface.rs` has the same names.
+//! Fonts and drawing on a Mac, with Core Text and Core Graphics: which fonts there are, how text becomes glyphs, and
+//! how glyphs become pixels. `linux/typeface.rs` has the same names.
 
 use core_foundation::{
     array::CFArray,
@@ -32,17 +32,17 @@ use crate::{
     label::Cut,
 };
 
-/// After the one in the settings. The first one installed wins.
+/// Tried after the font in the settings. The first one that is installed is used.
 pub const FAMILIES: [&str; 2] = ["FiraCode Nerd Font", "Menlo"];
-/// For what it doesn't have, before anything the system may suggest: these keep to a grid. Only
-/// the first is asked for a bold or an italic, as in Ghostty, which brings its own copy of it.
+/// Tried for characters that the font doesn't have, before anything that the system suggests, since these are
+/// monospaced. Only the first is also used for bold and italic, as in Ghostty, which comes with a copy of it.
 pub const STYLED_FALLBACK: &str = "JetBrains Mono";
-/// Ghostty asks every font that has the character, and takes the one with the most glyphs among
-/// those that keep to a grid: that's `JuliaMono` where it's installed. The last one doesn't, and is
-/// where Ghostty finds ⏺, ⎿ and ℹ on a Mac with no more fonts than it came with.
+/// Ghostty asks every font that has the character, and takes the monospaced one with the most glyphs, which is
+/// `JuliaMono` if it's installed. The last one isn't monospaced. Ghostty finds ⏺, ⎿ and ℹ there on a Mac with only its
+/// own fonts.
 pub const FALLBACKS: [&str; 3] = ["JuliaMono", "Menlo", "STIX Two Math"];
 const EMOJI: &str = "Apple Color Emoji";
-/// How many threads draw, if there are cores for so many.
+/// The most threads that draw, if there are as many cores.
 pub const AT_ONCE: usize = 8;
 
 /// Glyphs of one font, each with its place on the line.
@@ -50,24 +50,21 @@ pub struct Run {
     pub font: CTFont,
     pub glyphs: Vec<u16>,
     pub places: Vec<CGPoint>,
-    /// Where the text of each glyph starts, in UTF-16 units.
     pub starts: Vec<usize>,
 }
 
-/// How to draw glyphs that take a rectangle, in this order: the corner `from` where it begins goes to `at`, and it takes
-/// another size on the way.
+/// How to draw glyphs in a rectangle: first the corner `from` moves to `at`, and then the size changes.
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
     pub at: [f64; 2],
     pub scale: [f64; 2],
     pub from: [f64; 2],
-    /// How far each pixel up goes to the right.
+    /// How far to the right each pixel goes for one up.
     pub slant: f64,
-    /// How thick a line around the letters makes them bold.
+    /// The width of a line around the letters that makes them bold.
     pub outline: Option<f64>,
 }
 
-/// The table that says which characters a font has.
 pub struct Characters(Option<CFData>);
 
 impl Characters {
@@ -75,16 +72,16 @@ impl Characters {
         Self(font.get_font_table(u32::from_be_bytes(*b"cmap")))
     }
 
-    /// True as well when the table makes no sense, and only trying can tell.
+    /// Also true if the table is broken, and only trying can tell.
     pub fn has(&self, character: char) -> bool {
         let table = self.0.as_ref().and_then(|table| Cmap::read(FontData::new(table.bytes())).ok());
         let glyph = |table: Cmap<'_>| table.best_subtable()?.2.map_codepoint(character);
-        // The first glyph of a font is what it shows for what it doesn't have.
+        // Glyph 0 stands for characters that the font doesn't have.
         table.is_none_or(|table| glyph(table).is_some_and(|glyph| glyph != GlyphId::NOTDEF))
     }
 }
 
-/// None when it's not installed: the system answers with another one.
+/// None if it's not installed, since the system then returns another font.
 pub fn find(family: &str, size: f64) -> Option<CTFont> {
     system::new_from_name(family, size).ok().filter(|font| font.family_name() == family)
 }
@@ -93,7 +90,7 @@ pub fn emoji(size: f64) -> Option<Typeface> {
     system::new_from_name(EMOJI, size).ok()
 }
 
-/// The one of the same family with this weight and this slant. None if it has none.
+/// The font of the same family that is bold or italic. None if there's none.
 pub fn styled(base: &Typeface, bold: bool, italic: bool) -> Option<Typeface> {
     let traits = if bold { kCTFontBoldTrait } else { 0 } | if italic { kCTFontItalicTrait } else { 0 };
     let font = base.clone_with_symbolic_traits(traits, traits)?;
@@ -101,7 +98,6 @@ pub fn styled(base: &Typeface, bold: bool, italic: bool) -> Option<Typeface> {
     (font.family_name() == base.family_name() && has.is_bold() >= bold && has.is_italic() >= italic).then_some(font)
 }
 
-/// The same with another size, in pixels.
 pub fn sized(font: &Typeface, size: f64) -> Typeface {
     font.clone_with_font_size(size)
 }
@@ -110,7 +106,7 @@ pub fn size(font: &Typeface) -> f64 {
     font.pt_size()
 }
 
-/// It tells a font from all others, but for the size.
+/// The same for all sizes of a font, and different for any other font.
 pub fn name(font: &Typeface) -> String {
     font.postscript_name()
 }
@@ -123,7 +119,6 @@ pub fn cap_height(font: &Typeface) -> f64 {
     font.cap_height()
 }
 
-/// Whether its glyphs bring their own colors.
 pub fn is_colored(font: &Typeface) -> bool {
     font.symbolic_traits() & kCTFontColorGlyphsTrait != 0
 }
@@ -134,15 +129,14 @@ pub fn bounds(font: &Typeface, glyph: u16) -> Area {
     Area { x: origin.x, y: origin.y, width: size.width, height: size.height }
 }
 
-/// The names of the attributes of a font, as the system's constants have them: those are not safe to read.
+/// Attributes of a font. The constants of the system with these values aren't safe to read.
 const USAGE: &str = "NSCTFontUIUsageAttribute";
 const FEATURES: &str = "NSCTFontFeatureSettingsAttribute";
-/// The usage that the system's own font of medium weight has.
+/// The value for the system's own font in medium weight.
 const MEDIUM: &str = "CTFontMediumUsage";
 /// `kNumberSpacingType` and `kMonospacedNumbersSelector`.
 const DIGITS: [(&str, i32); 2] = [("CTFeatureTypeIdentifier", 6), ("CTFeatureSelectorIdentifier", 0)];
 
-/// The system's own font, so large in pixels.
 pub fn system_font(cut: Cut, size: f64) -> Typeface {
     let regular = system::new_ui_font_for_language(kCTFontSystemFontType, size, None);
     let with = |name: &'static str, value: CFType| CFDictionary::from_CFType_pairs(&[(CFString::new(name), value)]);
@@ -164,7 +158,7 @@ pub fn system_font(cut: Cut, size: f64) -> Typeface {
     }
 }
 
-/// The value of `kCTFontAttributeName`, which is not safe to read.
+/// The value of `kCTFontAttributeName`, which isn't safe to read.
 const FONT: &str = "NSFont";
 
 fn typeset(text: &str, font: &CTFont) -> CTLine {
@@ -175,7 +169,7 @@ fn typeset(text: &str, font: &CTFont) -> CTLine {
     CTLine::new_with_attributed_string(string.as_concrete_TypeRef().cast_const().cast())
 }
 
-/// Turns text into glyphs. Those that `font` doesn't have come from fonts that the system picks.
+/// Turns text into glyphs. For characters that `font` doesn't have, the system picks other fonts.
 pub fn shape(text: &str, font: &CTFont) -> Vec<Run> {
     let attribute = CFString::from_static_string(FONT);
     let runs = typeset(text, font).glyph_runs();
@@ -187,24 +181,22 @@ pub fn shape(text: &str, font: &CTFont) -> Vec<Run> {
     runs.collect()
 }
 
-/// How far `text` moves the pen.
 pub fn advance(text: &str, font: &CTFont) -> f64 {
     typeset(text, font).get_typographic_bounds().width
 }
 
-/// What it says about itself.
 pub fn measure(font: &CTFont) -> Design {
     let unit = font.pt_size() / f64::from(font.units_per_em());
     let table = |tag: &[u8; 4]| font.get_font_table(u32::from_be_bytes(*tag)).map(|data| data.bytes().to_vec());
     let [across, windows, lines] = [b"hhea", b"OS/2", b"post"].map(|tag| table(tag).unwrap_or_default());
-    // The numbers in a font are two bytes, the highest first. A font without the table says zero.
+    // The numbers in a font have two bytes, the high one first. Without the table this gives 0.
     let raw =
         |table: &[u8], at: usize| table.get(at..at + 2).map_or(0, |bytes| i16::from_be_bytes([bytes[0], bytes[1]]));
     let number = |table: &[u8], at: usize| f64::from(raw(table, at)) * unit;
-    // A bit in OS/2 says to trust its own ascent, descent and gap, in the same order as in hhea.
+    // This bit of OS/2 tells to use the ascent, descent and gap of that table, which are in the same order as in hhea.
     let (table, at) = if raw(&windows, 62) & 1 << 7 == 0 { (&across, 4) } else { (&windows, 68) };
     let [ascent, descent, gap] = [0, 2, 4].map(|next| number(table, at + next));
-    // Without a thickness, a line is a little thinner than a letter's, and in the usual place.
+    // If the font gives no thickness, the line is a little thinner than a letter's, in the usual place.
     let usual = 0.15 * font.x_height();
     let line = |[top, thickness]: [f64; 2], place: f64| {
         if thickness > 0.0 { [top, thickness] } else { [if top == 0.0 { place } else { top }, usual] }
@@ -220,20 +212,20 @@ pub fn measure(font: &CTFont) -> Design {
     }
 }
 
-/// Somewhere to draw. Coordinates are pixels, from the lower left corner and up.
+/// A surface to draw on. Coordinates are in pixels, from the lower left corner up.
 pub struct Canvas {
-    /// It draws in `bytes`, so it comes first here, to go first.
+    /// It draws in `bytes`, so it has to be dropped first.
     context: CGContext,
-    /// Memory of ours: what the system would give is a mapping for each canvas, and threads that
-    /// draw at the same time wait for each other to make and undo theirs.
+    /// Our own memory. The system would map some for each canvas, and threads that draw at the same time would wait for
+    /// each other to map and unmap it.
     bytes: Vec<u8>,
     colored: bool,
 }
 
 impl Canvas {
-    /// Four bytes a pixel, blue first and alpha last.
+    /// Four bytes for each pixel, blue first and alpha last.
     const COLORS: u32 = 2 | 2 << 12;
-    /// One byte, the alpha.
+    /// One byte for each pixel, the alpha.
     const ALPHA: u32 = 7;
 
     pub fn new(size: [u16; 2], colored: bool) -> Self {
@@ -243,13 +235,13 @@ impl Canvas {
         let space = CGColorSpace::create_with_name(name.as_concrete_TypeRef()).expect("every Mac has it");
         let (depth, format) = if colored { (4, Self::COLORS) } else { (1, Self::ALPHA) };
         let mut bytes = vec![0; width * height * depth];
-        // Core Graphics keeps this pointer, and its crate asks for no unsafe code to take it. It holds
-        // because `bytes` never grows, and outlives `context` in `Canvas` and in `pixels`.
+        // Core Graphics keeps this pointer, though its crate doesn't mark that as unsafe. It stays valid because
+        // `bytes` never grows, and outlives `context` in `Canvas` and in `pixels`.
         let memory = Some(bytes.as_mut_ptr().cast());
         let context = CGContext::create_bitmap_context(memory, width, height, 8, width * depth, &space, format);
         context.set_allows_antialiasing(true);
         context.set_should_antialias(true);
-        // Letters go exactly where they are told, and no bolder than they are.
+        // Letters are drawn exactly where they're put, and not bolder than they are.
         context.set_should_smooth_fonts(false);
         context.set_allows_font_subpixel_positioning(true);
         context.set_should_subpixel_position_fonts(true);
@@ -264,7 +256,7 @@ impl Canvas {
         Self { context, bytes, colored }
     }
 
-    /// One that counts from the upper left corner and down, as the screen does.
+    /// A canvas whose coordinates go down from the upper left corner, as on the screen.
     pub fn upside_down(size: [u16; 2]) -> Self {
         let canvas = Self::new(size, false);
         canvas.context.translate(0.0, size[1].into());
@@ -319,7 +311,7 @@ impl Canvas {
         self.context.stroke_path();
     }
 
-    /// As an [`Image`](crate::font::Image) has them, from the upper left corner.
+    /// The pixels as an [`Image`](crate::font::Image) has them, from the upper left corner.
     pub fn pixels(self) -> Vec<u8> {
         let Self { context, mut bytes, colored } = self;
         drop(context);

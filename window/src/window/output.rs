@@ -1,4 +1,4 @@
-//! What the last command printed, copied by a key, and the few words that a window says for a moment.
+//! Copies the output of the last command, and shows a remark for a moment.
 
 use std::time::{Duration, Instant};
 
@@ -7,13 +7,13 @@ use sofya_wire::{Capture, Part, Request};
 use super::TerminalWindow;
 use crate::{link::OLDER, system, tab::one_line};
 
-/// How long those words stay, unless a key is pressed before.
+/// How long a remark stays, unless a key is pressed.
 const READING: Duration = Duration::from_secs(2);
 /// How long somebody waits for what they copied.
 const LONGEST: Duration = Duration::from_secs(5);
 
 impl TerminalWindow {
-    /// Asks for it. It's in the clipboard once it comes.
+    /// Asks for the output of the last command. The answer goes to the clipboard.
     pub(super) fn copy_output(&mut self) {
         if self.view().knows_outputs() {
             self.view_mut().owes_output = Some(Instant::now());
@@ -23,7 +23,8 @@ impl TerminalWindow {
         }
     }
 
-    /// It came, or why there's none did, for who still waits. What's in the clipboard stays when there's nothing to put in its place.
+    /// Copies the output, or says why there is none, if its user still waits. Without an output the clipboard stays as
+    /// it is.
     pub(super) fn take_output(&mut self, output: &Result<(String, bool), String>, since: Option<Instant>, shows: bool) {
         if !waits(since, shows) {
             return;
@@ -33,13 +34,13 @@ impl TerminalWindow {
         self.remark(if took { describe(output) } else { "the clipboard didn't take it".into() });
     }
 
-    /// Says this where the window says why there's nothing to type in, for a moment.
+    /// Shows these words for a moment, where the reason shows when a pane has no shell.
     pub fn remark(&mut self, words: String) {
         self.remark = Some((words, Instant::now() + READING));
         self.show_notice();
     }
 
-    /// Takes it away if it was there for long enough, or `now`.
+    /// Takes the remark away if it was there long enough, or at once if `now`.
     pub fn end_remark(&mut self, now: bool) {
         if self.remark.take_if(|(_, until)| now || *until <= Instant::now()).is_some() {
             self.show_notice();
@@ -47,7 +48,8 @@ impl TerminalWindow {
     }
 }
 
-/// Whether whoever asked to copy something then is still there for it: by now they may have copied something else, elsewhere.
+/// Whether somebody who asked for a copy then still waits for it. After a while they may have copied something else
+/// elsewhere.
 pub fn waits(since: Option<Instant>, shows: bool) -> bool {
     shows && since.is_some_and(|since| since.elapsed() < LONGEST)
 }

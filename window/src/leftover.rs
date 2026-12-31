@@ -1,6 +1,5 @@
-//! What a tab leaves behind: a session that nobody named, with a shell that only waits, ends when the tab that had it
-//! is gone. Whether it may, and for how long to look, is for `List::close` to say, on the machine that has it. It takes a
-//! moment, and nobody waits for it here.
+//! Ends what a closed tab leaves behind: a session with no name, if its shell only waits at the prompt. `List::close`
+//! decides that, on the machine that has it. It takes a moment, so it runs on a thread.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,34 +15,31 @@ use sofya_panes::Pane;
 
 use crate::{far::machine_of, saved::Saved, shells::Shells, tab::Tab};
 
-/// The windows of a tab.
 #[derive(Default)]
 struct Had {
-    /// Those of the session that it shows, in front or not.
+    /// Those of the session that it shows.
     shown: HashSet<u32>,
-    /// Those that it can go back to.
     behind: HashSet<u32>,
-    /// All that it ever had, those above too. A tab that goes from one to another goes on having the first.
+    /// All that it ever had, including the above. A tab that changes sessions still has the first one.
     ever: HashSet<u32>,
 }
 
-/// A thread that ends one, if it may.
+/// A thread that ends a pane, if it may.
 struct Ending {
     pane: u32,
-    /// Whether it's to look no more, but for what it's in the middle of.
+    /// Tells it to give up soon.
     stops: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 
 #[derive(Default)]
 pub struct Leftovers {
-    /// By the `id` of the tab.
     tabs: HashMap<u64, Had>,
     endings: Vec<Ending>,
 }
 
 impl Leftovers {
-    /// Takes the tabs as they are now. What only those had that are gone ends, if it may.
+    /// Takes the tabs as they are now. Ends the panes that only closed tabs had, if they may end.
     pub fn follow<'a>(&mut self, list: &Shells, tabs: impl Iterator<Item = &'a Tab>) {
         let mut before = mem::take(&mut self.tabs);
         for tab in tabs {
@@ -51,7 +47,7 @@ impl Leftovers {
             let behind: HashSet<_> = tab.behind().collect();
             let mut ever = before.remove(&tab.id).unwrap_or_default().ever;
             ever.extend(shown.union(&behind));
-            // Its user left that session, which goes on with no tab, as after a tmux that they left.
+            // Its user left that session, as one leaves a tmux, and it goes on without a tab.
             if let Some(left) = tab.before.as_ref().filter(|spot| spot.left && !shown.contains(&spot.pane)) {
                 ever.remove(&left.pane);
             }
@@ -66,22 +62,21 @@ impl Leftovers {
         for pane in closed {
             self.end(list, pane, true);
         }
-        // Its user may have put one of these to sleep, to have it later.
+        // Its user may have put one of these to sleep, to use it later.
         for pane in others {
             self.end(list, pane, false);
         }
     }
 
-    /// Ends one that a tab went through and won't go back to. Nobody sees it any more.
+    /// Ends a pane that a tab went through and won't go back to. Nobody can see it any more.
     pub fn end_way(&mut self, list: &Shells, pane: u32) {
         if !self.tabs.values().any(|tab| tab.shown.contains(&pane) || tab.behind.contains(&pane)) {
             self.end(list, pane, true);
         }
     }
 
-    /// Has those that are the way of a tab out of sight again, as the app that did it is no more, and ends those of a tab that is no
-    /// more: that one left with no time to do it. One that the app of another machine came by stays, as `List::may_end` has it: that one
-    /// has a tab with it.
+    /// After a crash, hides the panes that a tab goes through again, and ends those of tabs that are gone. A pane that
+    /// an app on another machine came through stays, since that app has a tab with it: see `List::may_end`.
     pub fn sweep(&mut self, list: &Shells, panes: &[Pane], saved: &Saved) {
         let has = |pane: &Pane| saved.windows.iter().flat_map(|window| &window.tabs).any(|tab| tab.has_behind(pane));
         for pane in panes.iter().filter(|pane| pane.covered && machine_of(pane.number).is_none()) {
@@ -93,17 +88,19 @@ impl Leftovers {
         }
     }
 
-    /// All that the tabs have, or had before what they show now.
+    /// All panes that the tabs have, or had before what they show now.
     pub fn panes(&self) -> HashSet<u32> {
         self.tabs.values().flat_map(|tab| &tab.ever).copied().collect()
     }
 
-    /// Ends one that no tab has any more, if it may: one that sleeps `too`, or only one whose shell waits.
+    /// Ends a pane that no tab has any more, if it may. One that sleeps only if `asleep_too`, and one that is awake
+    /// only if its shell waits.
     fn end(&mut self, list: &Shells, pane: u32, asleep_too: bool) {
         self.endings.retain(|ending| !ending.thread.is_finished());
-        // Another machine does it by itself, and has to be told while there's still a way to it, or as soon as there's one again.
+        // Another machine does this by itself. It's told now, or as soon as there's a connection.
         if machine_of(pane).is_some() {
-            // One that it says it hasn't any more is no tab that somebody closed. It may have been wrong, and would end it.
+            // Its machine said that it's gone, so nobody has closed it. That may have been wrong, and this would end
+            // it.
             if !list.is_there(pane) {
                 return;
             }
@@ -127,15 +124,15 @@ impl Leftovers {
         }
     }
 
-    /// Until each of them ended, or stays.
+    /// Waits until each of them has ended, or stays.
     pub fn wait(&mut self) {
         for ending in self.endings.drain(..) {
-            let _ = ending.thread.join(); // one that panicked said so, and its window is in the list
+            let _ = ending.thread.join(); // if it panicked, that was printed, and the pane is still in the list
         }
     }
 
-    /// The same for who can't wait long: a shell that has only begun stays, and so does one whose window is slow to leave.
-    /// What's in the middle of ending does end.
+    /// The same for somebody who can't wait long. A shell that has just started stays, and so does a pane whose window
+    /// is slow to leave.
     pub fn hurry(&mut self) {
         self.endings.iter().for_each(|ending| ending.stops.store(true, Relaxed));
         self.wait();

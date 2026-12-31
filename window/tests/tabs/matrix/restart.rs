@@ -1,14 +1,12 @@
-//! A machine that restarts, with a tab on it. Its user didn't leave, so the tab waits. Once the machine is back it has the same window, asleep
-//! as any other after a restart, and an Enter begins a shell in the same folder.
+//! A machine restarts with a tab on it. Its user didn't leave, so the tab waits. Then the machine has the same pane,
+//! asleep as after any restart, and an Enter begins a shell in the same folder.
 
 use super::*;
 
-/// How the machine goes down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fall {
-    /// All at once, as with no power.
     Dead,
-    /// The shells are told first, and zsh then says that it ended well. The servers are next.
+    /// First the shells are told, and zsh then reports a normal end. The servers are next.
     Told,
 }
 
@@ -50,10 +48,10 @@ fn a_tab_waits_for_a_machine_that_restarts_however_it_came_there() {
         app.say("text cd /usr/lib");
         assert_eq!(app.heard("again", "pwd"), "/usr/lib");
         let tabs = app.names();
-        thread::sleep(Duration::from_millis(1500)); // the folder is written down once a second
+        thread::sleep(Duration::from_millis(1500)); // the folder is saved once a second
 
         turn_off(how);
-        thread::sleep(Duration::from_secs(5)); // more than a shell that ended has to leave the list
+        thread::sleep(Duration::from_secs(5)); // longer than a shell that ended takes to leave the list
         assert_eq!((app.names(), app.shown()), (tabs.clone(), Some(far(slot, 1))), "{how:?}, {way}: it waits");
         turn_on();
         assert_eq!(there("again"), (vec!["home".into()], 1), "{how:?}, {way}");

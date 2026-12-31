@@ -1,4 +1,4 @@
-//! The window's end of the socket.
+//! A window's connection to a server.
 
 use std::{
     ffi::OsString,
@@ -13,62 +13,58 @@ use sofya_wire::{Frame, Inbox, Notice, Reply, Request, Size, Status, pack};
 
 use crate::{Outcome, settings, writer::Writer};
 
-/// What came last, which stays when the link goes: whoever shows it again sees that until there's something new.
+/// The last frame. It outlives the link, so that it still shows until there's a newer one.
 pub type Shared = Arc<Mutex<Frame>>;
 
 pub fn look(frame: &Shared) -> MutexGuard<'_, Frame> {
     frame.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Why what the last command printed can't be told.
+/// Why there's no output of the last command to copy.
 pub const OLDER: &str = "this window is from an older Sofya, until sofya respawn-window";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     NewFrame,
-    /// How the shell is by now.
     Status(Box<Status>),
     /// Whether a program has the alternate screen. A server from before version 2 never tells.
     Alternate(bool),
-    /// Another window shows it.
     Taken,
-    /// Text for the clipboard.
     Copied(String),
-    /// What the last command printed, and whether its beginning is lost, or why there's none.
+    /// The output of the last command and whether its beginning is missing, or why there's none.
     Output(Result<(String, bool), String>),
-    /// Text that waits for its user to say whether to paste it.
+    /// A paste that its user has to agree to.
     Risky(String),
-    /// The same, once they said yes, where the app doesn't stop for the answer.
+    /// A paste that its user agreed to, on a system where the question doesn't block the app.
     Allowed(String),
     Bell,
-    /// What a program has to say.
     Notice(Notice),
-    /// What's selected, to look for it.
+    /// The selected text, to search for it.
     Selected(String),
-    /// What is where the window asked.
+    /// The link at the place that was asked about.
     Found(Option<sofya_wire::Link>),
-    /// Somebody at the end of the ssh in front, if there's one, wants this window to show their machine: see `Reply::Asks`.
+    /// A `sofya` at the end of the ssh in front, if there's one, wants this window to show its machine: see
+    /// `Reply::Asks`.
     Asks {
         token: String,
         ssh: Option<Vec<OsString>>,
     },
-    /// There's no way any more to the machine of the server, which goes on. What ssh said, if anything.
+    /// The connection to the server's machine was lost, and the server may go on. Has what ssh said, if anything.
     Cut(String),
-    /// The server is gone, or it said why it wants nothing of this one.
+    /// The server is gone, or refused this link and said why.
     Over(Result<(), String>),
 }
 
-/// A connection to a server that hears how its shell is, and gets frames while it's attached.
+/// A connection to a server. It hears how the shell is, and gets frames while it's attached.
 pub struct Link {
-    /// One file for all of the link: an app may have a hundred of these.
+    /// Shared by both threads, since each copy would need a file and an app may have a hundred links.
     stream: Arc<UnixStream>,
     writer: Writer,
-    /// The one to speak to its server.
     pub version: u32,
 }
 
 impl Link {
-    /// Speaks `version` to it. `tell` runs on a thread of its own.
+    /// `tell` runs on a thread of its own.
     pub fn open(
         stream: UnixStream,
         version: u32,
@@ -88,7 +84,7 @@ impl Link {
         Ok(link)
     }
 
-    /// Shows the shell here, and again when the theme changes. It ends a search.
+    /// Shows the shell here, or tells the server a new theme. This ends a search.
     pub fn attach(&self, size: Size) {
         let colors = Box::new(settings::now().theme.colors.clone());
         self.send(&Request::Attach { size, colors });
@@ -104,16 +100,16 @@ impl Link {
 }
 
 impl Drop for Link {
-    /// The server hears that this one left when all that it said has. Nobody waits for the thread that reads:
-    /// about once in two thousand times macOS doesn't wake it, if something comes from the server at that
-    /// moment. Then it ends when the server hangs up too, and what it tells until then is of no link.
+    /// Hangs up once all has been sent. Nobody waits for the thread that reads: about once in two thousand times macOS
+    /// doesn't wake it, if something arrives at that moment. It then ends when the server hangs up, and what it tells
+    /// until then is ignored.
     fn drop(&mut self) {
         self.writer.close();
         let _ = self.stream.shutdown(Shutdown::Read); // it fails when the server is gone
     }
 }
 
-/// Until either side hangs up.
+/// Reads until either side hangs up.
 fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
@@ -130,7 +126,7 @@ fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Resu
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Selected(text)) => tell(News::Selected(text)),
             Some(Reply::Captured { text, is_cut }) => tell(News::Output(Ok((text, is_cut)))),
-            Some(Reply::Failed(why)) => tell(News::Output(Err(why))), // this asks for nothing else that does
+            Some(Reply::Failed(why)) => tell(News::Output(Err(why))), // nothing else that a link asks for can fail
             Some(Reply::Risky(text)) => tell(News::Risky(text)),
             Some(Reply::Bell) => tell(News::Bell),
             Some(Reply::Notice(notice)) => tell(News::Notice(notice)),
@@ -138,7 +134,7 @@ fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Resu
             Some(Reply::Asks { token, ssh }) => tell(News::Asks { token, ssh }),
             Some(Reply::Refused(reason)) => return Err(io::Error::other(reason)),
             None if !inbox.fill(&mut &*stream)? => return Ok(()),
-            // Those are for the commands, which ask for them.
+            // The answers to requests that only commands make.
             None
             | Some(
                 Reply::Typed(_)
@@ -163,7 +159,7 @@ mod tests {
 
     use super::*;
 
-    /// A link, the server's end, and a lot to say.
+    /// A link, the server's end of it, and a lot to say.
     fn stuck() -> (Link, UnixStream, Vec<Request>) {
         let (stream, server) = sofya_kernel::pair().unwrap();
         let mut said: Vec<_> = (0..5000).map(|number| Request::Text(number.to_string())).collect();
@@ -171,7 +167,7 @@ mod tests {
         (Link::open(stream, 1, &Shared::default(), |_| ()).unwrap(), server, said)
     }
 
-    /// What came to the server after the link said who it is, until it's so many or the link ends.
+    /// What the server gets after the link's first message, up to `most` requests.
     fn heard(server: &mut UnixStream, most: usize) -> Vec<Request> {
         let (mut inbox, mut heard) = (Inbox::default(), vec![]);
         while heard.len() < most + 2 && inbox.fill(server).unwrap() {
@@ -181,7 +177,7 @@ mod tests {
         heard
     }
 
-    /// The app would hang with it, and once in a few thousand it did.
+    /// The app would hang too, which happened once in a few thousand times.
     #[test]
     fn a_link_that_goes_while_the_server_speaks_holds_nobody() {
         const LINKS: usize = 5000;

@@ -1,5 +1,5 @@
-//! What two fingers on a touchpad scroll goes on for a moment once they leave, slower and slower, as if it had some weight.
-//! A Mac does that for every program, and on Wayland each has its own: this one goes as those of GTK do.
+//! Goes on scrolling for a moment after two fingers leave a touchpad, slower and slower. A Mac does that for all
+//! programs. On Wayland each program does it, and this one does it as GTK.
 
 use std::{
     collections::VecDeque,
@@ -11,25 +11,24 @@ use winit::{
     event::{MouseScrollDelta, TouchPhase},
 };
 
-/// The speed is that of the last moves, and fingers that rest before they leave throw nothing.
+/// Only moves within this time count for the speed. So if the fingers rest before they leave, nothing goes on.
 const RECENT: Duration = Duration::from_millis(100);
-/// How much of its speed it loses in a second.
+/// How much of the speed is lost in a second.
 const FRICTION: f64 = 4.0;
-/// In pixels a second: below this it doesn't begin, or stops.
+/// In pixels a second. Below this it doesn't begin, or stops.
 const SLOW: f64 = 40.0;
-/// Between a step and the next.
 const STEP: Duration = Duration::from_millis(8);
 
 #[derive(Default)]
 pub struct Glide {
-    /// While the fingers are there.
+    /// The last moves, while the fingers are there.
     moves: VecDeque<(Instant, [f64; 2])>,
-    /// Once they left: how fast it goes, in pixels a second, and since when it has to move.
+    /// Once they left: the speed in pixels a second, and up to when it has moved already.
     thrown: Option<([f64; 2], Instant)>,
 }
 
 impl Glide {
-    /// The fingers moved, or left. A wheel has clicks, and stops by itself.
+    /// The fingers moved or left. A wheel has clicks, and never goes on.
     pub fn follow(&mut self, delta: MouseScrollDelta, phase: TouchPhase, now: Instant) {
         self.thrown = None;
         let MouseScrollDelta::PixelDelta(PhysicalPosition { x, y }) = delta else { return self.stop() };
@@ -46,7 +45,7 @@ impl Glide {
         (self.thrown, self.moves) = (None, VecDeque::new());
     }
 
-    /// How far it went since the last time, if it goes on.
+    /// How far to scroll since the last step, if it goes on.
     pub fn step(&mut self, now: Instant) -> Option<MouseScrollDelta> {
         let (speed, since) = self.thrown.filter(|(_, since)| *since + STEP <= now)?;
         let left = (-FRICTION * (now - since).as_secs_f64()).exp();
@@ -72,7 +71,7 @@ mod tests {
         MouseScrollDelta::PixelDelta(PhysicalPosition { x: 0.0, y })
     }
 
-    /// Five moves of 10 pixels, one each 10 ms, and the fingers leave so long after the last.
+    /// Five moves of 10 pixels, 10 ms apart, and the fingers leave this long after the last.
     fn thrown(rest: u64) -> (Glide, Instant) {
         let (mut glide, start) = (Glide::default(), Instant::now());
         for step in 0..5 {

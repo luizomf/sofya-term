@@ -1,5 +1,5 @@
-//! The colors of the title bar, which is the desktop's: those of the terminal, so that both look like one. KDE takes them from a
-//! file, as its other schemes; the others have no way to be told.
+//! Gives the title bar, which the desktop draws, the colors of the terminal. KDE reads them from a color scheme file.
+//! Other desktops have no way to set them.
 
 use std::{
     fs, io,
@@ -11,16 +11,16 @@ use sofya_wire::{Colors, Rgb};
 
 use crate::theme::mix;
 
-/// How much is left of the title in a window without the keyboard.
+/// How strong the title is in a window without the keyboard.
 const FAINT: f32 = 0.55;
 
-/// The file with these, in a folder of its own there. Its name tells of the colors: a desktop doesn't look at one again.
+/// Writes the scheme to a folder of its own. The name depends on the colors, since KDE doesn't read a file again.
 pub fn keep(state: &Path, colors: &Colors) -> io::Result<PathBuf> {
     let folder = state.join("bar");
     let name = |[r, g, b]: Rgb| format!("{r:02x}{g:02x}{b:02x}");
     let file = folder.join(format!("{}-{}.colors", name(colors.background), name(colors.foreground)));
     if !file.exists() {
-        // Those of before are of no use.
+        // Delete the older ones.
         let _ = fs::remove_dir_all(&folder); // there may be none
         fs::create_dir_all(&folder)?;
         replace(&file, scheme(colors).as_bytes())?;
@@ -28,7 +28,6 @@ pub fn keep(state: &Path, colors: &Colors) -> io::Result<PathBuf> {
     Ok(file)
 }
 
-/// Whether the text is darker than what is behind it.
 pub fn is_light(&Colors { background, foreground, .. }: &Colors) -> bool {
     let [back, front] = [background, foreground].map(|color| color.map(u32::from).iter().sum::<u32>());
     back > front
@@ -42,7 +41,7 @@ fn scheme(&Colors { background, foreground, .. }: &Colors) -> String {
     };
     let groups = [("Colors:Header", &front), ("Colors:Header][Inactive", &faint), ("Colors:Window", &front)];
     let groups: String = groups.iter().map(|(name, text)| group(name, text)).collect();
-    // What it was before the bars had a group.
+    // The format before KDE had a group for title bars.
     let old = format!("activeBackground={back}\nactiveForeground={front}\n");
     format!("{groups}[General]\nName=Sofya\n\n[WM]\n{old}inactiveBackground={back}\ninactiveForeground={faint}\n")
 }

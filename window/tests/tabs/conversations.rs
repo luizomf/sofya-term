@@ -1,5 +1,5 @@
-//! What was said to an agent is there after the Mac started again, one Enter away in the window where it was, and nothing
-//! runs before that.
+//! After the Mac has started again, the conversation with an agent is one Enter away in its pane, and nothing runs
+//! before that.
 
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -10,7 +10,7 @@ use super::{
     *,
 };
 
-/// The program that stands for the agent, which writes down how often it began.
+/// A program in place of the agent. It counts how often it began.
 fn agent(home: &Path) -> PathBuf {
     let claude = home.join("claude");
     let turn = sofya_kernel::alone();
@@ -20,7 +20,7 @@ fn agent(home: &Path) -> PathBuf {
     claude
 }
 
-/// What a window shows, in the list that is in this folder.
+/// What a pane shows, with the list in this folder.
 fn screen(state: &Path, pane: u32) -> String {
     let mut sofya = Command::new(SOFYA);
     sofya.args(["capture-pane", "-t", &format!("%{pane}")]).env("SOFYA_STATE_DIR", state).env("SOFYA_LIST", state);
@@ -36,7 +36,7 @@ fn end(process: u32, signal: Signal) {
     kill_process(Pid::from_raw(process.try_into().unwrap()).unwrap(), signal).unwrap();
 }
 
-/// As a Mac that is turned off: first the programs and then the servers.
+/// Ends everything as a Mac does when it shuts down: first the programs, then the servers.
 fn turn_off(list: &List) {
     let servers: Vec<_> = list.read().unwrap().iter().filter_map(|pane| list.process(pane.number).unwrap()).collect();
     for server in &servers {
@@ -98,7 +98,6 @@ fn each_is_where_it_was_after_the_mac_starts_again() {
     until_seen(&state, 1, "claude --effort high --resume ");
     assert_eq!(runs(), 2, "nobody pressed Enter");
 
-    // Closed as it is, and brought back.
     app.close_tab();
     app.until_panes("closed", &[2]);
     app.reopen_tab();
@@ -106,7 +105,7 @@ fn each_is_where_it_was_after_the_mac_starts_again() {
     until_seen(&state, 1, "claude --effort high --resume ");
 }
 
-/// Its server may be from before there was such a thing, and then the app or the command does it, as the shell ends.
+/// A server from an older version can't save the conversation, so the app or the command does that as the shell ends.
 #[test]
 fn one_that_its_server_says_nothing_of_is_written_down_as_it_ends() {
     let mut app = App::open("older");
@@ -119,7 +118,7 @@ fn one_that_its_server_says_nothing_of_is_written_down_as_it_ends() {
     app.converse(&state, 1, &claude);
     app.wrote_down(1);
     let forget = |app: &App| {
-        thread::sleep(Duration::from_millis(1500)); // it writes nothing more by itself, with nothing new
+        thread::sleep(Duration::from_millis(1500)); // by itself it writes nothing more, since there's nothing new
         app.list.edit(1, |pane| pane.conversation = None).unwrap();
     };
     forget(&app);
@@ -133,7 +132,6 @@ fn one_that_its_server_says_nothing_of_is_written_down_as_it_ends() {
     app.wrote_down(1);
 }
 
-/// All of it happens on that machine, whose window this one only shows.
 #[test]
 fn so_is_one_on_another_machine() {
     let (mut app, machines) = App::with_machines("there", &["box"]);
@@ -152,7 +150,7 @@ fn so_is_one_on_another_machine() {
     app.process.wait().unwrap();
     turn_off(&there.list);
     app.process = App::start(&app.folder);
-    // One that sleeps there says so, and an Enter wakes it.
+    // It shows that it sleeps there, and an Enter wakes it.
     let end = Instant::now() + PATIENCE;
     while there.list.process(1).unwrap().is_none() {
         assert!(Instant::now() < end, "it sleeps on");

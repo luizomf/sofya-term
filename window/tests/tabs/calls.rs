@@ -1,9 +1,9 @@
-//! When the app calls its user for an agent, wherever its window is. What macOS would show goes to a file: see hide.m.
+//! When the app calls its user for an agent, wherever that is. Notifications go to a file: see hide.m.
 
 use super::{far::far, *};
 
-/// Says how it is as an agent does, and when it stops it also rings and notifies, a little later. `ask gone` waits until
-/// somebody lets it go on, by that name. After a `tell` something that it left goes on.
+/// Reports its state as an agent does. When it stops it also rings and notifies, a little later. `ask gone` waits until
+/// the test lets `gone` go on. After a `tell`, something that it started goes on.
 pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -19,13 +19,13 @@ while read -r line; do
   echo "$line" >> "$1"
 done
 "#;
-/// For a call that shouldn't come, that of its bell or of its notification included.
+/// How long to wait for a call that shouldn't come, by a bell or a notification too.
 const LONG_ENOUGH: Duration = Duration::from_secs(1);
-/// So that what comes next isn't taken for an answer to the Enter that began it.
+/// After this, what comes isn't taken for an answer to the last Enter.
 const SETTLED: Duration = Duration::from_millis(1500);
 
 impl App {
-    /// What its user was told, a line for each time.
+    /// The notifications so far, one for each line.
     pub(super) fn called(&self) -> Vec<String> {
         let said = fs::read_to_string(self.folder.join("called")).unwrap_or_default();
         said.lines().map(ToOwned::to_owned).collect()
@@ -37,7 +37,7 @@ impl App {
         assert_eq!(self.called(), wanted, "{what}, and nothing else");
     }
 
-    /// Has an agent run in the tab that shows. Returns the file where it writes what it's done with.
+    /// Runs an agent in the tab in front. Returns the file where it writes what it has done.
     pub(super) fn begin_agent(&mut self) -> PathBuf {
         self.begin_agent_by(|app, line| app.say(&format!("text {line}")))
     }
@@ -53,8 +53,8 @@ impl App {
 }
 
 impl App {
-    /// Until the agent of the window that shows, on another machine, does what it's told: what's typed before there's a way is
-    /// lost.
+    /// Types until the agent in front, on another machine, does what it's told, since what is typed before there's a
+    /// connection is lost.
     fn type_there(&mut self, log: &Path) {
         far::until(
             "it's typed there",
@@ -69,7 +69,6 @@ impl App {
     }
 }
 
-/// Whatever waits for this goes on.
 pub fn let_go(log: &Path, name: &str) {
     fs::write(log.with_extension(name), "").unwrap();
 }
@@ -94,7 +93,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     thread::sleep(LONG_ENOUGH);
     assert_eq!(app.called(), [""; 0], "they look at it");
 
-    // In the same tab: the one that they left has none, and goes on.
+    // In the same tab, since the agent's own has none any more, and goes on.
     app.say("text ask gone");
     app.call_panel();
     app.say("text garden");
@@ -103,8 +102,8 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let call = format!("1|bash · {first}||Needs you: tea?");
     app.until_called("it needs them", &[&call]);
 
-    // By a command, as another agent does: an answer, and long after their Enter, something of its own. What comes of that
-    // would call nobody, but its question is for them.
+    // A command gives it work, as another agent does. It answers, and long after the Enter of its user it asks
+    // something. Its answer calls nobody, but the question is for its user.
     app.run(&["type", "-t", "%1", "--enter", "--no-wait", "--anyway", "go now"]);
     until_logged(&log, "go now");
     thread::sleep(4 * SETTLED);
@@ -124,7 +123,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let_go(&log, "later");
     far::until("again", || app.called().len() == 3, || format!("{:?}", app.called()));
 
-    // What isn't an agent speaks for itself.
+    // A program that isn't an agent notifies by itself.
     let oven = log.with_extension("oven");
     let bakes = format!("until [ -e {} ]; do sleep 0.05; done", oven.display());
     app.say(&format!("text {bakes}; printf '\\033]777;notify;Oven;Ready\\a'"));
@@ -140,7 +139,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     app.press("19 2", "command");
     app.until("to the other one", &[&first, &format!("{first}-2")], 3);
     fs::write(app.folder.join("watched"), "").unwrap();
-    thread::sleep(Duration::from_secs(5)); // the same words, any sooner, wait for their turn
+    thread::sleep(Duration::from_secs(5)); // before that, the same words would have to wait
     let_go(&log, "film");
     until_logged(&log, "ask film");
     thread::sleep(LONG_ENOUGH);
@@ -149,7 +148,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     far::until("once it's over", || app.called().len() == 5, || format!("{:?}", app.called()));
     assert_eq!(app.called()[4], call);
 
-    // One that nobody but commands ever gave anything.
+    // An agent that only got its work from commands.
     let (agent, theirs) = (app.folder.join("agent"), app.folder.join("theirs"));
     app.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), theirs.to_str().unwrap()]);
     far::until("it's there", || theirs.exists(), String::new);
@@ -159,7 +158,7 @@ fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     assert_eq!(app.called().len(), 5, "that's for whoever typed it");
 }
 
-/// Here and on another machine, both in windows that somebody left.
+/// Both here and on another machine, in panes that nobody looks at.
 #[test]
 #[ignore = "an answer calls only a minute after what was asked"]
 fn an_answer_calls_though_something_of_it_still_runs() {
@@ -179,7 +178,7 @@ fn an_answer_calls_though_something_of_it_still_runs() {
     app.type_in("--host box");
     app.until_tabs("it goes there", &[&own, &format!("{own}-2"), &App::there(1, &first)]);
     app.type_there(&there);
-    // With a file: the Enter waits until that is there, and is as much theirs when it goes.
+    // With a file in the clipboard, the Enter waits until that has arrived, and still counts as its user's.
     app.say(&format!("copy-file {}", here.display()));
     app.press("9 v", "command");
     app.say("text  tell gone");
@@ -194,7 +193,7 @@ fn an_answer_calls_though_something_of_it_still_runs() {
     assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
-/// Both know of the window, and each has a tab of it.
+/// Both machines know of the pane, and each has a tab for it.
 #[test]
 fn a_key_goes_to_the_next_window_that_needs_them_wherever_it_is() {
     let mut app = App::open("jump");
@@ -233,7 +232,7 @@ fn only_the_app_where_they_typed_calls() {
     let first = sofya_panes::name_after(Some(&near.folder));
     near.until("it opens", &[&first], 1);
     near.until_the_shell_answers();
-    // Not by hand, or what comes next would be what that Enter began.
+    // By a command, or what comes next would belong to that Enter.
     let log = near.begin_agent_by(|app, line| app.run(&["type", "-t", "%1", "--enter", "--no-wait", line]));
     let mut other = near.beside("caller");
     let own = sofya_panes::name_after(Some(&other.folder));
@@ -258,7 +257,7 @@ fn only_the_app_where_they_typed_calls() {
     assert_eq!(other.tabs(), shown, "in the tab that it had");
 }
 
-/// The machine is at the end, after the number, as in the panel: `-t` takes what's before it.
+/// The machine comes last, after the number, as in the panel, since `-t` takes what is before it.
 #[test]
 fn a_window_with_a_name_there_is_called_by_its_address() {
     let (mut app, machines) = App::with_machines("address", &["box"]);
@@ -267,7 +266,7 @@ fn a_window_with_a_name_there_is_called_by_its_address() {
     app.until_the_shell_answers();
     app.type_in("--host box");
     app.until_panes("a tab there", &[1, far(1, 1)]);
-    app.place(); // it's there
+    app.place();
     app.type_in("new -d -s garden");
     app.type_in("neww -d -t garden");
     far::until("two more", || machines[0].numbers() == [1, 2, 3], || format!("{:?}", machines[0].numbers()));
@@ -276,7 +275,7 @@ fn a_window_with_a_name_there_is_called_by_its_address() {
     app.place();
     app.say("text sleep 1; printf '\\033]777;notify;Oven;Ready\\a'");
     app.press("18 1", "command");
-    // What runs comes after that, and it may be the next one by then.
+    // The program comes after that, and may be another one by then.
     let call = format!("{}|Oven|garden:2 · box · ", far(1, 3));
     let is_so = || app.called().iter().any(|called| called.starts_with(&call));
     far::until("a program there", is_so, || format!("{:?}", app.called()));

@@ -1,4 +1,5 @@
-//! A page that a machine has for itself, clicked in a tab of that machine: it opens in the browser of this one, by the ssh of the tab.
+//! A click on a page that a machine serves only to itself, in a tab of that machine: it opens in the browser of this
+//! one, through the ssh of the tab.
 
 use std::{
     io::Read as _,
@@ -8,28 +9,28 @@ use std::{
 use super::{far::until, *};
 
 impl App {
-    /// What the app gave to another one to open.
+    /// What the app had the system open.
     pub(super) fn opened(&self) -> Vec<String> {
         let opened = fs::read_to_string(self.folder.join("opened")).unwrap_or_default();
         opened.lines().map(ToOwned::to_owned).collect()
     }
 
-    /// Prints this all over the tab that shows, and clicks on it with Command down until something `happens`.
+    /// Fills the tab in front with this address, and clicks on it with Command down until something `happens`.
     pub(super) fn click_on(&mut self, address: &str, happens: impl Fn(&Self) -> bool) {
         self.say(&format!("text clear; yes '{address}' | head -20; sleep 1000"));
         let end = Instant::now() + PATIENCE;
         while !happens(self) {
             assert!(Instant::now() < end, "{address} doesn't open: {:?}", self.opened());
             self.say("point 60 150");
-            thread::sleep(Duration::from_millis(300)); // it asks what's there
+            thread::sleep(Duration::from_millis(300)); // it asks what is there
             self.say("click 60 150 command");
             thread::sleep(Duration::from_millis(700));
         }
         self.press("8 c", "control");
     }
 
-    /// The address that opens by such a click. Until a slow shell clears its screen the one from before is there, and a click opens
-    /// that: only the path tells which one it was, as another port may have taken the place of its own.
+    /// The address that opens by such a click. Until a slow shell clears its screen the last address is still there,
+    /// and a click opens that. Only the path tells them apart, since the port may have been replaced.
     pub(super) fn open_by_click(&mut self, address: &str) -> String {
         let path = |address: &str| address.splitn(4, '/').nth(3).map(ToOwned::to_owned);
         let wanted = path(address);
@@ -54,7 +55,7 @@ fn a_page_of_another_machine_opens_by_a_port_of_this_one_and_one_of_here_as_it_i
     app.type_in("--host box");
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     assert_eq!(app.place(), machines[0].home());
-    // Whoever has the port there has it here too, so this machine gives another.
+    // The port is also taken here, by the server itself, so this machine gives another.
     let opened = app.open_by_click(&address);
     let given: u16 = opened.strip_prefix("http://localhost:").unwrap().strip_suffix("/a?b=1").unwrap().parse().unwrap();
     assert_ne!(given, port);
@@ -70,7 +71,7 @@ fn a_page_of_another_machine_opens_by_a_port_of_this_one_and_one_of_here_as_it_i
     assert_eq!(said, "there");
     assert_eq!(app.open_by_click("https://example.com/a"), "https://example.com/a", "that's no page of the machine");
 
-    // An address of that machine never opens as one of this one.
+    // An address of that machine never opens as one of this machine.
     drop(server);
     fs::remove_file(app.folder.join("opened")).unwrap();
     let began = Instant::now();

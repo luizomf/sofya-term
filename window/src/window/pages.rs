@@ -1,4 +1,4 @@
-//! What a window does with the address that its user clicks on. In a tab of another machine, `localhost` is that one.
+//! Opens the address that somebody clicks on. In a tab of another machine, `localhost` is that machine.
 
 use super::{TerminalWindow, teller};
 use crate::{
@@ -11,7 +11,7 @@ impl TerminalWindow {
     pub(super) fn open_address(&mut self, address: &str) {
         let pane = self.view().pane.number;
         let Some(wanted) = machine_of(pane).and_then(|_| Page::of(address)) else { return open(address) };
-        self.sendings.complain(pane, None); // it may do better now
+        self.sendings.complain(pane, None); // it may work this time
         let what = format!("{} of {}", wanted.name(), self.view().host().unwrap_or("its machine"));
         let said = move |why: &str| format!("{what} didn't open: {why}");
         let (tell, later) = (teller(&self.proxy), said.clone());
@@ -22,8 +22,8 @@ impl TerminalWindow {
         self.show_notice();
     }
 
-    /// Says over this window, if it's one of these, why something that was asked for in it didn't come, as a page. It's there until
-    /// its user types.
+    /// Shows over this pane, if it's here, why something that was asked for in it failed, such as a page. It stays
+    /// until its user types.
     pub fn complain(&mut self, pane: u32, why: &str) {
         if self.tabs.iter().any(|tab| tab.has(pane)) {
             self.sendings.complain(pane, Some(why.into()));
@@ -31,7 +31,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Says over this window, if it's one of these, that what was asked for in it is on its way, or that nothing is any more.
+    /// Shows over this pane, if it's here, that something is on its way, or nothing any more.
     pub fn await_there(&mut self, pane: u32, words: Option<String>) {
         if let Some(view) = self.view_of(pane) {
             view.awaits = words;

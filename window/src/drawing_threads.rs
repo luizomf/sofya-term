@@ -14,16 +14,15 @@ use crate::{
 
 type Text = (CompactString, Style);
 
-/// Threads that draw characters, each with fonts of its own. They end when this is dropped.
+/// Threads that draw characters, each with its own fonts. They end when this is dropped.
 pub struct DrawingThreads {
     ask: Vec<Sender<Vec<Text>>>,
     drawn: Receiver<Vec<(Text, Image)>>,
 }
 
 impl DrawingThreads {
-    /// `size` is the font's, in pixels.
     pub fn new(size: f64) -> Self {
-        // One is left for the server, which has the program's next frame to read.
+        // One core is left for the server, which has to read the next output of the program.
         let threads =
             thread::available_parallelism().map_or(1, |threads| threads.get().saturating_sub(1).clamp(1, AT_ONCE));
         let (done, drawn) = channel();
@@ -62,7 +61,7 @@ mod tests {
     use super::*;
     use crate::font::Room;
 
-    /// On Linux seven of them once waited for each other, and took ten times as long as one.
+    /// On Linux, seven threads once took ten times as long as one, since they waited for each other.
     #[test]
     #[ignore = "a second of drawing, as fast as it goes"]
     fn many_threads_are_no_slower_than_one() {

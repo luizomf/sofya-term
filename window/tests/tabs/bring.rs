@@ -1,4 +1,4 @@
-//! A machine that has no Sofya: the app offers to put it there, and goes on.
+//! A machine without Sofya: the app offers to install it there, and goes on.
 
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -8,10 +8,10 @@ use super::{
     *,
 };
 
-/// What a machine has to answer, and as much again for a busy one of ours.
+/// Twice the time that a machine has to answer, since ours may be busy.
 const LONGEST: Duration = Duration::from_secs(60);
 
-/// With a machine that says it's a Linux one, and has none of it. What the app brings is what the tests run.
+/// With a machine that says it runs Linux, and has no Sofya. What the app installs is the program of these tests.
 pub fn open(name: &str) -> (App, Machine) {
     let (mut app, mut machines) = App::with_machines(name, &["box"]);
     let kits = app.folder.join("kits");
@@ -115,7 +115,7 @@ fn sofya_in_an_ssh_to_a_machine_that_has_none_puts_it_there_with_a_yes_and_goes_
     app.until_panes("and the ssh is behind it", &[1]);
     assert_eq!(app.place(), there.home());
 
-    // A newer app brings a newer one, once it goes there, and asks nothing.
+    // A newer app installs its own version when it goes there, and asks nothing.
     let brought = there.home().join(".local/share/sofya/brought");
     let old = fs::read_to_string(&brought).unwrap();
     assert!(old.starts_with("100\n"), "{old}");
@@ -153,7 +153,8 @@ fn a_machine_by_its_name_gets_it_too_and_what_is_only_printed_brings_nothing() {
     assert_eq!(app.place(), there.home());
 }
 
-/// As at the prompt of a container there, of another user or one ssh further: what was typed is for somewhere that this can't reach.
+/// As at the prompt of a container there, of another user or of one more ssh: the app can't reach the place where the
+/// name was typed.
 #[test]
 fn a_prompt_of_another_machine_brings_no_question_about_this_one() {
     let (mut app, there) = open("bring-prompt");
@@ -175,7 +176,7 @@ fn a_prompt_of_another_machine_brings_no_question_about_this_one() {
     app.until_asked();
     app.until_panes("that's this one", &[far(1, 1)]);
 
-    // Nor does the tab go there when it has one.
+    // Nor does the tab go there once the machine has Sofya.
     app.press("11 b", "control");
     app.press("2 d", "");
     app.until_panes("and the ssh is behind it", &[1]);
@@ -190,7 +191,8 @@ fn a_prompt_of_another_machine_brings_no_question_about_this_one() {
     app.until_panes("but from where it isn't in the PATH", &[far(1, 1)]);
 }
 
-/// What a `sofya` prints when it waits for the window, with no word in it, from a machine where a tab was before.
+/// Prints what `sofya` prints when it waits for the window, but with no word in it, from a machine that had a tab
+/// before.
 #[test]
 fn a_machine_that_was_visited_and_has_none_any_more_prints_its_way_to_no_question() {
     let (mut app, there) = open("bring-print");
@@ -210,7 +212,6 @@ fn a_machine_that_was_visited_and_has_none_any_more_prints_its_way_to_no_questio
     assert_eq!((app.panes(), app.folder.join("asked").exists(), has_it(&there)), (vec![1], false, false));
 }
 
-/// Its shell waits for something that never comes, and then no more.
 #[test]
 fn a_machine_that_never_says_what_it_is_leaves_the_next_sofya_its_question() {
     let (mut app, there) = open("bring-hung");
@@ -258,7 +259,7 @@ fn whoever_goes_to_a_machine_that_never_answers_hears_of_it() {
     assert_eq!(app.panes(), [1]);
 }
 
-/// Has this program of the machine wait until the file that this returns is there.
+/// Makes this program of the machine wait until the returned file exists.
 fn hold(app: &App, program: &str) -> PathBuf {
     let (file, go) = (app.folder.join("far/bin").join(program), app.folder.join("go"));
     let line = fs::read_to_string(&file).unwrap().replacen("#!/bin/sh\n", "", 1);
@@ -268,7 +269,7 @@ fn hold(app: &App, program: &str) -> PathBuf {
     go
 }
 
-/// It would take the end of the line, and so would the tab once there's a yes.
+/// Either would take the end of the line.
 #[test]
 fn a_question_and_a_tab_that_come_late_leave_a_line_whole() {
     let (mut app, there) = open("bring-late");
@@ -303,7 +304,8 @@ fn a_question_and_a_tab_that_come_late_leave_a_line_whole() {
     assert_eq!(app.shown(), Some(1));
 }
 
-/// In the window itself: a box would be over whatever its user does next, in any app, and after this one left.
+/// In the window itself, since a box would come up over whatever its user does next, in any app, even after this one
+/// quits.
 #[test]
 fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
     let (mut app, there) = open("bring-wrong");
@@ -334,7 +336,6 @@ fn what_goes_wrong_after_the_yes_is_said_with_no_box() {
     }
 }
 
-/// Its user changed their mind after the yes.
 #[test]
 fn a_tab_that_was_closed_after_the_yes_does_not_come_back() {
     for others in [true, false] {
@@ -365,7 +366,7 @@ fn a_tab_that_was_closed_after_the_yes_does_not_come_back() {
     }
 }
 
-/// The machine has just heard of it, and began one.
+/// The machine has just heard of the tab, and began a pane for it.
 #[test]
 fn a_window_that_began_for_a_closed_tab_ends() {
     let (mut app, there) = open("bring-begun");
@@ -393,7 +394,8 @@ fn a_window_that_began_for_a_closed_tab_ends() {
     there.until_numbers("what began for it is over", &[1]);
 }
 
-/// Only what began for that tab may end. This one was there, and nothing else keeps it: it has a prompt, no name and no tab.
+/// Only a pane that began for that tab may end. This one was there before, though it has nothing that would keep it: it
+/// waits at a prompt, with no name and no tab.
 #[test]
 fn a_window_that_was_there_before_stays_though_the_tab_that_asked_for_it_was_closed() {
     let (mut app, there) = open("bring-last");
@@ -412,7 +414,7 @@ fn a_window_that_was_there_before_stays_though_the_tab_that_asked_for_it_was_clo
     until("the first shows again", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
     app.say("text until [ -e over ]; do sleep 0.1; done");
     until("it's busy", || !there.list.is_idle_plain(1), String::new);
-    thread::sleep(Duration::from_secs(4)); // one that has just begun would go with its tab as soon as it has nothing to do
+    thread::sleep(Duration::from_secs(4)); // a new one would end with its tab as soon as its shell waits
     app.press("13 w", "command");
     app.until_panes("it runs with no tab", &[far(1, 2), 2]);
 

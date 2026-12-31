@@ -1,6 +1,6 @@
-//! Every way that two or three machines may be around a tab, by a real ssh to a container and back, each by `sofya` typed at the end
-//! of an ssh and by `--host`, and the link cut in the middle. Two users of the container are two machines, `bash` and `zsh`.
-//! `just test-far` prepares all that.
+//! All ways that two or three machines may be involved in a tab, with a real ssh to a container and back: by `sofya`
+//! typed at the end of an ssh, by `--host`, and with the connection lost in the middle. Two users of the container,
+//! `bash` and `zsh`, are two machines. `just test-far` sets this up.
 
 mod bare;
 mod lost;
@@ -19,7 +19,7 @@ use super::{
     *,
 };
 
-/// The way to the container, which a test cuts.
+/// The connection to the container, which a test can cut.
 #[derive(Clone, Default)]
 struct Way(Arc<Mutex<Cable>>);
 
@@ -31,14 +31,13 @@ struct Cable {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cut {
-    /// Each side hears of it, and nobody gets in.
+    /// Each side is told, and no new connection is accepted.
     Closed,
-    /// Nobody hears a word, as when a laptop goes to another network.
+    /// Nothing gets through and nobody is told, as when a laptop goes to another network.
     Silent,
 }
 
 impl Way {
-    /// From a port of its own to that one.
     fn new(to: u16) -> (Self, u16) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -66,7 +65,7 @@ impl Way {
         let mut bytes = vec![0; 65536];
         let mut is_lost = false;
         while let Ok(read @ 1..) = from.read(&mut bytes) {
-            // What was lost once never comes: the connection is over, though nobody knows.
+            // What was lost once never arrives: the connection is over, though nobody knows.
             is_lost |= self.0.lock().unwrap().cut == Some(Cut::Silent);
             if !is_lost && to.write_all(&bytes[..read]).is_err() {
                 break;
@@ -94,32 +93,32 @@ fn real() -> PathBuf {
     env::var_os("SOFYA_TEST_SSH").expect("just test-far says where the ssh is").into()
 }
 
-/// What a line prints on that machine, by an ssh that nobody cuts.
+/// What a line prints on that machine, by an ssh that is never cut.
 fn on(host: &str, line: &str) -> String {
     let done = sofya_kernel::output(Command::new(real().join("ssh")).args([host, line])).unwrap();
     String::from_utf8(done.stdout).unwrap().trim_end().to_owned()
 }
 
-/// The sessions there, each with how many windows it has in a list, and how many there are in all.
+/// The sessions there, each with the number of its panes that show in a list, and the number of all panes.
 fn there(host: &str) -> (Vec<String>, usize) {
     let listed = on(host, "sofya ls -F '#S'");
     let all = on(host, "ls ~/.local/state/sofya/panes | grep -c 'json$'");
     (listed.lines().map(ToOwned::to_owned).collect(), all.parse().unwrap_or(0))
 }
 
-/// Leaves nothing there of the test before, which may have failed in the middle.
+/// Removes what an earlier test left there, which may have failed in the middle.
 fn clear(host: &str) {
     on(host, "pkill sofya");
     until("nothing runs there", || running(host, "[s]ofya") == 0, || on(host, "ps -o user,args"));
     on(host, "rm -rf .local/state/sofya heard place");
 }
 
-/// How many programs of that user have this in their line.
+/// How many programs of that user have this in their command line.
 fn running(host: &str, what: &str) -> usize {
     on(host, &format!("ps -o user,args | grep -c '^{host} .*{what}'")).parse().unwrap()
 }
 
-/// A shell of a login on a Mac looks in the folders of the system first.
+/// Installs Sofya, and has the shells look in `far/bin` first: a login shell on a Mac begins with the system's folders.
 fn prepare(folder: &Path) {
     install(&folder.join("home"));
     let line = format!("PATH={}:$PATH\n", folder.join("far/bin").display());
@@ -155,7 +154,8 @@ fn open(name: &str) -> (App, Way) {
 }
 
 impl App {
-    /// Types until that machine hears it, as its user would who sees nothing. Returns what a shell there says of a line.
+    /// Types this until that machine gets it, as a user would who sees nothing happen. Returns what a shell there
+    /// prints for a line.
     fn heard(&mut self, host: &str, line: &str) -> String {
         let end = Instant::now() + 3 * PATIENCE;
         loop {
@@ -176,7 +176,6 @@ impl App {
         }
     }
 
-    /// Goes to a machine from the shell in front.
     fn go(&mut self, by_hand: bool, host: &str, who: &str) {
         if by_hand {
             self.say(&format!("text ssh {host}"));
@@ -194,7 +193,7 @@ impl App {
         }
     }
 
-    /// What the windows of here have, for whoever reads why a test failed.
+    /// What the panes of this machine show, for whoever reads why a test failed.
     fn shows(&self) -> String {
         let shot = |pane: &u32| {
             let mut line = Command::new(SOFYA);
@@ -280,7 +279,7 @@ fn from_here_to_here_and_from_there_to_there_goes_around_nothing() {
     app.go(false, "bash", "bash");
     until("a tab there", || app.panes().contains(&far(1, 1)), || format!("{:?}", app.panes()));
     app.heard("bash", "true");
-    // What ssh knows the machine by, which no other has, is written down with it.
+    // The host key, which no other machine has, is saved with it.
     let file = app.folder.join("machines.json");
     let known =
         || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap_or_default()).unwrap_or_default() };
@@ -294,7 +293,7 @@ fn from_here_to_here_and_from_there_to_there_goes_around_nothing() {
     until("the other one", || app.panes().contains(&far(1, 1)), || format!("{:?}", app.panes()));
     assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), "%1");
     assert_eq!((app.panes().len(), there("bash")), (tabs, (vec!["home".into(), "one".into()], 2)));
-    // By a name that nobody called, from here: the same word and the same key.
+    // By another name of the same machine, from here: it has the same id and the same key.
     app.run(&["--host", "bash-too"]);
     let names = || known()[0]["ways"].to_string();
     until("that's a name of it", || names() == r#"[[["bash-too"]]]"#, names);
@@ -378,7 +377,7 @@ fn a_session_open_in_two_places_is_of_whoever_went_there_last() {
     assert_eq!(other.heard("bash", "echo $$"), shell);
 }
 
-/// An sshd takes ten at once by a connection, unless it was told otherwise.
+/// By default, an sshd allows ten sessions in one connection.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn more_windows_than_a_connection_takes_all_show() {
@@ -393,7 +392,7 @@ fn more_windows_than_a_connection_takes_all_show() {
     assert_eq!(app.heard("bash", "echo $SOFYA_PANE"), "%15");
 }
 
-/// As much as a long answer of an agent has.
+/// As large as a long answer of an agent.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn what_a_program_copies_there_is_in_the_clipboard_of_here_whole() {
@@ -406,7 +405,7 @@ fn what_a_program_copies_there_is_in_the_clipboard_of_here_whole() {
     app.until_clipboard_has(&(lines.join("\n") + "\n"));
 }
 
-/// By the connection of the tab, while somebody types in it.
+/// It uses the connection of the tab, while somebody types there.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
@@ -425,7 +424,7 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
     app.until_names("there", &["home@1"]);
     app.heard("bash", "true");
 
-    // Its file has this name, as the one of Claude Code, and nothing else is in front with it.
+    // The program has this name, as Claude Code does, and nothing else runs in front with it.
     app.say("text cp $(command -v bash) claude; ./claude -c 'while IFS= read -r line; do echo \"$line\"; done > got'");
     until("it runs", || on("bash", "cat got | wc -c") == "0" && running("bash", "[c]laude -c") == 1, || app.shows());
     thread::sleep(Duration::from_millis(500));
@@ -450,7 +449,7 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
         until("it's on its way", || count() == "3", count);
         way.cut(cut);
         let began = Instant::now();
-        // After half a minute of silence nobody is there any more.
+        // After half a minute of silence the connection is over.
         while count() != "2" && began.elapsed() < 2 * PATIENCE {
             thread::sleep(Duration::from_millis(100));
         }
@@ -474,7 +473,7 @@ fn a_picture_goes_by_the_ssh_of_the_tab_and_a_cut_leaves_nothing_of_it() {
     }
 }
 
-/// What comes of asking for this, by each of the addresses that `localhost` has. None if nobody is there.
+/// The answers to this request from both addresses of `localhost`. None if nobody is there.
 fn page(address: &str) -> [Option<String>; 2] {
     let (port, path) = address.strip_prefix("http://localhost:").unwrap().split_once('/').unwrap();
     ["127.0.0.1", "[::1]"].map(|here| {
@@ -486,7 +485,7 @@ fn page(address: &str) -> [Option<String>; 2] {
     })
 }
 
-/// Whether the other side lets go of this in time.
+/// Whether the other side closes this in time.
 fn is_over(held: &mut TcpStream) -> bool {
     held.set_read_timeout(Some(PATIENCE)).unwrap();
     match io::copy(held, &mut io::sink()) {
@@ -495,18 +494,20 @@ fn is_over(held: &mut TcpStream) -> bool {
     }
 }
 
-/// A page of `bash` that is open here, in a tab beside the one of this machine. Its server hangs up only once its visitor has, as those that keep a connection.
+/// A page of `bash` that is open here, in a tab beside that of this machine. Its server only closes a connection after
+/// its visitor has, as those do that keep them open.
 struct Served {
     app: App,
     here: String,
     port: u16,
     address: String,
-    /// What a browser has that keeps its connections.
+    /// A browser that keeps its connections.
     held: TcpStream,
     _way: Way,
 }
 
-/// Has what follows that list there stop, or go on. The brackets are for the shell that runs this, which has it in its line too.
+/// Stops the program there that follows the list, or lets it go on. The brackets keep `pgrep` from finding the shell
+/// that runs this.
 const RELAY: &str = "pgrep -f '[s]ofya relay --orders' | xargs kill -";
 
 fn serve(name: &str) -> Served {
@@ -531,7 +532,7 @@ impl Served {
         ["127.0.0.1", "[::1]"].iter().any(|here| TcpStream::connect(format!("{here}:{}", self.port)).is_ok())
     }
 
-    /// With no app any more, nor an ssh of its.
+    /// Waits until the app and all its ssh have ended.
     fn until_nothing_is_left(&mut self, soon: Duration) {
         let began = Instant::now();
         until("the port is let go of", || !self.is_open(), String::new);
@@ -551,7 +552,7 @@ impl Served {
 
 const SOON: Duration = Duration::from_secs(2);
 
-/// It's followed for as long as it doesn't answer to what it was told to close.
+/// The app follows the machine until that has answered to the order to close the pane.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_page_ends_with_the_last_tab_of_its_machine_though_that_one_never_answers() {
@@ -577,7 +578,7 @@ fn a_page_ends_with_an_app_that_crashes() {
     served.until_nothing_is_left(SOON);
 }
 
-/// The machine says nothing of whether somebody serves the other one.
+/// The machine doesn't say whether somebody serves the other page.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_page_ends_with_an_app_that_quits_while_another_is_on_its_way() {
@@ -595,12 +596,12 @@ fn a_page_ends_with_an_app_that_quits_while_another_is_on_its_way() {
     served.app.quit();
     println!("it quits in {:.1?}", began.elapsed());
     until("the port is let go of", || !served.is_open(), String::new);
-    // Its ssh waits for that one, and knows after 15 seconds that it's gone.
+    // Its ssh waits for that machine, and gives up after 15 seconds.
     served.until_nothing_is_left(SOON);
     on("bash", "pkill -CONT -u bash sshd");
 }
 
-/// With a server that listens only to its own machine, as those that people work with do.
+/// The server only listens to its own machine, as those for development do.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
@@ -624,7 +625,7 @@ fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
     until("the port is let go of", || page(&address) == [None, None], || format!("{:?}", page(&address)));
     way.mend();
     app.heard("bash", "true");
-    // Something else took it meanwhile.
+    // Something else took the port meanwhile.
     let mine = TcpListener::bind("0.0.0.0:0").unwrap();
     let taken = mine.local_addr().unwrap().port();
     on("bash", &format!("busybox-extras httpd -p 127.0.0.1:{taken} -h www"));
@@ -634,7 +635,7 @@ fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
     assert_eq!((page(&address), page(&other)), (there(), there()));
     assert_eq!(app.open_by_click(&format!("http://localhost:{taken}/a")), other, "by the port that it has");
 
-    // From the third machine, whose connection ends at the second: that one has a page there, and it's not the one that was asked for.
+    // From the third machine, whose connection ends at the second, which has a page at that port too: the wrong one.
     app.go(true, "zsh", "zsh");
     app.until_names("the third", &["home@2"]);
     app.heard("zsh", "true");
@@ -647,7 +648,7 @@ fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
     app.heard("zsh", "true"); // by the ssh that is still in front, in a tab of the second
     assert_eq!(app.open_by_click(&address), address);
 
-    // A page that is still open holds nothing.
+    // An open connection to the page keeps nothing alive.
     let mut held = TcpStream::connect(("127.0.0.1", port)).unwrap();
     app.quit();
     until("no port is left", || page(&address) == [None, None] && page(&other) == [None, None], String::new);
@@ -656,8 +657,8 @@ fn a_page_of_there_opens_here_for_as_long_as_the_connection_of_the_tab() {
     on("bash", "pkill httpd");
 }
 
-/// It says the word of a machine that has a tab, at a name that nobody called, and ssh took another key from it. Before, it was
-/// that machine, and had its tabs once that one was away.
+/// It has the id of a machine that has a tab, but it's at a new name, and ssh got another key from it. It was once
+/// taken for that machine, and got its tabs while that was away.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_new_name_with_the_word_of_a_machine_and_another_key_is_a_machine_of_its_own() {

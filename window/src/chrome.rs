@@ -1,6 +1,5 @@
-//! What surrounds the terminal: the bar with the title, the row of tabs under it, the row of a session's
-//! windows below, and the handle that moves a window without a bar. The terminal has all the rest, and knows
-//! nothing of these.
+//! What surrounds the terminal: the title bar, the row of tabs, the row with the panes of a session, and the handle
+//! that moves a window without a bar.
 
 use std::{mem, sync::Arc, time::Instant};
 
@@ -24,73 +23,68 @@ use crate::{
     theme::mix,
 };
 
-/// How far from the top the mouse makes the handle show, in logical pixels.
+/// The handle shows when the mouse is this close to the top, in logical pixels.
 const NEAR: f64 = 150.0;
-/// The handle, at the middle of the top: the only part that moves the window.
+/// The handle, in the middle of the top.
 const HANDLE: LogicalSize<f64> = LogicalSize::new(90.0, 14.0);
-/// How wide each of its three dots is, how far apart they are, and how far from the top: above
-/// the first row, so they never cover a letter.
+/// The three dots of the handle: their size, the distance between them, and to the top. They're above the first row, so
+/// they never cover a letter.
 const DOT: u16 = 3;
 const STEP: i16 = 7;
 const DROP: i16 = 3;
-/// How thick the line is that shows the progress of a program.
+/// The height of the line that shows the progress of a program.
 const LINE: u16 = 2;
-/// Of the mark that says that there's more below, in logical pixels: how thin it is, how far from the edge, and how short
-/// it may be.
+/// The mark that shows how far the terminal is scrolled, in logical pixels: its width, the distance to the edge, and
+/// the least height.
 const THIN: f32 = 3.0;
 const ASIDE: f32 = 2.0;
 const SHORTEST: f32 = 28.0;
-/// How far the mouse may slip in a click on the handle, before it moves the window.
+/// How far the mouse may move in a click on the handle, before that moves the window.
 const SLIP: f64 = 3.0;
-/// The box that says why there's nothing to type in: around its text, and how high, in logical pixels.
+/// The box that says why there's nothing to type in: the space around its text, and its height, in logical pixels.
 const PADDING: f32 = 14.0;
 const TALL: f32 = 30.0;
-/// From each line of it to the next, and how many it has at most.
+/// The height of a line in it, and the most lines.
 const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
 
-/// Whose something that the mouse did is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Touch {
-    /// The terminal's.
+    /// The terminal has it.
     Through,
-    /// Ours, and it's done.
+    /// It's handled already.
     Taken,
     /// A click on this tab.
     Tab(u64),
     /// The tab in front was dragged to the right of these.
     Move(Vec<u64>),
-    /// A click on this window of the session.
+    /// A click on this pane of the session.
     Window(u64),
-    /// One of them was dragged to the right of these.
+    /// A pane was dragged to the right of these.
     MoveWindow { window: u64, left: Vec<u64> },
-    /// A click on the bar that looks for something.
+    /// A click on the search bar.
     Search,
-    /// The panel's.
+    /// The panel has it.
     Panel,
-    /// A click that isn't on the panel, which was over the terminal and closes.
+    /// A click outside of a panel that was over the terminal, which closes it.
     Away,
 }
 
-/// What the mouse is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Under {
     Terminal,
     Tabs,
     Windows,
-    /// The bar that looks for something.
     Search,
-    /// Over a tab too, when there are any.
+    /// The handle, also where it's over a tab.
     Handle,
     Panel,
 }
 
-/// What goes where the mouse does while the button is down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dragged {
-    /// The tab in front.
     Tab,
-    /// A window of the session, held so far from its left.
+    /// A pane of the session, held this far from its left.
     Window(u64, f64),
 }
 
@@ -103,50 +97,40 @@ pub struct Chrome {
     grip: Grip,
     bar: bool,
     rows: Still,
-    /// What a click is on may be something else since the mouse was last moved, so it takes none.
+    /// What is under the mouse may have changed since it last moved, so a click does nothing.
     unsure: bool,
-    /// Where the terminal is, and the size of its font, in pixels.
+    /// The layout, and the font size of the terminal, in pixels.
     layout: Layout,
     font_size: f32,
-    /// The terminal has the keyboard, or what's over it.
+    /// The terminal has the keyboard, or something that is over it.
     lit: bool,
-    /// Control B waits for its next key.
     waits: bool,
     /// Where the panel is, and whether it's over the terminal.
     panel: Option<([i32; 4], bool)>,
-    /// How much of the width is only the panel's.
+    /// How much of the width only the panel has.
     aside: u32,
     /// Why there's nothing to type in.
     notice: Option<String>,
     wanted: Wanted,
-    /// Of the program in front.
     progress: Option<Progress>,
-    /// Of the terminal.
     scrolled: Scrolled,
-    /// What its bar says, if it's open.
     search: Option<Shown>,
-    /// Where the link under the mouse goes, and whether that's shown at the top.
+    /// The address of the link under the mouse, and whether it shows at the top.
     address: Option<(address::Shown, bool)>,
-    /// For a screen of its scale.
     look: Option<Look>,
     block_look: Option<block::Look>,
-    /// In the font and the size of the terminal, once there's something to write with it.
+    /// Made for the font and the size of the terminal, when it's first needed.
     strip_look: Option<strip::Look>,
-    /// How much room each window of the session takes in its row.
     lengths: Lengths,
-    /// What to paint, until something changes.
     drawn: Option<(Pose, Vec<Mark>)>,
-    /// The handle shows.
     near: bool,
     under: Under,
-    /// Where it is, and whether it's still in the window.
     mouse: LogicalPosition<f64>,
     inside: bool,
-    /// Where a button went down on the handle, over a tab. Nobody knows yet whether that's a click
-    /// for the tab.
+    /// Where a button went down on the handle, over a tab. It may still become a click on the tab.
     pressed: Option<LogicalPosition<f64>>,
     dragged: Option<Dragged>,
-    /// How many of its buttons went down on the terminal, which has the mouse until they're up.
+    /// How many buttons went down on the terminal. It has the mouse until all are up.
     lent: u8,
 }
 
@@ -155,7 +139,7 @@ impl Chrome {
         system::attributes(attributes).with_theme(Some(shade()))
     }
 
-    /// `take_drop` gets what is dragged into the window.
+    /// `take_drop` gets what is dropped into the window.
     pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + Send + 'static) -> Self {
         system::dress_new(&window, take_drop);
         Self {
@@ -191,32 +175,31 @@ impl Chrome {
         }
     }
 
-    /// Takes the colors that the settings have by now.
     pub fn dress(&mut self) {
         self.drawn = None;
-        self.strip_look = None; // the font may be another too
+        self.strip_look = None; // the font may have changed too
         self.window.set_theme(Some(shade()));
         system::dress(&self.window);
     }
 
-    /// Has the system forget what an input method was composing.
     pub fn stop_composing(&self) {
         system::stop_composing(&self.window);
     }
 
-    /// `asked` tells whether its user did what changed them. Returns whether the terminal has another room.
+    /// Takes the names of the tabs and panes. `asked` tells whether the user did something that changed them. Returns
+    /// whether the terminal has another size.
     pub fn name(&mut self, rows: Rows, asked: bool) -> bool {
         self.change(|still| still.set(rows, asked, Instant::now()))
     }
 
-    /// Changes what waited for the mouse to be still, if it is.
+    /// Applies a change that waited for the mouse to be still, if it is.
     pub fn settle(&mut self) -> bool {
         self.change(|still| {
             still.settle(Instant::now());
         })
     }
 
-    /// When there's something like that to change.
+    /// When such a change is due.
     pub fn due(&self) -> Option<Instant> {
         self.rows.due()
     }
@@ -232,7 +215,7 @@ impl Chrome {
         self.unsure |= self.target() != target;
         let shown = self.rows.shown();
         self.dragged = self.dragged.filter(|dragged| match dragged {
-            // One of them came or went, so the one that was being dragged may not be in front.
+            // A tab came or went, so the one that was dragged may not be in front.
             Dragged::Tab => shown.tabs.len() == before.tabs.len(),
             Dragged::Window(id, _) => shown.windows.iter().any(|window| window.id == *id),
         });
@@ -241,17 +224,17 @@ impl Chrome {
         self.room() != room
     }
 
-    /// Whether each of the two rows shows, which takes some from the terminal.
+    /// Whether the row of tabs and the row of panes show.
     const fn room(&self) -> [bool; 2] {
         [self.in_row() > 1, self.has_strip()]
     }
 
-    /// Whether the windows of the session have a row. The only one of a session that nobody named has none.
+    /// Whether the panes of the session have a row. The only pane of a session with no name has none.
     pub const fn has_strip(&self) -> bool {
         !self.rows.shown().windows.is_empty()
     }
 
-    /// Takes where the terminal is by now, and the size of its font, in pixels.
+    /// Takes the new layout, and the font size of the terminal, in pixels.
     pub fn surround(&mut self, layout: Layout, font_size: f32) {
         if font_size.total_cmp(&self.font_size).is_ne() {
             self.font_size = font_size;
@@ -264,15 +247,15 @@ impl Chrome {
         }
     }
 
-    /// Whether the terminal has the keyboard, which its border tells if it has one.
+    /// Tells it whether the terminal has the keyboard.
     pub fn light(&mut self, lit: bool) {
         if lit != self.lit {
             self.lit = lit;
-            self.drawn = None; // whoever says so paints too
+            self.drawn = None; // the caller paints
         }
     }
 
-    /// Where the panel is, if it shows, whether it floats over the terminal, and how much of the width is only its.
+    /// Where the panel is, if it shows, whether it's over the terminal, and how much of the width only the panel has.
     pub fn show_panel(&mut self, panel: Option<([i32; 4], bool)>, aside: u32) {
         if aside != self.aside {
             self.aside = aside;
@@ -281,12 +264,11 @@ impl Chrome {
         if panel != self.panel {
             self.panel = panel;
             self.window.request_redraw();
-            // The mouse may be over something else now, without having moved.
+            // Something else may be under the mouse now.
             self.approach(self.inside.then_some(self.mouse));
         }
     }
 
-    /// The width without the panel's part.
     fn width(&self) -> u32 {
         self.window.inner_size().width.saturating_sub(self.aside)
     }
@@ -310,16 +292,16 @@ impl Chrome {
     pub fn show_progress(&mut self, progress: Option<Progress>) {
         if progress != self.progress {
             self.progress = progress;
-            self.drawn = None; // whoever says so paints too
+            self.drawn = None; // the caller paints
         }
     }
 
-    /// At the end each line that's printed brings another, and nothing to draw.
+    /// At the end of the output each new line changes `above`, but there's nothing to draw.
     pub fn show_scrolled(&mut self, scrolled: Scrolled) {
         let before = self.thumb();
         self.scrolled = scrolled;
         if self.thumb() != before {
-            self.drawn = None; // whoever says so paints too
+            self.drawn = None; // the caller paints
         }
     }
 
@@ -337,7 +319,7 @@ impl Chrome {
         }
     }
 
-    /// Of the link under the mouse, if there's one. Never where the mouse is.
+    /// Shows the address of the link under the mouse, away from the mouse.
     pub fn show_address(&mut self, address: Option<&str>) {
         let [_, top, _, height] = self.layout.inside;
         let mouse = self.mouse.y * self.window.scale_factor();
@@ -350,38 +332,36 @@ impl Chrome {
         }
     }
 
-    /// Where the bar that looks for something goes: its corner and its size, in pixels.
+    /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
         search::area(self.layout.inside, self.scale())
     }
 
-    /// Shows the bar, or hides it. The window stays as large as it was, so the terminal changes.
+    /// Shows or hides the title bar. The size of the window stays, so the terminal's changes.
     pub fn toggle_bar(&mut self) {
-        // Full screen has no bar, and changing one that nobody sees would be a surprise later.
+        // In full screen there's no bar, and its user would only see the change much later.
         if !self.is_full_screen() && system::set_bar(&self.window, !self.bar) {
             self.bar = !self.bar;
             self.approach(None);
         }
     }
 
-    /// Whether its user changed that.
+    /// Whether its user has changed that.
     pub const fn has_other_bar(&self) -> bool {
         self.bar != system::BAR
     }
 
-    /// Shows the row of tabs, or hides it. The terminal has its room then.
     pub fn toggle_row(&mut self) {
         self.wanted = self.wanted.toggled(self.rows.shown().tabs.len());
         self.dragged = None; // the tab has nowhere to go now
         self.drawn = None;
     }
 
-    /// How many tabs the row has.
     pub const fn in_row(&self) -> usize {
         self.wanted.in_row(self.rows.shown().tabs.len())
     }
 
-    /// Looks at each event first, for what the mouse does to the handle and to the tabs.
+    /// Looks at each event first, and says whom it's for.
     pub fn touch(&mut self, event: &WindowEvent) -> Touch {
         if self.grip.touch(&self.window, event, self.bar || self.is_full_screen()) {
             return Touch::Taken;
@@ -390,7 +370,7 @@ impl Chrome {
             WindowEvent::CursorMoved { position, .. } => {
                 self.inside = true;
                 let mouse = position.to_logical(self.window.scale_factor());
-                // winit says where it is with each click too.
+                // winit also tells the place with each click.
                 if mouse != self.mouse {
                     self.unsure = false;
                     self.mouse = mouse;
@@ -430,7 +410,7 @@ impl Chrome {
         }
     }
 
-    /// Where something that's dragged goes, now that the mouse is there.
+    /// Where something that is dragged goes, with the mouse where it is now.
     fn pull(&self, dragged: Dragged) -> Touch {
         let x = self.mouse.x * self.window.scale_factor();
         let Rows { tabs, tab, windows, .. } = self.rows.shown();
@@ -442,7 +422,7 @@ impl Chrome {
             }
         };
         if targets.get(place).is_none_or(|target| target.id == own) {
-            return Touch::Taken; // it's there
+            return Touch::Taken; // it's there already
         }
         let left = targets.iter().map(|target| target.id).filter(|id| *id != own).take(place).collect();
         if dragged == Dragged::Tab { Touch::Move(left) } else { Touch::MoveWindow { window: own, left } }
@@ -457,7 +437,7 @@ impl Chrome {
         }
         let target = self.target().filter(|_| button == MouseButton::Left);
         if mem::take(&mut self.unsure) {
-            return Touch::Taken; // it was aimed at what was there before
+            return Touch::Taken; // it was meant for what was there before
         }
         match (self.under, target) {
             (Under::Terminal, _) => {
@@ -476,7 +456,7 @@ impl Chrome {
             }
             (Under::Search, _) => return Touch::Search,
             (Under::Tabs, None) | (Under::Windows | Under::Panel, _) => {}
-            // It may be a click for the tab.
+            // It may still become a click on the tab.
             (Under::Handle, Some(_)) if !self.grip.is_double_click() => self.pressed = Some(self.mouse),
             (Under::Handle, _) => self.grab(),
         }
@@ -492,7 +472,7 @@ impl Chrome {
         Strip { lengths: &self.lengths, right, at, cell, columns }
     }
 
-    /// The tab or the window under the mouse, as what a click there is.
+    /// What a click here would be, on a tab or a pane.
     fn target(&self) -> Option<Touch> {
         let at: [f64; 2] = self.mouse.to_physical::<f64>(self.window.scale_factor()).into();
         let Rows { tabs, windows, .. } = self.rows.shown();
@@ -501,16 +481,15 @@ impl Chrome {
         tab.or_else(|| self.strip().find(at).and_then(|index| id(windows, index)).map(Touch::Window))
     }
 
-    /// Turns what turns. False if nothing does.
+    /// Turns the signs of agents that work. False if there are none.
     pub fn turn(&mut self) -> bool {
         self.marks();
         let signs = [self.look.as_ref().map(|look| &look.signs), self.strip_look.as_ref().map(|look| &look.signs)];
         let Some((_, marks)) = &mut self.drawn else { return false };
-        // Each of them, though the first may be enough to know.
+        // `filter` and not `any`, so that all of them turn.
         signs.into_iter().flatten().filter(|signs| signs.turn(marks)).count() > 0
     }
 
-    /// What to paint over the terminal.
     pub fn marks(&mut self) -> &[Mark] {
         let row = self.row();
         let handle = self.near && !self.is_full_screen();
@@ -543,7 +522,7 @@ impl Chrome {
                 let look = self.block_look.insert(look.unwrap_or_else(|| block::Look::new(row.scale)));
                 marks.extend(look.border(area, block::edge(self.lit)));
             }
-            // It takes a moment to make, and a plain terminal needs none until somebody types Control B.
+            // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
                 let mut look = look.unwrap_or_else(|| strip::Look::new(self.font_size));
@@ -552,13 +531,13 @@ impl Chrome {
             }
             marks.extend(self.progress.map(|progress| line(progress, self.layout.top(row.scale), row.scale)));
             marks.extend(self.thumb());
-            // Without the row nobody would see its bell.
+            // Without the row, nobody would see the bell of a tab.
             let calls = self.wanted == Wanted::Hidden
                 && self.rows.shown().tabs.iter().any(|tab| tab.state.is_some_and(signs::State::calls));
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = if row.scale < 1.5 { 1 } else { 2 };
-                // Between the edge of the window and the tabs there's just the room for them.
+                // Between the edge of the window and the tabs there's hardly any room.
                 let drop = if row.tabs > 1 { scale / 2 } else { DROP * scale };
                 let color = if calls { settings::now().theme.colors.palette[3] } else { row::tint(0.7) };
                 marks.extend(dots([middle, drop], scale, color));
@@ -577,7 +556,7 @@ impl Chrome {
         self.window.fullscreen().is_some()
     }
 
-    /// `at` is where the mouse is, if it's in the window.
+    /// Takes the place of the mouse, if it's in the window.
     fn approach(&mut self, at: Option<LogicalPosition<f64>>) {
         let at = at.filter(|_| self.lent == 0);
         let target = at.and_then(|_| self.target());
@@ -621,7 +600,7 @@ impl Chrome {
         self.panel.is_some_and(|(area, _)| is_in(area, at.to_physical::<f64>(self.window.scale_factor()).into()))
     }
 
-    /// Moves the window, or does what a double click on a bar does on this machine.
+    /// Moves the window, or does what a double click on a title bar does on this machine.
     fn grab(&self) {
         if self.grip.is_double_click() {
             system::double_click_bar(&self.window);
@@ -637,13 +616,12 @@ impl Chrome {
     }
 }
 
-/// `area` is a corner and a size.
 fn is_in(area: [i32; 4], [x, y]: [f64; 2]) -> bool {
     let [left, top, width, height] = area.map(f64::from);
     (left..left + width).contains(&x) && (top..top + height).contains(&y)
 }
 
-/// For a title that can be read.
+/// The shade behind a title, so that it can be read.
 fn shade() -> Theme {
     if settings::now().theme.colors.is_light() { Theme::Light } else { Theme::Dark }
 }
@@ -656,9 +634,8 @@ fn is_on_handle(at: LogicalPosition<f64>, width: f64) -> bool {
     (0.0..HANDLE.height).contains(&at.y) && (at.x - width / 2.0).abs() < HANDLE.width / 2.0
 }
 
-/// Along the top of the terminal, as far as the program is, or a darker one all the way when it
-/// doesn't know. It stands still: one that moved would be drawn all the time that a program works, which costs more
-/// than most programs do.
+/// The progress of a program, along the top of the terminal, or a darker line all the way if the program doesn't know.
+/// It never moves, since an animation would be drawn all the time, which costs more than most programs do.
 fn line(Progress { state, percent }: Progress, [left, top, long]: [i32; 3], scale: f32) -> Mark {
     let Colors { palette: [_, red, _, yellow, blue, ..], background, .. } = settings::now().theme.colors;
     let color = match state {
@@ -672,9 +649,8 @@ fn line(Progress { state, percent }: Progress, [left, top, long]: [i32; 3], scal
     Mark { at: [left, top].map(|at| i16::try_from(at).unwrap_or(i16::MAX)), size, color, image: None }
 }
 
-/// Where the screen is in all that there is to see, at the right of the last column, where no letter goes. It's there only
-/// while that isn't the end, and nothing comes of a click on it. The terminal ends there at the right, begins at `top`, and has so
-/// many lines, each so high.
+/// Where the screen is in all that can be scrolled, to the right of the last column, or None at the end. It can't be
+/// clicked. `right` and `top` are those of the terminal, which has this many rows of this height.
 fn thumb(scrolled: Scrolled, [right, top]: [i32; 2], [rows, line]: [i32; 2], scale: f32) -> Option<Mark> {
     let whole = |length: f32| i64::from(row::whole(length * scale));
     let [top, rows, line] = [top, rows, line].map(i64::from);
@@ -690,7 +666,7 @@ fn thumb(scrolled: Scrolled, [right, top]: [i32; 2], [rows, line]: [i32; 2], sca
     })
 }
 
-/// These words in as few lines as they `fit` in. The last one that there's room for has all the rest.
+/// Breaks the text into as few lines as `fits` allows. If there are too many, the last one has all the rest.
 fn lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split_whitespace() {
@@ -706,7 +682,7 @@ fn lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     lines
 }
 
-/// A box with this text, in the middle of this corner and this size.
+/// A box with this text, in the middle of this area.
 fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
     let [padding, tall, step] = [PADDING, TALL, STEP_DOWN].map(|length| i32::from(row::whole(length * scale)));
     let most = room - 2 * padding;
@@ -726,7 +702,7 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mu
     marks
 }
 
-/// Each is a square without its corners: at this size, a circle.
+/// Each dot is a square without its corners, which looks round at this size.
 fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
     let size = DOT * scale.unsigned_abs();
     let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];

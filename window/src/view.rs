@@ -1,5 +1,4 @@
-//! A window of a session, as the app sees it: its pane in the list, and the link to its server while it's
-//! awake.
+//! A pane as the app sees it: its entry in the list, and the link to its server while it's awake.
 
 use std::{
     cell::Cell,
@@ -33,16 +32,16 @@ use crate::{
     typed::Typed,
 };
 
-/// Until the program gives a title.
+/// Shown until the program sets a title.
 pub const NAME: &str = "Sofya";
-/// Those that have windows of their own, or something at the other side that may. `sofya` takes no keys: a command
-/// of it is over by the time that a server says so, and Control B is for the tab that it changed.
+/// Programs with windows of their own, or that lead to a machine where one may run. `sofya` isn't here since it takes
+/// no keys: a command of it is over before a server could tell, and Control B is then for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
 
-/// It takes a picture from the clipboard with Control V. On Linux its file has only its version for a name: see `is_version`.
+/// Takes a picture from the clipboard with Control V. On Linux its file has a version for a name: see `is_version`.
 const TAKES_PICTURES: &str = "claude";
-/// What may be in front with it and never has the keyboard: whatever started it, and what it starts. Anything else may be the
-/// editor that it opens with Control G, where Control V is for something else.
+/// Processes that may be in the same group and never have the keyboard: what started it, and what it starts. Any other
+/// may be the editor that it opens with Control G, where Control V does something else.
 const BESIDE_IT: [&str; 16] = [
     "bash",
     "bun",
@@ -62,100 +61,95 @@ const BESIDE_IT: [&str; 16] = [
     "zsh",
 ];
 
-/// What a window has that is on another machine.
 struct There {
-    /// What that one is called.
     host: String,
-    /// With a link to it here or without one.
+    /// Whether there's a link to it or not.
     awake: bool,
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct View {
-    /// As the list says.
     pub pane: Pane,
-    /// Of its link. No other link ever has it: what the one before was told may still be on its way.
+    /// The number of its link, which is never used again, since news of an older link may still be on their way.
     pub id: u64,
     /// None while it sleeps.
     link: Option<Link>,
-    /// What came last.
     frame: Shared,
-    /// Where the next frame comes, when the last one is from before the link was cut and still shows.
+    /// Where the first frame of a new link goes, while the last one of the old link still shows.
     next: Option<Shared>,
-    /// The one that it's attached with, while it shows.
+    /// The size that it's attached with, while it shows.
     grid: Option<Size>,
     status: Option<Status>,
-    /// Its server had its time to say that, and didn't.
+    /// The server didn't say in time how its shell is.
     is_mute: bool,
-    /// Since when its server owes it a frame, or a way in. None for one on another machine, where the way takes its time.
+    /// Since when its server owes a frame, or a connection. None on another machine, where that takes its time.
     owed: Option<Instant>,
-    /// The same for one on another machine, as long as the way there seems open. It says nothing of whether that sleeps.
+    /// The same for another machine, while the way there seems open. This doesn't tell whether the pane sleeps.
     awaited: Option<Instant>,
-    /// Its server is there, as far as anyone knows, and there's no way to it.
+    /// Its server seems to be there, but can't be reached.
     is_unreached: bool,
-    /// Because this program or the machine had no files or memory left, if that's why. It may in a moment.
+    /// What this program or the machine has run out of, such as files or memory, if that's why. That may pass in a
+    /// moment.
     short: Option<String>,
-    /// Its server has only just started, with no command: until that says what runs there it's a shell.
+    /// Its server has just started, with no command. Until it says what runs, that's taken for a shell.
     begins: bool,
-    /// Whether a program has the alternate screen. None while nobody knows, or if its server is of a build that
-    /// can't tell.
+    /// Whether a program has the alternate screen. None while that isn't known, or if the server is too old to tell.
     pub alternate: Option<bool>,
-    /// When its shell ended while it showed, and which one that was.
+    /// When its shell ended while it showed, and the process of that shell.
     left: Option<(Instant, Option<u32>)>,
-    /// Another app shows it, or another host.
+    /// Another app or host shows it.
     taken: bool,
-    /// The way to its machine is gone, and it may go on there. What ssh said, if anything.
+    /// The connection to its machine was lost, and the shell may go on there. Has what ssh said, if anything.
     cut: Option<String>,
-    /// How many times that happened with nothing new to show in between.
+    /// How often that happened in a row, with nothing new to show in between.
     cuts: u32,
-    /// The server heard what was said by this link, up to when `ask` last asked.
+    /// The server has answered over this link since `ask` last asked.
     pub hears: bool,
-    /// Since when it owes what was selected, and what the last command printed, to who wants to copy it.
+    /// Since when the server owes the selection, and the output of the last command, to somebody who wants to copy it.
     pub owes_selected: Option<Instant>,
-    /// How many answers about links are on their way, and which of them, from 1, comes right after what was selected.
+    /// How many answers about links are on their way, and which of them, from 1, comes right after the selection.
     finds: Cell<usize>,
     after_selected: usize,
     pub owes_output: Option<Instant>,
-    /// When something was last pasted.
     pasted: Cell<Option<Instant>>,
-    /// None if it's here.
+    /// None if it's on this machine.
     there: Option<There>,
-    /// Where the ssh in front goes, as far as anyone knows.
+    /// The host of the ssh in front, if it's known.
     goes_to: Option<String>,
-    /// Why there's no link, when it isn't that it sleeps.
+    /// Why there's no link, unless it's only because the pane sleeps.
     trouble: Option<String>,
-    /// The title as the program gave it, and as it can be shown.
+    /// The title from the program, and the part of it that can be shown.
     said: String,
     title: String,
-    /// What was asked for in it and takes its time, in the words to say meanwhile.
+    /// What to say while something that was asked for in it is on its way.
     pub awaits: Option<String>,
-    /// It rang, or printed something, since somebody was there.
+    /// The bell rang, or something was printed, since somebody was there.
     pub rang: bool,
     pub printed: bool,
     pub limiter: Limiter,
-    /// While its bar is open.
+    /// While the search bar is open.
     pub search: Option<Search>,
-    /// What its user typed here.
     typed: Typed,
-    /// How many lines in sight said that there's no `sofya` when they typed it, until the shell answers.
+    /// How many lines in view said that there's no `sofya` when its user typed that, until the shell answers.
     refusals: Option<usize>,
 }
 
-/// The process that has the keyboard in this window, by what its server said. None on another machine.
+/// The process in front, as its server says. None on another machine.
 fn front_of(status: Option<&Status>, pane: u32) -> Option<u32> {
     sofya_kernel::foreground(status.filter(|_| machine_of(pane).is_none())?.shell?)
 }
 
-/// How long to wait for a server to say how its shell is, while nothing else is drawn. It takes a few
-/// milliseconds.
+/// How long to wait for a server to say how its shell is. Nothing is drawn meanwhile, but it takes a few milliseconds.
 const MOMENT: Duration = Duration::from_millis(100);
-/// How long a server may owe something before its user has to know. A program that draws may have it keep a frame for a second.
+/// How long a server may owe something before its user is told. A program may hold a frame back for a second.
 pub const SILENCE: Duration = Duration::from_millis(1500);
-/// How long one whose shell ended has to get another, to go on as if nothing had happened: past this somebody woke it.
+/// How long to wait for a new shell after one has ended, as after a respawn. A shell that comes later was woken by
+/// somebody.
 const BACK: Duration = Duration::from_secs(5);
-/// There's no link that far, and the answer says so.
+/// No link is there, so the answer says so.
 const NO_LINK: Request = Request::Find([u16::MAX; 2]);
-/// How many times in a row a way may end before anything came by it. Another try is for its user to ask for then.
+/// How many times in a row a connection may end before anything came through. After that its user has to ask for the
+/// next try.
 const CUTS: u32 = 3;
 
 impl View {
@@ -200,7 +194,7 @@ impl View {
         }
     }
 
-    /// Takes note of what its user types here, before it goes to the program.
+    /// Notes what its user types here, before the program gets it.
     pub fn note_typed(&mut self, request: &Request) {
         let (status, pane) = (self.status.as_ref(), self.pane.number);
         if self.typed.note(request, Instant::now(), || front_of(status, pane)) {
@@ -208,12 +202,12 @@ impl View {
         }
     }
 
-    /// Whether they have just typed `sofya` here, and sent that line: see `typed.rs`.
+    /// Whether they have just typed `sofya` and Enter here: see `typed.rs`.
     pub fn was_asked(&self) -> bool {
         self.typed.named(Instant::now(), self.front())
     }
 
-    /// Whether they are in the middle of a line here, or of anything else that they type.
+    /// Whether they are in the middle of a line, or of anything else that they type.
     pub const fn is_typed_in(&self) -> bool {
         self.typed.goes_on()
     }
@@ -222,17 +216,15 @@ impl View {
         self.link.is_some() || self.is_unreached || self.there.as_ref().is_some_and(|there| there.awake)
     }
 
-    /// The same, and nothing keeps this app from it.
     pub fn is_reached(&self) -> bool {
         self.is_awake() && !self.is_unreached
     }
 
-    /// Whether what this link brings is for it.
     pub const fn hears(&self, link: u64) -> bool {
         self.link.is_some() && self.id == link
     }
 
-    /// What its machine is called. None if it's this one.
+    /// The name of its machine. None if it's this one.
     pub fn host(&self) -> Option<&str> {
         self.there.as_ref().map(|there| there.host.as_str())
     }
@@ -250,7 +242,8 @@ impl View {
         }
     }
 
-    /// Whether they typed `sofya` in an ssh, and the shell there has just said that it knows of none: once for each time. Only an ssh of this machine says where it goes.
+    /// Whether they typed `sofya` in an ssh, and the shell there has just said that it doesn't know it. True once for
+    /// each time. Only for an ssh of this machine, since only that tells where it goes.
     pub fn misses_sofya(&mut self) -> Option<Missing> {
         let before = self.refusals?;
         if self.there.is_some() || self.program() != Some("ssh") || self.alternate == Some(true) {
@@ -261,20 +254,19 @@ impl View {
         self.was_asked().then_some(missing)
     }
 
-    /// Pastes what its user was asked about.
     pub fn paste_anyway(&mut self, text: String) {
         let request = Request::PasteAnyway(text);
         self.note_typed(&request);
         self.send(&request);
     }
 
-    /// Whether something was pasted here since then, or at that moment.
+    /// Whether something was pasted here at that moment or later.
     pub fn was_pasted_since(&self, then: Instant) -> bool {
         self.pasted.get().is_some_and(|pasted| pasted >= then)
     }
 
-    /// Takes up a link to its server, if it's awake and has none. Shows nothing yet. On another machine only what somebody
-    /// goes to has one, and the machine says how the others are.
+    /// Connects to its server, if it's awake and has no link, without showing it. On another machine only a pane that
+    /// somebody goes to has a link, and the machine tells how the others are.
     pub fn find(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
         if machine_of(self.pane.number).is_some() {
             return self.follow(list, tell);
@@ -293,7 +285,7 @@ impl View {
             (self.owed, self.is_unreached, self.short) = (None, false, None); // it sleeps
             return Ok(());
         };
-        // The frame from before was of another shell, or of another link's pictures.
+        // The old frame is of another shell, or has pictures of another link.
         if self.cut.take().is_some() {
             self.next = Some(frame);
         } else {
@@ -307,7 +299,7 @@ impl View {
         Ok(())
     }
 
-    /// Takes what its machine says of it, and is back where it was as soon as there's a way again.
+    /// Takes what its machine says of it, and connects again as soon as there's a way.
     fn follow(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) -> Outcome<()> {
         let known = list.known(self.pane.number).unwrap_or_default();
         self.there = Some(There { host: known.host, awake: known.awake });
@@ -315,20 +307,20 @@ impl View {
         if let Some(status) = known.status.filter(|_| self.link.is_none()) {
             self.note(status);
         }
-        // One that never answered has nobody to tell it that its way is gone: a machine that hangs closes nothing.
+        // If it never answered, nothing tells that its connection is gone: a machine that hangs closes nothing.
         if known.trouble.is_some() && self.is_unanswered() {
             self.lose_way(String::new());
         }
         match (known.trouble, &mut self.cut) {
             (_, None) => {}
             (Some(said), Some(cut)) => (*cut, self.cuts) = (said, 0),
-            (None, Some(_)) if !known.awake => self.end(None), // it went to sleep meanwhile
+            (None, Some(_)) if !known.awake => self.end(None), // it fell asleep meanwhile
             (None, Some(cut)) if self.cuts > CUTS => {
                 let why = mem::take(cut);
                 self.end(Some(format!("the way there ends as soon as it begins: {why}")));
             }
             (None, Some(_)) => {
-                // Whoever isn't there any more has no use for a link.
+                // Nobody shows it, so it needs no link.
                 let Some(grid) = self.grid else {
                     self.cut = None;
                     return Ok(());
@@ -340,7 +332,8 @@ impl View {
         Ok(())
     }
 
-    /// The same as `find` for who goes there, and starts a server if there's none. What goes wrong is for its user to read.
+    /// The same as `find` for somebody who goes there: also starts a server if there's none. If that fails, its user
+    /// can read why.
     pub fn wake(&mut self, list: &Shells, tell: impl Fn(u64, News) + Send + 'static) {
         let started = if self.link.is_some() { Ok(()) } else { list.start(&self.pane) };
         (self.trouble, self.cuts) = (None, 0);
@@ -355,8 +348,8 @@ impl View {
         }
     }
 
-    /// Its server may be there all the same. Whether that one lets nobody in, or there's nothing left here to go there with, it
-    /// may be another way in a moment.
+    /// Notes that its server can't be reached. If the server is there and accepts nobody, or this program has run out
+    /// of something, that may pass in a moment.
     fn note_unreached(&mut self, is_there: bool, error: &(dyn Error + 'static)) {
         let error = error.downcast_ref::<io::Error>();
         self.is_unreached = is_there;
@@ -365,12 +358,12 @@ impl View {
         self.owed = (is_late && self.is_unreached).then(|| self.owed.unwrap_or_else(Instant::now));
     }
 
-    /// What there was no more of, if that's why nothing goes to its server.
+    /// What the system has run out of, if that's why its server can't be reached.
     pub fn shortage(&self) -> Option<&str> {
         self.short.as_deref()
     }
 
-    /// Whether its server is there and there's no way in, or wasn't until now.
+    /// Whether its server is there and can't be reached, or couldn't until now.
     pub const fn is_late(&self) -> bool {
         self.grid.is_none() && self.owed.is_some()
     }
@@ -385,19 +378,19 @@ impl View {
         self.awaited.is_some()
     }
 
-    /// The same, for longer than a machine takes that is well.
+    /// The same, for longer than a machine in good health takes.
     fn is_unanswered(&self) -> bool {
         self.awaited.is_some_and(|since| since.elapsed() >= SILENCE)
     }
 
-    /// The way to its machine is gone. What it showed stays, and what's typed meanwhile goes nowhere.
+    /// The connection to its machine was lost. What it showed stays, and what is typed goes nowhere.
     pub fn lose_way(&mut self, said: String) {
         self.awaited = None;
         (self.link, self.next, self.cut) = (None, None, Some(said));
         self.cuts += 1;
     }
 
-    /// The first frame of a link takes the place of what showed until then.
+    /// The first frame of a new link takes the place of the old one.
     pub fn renew(&mut self) {
         (self.cuts, self.owed, self.awaited) = (0, None, None);
         if let Some(next) = self.next.take() {
@@ -405,8 +398,8 @@ impl View {
         }
     }
 
-    /// Finds how the shell is, if this doesn't know yet, for who shows it: what was typed meanwhile comes next, and Control B
-    /// may be for a tmux there. When nobody has heard of it its server is asked, once.
+    /// Finds out how the shell is, if that isn't known yet, before what was typed meanwhile is handled: Control B may
+    /// be for a tmux there. Asks its server once, if need be.
     pub fn learn(&mut self, list: &Shells) {
         if self.link.is_none() || self.status.is_some() {
             return;
@@ -420,10 +413,10 @@ impl View {
         }
     }
 
-    /// Shows it with so many cells, from now on, or again with other colors.
+    /// Shows it with this size, or again with other colors.
     pub fn attach(&mut self, grid: Size) {
         let Some(link) = &self.link else {
-            // As soon as there's a way it does.
+            // Without a connection, this happens as soon as there's one.
             self.grid = self.cut.as_ref().map(|_| grid);
             return;
         };
@@ -443,7 +436,7 @@ impl View {
         }
     }
 
-    /// Tells the program how many cells it has, if it shows and doesn't know.
+    /// Tells the program its size, if it shows and has another one.
     pub fn fit(&mut self, grid: Size) {
         if self.grid.is_some_and(|before| before != grid) {
             self.grid = Some(grid);
@@ -456,7 +449,7 @@ impl View {
         (self.grid, self.taken, self.owed, self.awaited) = (None, true, None, None);
     }
 
-    /// Its server left, and not by what somebody did here. It may have another in a moment, as after `sofya respawn-window`.
+    /// Its server left, and nobody here asked for that. Another may start in a moment, as after `sofya respawn-window`.
     pub fn end_for_now(&mut self, trouble: Option<String>) {
         let shell = self.status.as_ref().and_then(|status| status.shell);
         let left = self.grid.map(|_| (Instant::now(), shell));
@@ -464,7 +457,7 @@ impl View {
         self.left = left;
     }
 
-    /// Its server is gone. That it slept, or why else, can be read there.
+    /// Its server is gone. Shows that it sleeps, or what the trouble is.
     pub fn end(&mut self, trouble: Option<String>) {
         (self.link, self.next, self.cut) = (None, None, None);
         if let Some(there) = &mut self.there {
@@ -477,23 +470,23 @@ impl View {
         self.frame = Shared::default();
     }
 
-    /// Its shell has just ended, and it's too soon to say that it sleeps. An Enter wakes it already.
+    /// Its shell has just ended, so it's too soon to say that it sleeps. An Enter already wakes it.
     pub fn may_be_back(&self) -> bool {
         self.link.is_none() && self.left.is_some_and(|(left, _)| left.elapsed() < SILENCE)
     }
 
-    /// Whether it has another shell already, which is to show where the one before did.
+    /// Whether it already has another shell, which should show in its place.
     pub fn is_back(&self) -> bool {
         let Some((_, before)) = self.left.filter(|(left, _)| left.elapsed() < BACK) else { return false };
         if self.there.is_none() {
             return self.link.is_some();
         }
-        // What its machine said last may be from before.
+        // The last status from its machine may be of the shell before.
         let status = self.status.as_ref().filter(|status| self.is_awake() && !status.shown);
         status.and_then(|status| status.shell).zip(before).is_some_and(|(shell, before)| shell != before)
     }
 
-    /// What to say over it, when it isn't a shell to type in.
+    /// What to say over it when there's no shell to type in.
     pub fn notice(&self) -> Option<String> {
         if let Some(said) = &self.cut {
             let why = if said.is_empty() { "" } else { " · " };
@@ -510,13 +503,13 @@ impl View {
         }
         let unreached = || self.is_unreached.then(|| "it runs, and can't be shown: Enter tries again".into());
         let asleep = || (self.link.is_none() && !self.may_be_back()).then(|| "asleep, Enter wakes it".into());
-        // Its shell may be another since it was taken, as after a respawn there.
+        // It may have another shell since it was taken, as after a respawn.
         let is_elsewhere = self.taken || self.link.is_some();
         let taken = || is_elsewhere.then(|| "open in another window, Enter brings it back".into());
         self.trouble.clone().or_else(taken).or_else(unreached).or_else(asleep)
     }
 
-    /// What to say while its server owes a frame for too long. What's typed goes there all the same.
+    /// What to say when its server owes a frame for too long. What is typed still goes there.
     pub fn silence(&self) -> Option<String> {
         if let Some(host) = self.host().filter(|_| self.is_unanswered()) {
             return Some(format!("waiting for {host}"));
@@ -525,17 +518,16 @@ impl View {
         is_long.then(|| "not answering, and gets what you type once it does".into())
     }
 
-    /// What it shows is from before another window took it, or from before the way to it was gone.
+    /// What it shows is from before another window took it, or its connection was lost.
     pub const fn is_past(&self) -> bool {
         self.taken || self.cut.is_some()
     }
 
-    /// Another window has it, such as `sofya attach` in some terminal: what's typed in its shell isn't typed here.
+    /// Another window has it, such as `sofya attach` in some terminal, so what is typed in its shell isn't typed here.
     pub fn is_elsewhere(&self) -> bool {
         self.taken || self.grid.is_none() && self.status.as_ref().is_some_and(|status| status.shown)
     }
 
-    /// Hears how the shell is.
     pub fn note(&mut self, status: Status) {
         if self.grid.is_none() {
             (self.printed, self.rang) = (status.printed, self.rang || status.rang);
@@ -546,11 +538,11 @@ impl View {
             && let Some(front) = self.front()
         {
             let arguments = sofya_kernel::arguments(front).unwrap_or_default();
-            self.goes_to = host(&arguments).map(Into::into); // of one on another machine that one tells
+            self.goes_to = host(&arguments).map(Into::into); // another machine tells this itself
         }
     }
 
-    /// Whether the last frame came with another title.
+    /// Whether the last frame has another title than the one before.
     pub fn takes_title(&mut self) -> bool {
         let title = self.frame().title.clone();
         self.set_title(&title)
@@ -565,17 +557,15 @@ impl View {
         new
     }
 
-    /// The program's. None if it gave none.
     pub fn own_title(&self) -> Option<&str> {
         (!self.title.is_empty()).then_some(self.title.as_str())
     }
 
-    /// What runs in front, by the name of its file. None while nobody knows.
     pub fn program(&self) -> Option<&str> {
         self.status.as_ref()?.programs.first().map(String::as_str)
     }
 
-    /// The host where the ssh in front goes, or the one that starts when it wakes.
+    /// The host of the ssh in front, or of the one that starts when it wakes.
     pub fn goes_to(&self) -> Option<&str> {
         match self.program() {
             Some("ssh") => self.goes_to.as_deref(),
@@ -584,12 +574,12 @@ impl View {
         }
     }
 
-    /// Whether Claude Code is there, by itself or in front of what it started.
+    /// Whether Claude Code is in front, alone or with what it started.
     pub fn runs_claude(&self) -> bool {
         self.status.as_ref().is_some_and(|status| status.programs.iter().any(|program| is_claude(program)))
     }
 
-    /// Whether what runs there is on another machine and would look for a picture in the clipboard of that one, with Control V.
+    /// Whether the program in front is on another machine, and would look for a picture in the clipboard of that one.
     pub fn seeks_pictures_there(&self) -> bool {
         let takes = |program: &&String| is_claude(program);
         let is_beside = |program: &String| BESIDE_IT.contains(&program.as_str()) || program.starts_with("python");
@@ -598,18 +588,20 @@ impl View {
         self.there.is_some() && !it.is_empty() && others.into_iter().all(is_beside)
     }
 
-    /// Whether its server tells an output from all that was done in an ssh. On another machine the way there knows.
+    /// Whether its server can tell the output of a command from a whole ssh session. On another machine, the connection
+    /// to it knows.
     pub fn knows_outputs(&self) -> bool {
         self.link.as_ref().is_some_and(|link| link.version >= OUTPUTS)
     }
 
-    /// Asks its server for an answer, since the way there may be gone with nobody to say so. Until it comes `way` is shut.
+    /// Asks its server for an answer, since a lost connection may not be noticed. Until the answer comes, `way` is
+    /// shut.
     pub fn ask(&mut self) {
         self.hears = false;
         self.send(&NO_LINK);
     }
 
-    /// Asks for what is selected. If nothing is, no answer comes but the one to what is asked after it.
+    /// Asks for the selection. If there's none, only the answer to the request right after it comes.
     pub fn ask_selected(&mut self) {
         self.owes_selected = Some(Instant::now());
         self.send(&Request::Copy);
@@ -617,18 +609,19 @@ impl View {
         self.after_selected = self.finds.get();
     }
 
-    /// Hears an answer about a link. False if it's the one that `ask_selected` wanted, which says nothing of the mouse.
+    /// Takes an answer about a link. False if it's the one that `ask_selected` asked for, which has nothing to do with
+    /// the mouse.
     pub fn hears_of_link(&mut self) -> bool {
         self.finds.update(|finds| finds.saturating_sub(1));
         let is_ours = self.after_selected == 1;
         self.after_selected = self.after_selected.saturating_sub(1);
         if is_ours {
-            self.owes_selected = None; // nothing was selected
+            self.owes_selected = None;
         }
         !is_ours
     }
 
-    /// Whether what's typed gets to the program there.
+    /// Whether what is typed gets to the program there.
     pub fn way(&self) -> Way {
         match self.link {
             Some(_) if self.hears => Way::Open,
@@ -637,52 +630,50 @@ impl View {
         }
     }
 
-    /// The process of that.
     pub fn front(&self) -> Option<u32> {
-        // The number that it has on another machine is of something else here.
+        // The process number of another machine means nothing here.
         front_of(self.status.as_ref(), self.pane.number)
     }
 
-    /// Whether what runs there may have windows of its own, here or on another machine.
     pub fn may_have_its_own_windows(&self) -> bool {
         self.fronts(|_| true)
     }
 
-    /// Whether a program that has no windows of its own has the whole screen, such as an editor. Nothing here tells what its user is
-    /// in the middle of there: an Enter may only begin another line.
+    /// Whether a program with no windows of its own has the whole screen, such as an editor. Nothing here tells what
+    /// its user is doing there: an Enter may only begin another line.
     pub fn is_whole(&self) -> bool {
         self.alternate == Some(true) && !self.may_have_its_own_windows()
     }
 
-    /// Whether Control B is for what runs there. An ssh alone may only show a shell: what has windows at the other side
-    /// takes the alternate screen, and so does an editor, which nothing here tells from a tmux. The client of mosh
-    /// takes it by itself, whatever is there.
+    /// Whether Control B is for the program there. An ssh may only lead to a shell. If it has the alternate screen,
+    /// there's a tmux or an editor on the other side, and nothing here tells which. The client of mosh always has that
+    /// screen.
     pub fn takes_control_b(&self) -> bool {
         let is_whole = || self.alternate.unwrap_or_else(|| self.there.is_none());
         self.fronts(|program| program != "ssh" || is_whole())
     }
 
-    /// Whether one of `WITH_THEIR_OWN` that is so runs there. Nobody knows before the server says it, and it may be, unless it
-    /// has only just begun. On another machine that takes longer, and until then it's taken for a shell.
+    /// Whether a program of `WITH_THEIR_OWN` that `is_so` is in front. Until the server says what runs, it may be,
+    /// unless the server has just started. Another machine takes longer to say, so there it's taken for a shell until
+    /// then.
     fn fronts(&self, is_so: impl Fn(&str) -> bool) -> bool {
         let own = |program: &String| WITH_THEIR_OWN.contains(&program.as_str()) && is_so(program);
         let is_there = |status: &Status| status.programs.iter().any(own);
         self.link.is_some() && self.status.as_ref().map_or_else(|| self.there.is_none() && !self.begins, is_there)
     }
 
-    /// Where its shell is, as far as anyone knows.
     pub fn folder(&self) -> Option<PathBuf> {
         let now = self.status.as_ref().and_then(|status| status.folder.clone()).map(PathBuf::from);
         now.or_else(|| self.pane.folder.clone())
     }
 
-    /// What happened since somebody was there. How its agent is, is for the app to say.
+    /// What happened since somebody was there. How its agent is, the app has to say.
     pub fn state(&self) -> Option<State> {
         let rang = self.rang.then_some(State::Rang);
         rang.or_else(|| (self.printed && self.is_awake()).then_some(State::Printed))
     }
 
-    /// What it is in the row of its session.
+    /// How it looks in the row of its session.
     pub fn target(&self) -> Target {
         Target {
             id: self.pane.number.into(),
@@ -692,12 +683,12 @@ impl View {
         }
     }
 
-    /// Its own name, or what runs there.
     pub fn label(&self) -> String {
         if self.pane.name.is_empty() { self.what_runs() } else { self.pane.name.clone() }
     }
 
-    /// The program in front, or the one that starts when it wakes. An ssh with the host where it goes: that's where its user is.
+    /// The program in front, or the one that starts when it wakes. For an ssh it has the host, since that's where its
+    /// user is.
     pub fn what_runs(&self) -> String {
         if let Some(host) = self.goes_to() {
             return format!("ssh {host}");
@@ -705,7 +696,8 @@ impl View {
         self.program().map_or_else(|| self.pane.wakes_with(), readable)
     }
 
-    /// What there is to tell it by when nobody gave a name to it or to its session. The folder isn't where the user of an ssh is.
+    /// What to call it when neither it nor its session has a name. For an ssh the folder isn't used, since its user
+    /// isn't there.
     pub fn place(&self) -> String {
         let folder =
             self.folder().filter(|_| self.goes_to().is_none()).map(|folder| format!(" · {}", last_name(&folder)));
@@ -728,17 +720,15 @@ fn is_claude(program: &str) -> bool {
     program == TAKES_PICTURES || is_version(program)
 }
 
-/// As `2.1.358`.
 fn is_version(name: &str) -> bool {
     name.contains('.') && name.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// Of a folder, as a prompt that has no room for the rest.
 fn last_name(folder: &Path) -> String {
     if env::home_dir().is_some_and(|home| home == folder) {
         return "~".into();
     }
-    readable(&folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy()) // the root has none
+    readable(&folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy()) // the root has no name
 }
 
 #[cfg(test)]
@@ -756,7 +746,7 @@ mod tests {
 
     const GRID: Size = Size { cols: 80, rows: 24, cell: [10, 20] };
 
-    /// A view that is awake, the server's end of its link, and what it's told.
+    /// A view that is awake, the server's end of its link, and the news that it gets.
     fn open() -> (View, UnixStream, mpsc::Receiver<News>) {
         let mut view = View::new(Pane { folder: Some("/me/notes".into()), ..Pane::default() });
         let (stream, server) = sofya_kernel::pair().unwrap();
@@ -851,14 +841,14 @@ mod tests {
             (&["screen"], always),
             (&["mosh-client"], always),
             (&["ssh"], whole),
-            (&["sh", "ssh"], whole), // a script that goes somewhere
+            (&["sh", "ssh"], whole), // a script that runs an ssh
             (&["sshd"], never),
-            (&["sofya", "sofya-server"], never), // what was typed to come here, as it was then
+            (&["sofya", "sofya-server"], never), // the `sofya` that was typed to come here
             (&[], never),
         ] {
             let programs = programs.iter().copied().map(String::from).collect();
             view.note(Status { programs, ..Status::default() });
-            // The first is all that a server from an older build says.
+            // None is what an older server says.
             for (alternate, own) in [None, Some(false), Some(true)].into_iter().zip(own) {
                 view.alternate = alternate;
                 assert_eq!(view.takes_control_b(), own, "{:?}, {alternate:?}", view.status);
@@ -905,7 +895,7 @@ mod tests {
         assert!(!view.seeks_pictures_there(), "nobody knows");
     }
 
-    /// The way to a server that listens and never answers, with as much of a list as it takes.
+    /// A server that listens and never answers, and a list with its pane.
     fn hang(name: &str) -> (Shells, UnixListener) {
         let list = List::at(&env::temp_dir().join(format!("sofya-{name}-{}", std::process::id()))).unwrap();
         let place = list.place(1);

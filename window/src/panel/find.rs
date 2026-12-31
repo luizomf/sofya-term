@@ -1,47 +1,41 @@
-//! What a search finds in a row of the panel: the letters of each word in order, whatever comes between them,
-//! as fzf does. But a row has many names in it, and all the letters of a word are in one of them, or `dot` would be in
-//! any `hugo:1 term`.
+//! Finds a search in a row of the panel: the letters of each word in order, with anything between them, as fzf does.
+//! But a row has several names, and all letters of a word have to be in one of them, or `dot` would match any `hugo:1
+//! term`.
 //!
-//! fzf gives points to each letter. Here a match is only of one kind or another, for many to do equally well: among those,
-//! the ones that are awake and were used last come first.
+//! fzf gives points to each letter. Here a match only has a rank, so that many are equally good, and among those the
+//! panes that are awake and were used last come first.
 
 use std::ops::Range;
 
-/// How well a row matches, the best first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
-    /// The session's name starts with it.
     Start,
-    /// A word starts with it, in any name.
     Word,
-    /// It's in the session's name.
     Session,
-    /// It's anywhere else.
     Together,
-    /// Its letters are there, with others between them, and the first one starts a word.
+    /// Its letters have others between them, and the first one starts a word.
     Spread,
-    /// The same, from the middle of a word.
+    /// The same, but the first one is in the middle of a word.
     Scattered,
-    /// Some of it is nowhere but in the folder of the window.
+    /// Some of it is only in the folder of the pane.
     Folder,
 }
 
-/// For the best to come first: the rank of the word that matches worst, then for all of them together how badly
-/// they do, and how many letters come between theirs.
+/// Sorts matches: the rank of the word that matches worst, and then, for all words together, how bad their ranks are
+/// and how many letters are between theirs.
 pub type Order = (Rank, [usize; 2]);
 
-/// Where a search was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Match {
     pub order: Order,
-    /// The places of its letters, in characters and in order.
     pub hits: Vec<usize>,
 }
 
-/// Looks for each word of `query` in `text`, which has a name in each line. The first characters, `session` of them, are the
-/// session's name, with its machine in another line if it's far, and the window's number comes after a colon. None if any
-/// of them isn't there. Beside another word a number is that of the window, if it has that one: `notes 1` isn't about the
-/// `1` in the name of a machine.
+/// Looks for each word of `query` in `text`, which has one name in each line. None if one of the words isn't there.
+///
+/// The first `session` characters are the name of the session. The number of the pane comes after it and a colon. A
+/// number beside another word means that number, if the pane has it: `notes 1` isn't about a `1` in the name of a
+/// machine.
 pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     let text: Vec<_> = text.chars().map(small).collect();
     let mut found = Match { order: (Rank::Start, [0; 2]), hits: vec![] };
@@ -65,15 +59,15 @@ pub fn find(query: &str, text: &str, session: usize) -> Option<Match> {
     Some(found)
 }
 
-/// Where the number of a window is, after its session's name and a colon. Empty if it has none.
+/// Where the number of the pane is. Empty if it has none.
 fn number(text: &[char], session: usize) -> Range<usize> {
     let rest = text.get(session + 1..).unwrap_or_default();
     let long = rest.iter().position(|one| !one.is_ascii_digit()).unwrap_or(rest.len());
     session + 1..session + 1 + long
 }
 
-/// A word that is about the number too, as `gar2` and `garden:2`: the letters are in the name of the session or of its
-/// machine, and the number begins with the digits.
+/// Matches a word that ends with the number, such as `gar2` or `garden:2`: its letters are in the name of the session
+/// or of its machine, and its digits begin the number.
 fn with_number(word: &[char], text: &[char], session: usize, number: &Range<usize>) -> Option<Found> {
     let digits = word.iter().rev().take_while(|one| one.is_ascii_digit()).count();
     let (letters, digits) = word.split_at(word.len() - digits);
@@ -86,9 +80,9 @@ fn with_number(word: &[char], text: &[char], session: usize, number: &Range<usiz
     Some((rank.max(Rank::Word), between, places))
 }
 
-/// The same as `find`, where that found nothing, with the folder of a window to look in too: a word that isn't in `text` has
-/// to be in `folder` with nothing between its letters, or it would be in nearly any. The places in the folder come
-/// after the match, and of two that would do it's the one nearer to its end.
+/// The same as `find`, for when that found nothing, but it also looks in the folder of the pane. A word that isn't in
+/// `text` has to be in `folder` in one piece, or it would match nearly any. If it's there twice, the last one counts.
+/// The places in the folder come after the match.
 pub fn find_with_folder(query: &str, text: &str, session: usize, folder: &str) -> Option<(Match, Vec<usize>)> {
     let folder: Vec<_> = folder.chars().map(small).collect();
     let mut found = Match { order: (Rank::Folder, [0; 2]), hits: vec![] };
@@ -109,7 +103,8 @@ pub fn find_with_folder(query: &str, text: &str, session: usize, folder: &str) -
     Some((found, in_folder))
 }
 
-/// Whether each word of this name was typed whole. `docs garden` has all of `garden-docs`, and only a part of `garden-docs2`.
+/// Whether each word of this name was typed in full. `docs garden` has all of `garden-docs`, and only a part of
+/// `garden-docs2`.
 pub fn has_all_of(query: &str, name: &str) -> bool {
     let words = |text: &str| -> Vec<String> {
         let words = text.split(|one: char| !one.is_alphanumeric()).filter(|word| !word.is_empty());
@@ -119,15 +114,16 @@ pub fn has_all_of(query: &str, name: &str) -> bool {
     !named.is_empty() && named.iter().all(|word| typed.contains(word))
 }
 
-/// One character for each, so that places stay what they are.
+/// Lowercase, but always one character for one, so that places stay right.
 fn small(character: char) -> char {
     character.to_lowercase().next().unwrap_or(character)
 }
 
-/// How well a word matches, how many letters come between its own, and where these are: the best comes first.
+/// How well a word matches, how many other letters are between its own, and where its own are. The smallest is the
+/// best.
 type Found = (Rank, usize, Vec<usize>);
 
-/// The best place for the word in one of the names of this part of the text: the first of those that do as well.
+/// The best place for the word in one of the names of this part of the text. Of equal ones, the first.
 fn closest(word: &[char], text: &[char], part: Range<usize>) -> Option<Found> {
     let (last, others) = word.split_last()?;
     let back_from = |end: usize| {
@@ -212,7 +208,7 @@ mod tests {
         assert_eq!(hits("ab", "aab:1\nab"), [6, 7], "but the start of a word before it");
         assert_eq!(hits("é2", "CAFÉ:2\nx"), [3, 5], "by characters, not bytes");
         assert_eq!(hits("co de", "a:1\ncode"), [4, 5, 6, 7]);
-        // The capital of this one is longer than itself.
+        // In lowercase this letter has two characters.
         assert_eq!(hits("x", "İİ:1\nx"), [5]);
     }
 }

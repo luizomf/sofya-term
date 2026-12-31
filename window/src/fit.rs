@@ -4,7 +4,7 @@
 //! Translated from Ghostty 1.4.0's `font/Glyph.zig` and `font/Metrics.zig`. Copyright (c) 2024
 //! Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
-/// What a font says about itself, in pixels, with up as positive.
+/// What a font says of itself, in pixels, with up as positive.
 #[derive(Clone, Copy, Debug)]
 pub struct Design {
     pub advance: f64,
@@ -13,24 +13,24 @@ pub struct Design {
     pub descent: f64,
     pub gap: f64,
     pub cap_height: f64,
-    /// Where the top of the line is, and how thick it is.
+    /// The top of the line, and its thickness.
     pub underline: [f64; 2],
     pub strikethrough: [f64; 2],
 }
 
-/// The grid that comes out of it, in pixels.
+/// The grid for that font, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub cell: [u16; 2],
     /// From the bottom of the cell.
     pub baseline: f64,
-    /// From the top of the cell to the top of the line, and how thick it is.
+    /// From the top of the cell to the top of the line, and its thickness.
     pub underline: [u16; 2],
     pub strikethrough: [u16; 2],
-    /// The cell before it was rounded to whole pixels, and how far up its bottom is.
+    /// The size of the cell before rounding, and how far up its bottom is.
     face: [f64; 2],
     face_y: f64,
-    /// How tall an icon in a single cell may be.
+    /// The height that an icon may have in a single cell.
     single_icon: f64,
     cap_height: f64,
 }
@@ -43,7 +43,7 @@ impl Metrics {
         let wanted = gap / 2.0 - descent;
         let baseline = (wanted - (cell_height - height) / 2.0).round();
         let line = |[top, thickness]: [f64; 2]| {
-            // A font may say anything, and two of them have to fit.
+            // A font may say anything, but two lines have to fit into the cell.
             let thickness = thickness.ceil().min((cell_height / 2.0).floor()).max(1.0);
             [pixels((cell_height - baseline - top).round()), pixels(thickness)]
         };
@@ -59,14 +59,14 @@ impl Metrics {
         }
     }
 
-    /// Where a capital starts and ends, from the top of its cell.
+    /// The top and the bottom of a capital, from the top of its cell.
     #[expect(clippy::cast_possible_truncation, reason = "a cell is a few dozen pixels")]
     pub fn capital(&self) -> [i32; 2] {
         let bottom = f64::from(self.cell[1]) - self.baseline;
         [bottom - self.cap_height, bottom].map(|at| at.round() as i32)
     }
 
-    /// Where a glyph goes when it sits in the middle of a cell that was rounded.
+    /// How far to move a glyph to center it in a cell that was rounded.
     pub fn centering(&self) -> f64 {
         let shift = (f64::from(self.cell[0]) - self.face[0]) / 2.0;
         if shift < 0.0 { shift.fract() } else { shift }
@@ -89,45 +89,40 @@ pub struct Area {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sizing {
-    /// Smaller if it doesn't fit.
     Fit,
-    /// As large as fits.
     Cover,
     /// Smaller if it doesn't fit, and at least as large as one cell allows.
     FitCover1,
-    /// The size of the cell, whatever that does to its proportions.
     Stretch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
-    /// Where the font put it, if that's inside.
+    /// Where the font puts it, if that's inside of the cell.
     Keep,
     Start,
     End,
     Center,
-    /// In the center of the first cell, even with two to use.
     Center1,
 }
 
-/// How a glyph adapts to its cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
     pub sizing: Sizing,
     pub align: [Align; 2],
     /// Left, right, top and bottom, as fractions of a cell.
     pub pad: [f64; 4],
-    /// Which part it is of the group of glyphs that has to scale together: width, height, x, y.
+    /// Its part of a group of glyphs that has to scale together: width, height, x and y.
     pub part: [f64; 4],
-    /// Width over height, at most.
+    /// The most width for its height.
     pub ratio: f64,
     pub cells: u8,
-    /// Its height is that of an icon, which in a single cell is less than the cell's.
+    /// It has the height of an icon, which is lower in a single cell.
     pub icon: bool,
 }
 
 impl Fit {
-    /// Symbols that nobody has a better rule for.
+    /// For symbols with no rule of their own.
     pub const SYMBOL: Self = Self {
         sizing: Sizing::Fit,
         align: [Align::Keep; 2],
@@ -140,7 +135,6 @@ impl Fit {
     pub const EMOJI: Self =
         Self { sizing: Sizing::Cover, align: [Align::Center; 2], pad: [0.025, 0.025, 0.0, 0.0], ..Self::SYMBOL };
 
-    /// Where `glyph` goes when there are `cells` cells for it.
     pub fn place(&self, glyph: Area, metrics: &Metrics, cells: u8) -> Area {
         let mut fit = *self;
         let mut metrics = *metrics;
@@ -150,7 +144,7 @@ impl Fit {
             metrics.face = metrics.cell.map(f64::from);
             metrics.face_y = 0.0;
             fit.pad = self.pad.map(|pad| pad.max(0.0));
-            // A font this wide never needs the second one.
+            // In a font this wide, nothing needs a second cell.
             if metrics.face[0] > 0.9 * metrics.face[1] {
                 cells = 1;
             }
@@ -181,7 +175,7 @@ impl Fit {
         let end = last(cells);
         let center = f64::midpoint(start, if self.align[0] == Align::Center1 { last(1) } else { end });
         group.x = match self.align[0] {
-            // Too wide even so: it starts at the start.
+            // If it's still too wide, it begins at the left.
             Align::Keep => group.x.min(end).max(start),
             Align::End => end.max(start),
             Align::Center | Align::Center1 => center.max(start),
@@ -195,7 +189,7 @@ impl Fit {
         }
     }
 
-    /// How much wider and taller.
+    /// How much to scale the width and the height.
     fn scale(&self, group: Area, metrics: &Metrics, cells: u8) -> [f64; 2] {
         let [left, right, top, bottom] = self.pad;
         let height = if self.icon && cells == 1 { metrics.single_icon } else { metrics.face[1] };
@@ -204,7 +198,7 @@ impl Fit {
         let both = across.min(up);
         let [across, up] = match self.sizing {
             Sizing::Fit => [both.min(1.0); 2],
-            // With two cells to use it's still no larger than with one.
+            // Even with two cells, it isn't enlarged more than one allows.
             Sizing::FitCover1 if cells > 1 && both > 1.0 => [self.scale(group, metrics, 1)[1].max(1.0); 2],
             Sizing::Cover | Sizing::FitCover1 => [both; 2],
             Sizing::Stretch => [across, up],

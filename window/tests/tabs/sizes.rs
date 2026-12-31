@@ -1,5 +1,3 @@
-//! How large the letters of a new window are.
-
 use std::fs;
 
 use super::{App, far::until};
@@ -10,7 +8,7 @@ fn a_new_window_has_the_letters_of_the_one_where_it_was_asked_for() {
     app.until_list("one to begin with", &[1]);
     app.press("45 n", "command");
     app.until_list("another", &[1, 2]);
-    app.say("focus"); // back in the first
+    app.say("focus"); // the first one
     for _ in 0..8 {
         app.press("24 =", "command");
     }
@@ -33,7 +31,7 @@ fn a_new_window_has_the_letters_of_the_one_where_it_was_asked_for() {
     assert_eq!(format!("{lines} {columns}\n"), second, "and the app of the next test has none of it");
 }
 
-/// The screen is that of whoever runs this, and only that it's smaller than the first window is known here.
+/// The screen is that of whoever runs this. All that is known is that it's smaller than the first window.
 #[test]
 fn a_new_window_beside_one_that_fills_the_screen_is_smaller_and_in_a_place_of_its_own() {
     let mut app = App::open("fills");

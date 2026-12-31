@@ -1,4 +1,4 @@
-//! Whoever leaves a window, by whatever way, is where they were before it, and not in what happens to be beside it.
+//! Whoever leaves a pane, in whatever way, goes back to where they were before it, and not to what is beside it.
 
 use super::*;
 

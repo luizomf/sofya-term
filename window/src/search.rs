@@ -1,6 +1,5 @@
-//! The bar to look for something, over the upper right corner of the terminal as in Ghostty: what's
-//! typed there, what that does to the window of the session that it looks in, and what to paint. The server does
-//! the looking. What `naming.rs` and the panel have for typing is the same `Search`.
+//! The search bar, over the upper right corner of the terminal as in Ghostty: its text, what each key does, and what to
+//! paint. The server does the searching. `naming.rs` and the panel use the same `Search` as their text field.
 
 use sofya_wire::{Frame, Matches, Request, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -12,33 +11,29 @@ use crate::{
     view::View,
 };
 
-/// In logical pixels: the bar, how far it is from the edges, and what's around its text.
+/// In logical pixels: the size of the bar, the distance to the edges, and the space around its text.
 const WIDTH: f32 = 280.0;
 const HEIGHT: f32 = 28.0;
 const MARGIN: f32 = 8.0;
 const PADDING: f32 = 10.0;
-/// In characters.
 const LONGEST: usize = 256;
 
-/// How much of the text's color there is in the bar, and in what's there besides the text.
+/// How much of the text's color goes into the bar, and into what is beside the text.
 const BAR: f32 = 0.21;
 const FAINT: f32 = 0.6;
 
-/// What's in the bar of a tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Search {
     text: String,
-    /// It has the keyboard, and not the terminal.
+    /// The field has the keyboard.
     pub typing: bool,
-    /// All of the text is selected: the next letter takes its place.
+    /// All of the text is selected, so the next letter replaces it.
     all: bool,
 }
 
-/// What a key in the bar asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Nothing,
-    /// To look for the text as it is now.
     Search,
     Seek(Seek),
     Close,
@@ -49,24 +44,21 @@ impl Search {
         &self.text
     }
 
-    /// The next letter takes the place of the text.
     pub const fn is_selected(&self) -> bool {
         self.all
     }
 
-    /// Takes the keyboard, with what was there ready to be typed over.
     pub const fn focus(&mut self) {
         (self.typing, self.all) = (true, true);
     }
 
-    /// Puts this in the place of what is there.
     pub fn set(&mut self, text: &str) {
         self.text.clear();
         self.insert(text);
         self.focus();
     }
 
-    /// Types this, or pastes it: as much of it as is in one line.
+    /// Inserts typed or pasted text, up to its first line break.
     pub fn insert(&mut self, text: &str) {
         if std::mem::take(&mut self.all) {
             self.text.clear();
@@ -76,7 +68,6 @@ impl Search {
         self.text.extend(line.chars().filter(|character| !character.is_control()).take(room));
     }
 
-    /// `typed` is what the key types.
     pub fn press(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) -> Wanted {
         match key {
             Key::Named(NamedKey::Escape) => return Wanted::Close,
@@ -106,25 +97,23 @@ impl Search {
     }
 }
 
-/// Each window of a session has a bar of its own.
+/// Each pane has a bar of its own.
 impl View {
-    /// The bar has the keyboard.
     pub fn is_searching(&self) -> bool {
         self.search.as_ref().is_some_and(|search| search.typing)
     }
 
-    /// Opens the bar, with what was there if it's open, and gives it the keyboard.
+    /// Opens the bar, or goes back to it with its text, and gives it the keyboard.
     pub fn open_search(&mut self) {
         self.search.get_or_insert_default().focus();
     }
 
-    /// Opens it with this in it.
     pub fn search_for(&mut self, text: &str) {
         self.search.get_or_insert_default().set(text);
         self.look();
     }
 
-    /// Gives the keyboard to the bar, if there's one, or back to the terminal.
+    /// Gives the keyboard to the bar, if it's open, or back to the terminal.
     pub const fn type_in_search(&mut self, typing: bool) {
         let Some(search) = self.search.as_mut() else { return };
         if typing {
@@ -141,7 +130,6 @@ impl View {
         }
     }
 
-    /// `typed` is what the key types.
     pub fn press_in_search(&mut self, key: &Key, typed: Option<&str>, modifiers: ModifiersState) {
         let Some(search) = &mut self.search else { return };
         match search.press(key, typed, modifiers) {
@@ -152,7 +140,6 @@ impl View {
         }
     }
 
-    /// Has the server look for what's in the bar.
     fn look(&self) {
         if let Some(search) = &self.search {
             self.send(&Request::Search(search.text().into()));
@@ -165,17 +152,15 @@ impl View {
         }
     }
 
-    /// What the bar says, if it's open.
     pub fn shown_search(&self, composing: &str) -> Option<Shown> {
         let search = self.search.as_ref()?;
         Some(Shown::new(search, if search.typing { composing } else { "" }, &self.frame()))
     }
 }
 
-/// What the bar says with no text in it, when it looks for something.
+/// Shown while the bar is empty.
 const HINT: &str = "Search";
 
-/// What the bar says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     text: String,
@@ -186,7 +171,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// `composing` is what an input method has yet to finish.
+    /// `composing` is what an input method hasn't finished yet.
     pub fn new(search: &Search, composing: &str, frame: &Frame) -> Self {
         let count = frame.matches.as_ref().map(|&Matches { total, current, looking, .. }| {
             if looking && total == 0 {
@@ -203,14 +188,14 @@ impl Shown {
         }
     }
 
-    /// The same bar, to give something a name. `hint` is the one that it has with nothing there, and `what`
-    /// says whose it is, or what's wrong.
+    /// The bar while it takes a name. `hint` shows while it's empty, and `what` tells what is being named, or what is
+    /// wrong with the name.
     pub fn naming(field: &Search, composing: &str, hint: &str, what: &str) -> Self {
         let text = format!("{}{composing}", field.text);
         Self { text, hint: hint.into(), count: what.into(), caret: true, all: field.all && composing.is_empty() }
     }
 
-    /// `area` is the bar's.
+    /// `area` is that of the bar.
     pub fn marks(&self, area: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
         let [left, top, width, height] = area;
         let theme = &settings::now().theme;
@@ -244,7 +229,7 @@ impl Shown {
     }
 }
 
-/// Where the bar goes in a terminal that has this corner and this size: its own corner and size, in pixels.
+/// The corner and the size of the bar, in a terminal with this corner and size, in pixels.
 pub fn area([left, top, room, _]: [i32; 4], scale: f32) -> [i32; 4] {
     let [width, height, margin] = [WIDTH, HEIGHT, MARGIN].map(|length| i32::from(whole(length * scale)));
     let width = width.min(room - 2 * margin).max(0);

@@ -1,8 +1,8 @@
-//! The way to a shell on another machine: an ssh that runs `sofya relay` there. To the app it's a socket like that of a
-//! server here, and it may write to it before there's anybody at the other end.
+//! The connection to a shell on another machine: an ssh that runs `sofya relay` there. To the app it's a socket like
+//! that of a local server, and it can write to it before the other end is ready.
 //!
-//! What's between the two says in which version to talk, which only the other machine knows, and that a screen arrived:
-//! an ssh and a network keep megabytes of them on their way, all old by the time that they come.
+//! The code in between says which version to speak, which only the other machine knows. It also reports the screens
+//! that arrived, since ssh and the network could otherwise hold megabytes of old ones.
 
 use std::{
     io::{self, Read, Write},
@@ -25,22 +25,22 @@ use sofya_wire::{IMAGES, Inbox, OUTPUTS, Reply, Request, pack, shared};
 use super::{Pace, There};
 use crate::link::OLDER;
 
-/// For a whole screen at once, in bytes, as the server has.
+/// Room for a whole screen, in bytes, as in the server.
 const ROOM: usize = 1 << 18;
-/// Of a message. More than this is no message.
+/// The longest message, in bytes.
 const LONGEST: usize = 64 << 20;
-/// Of pictures that no screen shows yet, in bytes: what a server keeps for both of its own.
+/// The most bytes of pictures that no screen shows yet: what a server keeps for both of its screens.
 const MOST_PIXELS: usize = 2 * IMAGES;
-/// How many messages pass in a second, not counting the pieces of a picture, which are no event for the app. A server has a
-/// screen every 8 ms at most, some 125 in a second, and little else to say.
+/// The most messages in a second, without the pieces of pictures, which cause no event in the app. A server sends some
+/// 125 screens in a second at most, and little else.
 const MOST_MESSAGES: u32 = 500;
-/// Of a message that is neither a screen, nor a picture, nor a text that the app asked for, in bytes: a title, a notice or a
-/// link is a line or two, and each of them waits in the app for its turn.
+/// The longest message that isn't a screen, a picture or a text that the app asked for, in bytes. Titles, notifications
+/// and links are short, and each waits in the app for its turn.
 const LONGEST_NEWS: usize = 1 << 16;
 
-/// Of what an ssh says of what went wrong, in bytes.
+/// How much to read of what an ssh says when it fails, in bytes.
 const LONGEST_WORDS: u64 = 1 << 20;
-/// Of its last line, as it's shown, in letters.
+/// The longest last line of that to show, in letters.
 const LONGEST_LINE: usize = 500;
 
 enum Kind {
@@ -56,7 +56,7 @@ enum Kind {
     None,
 }
 
-/// What the first byte of a message says that it is, in the order of `Reply`, which never changes.
+/// The kind of each message, by its first byte, in the order of `Reply`, which never changes.
 const KINDS: [Kind; 23] = [
     Kind::Other, // Refused
     Kind::Screen,
@@ -70,7 +70,7 @@ const KINDS: [Kind; 23] = [
     Kind::Other, // Bell
     Kind::Other, // Notice
     Kind::Other, // Alternate
-    // What the commands hear.
+    // The answers to commands.
     Kind::None,
     Kind::None,
     Kind::Output, // Failed
@@ -79,42 +79,41 @@ const KINDS: [Kind; 23] = [
     Kind::None,
     Kind::Asks,
     Kind::Other, // Scrolled
-    Kind::None,  // Reported, for the commands too
-    Kind::None,  // Doing, the same
-    Kind::None,  // Past, too
+    Kind::None,  // Reported
+    Kind::None,  // Doing
+    Kind::None,  // Past
 ];
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;
-/// What a shell says for a program that isn't there.
+/// The exit code of a shell that found no such command.
 pub const NOT_FOUND: i32 = 127;
 
-/// How it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The shell there is over, or sleeps.
+    /// The shell there has ended, or sleeps.
     Over,
-    /// It may go on there, and there's no way to it. What ssh said, if anything.
+    /// The connection was lost, and the shell may go on. Has what ssh said, if anything.
     Cut(String),
-    /// There's a way, and it's of no use.
+    /// The connection works, but what is there is of no use.
     Refused(String),
 }
 
-/// The end that the app has.
+/// The app's end.
 pub struct Pipe {
     pub stream: UnixStream,
-    /// Comes after the stream is over.
+    /// Comes after the end of the stream.
     pub verdict: Receiver<Verdict>,
 }
 
-/// Runs this, which is expected to get to the machine with this id.
+/// Runs this command, which should reach the machine with this id.
 pub fn open(There { ssh, id, host }: There) -> io::Result<Pipe> {
     let (stream, app) = sofya_kernel::pair()?;
-    let _ = set_socket_send_buffer_size(&app, ROOM); // or it's only slower
+    let _ = set_socket_send_buffer_size(&app, ROOM); // if this fails, it's only slower
     let (tell, verdict) = mpsc::channel();
     thread::Builder::new().name("pipe".into()).spawn(move || {
         let ended = carry(ssh, &app, &id, &host);
         let _ = app.shutdown(Shutdown::Both); // it fails when the app has closed it
-        // What went wrong is at this side, and the shell goes on there.
+        // The problem is on this side, and the shell there goes on.
         let _ = tell.send(ended.unwrap_or_else(|error| Verdict::Cut(error.to_string())));
     })?;
     Ok(Pipe { stream, verdict })
@@ -125,7 +124,7 @@ fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result
     let _ = set_socket_send_buffer_size(&near, ROOM);
     ssh.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far)).stderr(Stdio::piped());
     let mut child = sofya_kernel::start(&mut ssh)?;
-    drop(ssh); // it has the other end, and nobody would notice when the child is gone
+    drop(ssh); // it has a copy of the other end, and would hide that the child is gone
     let Ok(Greeting { machine, versions }) = hear(&mut near) else { return Ok(verdict(&mut child, host)) };
     let version = shared(&versions).filter(|_| machine == id);
     let Some(version) = version else {
@@ -134,12 +133,12 @@ fn carry(mut ssh: Command, app: &UnixStream, id: &str, host: &str) -> io::Result
         let why = if machine == id { "the Sofya there is of another version" } else { "that's another machine now" };
         return Ok(Verdict::Refused(format!("{host}: {why}")));
     };
-    // Both ways may have something to say to the app.
+    // Both directions may have something to say to the app.
     let (to, out, guard) = (Mutex::new(near.try_clone()?), Mutex::new(app.try_clone()?), Mutex::default());
     app.set_read_timeout(Some(BEAT))?;
     thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = send(app, [&to, &out], &guard, version); // it fails when the other side is gone, which the other way tells
+            let _ = send(app, [&to, &out], &guard, version); // an error means that the other side is gone, and the other direction notices too
             let _ = near.shutdown(Shutdown::Write);
         });
         let _ = receive(&near, [&to, &out], &guard); // the same, or the app has closed it
@@ -155,18 +154,17 @@ fn write(to: &Mutex<UnixStream>, messages: &[impl Serialize]) -> io::Result<()> 
     to.lock().unwrap_or_else(PoisonError::into_inner).write_all(&bytes)
 }
 
-/// What the app asked for. A server here is trusted, and one far away may be anybody's: it gets no more here than a program that
-/// runs in an ssh, whose words pass by a server of this machine.
+/// Checks what comes from the other machine against what the app asked for. A server on this machine is trusted, but
+/// another machine may have been taken over. It can do no more here than a program that runs in an ssh.
 #[derive(Debug, Default)]
 struct Guard {
-    /// The window shows it.
     is_shown: bool,
-    /// Answers to these are on their way.
+    /// How many answers to these are on their way.
     copies: u32,
     pastes: u32,
     selected: u32,
     outputs: u32,
-    /// Of pictures, in bytes, since the last screen.
+    /// Bytes of pictures since the last screen.
     pixels: usize,
 }
 
@@ -183,7 +181,7 @@ impl Guard {
         }
     }
 
-    /// Whether this may pass.
+    /// Whether this message may pass.
     fn takes(&mut self, message: &[u8]) -> io::Result<bool> {
         let asked = |count: &mut u32| {
             let is_asked = *count > 0;
@@ -208,12 +206,12 @@ impl Guard {
             Some(Kind::Output) => asked(&mut self.outputs),
             Some(Kind::Other) => message.len() <= LONGEST_NEWS,
             Some(Kind::Asks) => self.is_shown && message.len() <= LONGEST_NEWS,
-            Some(Kind::None) | None => false, // the app has no use for the rest
+            Some(Kind::None) | None => false, // the app has no use for it
         })
     }
 }
 
-/// Until the app has no more to say. What its server is too old for gets its answer here, by `out`.
+/// Until the app hangs up. Requests that the server is too old for are answered here, to `out`.
 fn send(
     mut app: &UnixStream,
     [to, out]: [&Mutex<UnixStream>; 2],
@@ -223,7 +221,7 @@ fn send(
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
-            // `Seen` has to come before the first screen is asked for.
+            // `Seen` has to come before the first request for a screen.
             Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen])?,
             Some(Request::Capture(_)) if version < OUTPUTS => write(out, &[Reply::Failed(OLDER.into())])?,
             Some(request) => {
@@ -233,7 +231,7 @@ fn send(
             None => match inbox.fill(&mut app) {
                 Ok(true) => {}
                 Ok(false) => return Ok(()),
-                // Whoever is there has to know that there's somebody here, and one of these too many changes nothing.
+                // Shows the other side that somebody is still here. One `Seen` too many changes nothing.
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => write(to, &[Request::Seen])?,
                 Err(error) => return Err(error),
             },
@@ -241,7 +239,7 @@ fn send(
     }
 }
 
-/// Until the server hangs up, or the way to it is gone. The messages pass as they are.
+/// Until the server hangs up, or the connection is lost. The messages pass unchanged.
 fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mutex<Guard>) -> io::Result<()> {
     let mut message = vec![];
     let mut pace = Pace::new(MOST_MESSAGES);
@@ -263,14 +261,15 @@ fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mu
         if body.first() == Some(&SCREEN) {
             write(to, &[Request::Seen])?;
         }
-        // The app does something for each, whichever tab shows, and would do nothing else.
+        // The app does some work for each message, even of a tab in the background, so a flood would keep it from
+        // anything else.
         if body.first() != Some(&PIXELS) {
             pace.wait();
         }
     }
 }
 
-/// By how the ssh left, once it does.
+/// Decides by the exit code of the ssh.
 fn verdict(child: &mut Child, host: &str) -> Verdict {
     let said = last_words(child);
     match child.wait().map(|status| status.code()) {
@@ -280,7 +279,7 @@ fn verdict(child: &mut Child, host: &str) -> Verdict {
     }
 }
 
-/// Why there's no use in a way that is there.
+/// Why a machine that can be reached is of no use.
 pub fn refusal(code: i32, said: &str, host: &str) -> String {
     match said {
         _ if code == NOT_FOUND => format!("there's no Sofya on {host}"),
@@ -289,12 +288,12 @@ pub fn refusal(code: i32, said: &str, host: &str) -> String {
     }
 }
 
-/// The last line that it said, once it says no more, and with nothing in it that a terminal obeys: it may go to the one where
-/// somebody typed `sofya --host`. Of one that never ends it's the last of the beginning.
+/// The last line that the ssh printed, without control characters, since it may go to the terminal where somebody typed
+/// `sofya --host`. If it never stops printing, that's the last line of the beginning.
 pub fn last_words(child: &mut Child) -> String {
     let mut said = vec![];
     if let Some(mut errors) = child.stderr.take() {
-        let _ = errors.by_ref().take(LONGEST_WORDS).read_to_end(&mut said); // what came before that counts
+        let _ = errors.by_ref().take(LONGEST_WORDS).read_to_end(&mut said); // what came before an error still counts
     }
     let said = String::from_utf8_lossy(&said);
     let last = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or_default();
@@ -315,7 +314,7 @@ mod tests {
 
     #[test]
     fn an_ssh_that_never_stops_saying_what_is_wrong_takes_no_more_room_than_it_may() {
-        let floods = "echo first >&2; exec yes no >&2"; // which ends once nobody reads it
+        let floods = "echo first >&2; exec yes no >&2"; // `yes` ends once nobody reads it
         let mut child = sofya_kernel::start(Command::new("sh").args(["-c", floods]).stderr(Stdio::piped())).unwrap();
         assert!("no".starts_with(&last_words(&mut child)), "the last of them may be cut");
         child.wait().unwrap();
@@ -333,11 +332,11 @@ mod tests {
         child.wait().unwrap();
     }
 
-    /// Or a new one works in the tabs of this machine alone, and nothing says why.
+    /// Otherwise a new message wouldn't work for other machines, and nothing would say why.
     #[test]
     fn each_message_that_there_is_was_thought_of_here() {
         let is_one = |number: usize| {
-            let mut bytes = [&64_u32.to_le_bytes()[..], &[0; 64]].concat(); // zeros are something to any of them
+            let mut bytes = [&64_u32.to_le_bytes()[..], &[0; 64]].concat(); // zeros are valid for all of them
             bytes[4] = number.try_into().unwrap();
             let mut inbox = Inbox::default();
             inbox.fill(&mut bytes.as_slice()).unwrap();

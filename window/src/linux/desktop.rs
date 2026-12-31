@@ -1,5 +1,5 @@
-//! What the desktop does when it's asked by D-Bus: notifications, a file shown in its folder, and word of when the
-//! machine wakes. A thread of its own hears the answers.
+//! What the desktop does over D-Bus: it shows notifications, shows a file in its folder, and tells when the machine
+//! wakes. The answers come on a thread of their own.
 
 use std::{
     collections::HashMap,
@@ -22,19 +22,19 @@ const NOTICES: [&str; 3] =
     ["org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications"];
 const FILES: [&str; 3] =
     ["org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1"];
-/// Of KDE: it knows when its user is on their way out.
+/// KDE's session manager, which knows when its user is logging out.
 const SESSION: [&str; 3] = ["org.kde.ksmserver", "/KSMServer", "org.kde.KSMServerInterface"];
 const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-/// In milliseconds: nobody waits for these, and one that hangs would keep a thread.
+/// In milliseconds. Nobody waits for these calls, but one that hangs would keep a thread.
 const PATIENCE: i32 = 5000;
 /// The same for `SESSION`, which every window that closes waits for.
 const HURRY: i32 = 1000;
-/// What a click on a notification does, by the name that the desktop gives it.
+/// The name of the action of a click on a notification.
 const CLICK: &str = "default";
 const CLICKED: &str = "ActionInvoked";
 
-/// The number that the desktop gave to the last notification of each pane, and whose each is.
+/// The number of the last notification of each sender, as the desktop gave it.
 static SAID: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Mutex::default);
 type Tell = Box<dyn Fn(String) + Send + Sync>;
 static TELL: OnceLock<Tell> = OnceLock::new();
@@ -43,7 +43,7 @@ fn said() -> MutexGuard<'static, HashMap<String, u32>> {
     SAID.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Without this the program would end with the bus.
+/// By default the program would exit when the bus goes away.
 fn connect(bus: BusType) -> Result<DBusConnection, Error> {
     let bus = gio::bus_get_sync(bus, Cancellable::NONE)?;
     bus.set_exit_on_close(false);
@@ -56,19 +56,20 @@ fn call(
     method: &str,
     with: &Variant,
 ) -> Result<Variant, Error> {
-    // The bus may start the others for this, as many desktops have it do with what shows notifications.
+    // The bus may start the service for this one. On many desktops that's how the program that shows notifications
+    // starts.
     let (flags, patience) =
         if name == SESSION[0] { (DBusCallFlags::NO_AUTO_START, HURRY) } else { (DBusCallFlags::NONE, PATIENCE) };
     let nobody = Cancellable::NONE;
     bus.call_sync(Some(name), path, interface, method, Some(with), None, flags, patience, nobody)
 }
 
-/// Shows a notification, in place of what the same one sent before, and without a sound unless it's `loud`. A desktop
-/// with nothing for that shows none.
+/// Shows a notification, in place of the last one of the same sender. It only makes a sound if it's `loud`. On a
+/// desktop without notifications nothing happens.
 pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool) {
     let text: Vec<_> = [subtitle, body].into_iter().filter(|part| !part.is_empty()).map(plain).collect();
     let (sender, title, text) = (sender.to_owned(), title.to_owned(), text.join("\n"));
-    // The desktop may be slow to answer, and the windows go on.
+    // The desktop may answer slowly, and the windows shouldn't wait.
     thread::spawn(move || {
         if let Err(error) = send(&sender, &title, &text, loud) {
             eprintln!("what {sender} said is not shown: {}", error.message());
@@ -89,20 +90,20 @@ fn send(sender: &str, title: &str, text: &str, loud: bool) -> Result<(), Error> 
     Ok(())
 }
 
-/// The desktop takes some marks in a text for its own, and what a program says has none.
+/// Escapes the text, since the desktop would take some of it for markup.
 fn plain(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// Sets the handler of clicks: `tell` hears who sent each notification that the user clicks on.
+/// Sets the handler of clicks on notifications. `tell` gets the sender.
 pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     if TELL.set(Box::new(tell)).is_err() {
         return;
     }
-    // The first brings the desktop's word that a window may come to the front, and only then the other comes.
+    // The first signal brings the token that lets a window come to the front, and the second one is the click.
     hear(BusType::Session, NOTICES, &["ActivationToken", CLICKED], |signal, with| {
         let Some((number, said_with)) = with.get::<(u32, String)>() else { return };
-        // Every program hears of every click.
+        // Every program gets the clicks of all.
         let sender = said().iter().find(|(_, one)| **one == number).map(|(sender, _)| sender.clone());
         let Some((tell, sender)) = TELL.get().zip(sender) else { return };
         if signal == CLICKED {
@@ -113,7 +114,7 @@ pub fn when_clicked(tell: impl Fn(String) + Send + Sync + 'static) {
     });
 }
 
-/// How long nobody has touched this machine, as the desktop tells the system. No time at all if it doesn't.
+/// How long nobody has touched this machine, as the desktop tells the system. 0 if it doesn't.
 pub fn untouched() -> Duration {
     let ask = |what: &str| {
         let bus = connect(BusType::System).ok()?;
@@ -130,23 +131,23 @@ pub fn untouched() -> Duration {
     now.zip(since).map_or(Duration::ZERO, |(now, since)| now.saturating_sub(since))
 }
 
-/// Whether windows close because the desktop does: at a logout KDE closes each, as if its user had. Others only leave.
+/// Whether windows close because the user logs out. KDE closes each one as if its user had done that. Other desktops
+/// just end the program.
 pub fn desktop_ends() -> bool {
     let ask = || call(&connect(BusType::Session).ok()?, SESSION, "isShuttingDown", &().to_variant()).ok();
     ask().and_then(|answer| answer.get()) == Some((true,))
 }
 
-/// Sets a handler for when this machine wakes: `tell` hears of it each time.
 pub fn when_it_wakes(tell: impl Fn() + Send + 'static) {
     hear(BusType::System, LOGINS, &["PrepareForSleep"], move |_, with| {
         if with.get::<(bool,)>() == Some((false,)) {
-            tell(); // it was true as it went to sleep
+            tell(); // it was true when the machine went to sleep
         }
     });
 }
 
-/// Has a thread hear these signals, in the order that they come, for as long as the app runs. Without that bus nobody would
-/// ever send them.
+/// Starts a thread that handles these signals, in their order, for as long as the app runs. If there's no such bus,
+/// nothing happens.
 fn hear(
     bus: BusType,
     [name, path, interface]: [&'static str; 3],
@@ -176,7 +177,7 @@ fn hear(
     }
 }
 
-/// Shows a file in its folder, in the desktop's program for that. With this `word` it comes to the front.
+/// Shows a file in its folder, in the file manager. With the token `word`, that comes to the front.
 pub fn show_file(file: &Path, word: &str) -> Result<(), Error> {
     let bus = connect(BusType::Session)?;
     let address = gio::File::for_path(file).uri();

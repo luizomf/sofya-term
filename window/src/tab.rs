@@ -1,4 +1,4 @@
-//! A tab: a session, and the window of it that shows.
+//! A tab: a session, and the pane of it that shows.
 
 use std::{
     mem,
@@ -27,73 +27,70 @@ use crate::{
     window::{Found as Fetched, Place, Use},
 };
 
-/// In characters: no screen shows more of a title.
+/// In characters. No screen shows more of a title.
 const LONGEST: usize = 256;
 
-/// An event for the app from outside its windows, sent through winit's event loop.
 #[derive(Debug)]
 pub enum AppEvent {
-    /// By the server at the other end of this link.
+    /// From the server at the other end of this link.
     Link(u64, News),
-    /// What comes of the program in this pane: see `calls.rs`. None when its server is gone.
+    /// How the program in this pane is: see `calls.rs`. None when its server is gone.
     Agent(u32, Option<Heard>),
-    /// Something changed in the list, or a server started or ended.
+    /// The list changed, or a server started or ended.
     Listed,
     /// The app was opened again, as by a click in the Dock.
     Opened,
-    /// With no window to take the key.
+    /// A shortcut from the menu, with no window to take it.
     Pressed(Shortcut),
     /// Whether the app may quit, as its user answered.
     Leaves(bool),
-    /// Somebody looked whether the screen is its user's alone.
+    /// Whether the screen is only for its user, or is being shared.
     Looked(Room),
-    /// The user clicked on what a program in this pane had to say.
+    /// The user clicked on the notification of this pane.
     Called(String),
-    /// By another `sofya`, which waits for the answer.
+    /// Another `sofya` asks for something, and waits for the answer.
     Asked(Ask, Caller),
-    /// Where sessions could begin, for the panel of this window.
+    /// Folders where a session could begin, for the panel of this window.
     Folders(WindowId, Found),
-    /// By another machine, or on the way to it.
+    /// From another machine, or about the connection to it.
     Far(Told),
-    /// Somebody typed `sofya` in this pane, at the end of an ssh, and there's none there.
+    /// Somebody typed `sofya` in this pane, at the end of an ssh, and that machine has none.
     Missing(u32, Missing),
-    /// Whether its user wants it at the end of this way.
+    /// Whether the user wants Sofya installed at the end of these hops.
     Answered(Vec<Hop>, bool),
     /// The user dragged these into the window.
     Dropped(WindowId, Vec<Piece>),
-    /// What another program copied or selected, for this place in the window, from one that took its time.
+    /// What another program had copied or selected, for this place in the window, when it took its time.
     Fetched(WindowId, Place, Use, Fetched),
-    /// What was on its way to another machine with this number is there, at these paths, or why it isn't.
+    /// The transfer with this number is over: the paths on the other machine, or why it failed.
     Sent(u64, Result<Vec<String>, String>),
     /// A page of the machine of this pane didn't open, for this reason.
     Unopened(u32, String),
-    /// Its user said yes to what ends a pane, whose server was this process then, or its shell on another machine, where the app doesn't stop for the answer.
+    /// The user agreed to end a pane. `process` was its server, or on another machine its shell, when they were asked.
     Sure { pane: u32, process: Option<u32>, fate: Fate },
 }
 
-/// In this app no other tab shows its session.
+/// Only one tab of the app shows a session.
 pub struct Tab {
-    /// No other tab ever has it.
+    /// Never used again.
     pub id: u64,
     pub session: String,
-    /// Those of the session, in order. Never empty, but when the last one ends: then the tab goes too.
+    /// The panes of the session, in order. Only empty when the last one has ended, and then the tab closes.
     pub views: Vec<View>,
-    /// The one that shows when the tab does.
     pub front: usize,
     /// What it showed before this session.
     pub before: Option<Spot>,
-    /// The last plain one that it showed, while it shows another: the terminal that its user was in before any
-    /// session, and goes back to when they leave them all.
+    /// The last plain terminal that it showed, while it shows something else. Its user goes back to it after leaving
+    /// all sessions.
     pub shell: Option<u32>,
-    /// The windows where an ssh went from one machine to the next, up to the one that it shows: its user goes back by
-    /// them, and sees them nowhere else.
+    /// The panes with the ssh that led from one machine to the next, up to the one that shows. Its user can go back
+    /// through them, and sees them nowhere else.
     pub through: Vec<u32>,
-    /// Those that it goes through no more, which end.
+    /// Panes that it no longer goes through, which are to end.
     pub over: Vec<u32>,
 }
 
 impl Tab {
-    /// None if there's no such session.
     pub fn new(
         SavedTab { session: name, pane, before, shell, through, .. }: &SavedTab,
         panes: &[Pane],
@@ -115,7 +112,7 @@ impl Tab {
         })
     }
 
-    /// Shows the session of another in its place of the row, and remembers its own, unless that ended.
+    /// Shows the session of another tab, and remembers its own, unless that ended.
     pub fn turn_to(&mut self, other: Self) {
         let own = self.views.get(self.front).map(|view| Spot {
             session: self.session.clone(),
@@ -130,14 +127,14 @@ impl Tab {
         self.shorten();
     }
 
-    /// Says that it came to this machine by the ssh in this window.
+    /// Notes that it came to this machine by the ssh in this pane.
     pub fn come_through(&mut self, way: u32) {
         self.through.push(way);
         self.shorten();
     }
 
-    /// Back in a window, or in a machine, that it went through, the rest of the way was a turn around: there's never a
-    /// loop.
+    /// Drops the part of the way that led back to a pane or a machine that it had already gone through, so there's
+    /// never a loop.
     fn shorten(&mut self) {
         let Some(shown) = self.views.get(self.front).map(|view| view.pane.number) else { return };
         let same = self.through.iter().position(|way| *way == shown);
@@ -150,7 +147,6 @@ impl Tab {
         }
     }
 
-    /// The windows that it can go back to.
     pub fn behind(&self) -> impl Iterator<Item = u32> {
         self.before.iter().map(|spot| spot.pane).chain(self.shell).chain(self.through.iter().copied())
     }
@@ -171,7 +167,7 @@ impl Tab {
         SavedTab { before, shell: self.shell, through, folder, ..(&view.pane).into() }
     }
 
-    /// The same for one that is closed, with the folder where its shell is at this moment.
+    /// What to save of a tab that is closed, with the current folder of its shell.
     pub fn closed(&self, list: &Shells) -> SavedTab {
         let saved = self.saved();
         let now =
@@ -179,11 +175,11 @@ impl Tab {
         SavedTab { folder: now.or(saved.folder), ..saved }
     }
 
-    /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since only one that's known to be gone is a
-    /// reason to close it. False if another window shows now, because the one that did ended.
+    /// Follows the list. `is_there` tells of a pane that isn't in `panes`, since only one that is surely gone is a
+    /// reason to close it. False if the pane in front ended, and another shows now.
     pub fn follow(&mut self, panes: &[Pane], is_there: impl Fn(u32) -> bool) -> bool {
         let front = self.views.get(self.front).map(|view| view.pane.number);
-        // The session may have another name by now, which its windows know.
+        // The session may have been renamed, and only its panes tell the new name.
         let known = |view: &View| panes.iter().find(|pane| pane.number == view.pane.number);
         let named = self.views.get(self.front).and_then(known).or_else(|| self.views.iter().find_map(known));
         if let Some(pane) = named {
@@ -203,19 +199,19 @@ impl Tab {
         place.is_some()
     }
 
-    /// Which one to go to when the one in front ended: the last that somebody was in, awake ones first.
+    /// Which pane to show when the one in front ended: the last used one, preferring those that are awake.
     fn next(&self) -> usize {
         let views = self.views.iter().enumerate();
         views.max_by_key(|(_, view)| (view.is_awake(), view.pane.visited)).map_or(0, |(index, _)| index)
     }
 
-    /// The one that somebody was in before the one in front, of those that are awake.
+    /// The pane that is awake and was used before the one in front.
     pub fn last(&self) -> Option<usize> {
         let others = self.views.iter().enumerate().filter(|(index, view)| *index != self.front && view.is_awake());
         others.max_by_key(|(_, view)| view.pane.visited).map(|(index, _)| index)
     }
 
-    /// Takes up links to the windows that are awake, to hear how they are.
+    /// Connects to the panes that are awake, to hear how they are.
     pub fn listen(&mut self, list: &Shells, tell: impl Fn(AppEvent) + Clone + Send + 'static) {
         for view in &mut self.views {
             let tell = tell.clone();
@@ -230,19 +226,19 @@ impl Tab {
         self.views.iter().any(|view| view.pane.number == pane)
     }
 
-    /// Whether whoever types there does it here.
     pub fn is_here(&self, pane: u32) -> bool {
         self.views.iter().any(|view| view.pane.number == pane && !view.is_elsewhere())
     }
 
-    /// Whether it's only a terminal, as far as its user knows: see `sofya_panes::is_plain`.
+    /// Whether it's only a terminal, and no session with a name: see `sofya_panes::is_plain`.
     pub fn is_plain(&self) -> bool {
         matches!(&self.views[..], [view] if view.pane.is_unnamed())
     }
 
-    /// The session and its machine, or what a program that may have windows of its own calls itself: it knows better
-    /// where its user is. The title of an ssh does if it has the host where that goes, since many shells only say a folder.
-    /// One that is plain says what runs in it, and where. It has its machine too if others in the row do: `is_told`.
+    /// The name of the tab. Usually that's the session, with its machine. A program with windows of its own knows
+    /// better where its user is, so its title is used, and for an ssh only if it has the host in it, since many shells
+    /// just show a folder. A plain tab says what runs in it, and where. `is_told` adds the machine because other tabs
+    /// have theirs.
     pub fn label(&self, host: &str, is_told: bool) -> String {
         let view = self.view();
         let is_better = |title: &&str| view.goes_to().is_none_or(|there| has_name(title, there));
@@ -250,7 +246,7 @@ impl Tab {
         let is_far = view.host().is_some();
         let host = view.host().unwrap_or(host);
         match title {
-            // As Sofya calls its own, `session · machine`.
+            // Sofya's own titles are `session · machine`.
             Some(title) if !is_told || view.goes_to().is_some() || title.contains(" · ") => title.into(),
             Some(title) => format!("{title} · {host}"),
             None if !self.is_plain() => format!("{} · {host}", far::name(&self.session)),
@@ -259,12 +255,12 @@ impl Tab {
         }
     }
 
-    /// Whether what it's called has its machine, whatever the others say.
+    /// Whether its name has the machine in it, whatever the other tabs have.
     pub fn tells_machine(&self) -> bool {
         !self.is_plain() || self.view().host().is_some()
     }
 
-    /// What it is in the row of tabs.
+    /// How it looks in the row of tabs.
     pub fn target(&self, host: &str, is_told: bool) -> Target {
         Target {
             id: self.id,
@@ -275,8 +271,8 @@ impl Tab {
     }
 }
 
-/// A program may write anything in a title, and what it shows may come from anywhere. This leaves
-/// what can be read in a line, in the order it was written.
+/// What can be read of a title, in one line and in the order it was written. A program may write anything there, even
+/// text that came from elsewhere.
 pub fn one_line(title: &str) -> String {
     let hidden = |character: &char| {
         // The last ones turn the direction of the text around, or take no room.
@@ -287,7 +283,7 @@ pub fn one_line(title: &str) -> String {
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether a title names this host. The name of a short one is a part of many words.
+/// Whether a title names this host, as a whole word: a short name is a part of many words.
 fn has_name(title: &str, host: &str) -> bool {
     let is_apart = |rest: Option<char>| !rest.is_some_and(|next| next.is_alphanumeric() || "-_".contains(next));
     title
@@ -316,7 +312,7 @@ mod tests {
         tab.views.iter().map(|view| view.pane.number).collect()
     }
 
-    /// Without a server, as far as the tab can tell.
+    /// Makes it awake as far as the tab can tell, without a server.
     fn wake(view: &mut View) -> UnixStream {
         let (stream, server) = sofya_kernel::pair().unwrap();
         view.link_to(stream, |_| ());
@@ -350,7 +346,7 @@ mod tests {
         assert_eq!((numbers(&tab), tab.session.as_str()), (vec![1, 2, 3], "a"));
     }
 
-    /// Each server is a process and a shell, and most windows only wait for the day they're needed.
+    /// Each server is a process with a shell, and most panes only wait to be needed.
     #[test]
     fn tabs_open_with_all_their_windows_asleep() {
         let state = std::env::temp_dir().join(format!("sofya-tabs-{}", std::process::id()));
@@ -421,7 +417,7 @@ mod tests {
     fn a_tab_has_the_name_of_its_session_unless_a_tmux_or_an_ssh_knows_better() {
         let mut tab = tab(&[pane(1, "a", 0)], 1);
         let _server = wake(tab.view_mut());
-        tab.view_mut().alternate = Some(false); // a prompt at the other side has a title too
+        tab.view_mut().alternate = Some(false); // a prompt on the other side sets a title too
         let status = |program: &str, title: &str| Status {
             programs: vec![program.into()],
             title: title.into(),
@@ -455,7 +451,7 @@ mod tests {
         };
         plain.view_mut().note(status("zsh", ""));
         assert_eq!([false, true].map(|is_told| plain.label("my-mac", is_told)), ["zsh · docs", "zsh · docs · my-mac"]);
-        // Nobody could tell where it goes.
+        // Nothing here tells where it goes.
         for (title, told) in [("me", "me · my-mac"), ("garden · anvil", "garden · anvil")] {
             plain.view_mut().note(status("ssh", title));
             assert_eq!((plain.label("my-mac", false).as_str(), plain.label("my-mac", true).as_str()), (title, told));

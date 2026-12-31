@@ -1,4 +1,4 @@
-//! An app that a browser brought, and that nobody moved with the Finder: macOS runs a copy of it from another place each time.
+//! A downloaded app that wasn't moved with the Finder: macOS runs a copy of it from another place each time.
 
 use super::*;
 

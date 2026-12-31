@@ -1,14 +1,13 @@
-//! A limit on how often a program may ring or notify its user, who is elsewhere: any may ring in a loop, or
-//! be fed to `cat`.
+//! Limits how often a program may ring or notify, since it may do that in a loop, or a file with bells may be printed.
 
 use std::time::{Duration, Instant};
 
-/// Between two calls, and between two that say the same. Both are Ghostty's.
+/// Between two of them, and between two notifications with the same text. Both are Ghostty's.
 const BETWEEN: Duration = Duration::from_secs(1);
 const BETWEEN_EQUALS: Duration = Duration::from_secs(5);
 
-/// The rate limiter of bells and notifications, with the last ones that went through. Many programs ring and
-/// say why, at once, so neither counts for the other.
+/// When the last bell and the last notifications passed. Many programs ring and notify at once, so the two are counted
+/// apart.
 #[derive(Debug, Default)]
 pub struct Limiter {
     ring: Option<Instant>,
@@ -16,7 +15,6 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    /// Whether to do something about a bell at this time.
     pub fn may_ring(&mut self, now: Instant) -> bool {
         let early = self.ring.is_some_and(|last| now.duration_since(last) < BETWEEN_EQUALS);
         if !early {
@@ -25,7 +23,6 @@ impl Limiter {
         !early
     }
 
-    /// Whether to pass this on.
     pub fn may_say(&mut self, what: &str, now: Instant) -> bool {
         let early = self.notice.as_ref().is_some_and(|(last, said)| {
             now.duration_since(*last) < if said == what { BETWEEN_EQUALS } else { BETWEEN }

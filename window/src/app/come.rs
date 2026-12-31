@@ -1,10 +1,10 @@
-//! The gesture: somebody typed `sofya` at the end of an ssh, and the tab goes on with that machine. The way there is the
-//! one of the ssh that its server sees in front, and that machine says whether anybody asked for it: what was printed is only a word,
-//! which any file may have. The window where the ssh runs is out of sight until its user comes back: see `Tab::through`.
+//! Somebody types `sofya` at the end of an ssh, and the tab goes on with that machine. The way there is taken from the
+//! ssh in front, and the machine confirms that somebody asked. The window with the ssh is out of sight until its user
+//! comes back: see `Tab::through`.
 //!
-//! The machine at the end of an ssh prints what it likes, and answers what it likes. So the word is taken from one where a tab
-//! was before, by this way, or when the keys that were pressed here typed the command: see `is_wanted`. Whoever is at the other
-//! end of an ssh that somebody only logged in by gets no tab, no file and no visit of the app that way.
+//! What an ssh prints can't be trusted, and neither can what that machine answers. So the request counts only on a way
+//! that a tab took before, or if the keys pressed here typed the command: see `is_wanted`. A machine that somebody
+//! merely logs in to can't get a tab, a file or a visit from the app like that.
 
 use std::{ffi::OsString, time::Instant};
 
@@ -24,28 +24,26 @@ use crate::{
     tab::Tab,
 };
 
-/// Where it was typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Asker {
     pub(super) from: u32,
-    /// The tab that it was typed in, which nobody wants any more once it's closed.
+    /// The tab where it was typed. Once it's closed, nobody waits.
     tab: Option<u64>,
     word: Word,
-    /// Through an ssh that runs in it, or else in a shell of that machine that shows here.
+    /// Typed at the end of an ssh in that pane. Otherwise in a shell of another machine that the pane shows.
     by_ssh: bool,
 }
 
-/// What was heard from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Word {
-    /// What the `sofya` that waits there calls itself.
+    /// The one-time word of the `sofya` that waits there.
     Token(String),
-    /// Nothing of a `sofya`: the shell knows of none. See `offer.rs`.
+    /// The shell there found no `sofya`: see `offer.rs`.
     Nobody(Missing),
 }
 
 impl Asker {
-    /// What the shell said, when there was no `sofya` to answer.
+    /// What the shell said, if it found no `sofya`.
     pub(super) const fn to_nobody(&self) -> Option<&Missing> {
         match &self.word {
             Word::Token(_) => None,
@@ -54,13 +52,13 @@ impl Asker {
     }
 }
 
-/// Nobody has to know: it was no more than a word on a screen. Who typed it waits there, and says what may be wrong.
+/// Only logged, since it may have been just some text on a screen. If somebody did type it, their `sofya` tells them
+/// that nothing came.
 pub(super) fn give_up(why: &str) {
     eprintln!("an ssh asked for its tab to go there, and it stays: {}", readable(why));
 }
 
 impl App {
-    /// Goes to the machine of whoever typed it.
     pub(super) fn come(
         &mut self,
         events: &ActiveEventLoop,
@@ -68,7 +66,7 @@ impl App {
         word: Word,
         ssh: Option<&[OsString]>,
     ) -> Outcome<()> {
-        // One at a time, or a file with many of these would begin as many.
+        // One at a time, or a file with many of these words would start as many visits.
         if self.is_going(from) {
             return Ok(());
         }
@@ -90,19 +88,19 @@ impl App {
         Ok(())
     }
 
-    /// Whether something is on its way for who typed it in this pane.
+    /// Whether something is on its way for a `sofya` typed in this pane.
     fn is_going(&self, from: u32) -> bool {
         self.waiting.values().any(|wait| wait.then.asker().is_some_and(|asker| asker.from == from))
     }
 
-    /// Says over the window where it was typed why its tab stays, if it does. A box would have nothing to do with that window: it would
-    /// be over all others, of any app, for as long as nobody clicks on it. Who isn't there hears of it as of anything that comes late.
+    /// Says over the pane where it was typed why the tab stays, if it does. A box would cover every app until somebody
+    /// clicks on it. A user who is elsewhere gets it as anything else that comes late.
     pub(super) fn tell_there(&mut self, asker: &Asker, done: Outcome<()>) {
         if !self.is_going(asker.from) {
             self.windows.iter_mut().for_each(|window| window.await_there(asker.from, None));
         }
         let Err(why) = done else { return };
-        // They may have gone to another session in it meanwhile.
+        // The tab may show another session by now.
         let stays = self.tabs().any(|tab| tab.has(asker.from));
         let why = readable(&why.to_string());
         eprintln!("sofya: {why}");
@@ -112,25 +110,26 @@ impl App {
         let said = if stays { format!("This tab stays where it is. {why}") } else { why.clone() };
         self.windows.iter_mut().for_each(|window| window.complain(asker.from, &said));
         if self.arrival_for(asker) == Arrival::Aside {
-            let notice = notice::aside("What you asked for didn't come", &why); // whoever reads it may be in any tab
+            let notice = notice::aside("What you asked for didn't come", &why); // they may be in any tab by now
             self.board.add(Notice { pane: asker.from, ..notice }, Instant::now());
         }
     }
 
-    /// Whether who typed it closed the tab: they changed their mind, and what they asked for would open it again.
+    /// Whether the tab where it was typed was closed: its user changed their mind, and it must not open again.
     pub(super) fn is_given_up(&self, asker: &Asker) -> bool {
         asker.tab.is_some_and(|tab| self.tabs().all(|one| one.id != tab))
     }
 
-    /// Whether its user asked for the tab with the pane `from` to go this way: they went there before, or have just typed it in
-    /// that pane. Without either it's only what a machine printed.
+    /// Whether the user asked for this: a tab went this way before, or they have just typed the command in this pane.
+    /// Anything else is only text that a machine printed.
     fn is_wanted(&self, from: u32, way: &[Hop]) -> bool {
         let typed = || self.tabs().flat_map(|tab| &tab.views).any(|view| view.pane.number == from && view.was_asked());
         self.list.went(way) || typed()
     }
 
-    /// There, asks what they want. It's somewhere that no tab has, or a new window: the tab is to be of that machine. In the
-    /// one where it was already, it's the last one where they were, whatever tab it has.
+    /// On that machine, asks what the `sofya` there wants. If it names no window, the tab gets one that no other tab
+    /// has, or a new one. On the machine where the tab was already, it's the last one that was used, even if another
+    /// tab has it.
     pub(super) fn receive(&mut self, events: &ActiveEventLoop, machine: Option<u32>, asker: Asker) -> Outcome<()> {
         let panes = self.list.read()?;
         let own = panes.iter().find(|pane| pane.number == asker.from).map(|pane| pane.session.as_str());
@@ -148,7 +147,7 @@ impl App {
             None => last(there()).or_else(|| there().next()).map(|pane| pane.number),
         };
         let Some(there) = machine else {
-            // An ssh to this machine, where the shell didn't find what runs here.
+            // An ssh to this same machine, whose shell didn't find `sofya`.
             let Word::Token(word) = &asker.word else { return Ok(()) };
             return match sofya_cli::receive(self.list.here(), word, last.is_none()) {
                 Ok(pane) => self.turn(events, pane.or(last), &asker),
@@ -168,7 +167,7 @@ impl App {
         Ok(())
     }
 
-    /// Has the tab where it was typed show this, unless another has it already.
+    /// Has the tab where it was typed show this pane, unless another tab has it already.
     pub(super) fn turn(&mut self, events: &ActiveEventLoop, pane: Option<u32>, asker: &Asker) -> Outcome<()> {
         let pane = pane.ok_or("nothing began there")?;
         let tab = self.tabs().find(|tab| tab.has(asker.from)).map(|tab| tab.id);
@@ -184,8 +183,8 @@ impl App {
         Ok(())
     }
 
-    /// How it comes to who typed `sofya` there. One that waits takes what they type meanwhile, so they wait too for as long as they
-    /// are there. With none it's the shell that gets it.
+    /// How the pane comes to whoever typed `sofya`. The `sofya` that waits there takes their keys, so typing doesn't
+    /// mean that they went on with something else. If there's none, their keys go to the shell, and it does.
     pub(super) fn arrival_for(&self, asker: &Asker) -> Arrival {
         if asker.to_nobody().is_some() {
             return self.arrival_from(Some(asker.from));
@@ -195,7 +194,7 @@ impl App {
         if waits && !system::is_asking() { Arrival::InFront } else { Arrival::Aside }
     }
 
-    /// What shows is out of sight no more, however its user came back to it.
+    /// Uncovers every pane in front, however its user came back to it.
     pub(super) fn uncover(&mut self) {
         for view in self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut).flat_map(|tab| &mut tab.views) {
             if view.pane.covered {
@@ -207,7 +206,6 @@ impl App {
         }
     }
 
-    /// Ends the windows that no tab goes through any more.
     pub(super) fn leave_ways(&mut self) {
         let over = |tab: &mut Tab| std::mem::take(&mut tab.over);
         let over: Vec<_> = self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut).flat_map(over).collect();

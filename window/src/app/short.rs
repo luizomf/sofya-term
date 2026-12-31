@@ -1,6 +1,5 @@
-//! What the app does while it can't open what it needs: a program may have only so many files, and a machine has only so much
-//! memory. Nothing ended for that. So everything stays as it was, its user hears of it once, in a line, and it's tried again
-//! soon.
+//! What the app does when the system has no files or memory left for it. That ended nothing, so everything stays as it
+//! was. The user is told once, in a line, and it tries again soon.
 
 use std::{
     error::Error,
@@ -13,13 +12,12 @@ use sofya_panes::{Damage, List, Pane, is_spent};
 use super::App;
 use crate::{Outcome, view::View, window::TerminalWindow};
 
-/// Until it looks again.
 const SOON: Duration = Duration::from_secs(2);
-/// How many damaged windows a notice has a line for. With more its buttons would be under the edge of the screen.
+/// How many damaged windows a message lists. With more of them its buttons could be below the screen.
 const LINES: usize = 4;
 
 impl App {
-    /// Takes the list as it is now, or as much of it as can be known.
+    /// Takes the list as it is now, or as much of it as can be read.
     pub(super) fn refresh(&mut self, asked: bool) {
         let taken = self.take_list(asked);
         self.stale |= mem::take(&mut self.unsaved);
@@ -42,7 +40,6 @@ impl App {
         missed.map_or(followed, |why| Err(why.into()))
     }
 
-    /// Looks again, if it's time.
     pub(super) fn look_again(&mut self) -> bool {
         let is_time = self.again.is_some_and(|again| again <= Instant::now());
         if is_time {
@@ -51,7 +48,7 @@ impl App {
         is_time
     }
 
-    /// A box would need files too, and would come up over what its user is doing.
+    /// Not in a box, which would need files too, and would cover what the user is doing.
     pub(super) fn tell_short(&mut self, error: &(dyn Error + 'static)) {
         eprintln!("sofya can't open more now, and looks again soon: {error}");
         let words = format!("Sofya can't open more now, and nothing ended for it: {error}");
@@ -59,13 +56,13 @@ impl App {
     }
 }
 
-/// Whether that's what went wrong, and not something that stays so.
+/// Whether the error is a lack of files or memory, which may pass.
 pub(super) fn is_short(error: &(dyn Error + 'static)) -> bool {
     error.downcast_ref::<io::Error>().is_some_and(is_spent)
 }
 
-/// For its user, who may mend the files or let go of them. Only what's known to be damaged is good for nothing: whoever ends
-/// another ends what runs in it.
+/// What to tell the user, who may repair the files or drop them. It offers to drop only those that are known to be
+/// damaged: ending any other also ends what runs in it.
 pub(super) fn tell_damaged(list: &List, panes: &[&Pane]) -> String {
     let tell = |pane: &&Pane| {
         let (number, file) = (pane.number, list.place(pane.number).file);

@@ -1,8 +1,8 @@
-//! The window: takes the keyboard and the mouse, and paints the latest frame.
+//! A window of the app: it takes the keyboard and the mouse, and paints the latest frame.
 //!
-//! It draws only when something changed. That matters beyond the CPU: a Metal driver keeps
-//! hundreds of megabytes ready for an app that keeps drawing, and gives them back about a
-//! second after it stops. So even the cursor stops blinking once nobody is typing.
+//! It draws only when something changed, and not only for the CPU: a Metal driver keeps hundreds of megabytes ready
+//! while an app draws, and gives them back about a second after it stops. That's why the cursor stops blinking too,
+//! once nobody types.
 
 mod aside;
 mod calls;
@@ -74,33 +74,30 @@ use crate::{
 };
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
-/// Of the letters, in logical pixels, when the settings don't say.
+/// The size of the letters in logical pixels, when the settings have none.
 pub const FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZES: RangeInclusive<f32> = 4.0..=100.0;
-/// Around the text, in logical pixels.
 const MARGIN: f32 = 8.0;
-/// How far a new window is from the last, in logical pixels.
+/// How far a new window is from the last one, in logical pixels.
 const STEP: f64 = 30.0;
 const BLINK: Duration = Duration::from_millis(600);
 /// How long the cursor blinks after the last key.
 const RESTLESS: Duration = Duration::from_secs(10);
 const LINES_PER_NOTCH: f32 = 3.0;
-/// After the last frame, until the memory for the next ones goes. Longer than a blink.
+/// After the last frame, how long the memory for the next ones stays. Longer than a blink.
 const CALM: Duration = Duration::from_secs(2);
-/// Between a frame that couldn't be shown and the next try.
 const RETRY: Duration = Duration::from_millis(10);
-/// Longer than macOS takes to fill the screen with a window.
+/// Longer than macOS takes to bring a window to full screen.
 const ENTRY: Duration = Duration::from_secs(1);
-/// Enough for a few windows, one after the other.
+/// Enough for a few windows, which go one after the other.
 const ENTRIES: u32 = 20;
-/// How much is left of the colors of a screen that another window has.
+/// How much of its colors a screen keeps while another window has it.
 const FADED: f32 = 0.45;
 
-/// Whether the window has the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
-    /// It never did. Until then nobody is called: what rings as a window opens may be old news, as
-    /// when tmux tells of the bells that it has.
+    /// It never had the keyboard. Until it does, nobody is called: a bell that comes as a window opens may be old, as
+    /// those that tmux repeats.
     New,
     Here,
     Away,
@@ -114,92 +111,85 @@ impl Focus {
 
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct TerminalWindow {
-    /// In nanoseconds since 1970: no other window has it, not even one of another day. One that
-    /// takes up the tabs of another goes by its.
+    /// In nanoseconds since 1970, which tells windows apart, even across days. A window that takes over another's tabs
+    /// keeps this too.
     pub born: u64,
     window: Arc<Window>,
     chrome: Chrome,
     canvas: Canvas,
-    /// When the canvas may rest, if nothing is painted before.
+    /// When the canvas may let its memory go, if nothing is painted before.
     calm: Option<Instant>,
-    /// When to try again to show the last change, and how many times in a row it couldn't be.
+    /// When to try to show the last change again.
     retry: Option<Instant>,
-    /// When to see whether the server of the window that shows has answered.
+    /// When to check whether the server of the window in front has answered.
     answer: Option<Instant>,
+    /// How many times in a row the last change couldn't be shown.
     refused: u32,
-    /// The last change is at least on a sheet.
+    /// The last change was drawn, though it may not be on the screen yet.
     painted: bool,
-    /// The cursor's, in the last frame.
     look: CursorLook,
-    /// Of the canvas, in pixels.
     size: [u32; 2],
-    /// What all the tabs draw with.
     painter: Painter,
     proxy: EventLoopProxy<AppEvent>,
     list: Shells,
-    /// The name of this Mac.
     host: String,
-    /// Never empty, but when the last one closes: then the window goes too.
+    /// Empty only when the last one closed, and then the window goes too.
     tabs: Vec<Tab>,
-    /// The one that shows, and has the keyboard and the mouse.
     current: usize,
     layout: Layout,
     prefix: Prefix,
     coming: Coming,
     sendings: Sendings,
-    /// This key did something here as it went down, and no program hears that it's up.
+    /// A key that did something here when it went down. Its release isn't sent to the program.
     spent: Option<PhysicalKey>,
     naming: Option<Naming>,
     panel: Panel,
-    /// What's kept for the next time isn't how things are.
+    /// Something changed that has to be saved for the next start.
     pub stale: bool,
     font_size: f32,
     modifiers: ModifiersState,
     option: Side,
     focus: Focus,
-    /// Nobody can see it, so nothing is drawn.
     hidden: bool,
-    /// When a sign on it that turns is to be painted again.
+    /// When to paint the next step of a sign that turns.
     turns: Option<Instant>,
-    /// Where it was before it took the whole screen, or is.
+    /// Its place outside of full screen.
     area: Option<Area>,
-    /// While it goes back to full screen: when to see whether it did, and how often it tried.
+    /// While it goes back to full screen: when to check whether it did, and how many times it tried.
     entering: Option<(Instant, u32)>,
     last_key: Instant,
     /// When its user last did something in it, or went to what it shows.
     touched: Instant,
-    /// The same, but for a mouse that only moves.
+    /// The same, without a mouse that only moves.
     acted: Instant,
-    /// The windows that got an Enter from its user, until the app takes them.
+    /// The panes that got an Enter from their user, until the app takes them.
     given: Vec<u32>,
-    /// Those that they had in front of them, and left. The same.
+    /// The panes that were in front of their user and no longer are, until the app takes them.
     left: Vec<u32>,
-    /// What programs have to say to its user. The same.
+    /// What programs want their user to know, until the app takes it.
     notices: Vec<notice::Notice>,
     told: HashMap<u32, Told>,
-    /// What it says for a moment, and until when.
+    /// A message that shows for a moment, and until when.
     remark: Option<(String, Instant)>,
     composing: String,
     pace: Option<LineWriter<File>>,
-    /// The part of a column and of a line the wheel has moved so far.
+    /// What the wheel moved so far, in columns and lines, short of a whole one.
     wheel: [f32; 2],
     glide: Glide,
-    /// Where the mouse is, in pixels from the first cell.
     pointer: [i32; 2],
-    /// The buttons that went down in the tab that shows.
     held: Vec<Button>,
-    /// The address under it, while Command is down.
+    /// The address under the mouse, while Command is down.
     address: Option<sofya_wire::Link>,
-    /// Where the system was told that text goes: its corner and its size, in pixels.
+    /// Where the system was told that text goes: a corner and a size, in pixels.
     caret: [u32; 4],
-    /// The button that's down opened an address, and the server knows nothing of it.
+    /// The button that is down opened an address, so the server doesn't hear of it.
     opening: bool,
-    /// The selected text was asked for to look for it, and not for the mouse.
+    /// The selected text was asked for by the search, and not by the mouse.
     seeks: bool,
 }
 
 impl TerminalWindow {
-    /// Opens a window with these tabs, of which there's one at least, placed and sized as `saved` says.
+    /// Opens a window with these tabs, at least one, where `saved` says.
     pub fn open(
         events: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
@@ -225,7 +215,7 @@ impl TerminalWindow {
         let (tell, id) = (teller(proxy), window.id());
         let mut chrome = Chrome::new(Arc::clone(&window), move |pieces| tell(AppEvent::Dropped(id, pieces)));
         if saved.other_bar {
-            chrome.toggle_bar(); // before anything goes by how large the inside is
+            chrome.toggle_bar(); // before anything depends on the size of the inside
         }
 
         let gpu = match gpu {
@@ -303,17 +293,16 @@ impl TerminalWindow {
         let tell = teller(proxy);
         opened.tabs.iter_mut().for_each(|tab| tab.listen(list, tell.clone()));
         if saved.pinned {
-            // Without the keyboard: nobody has just asked for it.
+            // Without the keyboard, since nobody has just asked for it.
             opened.open_panel([true, false]);
         }
         opened.enter(true);
         opened.area = opened.own_area();
-        // Only now, or it would have no other size to go back to.
+        // At the end, or the window would have no other size to go back to.
         opened.enter_full_screen();
         Ok(opened)
     }
 
-    /// Logs each frame from now on.
     pub fn keep_pace(&mut self, file: &Path) -> Outcome<()> {
         self.pace = Some(LineWriter::new(create(file)?));
         Ok(())
@@ -327,12 +316,10 @@ impl TerminalWindow {
         self.font_size
     }
 
-    /// The one that shows.
     pub fn tab(&self) -> &Tab {
         &self.tabs[self.current]
     }
 
-    /// The window of its session that shows.
     pub fn view(&self) -> &View {
         self.tab().view()
     }
@@ -345,8 +332,8 @@ impl TerminalWindow {
         self.view().send(request);
     }
 
-    /// The same, for what is typed: a window that is about to begin on another machine gets it, or this one does after what
-    /// is on its way there.
+    /// Sends what was typed to the pane in front. If a window is about to begin on another machine, or something is
+    /// still on its way to this pane, it waits for that.
     fn give(&mut self, request: Request) {
         let pane = self.view().pane.number;
         if self.coming.takes(pane) {
@@ -356,11 +343,10 @@ impl TerminalWindow {
         if let Some(request) = self.sendings.hold(pane, request) {
             self.note_enter(&request);
             self.send(&request);
-            self.show_notice(); // what went wrong before was read
+            self.show_notice(); // an earlier error was read by now
         }
     }
 
-    /// The window that shows needs no bell while its user is there.
     fn clear_bell(&mut self) {
         let focused = self.is_focused();
         let rang = focused && mem::take(&mut self.view_mut().rang);
@@ -369,17 +355,17 @@ impl TerminalWindow {
         }
     }
 
-    /// The icon in the Dock jumps once, unless a window of ours has the keyboard.
+    /// The icon in the Dock jumps once, unless a window of the app has the keyboard.
     pub fn jump(&self) {
         self.window.request_user_attention(Some(UserAttentionType::Informational));
     }
 
-    /// Its user asked another machine for a window, and types for it from now on.
+    /// The user asked another machine for a window. From now on, what they type is for that one.
     pub fn expect_window(&mut self, order: u64) {
         self.coming.expect(order, self.view().pane.number);
     }
 
-    /// The window of this order is here, or never will be. None if it wasn't asked for here.
+    /// The window of this order has come, or never will. None if this window didn't ask for it.
     pub fn end_wait(&mut self, order: u64) -> Option<Ended> {
         let shown = self.tabs.get(self.current)?.view().pane.number;
         let ended = self.coming.end(order, shown)?;
@@ -388,7 +374,7 @@ impl TerminalWindow {
         Some(Ended { is_awaited, ..ended })
     }
 
-    /// The window that shows is that one, which was awaited.
+    /// The window that was awaited is in front now, and gets what was typed for it.
     pub fn take_typed(&mut self, order: u64, typed: &[Request]) {
         self.coming.go_on(order, self.view().pane.number);
         for request in typed {
@@ -398,7 +384,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Says that it's on its way, if it's time.
+    /// Shows that the window is on its way, if it takes long.
     pub fn look_for_coming(&mut self) {
         if self.coming.look() && !self.is_empty() {
             self.show_notice();
@@ -417,37 +403,33 @@ impl TerminalWindow {
         self.tabs.iter_mut()
     }
 
-    /// Its last tab was closed, and it should go too.
+    /// Its last tab was closed, and the window should go too.
     pub const fn is_empty(&self) -> bool {
         self.tabs.is_empty()
     }
 
-    /// What a new tab or window begins with: a shell in the folder of the one that shows.
+    /// A new tab or window begins with a shell in the folder of the one in front.
     pub fn spawn_request(&self) -> SpawnRequest {
         SpawnRequest { folder: self.list.folder_in_sight(&self.view().pane), ..SpawnRequest::default() }
     }
 
-    /// Where a new tab goes: beside the one that shows.
     pub const fn next(&self) -> usize {
         self.current + 1
     }
 
-    /// Brings it to the front, and the app with it. False while it's on its way out of the Dock: it
-    /// has to be asked again once it's there.
+    /// Brings it to the front with the app. False while it comes out of the Dock: then this has to be called again.
     pub fn raise(&self) -> bool {
         self.window.set_minimized(false);
-        system::raise(&self.window); // a Mac does nothing while it's minimized
+        system::raise(&self.window); // macOS ignores this while it's minimized
         self.window.is_minimized() != Some(true)
     }
 
-    /// Where a tab goes that had these panes at its left: after the last of them that is here, whatever came
-    /// or went meanwhile.
+    /// The place for a tab that had these panes at its left: after the last of them that is still here.
     pub fn after(&self, left: &[u32]) -> usize {
         let beside = self.tabs.iter().rposition(|tab| left.iter().any(|pane| tab.has(*pane)));
         beside.map_or(0, |index| index + 1)
     }
 
-    /// Shows another tab, at this place.
     pub fn add(&mut self, mut tab: Tab, place: usize) {
         self.let_go();
         tab.listen(&self.list, teller(&self.proxy));
@@ -456,7 +438,7 @@ impl TerminalWindow {
         self.enter(true);
     }
 
-    /// Has the tab with this pane show the session of another, in its place. False if there's no such tab here.
+    /// Has the tab with this pane show another session instead. False if there's no such tab here.
     pub fn turn(&mut self, pane: u32, other: Tab) -> bool {
         let Some(index) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
         self.let_go();
@@ -467,7 +449,6 @@ impl TerminalWindow {
         true
     }
 
-    /// Brings a tab to the front.
     fn show(&mut self, index: usize) {
         if index != self.current {
             self.let_go();
@@ -476,7 +457,6 @@ impl TerminalWindow {
         }
     }
 
-    /// Brings a window of the session to the front.
     fn show_view(&mut self, index: usize) {
         if index != self.tab().front {
             self.let_go();
@@ -485,7 +465,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Notes that its user left what the tab with this pane showed before, for this one.
+    /// Notes that the user chose to leave what this tab showed before, so it won't go back there by itself.
     pub fn note_left(&mut self, pane: u32) {
         let tab = self.tabs.iter_mut().find(|tab| tab.has(pane));
         if let Some(spot) = tab.and_then(|tab| tab.before.as_mut()) {
@@ -494,7 +474,6 @@ impl TerminalWindow {
         }
     }
 
-    /// Shows this pane, if it's here.
     pub fn go_to(&mut self, pane: u32) -> bool {
         let Some(tab) = self.tabs.iter().position(|tab| tab.has(pane)) else { return false };
         self.show(tab);
@@ -503,7 +482,6 @@ impl TerminalWindow {
         true
     }
 
-    /// Puts the tab that shows in another place of the row: after the last of these that is here.
     fn move_after(&mut self, left: &[u64]) {
         let tab = self.tabs.remove(self.current);
         let place = self.tabs.iter().rposition(|tab| left.contains(&tab.id)).map_or(0, |index| index + 1);
@@ -513,7 +491,7 @@ impl TerminalWindow {
         self.stale = true;
     }
 
-    /// Leaves what shows as if the window had lost the keyboard and the mouse.
+    /// Has what is in front lose the keyboard and the mouse, as if the window had.
     fn let_go(&mut self) {
         self.glide.stop();
         self.coming.leave();
@@ -529,13 +507,13 @@ impl TerminalWindow {
         self.naming = None;
     }
 
-    /// What there is to do in a window of a session that begins to show. One that sleeps wakes when its user
-    /// went there, and not when they only came to it because another ended. Nor does that take it from another terminal.
+    /// Starts to show a window of a session. If it sleeps, `wakes` tells whether the user went there, or only got here
+    /// because another one ended: then it goes on sleeping, and isn't taken from another terminal either.
     fn enter(&mut self, wakes: bool) {
-        // One of another machine has no link until it shows, awake or not.
+        // One of another machine has no connection until it shows, even when it's awake.
         let wakes = wakes || self.view().host().is_some() && self.view().is_awake();
         self.held.clear();
-        self.name(true); // it may have another row of tabs, and so another room
+        self.name(true); // the row of tabs may have another height, and leave another room
         self.fit();
         if wakes {
             let (list, tell) = (self.list.clone(), teller(&self.proxy));
@@ -548,7 +526,7 @@ impl TerminalWindow {
             self.begin_to_show();
         }
         self.wheel = [0.0; 2];
-        self.last_key = Instant::now(); // so that the cursor shows at once
+        self.last_key = Instant::now(); // shows the cursor at once
         self.touched = self.last_key;
         self.stale = true;
         self.point_out(None);
@@ -556,7 +534,7 @@ impl TerminalWindow {
         self.name(true);
     }
 
-    /// Has the server of the window that shows show it here, if there's a link to it.
+    /// Asks the server to show the pane in front here, if there's a connection to it.
     fn begin_to_show(&mut self) {
         let (list, grid, focused) = (self.list.clone(), self.layout.grid, self.is_focused());
         let view = self.view_mut();
@@ -572,8 +550,8 @@ impl TerminalWindow {
         self.answer = (self.view().is_owed() || self.view().is_awaited()).then(|| Instant::now() + SILENCE);
     }
 
-    /// Says that the server of the window that shows doesn't answer, if it's time and that's so, and goes on trying if it
-    /// let nobody in.
+    /// Shows that the server of the pane in front doesn't answer, if it's time for that, and tries again if it couldn't
+    /// be reached.
     pub fn look_for_answer(&mut self) {
         let is_time = self.answer.take_if(|answer| *answer <= Instant::now()).is_some();
         if !is_time || self.is_empty() {
@@ -582,7 +560,7 @@ impl TerminalWindow {
         let (list, tell) = (self.list.clone(), teller(&self.proxy));
         let view = self.view_mut();
         if !view.is_late() {
-            // The way there may be known to be gone since before it was asked for.
+            // The way to that machine may have been lost before this was asked for.
             if view.is_awaited()
                 && let Err(error) = view.find(&list, move |id, news| tell(AppEvent::Link(id, news)))
             {
@@ -599,9 +577,9 @@ impl TerminalWindow {
         self.follow();
     }
 
-    /// Shows the names, each where it belongs. `asked` tells whether its user did what changed them.
+    /// Writes the names of the tabs and the window. `asked` tells whether the user changed them.
     fn name(&mut self, asked: bool) {
-        // Of two tabs that say where they are, one that didn't would seem to be anywhere.
+        // If other tabs say on which machine they are, this one does too, even if it's this machine.
         let is_told = |tab: &Tab| self.tabs.iter().any(|other| other.id != tab.id && other.tells_machine());
         let title = self.tab().label(&self.host, is_told(self.tab()));
         self.window.set_title(&if self.view().rang { format!("{title} (rang)") } else { title });
@@ -626,15 +604,15 @@ impl TerminalWindow {
         self.tell_panel(asked);
     }
 
-    /// Changes in the rows what waited for the mouse to be still.
+    /// Updates in the row of tabs what waited until the mouse was still.
     pub fn settle(&mut self) {
         if self.chrome.settle() {
             self.fit();
         }
     }
 
-    /// Takes the list as it is by now: windows that began or ended, and other names. Those whose shell ended
-    /// go. A tab with no window left shows what `back` says, or goes too.
+    /// Follows the list: windows that began or ended, and new names. Panes whose shell ended go. A tab with none left
+    /// shows what `back` returns, or goes too.
     pub fn sync(&mut self, panes: &[Pane], asked: bool, mut back: impl FnMut(&Tab) -> Option<SavedTab>) {
         let front = self.tabs.get(self.current).map(|tab| tab.id);
         let saved = self.saved();
@@ -656,35 +634,34 @@ impl TerminalWindow {
         if self.tabs.is_empty() {
             return;
         }
-        self.follow_sendings(); // one of them may be over
+        self.follow_sendings(); // the pane of one may be gone
         self.list_in_panel(panes);
         if stays && front == Some(self.tab().id) && self.view().is_back() {
             self.enter(true);
         } else if stays && front == Some(self.tab().id) {
             self.name(asked);
-            self.follow(); // what it says over a window may be something else
+            self.follow(); // the notice over the pane may be another one
         } else {
             self.naming = None;
             self.enter(false);
         }
     }
 
-    /// Opens another window in the session that shows, in the same folder.
     pub fn open_window(&mut self) -> Outcome<()> {
         let folder = self.list.folder_in_sight(&self.view().pane);
         let pane = add_window(self.list.here(), &self.tab().session, folder)?;
-        // Before the row takes a line. A shell that hears of it draws its prompt again, and out of sight that
-        // is something new.
+        // First of all, since a new line of tabs changes the size. The shell that was in front would draw its prompt
+        // again, and out of sight that would count as news.
         self.let_go();
         self.sync(&self.list.read()?, true, |_| None);
         if !self.go_to(pane.number) && !self.is_empty() {
-            self.enter(false); // somebody ended it already
+            self.enter(false); // it may have ended already
         }
         Ok(())
     }
 
-    /// Puts the window of the session that shows to sleep, or ends it, if its user doesn't mind. One that
-    /// ended leaves with the next `sync`. True if it sleeps.
+    /// Puts the pane in front to sleep, or ends it, after a question if something runs there. One that ended goes with
+    /// the next `sync`. True if it sleeps.
     pub fn end_window(&mut self, fate: quit::Fate) -> Outcome<bool> {
         let pane = self.view().pane.number;
         let tell = teller(&self.proxy);
@@ -697,10 +674,9 @@ impl TerminalWindow {
         Ok(sleeps)
     }
 
-    /// Shows what its user has just changed in the list.
     fn catch_up(&mut self) {
         match self.list.read() {
-            // With nothing left here it's for the app, which lets go of the window too.
+            // With nothing left here, the app follows the list instead, and removes the window too.
             Ok(panes) if panes.iter().any(|pane| self.tabs.iter().any(|tab| tab.has(pane.number))) => {
                 self.sync(&panes, true, |_| None);
             }
@@ -709,7 +685,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Has the window that shows change places with this one of its session.
+    /// Has the pane in front change places with this one of its session.
     fn swap(&mut self, other: Option<usize>) {
         let Some(other) = other.and_then(|index| self.tab().views.get(index)) else { return };
         let moved = self.list.swap(self.view().pane.number, other.pane.number);
@@ -719,13 +695,13 @@ impl TerminalWindow {
     fn show_order(&mut self, moved: io::Result<()>) {
         match moved {
             Ok(()) => self.catch_up(),
-            // A mouse that goes on asks again.
+            // The list is busy, and a drag that goes on asks again.
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) => eprintln!("the window stays in its place: {error}"),
         }
     }
 
-    /// Closes the tab that shows, whose windows go on, and returns how to bring it back.
+    /// Closes the tab in front, whose shells go on, and returns what brings it back.
     pub fn close(&mut self, next: Option<u32>) -> Closed {
         let window = SavedWindow { front: 0, tabs: vec![self.tab().closed(&self.list)], ..self.saved() };
         let left = self.tabs[..self.current].iter().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
@@ -740,7 +716,6 @@ impl TerminalWindow {
         Closed { window, left }
     }
 
-    /// The same, with all of them.
     pub fn close_all(&mut self) -> Closed {
         let tabs = self.tabs.iter().map(|tab| tab.closed(&self.list)).collect();
         let window = SavedWindow { tabs, ..self.saved() };
@@ -749,7 +724,7 @@ impl TerminalWindow {
         Closed { window, left: vec![] }
     }
 
-    /// How it is, for the next one that shows these tabs.
+    /// What the next start needs to open this window again.
     pub fn saved(&self) -> SavedWindow {
         SavedWindow {
             born: self.born,
@@ -763,13 +738,13 @@ impl TerminalWindow {
         }
     }
 
-    /// None in full screen, where it's the screen's and not its own.
+    /// Its place on the screen. None in full screen.
     pub fn own_area(&self) -> Option<Area> {
         let (position, size) = system::area(&self.window).filter(|_| self.window.fullscreen().is_none())?;
         Some(Area::new(position, size))
     }
 
-    /// For a new one that hides neither this one nor `others`: see `Area::beside`.
+    /// A place for a new window, which hides neither this one nor `others`: see `Area::beside`.
     pub fn area_beside(&self, others: &[Area]) -> Option<Area> {
         let area = self.own_area()?;
         let Some((position, size)) = system::room(&self.window) else { return Some(area) };
@@ -777,7 +752,7 @@ impl TerminalWindow {
         Some(area.beside(others, step, Area::new(position, size)))
     }
 
-    /// macOS takes one window there at a time, and refuses the others: they ask again.
+    /// Tries again until it is in full screen: macOS takes one window there at a time, and refuses the others.
     pub fn enter_full_screen(&mut self) {
         let Some((when, tries)) = self.entering.filter(|(when, _)| *when <= Instant::now()) else { return };
         if self.window.fullscreen().is_some() || tries == ENTRIES {
@@ -794,7 +769,7 @@ impl TerminalWindow {
         self.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
     }
 
-    /// What came through this link. Gives it back if it isn't of anything here.
+    /// Takes what came over this connection. Returns it if no pane here has that connection.
     pub fn hear(&mut self, link: u64, news: News) -> Option<News> {
         let find = |tab: &Tab| tab.views.iter().position(|view| view.hears(link));
         let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some([index, find(tab)?]));
@@ -831,7 +806,7 @@ impl TerminalWindow {
             }
             News::Cut(said) => {
                 view.lose_way(said);
-                // Something else may be the matter than the way, and it's back at once.
+                // Only this connection may be gone, and not the way to the machine: then the pane is back at once.
                 self.list.hurry(view.pane.number);
                 self.name(false);
                 self.follow();
@@ -839,7 +814,7 @@ impl TerminalWindow {
             News::Over(result) => {
                 view.end_for_now(result.err().map(|error| one_line(&error)));
                 if shows {
-                    self.answer = Some(Instant::now() + SILENCE); // it's asleep, if there's no other by then
+                    self.answer = Some(Instant::now() + SILENCE); // if no other server comes by then, it's asleep
                 }
                 self.name(false);
                 self.follow();
@@ -852,7 +827,7 @@ impl TerminalWindow {
                 self.name(false);
             }
             News::Notice(notice) if !here => self.pass_on(at, &notice),
-            // They went on with something else, where the question would take what they type, and its Enter is a yes.
+            // The user went on typing, and the question would take those keys, where an Enter means yes.
             News::Risky(_) if !shows || !view.was_pasted_since(self.acted) || system::is_asking() => {
                 let why =
                     "each line would have run as a command, and you went on before Sofya could ask: paste it again";
@@ -867,7 +842,7 @@ impl TerminalWindow {
             News::Allowed(text) => view.paste_anyway(text),
             News::Selected(text) if shows => self.take_selected(&text),
             News::Found(link) if view.hears_of_link() && shows => self.point_out(link),
-            // What a program copies nobody asked for.
+            // When this window didn't ask for the text, a program copied it.
             News::Copied(text) => {
                 let asked = view.owes_selected.take();
                 if (asked.is_none() || output::waits(asked, shows)) && !system::copy(&text) {
@@ -878,10 +853,10 @@ impl TerminalWindow {
                 let since = view.owes_output.take();
                 self.take_output(&output, since, shows);
             }
-            // The last is for the app.
+            // The last one is for the app.
             News::Bell | News::Notice(_) | News::Selected(_) | News::Found(_) | News::Asks { .. } => {}
         }
-        // What the screen says may come before it's known that an ssh is in front.
+        // The screen may arrive before the news that an ssh is in front.
         let view = &mut self.tabs[tab].views[index];
         if let Some(missing) = view.misses_sofya() {
             teller(&self.proxy)(AppEvent::Missing(view.pane.number, missing));
@@ -890,7 +865,7 @@ impl TerminalWindow {
         None
     }
 
-    /// Has the system tell the user what the program in this window of this tab says.
+    /// Has the system show a notification of the program in this pane.
     fn pass_on(&mut self, [tab, index]: [usize; 2], notice: &Notice) {
         let [title, body] = [&notice.title, &notice.body].map(|text| one_line(text));
         let what = format!("{title}\n{body}");
@@ -903,13 +878,13 @@ impl TerminalWindow {
         let address = || far::address(session, index + 1, view.host());
         let place = if is_plain { view.place() } else { format!("{} · {}", address(), view.label()) };
         let own = view.own_title().unwrap_or(&place);
-        // Which window it was says more than nothing, and is said once.
+        // With no title, or the same one, the name of the pane is the title. Otherwise it's below.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
         let (title, subtitle) = (title.to_owned(), own.to_owned());
         self.notices.push(notice::Notice { pane: view.pane.number, title, subtitle, body, calls: false });
     }
 
-    /// What was dragged into the window is for whoever has the keyboard.
+    /// Gives what was dropped on the window to whatever has the keyboard.
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
         self.acted = Instant::now();
         if pieces.is_empty() {
@@ -932,7 +907,7 @@ impl TerminalWindow {
         match touch {
             Touch::Through | Touch::Away => {}
             Touch::Taken => self.point_out(None),
-            // One that has ended since it was painted is no other one.
+            // The tab may have ended since it was painted.
             Touch::Tab(id) => {
                 if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
                     self.show(index);
@@ -966,8 +941,8 @@ impl TerminalWindow {
         match event {
             WindowEvent::CloseRequested => return Some(Wish::CloseAll),
             WindowEvent::RedrawRequested => self.paint(),
-            // After a change of scale too, as when it moves to another display: winit says so first,
-            // with the size still to come, and a program would be told of one that never was.
+            // Also after a change of scale, as when the window moves to another display. winit reports that one before
+            // the size that follows, so the program isn't told yet, or it would hear of a size that never was.
             WindowEvent::Resized(size) => {
                 self.size = pixels(size);
                 self.canvas.resize(self.size);
@@ -976,7 +951,7 @@ impl TerminalWindow {
             WindowEvent::Focused(focused) => {
                 if !focused {
                     self.note_leaving();
-                    self.stale = true; // where it is, too: it may crash later
+                    self.stale = true; // the place counts too, in case of a crash later
                     self.wait_for_key(false);
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
@@ -1013,7 +988,7 @@ impl TerminalWindow {
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
                 let pointer = [x - left, y - top].map(|at| at.floor() as i32);
                 self.window.set_cursor_visible(true);
-                // winit says where it is with each click too.
+                // winit also sends this with each click, without a move.
                 if mem::replace(&mut self.pointer, pointer) != pointer {
                     self.point(Act::Move);
                 }
@@ -1029,7 +1004,6 @@ impl TerminalWindow {
         None
     }
 
-    /// A button went down, wherever it is.
     fn begin_click(&mut self, in_panel: bool) {
         self.glide.stop();
         self.wait_for_key(false);
@@ -1038,7 +1012,7 @@ impl TerminalWindow {
         }
     }
 
-    /// From an input method, or from the list of emoji.
+    /// From an input method, or the list of emoji.
     fn type_text(&mut self, text: String) {
         self.composing.clear();
         self.typed();
@@ -1057,7 +1031,8 @@ impl TerminalWindow {
         let pressed = event.state == ElementState::Pressed;
         if pressed {
             self.end_remark(true);
-            // The mouse may stay for hours where it last clicked, and the panel would move nothing meanwhile.
+            // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front
+            // meanwhile.
             if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
                 self.leave_rows();
             }
@@ -1091,7 +1066,7 @@ impl TerminalWindow {
                     ));
                     return None;
                 }
-                // The others are for the window that shows, which its user may take for the one in the panel.
+                // The other commands are for the pane in front, and the user might mean the one that the panel shows.
                 Step::Do(command) if in_panel && command != Command::Panel => return None,
                 Step::Do(command) => return self.command(command),
             }
@@ -1107,10 +1082,10 @@ impl TerminalWindow {
         if pressed && matches!(shortcut, Some(Shortcut::Panel | Shortcut::Pin)) {
             self.panel.hold(event.physical_key);
         }
-        // Those that type are for a shell.
+        // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
         if let Some(shortcut) = shortcut {
-            // Held a little long, it would send the same file over and over.
+            // A key held a little too long would send the same file again and again.
             let is_again = event.repeat && shortcut == Shortcut::Paste && self.view().host().is_some();
             if pressed && !is_again {
                 return self.obey(shortcut);
@@ -1128,9 +1103,9 @@ impl TerminalWindow {
         } else if pressed && !event.repeat && self.is_for_sending(event) {
             self.spent = Some(event.physical_key);
         } else {
-            self.spent.take_if(|spent| *spent == event.physical_key); // nobody said that it was up
+            self.spent.take_if(|spent| *spent == event.physical_key); // its release never came
             let request = keys::translate(event, self.modifiers, self.option);
-            // Command is for the mouse too.
+            // Command alone is also for the mouse, so it doesn't count as typing.
             if pressed && matches!(request, Request::Key(_)) {
                 self.typed();
                 self.window.set_cursor_visible(false); // until the mouse moves
@@ -1144,7 +1119,6 @@ impl TerminalWindow {
         None
     }
 
-    /// Gives up on the key after Control B, if it waits for one.
     fn wait_for_key(&mut self, waits: bool) {
         if !waits {
             self.prefix.give_up();
@@ -1152,7 +1126,6 @@ impl TerminalWindow {
         self.chrome.show_waiting(waits);
     }
 
-    /// Does what a key after Control B is for.
     fn command(&mut self, command: Command) -> Option<Wish> {
         let Tab { views, front, .. } = self.tab();
         let (count, front) = (views.len(), *front);
@@ -1182,7 +1155,7 @@ impl TerminalWindow {
     fn begin_naming(&mut self, session: bool) {
         self.naming = Some(Naming::begin(session, self.tab()));
         self.show_bar();
-        self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
+        self.window.request_redraw(); // the look of the cursor shows who has the keyboard
     }
 
     fn obey(&mut self, shortcut: Shortcut) -> Option<Wish> {
@@ -1250,7 +1223,6 @@ impl TerminalWindow {
         None
     }
 
-    /// Shows the theme and the font that the settings have by now, and a size if it's a new one.
     pub fn dress(&mut self, size: Option<f32>) {
         self.chrome.dress();
         self.panel.dress();
@@ -1260,7 +1232,7 @@ impl TerminalWindow {
         let grid = self.layout.grid;
         let view = self.view_mut();
         if view.notice().is_none() {
-            view.attach(grid); // with the new colors
+            view.attach(grid); // this sends the new colors
         }
     }
 
@@ -1270,18 +1242,16 @@ impl TerminalWindow {
         self.fit();
     }
 
-    /// The bar has the keyboard.
     fn is_in_bar(&self) -> bool {
         !self.panel.is_typing() && (self.naming.is_some() || self.view().is_searching())
     }
 
-    /// The terminal has it.
     pub fn is_in_terminal(&self) -> bool {
         !self.is_in_bar() && !self.panel.is_typing()
     }
 
-    /// Gives the keyboard to the bar, if there's one, or back to the terminal. What was in the bar is selected, and
-    /// that's the name if it has one: the search under it isn't in sight.
+    /// Gives the keyboard to the bar, or back to the terminal. The text in the bar is selected. With both a name and a
+    /// search open, it's the name, which hides the search.
     fn type_in_bar(&mut self, typing: bool) {
         if let Some(naming) = self.naming.as_mut().filter(|_| typing) {
             naming.select();
@@ -1293,7 +1263,7 @@ impl TerminalWindow {
             self.view_mut().type_in_search(typing);
         }
         self.show_bar();
-        self.window.request_redraw(); // the cursor of the terminal tells which has it
+        self.window.request_redraw();
     }
 
     fn insert_in_bar(&mut self, text: &str) {
@@ -1322,26 +1292,26 @@ impl TerminalWindow {
         }
         if self.is_in_terminal() {
             self.stop_composing();
-            self.window.request_redraw(); // its cursor tells that it has the keyboard again
+            self.window.request_redraw(); // its cursor shows that it has the keyboard again
         }
         self.show_bar();
     }
 
-    /// The bar is about to give the keyboard back, if it has it.
     fn leave_bar(&self) {
         if self.is_in_bar() {
             self.stop_composing();
         }
     }
 
-    /// An accent that waits for its letter in the bar or in the panel is not for the letter that the terminal gets next.
+    /// Drops an accent that waits for its letter in the bar or the panel, or it would go on the next letter in the
+    /// terminal.
     fn stop_composing(&self) {
         if !self.composing.is_empty() {
             self.chrome.stop_composing();
         }
     }
 
-    /// Shows the bar as it is by now, or that there's none. A name has it before a search.
+    /// Shows the bar as it should be now, or none. A name comes before a search.
     fn show_bar(&mut self) {
         let view = self.view();
         let naming = self.naming.as_ref().map(|naming| naming.shown(&self.composing, view));
@@ -1350,7 +1320,6 @@ impl TerminalWindow {
         self.place_caret();
     }
 
-    /// Shows what came from the server of the tab in front.
     fn follow(&mut self) {
         let view = self.view();
         let (progress, scrolled) = {
@@ -1361,11 +1330,11 @@ impl TerminalWindow {
         self.chrome.show_scrolled(scrolled);
         self.show_notice();
         self.show_bar();
-        self.seek_address(); // what's under the mouse may be something else now
+        self.seek_address(); // something else may be under the mouse now
         self.window.request_redraw();
     }
 
-    /// Why there's nothing to type in, or else what's on its way there.
+    /// Says why there's nothing to type in, or else what is on its way there.
     fn show_notice(&mut self) {
         let view = self.view();
         let pane = view.pane.number;
@@ -1391,7 +1360,7 @@ impl TerminalWindow {
         let pressed = state == ElementState::Pressed;
         if pressed {
             self.type_in_bar(false);
-            self.coming.leave(); // it's here that they do something
+            self.coming.leave(); // the user does something here, so they no longer wait
             self.show_notice();
         }
         if button == Button::Left {
@@ -1409,13 +1378,13 @@ impl TerminalWindow {
         } else if let Some(index) = self.held.iter().position(|held| *held == button) {
             self.held.remove(index);
         } else {
-            return; // it went down in another tab, which was told that it's up
+            return; // it went down in another tab, which already heard that it's up
         }
         self.point(if pressed { Act::Press(button) } else { Act::Release(button) });
         self.follow_click(button, pressed);
     }
 
-    /// With Command down, asks the server whether the mouse is over an address.
+    /// While Command is down, asks the server whether the mouse is over an address.
     fn seek_address(&mut self) {
         if !keys::points(self.modifiers) {
             return self.point_out(None);
@@ -1427,7 +1396,7 @@ impl TerminalWindow {
     }
 
     fn point_out(&mut self, address: Option<sofya_wire::Link>) {
-        // Command may be up again by the time the answer comes.
+        // Command may be up again when the answer comes.
         let address = address.filter(|_| keys::points(self.modifiers));
         self.chrome.show_address(address.as_ref().map(|link| link.address.as_str()));
         if address != self.address {
@@ -1437,11 +1406,10 @@ impl TerminalWindow {
         }
     }
 
-    /// Tells the program that shows how many cells the window has now.
     fn fit(&mut self) {
         let scale = scale(&self.window);
         self.layout.grid.cell = self.painter.set_font_size(self.font_size * scale);
-        self.show_panel(); // which takes some of the width
+        self.show_panel(); // it takes some of the width
         self.layout = Layout::new(&Given {
             size: self.size,
             scale,
@@ -1458,8 +1426,8 @@ impl TerminalWindow {
         self.window.request_redraw();
     }
 
-    /// Tells the system where text goes, for what it shows beside it: emoji to pick, or what an
-    /// input method suggests. When that's out of sight, it's where it was last seen.
+    /// Tells the system where text goes, so that emoji and the suggestions of an input method appear beside it. If the
+    /// place is out of sight, the last one that was seen counts.
     fn place_caret(&mut self) {
         let caret = if let Some(caret) = self.panel.caret() {
             caret.map(|length| u32::try_from(length).unwrap_or(0))
@@ -1550,33 +1518,33 @@ impl TerminalWindow {
         }
     }
 
-    /// The cursor shows at once, and blinks again from the start.
     fn typed(&mut self) {
         self.last_key = Instant::now();
         self.blink();
     }
 
-    /// Paints only a cursor that has changed. A frame for any other wake would bring the next one, for ever.
+    /// Paints only if the cursor changed. A frame at every wake would ask for the next one, forever.
     pub fn blink(&self) {
         if self.blinking() && self.cursor_look() != self.look {
             self.window.request_redraw();
         }
     }
 
-    /// Paints the rings of who works a step further. What's painted says when the next one is.
+    /// Asks for a frame with the rings of those who work a step further. That frame sets when the next step is.
     pub fn turn_rings(&mut self) {
         if !self.hidden && self.turns.take_if(|turns| *turns <= Instant::now()).is_some() {
             self.window.request_redraw();
         }
     }
 
-    /// Unless the last frame is on the screen, there's something to do about it soon.
+    /// Sets when to try again, unless the last frame is on the screen.
     fn expect(&mut self, shown: bool) {
         self.refused = if shown { 0 } else { self.refused.saturating_add(1) };
-        self.retry = (!shown).then(|| Instant::now() + RETRY * self.refused.min(10)); // it may never be
+        self.retry = (!shown).then(|| Instant::now() + RETRY * self.refused.min(10)); // it may never get there, so the pause grows
     }
 
-    /// A frame that's only late isn't painted again: where they all are, that would go on for ever.
+    /// Shows the last frame, if it isn't on the screen yet. It's painted again only if it was never drawn: with a slow
+    /// screen that would go on forever.
     pub fn retry(&mut self) {
         if self.retry.take_if(|retry| *retry <= Instant::now()).is_none() {
             return;
@@ -1589,14 +1557,13 @@ impl TerminalWindow {
         }
     }
 
-    /// Gives memory back if it has been still for long enough.
     pub fn rest(&mut self) {
         if self.calm.take_if(|calm| *calm <= Instant::now()).is_some() {
             self.canvas.rest();
         }
     }
 
-    /// When there's something to do, if nothing happens before.
+    /// When this window has something to do next, if nothing happens before.
     pub fn next_wake(&self) -> Option<Instant> {
         self.next_blink()
             .into_iter()
@@ -1615,7 +1582,6 @@ impl TerminalWindow {
             .min()
     }
 
-    /// When the cursor has to be drawn again, if it does.
     fn next_blink(&self) -> Option<Instant> {
         let still = self.last_key.elapsed();
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
@@ -1623,12 +1589,13 @@ impl TerminalWindow {
     }
 }
 
-/// The system says less than one of a wheel that turns slowly, and Ghostty goes by one all the same.
+/// At least one line for each event. The system reports less than one for a wheel that turns slowly, and Ghostty
+/// scrolls a line anyway.
 fn whole_notches(notches: f32) -> f32 {
     if notches == 0.0 { 0.0 } else { notches.abs().max(1.0).copysign(notches) }
 }
 
-/// The same, with less of its colors, and without its images.
+/// The frame with paler colors, and without its pictures.
 fn fade(frame: &Frame) -> Frame {
     let background = settings::now().theme.colors.background;
     let mut faded = frame.without_pictures();
@@ -1642,7 +1609,7 @@ fn fade(frame: &Frame) -> Frame {
 fn teller(proxy: &EventLoopProxy<AppEvent>) -> impl Fn(AppEvent) + Clone + Send + 'static {
     let proxy = proxy.clone();
     move |told| {
-        let _ = proxy.send_event(told); // it fails when the app is gone, and nobody is left to tell
+        let _ = proxy.send_event(told); // it fails when the app is gone
     }
 }
 
@@ -1656,14 +1623,13 @@ fn scale(window: &Window) -> f32 {
     window.scale_factor() as f32
 }
 
-/// Where the first cell is, in pixels, with so many tabs in the row: past the margin, and below it.
+/// Where the first cell is, in pixels, with this many tabs in the row.
 pub fn origin(tabs: usize, scale: f32) -> [i16; 2] {
     #[expect(clippy::cast_possible_truncation, reason = "a few pixels")]
     let margin = (MARGIN * scale).round() as i16;
     [margin, margin + row::height(tabs, scale)]
 }
 
-/// The cell at this column and row: its corner and its size, in pixels.
 fn caret(at: [u16; 2], cell: [u16; 2], origin: [i16; 2]) -> [u32; 4] {
     let along = |axis: usize| u32::from(at[axis]) * u32::from(cell[axis]) + u32::from(origin[axis].unsigned_abs());
     let [left, top] = [along(0), along(1)];
@@ -1671,8 +1637,7 @@ fn caret(at: [u16; 2], cell: [u16; 2], origin: [i16; 2]) -> [u32; 4] {
     [left, top, width, height]
 }
 
-/// How many whole cells fit, never less than one. On the right and at the bottom there's as much
-/// room as on the left.
+/// How many whole cells fit, at least one. The margins on the right and at the bottom are as large as the left one.
 pub fn grid_size([width, height]: [u32; 2], origin: [i16; 2], cell: [u16; 2]) -> Size {
     let [left, top] = origin.map(|start| u32::from(start.unsigned_abs()));
     let fit = |length: u32, start: u32, step: u16| {

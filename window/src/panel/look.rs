@@ -1,5 +1,5 @@
-//! How the panel looks: where each part of it goes, and what to paint there. As in `row.rs` it's only numbers,
-//! all of them in pixels but for the constants.
+//! How the panel looks: where each part goes, and what to paint there. As in `row.rs` it's only numbers, in pixels
+//! except for the constants.
 
 mod card;
 
@@ -22,12 +22,12 @@ use crate::{
     theme::{mix, readable},
 };
 
-/// In logical pixels: the panel over the terminal and beside it, and how far it is from what's around it.
+/// In logical pixels: the width over the terminal and beside it, and the distance to what is around it.
 pub const WIDTH: f32 = 500.0;
 pub const BESIDE: f32 = 360.0;
 pub const MARGIN: f32 = GAP;
 
-/// The search: its height, its letters, where they start and end, the middle of the glass, and the caret.
+/// The search: its height, the size of its letters, where they start and end, the middle of the glass, and the caret.
 const SEARCH: f32 = 44.0;
 const SEARCH_SIZE: f32 = 16.0;
 const SEARCH_START: f32 = 44.0;
@@ -35,99 +35,95 @@ const EDGE: f32 = 16.0;
 const GLASS: f32 = 21.0;
 const CARET: [f32; 2] = [1.5, 20.0];
 
-/// What's over the first of those with two lines.
+/// The space above the first card.
 const OVER_CARDS: f32 = 8.0;
 
-/// The list: what's around it, a row, the line of a session that sleeps, and what's between those on top and those
-/// below, with a line across it.
+/// The list: the space around it, a row, the line of a session that sleeps, and the space around the line across.
 const PADDING: [f32; 2] = [8.0, 6.0];
 const ROW: f32 = 26.0;
 const ROW_ASLEEP: f32 = 22.0;
 const BETWEEN: f32 = 14.0;
-/// The name of a machine over what's of it, no higher than a row: see `Plan::follow`. Then what's before it, under another
-/// machine, and where it starts.
+/// The heading of a machine, no higher than a row: see `Plan::follow`. Then the space before a heading that follows
+/// another machine, and where it starts.
 const HEADING: f32 = 24.0;
 const BEFORE_HEADING: f32 = 8.0;
-/// The same over a card, which has air of its own. Most machines have one or two of them, and the names are not to weigh as much.
+/// The heading over a card, which has space of its own.
 const HEADING_OF_CARDS: f32 = 18.0;
 const BEFORE_HEADING_OF_CARDS: f32 = 4.0;
 const START_OF_HEADING: f32 = 4.0;
-/// Beside the terminal those on top stay in sight while the others go by under them, if this much is left for those.
+/// Beside the terminal the panes that are awake stay in place while the rest scrolls, if this much is left for the
+/// rest.
 const LEAST_BELOW: f32 = 8.0 * ROW_ASLEEP;
 const SIZE: f32 = 14.0;
 const SMALL_SIZE: f32 = 12.0;
 const WORDS_SIZE: f32 = 13.0;
 
-/// The column of the marks, which is at the left of what each one is about.
+/// The column of the marks, to the left of what each one is about.
 const MARK: f32 = 18.0;
 
-/// What's before the name of a session. Beside the terminal there are pictures before some: see `before_names`.
+/// The space before the name of a session. Beside the terminal, pictures take some of it: see `before_names`.
 const BEFORE_SESSION: f32 = MARK + 2.0;
-/// What's said over those that sleep.
 const ASLEEP: &str = "Asleep";
 
-/// A row of its own has columns after the mark: where the window is, its name, and its title, which has the rest. Of
-/// the first two, the share of the row that each takes and the most that it gets. Then what's between two columns, and
-/// at the end of the row.
+/// A row has columns after its mark: the address of the pane, its name, and its title, which gets the rest. For the
+/// first two, the share of the row and the most that it may be. Then the space between columns, and at the end.
 const WHERE: [f32; 2] = [0.36, 160.0];
-/// The first of them for those that sleep, beside the terminal: there's little room there, and names of machines too.
+/// The share of the first column for the panes that sleep, beside the terminal: there's little room there, and it also
+/// has the machine.
 const NAME_BESIDE: f32 = 0.54;
-/// Of the room for a session, what its machine may take.
+/// The most that the machine may take of the room for a session.
 const HOST_AT_MOST: f64 = 0.6;
 const NAMED: [f32; 2] = [0.28, 140.0];
 const BETWEEN_COLUMNS: f32 = 10.0;
 
-/// A window of a line: what's between its number and its name. The number of the first starts where the names of the
-/// rows on top do, so that it's all one grid.
+/// Panes side by side: from a number to its name. The first number starts where the names of the rows on top do, so
+/// that all is on one grid.
 const RADIUS_OF_ROW: f32 = 6.0;
 const AFTER_NUMBER: f32 = 8.0;
 const END_OF_ROW: f32 = 6.0;
 
-/// Windows side by side: from a number to its name, and what's before a mark or a number and after a name.
+/// Between a number and its name, before a mark or a number, and after a name.
 const CLOSE: f32 = 5.0;
 const APART: f32 = 9.0;
 
-/// The foot of one that floats, what's between two keys, and between a key and what it does.
+/// The foot over the terminal, the space between two keys, and between a key and what it does.
 const FOOT: f32 = 32.0;
 const KEYS: f32 = 18.0;
 const KEY: f32 = 6.0;
 
-/// The scroll bar: how wide it is, how far from the edge, and the shortest that it gets.
+/// The scroll bar: its width, the distance to the edge, and the least height.
 const BAR: f32 = 3.0;
 const BAR_EDGE: f32 = 2.0;
 const SHORTEST: i32 = 24;
 
-/// How much of the text's color there is in each thing. Under it all, at rest and with the keyboard.
+/// How much of the text's color goes into each part. The surface, at rest and with the keyboard.
 const SURFACE: [f32; 2] = [0.11, 0.145];
-/// More than the surface has, or a line across it would be lost in it, and the row that Enter goes to too.
+/// Added to the surface, for lines and the chosen row.
 const LINES: f32 = 0.08;
 const CHOSEN: f32 = 0.11;
 const FAINT: f32 = 0.5;
 const DIM: f32 = 0.62;
 const TITLE_OF_CHOSEN: f32 = 0.75;
 
-/// How many times as light as the surface, or as dark, what's written in a color of the theme is at least: a name, and
-/// a mark, which is large.
+/// The least contrast to the surface for a color of the theme: of a name, and of a mark, which is large.
 const NAME_STANDS_OUT: f32 = 4.5;
 const MARK_STANDS_OUT: f32 = 3.0;
 
 const HINT: &str = "Session, window or folder";
-/// How large the sign of how a window is.
 const SIGN: f32 = 14.0;
 
-/// What a screen's panel is drawn with. It's kept after the panel closes, or its letters would take another place
-/// among those of the terminal each time.
+/// What the panel is drawn with on a screen. Kept while the panel is closed, or its letters would take new room in the
+/// painter each time.
 pub struct Look {
     pub scale: f32,
     search: Labels,
     text: Labels,
-    /// Of the sessions' names.
+    /// For the names of sessions.
     medium: Labels,
     digits: Labels,
     small: Labels,
-    /// Of the second line of a window, and of what's said in no row.
+    /// For the second line of a pane, and for text outside of the rows.
     words: Labels,
-    /// Of each `Program`.
     pictures: [Arc<Image>; 2],
     pub signs: Signs,
     /// For the corners of the panel, and of a row.
@@ -164,14 +160,14 @@ impl Look {
         f64::from(length * self.scale)
     }
 
-    /// The corners are pictures too, as the letters are.
+    /// Whether this is a corner, which is a picture as letters are.
     #[cfg(test)]
     fn is_corner(&self, image: &Arc<Image>) -> bool {
         self.discs.iter().any(|disc| Arc::ptr_eq(disc, image)) || self.block.has(image)
     }
 }
 
-/// A part of the list, and where it is from its upper left corner.
+/// A part of the list, from its upper left corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Spot {
     what: What,
@@ -180,59 +176,51 @@ struct Spot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
-    /// The line across, between those on top and those below.
+    /// Between the panes on top and those below.
     Divider,
     /// The machine of this group and of those after it, over a card or over a line.
     Heading { group: usize, is_card: bool },
-    /// That all from here on sleeps.
+    /// The heading of the panes that sleep.
     Asleep,
     /// The name of this group.
     Name(usize),
-    /// This row of this group. The first of a line has its number in the column of the numbers.
+    /// A pane. The first one in a line has its number in the column of the numbers.
     Window { group: usize, row: usize, starts: bool },
     /// Nothing was found.
     Lost,
-    /// What can be done then.
+    /// The offer to begin a session, when nothing was found.
     New,
 }
 
-/// Where everything in the list is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     spots: Vec<Spot>,
-    /// What's over the first of them.
+    /// The space above the first part.
     above: i32,
-    /// How high is what stays in sight, with the line under it. 0 if all of it goes up and down.
+    /// The height of what stays in place, with the line below it. 0 if all of it scrolls.
     fixed: i32,
     pub height: i32,
 }
 
-/// What the search has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Field {
     pub text: String,
-    /// All of it is selected.
     pub all: bool,
-    /// It has the keyboard.
     pub typing: bool,
 }
 
-/// All that the panel shows.
 pub struct Shown<'a> {
     pub rows: &'a Rows,
     pub field: &'a Field,
-    /// The row under the mouse.
     pub hover: Option<&'a Item>,
-    /// It has the keyboard, in a window that has it.
+    /// The panel has the keyboard, in a window that has it.
     pub is_lit: bool,
     pub is_pinned: bool,
-    /// How far down the list is.
+    /// How far the list is scrolled.
     pub scroll: i32,
-    /// Where Enter goes, if it's not to a window.
+    /// Where Enter goes, if not to a pane.
     pub place: Option<String>,
-    /// The machines where it looks.
     pub looked: &'a str,
-    /// In milliseconds since 1970.
     pub now: u64,
 }
 
@@ -241,39 +229,38 @@ impl Shown<'_> {
         SURFACE[usize::from(self.is_lit)]
     }
 
-    /// Of a line across it, and of the row under the mouse.
+    /// For the line across, and for the row under the mouse.
     fn lines(&self) -> Rgb {
         tint(self.surface() + LINES)
     }
 }
 
-/// A color of the theme's, to write with: as it is, or nearer to the text's where it would be lost in the panel. The light
-/// of the panel doesn't change it.
+/// A color of the theme for text on the panel, moved towards the text's color as far as it takes to be readable. It's
+/// the same with and without the keyboard.
 pub fn on_panel(color: usize, stands_out: f32) -> Rgb {
     let Colors { foreground, background, palette, .. } = settings::now().theme.colors;
     readable(palette[color], foreground, mix(background, foreground, SURFACE[1]), stands_out)
 }
 
-/// Of the row that Enter goes to.
 fn chosen() -> Rgb {
     tint(SURFACE[1] + CHOSEN)
 }
 
-/// Of the panel, in the window: where it is, and its parts.
+/// Where the panel and its parts are in the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
     pub area: [i32; 4],
-    /// From the top to the bottom.
+    /// The top and the bottom.
     pub search: [i32; 2],
     pub list: [i32; 2],
-    /// The line of those that sleep, if there's one.
+    /// The line that says how many panes sleep, if there's one.
     pub fold: [i32; 2],
     foot: [i32; 2],
 }
 
 impl Frame {
-    /// In a window of this size, from `top` on, for a list so high. One beside the terminal has all the height, and a
-    /// foot so high.
+    /// For a window of this size and a list of this height, from `top` on. `beside` is the height of the foot beside
+    /// the terminal, where the panel is as high as the window.
     pub fn new([width, height]: [i32; 2], top: i32, list: i32, beside: Option<i32>, folds: bool, look: &Look) -> Self {
         let margin = look.px(MARGIN);
         let wide = look.px(if beside.is_some() { BESIDE } else { WIDTH }).min(width - 2 * margin).max(0);
@@ -293,12 +280,11 @@ impl Frame {
         }
     }
 
-    /// How much of the list shows.
     pub const fn view(&self) -> i32 {
         self.list[1] - self.list[0]
     }
 
-    /// Where the text in the search starts and ends, and the caret's corner and size if it's `at` there.
+    /// Where the text of the search starts and ends, and the corner and the size of a caret at `at`.
     fn caret(&self, at: f64, look: &Look) -> [i32; 4] {
         let [width, height] = CARET.map(|length| look.px(length).max(1));
         #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
@@ -313,7 +299,7 @@ impl Frame {
         [f64::from(left) + look.far(SEARCH_START), right]
     }
 
-    /// Where whoever types is, for what the system shows beside it.
+    /// Where the caret is, for what the system shows beside it.
     pub fn typing(&self, field: &Field, look: &Look) -> [i32; 4] {
         let [left, right] = self.field(0.0, look);
         self.caret((left + look.search.width(&field.text)).min(right), look)
@@ -321,7 +307,6 @@ impl Frame {
 }
 
 impl Plan {
-    /// For a panel so wide.
     pub fn new(rows: &Rows, width: i32, look: &Look) -> Self {
         let side = look.px(PADDING[0]);
         let above = look.px(if rows.is_beside() { OVER_CARDS } else { PADDING[1] });
@@ -345,7 +330,7 @@ impl Plan {
         for (group, one) in rows.groups().iter().enumerate() {
             let over = group.checked_sub(1).map(|over| &rows.groups()[over]);
             let is_first_below = one.is_below && over.is_none_or(|over| !over.is_below);
-            // What sleeps, or the folders after it.
+            // The panes that sleep, or the folders after them.
             if over.is_some_and(|over| over.is_below != one.is_below) {
                 let line = border(look.scale);
                 let area = [side, y + (look.px(BETWEEN) - line) / 2, right - side, line];
@@ -389,7 +374,7 @@ impl Plan {
                 let (from, wide) = (x.unwrap_or_default(), long(starts));
                 plan.spots.push(Spot { what: What::Window { group, row, starts }, area: [from, y, wide, height] });
                 if row == 0 {
-                    // A mark before the first one takes from the room of the name.
+                    // A mark before the first pane takes some of the room of the name.
                     plan.spots[name].area[2] = session.min(from - side);
                 }
                 x = Some(from + wide);
@@ -400,7 +385,7 @@ impl Plan {
         plan
     }
 
-    /// What is here, from the corner of the list.
+    /// What is at this place of the list.
     pub fn find(&self, rows: &Rows, [x, y]: [i32; 2]) -> Option<Item> {
         let is_there = |spot: &&Spot| {
             let [left, top, width, height] = spot.area;
@@ -412,18 +397,18 @@ impl Plan {
         })
     }
 
-    /// From where to where this one is.
+    /// The top and the bottom of this item.
     fn place(&self, rows: &Rows, wanted: &Item) -> Option<[i32; 2]> {
         let spot = self.spots.iter().find(|spot| item(rows, spot.what) == Some(wanted))?;
         Some([spot.area[1], spot.area[1] + spot.area[3]])
     }
 
-    /// How far those that stay in sight go up all the same, for the others to have some room.
+    /// How far the part that stays in place has to scroll anyway, to leave some room for the rest.
     fn over(&self, view: i32, look: &Look) -> i32 {
         (self.fixed - view + look.px(LEAST_BELOW).min(view / 2)).max(0)
     }
 
-    /// Those that stay in sight, and the others, when the list is this far down.
+    /// The part that stays in place and the rest, with the list scrolled this far.
     fn stretches(&self, scroll: i32, view: i32, look: &Look) -> [Stretch; 2] {
         let start = self.start(scroll, view, look);
         let part = |is_below: bool, up: i32, shows: Range<i32>| {
@@ -436,7 +421,7 @@ impl Plan {
             let gone = headings.partition_point(|at| self.spots[*at].area[1] - up < shows.start);
             let heading = gone.checked_sub(1).map(|last| {
                 let [_, y, _, high] = self.spots[headings[last]].area;
-                // It goes with the last of what it's over.
+                // A heading leaves together with the last row below it.
                 let own = headings.get(gone).map(|next| &self.spots[headings[last]..*next]);
                 let ends = own.into_iter().flatten().filter(|spot| spot.what != What::Divider);
                 let end = ends.map(|spot| spot.area[1] + spot.area[3]).max();
@@ -449,60 +434,59 @@ impl Plan {
         [part(false, scroll.min(self.over(view, look)), 0..start.min(view)), part(true, scroll, start.min(view)..view)]
     }
 
-    /// Where those that go by under the others show from.
+    /// Where the part that scrolls begins to show.
     fn start(&self, scroll: i32, view: i32, look: &Look) -> i32 {
         self.fixed - scroll.min(self.over(view, look)).min(self.fixed)
     }
 
-    /// What's this far down what shows, from the corner of the list. None where a heading is over it.
+    /// The place in the list that shows at this height. None where a heading is over it.
     pub fn under(&self, y: i32, scroll: i32, view: i32, look: &Look) -> Option<i32> {
         self.stretches(scroll, view, look).into_iter().find(|part| part.rows.contains(&y)).map(|part| y + part.up)
     }
 
-    /// How far down the list has to be for this one to show, being this far down now: no more than it takes. The
-    /// first one brings what's above it, and the last one what's below.
+    /// How far to scroll for this item to show, as little as possible from `scroll`. With the first item what is above
+    /// it shows too, and with the last what is below.
     pub fn follow(&self, rows: &Rows, wanted: &Item, scroll: i32, view: i32, look: &Look) -> i32 {
         let Some([top, bottom]) = self.place(rows, wanted) else { return scroll };
-        let (more, over) = (look.px(ROW), self.over(view, look)); // a heading may be over the first of them
+        let (more, over) = (look.px(ROW), self.over(view, look)); // a heading may cover the first row
         if top < self.fixed {
             let now = scroll.min(over);
             let wanted = now.max(bottom + more - view).min(top - more).clamp(0, over);
-            return if wanted == now { scroll } else { wanted }; // the others may be anywhere
+            return if wanted == now { scroll } else { wanted }; // the rest needn't move
         }
         let scroll = scroll.max(bottom + more - view).min(top - more - (self.fixed - over));
         self.limit(scroll, view, look)
     }
 
-    /// The nearest to this that there is.
+    /// The nearest valid scroll.
     pub fn limit(&self, scroll: i32, view: i32, look: &Look) -> i32 {
         scroll.min(self.whole(look) - view).max(0)
     }
 
-    /// With what's around it.
+    /// The height with the space around it.
     fn whole(&self, look: &Look) -> i32 {
         self.height + self.above + look.px(PADDING[1])
     }
 }
 
-/// What goes up and down together.
+/// A part of the list that scrolls as one.
 struct Stretch {
-    /// How far up it is by now.
     up: i32,
-    /// From where to where it shows, from the top of the list.
+    /// The top and the bottom of what shows, from the top of the list.
     shows: Range<i32>,
-    /// Where in the plan the heading is that stays at its top, for what shows under it to have one, and where that shows.
+    /// The heading that stays at the top while its rows go by under it: its index in the plan, and where it shows.
     heading: Option<[i32; 2]>,
-    /// From where to where all the rest of it shows.
+    /// Where the rows show.
     rows: Range<i32>,
 }
 
-/// How much air there is before the name of a machine, and how high that is.
 fn heading(is_card: bool, look: &Look) -> [i32; 2] {
     let sizes = if is_card { [BEFORE_HEADING_OF_CARDS, HEADING_OF_CARDS] } else { [BEFORE_HEADING, HEADING] };
     sizes.map(|size| look.px(size))
 }
 
-/// What's before the names, so that all of them begin in one column. Beside the terminal those awake have a picture there.
+/// The space before the names, so that all of them begin in one column. Beside the terminal, the panes that are awake
+/// have a picture there.
 const fn before_names(beside: bool) -> f32 {
     if beside { card::BEFORE_NAMES } else { BEFORE_SESSION }
 }
@@ -512,7 +496,7 @@ fn item(rows: &Rows, what: What) -> Option<&Item> {
     Some(&rows.groups().get(group)?.rows.get(row)?.item)
 }
 
-/// From where a window of a line starts to where its number ends, if it's the first of the line.
+/// The width from the start of a pane to the end of its number, if it's the first of its line.
 fn lead(entry: &Entry, look: &Look) -> i32 {
     let mark = mark_of(entry, true).map_or(0.0, |_| look.far(MARK));
     #[expect(clippy::cast_possible_truncation, reason = "a number has a few digits")]
@@ -520,7 +504,6 @@ fn lead(entry: &Entry, look: &Look) -> i32 {
     before
 }
 
-/// How much room a window takes beside others.
 fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
     let before = if starts {
         f64::from(lead(entry, look)) + look.far(AFTER_NUMBER)
@@ -533,9 +516,9 @@ fn length_in_line(entry: &Entry, starts: bool, look: &Look) -> i32 {
     length
 }
 
-/// What goes before a window: what an agent there wants, what happened since somebody was there, or that it sleeps. Of two,
-/// the one that its user has more to do about: nothing waits for them or works in one that sleeps, whatever was last heard of
-/// it. Below, that they sleep is said once, over them all.
+/// The mark before a pane: what an agent there needs, what happened since somebody was there, or that it sleeps. That
+/// one goes first, since nothing works or waits in a pane that sleeps, whatever was last heard of it. The panes below
+/// have one heading that says it for all.
 fn mark_of(entry: &Entry, is_below: bool) -> Option<State> {
     let all = [
         entry.sign.and_then(|sign| sign.state(entry.awake)),
@@ -546,19 +529,18 @@ fn mark_of(entry: &Entry, is_below: bool) -> Option<State> {
     all.into_iter().flatten().max()
 }
 
-/// In the column of the marks that starts at `left`, halfway down.
+/// In the column of marks that starts at `left`, in the middle of the height.
 #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
 fn write_mark(state: State, left: f64, [y, high]: [i32; 2], look: &Look) -> Vec<Mark> {
     let side = i32::from(look.signs.side());
     vec![look.signs.mark(state, [left.round() as i32 + (look.px(MARK) - side) / 2, y + (high - side) / 2])]
 }
 
-/// Where what's drawn ends.
 fn ends(marks: &[Mark]) -> f64 {
     marks.iter().map(|mark| f64::from(mark.at[0]) + f64::from(mark.size[0])).fold(0.0, f64::max)
 }
 
-/// Has what's drawn be there, wherever its font has it.
+/// Moves these to the middle of the height, wherever the font puts them.
 pub fn halfway(marks: &mut [Mark], [y, high]: [i32; 2]) {
     for drawn in marks {
         let top = y + (high - i32::from(drawn.size[1])) / 2;
@@ -566,7 +548,6 @@ pub fn halfway(marks: &mut [Mark], [y, high]: [i32; 2]) {
     }
 }
 
-/// What to paint over the terminal.
 pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     let [left, top, width, height] = frame.area;
     if width == 0 || height == 0 {
@@ -584,7 +565,7 @@ pub fn marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look) -> 
         marks.extend(fold.into_iter().filter_map(|mark| clip(mark, frame.fold[0]..frame.fold[1])));
     }
     foot_marks(shown, frame, look, &mut marks);
-    // The lines go over what's scrolled under them.
+    // The lines cover what scrolls under them.
     for (at, shows) in [(frame.search[1] - line, true), (frame.foot[0], frame.foot[1] > frame.foot[0])] {
         marks.extend(shows.then(|| solid([left + line, at], [width - 2 * line, line], shown.lines())));
     }
@@ -653,12 +634,12 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
             What::Heading { group, .. } => {
                 let group = &shown.rows.groups()[group];
                 let name = group.host.clone().unwrap_or_else(|| capitalized(MACHINE));
-                // In the column of the names below, or it would be taken for the one of those awake.
+                // In the column of the names below, or it would look like the heading of a machine that is awake.
                 let start = if group.is_below { before_names } else { look.far(START_OF_HEADING) };
                 let room = [f64::from(x) + start, f64::from(x + wide)];
                 marks.extend(look.small.start(&name, room, look.small.baseline(y, *high), tint(DIM)));
                 if group.is_below && stays && plan.fixed == 0 {
-                    // What's said over them all is out of sight by now.
+                    // The heading of all that sleeps is out of sight by now.
                     marks.extend(write_mark(State::Asleep, f64::from(x), [y, *high], look));
                 }
             }
@@ -704,7 +685,7 @@ fn list_marks(shown: &Shown<'_>, plan: &Plan, frame: &Frame, look: &mut Look, ma
         let drawn = marks.split_off(from);
         marks.extend(drawn.into_iter().filter_map(|mark| clip(mark, top + room.start..top + room.end)));
     }
-    // The bar is beside what goes up and down.
+    // The bar is only beside the part that scrolls.
     let top = if plan.over(view, look) > 0 { 0 } else { plan.fixed };
     let (whole, view) = (plan.whole(look) - top, view - top);
     if whole > view && view > 0 {
@@ -721,7 +702,7 @@ fn capitalized(text: &str) -> String {
     letters.next().map_or_default(|first| first.to_uppercase().chain(letters).collect())
 }
 
-/// A row of its own. Its columns are where they are in every other one, and each is cut in its own.
+/// A pane in a row of its own. Each column is cut by itself, so that they line up in all rows.
 fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let Entry { name, title, folder, here, .. } = &row.entry;
     let blue = on_panel(4, NAME_STANDS_OUT);
@@ -749,7 +730,7 @@ fn window_row(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen:
     marks
 }
 
-/// From where to where each column of a row so wide goes, from its left.
+/// The left and the right of each column, for a row of this width.
 fn columns(wide: i32, look: &Look) -> [[f64; 2]; 3] {
     let (start, end) = (look.far(BEFORE_SESSION), f64::from(wide) - look.far(END_OF_ROW));
     let gap = look.far(BETWEEN_COLUMNS);
@@ -760,8 +741,8 @@ fn columns(wide: i32, look: &Look) -> [[f64; 2]; 3] {
     [[start, start + place], [named_from, named_from + named], [rest_from, end.max(rest_from)]]
 }
 
-/// `session · machine`, where all sleep. Of what doesn't fit, the end of the session's name goes: sessions of the same name are
-/// told apart by the machine.
+/// `session · machine`, for a line of panes that sleep. If it doesn't fit the session is cut, since the machine tells
+/// sessions of one name apart.
 fn write_session(group: &Group, [from, to]: [f64; 2], baseline: i16, color: Rgb, look: &mut Look) -> Vec<Mark> {
     let (session, host) = group.parts();
     let (lit, lit_host) = group.lit_parts();
@@ -773,8 +754,8 @@ fn write_session(group: &Group, [from, to]: [f64; 2], baseline: i16, color: Rgb,
     marks
 }
 
-/// `session:number · machine`, and where it ends. Of what doesn't fit the end of the session's name goes: the number and the machine
-/// are what tells two windows apart.
+/// `session:number · machine`, and where it ends. If it doesn't fit the session is cut, since the number and the
+/// machine tell the panes apart.
 fn write_address(
     group: &Group,
     row: &Row,
@@ -791,14 +772,14 @@ fn write_address(
     let end = from + look.medium.width(session).min((to - from - width - of_host).max(0.0));
     let mut marks = look.medium.start_lit(session, [from, end + 1.0], baseline, color, &lit_session);
     let lit: Vec<_> = row.lit.number.iter().map(|place| place + 1).collect(); // after the colon
-    let end = if marks.is_empty() { end } else { end.min(ends(&marks)) }; // where it was cut
+    let end = if marks.is_empty() { end } else { end.min(ends(&marks)) };
     marks.extend(look.medium.start_lit(&digits, [end, end + width + 1.0], baseline, color, &lit));
     let end = end + width;
     marks.extend(look.text.start_lit(&host, [end, end + of_host + 1.0], baseline, dim, &lit_host));
     (marks, end + of_host)
 }
 
-/// The same as `start_lit`, but a path that doesn't fit loses its start: its last part says which one it is.
+/// The same as `start_lit`, but it cuts the start of a path, since the last part says which one it is.
 fn write_text(text: &str, lit: &[usize], room: [f64; 2], baseline: i16, color: Rgb, labels: &mut Labels) -> Vec<Mark> {
     if text.starts_with(['~', '/']) {
         write_end(text, lit, room, baseline, color, labels)
@@ -807,7 +788,7 @@ fn write_text(text: &str, lit: &[usize], room: [f64; 2], baseline: i16, color: R
     }
 }
 
-/// The end of it, with as much before it as it takes to show what was found.
+/// Writes the end of the text, and as much before it as it takes to show what was found.
 fn write_end(
     text: &str,
     lit: &[usize],
@@ -821,8 +802,8 @@ fn write_end(
     labels.start_lit(&shown, [from, to], baseline, color, &places)
 }
 
-/// What's left of `text` for it to fit, and how many characters of its start an ellipsis took the place of: as few as
-/// will do, and never the one at `keep`.
+/// What is left of `text` when its start is cut to fit, and how many characters the ellipsis replaced. As few as
+/// possible, and never the one at `keep`.
 fn without_start(text: &str, keep: Option<usize>, fits: impl Fn(&str) -> bool) -> (String, usize) {
     let without = |skip: usize| match skip {
         0 => text.to_owned(),
@@ -833,7 +814,6 @@ fn without_start(text: &str, keep: Option<usize>, fits: impl Fn(&str) -> bool) -
     (without(skip), skip)
 }
 
-/// Its last digit ends at `right`.
 fn write_number(number: &str, right: f64, baseline: i16, color: Rgb, look: &mut Look) -> Vec<Mark> {
     let room = [right - look.digits.width(number), right + 1.0];
     look.digits.start(number, room, baseline, color)
@@ -848,7 +828,7 @@ fn window_in_line(
 ) -> Vec<Mark> {
     let Entry { name, here, .. } = &row.entry;
     let number = row.entry.digits();
-    // One may wake while the panel is open, and stays where it is.
+    // A pane may wake while the panel is open, and it stays in its place.
     let [of_number, of_name] = match (is_chosen, here, row.entry.awake && !row.entry.away) {
         (true, ..) => [tint(1.0); 2],
         (_, true, _) => [on_panel(4, NAME_STANDS_OUT); 2],
@@ -868,16 +848,16 @@ fn window_in_line(
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, column, [y, high], look));
     marks.extend(write_number(&number, numbers, baseline, of_number, look));
     let right = f64::from(x + wide) - look.far(APART);
-    // With what the sum of its parts may be rounded by.
+    // A pixel more, since each part was rounded.
     let room = [numbers + look.far(gap), right + 1.0];
     marks.extend(write_text(name, &[], room, baseline, of_name, &mut look.text));
     marks
 }
 
-/// What the window that's chosen is called, in one line.
+/// The chosen pane in one line.
 fn called(group: &Group, row: &Row) -> String {
     let Entry { number, name, .. } = &row.entry;
-    // Nobody would know what `zsh:1` is.
+    // `zsh:1` would tell nobody which one it is.
     let address = || far::address(group.parts().0, *number, group.host.as_deref());
     if *number == 0 { format!("{} · {name}", group.name) } else { address() }
 }
@@ -898,7 +878,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     for (key, what) in keys.into_iter().rev() {
         let wide = look.small.width(what) + look.small.width(key) + look.far(KEY);
         if right - wide < f64::from(left) + look.far(EDGE) {
-            break; // where they're words, a small window has no room for them all
+            break; // where the keys are words, a small window has no room for all of them
         }
         for (text, gap) in [(what, KEY), (key, KEYS)] {
             let start = right - look.small.width(text);
@@ -908,7 +888,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     }
     let place = shown.place.clone().or_else(|| shown.rows.chosen().map(|(group, row)| called(group, row)));
     let Some(place) = place.filter(|_| shown.field.typing) else { return };
-    // Enter is in the column of the marks, and where it goes starts with the names.
+    // Enter is in the column of the marks, and where it goes begins with the names.
     let column = left + look.px(PADDING[0]);
     let room = [f64::from(column), f64::from(column) + look.far(MARK)];
     let mut enter = look.small.center("⏎", room, baseline, tint(DIM));
@@ -919,7 +899,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     marks.extend(enter);
     let start = f64::from(column) + look.far(BEFORE_SESSION);
     let mut room = [start, right];
-    // Its end says which one it is.
+    // The end of a path says which one it is.
     if look.small.width(&place) > right - start {
         let more = look.small.width("…");
         marks.extend(look.small.start("…", [start, start + more + 1.0], baseline, tint(DIM)));
@@ -933,7 +913,6 @@ fn solid(at: [i32; 2], size: [i32; 2], color: Rgb) -> Mark {
     Mark { at, size: size.map(|length| u16::try_from(length).unwrap_or(0)), color, image: None }
 }
 
-/// As much of it as is between these two heights.
 fn clip(mut mark: Mark, view: Range<i32>) -> Option<Mark> {
     let top = i32::from(mark.at[1]);
     let bottom = top + i32::from(mark.size[1]);
@@ -950,7 +929,7 @@ fn clip(mut mark: Mark, view: Range<i32>) -> Option<Mark> {
     Some(mark)
 }
 
-/// A magnifying glass: a ring and its handle, 15 logical pixels from side to side.
+/// A magnifying glass, 15 logical pixels wide.
 fn glass(scale: f32) -> Image {
     const SIDE: f32 = 15.0;
     const RING: f32 = 5.0;
@@ -962,7 +941,7 @@ fn glass(scale: f32) -> Image {
     let ink = |x: u16, y: u16| {
         let [x, y] = [x, y].map(|at| (f32::from(at) + 0.5) / scale);
         let ring = ((x - MIDDLE).hypot(y - MIDDLE) - RING).abs();
-        // It goes down as much as it goes right.
+        // The handle goes down as much as it goes right.
         let along = f32::midpoint(x, y).clamp(HANDLE[0], HANDLE[1]);
         let far = ring.min((x - along).hypot(y - along)) - THICK / 2.0;
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "it's clamped")]
@@ -984,7 +963,7 @@ mod tests {
         panel::rows::{Session, Step},
     };
 
-    /// `first` with three windows and more sessions after it, each with as many as it says, awake or not.
+    /// `first` with three panes, and more sessions after it, each with this many and awake or not.
     fn rows(sessions: &[(usize, bool)]) -> Rows {
         let mut rows = Rows::default();
         let mut pane = 0;
@@ -1060,7 +1039,7 @@ mod tests {
         let under = plan.fixed + 10;
         let [first, later] = [0, far].map(|scroll| find(&plan, &rows, under, scroll));
         assert!(first != later && first == Some(Item::Window(2)), "{first:?} {later:?}");
-        // The cursor goes to each of them, and it's never behind those on top.
+        // The cursor reaches each of them, and none is behind the part on top.
         for pane in 2..40 {
             for from in [0, far] {
                 let scroll = plan.follow(&rows, &Item::Window(pane), from, view, &look);
@@ -1069,7 +1048,7 @@ mod tests {
             }
         }
         assert_eq!(plan.follow(&rows, &Item::Window(1), far, view, &look), far, "it's in sight already");
-        // Too many of them go up as well, as far as it takes for the others to have some room.
+        // With too many on top, that part scrolls too.
         all.iter_mut().take(20).for_each(|session| session.entries[0].awake = true);
         rows.follow(all);
         rows.sort();
@@ -1088,7 +1067,7 @@ mod tests {
         }
     }
 
-    /// So many windows on each machine, the first of them awake, this one first and all in one session.
+    /// This many panes on each machine, the first of them awake, all in one session. This machine comes first.
     fn machines(beside: bool, all: &[(Option<&str>, [u32; 2])]) -> Rows {
         let mut rows = Rows::new(true);
         rows.set_beside(beside);
@@ -1135,10 +1114,10 @@ mod tests {
         }
     }
 
-    /// Whatever is under the mouse is what a click finds, and each row has the heading of its machine over it.
+    /// A click finds what is under the mouse, and each row has the heading of its machine above it.
     #[test]
     fn what_shows_is_what_a_click_finds_wherever_the_list_is() {
-        const X: i32 = 230; // on a card, and on a window of a line
+        const X: i32 = 230; // on a card, and on a pane of a line
         let (look, mut pen) = (Look::new(1.0), Look::new(1.0));
         let field = Field::default();
         let few: &[_] = &[(None, [2, 9]), (Some("attic"), [1, 9]), (Some("well"), [1, 9])];
@@ -1175,7 +1154,7 @@ mod tests {
                             if let Some([heading, at]) = part.heading
                                 && (at == part.shows.start && !part.rows.is_empty() && heading >= plan.fixed)
                             {
-                                let start = part.rows.start + part.up; // where the last of its rows may just have ended
+                                let start = part.rows.start + part.up;
                                 let row = [start, start - 1].iter().find_map(|y| plan.find(&rows, [X, *y]));
                                 assert!(row.is_some(), "a heading with nothing under it, {scroll} down");
                             }
@@ -1193,7 +1172,6 @@ mod tests {
                     }
                 }
                 assert!(seen.iter().all(|seen| *seen > 0), "none awake or none asleep in {height}: {seen:?}");
-                // The cursor goes to each of them, and it's all in sight.
                 for (item, from) in rows.groups().iter().flat_map(|group| &group.rows).zip([0, most].iter().cycle()) {
                     let scroll = plan.follow(&rows, &item.item, *from, view, &look);
                     let [top, bottom] = plan.place(&rows, &item.item).unwrap();
@@ -1239,7 +1217,6 @@ mod tests {
         assert_eq!(again, &once[0], "and round");
     }
 
-    /// With nothing chosen, and without the keyboard.
     fn at_rest<'a>(rows: &'a Rows, field: &'a Field) -> Shown<'a> {
         Shown {
             rows,
@@ -1254,7 +1231,7 @@ mod tests {
         }
     }
 
-    /// All that's painted for these rows, at this density, without the keyboard.
+    /// Paints these rows without the keyboard.
     fn paint(rows: &Rows, look: &mut Look) -> (Plan, Vec<Mark>) {
         let plan = Plan::new(rows, 500, look);
         let frame = Frame::new([516, 600], 0, plan.height, None, false, look);
@@ -1263,7 +1240,7 @@ mod tests {
         (plan, painted)
     }
 
-    /// Where the letters of a row start, between these two from the left of the panel.
+    /// Where the letters of a row start, looking only between these two from the left of the panel.
     fn starts(painted: &[Mark], top: i32, [from, to]: [i32; 2]) -> Option<i32> {
         let is_there = |mark: &&Mark| {
             let [x, y] = mark.at.map(i32::from);
@@ -1308,14 +1285,13 @@ mod tests {
             assert!(first.is_some(), "nothing from {from} to {to}");
             assert_eq!(first, second, "from {from} to {to}");
         }
-        // The number of the long one is at the end of its column, where no name reaches into the next.
+        // The number of a long name is at the end of its column, and the name doesn't reach the next one.
         let [[_, end], [next, _], _] = columns;
         let second = top + windows(&plan)[1][1];
         assert!(starts(&painted, second, [end - 16, end + 1]).is_some(), "its number stays");
         assert_eq!(starts(&painted, second, [end + 2, next - 1]), None, "and what's cut stays in its column");
     }
 
-    /// Awake or asleep, listed or found: whoever looks for a name goes straight down.
     #[test]
     fn all_the_names_begin_in_one_column() {
         let mut look = Look::new(2.0);
@@ -1334,7 +1310,6 @@ mod tests {
                     What::Window { group, .. } => !rows.groups()[group].is_line,
                     _ => false,
                 });
-                // All of them are called session-something.
                 let from = frame.area[0] + look.px(PADDING[0] + before_names(beside)) - 1;
                 let starts: Vec<_> = names
                     .map(|spot| {
@@ -1356,7 +1331,6 @@ mod tests {
         }
     }
 
-    /// The names of the rows on top and the numbers that begin the lines below are in one column.
     #[test]
     fn what_is_below_is_on_the_grid_of_what_is_on_top() {
         let look = Look::new(1.0);
@@ -1386,7 +1360,6 @@ mod tests {
     fn that_all_sleep_is_said_once_and_a_mark_moves_no_name() {
         let mut look = Look::new(1.0);
         let z = look.signs.mark(State::Asleep, [0, 0]).image.unwrap();
-        // Panes 1 and 2 are awake, in one session, and 3 to 5 sleep in another.
         let list = |first_is_awake| {
             let entry = |pane, number, awake| Entry { pane, number, name: "zsh".into(), awake, ..Entry::default() };
             let session =
@@ -1410,7 +1383,7 @@ mod tests {
             (plan, of_z.iter().map(|mark| mark.at[0]).collect::<Vec<_>>(), others)
         };
         let (_, awake, without) = split(&rows);
-        rows.follow(list(false)); // it goes to sleep where it is
+        rows.follow(list(false)); // it falls asleep in its place
         let (plan, asleep, with) = split(&rows);
         assert_eq!(awake.len(), 1, "one for all that sleep, over them");
         assert_eq!(asleep, [awake[0]; 2], "and one in the same column for the row that fell asleep");
@@ -1439,7 +1412,7 @@ mod tests {
         }
     }
 
-    /// A letter of another font is drawn with another stroke, and where that font likes.
+    /// A letter of another font has another weight, and sits where that font puts it.
     #[test]
     fn a_sign_is_in_the_middle_of_its_row_and_every_letter_is_of_the_system_font() {
         let mut look = Look::new(2.0);
@@ -1464,7 +1437,6 @@ mod tests {
                 let mut foot: Vec<_> = painted
                     .iter()
                     .filter(|mark| i32::from(mark.at[1]) > frame.list[1])
-                    // The corners of the panel are pictures too.
                     .filter(|mark| mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image)))
                     .map(|mark| [i32::from(mark.at[0]), i32::from(mark.size[0])])
                     .collect();
@@ -1480,16 +1452,15 @@ mod tests {
             let height = look.px(ROW);
             let top = frame.list[0] + look.px(PADDING[1]);
             let column = frame.area[0] + look.px(PADDING[0]);
-            // Whoever needs its user goes to the top.
+            // A pane that needs its user goes to the top.
             let states = [State::Needs, State::Rang, State::Printed, State::Answered, State::Works, State::Asleep];
             for (row, state) in (0..).zip(states) {
-                // Those on top, the line across, and what's said of those that sleep.
+                // The rows on top, the line across, and the heading of what sleeps.
                 let line = 5 * height + look.px(BETWEEN) + look.px(HEADING) / 2;
                 let middle = top + if row < 5 { row * height + height / 2 } else { line };
                 let drawn = painted.iter().find(|mark| {
                     let [x, y] = mark.at.map(i32::from);
                     let is_here = (column..column + look.px(MARK)).contains(&x) && (y - middle).abs() < height / 2;
-                    // Not the corners of the row that the cursor is on.
                     is_here && mark.image.as_ref().is_some_and(|part| !look.is_corner(&part.image))
                 });
                 let drawn = drawn.unwrap_or_else(|| panic!("no {state:?}"));
@@ -1500,7 +1471,7 @@ mod tests {
         }
         let system = Labels::new(SMALL_SIZE * 2.0).font_name();
         for (font, glyph) in look.small.glyphs() {
-            // Elsewhere it depends on the desktop which font that is, and what it has.
+            // On Linux it depends on the desktop which font this is, and which letters it has.
             assert!(font == system || !cfg!(target_os = "macos"), "glyph {glyph} of {font}");
         }
     }
@@ -1544,14 +1515,14 @@ mod tests {
                 for mark in marks(&shown, &plan, &frame, &mut look) {
                     let [y, tall] = [mark.at[1].into(), i32::from(mark.size[1])];
                     assert!(y >= top && y + tall <= top + high, "{size:?}: {mark:?}");
-                    let is_wide_enough = wide > 400; // with less than that the keys have no room
+                    let is_wide_enough = wide > 400; // with less, the keys have no room
                     assert!(!is_wide_enough || i32::from(mark.at[0]) >= left - 2, "{size:?}: {mark:?}");
                 }
             }
         }
     }
 
-    /// Halfway between the line over it and the border under it, however high the row of windows beside it makes it.
+    /// In the middle between the line above and the border below, whatever the height of the row of tabs beside it.
     #[test]
     fn what_the_foot_says_is_in_the_middle_of_it() {
         for scale in [1.0, 2.0] {
@@ -1566,7 +1537,7 @@ mod tests {
                 let mut marks = vec![];
                 foot_marks(&shown, &frame, &mut look, &mut marks);
                 assert!(plan.height > 0 && marks.len() > 10);
-                // Most letters stand on the line. Some have a tail, and the `+` between two keys hangs over it.
+                // Most letters stand on the line, but some have a tail, and the `+` between two keys hangs above it.
                 let mut bottoms: Vec<_> =
                     marks.iter().map(|mark| i32::from(mark.at[1]) + i32::from(mark.size[1])).collect();
                 bottoms.sort_unstable();
@@ -1585,7 +1556,7 @@ mod tests {
         }
     }
 
-    /// Three that are awake, of an agent each, and two that sleep.
+    /// Three panes that are awake, each with an agent, and two that sleep.
     fn cards() -> Rows {
         let mut entries = vec![];
         let signs = [Sign::Needs, Sign::Ended, Sign::Works];
@@ -1604,7 +1575,7 @@ mod tests {
         rows
     }
 
-    /// The foot says where Enter goes as the row does, in both panels: `notes:1 · attic`, with the machine at the end.
+    /// In both panels the foot names the pane as its row does: `notes:1 · attic`.
     #[test]
     fn a_window_of_another_machine_has_one_address() {
         let mut look = Look::new(1.0);
@@ -1627,7 +1598,7 @@ mod tests {
             } else {
                 window_row(group, row, area, false, &mut look)
             };
-            // By its height: how wide a letter is depends on where it falls. A digit is higher.
+            // Compared by height, since the width of a letter depends on where it falls. A digit is higher.
             let last = |marks: &[Mark]| marks.last().unwrap().size[1];
             let wanted = look.text.start("attic", [0.0, 200.0], 20, tint(1.0));
             assert_eq!(last(&in_row), last(&wanted), "{beside}");
@@ -1673,7 +1644,6 @@ mod tests {
         }
     }
 
-    /// The first of them needs its user, and the others don't.
     #[test]
     fn the_time_comes_after_a_minute_and_the_name_beside_it_stays_as_it_was() {
         let mut look = Look::new(2.0);
@@ -1721,7 +1691,7 @@ mod tests {
     fn the_line_of_those_that_sleep_is_blue_while_it_has_the_window_of_its_user() {
         let mut look = Look::new(1.0);
         let blue = on_panel(4, NAME_STANDS_OUT);
-        // The sign of one that works is blue too.
+        // The sign of an agent that works is blue too.
         let ring = look.signs.mark(State::Works, [0, 0]).image.unwrap().image;
         for (here, is_open) in [(1, false), (4, false), (4, true)] {
             let mut rows = cards();

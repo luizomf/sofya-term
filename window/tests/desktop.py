@@ -1,6 +1,6 @@
-"""The app on a desktop that nobody sees: KWin with a virtual screen, and hands and eyes on it.
+"""Tests the app on a hidden desktop: KWin with a virtual screen, and something that types, clicks and looks.
 
-`just test-desktop` runs it, on a Linux with KDE's window manager. It ends with the first thing that isn't as it should.
+`just test-desktop` runs this, on a Linux with KDE's window manager. It stops at the first failure.
 """
 
 from __future__ import annotations
@@ -30,46 +30,46 @@ ROOT = Path(__file__).parents[2]
 PROGRAMS = ROOT / "target/debug"
 APP = "io.github.luizomf.sofya-term"
 PATIENCE = 10.0
-# After so long the app waits no more for what another program copied: a list of files, and then a text or a picture.
+# How long the app waits for what another program copied: for a list of files, and then for a text or a picture.
 GIVES_UP = 3.2
-# How long the desktop reads nothing. The app had filled its socket in half of that.
+# How long the desktop reads nothing. Half of that was enough for the app to fill its socket.
 HANGS = 8.0
 FAKE_INPUT = "org_kde_kwin_fake_input"
-# The numbers of things in what is said on Wayland, and how long the beginning of each word is.
+# Wayland's numbers for objects, and the length of a message's header.
 DISPLAY, LIST, OVER, INPUT = 1, 2, 3, 4
 HEAD = 8
-# As the kernel numbers them.
+# The codes of the kernel.
 LEFT, MIDDLE = 0x110, 0x112
 ESCAPE, TAB, ENTER, CONTROL, SHIFT, ALT, F11, LEFTWARDS, DOWN = 1, 15, 28, 29, 42, 56, 87, 105, 108
 KEYS = dict(zip("1234567890-=", range(2, 14), strict=True)) | {" ": 57, "\n": ENTER, ",": 51, ".": 52, "/": 53}
 for row, first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     KEYS |= {letter: first + index for index, letter in enumerate(row)}
-# Where a Brazilian keyboard has these.
+# Where these keys are on a Brazilian keyboard.
 TILDE, ACUTE, CEDILLA = 40, 26, 39
-# Of the title bar that KDE draws: how high it is, and how far its buttons are from its right.
+# KDE's title bar: its height, and the distance of two buttons from its right end.
 BAR, CROSS, FULL = 46, 19, 49
 NOTICES, NOTICES_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
-# A bus that starts only who shows notifications, once somebody sends one, as many desktops do. KDE's programs would
-# crash here, one after the other.
+# As on many desktops, this bus only starts the program that shows notifications, once somebody sends one. KDE's own
+# programs would crash here, one after the other.
 BUS = """<busconfig><type>session</type><listen>unix:path={0}/bus</listen><auth>EXTERNAL</auth>
 <servicedir>{0}/services</servicedir><policy context="default">
 <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""
-# Says that somebody records the screen, and takes its time for that.
+# Says that somebody records the screen, and takes a while for it.
 RECORDING = """#!/bin/sh
 sleep 0.8
 echo '[{"info": {"state": "running", "props": {"media.class": "Stream/Output/Video"}}}]'
 """
-# Stands for another machine: a folder is its state, and what would go there by ssh runs here.
+# In place of ssh to another machine: its state is a folder, and the command runs here.
 SSH = r"""#!/bin/sh
 for line; do :; done
 export HOME={0} SOFYA_STATE_DIR={0}/box
 case $line in "env PATH="*) exec sh -c "$(echo "$line" | sed 's/^env PATH="[^"]*"/env PATH="$PATH"/')" ;; esac
 """
-# Takes the whole screen and the mouse, and shows what comes until Control C.
+# Takes the whole screen and the mouse, and prints what it gets until Control C.
 WITH_MOUSE = (
     r"(trap : INT; printf '\033[?1049h\033[?1000h\033[?1006h'; cat -v; printf '\033[?1006l\033[?1000l\033[?1049l')"
 )
-# And for one with no Sofya, which gets the one that the test has.
+# The same for a machine without Sofya, which gets the one of the test.
 BARE = """#!/bin/sh
 for line; do :; done
 export HOME={0}/bare PATH=/usr/bin:/bin SOFYA_STATE_DIR={0}/bare/state
@@ -84,7 +84,7 @@ def text(value: str) -> bytes:
 
 
 class Hands:
-    """Types and clicks, in the few words of Wayland that this takes."""
+    """Types and clicks, with the few messages of Wayland that this takes."""
 
     def __init__(self, path: Path) -> None:
         self.stream = socket.socket(socket.AF_UNIX)
@@ -201,7 +201,7 @@ class Desk:
             subprocess.run(["kscreen-doctor", f"output.1.scale.{scale}"], env=self.env, check=True, capture_output=True)
 
     def pack(self) -> Path:
-        """What the app takes along for a machine that has none, as `tools/kits.sh` makes it."""
+        """What the app installs on a machine without Sofya, as made by `tools/kits.sh`."""
         kits = self.home / "kits"
         kits.mkdir()
         for name, program in (("sofya", "sofya-cli"), ("sofya-server", "sofya-server")):
@@ -213,7 +213,7 @@ class Desk:
         return kits
 
     def install(self) -> None:
-        """Puts the app in its place, or another one there, as an update does: what runs goes on without its file."""
+        """Installs the app, or replaces it as an update does: what runs goes on without its file."""
         self.app.parent.mkdir(exist_ok=True)
         for name in ("sofya", "sofya-server"):
             shutil.copy2(PROGRAMS / name, self.app.parent / "new")
@@ -269,14 +269,14 @@ class Desk:
         scripts.start()
 
     def scheme(self) -> str:
-        """The file that the colors of the title bar come from."""
+        """The file with the colors of the title bar."""
         window = "workspace.windowList().find(w => `${w.resourceClass}`.includes('sofya'))"
         self.script(f"callDBus('{NOTICES}', '{NOTICES_PATH}', '{NOTICES}', 'Tell', `${{{window}.colorScheme}}`)")
         time.sleep(0.1)
         return self.told.read_text() if self.told.exists() else ""
 
     def come_back(self) -> None:
-        """Gives the keyboard to the app, which a box had."""
+        """Gives the keyboard back to the app, after a box had it."""
         self.script("workspace.activeWindow = workspace.windowList().find(w => `${w.resourceClass}`.includes('sofya'))")
         time.sleep(0.3)
 
@@ -291,7 +291,7 @@ class Desk:
         return self.sofya("capture-pane", "-t", pane)
 
     def leave(self) -> None:
-        """Goes to the other program, which gets the desktop's word there for a window to come to the front."""
+        """Goes to the other program, which gets a token there that lets a window come to the front."""
         self.word.unlink(missing_ok=True)
         self.hands.click(50, 150)
         self.until("the user is elsewhere", lambda: self.word.exists() and self.word.read_text())
@@ -332,7 +332,7 @@ def shape_window(desk: Desk) -> None:
 
 
 def hide_flood(desk: Desk) -> None:
-    """One window waits for nothing that the desktop doesn't do for another that nobody sees."""
+    """The desktop doesn't paint a window that nobody sees, and the others don't wait for that."""
     hands = desk.hands
     hands.shortcut("n")
     desk.until("another window", lambda: len(desk.windows()) > 1)
@@ -356,8 +356,8 @@ def hide_flood(desk: Desk) -> None:
 
 
 def stall(desk: Desk) -> None:
-    """A desktop that reads nothing for some seconds, as on a machine that swaps, finds the window there."""
-    # Without end, and a new title for the window each time.
+    """The window survives a desktop that reads nothing for some seconds, as on a machine that swaps."""
+    # It never ends, and sets a new title for the window each time.
     (desk.home / "flood").write_text("while :; do n=$((n + 1)); printf '\\033]2;%s\\007flood %s\\n' $n $n; done\n")
     desk.hands.type("sh flood\n")
     desk.until("prints without end again", lambda: desk.screen().startswith("flood"))
@@ -422,7 +422,7 @@ def call(desk: Desk) -> None:
 
 
 def record(desk: Desk) -> None:
-    """While the screen is recorded nothing shows there, and the windows wait for nobody who looks whether it is."""
+    """While the screen is recorded no notification shows, and no window waits to find out whether it is."""
     pane, recorder = desk.panes("pane_id")[-1], desk.home / "bin/pw-dump"
     recorder.write_text(RECORDING)
     recorder.chmod(0o700)
@@ -484,7 +484,7 @@ def copy(desk: Desk) -> None:
 
 
 def select(desk: Desk) -> None:
-    """What the mouse selects is for its middle button, here and in others."""
+    """The middle button pastes what the mouse has selected, here and in other programs."""
     hands, pane, at = desk.hands, desk.panes("pane_id")[-1], desk.middle()
     subprocess.run(["wl-copy", "from the clipboard"], env=desk.env, check=True)
     subprocess.run(["wl-copy", "--primary", "echo from the mouse"], env=desk.env, check=True)
@@ -545,7 +545,7 @@ def drag_in(desk: Desk) -> None:
     ):
         done.unlink(missing_ok=True)
         hands.drag(at, (to[0] - at[0], to[1] - at[1]))
-        # A line that goes on in the next one may lose the space where it's cut.
+        # A line that goes on in the next one may lose the space where it was cut.
         desk.until(name, lambda typed=typed: typed.replace(" ", "") in "".join(desk.screen(pane).split()))
         desk.until("and the other program hears that they came", done.exists)
         desk.come_back()
@@ -559,7 +559,7 @@ def drag_in(desk: Desk) -> None:
 
 
 def come_forward(desk: Desk) -> None:
-    """To the front, with the keyboard, when its user wants it and is elsewhere."""
+    """A window comes to the front, with the keyboard, when its user is elsewhere and wants it."""
     hands, pane = desk.hands, desk.panes("pane_id")[-1]
     desk.leave()
     desk.sofya("type", "-t", pane, "--enter", "--no-wait", r"sleep 1; printf '\007'")
@@ -588,7 +588,7 @@ def come_forward(desk: Desk) -> None:
 
 
 def open_link(desk: Desk) -> None:
-    """The program that opens it comes to the front, with the desktop's word for that."""
+    """The program that opens an address comes to the front, with the token of the desktop."""
     hands, pane, opened = desk.hands, desk.panes("pane_id")[-1], desk.home / "opened"
     (desk.home / "bin/xdg-open").write_text(f'#!/bin/sh\necho "$1 $XDG_ACTIVATION_TOKEN." > {opened}\n')
     (desk.home / "bin/xdg-open").chmod(0o700)
@@ -608,7 +608,7 @@ def open_link(desk: Desk) -> None:
 
 
 def start_again(desk: Desk) -> None:
-    """As by the menu, while it runs, and after an update."""
+    """The app is opened again as by the menu: while it runs, and after an update."""
     desk.install()
     tabs = len(desk.panes("pane_id"))
     desk.leave()
@@ -672,7 +672,7 @@ def send_there(desk: Desk) -> None:
 
 
 def put_there(desk: Desk) -> None:
-    """A machine that has no Sofya gets it with a word, which no line that was for a shell is."""
+    """A machine without Sofya gets it once its user types a word, which no line for a shell would be."""
     bare = desk.home / "bare"
     bare.mkdir()
     ssh = desk.home / "bin/ssh"
@@ -721,7 +721,7 @@ def lose_bar(desk: Desk) -> None:
 
 
 def quit_and_return(desk: Desk) -> None:
-    """What was open is there the next time, after its key and after a logout."""
+    """What was open comes back, after the app quits by its key and after a logout."""
     app, hands = desk.running, desk.hands
     tabs = lambda: desk.sofya("ls", "-F", "#{session_name} #{session_attached}")  # noqa: E731
     before = tabs()
@@ -741,7 +741,7 @@ def quit_and_return(desk: Desk) -> None:
     rows = desk.rows()
     hands.shortcut("d", ALT)
     desk.until("it has no bar", lambda: desk.rows() > rows)
-    # The part of KDE that knows of a logout. It reaches nothing outside of here.
+    # The part of KDE that knows of a logout. It can't reach anything outside of here.
     ends = desk.run("ksmserver", DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no/such/bus")
     desk.until("a desktop with a session", lambda: desk.bus.name_has_owner("org.kde.ksmserver"))
     session = desk.bus.get_object("org.kde.ksmserver", "/KSMServer")
@@ -803,7 +803,7 @@ def walk(desk: Desk) -> None:
 
 
 def show_notices(said: Path, word: Path, told: Path) -> None:
-    """Stands for the desktop's own: writes down what it's asked to show, and has somebody click on it."""
+    """In place of the desktop's notifications: writes down what it gets, and acts as if somebody clicked on it."""
     loop, service, glib = (system_module(name) for name in ("dbus.mainloop.glib", "dbus.service", "gi.repository.GLib"))
     name, path = NOTICES, NOTICES_PATH
     numbers = count(7)

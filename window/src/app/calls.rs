@@ -1,6 +1,5 @@
-//! What the app does to call its user: it follows what runs in each window, with a tab or without one, takes what they did
-//! in its windows, and shows what there is to say. When to call is in `../calls.rs`, and when the screen is free for it in
-//! `../notice.rs`.
+//! How the app calls its user: it follows what runs in each window, with or without a tab, notes what they did, and
+//! shows the notifications. `../calls.rs` decides when to call, and `../notice.rs` when the screen is free for it.
 
 use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
@@ -18,10 +17,10 @@ use crate::{
 };
 
 impl App {
-    /// Hears what the program in each window that is awake does, with a tab or without one.
+    /// Follows the program in each window that is awake, with or without a tab.
     ///
     /// # Errors
-    /// When there's nothing left to follow the rest with.
+    /// When the system has no room to follow the rest.
     pub(super) fn follow_agents(&mut self, panes: &[Pane]) -> Outcome<()> {
         for (pane, details) in self.list.details() {
             let was_there = || panes.iter().any(|one| one.number == pane && one.visited > 0);
@@ -45,7 +44,7 @@ impl App {
                 continue;
             }
             let proxy = self.proxy.clone();
-            // It fails when the app is leaving, and nobody is left to call.
+            // It fails when the app is leaving.
             let tell = move |heard| drop(proxy.send_event(AppEvent::Agent(number, heard)));
             match self.list.follow(number, tell) {
                 Ok(true) => {
@@ -54,7 +53,7 @@ impl App {
                 }
                 Ok(false) => {}
                 Err(error) if is_spent(&error) => return Err(error.into()),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {} // the next time, if it answers by then
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {} // tried again the next time
                 Err(error) => eprintln!("nobody will be called for %{number}: {error}"),
             }
         }
@@ -68,7 +67,7 @@ impl App {
         }
     }
 
-    /// Takes what its user did in the windows: what they gave to an agent, and what they had in front of them.
+    /// Collects from the windows which panes got an Enter, and which were in front of the user.
     pub(super) fn note_hands(&mut self) {
         for window in &mut self.windows {
             for pane in window.take_left() {
@@ -81,7 +80,7 @@ impl App {
         }
     }
 
-    /// Calls its user for the agents that ended or need them, where nobody looks, and marks those.
+    /// Decides which agents to call the user for, and marks them.
     pub(super) fn look_after_agents(&mut self) {
         self.note_hands();
         let now = Instant::now();
@@ -97,14 +96,13 @@ impl App {
         }
         if self.board.sends(now) {
             let proxy = self.proxy.clone();
-            // It fails when the app is leaving, and then nothing shows any more.
+            // It fails when the app is leaving.
             system::answer(Room::now, move |room| drop(proxy.send_event(AppEvent::Looked(room))));
         }
         let told = self.calls.told();
         self.windows.iter_mut().for_each(|window| window.show_told(&told));
     }
 
-    /// Shows what there is to show, if the screen is its user's alone.
     pub(super) fn show_notice(&mut self, room: Room) {
         for (notice, loud) in self.board.take(room, Instant::now()) {
             notice::show(&notice, loud);
@@ -114,7 +112,7 @@ impl App {
         }
     }
 
-    /// What to tell its user of an agent there. The window may have no tab, and then nothing here knows what it's called.
+    /// The notification for an agent. Its window may have no tab, so the name comes from the list.
     fn call(&self, pane: u32, what: &str) -> Option<Notice> {
         let panes = self.list.read().unwrap_or_default();
         let pane = panes.iter().find(|one| one.number == pane)?;

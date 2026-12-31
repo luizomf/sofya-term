@@ -1,13 +1,13 @@
-//! The other machines whose windows have a tab here. Each has an ssh that follows its list, by `sofya relay --orders`,
-//! and does there what's asked for here. The way to a shell of it is another one, in `far/pipe.rs`, and both go by one
-//! connection. So does what's pasted or dropped into one of its tabs, in `far/courier.rs`, and a page that it has for itself,
-//! in `far/page.rs`.
+//! The other machines with panes in the tabs of this app. For each, an ssh runs `sofya relay --orders` there, which
+//! follows the list of that machine and does what is asked for here. Everything else goes by the same connection: the
+//! shells (`far/pipe.rs`), files that are pasted or dropped (`far/courier.rs`), and pages that the machine serves only
+//! to itself (`far/page.rs`).
 //!
-//! The app goes on knowing its windows by a number and its sessions by a name, so those of a machine get some that nothing
-//! here has: the number has that of the machine above `SHIFT`, and the name ends in it, after a mark that no name can
-//! have. A machine is the one that says so itself, by `List::machine`, whatever it was called to get there.
+//! The app knows a pane by a number and a session by a name. Those of another machine get ones that nothing here has:
+//! the bits of the number above `SHIFT` are the machine's, and the name ends in it, after a mark that no name can have.
+//! Which machine it is, it says itself, by `List::machine`, whatever name led there.
 //!
-//! What each was like is written down, for when there's no way to it.
+//! What each was like is saved, to show while it can't be reached.
 
 mod courier;
 mod follower;
@@ -45,38 +45,38 @@ pub use page::Page;
 use page::{Port, Shared};
 pub use pipe::{Pipe, Verdict};
 
-/// Where the number of the machine begins. No list gets to a million windows.
+/// Where the number of the machine begins. No list gets to a million panes.
 const SHIFT: u32 = 20;
-/// One more than the last number that a machine may have: above it, the number of a window would be that of another machine's, or
-/// of one of this machine.
+/// One more than the highest number of a machine. Above it, the number of a pane would be one of another machine, or of
+/// this one.
 const SLOTS: u32 = 1 << (u32::BITS - SHIFT);
-/// How many windows of a machine are known here, and how long what it says of one may be, in bytes.
+/// How many panes of a machine are kept, and the most bytes for one.
 const MOST_WINDOWS: usize = 1 << 10;
 const LONGEST_WINDOW: usize = 1 << 16;
-/// How long what it says of all of them may be, in bytes: that much is kept, drawn and written down for each machine. A window
-/// takes some 250 of them, and one with an agent that asks something a few times that.
+/// The most bytes for all panes of a machine, since that is kept, drawn and saved. A pane takes some 250 of them, and
+/// one with an agent that asks something a few times that.
 const MOST_LIST: usize = 1 << 20;
-/// How many things that programs there had to say wait for the app, and how long one may be, in bytes.
+/// How many notifications from there may wait for the app, and the most bytes in one.
 const MOST_WORDS: usize = 64;
 const LONGEST_WORD: usize = 1 << 10;
-/// How much of what the machines say is written down in a second, in bytes. Each time takes all of them, and a machine changes
-/// what it says as often as it likes: a list of a hundred windows, some 30 KB, waits half a second for the next time, and the longest
-/// that one machine may have 16 seconds.
+/// How many bytes are saved in a second. Each time saves all machines, and a machine may send changes as often as it
+/// likes. After a list of a hundred panes, some 30 KB, the next time waits half a second, and after the longest one of
+/// a machine 16 seconds.
 const MOST_WRITTEN: u64 = 1 << 16;
-/// How long the word that a machine says for itself may be, in bytes. One that Sofya makes has 32.
+/// The longest id of a machine, in bytes. One made by Sofya has 32.
 const LONGEST_ID: usize = 64;
-/// The same of the folder of its user there.
+/// The longest home folder, in bytes.
 const LONGEST_HOME: usize = 1 << 10;
-/// How many other ways to a machine are kept, the last ones that its user took.
+/// How many other ways to a machine are kept: the last ones used.
 const MOST_WAYS: usize = 8;
-/// Of the name of a machine that another one led to, in letters: a tab has room for some forty.
+/// The longest name of a machine that is reached through another, in letters. A tab has room for some forty.
 const LONGEST_LED: usize = 24;
-/// Before the number of the machine, in the name of a session.
+/// Comes before the number of the machine in the name of a session.
 const MARK: char = '\u{1f}';
-/// What the path of a socket may have, less what ssh puts after it while it makes one.
+/// The longest path of a socket, minus what ssh adds to it while it makes one.
 const LONGEST_PATH: usize = 104 - 20;
 
-/// The machine that this window is of. None for this one.
+/// The machine of this pane. None for this one.
 pub const fn machine_of(pane: u32) -> Option<u32> {
     match pane >> SHIFT {
         0 => None,
@@ -84,36 +84,36 @@ pub const fn machine_of(pane: u32) -> Option<u32> {
     }
 }
 
-/// As the machine itself numbers it.
+/// The number that the pane has on its own machine.
 pub const fn number(pane: u32) -> u32 {
     pane & ((1 << SHIFT) - 1)
 }
 
-/// What a session is called where it is.
+/// The name of a session on its own machine.
 pub fn name(session: &str) -> &str {
     session.split_once(MARK).map_or(session, |(name, _)| name)
 }
 
-/// What a window is called wherever it's named: `home:1`, as `-t` takes it, and `home:1 · garden` if it's on another machine,
-/// where it's `sofya --host garden` that takes it.
+/// How a pane is shown: `home:1`, as `-t` takes it, and `home:1 · garden` on another machine, where `sofya --host
+/// garden` takes it.
 pub fn address(session: &str, number: usize, host: Option<&str>) -> String {
     let host = host.map_or_default(|host| format!(" · {host}"));
     format!("{}:{number}{host}", name(session))
 }
 
-/// The machine that this session is of. None for this one.
+/// The machine of this session. None for this one.
 pub fn machine_of_session(session: &str) -> Option<u32> {
     session.split_once(MARK)?.1.parse().ok()
 }
 
-/// The name that a session of the machine of this window has here.
+/// The name that a session on the machine of this pane has here.
 pub fn session_like(pane: u32, name: &str) -> String {
     machine_of(pane).map_or_else(|| name.into(), |slot| format!("{name}{MARK}{slot}"))
 }
 
-/// What the machine at the end of this way is called for whoever looks at its tabs: by the name that they gave to `ssh`. The name of
-/// one that is reached through another came from that one, which may say what it likes. So it goes with the name of the first, the
-/// only one that was typed here, and has nothing in it that hides that.
+/// The name to show for the machine at the end of this way: the one that was given to `ssh`. If it's reached through
+/// another machine, that one chose the name and may have chosen any. So the name of the first machine, the only one
+/// typed here, is shown too, and characters that could hide it are left out.
 fn called(way: &[Hop]) -> String {
     let host = way.last().map_or_default(Hop::host);
     let [first, _, ..] = way else { return host };
@@ -125,29 +125,26 @@ fn called(way: &[Hop]) -> String {
     format!("{name} via {}", first.host())
 }
 
-/// A command that is about to run on a machine.
 struct There {
     ssh: Command,
-    /// The machine where it's expected to get.
+    /// The id of the machine that it should reach.
     id: String,
     host: String,
 }
 
-/// What the app hears from the machines, on other threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
-    /// Something changed in one of them, or in the way to it.
+    /// Something changed on one of them, or in the connection to it.
     Listed,
-    /// How this visit went: the number of the machine, or None if it's this one.
+    /// The result of the visit with this number: the machine, or None if it's this one.
     Arrived(u64, Result<Option<u32>, NoWay>),
     Answered(Answer),
 }
 
-/// Why nobody got to a machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoWay {
     pub said: String,
-    /// When the way is a good one, and only Sofya isn't at the end of it.
+    /// Set if the machine was reached and only has no Sofya.
     pub bare: Option<Box<Bare>>,
 }
 
@@ -157,7 +154,6 @@ impl<T: Into<String>> From<T> for NoWay {
     }
 }
 
-/// A machine that has no Sofya, and may have it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bare {
     pub way: Vec<Hop>,
@@ -166,113 +162,107 @@ pub struct Bare {
 
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
-/// What a window does, and whether its program says so by itself, more of it, and what came before, if its server tells that.
+/// What goes on in a pane, whether its program reports that, and the rest that its server tells.
 pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>);
 
-/// How a window is, as its machine said last.
 #[derive(Clone, Debug, Default)]
 pub struct Known {
     pub host: String,
     pub awake: bool,
     pub status: Option<Status>,
-    /// The host where the ssh in front goes, if there's one.
+    /// The host of the ssh in front, if there's one.
     pub goes_to: Option<String>,
-    /// Of its user there, if it tells.
     pub home: Option<PathBuf>,
-    /// None while there's a way to it. Otherwise what ssh said, if anything.
+    /// None while the machine can be reached. Otherwise what ssh said, if anything.
     pub trouble: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Machine {
-    /// Its number here, which no other gets.
     slot: u32,
     id: String,
     way: Vec<Hop>,
-    /// The others by which its user got to it, from here.
+    /// Other ways that led to it from here.
     ways: Vec<Vec<Hop>>,
-    /// The key that ssh took from it the last time, with its kind, where ssh tells: see `key.rs`.
+    /// Its last host key with the type, if ssh tells: see `key.rs`.
     key: Option<String>,
     home: Option<PathBuf>,
     #[serde(serialize_with = "without_what_is_said")]
     windows: BTreeMap<u32, Window>,
-    /// When the user of this app was last in each of its windows, in milliseconds since 1970 by the clock of here. Where to go
-    /// back to is told by these alone: what the machine says of it is its word, and it would have any window be the last one.
+    /// When the user of this app was last in each of its panes, in milliseconds since 1970 by the clock of this
+    /// machine. Only this decides which pane to go back to. What the machine itself says could make any pane the last
+    /// one.
     visits: BTreeMap<u32, u64>,
-    /// How long what it said of each window was, in bytes.
+    /// The size of what it said of each pane, in bytes.
     #[serde(skip)]
     sizes: BTreeMap<u32, usize>,
-    /// What each does, which may have a question in it that's nobody else's: it isn't written down.
+    /// What goes on in each. It may have a question in it, so it's never saved.
     #[serde(skip)]
     details: BTreeMap<u32, Does>,
-    /// What programs there had to say, until the app takes it, and the number of the last of each.
+    /// Notifications that wait for the app, and the number of the last one of each pane.
     #[serde(skip)]
     words: Vec<(u32, String)>,
     #[serde(skip)]
     last_words: BTreeMap<u32, u64>,
-    /// Some tab has a window of it.
+    /// Some tab shows a pane of it.
     #[serde(skip)]
     is_used: bool,
-    /// A tab of it is about to come.
     #[serde(skip)]
     is_expected: bool,
-    /// Its windows that have a tab here, by their numbers there. None until the app says it.
+    /// Its panes that have a tab here, by their own numbers. None until the app tells.
     #[serde(skip)]
     tabs: Option<BTreeSet<u32>>,
-    /// Those that are out of sight there, while the tab that came by them is somewhere else.
+    /// Its panes that a tab here went through, which are hidden there meanwhile.
     #[serde(skip)]
     covered: BTreeSet<u32>,
-    /// What it was told to close, or has yet to be, by the number of each order, until it answers: a way that was cut may
-    /// have taken the order with it, and with no way there was nobody to tell. It's said again by each new way.
+    /// Orders to close a pane that it hasn't answered yet, by their numbers. The connection may have been lost before
+    /// it got one, or there was none, so each new connection repeats them.
     #[serde(skip)]
     owed: BTreeMap<u64, Order>,
     #[serde(skip)]
     reach: Reach,
-    /// This app saw whether the Sofya there, if it brought it, is as new as its own.
+    /// Whether this app has checked already that the Sofya there, if it installed that, is up to date.
     #[serde(skip)]
     is_renewed: bool,
 }
 
-/// How things are with the ssh that follows it.
 #[derive(Default)]
 struct Reach {
-    /// Which thread follows it: one that is on its way out says nothing more of it.
+    /// Which thread follows it. An older one that is about to end no longer counts.
     turn: u64,
-    /// Where its orders go. None while there's no way to it.
+    /// Where its orders go. None while there's no connection.
     orders: Option<ChildStdin>,
-    /// The orders that it has yet to answer.
     asked: BTreeSet<u64>,
-    /// What went wrong the last time.
+    /// What ssh said the last time that it failed.
     said: String,
-    /// Wakes the thread that follows it, which ends when this goes. None if there's no such thread.
+    /// Wakes the thread that follows it. When this is closed, the thread ends. None if there's none.
     nudge: Option<UnixStream>,
-    /// The socket of the connection, for the others to go by.
+    /// The socket by which other ssh use the connection.
     socket: Option<PathBuf>,
-    /// The ports of this machine that go by it to pages there, each by the place of its page.
+    /// The ports of this machine that lead to pages there, each by the address of its page.
     pages: BTreeMap<String, Port>,
 }
 
-/// The machines, for all the windows of the app.
 #[derive(Clone)]
 pub struct Far {
     state: PathBuf,
     here: String,
     machines: Arc<Mutex<Vec<Machine>>>,
-    /// Held by whoever writes them down, with when that may be done again: each machine has a thread that does.
+    /// Held while the machines are saved, with the time when that may be done again. Each machine has a thread that
+    /// saves.
     writes: Arc<Mutex<Option<Instant>>>,
-    /// Something changed that isn't written down yet.
     unsaved: Arc<AtomicBool>,
-    /// Held by a click on a page until it opens: of two on the same page, the second goes by the port of the first.
+    /// Held from a click on a page until that opens. After two clicks, the second one uses the port of the first.
     clicks: Arc<Mutex<()>>,
     tell: Tell,
 }
 
 impl Far {
-    /// With those that were written down. Nobody goes to any of them yet.
+    /// Reads the saved machines. Nothing connects yet.
     pub fn new(list: &List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
         let state = list.state().to_owned();
-        let _ = fs::remove_dir_all(state.join("keys")); // of an app that crashed, if there's one
+        let _ = fs::remove_dir_all(state.join("keys")); // left by an app that crashed, if at all
         let read = match fs::read(state.join(FILE)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
             read => read.map_err(|error| io::Error::new(error.kind(), format!("{FILE}: {error}")))?,
@@ -281,8 +271,8 @@ impl Far {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
         let now = u64::try_from(now).unwrap_or(u64::MAX);
         let unsaved = Arc::new(AtomicBool::new(false));
-        // A build from before the app kept where its user was wrote none of it down. Once, it's what each machine said last, and
-        // no later than now: an agent that works there calls its user as before, and where they go from now on comes first.
+        // Older builds didn't save where the user of the app was. For those, take what each machine said last, but
+        // nothing in the future.
         let known = |saved: Value| {
             let is_older = saved.get("visits").is_none();
             let mut machine: Machine = serde_json::from_value(saved).ok()?;
@@ -294,7 +284,7 @@ impl Far {
             Some(machine)
         };
         let mut machines: Vec<Machine> = read.into_iter().filter_map(known).collect();
-        // The file is this app's own, and a number that isn't one of a machine would still name the windows of another.
+        // A file from an older build may have a number that is too high, and would name panes of another machine.
         let mut slots = BTreeSet::new();
         machines.retain(|machine| (1..SLOTS).contains(&machine.slot) && slots.insert(machine.slot));
         for machine in &mut machines {
@@ -320,7 +310,7 @@ impl Far {
         self.machines().iter_mut().find(|machine| machine.slot == slot).map(look)
     }
 
-    /// The windows of those that have a tab, with the numbers and the names that they have here.
+    /// The panes of all machines that have a tab, with their numbers and names here.
     pub fn panes(&self) -> Vec<Pane> {
         let mut panes: Vec<_> =
             self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::panes).collect();
@@ -330,13 +320,13 @@ impl Far {
         panes
     }
 
-    /// Whether its machine says that it has it.
+    /// Whether its machine lists it.
     pub fn is_there(&self, pane: u32) -> bool {
         let has = |machine: &mut Machine| machine.windows.contains_key(&number(pane));
         machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
     }
 
-    /// None if it's of this machine, or of none that is known.
+    /// None if it's on this machine, or isn't known.
     pub fn known(&self, pane: u32) -> Option<Known> {
         self.with(machine_of(pane)?, |machine| {
             let window = machine.windows.get(&number(pane));
@@ -353,25 +343,25 @@ impl Far {
         })
     }
 
-    /// What the windows of those that have a tab do, as each machine said last. None for one that sleeps.
+    /// What goes on in the panes of machines with a tab, as each machine said last. None for one that sleeps.
     pub fn details(&self) -> Vec<(u32, Option<Does>)> {
         self.machines().iter().filter(|machine| machine.is_used).flat_map(Machine::all_details).collect()
     }
 
-    /// What programs in those windows had to say to their user since the last time.
+    /// Takes the notifications that came since the last time.
     pub fn take_words(&self) -> Vec<(u32, String)> {
         self.machines().iter_mut().flat_map(|machine| mem::take(&mut machine.words)).collect()
     }
 
-    /// Has these be followed, and no others, but for one that has yet to hear what to close: that one is followed until it
-    /// answers, or for as long as `follower.rs` looks for a way. What's known of the others stays, for a tab that comes back.
+    /// Follows these machines and no others. One that hasn't answered an order to close is followed until it does, or
+    /// for as long as `follower.rs` tries. What is known of the others stays, for a tab that comes back.
     pub fn keep(&self, slots: &HashSet<u32>) {
         for machine in self.machines().iter_mut() {
             let is_shown = slots.contains(&machine.slot);
             machine.is_expected &= !is_shown;
             machine.is_used = is_shown || machine.is_expected;
             if !machine.is_used {
-                machine.reach.pages.clear(); // though it may be followed for much longer, until it answers
+                machine.reach.pages.clear(); // it may still be followed for a while, until it answers
             }
             if !machine.is_followed() {
                 machine.reach = Reach::default();
@@ -381,12 +371,12 @@ impl Far {
         }
     }
 
-    /// When somebody in this app was last in a window of another machine: the newest of them, or 0.
+    /// The last time when somebody was in a pane of another machine in this app, or 0.
     pub fn last_visit(&self) -> u64 {
         self.machines().iter().flat_map(|machine| machine.visits.values()).copied().max().unwrap_or(0)
     }
 
-    /// Somebody is in this window now, which is `at` by the clock of here.
+    /// Notes that somebody is in this pane now. `at` is by the clock of this machine.
     pub fn note_visit(&self, pane: u32, at: u64) {
         let Some(slot) = machine_of(pane) else { return };
         let noted = self.with(slot, |machine| {
@@ -397,8 +387,8 @@ impl Far {
         }
     }
 
-    /// Takes the windows that have a tab here, and those that are `covered`, and tells each machine of its own: nobody there is to
-    /// end one that has.
+    /// Takes the panes that have a tab here and those that are `covered`, and tells each machine about its own, so that
+    /// nobody there ends them.
     pub fn tell_tabs(&self, windows: &HashSet<u32>, covered: &HashSet<u32>) {
         for machine in self.machines().iter_mut() {
             let its = |windows: &HashSet<u32>| {
@@ -406,7 +396,7 @@ impl Far {
             };
             let tabs = Some(its(windows));
             machine.covered = its(covered);
-            // One that has a tab again isn't to close any more, whatever its machine heard of that.
+            // A pane that has a tab again isn't to be closed, even if its machine was told so before.
             machine.owed.retain(|_, order| !matches!(order, Order::Close(pane) | Order::LetGo(pane) if windows.contains(&Self::pane(machine.slot, *pane))));
             if machine.tabs != tabs {
                 machine.tabs = tabs;
@@ -415,7 +405,7 @@ impl Far {
         }
     }
 
-    /// Lists the windows of this one, as a tab of it is about to come back, or no more, as it won't.
+    /// Lists the panes of this machine while a tab of it is about to come back.
     pub fn expect(&self, slot: u32, is_expected: bool) {
         self.with(slot, |machine| {
             machine.is_expected = is_expected;
@@ -423,55 +413,54 @@ impl Far {
         });
     }
 
-    /// How to get to the one of this window.
     pub fn way(&self, pane: u32) -> Option<Vec<Hop>> {
         self.with(machine_of(pane)?, |machine| machine.way.clone())
     }
 
-    /// Whether a tab was of a machine at the end of this way before. What an ssh prints may ask for one only then, or when its
-    /// user typed it.
+    /// Whether a tab has reached a machine by this way before. What an ssh prints may ask for a tab only then, or when
+    /// its user has typed `sofya`.
     pub fn went(&self, way: &[Hop]) -> bool {
         self.machines().iter().any(|machine| machine.has(way))
     }
 
-    /// Goes to a machine that may be new, this one, or one that has tabs. The answer is an `Arrived` with this number.
+    /// Goes to a machine, which may be new, this one, or one with tabs. The answer is an `Arrived` with this number.
     pub fn visit(&self, way: Vec<Hop>) -> u64 {
         let visit = next();
         follower::visit(self.clone(), way, visit);
         visit
     }
 
-    /// Goes to a machine where the shell found no Sofya, at this prompt, if that's the one at the end of this way and it's there
-    /// all the same. The answer is that of `visit`.
+    /// Goes to a machine where the shell at this prompt found no `sofya`, if this way really leads to that prompt.
+    /// Sofya may be there all the same. The answer is that of `visit`.
     pub fn look_at(&self, way: Vec<Hop>, prompt: Option<Prompt>) -> u64 {
         let visit = next();
         follower::look_at(self.clone(), way, prompt, visit);
         visit
     }
 
-    /// Puts Sofya on this machine, and then goes there. The answer is the same.
+    /// Installs Sofya on this machine, and then goes there. The answer is that of `visit`.
     pub fn bring(&self, bare: Bare) -> u64 {
         let visit = next();
         follower::bring(self.clone(), bare, visit);
         visit
     }
 
-    /// Has all of them look if they're still there: the network may be another one, or have come back.
+    /// Checks all connections, since the network may have changed or come back.
     pub fn look_again(&self) {
         for machine in self.machines().iter() {
             machine.nudge(Nudge::Moved);
         }
     }
 
-    /// Has the one of this window looked for without waiting any longer, for somebody who wants it now.
+    /// Tries now to connect to the machine of this pane, since somebody wants it.
     pub fn hurry(&self, pane: u32) {
         if let Some(slot) = machine_of(pane) {
             self.with(slot, |machine| machine.nudge(Nudge::Asked));
         }
     }
 
-    /// Has the machine of this window do something. Its answer has the number that this returns. What a closed tab leaves to
-    /// end there is no error with no way: the machine hears of it once there's one.
+    /// Sends an order to the machine of this pane. The answer has the number that this returns. Without a connection
+    /// that's an error, except for what a closed tab leaves to end there: the machine is told once it can be reached.
     pub fn order(&self, pane: u32, order: Order) -> Outcome<u64> {
         let slot = machine_of(pane).ok_or("that window is here")?;
         let id = next();
@@ -483,7 +472,7 @@ impl Far {
                 machine.owed.insert(id, order.clone());
             }
             let Some(to) = machine.reach.orders.as_mut() else { return if waits { Ok(()) } else { Err(away()) } };
-            // The one who follows it is about to find out.
+            // The thread that follows it is about to notice.
             match say(to, id, order) {
                 Err(_) if !waits => return Err(away()),
                 _ => drop(machine.reach.asked.insert(id)),
@@ -494,44 +483,44 @@ impl Far {
         Ok(id)
     }
 
-    /// The number of the order to close this window that its machine has yet to answer, if there's one. Until then nobody knows if
+    /// The number of the order to close this pane, while its machine hasn't answered. Until then nobody knows whether
     /// it's still there.
     pub fn closing(&self, pane: u32) -> Option<u64> {
         self.with(machine_of(pane)?, |machine| machine.closing(number(pane)))?
     }
 
-    /// Changes what's known of a window before its machine says so, for what somebody is looking at.
+    /// Changes what is known of a pane before its machine confirms it, for somebody who is looking at it.
     pub fn note(&self, pane: u32, change: impl FnOnce(&mut Pane)) {
         if let Some(slot) = machine_of(pane) {
             self.with(slot, |machine| machine.windows.get_mut(&number(pane)).map(|window| change(&mut window.pane)));
         }
     }
 
-    /// The last window where somebody was on this machine, out of those that are `free`, or else the first of them. None if
-    /// it has none. This is for who goes to that machine, and it's by what the machine says, which knows of those who came
-    /// from elsewhere: it picks among its own windows.
+    /// The pane to show to somebody who goes to this machine: the last used one of those that are `free`, or else the
+    /// first. None if it has none. This goes by what the machine says, which also knows of users on other machines, and
+    /// it can only choose among its own panes.
     pub fn last(&self, slot: u32, free: impl Fn(&Pane) -> bool) -> Option<u32> {
         let panes = self.with(slot, |machine| machine.panes_as_said().filter(|pane| free(pane)).collect::<Vec<_>>())?;
         sofya_panes::last(&panes).or_else(|| panes.first()).map(|pane| pane.number)
     }
 
-    /// A number for a window that this machine may not have yet, only to say which machine it is.
+    /// A number that is only good to tell which machine it's of.
     pub const fn any_of(slot: u32) -> u32 {
         slot << SHIFT
     }
 
-    /// The number here of one that this machine calls so.
+    /// The number here of a pane that has `number` on its machine.
     pub const fn pane(slot: u32, number: u32) -> u32 {
         (slot << SHIFT) | number
     }
 
-    /// Opens the way to the shell of this window, which wakes. Nobody waits for it here.
+    /// Connects to the shell of this pane, and wakes it. Doesn't wait for that.
     pub fn open(&self, pane: u32) -> Outcome<Pipe> {
         let there = self.sofya(pane, &["relay".into(), format!("%{}", number(pane)).into()])?;
         Ok(pipe::open(there)?)
     }
 
-    /// Sends these to the machine of this window. `tell` hears on another thread where they are there, or why they aren't.
+    /// Sends these to the machine of this pane. `tell` gets their paths there, or why that failed, on another thread.
     pub fn send(
         &self,
         pane: u32,
@@ -542,14 +531,15 @@ impl Far {
         Ok(courier::send(there, loads, tell)?)
     }
 
-    /// Opens a page that the machine of this window has for itself. `tell` hears on another thread why it couldn't be, if so.
+    /// Opens a page that the machine of this pane serves only to itself. If that fails, `tell` gets the reason on
+    /// another thread.
     pub fn open_page(&self, pane: u32, wanted: Page, tell: impl FnOnce(String) + Send + 'static) -> Outcome<()> {
         let slot = machine_of(pane).ok_or("that window is here")?;
         let shared = self.with(slot, |machine| {
             if machine.reach.orders.is_none() {
                 return Err("there's no way there right now".into());
             }
-            // The connection of here ends at the first machine, and `localhost` would be that one.
+            // The connection ends at the first machine, so `localhost` would be that one.
             if let [first, _, ..] = machine.way.as_slice() {
                 return Err(format!("the way there goes through {}", first.host()));
             }
@@ -565,7 +555,7 @@ impl Far {
         Ok(())
     }
 
-    /// Where this page is here, once somebody serves it there.
+    /// The address of this page here, once something serves it there.
     fn reach_page(&self, slot: u32, shared: &Shared, wanted: &Page) -> Result<String, String> {
         let _turn = self.clicks.lock().unwrap_or_else(PoisonError::into_inner);
         if !shared.serves(wanted)? {
@@ -577,7 +567,8 @@ impl Far {
         }
         let port = Port::open(shared.clone(), wanted).ok_or("no port of this machine is free")?;
         let number = port.number;
-        // The last tab may be closed by now, or the connection another. Then nobody would let go of it.
+        // Meanwhile the last tab may have closed, or the connection may be another. Then nothing would ever close the
+        // port.
         let keep = |machine: &mut Machine| {
             let is_same = machine.is_used && machine.reach.socket.as_ref() == Some(&shared.socket);
             is_same.then(|| machine.reach.pages.insert(wanted.there(), port)).is_some()
@@ -586,7 +577,7 @@ impl Far {
         if is_kept { Ok(wanted.here(number)) } else { Err("the way there was cut".into()) }
     }
 
-    /// What runs `sofya` with these words on the machine of this window, by the connection that there is.
+    /// A command that runs `sofya` with these arguments on the machine of this pane, by the connection that exists.
     fn sofya(&self, pane: u32, words: &[OsString]) -> Outcome<There> {
         let slot = machine_of(pane).ok_or("that window is here")?;
         let found = self.with(slot, |machine| {
@@ -601,8 +592,8 @@ impl Far {
         Ok(there)
     }
 
-    /// Writes down what's known of them, for the next time: what shows while there's no way there, and where its user was.
-    /// No more of it than `MOST_WRITTEN` in a second: returns when to ask again, if what `changed` waits until then.
+    /// Saves what is known of the machines, to show while one can't be reached and to know where its user was. At most
+    /// `MOST_WRITTEN` in a second: if it's too early for what `changed`, returns when to ask again.
     fn save(&self, changed: bool) -> Option<Instant> {
         if changed {
             self.unsaved.store(true, Relaxed);
@@ -620,7 +611,7 @@ impl Far {
         due
     }
 
-    /// Writes down what waits for it, as the app leaves.
+    /// Saves what is still waiting for that, as the app quits.
     pub fn save_now(&self) {
         let _turn = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
         if self.unsaved.load(Relaxed) {
@@ -628,7 +619,7 @@ impl Far {
         }
     }
 
-    /// For who has `writes`. Returns how long it was, in bytes.
+    /// Only for a thread that holds `writes`. Returns the size in bytes.
     fn write(&self) -> usize {
         self.unsaved.store(false, Relaxed);
         let saved = serde_json::to_vec(&*self.machines()).map_err(io::Error::from);
@@ -646,7 +637,7 @@ impl Far {
         Some(folder.join(format!("{}-{}", process::id(), next())))
     }
 
-    /// Where a new connection has its socket. None if there's no place for one: each ssh has its own then.
+    /// Where a new connection has its socket. None if there's no place for it, and then each ssh connects by itself.
     fn socket(&self) -> Option<PathBuf> {
         let folder = self.state.join("ssh");
         make_private(&folder).ok()?;
@@ -656,7 +647,7 @@ impl Far {
 }
 
 const FILE: &str = "machines.json";
-/// Of whoever has no answer: nobody waits for it.
+/// The number of orders whose answer nobody waits for.
 const NOBODY: u64 = 0;
 
 fn next() -> u64 {
@@ -664,7 +655,8 @@ fn next() -> u64 {
     LAST.fetch_add(1, Relaxed)
 }
 
-/// A title is printed by a program, and where an ssh goes was typed at a prompt: nothing of either is written down.
+/// Leaves out the title, which a program sets, and the host of an ssh, which was typed at a prompt. Neither is ever
+/// saved.
 fn without_what_is_said<S: Serializer>(windows: &BTreeMap<u32, Window>, to: S) -> Result<S::Ok, S::Error> {
     let without = |window: &Window| {
         let mut window = window.clone();
@@ -683,41 +675,42 @@ fn say(to: &mut (impl io::Write + ?Sized), id: u64, order: Order) -> io::Result<
     to.write_all(&line)
 }
 
-/// What each ssh needs that nobody looks at: a question for a password would never be answered, nor even seen.
+/// The options of an ssh that nobody sees. A question for a password would never be answered.
 fn more() -> Vec<OsString> {
     ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"].map(Into::into).into()
 }
 
-/// Has an ssh go by the connection that has this socket, or be it.
+/// The options that make an ssh use the connection with this socket, or open it.
 fn share(socket: &Path, is_first: bool) -> Vec<OsString> {
     let mut path = OsString::from("ControlPath=");
-    // ssh would put something else in the place of a %.
+    // ssh would replace a % by something else.
     path.push(socket);
     let who = if is_first { "ControlMaster=yes" } else { "ControlMaster=no" };
     vec!["-o".into(), who.into(), "-o".into(), path, "-o".into(), "ControlPersist=no".into()]
 }
 
-/// What a machine that says an id is here, at the end of a way.
+/// Where a machine belongs that says an id, at the end of a way.
 #[derive(Debug, PartialEq, Eq)]
 enum Place {
-    /// The one at this index, by a way of its own. A new one has a place there.
+    /// It's the machine at this index, or a new one with that index.
     Own(usize),
-    /// It says that it's the one at this index, by a way that isn't that one's: whoever is at the end of its own way is.
+    /// It says the id of the machine at this index, but by a way that isn't that machine's own. The one at the end of
+    /// its own way decides.
     Elsewhere(usize),
 }
 
-/// Where the machine that says this `id`, at the end of this way, is among those that are known.
+/// Which of the known machines says this `id`, at the end of this way.
 ///
-/// A machine is the one that says so, and that is a word that any other may say. One that is known may come by a name that
-/// nobody called before, from here: another name of it, or another network. But what's at the end of a way that goes through
-/// another machine is what that one makes of it, and the name that led to one machine doesn't lead to another that is known. Or one
-/// that its user goes to, and that somebody else took over, would say that it's one of the others while that one is away, by
-/// itself or by a machine of its own further on, and have its tabs from then on. A machine is still the one at the end of its own
-/// way then, and whoever asked goes there.
+/// An id is no secret, so any machine could say that of another. If a machine that its user goes to was taken over, it
+/// could pretend to be one of the others while that one is away, and get its tabs. So these are the rules:
 ///
-/// Where ssh tells the `key` of what's at a name, that settles a name that nobody called before: the machine that has the word and
-/// that key, whatever its name or its network. With the word and another key it's a new machine, with tabs of its own, though
-/// it says the word of one that is known, and so is the true one that comes after another said its word.
+/// A name that wasn't used before, from here, may be another name or network of a known machine. If ssh tells the `key`
+/// of the host, that decides: with the known id and the known key it's that machine. With the known id and another key
+/// it's a new machine with tabs of its own, even if it's the real one and another used its id first.
+///
+/// What is at the end of a way through another machine is whatever that machine makes of it. And a name that led to one
+/// machine doesn't lead to another known one. In both cases the known machine is still the one at the end of its own
+/// way, and that's where the user goes.
 fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) -> Result<Place, String> {
     if id.len() > LONGEST_ID {
         return Err("what it says that it is is no word of a machine".into());
@@ -727,8 +720,8 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
     let known = if let Some(known) = find(&|machine| machine.has(way)) {
         Some(known)
     } else if let Some(key) = key.filter(|_| is_new_name) {
-        // Of a name that nobody called, with its key: the one that has that key, or one whose key nobody knows. ssh may take a
-        // key of another kind from the same machine, by another name: then the one that is known says who it is, by its own way.
+        // A new name, and its key: the machine with that key, or one whose key isn't known. By another name ssh may get
+        // a key of another type from the same machine. Then the known one has to confirm it, by its own way.
         let kind = |key: &str| key.split(' ').next().map(ToOwned::to_owned);
         let is_other_kind = |machine: &Machine| machine.key.as_deref().is_some_and(|other| kind(other) != kind(key));
         let same =
@@ -738,8 +731,8 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
             (same, _) => same,
         }
     } else {
-        // Through another machine, or by the name of another, where ssh tells no key of the machine itself. With more than
-        // one that says the word, it's the one that has the name that the last ssh goes to.
+        // Through another machine, or by the name of another, there's no key of the machine itself. If several say this
+        // id, it's the one with the host name of the last ssh.
         let is_named = |machine: &Machine| machine.way.last().map(Hop::host) == way.last().map(Hop::host);
         match machines.iter().filter(|machine| machine.id == id).count() {
             many if many < 2 || is_new_name => find(&|_| true),
@@ -747,9 +740,9 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
         }
     };
     let Some(known) = known else {
-        // It was another one before, which no tab has: that one is gone, or a machine would add one at each visit, for ever.
-        // Its other names are those of whoever is there now. Or it would say next, by one of them, that it's a machine that
-        // is known, and that would be a name that nobody had.
+        // This way led to another machine before. If no tab has that one, forget it with all its names, or a machine
+        // could add a new one at each visit. The names now lead to whoever is there: if they were only dropped, it
+        // could next use one of them as a name that nobody had, and pretend to be a known machine.
         let is_over = |machine: &mut Machine| machine.has(way) && !machine.is_used && !machine.is_expected;
         let names = |gone: Machine| [vec![gone.way], gone.ways].concat();
         let mut ways: Vec<_> = machines.extract_if(.., is_over).flat_map(names).collect();
@@ -769,12 +762,10 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
 }
 
 impl Machine {
-    /// Whether its user got to it by this way.
     fn has(&self, way: &[Hop]) -> bool {
         !way.is_empty() && (self.way == way || self.ways.iter().any(|other| other == way))
     }
 
-    /// Its user got to it by this way, while there's another that works.
     fn note_way(&mut self, way: &[Hop]) {
         if !self.has(way) {
             self.ways.push(way.into());
@@ -783,7 +774,6 @@ impl Machine {
         }
     }
 
-    /// From now on this is the way to it.
     fn go_by(&mut self, way: &[Hop]) {
         if self.way != way {
             self.ways.retain(|other| other != way);
@@ -798,12 +788,11 @@ impl Machine {
         self.way.last().map_or_default(Hop::host)
     }
 
-    /// Whether somebody follows it, by a way that works.
     const fn is_there(&self) -> bool {
         self.reach.nudge.is_some() && self.reach.orders.is_some()
     }
 
-    /// Its windows as the app knows them, each with when somebody was there, in this app.
+    /// Its panes as the app knows them, with the last use in this app.
     fn panes(&self) -> impl Iterator<Item = Pane> {
         self.panes_as_said().map(|pane| {
             let visited = self.visits.get(&number(pane.number)).copied().unwrap_or(0);
@@ -811,7 +800,7 @@ impl Machine {
         })
     }
 
-    /// The same, with when somebody was there by what the machine says.
+    /// Its panes, with the last use that the machine tells.
     fn panes_as_said(&self) -> impl Iterator<Item = Pane> {
         self.windows.values().map(|window| {
             let name = |name: &str| format!("{name}{MARK}{}", self.slot);
@@ -820,14 +809,15 @@ impl Machine {
                 number: Far::pane(self.slot, window.number),
                 session: name(&pane.session),
                 automatic: pane.automatic.as_deref().map(name),
-                // It says so only once it heard that this app is back, and the panel would show it for a moment.
+                // The machine only hides it again once it hears that this app is back, and until then the panel would
+                // show it.
                 covered: pane.covered || pane.way && self.covered.contains(&window.number),
                 ..pane.clone()
             }
         })
     }
 
-    /// Not those that are awake and have yet to say it.
+    /// Leaves out panes that are awake and haven't said yet what goes on.
     fn all_details(&self) -> impl Iterator<Item = (u32, Option<Does>)> {
         self.windows.values().filter_map(|window| {
             let details = self.details.get(&window.number).cloned();
@@ -837,56 +827,57 @@ impl Machine {
 
     fn say_tabs(&mut self, here: &str) {
         if let Some((to, windows)) = self.reach.orders.as_mut().zip(self.tabs.clone()) {
-            let _ = say(to, NOBODY, Order::Have { app: here.into(), windows }); // it hears it by the next way
+            let _ = say(to, NOBODY, Order::Have { app: here.into(), windows }); // if this fails, the next connection does it
         }
     }
 
-    /// Says what the one before this way knew, which let go of it, and after that what it has yet to close.
+    /// Tells a new connection what the last one knew, and then which panes are still to be closed.
     fn say_all(&mut self, here: &str) {
         self.say_tabs(here);
         if let Some(to) = &mut self.reach.orders {
             for number in &self.covered {
-                let _ = say(to, NOBODY, Order::CoverAgain(*number)); // the same
+                let _ = say(to, NOBODY, Order::CoverAgain(*number));
             }
             for (id, order) in &self.owed {
-                let _ = say(to, *id, order.clone()); // the same
+                let _ = say(to, *id, order.clone());
                 self.reach.asked.insert(*id);
             }
         }
     }
 
-    /// Whether somebody is to follow it: a tab has a window of it, or is about to, or it has yet to hear what to close.
+    /// Whether a thread has to follow it: a tab shows a pane of it, or is about to, or it hasn't answered an order to
+    /// close.
     fn is_followed(&self) -> bool {
         self.is_used || !self.owed.is_empty()
     }
 
-    /// See `Far::closing`. One that it was never told, as there's no way to it, is no reason to wait.
+    /// See `Far::closing`. If it was never told, since there was no connection, nobody has to wait.
     fn closing(&self, window: u32) -> Option<u64> {
         let closes = |order: &Order| matches!(order, Order::Close(number) | Order::LetGo(number) if *number == window);
         self.owed.iter().find(|(id, order)| closes(order) && self.reach.asked.contains(id)).map(|(id, _)| *id)
     }
 
-    /// Tells it that somebody is here.
+    /// Tells the machine that this app is still here.
     fn beat(&mut self) {
         if let Some(to) = &mut self.reach.orders {
-            let _ = to.write_all(b"\n"); // the one who follows it is about to find out
+            let _ = to.write_all(b"\n"); // if this fails, the thread that follows it notices
         }
     }
 
     fn nudge(&self, why: Nudge) {
         if let Some(mut nudge) = self.reach.nudge.as_ref() {
-            let _ = nudge.write_all(&[why as u8]); // it has enough of them already, or it's leaving
+            let _ = nudge.write_all(&[why as u8]); // it's full of these already, or the thread is ending
         }
     }
 
-    /// Takes its answers to what was asked of it, and returns those. It may answer anything, and what another machine was
-    /// asked is for that one to answer.
+    /// Takes its answers, and returns those to something that it was asked. A machine may answer anything, so the rest
+    /// is ignored: it could be what another machine was asked.
     fn take_answers(&mut self, answers: Vec<Answer>) -> Vec<Answer> {
         self.owed.retain(|id, _| answers.iter().all(|answer| answer.id != *id));
         answers.into_iter().filter(|answer| self.reach.asked.remove(&answer.id)).collect()
     }
 
-    /// Takes what it says, which was `weighed`. True if it's worth writing down.
+    /// Takes news of the machine, with their sizes. True if they're worth saving.
     fn take(&mut self, news: &News, weighed: &Weighed, is_first: bool) -> bool {
         let is_new = |window: &Window| self.windows.get(&window.number).is_none_or(|before| before.pane != window.pane);
         let changed = is_first || !news.gone.is_empty() || news.windows.iter().any(is_new);
@@ -903,10 +894,9 @@ impl Machine {
         self.visits.retain(|number, _| stays(number));
         self.details.retain(|number, _| stays(number));
         self.last_words.retain(|number, _| stays(number));
-        // The rest of the app takes the names that this list would, and nobody there may make it take another for one of
-        // this machine.
-        // Nor a number that would be one of another machine here.
-        // Nor more than a list has, or longer: all of it is kept, written down and drawn.
+        // The app relies on these limits. A machine can't take a name of a session here, or it could make the app show
+        // another as one of this machine. Its numbers can't be those of another machine. And it can't have more panes,
+        // or longer texts, than all of them may take.
         let mut room = MOST_WINDOWS.saturating_sub(self.windows.len());
         let mut used: usize = self.sizes.values().sum();
         for (window, size) in news.windows.iter().zip(&weighed.sizes) {
@@ -922,13 +912,13 @@ impl Machine {
             self.store(window.clone());
         }
         if is_first {
-            // Nobody was in one that it has no more.
+            // Forget the visits to panes that are gone.
             self.visits.retain(|number, _| self.windows.contains_key(number));
         }
         changed
     }
 
-    /// Keeps a window that is fine, and what it has that isn't written down.
+    /// Keeps a pane that is valid, together with what isn't saved.
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
@@ -948,10 +938,10 @@ impl Machine {
     }
 }
 
-/// What takes long to find out of a line, which may be as long as millions of numbers: it's done before anybody holds the
-/// machines, or the app would wait for it.
+/// What takes long to compute for a line, which may have millions of numbers in it. It's done before the machines are
+/// locked, or the app would have to wait.
 struct Weighed {
-    /// How long what it says of each window is, in bytes.
+    /// The size of what it says of each pane, in bytes.
     sizes: Vec<usize>,
     gone: HashSet<u32>,
 }
@@ -961,11 +951,11 @@ fn weigh(news: &News) -> Weighed {
     Weighed { sizes: news.windows.iter().map(size).collect(), gone: news.gone.iter().copied().collect() }
 }
 
-/// Lets so many things pass in a second, at once or one by one, and has whoever brings more wait for its turn. What comes
-/// from another machine is done here as fast as it comes, and one that somebody took over would send nothing else.
+/// Allows this many things in a second, at once or one by one. After that the caller has to wait. The app does
+/// something for each message of another machine, and one that was taken over could send them without end.
 struct Pace {
     most: u32,
-    /// When there's nothing left to wait for, if no other comes.
+    /// When all that has passed is paid for.
     due: Instant,
 }
 
@@ -974,7 +964,7 @@ impl Pace {
         Self { most, due: Instant::now() }
     }
 
-    /// Takes one more, and returns how long to wait before the next.
+    /// Counts one more, and returns how long to wait before the next.
     fn take(&mut self, now: Instant) -> Duration {
         const SECOND: Duration = Duration::from_secs(1);
         self.due = self.due.max(now) + SECOND / self.most;
@@ -989,12 +979,12 @@ impl Pace {
     }
 }
 
-/// Of a file that nobody has any more: an app that crashed left it.
+/// Deletes the files of an app that crashed.
 fn sweep(folder: &Path) {
     let Ok(files) = fs::read_dir(folder) else { return };
     for file in files.flatten().map(|file| file.path()) {
         if sofya_kernel::connect(&file).is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused) {
-            let _ = fs::remove_file(file); // it's only untidy
+            let _ = fs::remove_file(file); // it would only be untidy
         }
     }
 }
@@ -1012,7 +1002,7 @@ mod tests {
         hosts.iter().map(|host| Hop::to(host.as_ref())).collect()
     }
 
-    /// What a machine says of a window, which sleeps.
+    /// What a machine says of a pane that sleeps.
     fn window(number: u32, visited: u64, folder: &str) -> String {
         let pane = format!(
             r#"{{"session":"a","name":"","order":{number},"folder":"{folder}","command":[],"rerun":false,"visited":{visited},"size":null}}"#
@@ -1053,8 +1043,8 @@ mod tests {
         assert_eq!(covered, [true, false, false], "the second is somebody's by now, and the third is of another app");
     }
 
-    /// Goes there as whoever arrives does, when nobody follows the machine: its slot, or that of the machine whose own way
-    /// is the one to go by.
+    /// Goes there as a visit does when nobody follows the machine. Returns its slot, or as an error the slot of the
+    /// machine that has to confirm it by its own way.
     fn arrive(machines: &mut Vec<Machine>, way: &[Hop], id: &str) -> Result<u32, u32> {
         match place(machines, way, id, None).unwrap() {
             Place::Own(at) => {
@@ -1081,7 +1071,7 @@ mod tests {
             "the tabs of each go where they went, and no way was learned from it"
         );
 
-        // By a machine of its own, further on: what's there is what the one in between makes of it.
+        // Through another machine, which decides what is there.
         assert_eq!(arrive(&mut machines, &through(&["garden", "studio"]), "a"), Err(1));
         assert_eq!(arrive(&mut machines, &through(&["garden", "mask"]), "a"), Err(1));
         assert_eq!(arrive(&mut machines, &through(&["garden", "den"]), "d"), Ok(3), "one that nobody knew is new");
@@ -1105,7 +1095,7 @@ mod tests {
             Ok(2),
             "the one from before has a tab, and is there again"
         );
-        // A new one at each visit, and no tab for any of them.
+        // A new machine at each visit, and no tab for any.
         for visit in 0..2 * SLOTS {
             assert_eq!(arrive(&mut machines, &way("garden"), &format!("new-{visit}")), Ok(4), "{visit}");
         }
@@ -1116,8 +1106,8 @@ mod tests {
         assert_eq!(machines[0].ways.len(), MOST_WAYS);
     }
 
-    /// It said by one of its names that it was a new machine, which no tab had, and was forgotten with all of them. By another
-    /// of them, which nobody had then, it said that it was one that is known.
+    /// It said a new id by one of its names, and was forgotten with all of them. By another of its names, which nobody
+    /// had then, it claimed to be a known machine.
     #[test]
     fn a_machine_that_says_that_it_is_new_keeps_its_names_and_is_none_of_the_others_by_them() {
         let mut machines = vec![];
@@ -1133,7 +1123,7 @@ mod tests {
         assert_eq!((&machines[1].way, &machines[1].ways), (&way("cave.local"), &vec![way("cave")]));
     }
 
-    /// The first start of a build that keeps where its user was: they were where each machine said, and no later than now.
+    /// The first start after an older build, which didn't save where its user was.
     #[test]
     fn where_somebody_was_before_the_app_kept_it_is_what_each_machine_said_last() {
         let folder = Folder::new();
@@ -1169,14 +1159,14 @@ mod tests {
         assert!(long.starts_with("box.box.") && long.ends_with("… via cave") && long.len() < 40, "{long}");
     }
 
-    /// A name that nobody called before was taken at its word, with the tabs of the machine that it said it was.
+    /// A new name could once claim to be any known machine, and got its tabs.
     #[test]
     fn a_new_name_is_the_machine_that_has_its_word_and_its_key_and_a_new_one_with_another_key() {
         let mut machines = vec![];
         let mut arrive = |host: &str, id: &str, key: Option<&str>| {
             let Ok(Place::Own(at)) = place(&mut machines, &way(host), id, key) else { return Err(()) };
             machines[at].go_by(&way(host));
-            machines[at].key = key.map(Into::into).or_else(|| machines[at].key.take()); // as whoever follows it does
+            machines[at].key = key.map(Into::into).or_else(|| machines[at].key.take()); // as the thread that follows it does
             Ok((machines[at].slot, machines[at].key.clone()))
         };
         let key = |key: &str| Some(key.to_owned());
@@ -1196,7 +1186,7 @@ mod tests {
         assert_eq!(arrive("box.local", "a", Some("ed k1")), Ok((1, key("ed k1"))));
         assert_eq!(arrive("box", "a", None), Ok((1, key("ed k1"))), "ssh didn't tell");
         assert_eq!(arrive("den", "a", None), Ok((1, key("ed k1"))), "then a new name is taken at its word, as before");
-        // One that says the word of a machine before anybody went to that one.
+        // A machine that uses the id of another before anybody goes to that one.
         assert_eq!(arrive("mask", "b", Some("ed k4")), Ok((3, key("ed k4"))));
         assert_eq!(arrive("true", "b", Some("ed k5")), Ok((4, key("ed k5"))), "the true one is none of that");
         assert_eq!(
@@ -1204,12 +1194,12 @@ mod tests {
             Err(()),
             "and a name that led to a machine is still no way to another"
         );
-        // Another kind of key may be of the same machine: the one that is known says so, by its own way.
+        // With a key of another type it may be the same machine, which has to confirm that by its own way.
         assert_eq!(arrive("other", "b", Some("rsa k9")), Err(()));
-        // Nobody knew the key of a machine from before.
+        // The key of a machine from an older build isn't known.
         assert_eq!(arrive("old", "c", None), Ok((5, None)));
         assert_eq!(arrive("old.local", "c", Some("ed k6")), Ok((5, key("ed k6"))));
-        // Two say the same word, and somebody gets to one of them through another machine.
+        // Two machines say the same id, and somebody gets to one of them through another machine.
         let mut by = |hosts: &[&str]| {
             place(&mut machines, &through(hosts), "b", None).map(|found| match found {
                 Place::Own(at) | Place::Elsewhere(at) => machines[at].slot,
@@ -1253,8 +1243,7 @@ mod tests {
         assert_eq!(known, Some((MOST_WINDOWS, true)), "the first of them, and the short one with that number");
     }
 
-    /// It was all the windows that a list may have, each as long as one may be: 256 MB for a machine, kept and written down at
-    /// each change.
+    /// Without this limit, a machine could make the app keep and save 256 MB at each change.
     #[test]
     fn what_a_machine_says_of_all_its_windows_is_no_longer_than_a_list() {
         let mut machine = Machine { slot: 1, ..Machine::default() };
@@ -1271,7 +1260,7 @@ mod tests {
         machine.hear(&news(&[window(500, 1, "/")], &[0]), false);
         assert!(machine.windows.contains_key(&500) && !machine.sizes.contains_key(&0), "one that went left its room");
 
-        // What its programs say waits for the app, which may have something else to do.
+        // Notifications wait for the app, which may be busy.
         let said = |turn: usize| {
             let word = format!(r#","word":{{"number":{turn},"text":"{}"}}}}"#, "é".repeat(LONGEST_WORD));
             news(&[window(500, 1, "/").trim_end_matches('}').to_owned() + &word], &[])
@@ -1284,7 +1273,7 @@ mod tests {
         assert!(machine.words.iter().all(|(_, text)| text.len() <= LONGEST_WORD && text.starts_with('é')));
     }
 
-    /// A machine said when somebody was in each of its windows, and the app went back to the last of all the machines by that.
+    /// A machine says when somebody was in each of its panes, and could make the app go to any of them.
     #[test]
     fn where_somebody_was_last_is_what_this_app_saw_and_not_what_a_machine_says() {
         let folder = Folder::new();
@@ -1301,7 +1290,7 @@ mod tests {
         assert_eq!(visited(), [(1, 0), (2, 70), (4, 0)], "nor in a window that it doesn't have");
         far.with(3, |machine| machine.hear(&news(&[window(2, 9, "/")], &[]), false));
         assert_eq!((visited(), far.last_visit()), (vec![(1, 0), (2, 70), (4, 0)], 70));
-        // Whoever goes to that machine picks among its windows, and it knows who else was there.
+        // Somebody who goes to that machine gets the pane that it says, since it knows of its other users.
         assert_eq!(far.last(3, |_| true), Some(Far::pane(3, 1)));
         assert_eq!(far.last(3, |pane| number(pane.number) > 2), Some(Far::pane(3, 4)), "nobody ever was in that one");
 
@@ -1358,7 +1347,7 @@ mod tests {
         assert!((40..=45).contains(&passed), "{passed}");
     }
 
-    /// A machine changes what it says as often as it likes, and each time all of them were written down again.
+    /// A machine may send changes as often as it likes, and each time all machines were saved again.
     #[test]
     fn what_changed_is_written_down_at_once_and_the_more_it_is_the_longer_the_next_time_waits() {
         let folder = Folder::new();
@@ -1403,7 +1392,7 @@ mod tests {
         }
     }
 
-    /// Many shells put the command in it, and what's in that is nobody else's.
+    /// Many shells put the command in the title.
     #[test]
     fn what_a_program_calls_itself_is_known_and_never_written_down() {
         let folder = Folder::new();
@@ -1429,7 +1418,7 @@ mod tests {
         );
     }
 
-    /// Or the next app would find nothing in the file, and have no tab of any of them.
+    /// Otherwise the next app could read half of a file, and have no tabs of any machine.
     #[test]
     fn what_is_known_of_the_machines_is_whole_though_several_write_it_down_at_once() {
         let folder = Folder::new();

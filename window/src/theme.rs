@@ -1,12 +1,11 @@
-//! The colors, all of them, and nowhere else.
+//! All colors of the app.
 
 use sofya_wire::{Colors, Rgb};
 
-/// What a search found, and the one that the user went to. As in Ghostty.
+/// The matches of a search, and the current one. As in Ghostty.
 pub const FOUND: Pair = Pair { foreground: rgb(0x00_00_00), background: rgb(0xff_e0_82) };
 pub const CURRENT: Pair = Pair { foreground: rgb(0x00_00_00), background: rgb(0xf2_a5_7e) };
 
-/// Instead of the colors that a cell has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pair {
     pub foreground: Rgb,
@@ -16,11 +15,9 @@ pub struct Pair {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub colors: Colors,
-    /// What's selected, whatever color it had.
     pub selected: Pair,
 }
 
-/// Until somebody chooses another.
 pub const OWN: Theme = Theme {
     colors: Colors {
         foreground: rgb(0xf0_f0_ff),
@@ -48,7 +45,7 @@ pub const OWN: Theme = Theme {
     selected: Pair { foreground: rgb(0xf0_f0_ff), background: rgb(0x0050_5064) },
 };
 
-/// What the 16 are called in the file of a theme.
+/// The names of the 16 colors in a theme file.
 const PALETTE: [&str; 16] = [
     "black",
     "red",
@@ -69,7 +66,6 @@ const PALETTE: [&str; 16] = [
 ];
 
 impl Theme {
-    /// With each color that `find` knows by its name.
     pub fn with(mut self, mut find: impl FnMut(&str) -> Option<Rgb>) -> Self {
         let Self { colors, selected } = &mut self;
         let others = [
@@ -86,7 +82,7 @@ impl Theme {
     }
 }
 
-/// So much of a color over the other.
+/// `from` with this share of `to`.
 pub fn mix(from: Rgb, to: Rgb, share: f32) -> Rgb {
     let level = |axis: usize| {
         let [from, to] = [from, to].map(|color| f32::from(color[axis]));
@@ -97,15 +93,13 @@ pub fn mix(from: Rgb, to: Rgb, share: f32) -> Rgb {
     [level(0), level(1), level(2)]
 }
 
-/// This color on a surface, with as much of the text's as it takes to tell it from that: the lighter of the two `least`
-/// times as light as the other, as those who measure what can be read do.
+/// This color with as much of the text's as it takes to have the contrast `least` to the surface.
 pub fn readable(color: Rgb, text: Rgb, surface: Rgb, least: f32) -> Rgb {
     const STEPS: u8 = 20;
     let mixed = (0..=STEPS).map(|step| mix(color, text, f32::from(step) / f32::from(STEPS)));
     mixed.into_iter().find(|mixed| contrast(*mixed, surface) >= least).unwrap_or(text)
 }
 
-/// By WCAG 2.
 fn contrast(one: Rgb, other: Rgb) -> f32 {
     let light = |color: Rgb| {
         let [r, g, b] = color.map(|level| {
@@ -142,7 +136,7 @@ mod tests {
     fn a_color_that_can_be_read_stays_and_another_takes_no_more_of_the_text_than_it_needs() {
         let [blue, text, surface] = [OWN.colors.palette[4], OWN.colors.foreground, rgb(0x23_23_25)];
         assert_eq!(readable(blue, text, surface, 4.5), blue);
-        // A dark blue of a theme that is out there, on its panel.
+        // The dark blue of a real theme, on its panel.
         let [blue, text, surface] = [0x78_57_fe, 0xff_ff_ff, 0x3f_3f_5b].map(rgb);
         let lighter = readable(blue, text, surface, 4.5);
         assert!(contrast(blue, surface) < 4.5 && contrast(lighter, surface) >= 4.5);

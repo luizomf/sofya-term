@@ -1,5 +1,5 @@
-//! What a Linux desktop has for the app and its windows, on Wayland, and all that they know of it. `../system.rs` has
-//! the same names, for a Mac.
+//! Everything about the app and its windows that is specific to a Linux desktop with Wayland. `../system.rs` has the
+//! same names for a Mac.
 
 #[path = "canvas.rs"]
 mod canvas;
@@ -52,26 +52,26 @@ pub use recorded::recorded;
 
 use crate::{Outcome, open::Target, painter::Gpu, reserve, settings, tab::AppEvent};
 
-/// What to call this machine.
 pub const MACHINE: &str = "this computer";
-/// Whether a window opens with its title bar. The desktop's own has what moves it, and its edges what resizes it.
+/// Whether a window opens with its title bar. Here the desktop's bar moves the window, and its edges resize it.
 pub const BAR: bool = true;
-/// By which the desktop knows the app: its file for the menu has the same name.
+/// The id of the app, which is also the name of its desktop file.
 const APP: &str = "io.github.luizomf.sofya-term";
 
-/// A question to ask before the app quits. The answer is whether it may.
+/// A question to ask before the app quits. It returns whether the app may.
 pub type Question = Box<dyn FnOnce() -> bool + Send>;
 
-/// As long as the app runs.
+/// Set once, for as long as the app runs.
 static DESKTOP: OnceLock<Desktop> = OnceLock::new();
 
-/// Nobody notices that a window stands still for so long.
+/// How long a window may stand still without anybody noticing.
 const SOON: Duration = Duration::from_millis(50);
 
-/// What the desktop calls the word that a window may come to the front, for the program that it starts.
+/// The variable with the token that lets a window of a program come to the front, which the desktop sets when it starts
+/// one.
 const WORD: &str = "XDG_ACTIVATION_TOKEN";
 
-/// The last that it gave, until a window uses it.
+/// The last token, until a window uses it.
 static GIVEN: Mutex<Option<String>> = Mutex::new(None);
 
 fn note_word(word: Option<String>) {
@@ -84,19 +84,19 @@ fn take_word() -> Option<String> {
 
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
     let made = EventLoop::with_user_event().with_wayland().build();
-    // What it says begins with the place in its source.
+    // The original error begins with a place in winit's source.
     made.map_err(|_| {
         "no desktop on Wayland answers here, and a window needs one. In a terminal, sofya a shows your windows".into()
     })
 }
 
-/// Before the first window.
+/// Called before the first window opens.
 pub fn begin(events: &ActiveEventLoop) {
     if let Some(desktop) = Desktop::new(events.owned_display_handle()) {
-        let _ = DESKTOP.set(desktop); // there's one already
+        let _ = DESKTOP.set(desktop); // it can only be set already
     }
     note_word(events.read_token_from_env().map(ActivationToken::into_raw));
-    reset_activation_token_env(); // or every program in a shell would have it
+    reset_activation_token_env(); // or every program in a shell would inherit it
 }
 
 pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
@@ -107,7 +107,6 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
-/// `take_drop` gets what is dragged into the window.
 pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
     let take = move |dropped| {
         take_drop(match dropped {
@@ -122,29 +121,29 @@ pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'stati
     dress(window);
 }
 
-/// Once all windows said what they had to, and before winit sends it.
+/// Called after all windows have drawn, before winit sends that to the compositor.
 pub fn catch_up() {
     if let Some(desktop) = DESKTOP.get() {
         desktop.catch_up();
     }
 }
 
-/// Brings it to the front, if the desktop lets it: when its user clicked on a notification, or opened the app again, and
-/// from another window of ours.
+/// Brings the window to the front, if the desktop allows it: after a click on a notification, when the app was opened
+/// again, or from another window of the app.
 pub fn raise(window: &Window) {
     if let Some(desktop) = DESKTOP.get() {
         desktop.raise(window, take_word());
     }
 }
 
-/// The app was started again, with these variables, for one more tab. The desktop's word was for that one.
+/// The app was started again with these variables, to open a tab. The token in them is for that tab.
 pub fn note_start(environment: &mut Vec<(OsString, OsString)>) {
     let words = environment.extract_if(.., |(name, _)| name == WORD || name == "DESKTOP_STARTUP_ID");
     note_word(words.filter(|(name, _)| name == WORD).last().and_then(|(_, word)| word.into_string().ok()));
 }
 
-/// Has the bar take the colors that the settings have by now. Where the desktop draws none, as GNOME's, winit does, and has
-/// a light one and a dark one.
+/// Gives the title bar the colors of the settings. On a desktop that draws none, such as GNOME, winit does, and only
+/// has a light and a dark one.
 pub fn dress(window: &Window) {
     let (state, settings) = (sofya_panes::state(), settings::now());
     let colors = &settings.theme.colors;
@@ -156,50 +155,47 @@ pub fn dress(window: &Window) {
     }
 }
 
-/// Has an input method forget what it was composing.
 pub fn stop_composing(window: &Window) {
     window.set_ime_allowed(false);
     window.set_ime_allowed(true);
 }
 
-/// Shows the bar, or hides it.
 pub fn set_bar(window: &Window, shows: bool) -> bool {
     window.set_decorations(shows);
     true
 }
 
-/// Does what a double click on a bar does.
 pub fn double_click_bar(window: &Window) {
     window.set_maximized(!window.is_maximized());
 }
 
-/// Desktops have a key of their own for that.
+/// Desktops have a key of their own for this.
 pub const fn pick_emoji() {}
 
-/// What finds a GPU: Vulkan, and always the same one. Its loader crashes when a thread ends one as another begins.
+/// What finds a GPU, with Vulkan. There's only one for the whole app, since the loader crashes if a thread drops one
+/// while another creates one.
 pub fn instance() -> wgpu::Instance {
     static ONE: LazyLock<wgpu::Instance> =
         LazyLock::new(|| wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()));
     ONE.clone()
 }
 
-/// What to paint on, all over the window.
 pub fn canvas(window: &Arc<Window>, gpu: &Gpu) -> Option<Canvas> {
     Canvas::new(window, gpu)
 }
 
-/// Its size, without what the desktop puts around it. Nobody but the desktop knows where it is.
+/// The size of the window, without the desktop's frame. Only the desktop knows its place.
 #[expect(clippy::unnecessary_wraps, reason = "a Mac may not say")]
 pub fn area(window: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     Some((PhysicalPosition::default(), window.inner_size()))
 }
 
-/// Nor how much of the screen there is for one: it finds the place for each by itself.
+/// None, since the desktop chooses the place of each window.
 pub const fn room(_: &Window) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
     None
 }
 
-/// The files in the clipboard, or its text. Empty when it has none.
+/// The files in the clipboard, or its text.
 pub fn copied() -> Vec<Piece> {
     let Some(desktop) = DESKTOP.get() else { return vec![] };
     let files = desktop.addresses().map(|list| listed(&list));
@@ -208,51 +204,50 @@ pub fn copied() -> Vec<Piece> {
     files.or_else(|| Some(vec![Piece::Text(desktop.text(Place::Clipboard)?)])).unwrap_or_default()
 }
 
-/// The picture in it, as a PNG.
+/// The picture in the clipboard, as a PNG.
 pub fn copied_picture() -> Option<Vec<u8>> {
     DESKTOP.get()?.picture()
 }
 
-/// Puts this text in the clipboard, in place of what was there.
 pub fn copy(text: &str) -> bool {
     DESKTOP.get().map(|desktop| desktop.keep(Place::Clipboard, text)).is_some()
 }
 
-/// Whether what a touchpad scrolls has to go on by itself.
+/// Whether scrolling has to go on by itself after a touchpad.
 pub const GLIDES: bool = true;
 
-/// Whether the middle button of the mouse pastes what was selected last, in any program.
+/// Whether the middle button pastes the last selection in any program.
 pub const PASTES_SELECTED: bool = true;
 
-/// What that is.
+/// The last selection of any program.
 pub fn selected() -> Option<String> {
     DESKTOP.get()?.text(Place::Selected)
 }
 
-/// It's this now.
 pub fn select(text: &str) {
     if let Some(desktop) = DESKTOP.get() {
         desktop.keep(Place::Selected, text);
     }
 }
 
-/// No desktop asks: it only closes the windows. See `desktop_ends`.
+/// Does nothing: no desktop asks, and it only closes the windows. See `desktop_ends`.
 pub fn ask_first(_: fn() -> Option<Question>) -> bool {
     true
 }
 
-/// Finds this out, and tells the answer. The windows go on meanwhile, or the desktop would take them for a program that hangs.
+/// Finds this out on a thread, and passes the answer to `tell`. If the windows waited, the desktop would think that the
+/// program hangs.
 pub fn answer<T>(question: impl FnOnce() -> T + Send + 'static, tell: impl FnOnce(T) + Send + 'static) {
     thread::spawn(move || tell(question()));
 }
 
-/// Finds this out. It takes no time as a rule, and then that's the answer, before whatever its user does next. Where another program
-/// takes its time it's told later, and the windows go on.
+/// Returns the answer if it comes quickly, which it usually does, so that it's there before the user does something
+/// else. Otherwise returns None, and `tell` gets it later.
 pub fn soon<T: Send + 'static>(
     question: impl FnOnce() -> T + Send + 'static,
     tell: impl FnOnce(T) + Send + 'static,
 ) -> Option<T> {
-    let (give, come) = sync_channel(0); // with no room in it, what nobody takes comes back
+    let (give, come) = sync_channel(0); // without a buffer, an answer that nobody takes comes back
     thread::spawn(move || {
         if let Err(SendError(answer)) = give.send(question()) {
             tell(answer);
@@ -261,20 +256,20 @@ pub fn soon<T: Send + 'static>(
     come.recv_timeout(SOON).ok()
 }
 
-/// Whether its user asked for less motion. Each desktop has its own place for that, and none is asked.
+/// Whether the user asked for less motion. Each desktop stores that elsewhere, so this doesn't look.
 pub const fn is_still() -> bool {
     false
 }
 
-/// A desktop opens another one. That one finds this one's door, and has it open a tab.
+/// A desktop starts another app, which finds the socket of this one and asks it for a tab.
 pub fn when_opened_again(_: impl Fn() + Send + Sync + 'static) -> bool {
     false
 }
 
-/// With no window there's no keyboard.
+/// Without a window there's no keyboard either.
 pub fn watch_keys(_: impl Fn(&str, bool) -> bool + 'static) {}
 
-/// What was kept by these names between one window and the next. What nobody wrote down is zero.
+/// Saved numbers with these names. One that was never saved is 0.
 pub fn kept(names: [&str; 2]) -> [f32; 2] {
     let said = file().and_then(|file| fs::read(file).ok()).unwrap_or_default();
     let said: serde_json::Value = serde_json::from_slice(&said).unwrap_or_default();
@@ -295,8 +290,8 @@ fn file() -> Option<PathBuf> {
     Some(sofya_panes::state().ok()?.join("font.json"))
 }
 
-/// Opens this with the program the desktop has for it, which comes to the front, and waits for that. A file is only shown in its
-/// folder: opening one may run it.
+/// Opens this with the default program for it, which comes to the front, and waits for that. A file is only shown in
+/// its folder, since opening it may run it.
 pub fn open(target: Target) -> io::Result<ExitStatus> {
     let word = DESKTOP.get().and_then(Desktop::word).unwrap_or_default();
     match target {
@@ -310,15 +305,15 @@ pub fn open(target: Target) -> io::Result<ExitStatus> {
     }
 }
 
-/// Says what went wrong to who opened the app from a menu: nobody reads what is printed there.
+/// Shows an error to somebody who opened the app from a menu, where nobody can read what is printed.
 pub fn show_error(error: &str) {
     if !io::stderr().is_terminal() {
         notify("", "Sofya", "", error, true);
     }
 }
 
-/// Asks, and waits for one of these answers. Enter is the first, and Escape none of them. It's the desktop's own box,
-/// by the program that it has for scripts.
+/// Asks, and waits. Returns the index of the answer. Enter is the first one, and Escape gives None. The box is from the
+/// desktop's tool for scripts.
 pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
     let [yes, others @ ..] = answers else { return None };
     let text = format!("{question}\n\n{details}");
@@ -346,12 +341,12 @@ pub fn ask(question: &str, details: &str, answers: &[&str]) -> Option<usize> {
 /// How many boxes wait for an answer.
 static ASKING: AtomicUsize = AtomicUsize::new(0);
 
-/// Whether one does.
 pub fn is_asking() -> bool {
     ASKING.load(Relaxed) > 0
 }
 
-/// What the box says of the first of these two that is here, the one of this desktop before the other, and whether it's KDE's.
+/// The output of the first of these two tools that is installed, trying that of the current desktop first, and whether
+/// it's KDE's.
 fn first_here(kde: Command, gnome: Command) -> Option<(bool, Output)> {
     let is_kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.contains("KDE"));
     let boxes = if is_kde { [(true, kde), (false, gnome)] } else { [(false, gnome), (true, kde)] };
@@ -366,13 +361,13 @@ fn first_here(kde: Command, gnome: Command) -> Option<(bool, Output)> {
     answer
 }
 
-/// Qt takes a text for HTML when it looks like that.
+/// Escapes the text, since Qt takes one that looks like HTML for that.
 fn plain(text: &str) -> String {
     text.replace('<', "\u{2039}").replace('>', "\u{203a}")
 }
 
-/// Asks, and whether the answer is yes. The app goes on meanwhile, or the desktop would take it for a program that
-/// hangs: that's a no for now, and `later` is called if it's a yes.
+/// Asks a question with yes or no. The app goes on meanwhile, or the desktop would think that it hangs. So this returns
+/// false, and `later` is called after a yes.
 pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + Send + 'static) -> bool {
     let [question, details, yes] = [question, details, yes].map(ToOwned::to_owned);
     thread::spawn(move || {
@@ -383,14 +378,14 @@ pub fn confirm(question: &str, details: &str, yes: &str, later: impl FnOnce() + 
     false
 }
 
-/// What a yes is, for what comes by itself.
+/// What to type for a yes in `offer`.
 const WORD_FOR_YES: &str = "install";
-/// The boxes with a line to write in are as wide as their text.
+/// A box with a text field is as wide as its text.
 const WIDEST: usize = 90;
 
-/// Asks something that comes by itself, maybe in the middle of what its user types. In both desktops some keys lead from any button to
-/// the next, as an arrow or a Tab, and then Enter is a yes. So it has no button for that: a yes is a word, which no line for a shell is,
-/// and all the rest is a no, an error too. `tell` gets whether it's a yes, once there's an answer.
+/// Asks something that its user isn't expecting, maybe while they type. In both desktops an arrow or a Tab may move to
+/// another button, and then Enter would press it. So there's no button for a yes: its user has to type a word that is
+/// no command for a shell. Everything else is a no, even an error. `tell` gets the answer.
 pub fn offer(question: &str, details: &str, _yes: &str, tell: impl FnOnce(bool) + Send + 'static) {
     let text = wrapped(&format!("{question}\n\n{details}\n\nTo put it there, write {WORD_FOR_YES} here:"));
     let mut kde = Command::new("kdialog");

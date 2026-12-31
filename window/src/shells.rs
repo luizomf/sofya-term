@@ -1,5 +1,5 @@
-//! All the shells that the app shows: those of the list of this machine, and those of the other machines that have a tab.
-//! What the app does to one it does here, by its number, and this knows which machine is to do it.
+//! All the shells that the app shows: those in the list of this machine, and those of other machines that have a tab.
+//! The app calls this with the number of a pane, and it goes to the right machine.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -29,12 +29,12 @@ use crate::{
 #[derive(Clone)]
 pub struct Shells {
     here: List,
-    /// None for who only shows what's here.
+    /// None for a program that only shows what is on this machine.
     far: Option<Far>,
-    /// How each shell of this machine that somebody follows is, as its server said last.
+    /// The last status of each shell of this machine that is followed.
     said: Arc<Mutex<HashMap<u32, Status>>>,
     visits: Arc<Mutex<Visits>>,
-    /// When somebody last went to a window in this app, of any machine, in milliseconds since 1970.
+    /// When somebody last went to a pane in this app, on any machine, in milliseconds since 1970.
     visited: Arc<AtomicU64>,
 }
 
@@ -49,10 +49,11 @@ impl From<List> for Shells {
 }
 
 impl Shells {
-    /// Without the other machines nobody would know which tabs were of them, and the app would write down that there are none.
+    /// Fails if the other machines can't be read: the app would show none of their tabs, and then save that there are
+    /// none.
     ///
     /// # Errors
-    /// When what's known of them can't be read, or the list.
+    /// When the list, or what is known of the other machines, can't be read.
     pub fn new(here: List, tell: impl Fn(Told) + Send + Sync + 'static) -> io::Result<Self> {
         let far = Far::new(&here, tell)?;
         let visited = here.read()?.into_iter().map(|pane| pane.visited);
@@ -60,8 +61,8 @@ impl Shells {
         Ok(Self { far: Some(far), visited: Arc::new(visited.into()), ..here.into() })
     }
 
-    /// When somebody goes to a window now, in milliseconds since 1970: later than any time before, for the windows of every
-    /// machine, though the clock went back.
+    /// The time to note for a visit now, in milliseconds since 1970. It's always later than all before, even if the
+    /// clock went back.
     fn now(&self) -> u64 {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.as_millis());
         let now = u64::try_from(now).unwrap_or(u64::MAX);
@@ -69,7 +70,6 @@ impl Shells {
         now.max(before.unwrap_or(0).saturating_add(1))
     }
 
-    /// Those of this machine.
     pub const fn here(&self) -> &List {
         &self.here
     }
@@ -78,44 +78,40 @@ impl Shells {
         self.far.as_ref().ok_or_else(|| "no other machine can be shown".into())
     }
 
-    /// Has the machine of this one do this, if it's another. None if it's this one.
+    /// Sends this to the machine of the pane. None if it's this machine.
     fn order(&self, pane: u32, order: impl FnOnce(u32) -> Order) -> Option<io::Result<()>> {
         machine_of(pane)?;
         let sent = self.far().and_then(|far| far.order(pane, order(far::number(pane))));
         Some(sent.map(drop).map_err(|error| io::Error::other(error.to_string())))
     }
 
-    /// The same, for who waits for how it went: that comes with this number, in a `Told::Answered`.
+    /// The same, for a caller that waits for the answer. That is a `Told::Answered` with this number.
     pub fn ask(&self, pane: u32, order: impl FnOnce(u32) -> Order) -> Outcome<u64> {
         self.far()?.order(pane, order(far::number(pane)))
     }
 
-    /// See `Far::closing`.
     pub fn closing(&self, pane: u32) -> Option<u64> {
         self.far.as_ref()?.closing(pane)
     }
 
-    /// Whether a tab was of a machine at the end of this way before.
     pub fn went(&self, way: &[Hop]) -> bool {
         self.far.as_ref().is_some_and(|far| far.went(way))
     }
 
-    /// Goes to a machine: see `Far::visit`.
     pub fn visit_machine(&self, way: Vec<Hop>) -> Outcome<u64> {
         Ok(self.far()?.visit(way))
     }
 
-    /// The same for one where the shell found no Sofya, at this prompt.
     pub fn look_at(&self, way: Vec<Hop>, prompt: Option<Prompt>) -> Outcome<u64> {
         Ok(self.far()?.look_at(way, prompt))
     }
 
-    /// Puts Sofya on this machine, and then goes there, as `visit_machine`.
     pub fn bring(&self, bare: Bare) -> Outcome<u64> {
         Ok(self.far()?.bring(bare))
     }
 
-    /// Has each machine, this one too, know which of its windows have a tab, so that nobody ends one, and which are `covered`.
+    /// Tells each machine, this one too, which of its panes have a tab, so that nobody ends them, and which are
+    /// `covered`.
     pub fn tell_tabs(&self, windows: &HashSet<u32>, covered: &HashSet<u32>) {
         let here: BTreeSet<_> = windows.iter().copied().filter(|pane| machine_of(*pane).is_none()).collect();
         if let Err(error) = self.here.machine().and_then(|machine| self.here.note_tabs(&machine, &here)) {
@@ -124,43 +120,38 @@ impl Shells {
         self.far.iter().for_each(|far| far.tell_tabs(windows, covered));
     }
 
-    /// Only these of the other machines are used.
+    /// Follows only these machines.
     pub fn keep(&self, machines: &HashSet<u32>) {
         self.far.iter().for_each(|far| far.keep(machines));
     }
 
-    /// A tab of this machine is about to come, or won't.
     pub fn expect(&self, machine: u32, is_expected: bool) {
         self.far.iter().for_each(|far| far.expect(machine, is_expected));
     }
 
-    /// How to get to the machine of this one, if it's another.
+    /// How to get to the machine of this pane. None if it's this one.
     pub fn way(&self, pane: u32) -> Option<Vec<Hop>> {
         self.far.as_ref()?.way(pane)
     }
 
-    /// See `Far::last`.
     pub fn last_of(&self, machine: u32, free: impl Fn(&Pane) -> bool) -> Option<u32> {
         self.far.as_ref()?.last(machine, free)
     }
 
-    /// See `List::cover`.
     pub fn cover(&self, pane: u32, is_covered: bool) -> io::Result<()> {
         let sent = self.order(pane, |pane| Order::Cover(pane, is_covered));
         sent.unwrap_or_else(|| sofya_cli::cover(&self.here, pane, is_covered))
     }
 
-    /// Of the machine of this one, how it is there. None if it's here.
+    /// What its machine said of this pane. None if it's on this one.
     pub fn known(&self, pane: u32) -> Option<Known> {
         self.far.as_ref()?.known(pane)
     }
 
-    /// What the windows of the other machines do: see `Far::details`.
     pub fn details(&self) -> Vec<(u32, Option<Does>)> {
         self.far.as_ref().map_or_default(Far::details)
     }
 
-    /// What programs there had to say: see `Far::take_words`.
     pub fn take_words(&self) -> Vec<(u32, String)> {
         self.far.as_ref().map_or_default(Far::take_words)
     }
@@ -169,17 +160,16 @@ impl Shells {
         self.read_here().map(|panes| self.with_far(panes))
     }
 
-    /// Those of this machine, and where somebody was in them though the list has yet to say so.
+    /// The panes of this machine, with visits that aren't in the list yet.
     pub fn read_here(&self) -> io::Result<Vec<Pane>> {
-        let visits = lock(&self.visits).clone(); // before, or they may be written down between the two
+        let visits = lock(&self.visits).clone(); // first, or they may be written to the list in between
         let mut panes = self.here.read()?;
         visits.tell(&mut panes);
         Ok(panes)
     }
 
-    /// See `List::read_all`.
     pub fn read_all(&self) -> io::Result<Vec<Pane>> {
-        let visits = lock(&self.visits).clone(); // as in `read_here`
+        let visits = lock(&self.visits).clone(); // first, as in `read_here`
         let mut panes = self.here.read_all()?;
         visits.tell(&mut panes);
         Ok(self.with_far(panes))
@@ -194,7 +184,7 @@ impl Shells {
         Self { here: self.here.without_waiting(), ..self.clone() }
     }
 
-    /// One of here counts as awake while nobody can tell: see `List::is_awake`.
+    /// A pane of this machine counts as awake while that isn't known: see `List::is_awake`.
     pub fn is_awake(&self, pane: u32) -> bool {
         match machine_of(pane) {
             None => self.here.is_awake(pane),
@@ -202,18 +192,18 @@ impl Shells {
         }
     }
 
-    /// Whether one that isn't in what was read ended: see `List::is_gone`. What another machine said last is all that there is.
+    /// Whether a pane that wasn't in the list has ended: see `List::is_gone`. For another machine, only what it said
+    /// last is known.
     pub fn is_gone(&self, pane: u32) -> bool {
         machine_of(pane).is_some() || self.here.is_gone(pane)
     }
 
-    /// Whether the machine of this one still says that it has it.
     pub fn is_there(&self, pane: u32) -> bool {
         self.far.as_ref().is_some_and(|far| far.is_there(pane))
     }
 
-    /// Notes that somebody is in this one now, as soon as nobody else changes the list. With no way to its machine nobody is.
-    /// Another machine hears of it too, for who goes there from elsewhere, and when that was is kept here: see `Far::note_visit`.
+    /// Notes that somebody is in this pane now, as soon as the list is free. Not if its machine can't be reached.
+    /// Another machine is told too, for its other users, but this app only trusts its own notes: see `Far::note_visit`.
     pub fn visit(&self, pane: u32) {
         if self.known(pane).is_some_and(|known| known.trouble.is_some()) {
             return;
@@ -228,12 +218,12 @@ impl Shells {
         }
     }
 
-    /// Writes down what's known of the other machines and waits for it, as the app leaves.
+    /// Saves what is known of the other machines, as the app quits.
     pub fn save_far(&self) {
         self.far.iter().for_each(Far::save_now);
     }
 
-    /// Writes down where somebody was, if that waits and it's time.
+    /// Writes waiting visits to the list, if it's time.
     pub fn write_visits(&self) {
         let written = lock(&self.visits).write(&self.here);
         if let Err(error) = written {
@@ -254,8 +244,7 @@ impl Shells {
         self.here.edit(pane, |pane| pane.name = name.into())
     }
 
-    /// Gives a name to the session of this window, or takes the one that it has if this one is empty. Returns what's wrong
-    /// with it.
+    /// Names the session of this pane, or removes its name if this is empty. Returns what is wrong with the name.
     pub fn name_session(&self, pane: &Pane, name: &str) -> io::Result<Option<&'static str>> {
         let old = &pane.session;
         let new = far::session_like(pane.number, name);
@@ -289,17 +278,17 @@ impl Shells {
         sent.unwrap_or_else(|| self.here.move_after(pane, left).map(drop))
     }
 
-    /// See `sessions::folder_in_sight`. None if it's on another machine, as below.
+    /// See `sessions::folder_in_sight`. None if it's on another machine.
     pub fn folder_in_sight(&self, pane: &Pane) -> Option<PathBuf> {
         machine_of(pane.number).is_none().then(|| folder_in_sight(&self.here, pane)).flatten()
     }
 
-    /// Where the shell of this one is. None if it's on another machine, where the folder is no use here.
+    /// The folder of its shell. None if it's on another machine, where the path is of no use here.
     pub fn folder_of(&self, pane: &Pane) -> Option<PathBuf> {
         machine_of(pane.number).is_none().then(|| self.here.folder_of(pane)).flatten()
     }
 
-    /// Has a thread hear of this one, which is here: see `calls::follow`.
+    /// Follows the agent in this pane, which has to be on this machine: see `calls::follow`.
     pub fn follow(&self, pane: u32, tell: impl Fn(Option<Heard>) + Send + 'static) -> io::Result<bool> {
         let said = Arc::clone(&self.said);
         let keep = move |status| match status {
@@ -309,19 +298,19 @@ impl Shells {
         calls::follow(&self.here, pane, keep, tell)
     }
 
-    /// How a shell is, as it said last. None while nobody knows. This asks nobody.
+    /// The last status of a shell, if there was one. This asks no server.
     pub fn status(&self, pane: u32) -> Option<Status> {
         if machine_of(pane).is_some() { self.known(pane)?.status } else { lock(&self.said).get(&pane).cloned() }
     }
 
-    /// How a shell here is, if it says so in time.
+    /// Asks a server of this machine for the status, and waits this long.
     pub fn status_within(&self, pane: u32, patience: Duration) -> Option<Status> {
         machine_of(pane).is_none().then(|| self.here.status_within(pane, patience).ok()).flatten().flatten()
     }
 
-    /// Whether it's awake, and no window shows it, such as `sofya attach` in some terminal where somebody may be typing. It's asked
-    /// only when it last said that one does, since a tab here may have just left it. One of another machine can't be asked, and what
-    /// it said last may be of that tab, so it counts as free.
+    /// Whether it's awake and no window shows it, such as `sofya attach` in some terminal, where somebody may be
+    /// typing. The server is asked only if it last said that it's shown, since a tab of this app may have just left it.
+    /// Another machine can't be asked, and what it said last may be about that tab, so its panes count as free.
     pub fn is_free(&self, pane: u32) -> bool {
         const MOMENT: Duration = Duration::from_millis(200);
         let is_shown = |status: Option<Status>| status.is_some_and(|status| status.shown);
@@ -329,13 +318,13 @@ impl Shells {
         self.is_awake(pane) && !is_elsewhere()
     }
 
-    /// See `List::is_new`. Nobody knows that of one on another machine.
+    /// See `List::is_new`. Not known for another machine.
     pub fn is_new(&self, pane: u32) -> bool {
         machine_of(pane).is_none() && self.here.is_new(pane)
     }
 
-    /// Has a server for this one. On another machine that's for the way to it. It fails at once if there's one that lets nobody
-    /// in.
+    /// Starts a server for this pane. On another machine the connection does that. Fails at once if there's a server
+    /// that accepts nobody.
     pub fn start(&self, pane: &Pane) -> Outcome<()> {
         if machine_of(pane.number).is_none() && self.here.knock(pane.number)?.is_none() {
             self.here.start(pane, Start { command: pane.runs(), ..Start::default() })?;
@@ -343,8 +332,8 @@ impl Shells {
         Ok(())
     }
 
-    /// A link to the shell of this one. None if it sleeps, or if it's on another machine and nobody `goes` there: what's
-    /// known of it comes without one.
+    /// Connects to the shell of this pane. None if it sleeps, or if it's on another machine and nobody `goes` there,
+    /// since what is known of it comes without that.
     pub fn link(
         &self,
         pane: u32,
@@ -368,7 +357,7 @@ impl Shells {
         let Pipe { stream, verdict } = self.far()?.open(pane)?;
         let tell = move |news| {
             let is_over = matches!(news, News::Over(_));
-            // Of a tab that closed too, whose ssh may take long: nobody waits for this thread.
+            // Waits here for the ssh, even of a closed tab, which may take long. Nobody waits for this thread.
             let news = match is_over.then(|| verdict.recv()) {
                 Some(Ok(Verdict::Cut(said))) => News::Cut(said),
                 Some(Ok(Verdict::Refused(why))) => News::Over(Err(why)),
@@ -379,7 +368,6 @@ impl Shells {
         Link::open(stream, *VERSIONS.end(), frame, tell)
     }
 
-    /// See `Far::send`.
     pub fn send_files(
         &self,
         pane: u32,
@@ -389,12 +377,10 @@ impl Shells {
         self.far()?.send(pane, loads, tell)
     }
 
-    /// See `Far::open_page`.
     pub fn open_page(&self, pane: u32, wanted: Page, tell: impl FnOnce(String) + Send + 'static) -> Outcome<()> {
         self.far()?.open_page(pane, wanted, tell)
     }
 
-    /// Wants to know at once if there's a way to the machine of this one.
     pub fn hurry(&self, pane: u32) {
         self.far.iter().for_each(|far| far.hurry(pane));
     }
@@ -403,12 +389,12 @@ impl Shells {
         self.far.iter().for_each(Far::look_again);
     }
 
-    /// See `List::close_plain`, whose answer this is too. Another machine does all of it by itself.
+    /// See `List::close_plain`. Another machine does all of it by itself.
     pub fn close_plain(&self, pane: u32) -> io::Result<bool> {
         self.order(pane, Order::Close).map_or_else(|| self.here.close_plain(pane), |sent| sent.map(|()| true))
     }
 
-    /// See `List::end_plain`. The same.
+    /// See `List::end_plain`. Another machine does it by itself.
     pub fn end_plain(&self, pane: u32) -> io::Result<bool> {
         self.order(pane, Order::LetGo).map_or_else(|| self.here.end_plain(pane), |sent| sent.map(|()| true))
     }

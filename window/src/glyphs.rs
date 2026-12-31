@@ -1,4 +1,4 @@
-//! Characters drawn once each into a texture that the painter copies from.
+//! Characters are drawn once each into a texture, the atlas, and the painter copies them from there.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,36 +15,33 @@ use crate::{
     font::{Font, Image, Style},
 };
 
-/// How many bytes the texture has from side to side. A character is a byte for each pixel, and a
-/// colored one is four.
+/// The width of the atlas in bytes. A pixel is one byte, or four in a colored character.
 pub const ATLAS: u32 = 4096;
-/// In pixels, at first: 2 MB, about 5000 letters at 13 points on a high density screen.
+/// In pixels, at first: 2 MB, which hold about 5000 letters at 13 points on a high density screen.
 const HEIGHT: u32 = 512;
-/// 64 MB, which is every ideograph at 24 points.
+/// 64 MB, enough for every ideograph at 24 points.
 const TALLEST: u32 = 32 * HEIGHT;
-/// How many new characters a frame may have before it's worth asking for help: 5 ms of them.
+/// With more new characters than this in a frame, which take 5 ms, the threads help.
 const FEW: usize = 32;
 
 /// Where a character is in the atlas, and where it goes from the corner of its cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Glyph {
-    /// In bytes from the left, and in pixels from the top.
     pub at: [u16; 2],
     pub size: [u16; 2],
     pub offset: [i16; 2],
     pub colored: bool,
 }
 
-/// A character that isn't in the texture yet. Its pixels are those of an [`Image`].
+/// A character to copy into the atlas. Its pixels are those of an [`Image`].
 pub struct Upload {
     pub glyph: Glyph,
     pub pixels: Vec<u8>,
 }
 
-/// Why a frame can't be composed yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pause {
-    /// The atlas has no more room: make it `grow`, or `clear` it.
+    /// The atlas is full: `grow` it, or `clear` it.
     Full,
     /// Many characters are new: `prepare` them all.
     Crowded,
@@ -57,8 +54,7 @@ enum Key {
     Other(Same),
 }
 
-/// An image that somebody else drew. It's known by where it is in memory, which nothing else can
-/// take while this is kept.
+/// An image that was drawn elsewhere. It's found by its address, which stays its own while this is kept.
 #[derive(Clone, Debug)]
 struct Same(Arc<Image>);
 
@@ -80,20 +76,18 @@ pub struct Glyphs {
     font: Font,
     size: f32,
     known: HashMap<Key, Glyph>,
-    /// Drawn ahead, for a place in the atlas when a frame finds them.
+    /// Drawn ahead. They go into the atlas when a frame needs them.
     drawn: HashMap<(CompactString, Style), Image>,
-    /// How many this frame had to draw by itself.
+    /// How many this frame has drawn by itself.
     alone: usize,
     threads: Option<DrawingThreads>,
-    /// The next free place, filled left to right and top to bottom.
+    /// The next free place. Rows are filled from left to right, and from top to bottom.
     free: [u16; 2],
-    /// The tallest character in the current row.
     row: u16,
     height: u32,
 }
 
 impl Glyphs {
-    /// `size` is the font's, in physical pixels.
     pub fn new(size: f32) -> Self {
         Self {
             font: Font::new(size.into()),
@@ -116,18 +110,16 @@ impl Glyphs {
         self.font.metrics()
     }
 
-    /// How tall the atlas has to be.
     pub const fn height(&self) -> u32 {
         self.height
     }
 
-    /// Starts a frame.
     pub fn begin(&mut self) {
         self.alone = 0;
         self.drawn.clear();
     }
 
-    /// Draws at once those that aren't known yet.
+    /// Draws those that are new, all at once.
     pub fn prepare<'a>(&mut self, texts: impl Iterator<Item = (&'a str, Style)>) {
         let plain = texts.map(|(text, style)| (CompactString::from(text), self.font.simplest(text, style)));
         let new: HashSet<_> =
@@ -137,7 +129,7 @@ impl Glyphs {
         self.alone = 0;
     }
 
-    /// After a pause, compose the frame again.
+    /// After a `Pause`, compose the frame again.
     pub fn find(&mut self, text: &str, style: Style, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         self.keep(Key::Text(text.into(), style), uploads)
     }
@@ -146,7 +138,7 @@ impl Glyphs {
         self.keep(Key::Underline(kind), uploads)
     }
 
-    /// An image that's no character.
+    /// Finds the place of an image that isn't a character.
     pub fn place(&mut self, image: &Arc<Image>, uploads: &mut Vec<Upload>) -> Result<Glyph, Pause> {
         self.keep(Key::Other(Same(Arc::clone(image))), uploads)
     }
@@ -176,7 +168,8 @@ impl Glyphs {
             Key::Other(Same(image)) => Image::clone(image),
         };
         let width = if colored { size[0].saturating_mul(4) } else { size[0] };
-        // One that is larger than all the room there can ever be is drawn as nothing, or nothing else would be drawn after it.
+        // An image that is too large for the largest atlas is drawn as nothing. Otherwise no frame would ever be
+        // complete.
         let fits = u32::from(width.saturating_add(3)) <= ATLAS && u32::from(size[1]) <= TALLEST;
         let (size, width, pixels) = if fits { (size, width, pixels) } else { ([0, 0], 0, vec![]) };
         let glyph = Glyph { at: self.reserve([width, size[1]]).ok_or(Pause::Full)?, size, offset, colored };
@@ -191,7 +184,7 @@ impl Glyphs {
         self.row = 0;
     }
 
-    /// Makes room for more, and keeps what there is. False when it can't.
+    /// Makes the atlas larger, with what is in it. False if it can't grow.
     pub const fn grow(&mut self) -> bool {
         let grows = self.height < TALLEST;
         if grows {

@@ -1,5 +1,5 @@
-//! A line that has `sofya` do something, at the end of an ssh whose shell finds none: nothing did that, and no window opens as if
-//! it had been done.
+//! A line that has `sofya` do something, at the end of an ssh whose shell doesn't find it: it did nothing, and no
+//! window opens as if it had.
 
 use super::{
     bring::open,
@@ -7,7 +7,7 @@ use super::{
     *,
 };
 
-/// A window that would open is there by then.
+/// By then a window would be open.
 const LONG_ENOUGH: Duration = Duration::from_secs(2);
 const LINES: [&str; 4] = ["sofya ls", "sofya lsw -a", "sofya kill-session -t notes", "sofya attach -t notes"];
 

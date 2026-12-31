@@ -1,6 +1,5 @@
-//! What the panel does to the window that it's in: when it opens, is pinned and leaves, who has the keyboard then,
-//! how much room the terminal has left, and what comes of what its user picks there. The panel itself, with its keys
-//! and its rows, is in `../panel.rs`, and knows of no window.
+//! The panel in its window: opening, pinning and closing it, who has the keyboard, how much room is left for the
+//! terminal, and doing what its user asks for. `../panel.rs` has the panel itself.
 
 use std::time::Instant;
 
@@ -20,35 +19,34 @@ use crate::{
 };
 
 impl TerminalWindow {
-    /// What there was no more of, if that's why something in its panel has no way to its server.
+    /// What the system has run out of, if that's why the panel can't connect to a pane.
     pub fn shortage(&self) -> Option<&str> {
         self.panel.shortage()
     }
 
-    /// Somebody types in its panel.
     pub fn is_choosing(&self) -> bool {
         self.is_focused() && self.panel.is_typing()
     }
 
-    /// Opens the panel, or gives it the keyboard, or has it leave.
+    /// Opens the panel, or gives it the keyboard, or closes it.
     pub(super) fn toggle_panel(&mut self) {
         if self.panel.is_typing() {
             return self.leave_panel();
         }
         self.type_in_bar(false);
         if self.panel.is_open() {
-            self.catch_up(); // nobody may have told of the last change yet
+            self.catch_up(); // the last change may not be shown yet
             self.panel.begin_typing();
             self.show_panel();
         } else {
             self.open_panel([false, true]);
         }
         self.read_folders();
-        self.window.request_redraw(); // the cursor of the terminal tells which has the keyboard
+        self.window.request_redraw(); // its cursor shows whether it has the keyboard
     }
 
-    /// Opens the panel pinned, or pins the one that's open, or closes a pinned one. One that is out of sight, with no
-    /// room beside the terminal, opens too: whoever presses the key sees no panel.
+    /// Opens the panel pinned, or pins the one that's open, or closes a pinned one. If a pinned one is out of sight,
+    /// since there's no room beside the terminal, it opens.
     pub(super) fn toggle_pin(&mut self) {
         if self.panel.is_pinned() && self.panel.area().is_some() {
             if self.panel.is_typing() {
@@ -65,7 +63,7 @@ impl TerminalWindow {
         self.fit();
     }
 
-    /// What it's to show comes from the list, and from the links that there are. Nothing here waits.
+    /// Takes everything from the list and the links that there are, without waiting.
     pub(super) fn open_panel(&mut self, how: [bool; 2]) {
         let panes = self.list.read().unwrap_or_else(|error| {
             eprintln!("the list can't be read: {error}");
@@ -87,8 +85,8 @@ impl TerminalWindow {
         self.show_panel();
     }
 
-    /// Gives the keyboard back to the terminal. A pinned one stays there. Only its user has it leave: when something
-    /// else brings a tab to the front, the rest of what they type would go to a shell.
+    /// Gives the keyboard back to the terminal. A pinned panel stays. Only its user may do this: if another tab came to
+    /// the front by itself, the rest of what they type would go to a shell.
     pub fn leave_panel(&mut self) {
         if self.panel.is_typing() {
             self.stop_composing();
@@ -98,7 +96,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Fits it in the window as it is now, and has it painted if there's something new.
+    /// Fits the panel in the window, and has it painted if something is new.
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
@@ -112,21 +110,20 @@ impl TerminalWindow {
         self.place_caret();
     }
 
-    /// Lights the block that has the keyboard, the panel or the terminal. In a window that hasn't it, none is.
+    /// Lights the panel or the terminal, whichever has the keyboard, or neither if the window hasn't.
     pub(super) fn light_up(&mut self) {
         let is_here = self.is_focused();
         self.panel.light(is_here);
         self.chrome.light(is_here && !self.panel.is_typing());
     }
 
-    /// The mouse isn't over it, or was left there by who types in the terminal.
+    /// The mouse left the panel, or its user types in the terminal.
     pub(super) fn leave_rows(&mut self) {
         if self.panel.forget_mouse() {
             self.window.request_redraw();
         }
     }
 
-    /// What the mouse does over the panel.
     pub(super) fn touch_panel(&mut self, event: &WindowEvent) -> Option<Wish> {
         let wish = match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -158,7 +155,7 @@ impl TerminalWindow {
         self.grant(wish)
     }
 
-    /// Does what was asked for in the panel, and leaves the rest to the app.
+    /// Does what was asked for in the panel, or returns it for the app to do.
     pub(super) fn grant(&mut self, wish: panel::Wish) -> Option<Wish> {
         match wish {
             panel::Wish::Nothing => {
@@ -180,7 +177,7 @@ impl TerminalWindow {
                 }
                 self.obey(shortcut)
             }
-            // Before anything else, or a window that takes long to begin would leave it there.
+            // First, or the panel would stay open while a pane takes long to start.
             panel::Wish::Go { pane, new_tab } => {
                 self.leave_panel();
                 Some(Wish::Go { pane, new_tab })
@@ -196,17 +193,16 @@ impl TerminalWindow {
         }
     }
 
-    /// Has the panel follow the list too.
     pub(super) fn list_in_panel(&mut self, panes: &[Pane]) {
         if self.panel.is_open() {
             let tell = teller(&self.proxy);
             let hear = move |id, news| tell(AppEvent::Link(id, news));
             self.panel.take(panes.to_vec(), &self.tabs, &self.list, hear);
-            self.tell_panel(true); // or a click could go to one that has ended
+            self.tell_panel(true); // or a click could go to a pane that has ended
         }
     }
 
-    /// Shows in the panel how the windows are: at once if it's `now`, or else when it's time.
+    /// Shows how the panes are: at once if `now`, or else when it's time.
     pub(super) fn tell_panel(&mut self, now: bool) {
         if (now || self.panel.is_time(Instant::now()))
             && self.panel.follow(&self.tabs, self.view().pane.number, &self.told)
@@ -215,12 +211,13 @@ impl TerminalWindow {
         }
     }
 
-    /// When the panel says another time. Never while nobody can see it: it does as soon as it's painted again.
+    /// When a time that the panel shows changes. None while nobody can see it, since it's painted again before it
+    /// shows.
     pub(super) fn panel_ticks(&self) -> Option<Instant> {
         self.panel.ticks().filter(|_| !self.hidden)
     }
 
-    /// Shows in the panel what waited for its time.
+    /// Shows what waited for its time.
     pub fn catch_up_panel(&mut self) {
         if !self.hidden && self.panel.tick(Instant::now()) {
             self.window.request_redraw();

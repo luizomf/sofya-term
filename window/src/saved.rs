@@ -1,5 +1,5 @@
-//! What the app keeps for the next time: its windows, their tabs, and those that were closed. It's only how
-//! things were laid out. Which shells there are is in the list, and nothing here takes one away.
+//! What the app keeps for the next start: its windows, their tabs, and the ones that were closed. This is only the
+//! layout. The list has the shells, and nothing here removes one.
 
 use std::{
     collections::HashSet,
@@ -16,11 +16,10 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 use crate::Outcome;
 
-/// How long an app that's leaving may take to let go of the file.
+/// How long an app that quits may take to release the file.
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// Where a window is, with its title bar if that shows: one with a bar is as large as one with none. In
-/// physical pixels.
+/// The place of a window in physical pixels, including its title bar if it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Area {
     pub x: i32,
@@ -54,9 +53,9 @@ impl Area {
         [self.x, self.y, right, bottom]
     }
 
-    /// For a new window like this one, all of it in the `room` of its screen: a `step` to the right and below, or back at the edge of
-    /// the room where there's no more of it. When it would hide this one there, or be where one of the `others` is, it's smaller by
-    /// the step. This one is among those.
+    /// The place for a new window near this one, inside of `room`, the free part of the screen: a `step` to the right
+    /// and down, starting again at the edge of the room when there's no more space. If it would hide this window, or be
+    /// right where one of the `others` is, it's a step smaller. `others` includes this one.
     pub fn beside(self, others: &[Self], step: u32, room: Self) -> Self {
         let next = |at: i32, length: u32, from: i32, all: u32| {
             let at = at.saturating_add_unsigned(step);
@@ -66,7 +65,7 @@ impl Area {
         let least = (step / 2).cast_signed();
         let is_free = |new: &Self| {
             let new = new.sides();
-            // How far what can be seen of another one comes out from under this, at each side.
+            // How far the visible part of another window comes out from under this one, on each side.
             let out = |other: &Self| {
                 let other = other.sides();
                 let [before, above] = [new[0] - other[0].max(left), new[1] - other[1].max(top)];
@@ -91,13 +90,12 @@ impl Area {
     }
 }
 
-/// A session, and the window of it that is in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Spot {
     pub session: String,
     pub pane: u32,
-    /// Nobody gave it a name, so another that has it now isn't the same.
+    /// It had no name, so another session that has it now isn't the same.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plain: bool,
     /// Its user left it for a prompt, so it doesn't come back when the shell there ends.
@@ -106,54 +104,50 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// It may have another name by now, or have lost that window.
+    /// Its pane, even if the session was renamed. Another pane of the session, if that one is gone.
     pub fn find<'a>(&self, panes: &'a [Pane]) -> Option<&'a Pane> {
         let named = || current(panes, &self.session).filter(|_| !self.plain);
         panes.iter().find(|pane| pane.number == self.pane).or_else(named)
     }
 }
 
-/// A tab: the session that it shows, and the window of it that is in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
     pub session: String,
     pub pane: u32,
-    /// What it showed before that session.
+    /// What it showed before this session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<Spot>,
-    /// The terminal that it was before any session.
+    /// The plain terminal that it was before any session.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<u32>,
-    /// See `Tab`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub through: Vec<u32>,
-    /// Where its shell was, if nobody gave a name to it. It ends when the tab is closed, and to bring the tab back is
-    /// to begin another there.
+    /// The folder of its shell, for a tab with no name. Its shell ends when the tab is closed, and reopening the tab
+    /// begins another one there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
 }
 
 impl SavedTab {
-    /// The window that it's about: the one that it had in front, or else another of that session.
+    /// The pane that it had in front, or else another of that session.
     pub fn find<'a>(&self, panes: &'a [Pane]) -> Option<&'a Pane> {
         Spot { session: self.session.clone(), pane: self.pane, plain: self.folder.is_some(), left: false }.find(panes)
     }
 
-    /// Whether its user can go back from it to this window, a terminal that nobody named.
+    /// Whether its user can go back from it to this pane of a plain terminal.
     pub fn has_behind(&self, pane: &Pane) -> bool {
         self.shell == Some(pane.number)
             || self.through.contains(&pane.number)
             || self.before.as_ref().is_some_and(|spot| spot.plain && spot.pane == pane.number)
     }
 
-    /// All the windows that it knows of.
     pub fn panes(&self) -> impl Iterator<Item = u32> {
         let before = self.before.iter().map(|spot| spot.pane);
         before.chain(self.shell).chain(self.through.iter().copied()).chain([self.pane])
     }
 
-    /// Whether it's about this session.
     pub fn is_of(&self, pane: &Pane) -> bool {
         if self.folder.is_some() { self.pane == pane.number } else { self.session == pane.session }
     }
@@ -165,38 +159,36 @@ impl From<&Pane> for SavedTab {
     }
 }
 
-/// The state of a window of the app.
 #[expect(clippy::struct_excessive_bools, reason = "each is written down by its name")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedWindow {
-    /// When it was, in nanoseconds since 1970: no other has it, not even one of another day. One that takes up
-    /// its tabs later goes by it too. 0 for one that has yet to be.
+    /// When it was made, in nanoseconds since 1970, which makes it unique. The window that opens with its tabs later
+    /// has the same. 0 before it's made.
     pub born: u64,
-    /// Its own, which in full screen is the one it goes back to. None for wherever the system likes.
+    /// Where it is, or where it goes back to from full screen. None to let the system choose.
     pub area: Option<Area>,
     pub full_screen: bool,
-    /// Its panel stays there.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
-    /// There it lists the windows that sleep, and not only how many they are.
+    /// The panel lists the panes that sleep, and not only their number.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unfolded: bool,
-    /// Its title bar shows where windows open with none, or doesn't where they open with one.
+    /// Whether it has a title bar is the opposite of the setting.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub other_bar: bool,
-    /// Which of the tabs is.
+    /// The index of the tab in front.
     pub front: usize,
     pub tabs: Vec<SavedTab>,
 }
 
-/// Tabs that were closed at once: one of a window, or all that it had.
+/// Tabs that were closed together: one of a window, or all of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Closed {
-    /// With only those tabs.
+    /// The window, with only those tabs.
     pub window: SavedWindow,
-    /// The panes of the tabs that stayed at their left.
+    /// The panes of the tabs to their left, which stayed.
     pub left: Vec<u32>,
 }
 
@@ -204,15 +196,15 @@ pub struct Closed {
 #[serde(default)]
 pub struct Saved {
     pub windows: Vec<SavedWindow>,
-    /// The last one at the end.
+    /// The last one closed is at the end.
     pub closed: Vec<Closed>,
 }
 
 impl Saved {
-    /// None when there's no such file, or nobody can tell what it says.
+    /// None if there's no such file, or it can't be understood.
     ///
     /// # Errors
-    /// When it can't be read. Whoever takes that for nothing writes it down.
+    /// When it can't be read. It isn't taken for missing then, or it would be written over.
     pub fn read(list: &List) -> io::Result<Option<Self>> {
         match fs::read(path(list)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -220,8 +212,8 @@ impl Saved {
         }
     }
 
-    /// Puts out of the way what nobody can tell what it says, for its user to look at: the next one goes in its place, even when
-    /// this one can't be kept, since a terminal that doesn't open is worse.
+    /// Renames a file that can't be understood, for its user to look at. The next one takes its place even if the
+    /// renaming fails, since a terminal that doesn't open is worse.
     pub fn set_aside(list: &List) {
         let (path, aside) = (path(list), path(list).with_extension("unread"));
         match fs::rename(&path, &aside) {
@@ -231,9 +223,9 @@ impl Saved {
         }
     }
 
-    /// How things begin: each tab with a pane that is there and in one place only, the closed ones back where
-    /// they were if something still runs in them, and with nothing written down, a tab for each session that
-    /// is `awake`.
+    /// What to open at the start. Each tab keeps a pane that still exists, and no pane is in two tabs. Closed tabs are
+    /// back in place if something still runs in them. With nothing saved, there's a tab for each session that is
+    /// `awake`.
     pub fn begin(found: Option<Self>, panes: &[Pane], awake: impl Fn(u32) -> bool) -> Self {
         let runs =
             |session: &str| panes.iter().any(|pane| pane.session == session && !pane.covered && awake(pane.number));
@@ -265,7 +257,7 @@ impl Saved {
     }
 }
 
-/// Only with the tabs whose sessions are there and nobody else has. One that was `closed` may have ended with its
+/// Drops tabs whose session is gone, or is in another tab already. A tab that was `closed` may have ended with its
 /// session, and can begin again.
 fn still_there(
     mut window: SavedWindow,
@@ -293,15 +285,15 @@ fn still_there(
     (!window.tabs.is_empty()).then_some(window)
 }
 
-/// Where in a row of these sessions something goes whose neighbours at the left had these panes: after the
-/// last of them that is there, whatever came or went meanwhile.
+/// Where to put something back in a row of these sessions, if the tabs to its left had these panes: after the last of
+/// them that is still there.
 pub fn place_after(left: &[u32], row: &[&str], panes: &[Pane]) -> usize {
     let beside: HashSet<_> =
         panes.iter().filter(|pane| left.contains(&pane.number)).map(|pane| pane.session.as_str()).collect();
     row.iter().rposition(|session| beside.contains(session)).map_or(0, |index| index + 1)
 }
 
-/// The file, which only one app writes at a time.
+/// The file, which only one app may write at a time.
 pub struct Keeper {
     path: PathBuf,
     written: Vec<u8>,
@@ -345,7 +337,6 @@ mod tests {
     use super::*;
     use crate::folder::Folder;
 
-    /// `a` has the panes 1 and 2, and `b`, `c` and `d` one each, from 3.
     fn panes() -> Vec<Pane> {
         let pane = |(number, session): (u32, &str)| Pane { number, session: session.into(), ..Pane::default() };
         [(1, "a"), (2, "a"), (3, "b"), (4, "c"), (5, "d")].map(pane).into()
@@ -384,7 +375,7 @@ mod tests {
         let closed = |born, tabs: &[_], left: &[u32]| Closed { window: window(born, 0, tabs), left: left.into() };
         let saved = Saved {
             windows: vec![window(1, 1, &[("a", 1), ("d", 5)])],
-            // Of a row that was a, b, c and d: first b, and then c.
+            // From a row of a, b, c and d: first b was closed, and then c.
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
         };
         let begun = Saved::begin(Some(saved.clone()), &panes(), |_| true);
@@ -396,11 +387,11 @@ mod tests {
         assert_eq!(shown(&Saved::begin(Some(alone), &panes(), |_| true).windows), ["b%3 c%4 1"]);
     }
 
-    /// As somebody who opens a window from the last one, over and over.
+    /// As when somebody opens each window from the last one, over and over.
     #[test]
     fn a_new_window_is_all_on_the_screen_and_hides_no_other() {
         let area = |x, y, width, height| Area { x, y, width, height };
-        // Under a menu bar and beside a Dock, on a screen to the left of the main one.
+        // Below a menu bar and beside a Dock, on a screen to the left of the main one.
         let room = area(-1800, 40, 1700, 1000);
         let is_in = |new: &Area| {
             let ([left, top, right, bottom], room) = (new.sides(), room.sides());
@@ -409,16 +400,16 @@ mod tests {
         for (first, second) in [
             (area(-1700, 100, 800, 600), area(-1670, 130, 800, 600)),
             (area(-900, 440, 800, 600), area(-1800, 40, 800, 600)), // in the last corner
-            (area(-1500, 40, 800, 1000), area(-1470, 40, 800, 1000)), // as high as there is
+            (area(-1500, 40, 800, 1000), area(-1470, 40, 800, 1000)), // as high as the room
             (room, area(-1770, 70, 1670, 970)),
             (area(-1810, 0, 1800, 1100), area(-1780, 40, 1670, 970)), // under the edges
-            (area(-1800, 200, 1700, 1000), area(-1770, 40, 1670, 970)), // down from the screen, and it would be hidden whole
+            (area(-1800, 200, 1700, 1000), area(-1770, 40, 1670, 970)), // lower than the screen, and it would be hidden
         ] {
             let mut all = vec![first];
             for _ in 0..12 {
                 let new = all.last().unwrap().beside(&all, 30, room);
                 assert!(is_in(&new), "{new:?} of {all:?}");
-                // Of each of the others some of a side shows.
+                // A part of some side of each other window shows.
                 let differs = |other: &Area| {
                     let by = [new.x.abs_diff(other.x), new.y.abs_diff(other.y)];
                     by.iter().any(|by| *by >= 30) || other.width >= new.width + 30 || new.width >= other.width + 30
@@ -430,12 +421,11 @@ mod tests {
             let narrowest = all.iter().map(|area| area.width).min().unwrap();
             assert!(narrowest + 4 * 30 >= first.width.min(room.width), "{narrowest} after twelve of {first:?}");
         }
-        // Somebody went back to the first one, and opened another there.
+        // Somebody went back to the first one, and opened another from there.
         let (first, second) = (area(-1700, 100, 800, 600), area(-1670, 130, 800, 600));
         assert_eq!(first.beside(&[first, second], 30, room), area(-1640, 160, 800, 600));
     }
 
-    /// Another session may have the name that it had.
     #[test]
     fn a_closed_tab_that_nobody_named_waits_for_its_user_though_it_ended_and_is_no_other() {
         let ended = |pane| {
@@ -500,7 +490,7 @@ mod tests {
         fs::write(list.state().join("windows.json"), broken).unwrap();
         for _ in 0..2 {
             assert_eq!(Saved::read(&list).unwrap(), None);
-            Saved::set_aside(&list); // the second time there's nothing to
+            Saved::set_aside(&list); // there's nothing left to do the second time
             assert_eq!(fs::read_to_string(list.state().join("windows.unread")).unwrap(), broken);
         }
         fs::write(list.state().join("windows.json"), "{\"later\": 1, \"windows\": [{\"tabs\": []}]}").unwrap();

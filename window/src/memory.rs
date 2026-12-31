@@ -1,4 +1,4 @@
-//! What the system keeps for this app between one window and the next.
+//! What the system keeps for this app between two windows.
 
 use crate::{
     settings, system,
@@ -8,16 +8,15 @@ use crate::{
 const SIZE: &str = "FontSize";
 const INSTEAD_OF: &str = "FontSizeInsteadOf";
 
-/// The size that the letters had last, or their own. Whoever writes another size in the settings wants
-/// to see that one, whatever they had before.
+/// The last font size, or the one of the settings. If somebody changes the settings, the new size wins.
 pub fn font_size() -> f32 {
     let [last, instead_of] = system::kept([SIZE, INSTEAD_OF]);
     one_of(last, instead_of, settings::now().size)
 }
 
-/// What nobody wrote down is zero.
+/// A size that was never saved is 0.
 fn one_of(last: f32, instead_of: f32, own: f32) -> f32 {
-    // The first versions had no settings, and wrote only the first.
+    // The first versions had no settings, and only saved `last`.
     let instead_of = if instead_of == 0.0 { FONT_SIZE } else { instead_of };
     if FONT_SIZES.contains(&last) && instead_of.total_cmp(&own).is_eq() { last } else { own }
 }

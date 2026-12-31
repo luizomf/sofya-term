@@ -1,58 +1,49 @@
-//! Control B, and the key after it, for the windows of a session. The keys are tmux's.
+//! Control B and the key after it, for the panes of a session. The keys are those of tmux.
 
 use winit::{
     event::ElementState,
     keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey},
 };
 
-/// What a key after Control B does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Opens another window in the session.
     Open,
-    /// To the window with this number, from 1.
+    /// Goes to the pane with this number, from 1.
     Go(usize),
     Next,
     Previous,
-    /// To the one before this one.
+    /// Goes to the pane before this one.
     Last,
-    /// To the session that this tab showed before.
+    /// Goes to the session that this tab showed before.
     LastSession,
-    /// Out of the session, to the terminal that this tab was.
     Leave,
-    /// The window changes places with the one at its left, or at its right.
     MoveLeft,
     MoveRight,
     NameWindow,
     NameSession,
-    /// Opens the panel with every session, or closes it.
     Panel,
     Sleep,
-    /// Ends it for good.
+    /// Ends the pane for good.
     End,
 }
 
-/// What to do about a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// It's for whoever it would be without this.
+    /// It goes wherever it would go without this.
     Through,
-    /// It did what it had to.
     Taken,
-    /// After Control B it means nothing.
+    /// It means nothing after Control B.
     Unknown,
-    /// It splits a window in tmux, and here nothing does yet.
+    /// It would split a pane in tmux, which doesn't exist here yet.
     Split,
     Do(Command),
 }
 
-/// A key, as it matters here.
 #[derive(Clone, Copy, Debug)]
 pub struct Press<'a> {
     pub physical: PhysicalKey,
-    /// Without its modifiers.
+    /// The key without its modifiers.
     pub key: &'a Key,
-    /// What it types.
     pub text: Option<&'a str>,
     pub modifiers: ModifiersState,
     pub state: ElementState,
@@ -62,12 +53,11 @@ pub struct Press<'a> {
 #[derive(Debug, Default)]
 pub struct Prefix {
     waiting: bool,
-    /// Those that were taken and are still down. No program heard of them, and none hears that they're up.
+    /// The keys that were handled and are still down. No program heard of them, so none hears of their release either.
     held: Vec<PhysicalKey>,
 }
 
 impl Prefix {
-    /// Whether the next key is for this.
     pub const fn is_waiting(&self) -> bool {
         self.waiting
     }
@@ -99,14 +89,14 @@ impl Prefix {
             return Step::Taken;
         }
         if is_modifier(key) {
-            return Step::Through; // on its way to a `&`
+            return Step::Through; // for a `&`, for example
         }
         self.waiting = false;
         if is_prefix || modifiers.super_key() {
-            return Step::Through; // to the program, and to the window
+            return Step::Through; // for the program or for the window
         }
         self.held.push(physical);
-        // Who presses these wants no key after all.
+        // Escape and Control keys only end the wait.
         let gives_up = matches!(key, Key::Named(NamedKey::Escape)) || modifiers.control_key();
         let nothing = match press.text {
             _ if gives_up => Step::Taken,
@@ -117,7 +107,7 @@ impl Prefix {
     }
 }
 
-/// One that does nothing alone.
+/// Whether a key does nothing alone.
 pub const fn is_modifier(key: &Key) -> bool {
     matches!(
         key,
@@ -132,7 +122,7 @@ pub const fn is_modifier(key: &Key) -> bool {
     )
 }
 
-/// All that a key after Control B does, with the key.
+/// All commands, each with its key.
 pub fn commands() -> Vec<(String, Command)> {
     let press = |character: char, modifiers| {
         let (text, physical) = (character.to_string(), PhysicalKey::Unidentified(NativeKeyCode::Unidentified));
@@ -150,7 +140,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         let is_panel = modifiers == ModifiersState::CONTROL && matches!(key.as_ref(), Key::Character("l"));
         return is_panel.then_some(Command::Panel);
     }
-    // Capitals are other keys, unless it's Caps Lock that makes them.
+    // A capital is another key, unless Caps Lock made it.
     let plain = if let Key::Character(plain) = key { Some(plain.as_str()) } else { None };
     Some(match if modifiers.is_empty() { plain } else { text }? {
         "c" => Command::Open,
@@ -209,7 +199,7 @@ mod tests {
             (KeyCode::KeyD, "d", "d", NONE, Command::Leave),
             (KeyCode::Comma, ",", "<", ModifiersState::SHIFT, Command::MoveLeft),
             (KeyCode::Period, ".", ">", ModifiersState::SHIFT, Command::MoveRight),
-            (KeyCode::IntlBackslash, "<", "<", NONE, Command::MoveLeft), // it has a key of its own in Europe
+            (KeyCode::IntlBackslash, "<", "<", NONE, Command::MoveLeft), // it has its own key on European keyboards
             (KeyCode::Comma, ",", ",", NONE, Command::NameWindow),
             (KeyCode::Digit4, "4", "$", ModifiersState::SHIFT, Command::NameSession),
             (KeyCode::KeyL, "l", "\u{c}", CONTROL, Command::Panel),
@@ -231,7 +221,7 @@ mod tests {
             (KeyCode::Digit5, "5", "%", ModifiersState::SHIFT, Step::Split),
             (KeyCode::Quote, "'", "\"", ModifiersState::SHIFT, Step::Split),
             (KeyCode::Digit5, "5", "5", CONTROL, Step::Taken),
-            (KeyCode::KeyC, "c", "\u{3}", CONTROL, Step::Taken), // whoever gives up has nothing to read
+            (KeyCode::KeyC, "c", "\u{3}", CONTROL, Step::Taken), // it ends the wait, and there's nothing to say
             (KeyCode::KeyN, "n", "\u{e}", CONTROL, Step::Taken),
         ] {
             assert_eq!(after_prefix(code, key, text, modifiers), step, "{text}");

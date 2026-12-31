@@ -1,11 +1,11 @@
-// Every rectangle on the screen, a background or a character, is one instance.
+// // Every rectangle on the screen, for a background or a character, is one instance.
 
 struct View {
     size: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
-// Rows of 4096 bytes. A pixel is one byte, how much ink there is, or four: a color of its own.
+// // Rows of 4096 bytes. A pixel is one byte, for how much ink there is, or four, for its own color.
 @group(0) @binding(1) var<storage, read> atlas: array<u32>;
 
 const ROW: u32 = 4096u;
@@ -24,7 +24,7 @@ struct Corner {
     @location(2) @interpolate(flat) color: vec4<f32>,
 }
 
-// Outside the atlas: a plain rectangle.
+// // Instead of a place in the atlas: a rectangle in one color.
 const SOLID: u32 = 0xffffu;
 
 @vertex

@@ -1,4 +1,4 @@
-//! Where the pane of a tmux is. The kernel can't tell: to it, a client of tmux stays wherever it was
+//! Finds the folder of the pane that a tmux client shows. The kernel can't tell: for it, the client stays where it was
 //! started.
 
 use std::{
@@ -10,22 +10,21 @@ use std::{
     time::Duration,
 };
 
-/// A tmux answers in a few milliseconds, and a new tab waits no longer than this for one that hangs.
+/// How long a new tab waits for a tmux that hangs. A healthy one answers in a few milliseconds.
 const PATIENCE: Duration = Duration::from_millis(300);
-/// Bytes of an answer: a hundred clients in deep folders.
+/// The longest answer, in bytes: a hundred clients in deep folders.
 const MOST: u64 = 16 * 1024;
 
-/// After each answer. A folder's name can hold a line break, and no path has two of these in a row.
+/// Comes after each answer. The name of a folder may have a line break in it, but no path has two slashes in a row.
 const END: &str = "//\n";
 
-/// Of the pane that this process shows, if it's a client of a tmux at the usual socket.
+/// The folder of the pane that this process shows, if it's a client of a tmux at the usual socket.
 ///
-/// It asks the same file that the client runs, wherever it is, since another version may not talk to
-/// its server. Any program can have that name, but this one already runs in front of the user, as the
-/// user, and asking lets it do nothing that it can't do by itself.
+/// This runs the same file as the client, since another version may not be able to talk to its server. Any program
+/// could have that name, but this one already runs as the user, so it gains nothing by being run again.
 pub fn folder(client: u32) -> Option<PathBuf> {
     let tmux = sofya_kernel::program(client).filter(|program| program.ends_with("tmux"))?;
-    // It takes the one who asks for one who can't read an accent, unless told so with -u.
+    // Without -u, tmux would replace accents in the output.
     ask(Command::new(tmux).args(["-u", "list-clients", "-F", "#{client_pid} #{pane_current_path}//"]), client, PATIENCE)
 }
 
@@ -34,16 +33,16 @@ fn ask(question: &mut Command, client: u32, patience: Duration) -> Option<PathBu
         sofya_kernel::start(question.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).ok()?;
     let answer = asked.stdout.take()?;
     let (tell, told) = mpsc::channel();
-    // Past the limit it closes the pipe, which ends whatever goes on writing.
+    // Past the limit this closes the pipe, which ends a program that goes on writing.
     thread::spawn(move || tell.send(io::read_to_string(answer.take(MOST))));
     let answer = told.recv_timeout(patience);
-    let _ = asked.kill(); // it fails when it's done, as it should be
+    let _ = asked.kill(); // it fails if it's done already
     let _ = asked.wait();
     find(&answer.ok()?.ok()?, client)
 }
 
 fn find(answer: &str, client: u32) -> Option<PathBuf> {
-    // The limit may have cut the last one short, and half a path is another folder.
+    // The last one may be cut by the limit, and half of a path is another folder.
     let mut clients = answer.split_inclusive(END).filter_map(|one| one.strip_suffix(END));
     let folder = clients.find_map(|one| one.strip_prefix(&format!("{client} ")))?;
     (!folder.is_empty()).then(|| folder.into())
@@ -68,10 +67,10 @@ mod tests {
 
     #[test]
     fn one_that_never_ends_its_answer_is_read_only_so_far() {
-        // As a script would, whose own child goes on when it's killed.
+        // A script whose own child goes on when the script is killed.
         let mut flood = Command::new("/bin/sh");
         flood.args(["-c", "/usr/bin/yes '1 /one//' & wait"]);
-        // How long a user waits has nothing to do with it, and two programs have to start first.
+        // This waits longer, since two programs have to start first and that isn't what is tested.
         assert_eq!(ask(&mut flood, 1, Duration::from_secs(20)), Some("/one".into()));
     }
 

@@ -1,5 +1,4 @@
-//! Titles: a line of text in the system's own font, set by the system, which knows how letters go
-//! together and which font has the ones that this one doesn't.
+//! A line of text in a font of the system, which knows how to combine letters and which other font has a missing one.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -10,46 +9,41 @@ use crate::{
     painter::{Mark, Part},
 };
 
-/// What stands for the end of a title that doesn't fit.
 const MORE: &str = "…";
-/// How many places there are in a pixel for a letter to be. Rounded to whole ones, the space
-/// between letters would vary.
+/// A letter can start at this many places in a pixel. At whole pixels only, the space between letters would vary.
 const PLACES: f64 = 4.0;
-/// The line under what a search found: how far below the letters it is, and how thick, to a capital.
+/// The line under what a search found: its distance below the letters and its thickness, relative to a capital.
 const UNDER: f64 = 0.26;
 const THICK: f64 = 0.1;
 
-/// How letters look, besides their size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
     Regular,
-    /// A little bolder.
     Medium,
-    /// With digits that are all as wide as each other, for a column of numbers.
+    /// With digits of equal width, for a column of numbers.
     Digits,
 }
 
-/// Which font, which glyph of it, and how many of those places it's from the start of a pixel.
+/// The font, the glyph, and at which of the `PLACES` of a pixel it starts.
 type Key = (String, u16, u8);
 
 pub struct Labels {
     font: Typeface,
-    /// Each letter is drawn once, whatever titles come: programs change them all the time.
+    /// Each letter is drawn once, since programs change their titles all the time.
     drawn: HashMap<Key, Arc<Image>>,
 }
 
-/// A glyph, and where it starts and ends on its line.
+/// A glyph, and where it starts and ends in its line.
 struct Letter {
     font: Typeface,
     glyph: u16,
-    /// Where its text starts, in UTF-16 units.
+    /// The start of its text, in UTF-16 units.
     start: usize,
     from: f64,
     to: f64,
 }
 
 impl Labels {
-    /// `size` is in pixels.
     pub fn new(size: f32) -> Self {
         Self::cut(size, Cut::Regular)
     }
@@ -58,27 +52,26 @@ impl Labels {
         Self { font: system_font(cut, size.into()), drawn: HashMap::new() }
     }
 
-    /// Where to write in a box, for the capitals to be halfway down.
+    /// The baseline that puts capitals in the middle of a box.
     #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
     pub fn baseline(&self, top: i32, height: i32) -> i16 {
         (f64::from(top) + f64::midpoint(height.into(), cap_height(&self.font))).round() as i16
     }
 
-    /// Writes `text` between these two, in the middle, or as much of it as fits.
+    /// Writes `text` in the middle between these two, or as much of it as fits.
     pub fn center(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
         let line = self.shorten(text, right - left);
         let end = line.last().map_or(0.0, |letter| letter.to);
         self.write(line, left + (right - left - end) / 2.0, baseline, color)
     }
 
-    /// The same, from the left.
     pub fn start(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> Vec<Mark> {
         let line = self.shorten(text, right - left);
         self.write(line, left, baseline, color)
     }
 
-    /// The same, with a line under the characters at these places, which are in order. A color would say something else: the signs
-    /// of how a window is have them.
+    /// Writes it from the left, with a line under the characters at these places, which are in order. Not with a color,
+    /// since those tell how a pane is.
     pub fn start_lit(
         &mut self,
         text: &str,
@@ -120,11 +113,11 @@ impl Labels {
             image: None,
         };
         let mut marks: Vec<_> = under.into_iter().map(line_under).collect();
-        marks.extend(self.write(line, left, baseline, color)); // over them, for the letters that go below the line
+        marks.extend(self.write(line, left, baseline, color)); // over the lines, for letters with a tail
         marks
     }
 
-    /// As much of `text` as fits, and an ellipsis if that isn't all.
+    /// As much of `text` as fits, with an ellipsis if something is cut.
     fn shorten(&self, text: &str, width: f64) -> Vec<Letter> {
         let mut line = self.set(text);
         let end = |line: &[Letter]| line.last().map_or(0.0, |letter| letter.to);
@@ -149,8 +142,8 @@ impl Labels {
         line.into_iter().filter_map(|letter| self.draw(&letter, start + letter.from, baseline, color)).collect()
     }
 
-    /// Writes `text` from the left, or its end if it doesn't fit: whoever types is there. Returns where
-    /// it ends too.
+    /// Writes `text` from the left, or its end if it doesn't fit, since that's where somebody types. Also returns where
+    /// it ends.
     pub fn tail(&mut self, text: &str, [left, right]: [f64; 2], baseline: i16, color: Rgb) -> (Vec<Mark>, f64) {
         let line = self.set(text);
         let end = line.last().map_or(0.0, |letter| letter.to);
@@ -169,7 +162,6 @@ impl Labels {
         name(&self.font)
     }
 
-    /// The glyphs drawn so far, each with the name of its font.
     #[cfg(test)]
     pub fn glyphs(&self) -> impl Iterator<Item = (&str, u16)> {
         self.drawn.keys().map(|(font, glyph, _)| (font.as_str(), *glyph))
@@ -192,7 +184,7 @@ impl Labels {
         letters
     }
 
-    /// None for one that leaves no ink, as a space.
+    /// None for a letter with no ink, such as a space.
     fn draw(&mut self, letter: &Letter, x: f64, baseline: i16, color: Rgb) -> Option<Mark> {
         let place = (x * PLACES).round() / PLACES;
         let (pixel, rest) = (place.floor(), place - place.floor());
@@ -257,7 +249,7 @@ mod tests {
             assert!(marks.iter().all(|mark| mark.color == WHITE));
             let (lines, letters): (Vec<_>, Vec<_>) = marks.into_iter().partition(|mark| mark.image.is_none());
             let ends = |mark: &Mark| [mark.at[0], mark.at[0] + mark.size[0].cast_signed()];
-            // Which letters have their middle over a line.
+            // Which letters have a line below their middle.
             let is_over = |letter: &Mark| {
                 let [from, to] = ends(letter);
                 lines.iter().any(|line| (ends(line)[0]..ends(line)[1]).contains(&i16::midpoint(from, to)))
@@ -282,7 +274,7 @@ mod tests {
     fn a_column_of_numbers_and_a_name_have_letters_of_their_own() {
         let width = |cut, text: &str| Labels::cut(28.0, cut).width(text);
         assert!((width(Cut::Digits, "1") - width(Cut::Digits, "4")).abs() < 0.01);
-        // Many fonts of Linux have such digits anyway.
+        // Many fonts of Linux have such digits by default.
         assert!((width(Cut::Regular, "1") - width(Cut::Regular, "4")).abs() > 0.5 || cfg!(target_os = "linux"));
         let ink = |cut| {
             let letters = Labels::cut(28.0, cut).start("l", [0.0, 100.0], 40, WHITE);

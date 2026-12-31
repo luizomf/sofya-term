@@ -1,4 +1,4 @@
-//! For tests: a folder of their own, which goes with them even when they fail.
+//! A temporary folder for a test, which is deleted even if the test fails.
 
 use std::{
     env,
@@ -15,10 +15,9 @@ pub struct Folder(PathBuf);
 impl Folder {
     pub fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        // Short, since a socket's path can't be long.
         let name = format!("sofya-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let path = env::temp_dir().join(name);
-        // For its user alone, as a session's has to be.
+        // Only for its user, as the folder of the sessions has to be.
         DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path)
     }

@@ -1,5 +1,5 @@
-// Stands for an ssh, by its name: what's typed goes to its output, where tabs.rs reads it. A line with `<` in it also
-// begins a program that takes the alternate screen, as a tmux at the other side, and one with `>` ends that.
+// Takes the place of ssh: it prints what is typed, where the tests read it. A `<` also begins the alternate screen, as
+// a tmux on the other side would, and a `>` ends it.
 #include <stdio.h>
 
 int main(void) {

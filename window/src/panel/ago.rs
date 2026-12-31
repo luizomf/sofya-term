@@ -1,11 +1,11 @@
-//! How long it's been so, in a word that changes once a minute.
+//! How long something has been so, in a word that changes once a minute.
 
 use std::time::Duration;
 
 const MINUTE: u64 = 60_000;
 
-/// As `4m` and `3h 43m`, between two times in milliseconds since 1970, and nothing in the first minute. The clocks may be of two
-/// machines: one that is a little ahead has it begin now.
+/// The time between two moments in milliseconds since 1970, as `4m` or `3h 43m`, and nothing in the first minute. The
+/// clocks may be of two machines, so a moment that is still to come counts as now.
 pub fn ago(since: u64, now: u64) -> String {
     let minutes = now.saturating_sub(since) / MINUTE;
     let (hours, days) = (minutes / 60, minutes / (24 * 60));
@@ -21,7 +21,7 @@ pub fn ago(since: u64, now: u64) -> String {
     }
 }
 
-/// How long until that says something else. After a day it still looks once a minute, which costs nothing to see.
+/// How long until that text changes. After a day this still says a minute, which costs nothing.
 pub fn changes_in(since: u64, now: u64) -> Duration {
     Duration::from_millis(now.checked_sub(since).map_or_else(|| since - now + MINUTE, |past| MINUTE - past % MINUTE))
 }

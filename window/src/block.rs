@@ -1,6 +1,5 @@
-//! A block: a terminal with something beside it, or the panel. Each is told from what's around it by a border, and the
-//! light on it says which has the keyboard. It's only numbers, all of them in pixels but for the constants. A terminal
-//! alone in its window is none.
+//! A block: the panel, or a terminal with something beside it. It has a border, whose color shows which block has the
+//! keyboard. A terminal alone in its window has none. This is only numbers, in pixels except for the constants.
 
 use std::sync::Arc;
 
@@ -12,27 +11,24 @@ use crate::{
     row::{disc, tint, whole},
 };
 
-/// In logical pixels: between two blocks, and from one to the edge of the window; its corners, which go round with the
-/// window's; its border, which is inside it; and from its edge to the text of a terminal.
+/// In logical pixels: between two blocks and to the edge of the window, the radius of the corners, which follow those
+/// of the window, the width of the border, which is inside of the block, and from the edge to the text of a terminal.
 pub const GAP: f32 = 8.0;
 pub const RADIUS: f32 = 8.0;
 pub const BORDER: f32 = 1.0;
 pub const PADDING: f32 = 15.0;
 
-/// How much of the text's color there is in a border: at rest, and with the keyboard.
+/// How much of the text's color a border has: at rest, and with the keyboard.
 const EDGE: [f32; 2] = [0.14, 0.21];
 
-/// Of the border of any block.
 pub fn edge(lit: bool) -> Rgb {
     tint(EDGE[usize::from(lit)])
 }
 
-/// How thick a border is, which is never nothing.
 pub fn border(scale: f32) -> i32 {
     whole(BORDER * scale).max(1).into()
 }
 
-/// What the borders of a screen are drawn with. It's kept, as the discs of the rows are.
 pub struct Look {
     pub scale: f32,
     /// Its quarters are the corners.
@@ -52,12 +48,11 @@ impl Look {
         Arc::ptr_eq(&self.ring, image)
     }
 
-    /// The border of a block that has this corner and this size. What's inside stays as it is.
     pub fn border(&self, [left, top, width, height]: [i32; 4], color: Rgb) -> Vec<Mark> {
         let line = border(self.scale);
         let radius = i32::from(self.ring.size[0] / 2);
         if width < 2 * radius || height < 2 * radius {
-            return vec![]; // a window that small has room for nothing
+            return vec![]; // the window is too small for one
         }
         let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| Mark {
             at: [x, y].map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
@@ -85,7 +80,6 @@ impl Look {
     }
 }
 
-/// What a disc has and a smaller one inside it hasn't.
 fn ring(radius: u16, thick: u16) -> Image {
     let mut ring = disc(radius);
     let inner = disc(radius.saturating_sub(thick));
@@ -109,7 +103,6 @@ mod tests {
         for scale in [1.0, 1.5, 2.0, 3.0] {
             let look = Look::new(scale);
             let area @ [left, top, width, height] = [20, 40, 400, 300];
-            // How much ink there is in each pixel.
             let mut ink = vec![0_u16; 500 * 400];
             for Mark { at, size, image, .. } in look.border(area, [255; 3]) {
                 let [x, y] = at.map(|at| usize::try_from(at).unwrap());
@@ -135,7 +128,7 @@ mod tests {
             }
             assert_eq!([at(left, top), at(right, bottom), at(left - 1, top + 40)], [0; 3], "round, and no further");
             assert!(ink.iter().all(|ink| *ink <= 255), "no part of it is over another");
-            // From the corner to the middle it's crossed once.
+            // It's crossed once from the corner to the middle.
             let crossed: Vec<_> = (0..60).map(|step| at(left + step, top + step)).collect();
             assert!(crossed.iter().any(|ink| *ink > 90), "{crossed:?}");
             assert!(crossed[40..].iter().all(|ink| *ink == 0), "nothing over the text");

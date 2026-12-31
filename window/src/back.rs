@@ -1,5 +1,6 @@
-//! Where to go when nobody said where: what a tab showed sleeps or ended, or its user wants the session from before. It's
-//! where somebody was last. A tab that goes by itself takes no session that another one shows, but when there's nothing else.
+//! Which pane to go to when a tab's own sleeps or ended, or its user wants the session from before: the one where
+//! somebody was last. If a tab goes by itself, it only takes a session that another tab shows when there's nothing
+//! else.
 
 use std::collections::HashSet;
 
@@ -8,17 +9,17 @@ use sofya_panes::{Pane, back::after, entry};
 
 use crate::{far::machine_of, saved::Spot};
 
-/// The sessions that have one of these panes, whatever they were called when the tabs took them.
+/// The sessions with one of these panes, by the names that they have now.
 pub fn sessions_of(panes: &[Pane], shown: &HashSet<u32>) -> HashSet<String> {
     panes.iter().filter(|pane| shown.contains(&pane.number)).map(|pane| pane.session.clone()).collect()
 }
 
-/// After this one went to sleep: to where somebody was last, whichever tab or machine has it, or else to one of this machine.
+/// After this pane went to sleep: the last used one, in any tab or machine, or else one of this machine.
 pub fn after_sleep(panes: &[Pane], slept: &Pane, awake: impl Fn(u32) -> bool) -> Option<u32> {
     after(panes, slept, |pane| machine_of(pane.number) == machine_of(slept.number), awake)
 }
 
-/// After the last window of a session ended. With none awake, back to the session before this one, asleep.
+/// After the last pane of a session ended. If none is awake, goes back to the session before this one, asleep.
 pub fn after_end<'a>(
     panes: &'a [Pane],
     before: Option<&Spot>,
@@ -34,7 +35,7 @@ pub fn after_end<'a>(
 mod tests {
     use super::*;
 
-    /// By number: the session and when somebody was there last.
+    /// Numbered from 1, each with its session and its last use.
     fn panes() -> Vec<Pane> {
         let pane = |(number, session, visited): (u32, &str, u64)| Pane {
             number,

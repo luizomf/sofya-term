@@ -1,5 +1,5 @@
-//! What a window does with what another program copied, or has selected. That one may take its time to give it, and the window goes on
-//! meanwhile. What comes is for the place where it was asked for, or for nobody if its user has gone elsewhere.
+//! Pastes what another program copied or selected. That program may take long to hand it over, and the window goes on
+//! meanwhile. The text only goes to the place where it was asked for, and is dropped if its user has left that.
 
 use sofya_wire::Request;
 
@@ -11,29 +11,27 @@ use crate::{
     tab::AppEvent,
 };
 
-/// What another program had.
 #[derive(Debug, Default)]
 pub struct Found {
     pieces: Vec<Piece>,
-    /// Only if that's what it's for.
+    /// Only read for `Use::Picture`.
     picture: Option<Vec<u8>>,
 }
 
-/// What it's for.
 #[derive(Clone, Debug)]
 pub enum Use {
     Paste,
-    /// The middle button pastes it in the terminal, whoever has the keyboard.
+    /// The middle button pastes in the terminal, even if the panel has the keyboard.
     Click,
-    /// The key that asks a program on another machine for a picture. It's that one's if there's none here.
+    /// The key that asks a program on another machine for a picture. The program gets it if there's no picture here.
     Picture(Request),
 }
 
-/// The pane, and whether the bar or the panel had the keyboard.
+/// The pane, and whether the search bar and the panel had the keyboard.
 pub type Place = (u32, bool, bool);
 
 impl TerminalWindow {
-    /// A picture alone is of use only to another machine: here whoever wants it reads the same clipboard.
+    /// A picture alone is only of use to another machine: a program here reads the same clipboard.
     pub(super) fn paste(&mut self) {
         let is_there = self.is_in_terminal() && far::machine_of(self.view().pane.number).is_some();
         self.fetch(&Use::Paste, move || {
@@ -50,11 +48,12 @@ impl TerminalWindow {
         });
     }
 
-    /// False if there's no picture, and `key` is for the program there. True too as long as nobody knows.
+    /// Sends the picture of the clipboard to the other machine. False if there's none, and then `key` is for the
+    /// program there. True while that isn't known yet.
     pub(super) fn send_picture(&mut self, key: Request) -> bool {
         self.fetch(&Use::Picture(key), || {
             let pieces = system::copied();
-            // A file that is no picture may come with one of its icon.
+            // A file may come with a picture of its icon.
             let picture = sending::loads(&pieces).is_none().then(system::copied_picture).flatten();
             Found { pieces, picture }
         })
@@ -67,7 +66,7 @@ impl TerminalWindow {
         found.is_none_or(|found| self.take_found(what, found))
     }
 
-    /// It took its time.
+    /// Takes what came after a while.
     pub fn take_fetched(&mut self, place: Place, what: Use, found: Found) {
         if place == self.place()
             && !self.take_found(&what, found)
@@ -77,7 +76,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Whether it was of use.
+    /// Returns whether it was of use.
     fn take_found(&mut self, what: &Use, Found { pieces, picture }: Found) -> bool {
         match what {
             Use::Picture(_) if let Some(loads) = sending::pictures(&pieces) => self.send_there(pieces, loads),

@@ -1,16 +1,16 @@
-//! Whether somebody takes the screen or listens to a microphone, by what `PipeWire` carries: on Wayland each recording and
-//! each call goes through it. It's asked by the program that comes with it, and with neither there's nothing to tell.
+//! Whether a program captures the screen or listens to a microphone. On Wayland all of that goes through `PipeWire`, so
+//! this asks the tool that comes with it. Without `PipeWire` the answer is no.
 
 use std::process::Command;
 
 use serde_json::Value;
 
-/// What the desktop gives to a program that records the screen, or shares it.
+/// The kind of stream that the desktop gives to a program that records or shares the screen.
 const SCREEN: &str = "Stream/Output/Video";
-/// What a program takes from a microphone, or from whatever stands for one.
+/// The kind of stream that a program gets from a microphone, or from something like one.
 const MICROPHONE: &str = "Stream/Input/Audio";
 
-/// Whether a program takes the screen, and whether one listens to a microphone.
+/// Whether a program captures the screen, and whether one listens to a microphone.
 pub fn recorded() -> [bool; 2] {
     let mut dump = Command::new("timeout");
     dump.args(["5", "pw-dump", "--no-colors"]);
@@ -21,7 +21,7 @@ pub fn recorded() -> [bool; 2] {
     [SCREEN, MICROPHONE].map(|kind| has(&all, kind))
 }
 
-/// Whether one of these goes on. One that only draws how loud the music is hears no microphone.
+/// Whether there's such a stream. A program that only shows how loud the music is doesn't count as listening.
 fn has(all: &Value, kind: &str) -> bool {
     let is_so = |one: &Value| {
         let (info, about) = (&one["info"], &one["info"]["props"]);

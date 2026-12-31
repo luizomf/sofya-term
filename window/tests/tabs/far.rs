@@ -1,26 +1,26 @@
-//! Tabs of other machines. Here a machine is a folder, and a program stands for ssh: see machines.c. `just test-far` has
-//! real ones.
+//! Tabs of other machines. Here each machine is a folder, and a program takes the place of ssh: see machines.c. `just
+//! test-far` uses real ones.
 
 use super::{
     late::{Gate, Held},
     *,
 };
 
-/// The windows of a machine come after this in the list of the app.
+/// The number of a machine is above these bits in the number of a pane.
 const SHIFT: u64 = 20;
 
 pub const fn far(slot: u64, pane: u64) -> u64 {
     slot << SHIFT | pane
 }
 
-/// Another machine, as the one who is there sees it.
+/// Another machine, as somebody there sees it.
 pub struct Machine {
     folder: PathBuf,
     pub(super) list: List,
 }
 
 impl App {
-    /// With machines of these names, and one that is this one: `here`.
+    /// With machines of these names, and `here`, which is this one.
     pub(super) fn with_machines(name: &str, machines: &[&str]) -> (Self, Vec<Machine>) {
         let mut found = vec![];
         let app = Self::open_with(name, |folder| {
@@ -37,7 +37,7 @@ impl App {
         (app, found)
     }
 
-    /// Of the machine `slot`, by its session there.
+    /// The name that a session of the machine `slot` has in the app.
     pub(super) fn there(slot: u32, session: &str) -> String {
         format!("{session}\u{1f}{slot}")
     }
@@ -46,8 +46,8 @@ impl App {
         until(what, || self.tabs() == wanted, || format!("{:?}", self.tabs()));
     }
 
-    /// Where the shell that has the keyboard is. What's typed while there's no way to it is lost, so it's typed again, and a
-    /// slow shell then answers twice: each question has a file of its own.
+    /// The folder of the shell in front. What is typed while there's no connection is lost, so this types it again. A
+    /// slow shell then answers twice, so each question has its own file.
     pub(super) fn place(&mut self) -> PathBuf {
         static ASKED: AtomicU32 = AtomicU32::new(0);
         let place = self.folder.join(format!("place-{}", ASKED.fetch_add(1, Ordering::Relaxed)));
@@ -67,7 +67,7 @@ impl App {
     }
 }
 
-/// Sofya, for whoever has this home.
+/// Puts Sofya into this home.
 pub fn install(home: &Path) {
     let bin = home.join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
@@ -92,7 +92,7 @@ impl Machine {
         Self { folder: folder.into(), list: List::at(&state).unwrap() }
     }
 
-    /// The app of this machine, with whatever it finds there. Nobody sees it, and it ends with whoever has this.
+    /// Opens the app of this machine, hidden. It ends when this is dropped.
     pub(super) fn open_app(&self) -> Beside {
         let mut sofya = Command::new(SOFYA);
         let (home, far) = (self.folder.join("home"), self.folder.parent().unwrap().to_owned());
@@ -126,7 +126,7 @@ impl Machine {
         self.folder.join("home").canonicalize().unwrap()
     }
 
-    /// What was sent there and is whole or not, each by its path.
+    /// The files that were sent there, complete or not.
     pub(super) fn files(&self) -> Vec<PathBuf> {
         let within = |folder: &Path| fs::read_dir(folder).into_iter().flatten().map(|file| file.unwrap().path());
         within(&self.folder.join("state/files").canonicalize().unwrap_or_default())
@@ -134,19 +134,19 @@ impl Machine {
             .collect()
     }
 
-    /// Files stop on their way there, or go on.
+    /// Stops the files on their way there, or lets them go on.
     pub(super) fn be_slow(&self, slow: bool) {
         let file = self.folder.join("slow");
         if slow { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
     }
 
-    /// It lets nobody in, or does again. What's open ends, as it does once its key is no more.
+    /// Refuses all logins, or allows them again. Open connections end, as they do once a key is removed.
     pub(super) fn deny(&self, denies: bool) {
         let file = self.folder.join("denied");
         if denies { fs::write(file, "").unwrap() } else { fs::remove_file(file).unwrap() }
     }
 
-    /// How many it refused.
+    /// How many logins it refused.
     pub(super) fn asked(&self) -> usize {
         fs::read(self.folder.join("asked")).map_or(0, |asked| asked.len())
     }
@@ -160,11 +160,11 @@ impl Machine {
     }
 }
 
-/// The app of a machine that is no folder of its own here.
+/// The app of a machine that has no folder of its own here.
 pub struct Beside(Child, PathBuf);
 
 impl Beside {
-    /// As its user does, with whatever it had to end.
+    /// Quits it as its user does, and ends what it asks about.
     pub(super) fn quit(&mut self) {
         writeln!(self.0.stdin.as_mut().unwrap(), "quit").unwrap();
         until("it left", || self.0.try_wait().unwrap().is_some(), String::new);
@@ -187,8 +187,8 @@ impl Drop for Machine {
     }
 }
 
-/// Both Macs have the app, and a window of one has a tab in each. It goes when the last of these does, whichever that is, and
-/// it matters to nobody which of them shows it.
+/// Two Macs have the app, and a pane of one has a tab in each. It ends with the last of the two tabs, whichever shows
+/// it.
 #[test]
 fn a_window_with_a_tab_in_two_apps_ends_with_the_last_of_them() {
     let (mut near, _machines) = App::with_machines("two", &[]);
@@ -231,7 +231,7 @@ fn a_window_with_a_tab_in_two_apps_ends_with_the_last_of_them() {
     }
 }
 
-/// Its shell is busy with what it does first, and the machine waits for its prompt to end it.
+/// The machine waits for the first prompt of a shell before it ends it.
 #[test]
 fn a_far_tab_that_comes_back_at_once_has_the_same_shell() {
     let (mut app, machines) = App::with_machines("undo", &["box"]);
@@ -322,7 +322,7 @@ fn what_is_typed_before_another_machine_answers_is_for_the_new_window() {
     assert_eq!(fs::read_to_string(first).unwrap(), "", "and not in the one before");
 }
 
-/// What the machine was told is lost with the link, and so is its answer.
+/// The order to the machine is lost with the connection, and so is its answer.
 #[test]
 fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
     let (mut app, machines) = App::with_machines("lost", &["box"]);
@@ -350,18 +350,18 @@ fn an_app_leaves_with_its_last_window_though_a_machine_never_answered() {
     assert!(app.process.try_wait().unwrap().is_none(), "a window may be about to come");
     there.cut();
     thread::sleep(Duration::from_millis(500));
-    signal("-KILL"); // here it has the errors of the ssh too, which would wait for it
+    signal("-KILL"); // here it also holds the errors of its ssh, which would wait for it
     app.until_it_left();
 }
 
-/// All that this process began, and what those did.
+/// All processes that this one started, and those that they started.
 pub fn below(process: u32) -> Vec<u32> {
     let found = sofya_kernel::output(Command::new("pgrep").arg("-P").arg(process.to_string())).unwrap().stdout;
     let children = String::from_utf8(found).unwrap().lines().map(|line| line.parse().unwrap()).collect::<Vec<u32>>();
     children.into_iter().flat_map(|child| std::iter::once(child).chain(below(child))).collect()
 }
 
-/// Nothing else changes there, which would have it written down too.
+/// Nothing else changes there, since that would also save it.
 #[test]
 fn another_name_of_a_machine_is_written_down_at_once() {
     let (mut app, _machines) = App::with_machines("names", &["box"]);
@@ -378,7 +378,8 @@ fn another_name_of_a_machine_is_written_down_at_once() {
     until("it's known by both", || known().contains(r#""ways":[[["cave"]]]"#), known);
 }
 
-/// The first window of each has the same number and the same name of session, and nothing done to one reaches the other.
+/// The first pane of each machine has the same number and the same session name, and what is done to one doesn't reach
+/// the other.
 #[test]
 fn a_tab_of_another_machine_has_its_windows_and_stays_its_own() {
     let (mut app, machines) = App::with_machines("far", &["box"]);
@@ -549,7 +550,7 @@ fn whoever_goes_to_the_machine_where_they_are_goes_nowhere_and_no_way_is_an_erro
     app.open_tab();
     app.until_panes("a tab in front of it", &[2, 3]);
     let tabs = app.tabs();
-    app.until("where somebody is", &[&tabs[0], &tabs[1]], 3); // that's written down a moment later
+    app.until("where somebody is", &[&tabs[0], &tabs[1]], 3); // this is saved a moment later
     app.until_the_shell_answers();
     let said = app.folder.join("same");
     app.say(&format!("text {SOFYA} --host here && : > {}", said.display()));
@@ -596,7 +597,7 @@ fn a_tab_whose_link_is_cut_comes_back_by_itself_with_what_ran_there() {
     assert!(typed.starts_with("one\n") && !typed.contains("lost"), "{typed:?}");
     assert_eq!(there.list.process(1).unwrap(), server, "nothing ended there");
 
-    // What ends there meanwhile takes its tab with it.
+    // A pane that ends there meanwhile takes its tab with it.
     there.cut();
     thread::sleep(Duration::from_millis(100));
     there.list.kill(1).unwrap();
@@ -612,14 +613,13 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     app.until("it opens", &[&here], 1);
     app.until_the_shell_answers();
     let [near, home, cave] = [here, App::there(1, "home"), App::there(2, "home")];
-    // Each goes beside the tab in front.
     for (index, tabs) in [vec![&*near, &home], vec![&*near, &cave, &home]].iter().enumerate() {
         app.press("18 1", "command");
         app.until_the_shell_answers();
         app.type_in(&format!("--host {}", ["box", "cave"][index]));
         app.until_tabs("a tab there", tabs);
         assert_eq!(app.place(), machines[index].home());
-        // Another, with the same name in both.
+        // Another session, with the same name on both machines.
         app.type_in("new -d -s garden");
         until("it's there", || machines[index].numbers() == [1, 2], || format!("{:?}", machines[index].numbers()));
     }
@@ -640,7 +640,7 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     app.say("text garden box");
     app.until_tabs("and back", &[&near, &cave, &one]);
 
-    // What it was yet to hear of when the way was cut, it can't know.
+    // It can't know what it hadn't heard yet when the connection was lost.
     let known = app.folder.join("machines.json");
     let read = || fs::read_to_string(&known).unwrap_or_default();
     until("it heard of both", || read().matches(r#""session":"garden""#).count() == 2, read);
@@ -656,7 +656,8 @@ fn the_panel_finds_the_windows_of_a_machine_by_its_name_and_with_no_way_there_to
     assert_eq!(app.place(), machines[1].home(), "and it's there once there's a way");
 }
 
-/// It closes nothing, as a Mac that sleeps, and a tab that nobody looked at since the app opened has nothing to show.
+/// The machine closes no connection, as a Mac that sleeps, and a tab that nobody looked at since the app opened has
+/// nothing to show.
 #[test]
 fn a_tab_that_was_never_seen_says_that_its_machine_does_not_answer() {
     let (mut app, machines) = App::with_machines("hangs", &["box"]);
@@ -684,7 +685,7 @@ fn a_tab_that_was_never_seen_says_that_its_machine_does_not_answer() {
     gate.open();
     assert_eq!(app.place(), machines[0].home(), "it's back by itself");
 
-    // One that was seen, and whose machine answers, has something new for whoever comes back to it.
+    // A tab that was seen, and whose machine answers, shows what is new when somebody comes back.
     app.press("18 1", "command");
     app.place();
     app.hear_labels();

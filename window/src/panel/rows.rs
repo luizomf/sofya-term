@@ -1,19 +1,19 @@
-//! What the panel lists, and the window that the cursor is on. Nothing here draws, or knows of servers.
+//! What the panel lists, and the pane that the cursor is on. Nothing here draws, or knows of servers.
 //!
-//! On top are the windows that are awake, one in each row, and each stays where it is: a list that moves has to be read
-//! again. Below them is what sleeps, a line for each session, with its windows side by side. A search gives each window that
-//! it finds a row of its own.
+//! On top are the panes that are awake, one in each row. Below them is what sleeps, a line for each session, with its
+//! panes side by side. A search gives each pane that it finds a row.
 //!
-//! Both are by machine, this one first, and in each by session and by number, so that a window is where it was. With more than
-//! one machine each has a heading: their sessions often have the same names.
+//! Both parts are sorted by machine, with this one first, then by session and number, so that a pane is always where it
+//! was. If there are more machines than one, each has a heading.
 //!
-//! Beside the terminal it's something to look at while one works, so there it has what's awake alone, and how many
-//! sleep is said in a line, which opens. It stays open until its user closes it.
+//! Beside the terminal the panel only lists what is awake, and one line says how many sleep. A click opens that line,
+//! and it stays open until its user closes it.
 //!
-//! While its user is in it, with the keyboard or the mouse, each window stays where it is, whatever happens to it: nobody
-//! goes to a place that has just become another. The rest of the time it's always in order.
+//! While its user has the keyboard or the mouse in the panel, no pane moves, whatever happens to it. Otherwise a click
+//! could go to another one that has just taken its place.
 //!
-//! A search has those on top first too, however well what sleeps matches. Where Enter goes is another matter: to the best of all.
+//! A search also lists the panes that are awake first, however well the others match. But Enter goes to the best match
+//! of all.
 
 use std::{
     cmp::Reverse,
@@ -24,7 +24,6 @@ use std::{
 use super::find::{Match, Order, find, find_with_folder, has_all_of};
 use crate::calls::Sign;
 
-/// What there's a picture for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Program {
     #[default]
@@ -32,48 +31,47 @@ pub enum Program {
     Claude,
 }
 
-/// A window of a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 pub struct Entry {
     pub pane: u32,
-    /// In its session, from 1. It's 0 for the only one of a session that nobody named, which has none to show.
+    /// In its session, from 1. It's 0 for the only pane of a session with no name, and isn't shown.
     pub number: usize,
     pub name: String,
     /// Empty if it would say nothing new.
     pub title: String,
-    /// The title is where an ssh goes: it says which machine, so a search looks at it, as at no other title.
+    /// The title is the host of an ssh. Only then does a search look at it.
     pub host: bool,
-    /// The last part of where its shell is, and all of it. Empty if nobody knows.
+    /// The last part of its folder, and all of it. Empty if it isn't known.
     pub folder: String,
     pub path: String,
     pub runs: Program,
-    /// Its name says more than its picture does.
+    /// The name says more than the picture does.
     pub tells: bool,
     pub awake: bool,
-    /// There's no way to its machine right now, and this is how it was.
+    /// Its machine can't be reached now, and this is how it was.
     pub away: bool,
     pub rang: bool,
     pub printed: bool,
     /// What an agent there does for its user.
     pub sign: Option<Sign>,
-    /// What it says of that, and since when it's so, in milliseconds since 1970: see `calls::Told`.
+    /// What the agent says of that, and since when, in milliseconds since 1970: see `calls::Told`.
     pub words: String,
     pub since: Option<u64>,
     /// The user is in it.
     pub here: bool,
-    /// As in the list: when somebody last went to it.
+    /// When somebody last went to it, as in the list.
     pub visited: u64,
 }
 
 impl Entry {
-    /// The first is where the user is, then where they were before, as far back as anyone knows. One that was put
-    /// to sleep comes after those that are awake: nobody goes back there by accident.
+    /// Sorts by last use: the pane where the user is, then the one before, and so on. Those that sleep come last, so
+    /// that nobody wakes one by accident.
     const fn use_order(&self) -> (bool, bool, bool, Reverse<u64>) {
         (!self.here, self.visited == 0, !self.awake, Reverse(self.visited))
     }
 
-    /// What it takes to go there: nothing much, nothing at all, or to wake it.
+    /// What it takes to go there. Waking a pane is the most.
     const fn effort(&self) -> u8 {
         match (self.here, self.awake) {
             (false, true) => 0,
@@ -85,17 +83,17 @@ impl Entry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Session {
-    /// The one that no other has.
+    /// Unique among all sessions.
     pub key: String,
-    /// What it says here: the same, if somebody gave it. On another machine it ends with that one's name.
+    /// Its name as it's shown. On another machine it ends with the name of that one.
     pub name: String,
     pub host: Option<String>,
     pub entries: Vec<Entry>,
 }
 
 impl Session {
-    /// Where it goes among the others. Those that nobody named come last, by what they were called without being asked: what
-    /// they say here is what runs there, which changes with each command.
+    /// Sorts sessions. Those with no name come last, by their key: what they show is what runs there, which changes
+    /// with each command.
     fn place(&self) -> impl Ord + use<> {
         let is_plain = self.entries.iter().all(|entry| entry.number == 0);
         let name = if is_plain { &self.key } else { &self.name };
@@ -108,84 +106,79 @@ impl Session {
     }
 }
 
-/// What the cursor may be on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Window(u32),
-    /// One with no session, to begin one there.
+    /// A folder where a session could begin.
     Folder(PathBuf),
-    /// How many sleep, to see them or not.
+    /// The line that says how many panes sleep.
     Fold,
-    /// A session by the name that nothing has. The cursor never is on it: Enter after a typo would begin one.
+    /// A new session with the name that wasn't found. The cursor is never on it, since Enter after a typo would begin
+    /// one.
     New,
 }
 
-/// All those that sleep, in a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fold {
     pub windows: usize,
     pub sessions: usize,
     pub is_open: bool,
-    /// The user is in one of them.
+    /// The user is in one of the panes that sleep.
     pub has_here: bool,
 }
 
-/// The letters that matched, in each part of a row.
+/// The letters that a search found, in each part of a row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lit {
     pub number: Vec<usize>,
     pub name: Vec<usize>,
-    /// Of a title that is a host.
+    /// Only if the title is a host.
     pub title: Vec<usize>,
-    /// Of the folder of a window, if something was found nowhere else.
+    /// In the folder of a pane, if some of it was found nowhere else.
     pub folder: Vec<usize>,
 }
 
-/// A window, or a folder, as it's shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub item: Item,
-    /// Nothing but its name if it's a folder's.
+    /// For a folder only the name is set.
     pub entry: Entry,
     pub lit: Lit,
 }
 
-/// What is shown together: a window in a row of its own, under the name of its session, the windows of a session
-/// that are side by side, or a folder.
+/// What is shown together: a pane in a row of its own, the panes of a session side by side, or a folder.
 #[expect(clippy::struct_excessive_bools, reason = "each tells of something else")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group {
-    /// As in its `Session`.
     pub name: String,
     pub host: Option<String>,
     pub lit: Vec<usize>,
-    /// It's among those that sleep, which is said over them all.
+    /// It's among the panes that sleep.
     pub is_below: bool,
-    /// Its windows are side by side.
     pub is_line: bool,
-    /// Its only one has two lines, the second for what goes on there.
+    /// Its only pane has two lines, the second for what goes on there.
     pub is_card: bool,
-    /// Its machine is said over it, and so not in it.
+    /// Its machine is in a heading above it, and so not in the row.
     pub is_headed: bool,
     pub rows: Vec<Row>,
 }
 
 impl Entry {
-    /// Its number, as far as it has one.
+    /// The number of the pane, if it has one.
     pub fn digits(&self) -> String {
         if self.number == 0 { String::new() } else { self.number.to_string() }
     }
 }
 
 impl Group {
-    /// The name of its session, and ` · machine` if it's of another one, unless that is said over it.
+    /// The name of its session, and ` · machine` if that isn't in a heading.
     pub fn parts(&self) -> (&str, String) {
         let host = self.host.as_ref().map_or_default(|host| format!(" · {host}"));
         let name = self.name.strip_suffix(&host).unwrap_or(&self.name);
         (name, if self.is_headed { String::new() } else { host })
     }
 
-    /// Which of the characters of each a search found.
+    /// The letters that a search found in each of the two.
     pub fn lit_parts(&self) -> (Vec<usize>, Vec<usize>) {
         let long = self.parts().0.chars().count();
         let (session, host): (Vec<_>, Vec<_>) = self.lit.iter().partition(|at| **at < long);
@@ -197,38 +190,36 @@ impl Group {
     }
 }
 
-/// Where a key takes the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// So many rows down, or up.
+    /// Rows down, or up if negative.
     Down(isize),
-    /// So many windows to the right, or to the left, in a session that has them side by side.
+    /// Panes to the right, or to the left if negative, in a session that has them side by side.
     Right(isize),
-    /// To the window that comes after this one as the list reads, or before it, going round.
+    /// To the next pane in reading order, or the one before. Goes round at the ends.
     Next,
     Previous,
     First,
     Last,
 }
 
-/// What a folder says in the place of a window.
+/// What a folder has instead of the name of a pane.
 const NEW: &str = "new session";
 
 #[derive(Debug, Default)]
 pub struct Rows {
-    /// In the order of those below.
+    /// In the order of the lines below.
     sessions: Vec<Session>,
-    /// The panes of those on top, in order. All the others are below.
+    /// The panes on top, in order. All others are below.
     top: Vec<u32>,
     folders: Vec<PathBuf>,
     query: String,
     groups: Vec<Group>,
-    /// Of what a search found, what matches best.
+    /// The best match of a search.
     first: Option<Item>,
     cursor: Option<Item>,
-    /// It's beside the terminal.
     beside: bool,
-    /// Those that sleep show there too.
+    /// The panes that sleep are listed beside the terminal too.
     unfolded: bool,
 }
 
@@ -250,27 +241,25 @@ impl Rows {
         self.cursor.as_ref()
     }
 
-    /// The group and the row that the cursor is on.
     pub fn chosen(&self) -> Option<(&Group, &Row)> {
         let cursor = self.cursor.as_ref()?;
         self.groups.iter().find_map(|group| Some((group, group.rows.iter().find(|row| row.item == *cursor)?)))
     }
 
-    /// How many windows and folders there are.
     pub fn count(&self) -> usize {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
 
-    /// Shows all of it in order. The cursor goes to the window before this one, so to open the panel and go is to go back
-    /// and forth.
+    /// Puts all in order. The cursor goes to the pane where the user was before this one, so opening the panel and
+    /// Enter goes back and forth.
     pub fn sort(&mut self) {
         self.query.clear();
         self.order();
         self.cursor = self.before_this();
     }
 
-    /// By machine, session and number. Of each machine, those awake that need their user come first. Where somebody was last
-    /// and what a program prints change nothing of this.
+    /// By machine, session and number. On each machine, the panes that are awake and need their user come first.
+    /// Neither the last use nor what a program prints matters.
     pub fn order(&mut self) {
         self.sessions.sort_by_cached_key(Session::place);
         self.top.clear();
@@ -282,14 +271,14 @@ impl Rows {
         self.arrange();
     }
 
-    /// Each machine has a heading over what's of it. A search has none: what it finds is by how well it matches.
+    /// A search has no headings, since it's sorted by how well each one matches.
     fn has_headings(&self) -> bool {
         !self.is_searching() && self.sessions.windows(2).any(|two| two[0].host != two[1].host)
     }
 
-    /// Takes the sessions as they are now, each window where it was. Of those of its machine, a new one that is awake goes
-    /// after those on top, and a new session below goes first. Beside the terminal one that wakes goes after those on top
-    /// too: it would be behind the line of those that sleep, and it may be the one where its user is.
+    /// Takes the sessions as they are now, and leaves each pane in its place. A new one that is awake goes after the
+    /// others of its machine on top, and a new session below goes first. Beside the terminal a pane that wakes also
+    /// goes to the top, or it would be behind the line of those that sleep, though its user may be in it.
     pub fn follow(&mut self, now: Vec<Session>) {
         let known: HashSet<_> =
             self.sessions.iter().flat_map(|session| &session.entries).map(|entry| entry.pane).collect();
@@ -298,7 +287,7 @@ impl Rows {
             now.iter_mut().find(|session| session.as_ref().is_some_and(is_it)).and_then(Option::take)
         };
         let mut kept: Vec<_> = self.sessions.iter().map(|before| take(&|one| one.key == before.key)).collect();
-        // It may only have another name.
+        // It may have another name now.
         for (before, after) in self.sessions.iter().zip(&mut kept) {
             if after.is_none() {
                 *after = take(&|one| before.entries.iter().any(|entry| one.has(entry.pane)));
@@ -314,7 +303,7 @@ impl Rows {
         self.rearrange();
     }
 
-    /// Has these of those awake be on top, after the ones of their machine that are.
+    /// Moves these panes to the top, if they're awake, after the others of their machine.
     fn raise(&mut self, is_one: impl Fn(&Self, u32) -> bool) {
         let entries = self.sessions.iter().flat_map(|session| &session.entries).filter(|entry| entry.awake);
         let is_more = |pane: &u32| !self.top.contains(pane) && is_one(self, *pane);
@@ -326,8 +315,8 @@ impl Rows {
         }
     }
 
-    /// Whether it's beside the terminal from now on. One that woke before that, and stayed where it was, would be behind the
-    /// line of those that sleep.
+    /// Tells whether the panel is beside the terminal. A pane that woke before that stayed in its place, and would now
+    /// be behind the line of those that sleep.
     pub fn set_beside(&mut self, beside: bool) {
         if beside == self.beside {
             return;
@@ -351,12 +340,11 @@ impl Rows {
         self.entries().filter_map(|row| row.entry.since)
     }
 
-    /// The window where the user is.
     pub fn here(&self) -> Option<&Entry> {
         self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here)
     }
 
-    /// The line of those that sleep, where they aren't listed as they are.
+    /// The line of the panes that sleep, unless they're listed.
     pub fn fold(&self) -> Option<Fold> {
         let below: Vec<_> =
             self.sessions.iter().map(|session| self.below(session).count()).filter(|n| *n > 0).collect();
@@ -365,7 +353,7 @@ impl Rows {
         (self.beside && !self.is_searching() && fold.windows > 0).then_some(fold)
     }
 
-    /// Shows those that sleep, or not any more, and returns which. The cursor goes with them.
+    /// Lists the panes that sleep, or no longer, and returns which. The cursor goes along.
     pub fn toggle_fold(&mut self) -> bool {
         self.unfolded = !self.unfolded;
         self.arrange();
@@ -374,7 +362,6 @@ impl Rows {
         self.unfolded
     }
 
-    /// Something was typed, and nothing has it.
     pub const fn is_lost(&self) -> bool {
         self.is_searching() && self.groups.is_empty()
     }
@@ -383,7 +370,6 @@ impl Rows {
         &self.query
     }
 
-    /// Those with no session.
     pub fn set_folders(&mut self, folders: Vec<PathBuf>) {
         if folders != self.folders {
             self.folders = folders;
@@ -391,10 +377,10 @@ impl Rows {
         }
     }
 
-    /// Shows what this finds, with the cursor on the best. If it's empty that's all of it, as when it opened.
+    /// Shows what this finds, with the cursor on the best. If it's empty, shows everything, as when the panel opened.
     pub fn look_for(&mut self, query: &str) {
         if query.trim() == self.query {
-            return; // it stays where its user went
+            return; // the cursor stays where its user moved it
         }
         query.trim().clone_into(&mut self.query);
         self.arrange();
@@ -409,7 +395,7 @@ impl Rows {
         self.cursor = Some(item);
     }
 
-    /// The same search again. The cursor stays on what it was, or near it.
+    /// Searches again. The cursor stays where it was, or near.
     fn rearrange(&mut self) {
         let place = self.lines().iter().position(|line| self.cursor.as_ref().is_some_and(|one| line.contains(&one)));
         self.arrange();
@@ -425,12 +411,11 @@ impl Rows {
         self.groups = if self.is_searching() { self.found() } else { self.listed() };
         self.first = self.groups.first().and_then(|group| Some(group.rows.first()?.item.clone()));
         if self.is_searching() {
-            // What matches as well as something else stays where it was, and folders are after all the windows.
+            // A stable sort, so equal matches stay in place. Folders come after all panes.
             self.groups.sort_by_key(|group| (matches!(group.rows[0].item, Item::Folder(_)), group.is_below));
         }
     }
 
-    /// Those on top, in their order.
     fn on_top(&self) -> impl Iterator<Item = (&Session, &Entry)> {
         self.top.iter().filter_map(|pane| {
             self.sessions
@@ -439,12 +424,11 @@ impl Rows {
         })
     }
 
-    /// The windows of a session that are below.
     fn below<'a>(&'a self, session: &'a Session) -> impl Iterator<Item = &'a Entry> {
         session.entries.iter().filter(|entry| !self.top.contains(&entry.pane))
     }
 
-    /// All of it: nothing was typed.
+    /// What to show without a search.
     fn listed(&self) -> Vec<Group> {
         let is_headed = self.has_headings();
         let group = |session: &Session, is_line: bool, entries: Vec<&Entry>| {
@@ -464,7 +448,6 @@ impl Rows {
         top.chain(lines).collect()
     }
 
-    /// What the search finds, the best first.
     fn found(&self) -> Vec<Group> {
         let below = self.sessions.iter().flat_map(|session| self.below(session).map(move |entry| (session, entry)));
         let mut top: Vec<_> = self.on_top().collect();
@@ -472,10 +455,9 @@ impl Rows {
         let windows = top.into_iter().chain(below);
         let mut found: Vec<_> = windows.filter_map(|(session, entry)| self.find_window(session, entry)).collect();
         found.extend(self.folders.iter().filter_map(|folder| self.find_folder(folder)));
-        // It leaves alone those that match as well as each other. How far apart the letters are says less than which of those
-        // awake was used last.
-        // A folder with no session comes after every window, however it was found: Enter never begins a session by
-        // surprise.
+        // A stable sort, so equal matches stay in place. How far apart the letters are isn't looked at, since the last
+        // use says more. A folder comes after every pane, however well it matches, so that Enter never begins a session
+        // by surprise.
         found.sort_by_cached_key(|((rank, [all, _]), group)| {
             let Row { item, entry, .. } = &group.rows[0];
             (matches!(item, Item::Folder(_)), *rank, *all, !has_all_of(&self.query, &entry.name))
@@ -483,13 +465,13 @@ impl Rows {
         found.into_iter().map(|(_, group)| group).collect()
     }
 
-    /// What there is to show of a window that is found.
     fn find_window(&self, session: &Session, entry: &Entry) -> Option<(Order, Group)> {
         let long = session.name.chars().count();
         let Entry { name, title, host, folder, .. } = entry;
         let number = entry.digits();
         let host = if *host { title.as_str() } else { "" };
-        // A name in each line, the machine's too: a dot is as long as another.
+        // Each name in a line of its own, the machine's too. The line break is as long as the dot that it replaces, so
+        // places stay right.
         let text = format!("{}:{number}\n{name}\n{host}", session.name.replace(" · ", "\n·\n"));
         let (Match { order, hits }, in_folder) = find(&self.query, &text, long)
             .map(|found| (found, vec![]))
@@ -512,7 +494,6 @@ impl Rows {
         Some((order, Group { name, host, lit, is_below, is_line: false, is_card, is_headed: false, rows: vec![row] }))
     }
 
-    /// Where a session could begin.
     fn find_folder(&self, folder: &Path) -> Option<(Order, Group)> {
         let name = folder.file_name()?.to_string_lossy().into_owned();
         let Match { order, hits: lit } = find(&self.query, &name, name.chars().count())?;
@@ -522,10 +503,9 @@ impl Rows {
         Some((order, Group { name, host: None, lit, is_below, is_line, is_card, is_headed, rows: vec![row] }))
     }
 
-    /// The best of what was found: of the session of what matches best, the window that matches best, and then one whose whole
-    /// name was typed. When they all do as well, because it's the session's name that did, the last used one that is awake
-    /// and where the user isn't yet, or
-    /// else where they are. One that sleeps wakes only if it's that or nothing.
+    /// Where Enter goes. First the session with the best match, then its pane with the best match, then one whose whole
+    /// name was typed. If only the name of the session matched, they're equal: then the last used pane that is awake
+    /// and isn't the current one, or else the current one. So Enter only wakes a pane if there's no other.
     fn best(&self) -> Option<Item> {
         let first = self.first.as_ref()?;
         let Item::Window(pane) = *first else { return Some(first.clone()) };
@@ -538,7 +518,8 @@ impl Rows {
         best.map(|row| row.item.clone())
     }
 
-    /// What up and down go through: rows, sessions with their windows side by side, and the line of those that sleep.
+    /// The lines that up and down go through: rows, sessions with their panes side by side, and the line of those that
+    /// sleep.
     fn lines(&self) -> Vec<Vec<&Item>> {
         let mut lines = vec![];
         for group in &self.groups {
@@ -559,7 +540,7 @@ impl Rows {
         self.groups.iter().flat_map(|group| &group.rows)
     }
 
-    /// Of these, the one that somebody was in last, or the first.
+    /// The one of these that was used last, or the first.
     fn last_used(&self, line: &[&Item]) -> Option<Item> {
         if *line == [&Item::Fold] {
             return Some(Item::Fold);
@@ -568,8 +549,8 @@ impl Rows {
         rows.min_by_key(|row| row.entry.use_order()).map(|row| row.item.clone())
     }
 
-    /// The window where the user was before the one that shows, which may be none of these: it may sleep. Beside the
-    /// terminal it's one of those on top, if there are any: the list would go down to one that sleeps, and Enter wake it.
+    /// The pane where the user was before the current one, which may sleep. Beside the terminal it's one of those on
+    /// top, if there are any, since the list would scroll to one that sleeps and Enter would wake it.
     fn before_this(&self) -> Option<Item> {
         let only_top = self.beside && !self.top.is_empty();
         let groups = self.groups.iter().filter(|group| !(only_top && group.is_line));
@@ -577,7 +558,7 @@ impl Rows {
         before.map(|row| row.item.clone())
     }
 
-    /// The window of this group that somebody was in last: where a click goes on what's said of all of them.
+    /// The last used pane of this group, where a click on the group's name goes.
     pub fn last_used_in(&self, group: usize) -> Option<Item> {
         let items: Vec<_> = self.groups.get(group)?.rows.iter().map(|row| &row.item).collect();
         self.last_used(&items)
@@ -615,8 +596,8 @@ impl Rows {
 mod tests {
     use super::*;
 
-    /// `garden!9 code term*5`: a session, and its windows, `!` for those that are awake, with when somebody was
-    /// there. The panes are numbered from `first`.
+    /// Makes a session from text such as `garden!9 code term*5`: its name and its panes, `!` for those that are awake,
+    /// and the time of the last use. The panes are numbered from `first`.
     fn session(first: u32, name: &str, windows: &[(&str, bool, u64)]) -> Session {
         let entry = |(index, (name, awake, visited)): (u32, &(&str, bool, u64))| Entry {
             pane: first + index,
@@ -630,7 +611,6 @@ mod tests {
         Session { key: name.into(), name: name.into(), entries, ..Session::default() }
     }
 
-    /// Two that nobody named look the same here, and the list knows them apart.
     #[test]
     fn plain_ones_are_found_by_what_runs_there_and_by_their_folder_and_stay_in_their_place() {
         let plain = |pane, program: &str, folder: &str, visited| {
@@ -737,7 +717,7 @@ mod tests {
         assert_eq!(at(&rows), "garden-shed:1", "Enter still goes back to where they were");
     }
 
-    /// One of another machine is first heard of before anybody knows that it's awake.
+    /// The list may know a pane of another machine before it knows that it's awake.
     #[test]
     fn one_that_wakes_comes_out_of_those_that_sleep_and_moves_no_other() {
         let mut rows = rows();
@@ -753,7 +733,6 @@ mod tests {
         assert_eq!(rows.fold().unwrap().windows, asleep - 1);
     }
 
-    /// It woke while the panel was over the terminal, where each stays in its place.
     #[test]
     fn one_that_woke_before_the_panel_was_pinned_is_not_behind_those_that_sleep() {
         let mut rows = rows();
@@ -889,7 +868,7 @@ mod tests {
         let mut rows = rows();
         for (query, wanted, count) in [
             ("shed", "garden-shed:1", 1),
-            ("gar", "garden:1", 4), // the last used one where nobody is yet
+            ("gar", "garden:1", 4), // the last used one that isn't the current one
             ("garden2", "garden:2", 1),
             ("bterm", "", 0),
             ("pi", "Barn:3", 1),
@@ -1023,13 +1002,13 @@ mod tests {
             rows.look_for(query);
             (at(&rows), rows.count())
         };
-        // `do` ends the machine's name and `t` begins `term`, but no name has the three.
+        // `do` ends the name of the machine and `t` begins `term`, but no name has all three letters.
         assert_eq!(
             found("dot"),
             ("dotfiles · meadow:2".into(), 4),
             "of those that match as well, the one that is awake"
         );
-        // `do` begins a word there, and is only the end of the machine's name in the ones called `garden`.
+        // Here `do` begins a word. In the sessions called `garden` it's only the end of the name of the machine.
         assert_eq!(found("garden do"), ("docs:1".into(), 3));
         assert_eq!(found("garden"), ("garden · meadow:1".into(), 3), "the name of a session comes first");
         assert_eq!(found("garden2"), ("garden · meadow:2".into(), 1), "the number, with the machine's name between");
@@ -1062,7 +1041,7 @@ mod tests {
         assert_eq!((at(&rows).as_str(), order(&rows).last().unwrap().as_str()), ("attic:2", "term"));
         rows.look_for("shed");
         assert_eq!(order(&rows), ["garden-shed", "shed-2"]);
-        // What comes late moves nobody.
+        // Folders that are found later move nothing.
         rows.go(Step::Last);
         rows.set_folders(vec!["/x/ashed".into(), "/x/shed-2".into()]);
         assert_eq!((at(&rows).as_str(), rows.count()), ("/x/shed-2", 3));

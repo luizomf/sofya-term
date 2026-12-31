@@ -1,8 +1,8 @@
-//! Characters that are shapes and not letters: lines, blocks, dots and the arrows of a prompt.
-//! They have to meet the next cell, which a font can't promise, so they are drawn to the pixel.
+//! Draws characters that are shapes: lines, blocks, dots and the arrows of a prompt. They have to meet the next cell
+//! exactly, which a font can't promise.
 //!
-//! The rules for lines, dashes and arrows are translated from Ghostty 1.4.0's `font/sprite/draw`.
-//! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
+//! The rules for lines, dashes and arrows are translated from Ghostty 1.4.0's `font/sprite/draw`. Copyright (c) 2024
+//! Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, SQRT_2};
 
@@ -10,8 +10,8 @@ use sofya_wire::Underline;
 
 use crate::font::Canvas;
 
-/// U+2500 to U+257F, 16 a row: the arm that goes up, right, down and left, each one light,
-/// heavy, double or absent. The blank ones are dashes, arcs and diagonals.
+/// U+2500 to U+257F, 16 in a row: the arms that go up, right, down and left, each light, heavy, double or absent. The
+/// blank ones are dashes, arcs and diagonals.
 const BOXES: [&[u8; 79]; 8] = [
     b".l.l .h.h l.l. h.h.                                         .ll. .hl. .lh. .hh.",
     b"..ll ..lh ..hl ..hh ll.. lh.. hl.. hh.. l..l l..h h..l h..h lll. lhl. hll. llh.",
@@ -23,7 +23,7 @@ const BOXES: [&[u8; 79]; 8] = [
     b"                    ...l l... .l.. ..l. ...h h... .h.. ..h. .h.l l.h. .l.h h.l.",
 ];
 
-/// The pixels of `text` in a cell of `size`, with lines `line` thick. None if it's not one of these.
+/// The pixels of `text` in a cell of `size`, with lines of the thickness `line`. None if it isn't one of these.
 pub fn draw(text: &str, size: [u16; 2], line: u16) -> Option<Vec<u8>> {
     let mut characters = text.chars();
     let (character, None) = (characters.next()?, characters.next()) else { return None };
@@ -41,8 +41,8 @@ pub fn draw(text: &str, size: [u16; 2], line: u16) -> Option<Vec<u8>> {
     Some(pen.canvas.pixels())
 }
 
-/// Lines under the text that are more than a rectangle. They may go below the cell, by a quarter
-/// of its height at most: that's how tall the image is.
+/// Underlines that are more than a rectangle. They may go below the cell, by at most a quarter of its height, so the
+/// image is higher by that.
 pub fn underline(kind: Underline, size: [u16; 2], [top, line]: [u16; 2]) -> ([u16; 2], Vec<u8>) {
     let tall = [size[0], size[1] + size[1] / 4];
     let canvas = Canvas::upside_down(tall);
@@ -71,7 +71,7 @@ pub fn underline(kind: Underline, size: [u16; 2], [top, line]: [u16; 2]) -> ([u1
             }
         }
         Underline::Curly => {
-            // One wave a cell, with its crest in the middle.
+            // One wave in each cell, with its crest in the middle.
             let tallness = width / PI;
             let top = f64::from(top).min(height - tallness - thickness);
             let bottom = top + tallness;
@@ -96,10 +96,9 @@ struct Pen {
     line: u16,
 }
 
-/// Where a line that crosses the cell starts and ends across its thickness.
+/// The start and the end of a line, across its thickness.
 type Band = [u16; 2];
 
-/// A line `thickness` wide in the middle of `length`.
 const fn middle(length: u16, thickness: u16) -> Band {
     let start = length.saturating_sub(thickness) / 2;
     [start, start + thickness]
@@ -110,7 +109,7 @@ impl Pen {
         self.size.map(f64::from)
     }
 
-    /// The bands of a light line, a heavy one and a double one, in a cell of `length`.
+    /// Where a light line, a heavy one and a double one go, in a cell of `length`.
     const fn bands(&self, length: u16) -> [Band; 3] {
         let light = middle(length, self.line);
         let double = [light[0].saturating_sub(self.line), light[1] + self.line];
@@ -144,8 +143,8 @@ impl Pen {
         }
     }
 
-    /// One arm, from the edge of the cell to the middle. How far it goes there depends on the
-    /// opposite arm and on the two at its sides, so that they join without a gap or a bump.
+    /// Draws an arm from the edge of the cell to the middle. How far it goes depends on the opposite arm and on the two
+    /// at its sides, so that they join without a gap or a bump.
     fn arm(&self, vertical: bool, from_end: bool, [this, opposite]: [u8; 2], sides: [u8; 2]) {
         let [width, height] = self.size;
         let (along, across) = if vertical { (height, width) } else { (width, height) };
@@ -182,7 +181,7 @@ impl Pen {
         self.canvas.fill(x.map(f64::from), y.map(f64::from), 1.0);
     }
 
-    /// Odd codes are heavy; of each four, the last two are vertical.
+    /// Odd codes are heavy. Of each four, the last two are vertical.
     fn dashes(&self, code: u16, count: u16, gap: u16) {
         let thickness = if code % 2 == 1 { 2 * self.line } else { self.line };
         let vertical = code % 4 >= 2;
@@ -191,8 +190,8 @@ impl Pen {
         let band = middle(across, thickness);
         let gap = gap.min(along / (2 * count)).max(1);
         let ink = along.saturating_sub(count * gap);
-        // Side by side, the halves of a gap at both ends make a whole one. Vertical lines have it
-        // at the bottom, to join what's above.
+        // In horizontal lines, half a gap at each end makes a whole one with the next cell. Vertical lines have the
+        // whole gap at the bottom, to join what is above.
         let mut start = if vertical { 0 } else { gap / 2 };
         for dash in 0..count {
             let end = start + ink / count + u16::from(dash < ink % count);
@@ -202,7 +201,7 @@ impl Pen {
         }
     }
 
-    /// A rounded corner that opens to the right or the left, and down or up.
+    /// A rounded corner. `right` and `down` tell where it opens.
     fn arc(&self, right: f64, down: f64) {
         let [width, height] = self.far();
         let line = f64::from(self.line);
@@ -234,7 +233,8 @@ impl Pen {
         self.canvas.fill_path();
     }
 
-    /// Half of the cell, cut from corner to corner: lower right, lower left, upper left, upper right.
+    /// Half of the cell, cut from corner to corner. In order: the half at the lower right, lower left, upper left and
+    /// upper right.
     fn corner(&self, which: u16) {
         let [width, height] = self.far();
         let corners = [[width, height], [0.0, height], [0.0, 0.0], [width, 0.0]];
@@ -245,7 +245,7 @@ impl Pen {
     fn powerline(&self, code: u16) {
         let [width, height] = self.far();
         let line = f64::from(self.line);
-        // Those that point left are the others in a mirror.
+        // Those that point left are mirrored.
         let mirrored = matches!(code, 0xb2 | 0xb3 | 0xb6 | 0xb7 | 0xd4);
         let x = |x: f64| if mirrored { width - x } else { x };
         match code {
@@ -260,7 +260,7 @@ impl Pen {
                 let filled = matches!(code, 0xb4 | 0xb6);
                 let inset = if filled { 0.0 } else { line / 2.0 };
                 let radius = width.min(height / 2.0) - inset;
-                // What makes a curve pass for an arc of a circle.
+                // The usual factor for a Bézier curve that looks like an arc of a circle.
                 let near = radius * (SQRT_2 - 1.0) * 4.0 / 3.0;
                 let bottom = height - inset;
                 self.canvas.start([x(0.0), inset]);
@@ -284,7 +284,7 @@ impl Pen {
         }
     }
 
-    /// A rectangle in fractions of the cell, `of` how many.
+    /// A rectangle, in units of the cell divided by `of`.
     fn part(&self, x: [u16; 2], y: [u16; 2], of: [u16; 2], shade: f64) {
         let edge = |part: u16, of: u16, length: u16| f64::from((part * length + of / 2) / of);
         self.canvas.fill(x.map(|x| edge(x, of[0], self.size[0])), y.map(|y| edge(y, of[1], self.size[1])), shade);
@@ -302,8 +302,8 @@ impl Pen {
             0x14 => fill(ALL, [0, 1]),
             0x15 => fill([7, 8], ALL),
             _ => {
-                // U+2596 on: which quarters are full, from the lowest bit: upper left, upper right,
-                // lower left, lower right.
+                // From U+2596 on: which quarters are full. From the lowest bit: upper left, upper right, lower left,
+                // lower right.
                 const QUARTERS: [u16; 10] =
                     [0b0100, 0b1000, 0b0001, 0b1101, 0b1001, 0b0111, 0b1011, 0b0010, 0b0110, 0b1110];
                 self.mosaic(QUARTERS[usize::from(code) - 0x16], 2);
@@ -312,13 +312,13 @@ impl Pen {
     }
 
     fn sextant(&self, code: u16) {
-        // All the ways to fill six parts, but for the four that are blocks already.
+        // All ways to fill six parts, except for the four that are other characters already.
         let parts = code + 1;
         let parts = parts + u16::from(parts >= 0b01_0101);
         self.mosaic(parts + u16::from(parts >= 0b10_1010), 3);
     }
 
-    /// Two columns of `rows` parts, one bit each, left to right and then down.
+    /// Two columns of `rows` parts, with a bit for each, from left to right and then down.
     fn mosaic(&self, parts: u16, rows: u16) {
         for part in (0..2 * rows).filter(|part| parts >> part & 1 == 1) {
             let (column, row) = (part % 2, part / 2);
@@ -344,14 +344,14 @@ mod tests {
     use super::*;
     use crate::fit::{Design, Metrics};
 
-    /// What `text` looks like in a cell of `size`, with lines one pixel thick.
+    /// The pixels of `text` in a cell of `size`, with lines one pixel thick.
     fn picture(text: &str, size: [u16; 2]) -> Vec<String> {
         let pixels = draw(text, size, 1).expect("a shape");
         let ink: Vec<char> = pixels.iter().map(|ink| if *ink == 255 { '#' } else { '.' }).collect();
         ink.chunks(size[0].into()).map(|row| row.iter().collect()).collect()
     }
 
-    /// A font may say that a line is thicker than its letters are tall.
+    /// A font may say anything of its lines.
     #[test]
     fn a_line_as_thick_as_a_font_says_fits_its_cell() {
         for (height, thickness) in [(20.0, 1e9), (20.0, 15.0), (1.0, 1e9), (1.0, 1.0)] {

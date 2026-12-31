@@ -1,12 +1,12 @@
-//! What's pasted or dropped into a tab of another machine: a file or a picture goes there, and its path there is typed.
+//! A file or a picture that is pasted or dropped into a tab of another machine goes there, and its path there is typed.
 
 use super::{
     far::{Machine, until},
     *,
 };
 
-/// Has a terminal as Claude Code has, and writes down all that is typed. After a `!` its editor has the keyboard, a program
-/// of the same group, until a `.`.
+/// Sets up its terminal as Claude Code does, and writes down everything that is typed. After a `!` its editor has the
+/// keyboard, a program of the same group, until a `.`.
 const PROGRAM: &str = r#"
 #include <fcntl.h>
 #include <string.h>
@@ -35,7 +35,7 @@ int main(int count, char **words) {
     }
 }
 "#;
-/// What stands for a picture: nobody here looks at it.
+/// In place of a picture, since nothing here decodes it.
 const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n and more \x00\x03\x1a\x1b[201~";
 
 struct Typed {
@@ -43,7 +43,7 @@ struct Typed {
 }
 
 impl Typed {
-    /// Runs a program with this name in the tab that shows.
+    /// Runs a program with this name in the tab in front.
     fn in_front(app: &mut App, name: &str) -> Self {
         let source = app.folder.join("program.c");
         fs::write(&source, PROGRAM).unwrap();
@@ -60,7 +60,7 @@ impl Typed {
         typed
     }
 
-    /// It has its terminal, and the app has heard what runs there.
+    /// Waits until it has set up its terminal, and the app knows that it runs.
     fn until_known(&self, app: &mut App) {
         let before = self.now().len();
         until(
@@ -78,7 +78,7 @@ impl Typed {
         String::from_utf8(fs::read(&self.file).unwrap()).unwrap()
     }
 
-    /// What's typed from now on, once it ends so.
+    /// What `act` types, up to this ending.
     fn after(&self, act: impl FnOnce(), ending: &str) -> String {
         let before = self.now().len();
         act();
@@ -88,7 +88,6 @@ impl Typed {
     }
 }
 
-/// The path of a paste, as a shell reads it.
 fn pasted(typed: &str) -> PathBuf {
     let path = typed.strip_prefix("\x1b[200~").and_then(|path| path.strip_suffix("\x1b[201~"));
     assert!(path.is_some(), "{typed:?}");
@@ -97,7 +96,6 @@ fn pasted(typed: &str) -> PathBuf {
     path.replace('\\', "").into()
 }
 
-/// With a tab of `box` in front.
 fn open(name: &str) -> (App, Machine, PathBuf) {
     let (mut app, mut machines) = App::with_machines(name, &["box"]);
     let here = sofya_panes::name_after(Some(&app.folder));
@@ -137,7 +135,7 @@ fn a_picture_pasted_or_dropped_goes_to_the_machine_of_the_tab() {
     paths.push(whole(&program.after(|| app.say(&format!("drop {}", picture.display())), END), "it's a (1).png"));
     assert_eq!(there.files().len(), paths.len(), "none in the place of another");
 
-    // What it's no use to send is as in any tab.
+    // A clipboard with no file is pasted as in any tab.
     app.say("copy word");
     assert_eq!(program.after(|| app.press("9 v", "command"), END), "\x1b[200~word\x1b[201~");
     assert_eq!(program.after(|| app.press("9 v", "control"), "\x16"), "\x16");
@@ -148,7 +146,7 @@ fn a_picture_pasted_or_dropped_goes_to_the_machine_of_the_tab() {
         app.say(&format!("drop {}", what.display()));
         assert_eq!(program.after(|| app.say("keys s"), "s"), "s", "{why}");
     }
-    // Command V is for any file, and Control V for pictures.
+    // Command V pastes any file, and Control V only pictures.
     let keys = app.folder.join("keys.txt");
     fs::write(&keys, PICTURE).unwrap();
     app.say(&format!("copy-file {}", keys.display()));
@@ -233,7 +231,6 @@ fn what_is_typed_waits_for_the_picture_and_whoever_gives_up_leaves_nothing_there
     assert_eq!(program.after(|| app.press("8 c", "control"), "\x03"), "\x03", "as a terminal does");
     until("nothing is left of it", gone, || format!("{:?}", there.files()));
 
-    // Nobody says that anything is wrong.
     begin(&mut app);
     let start = Instant::now();
     assert_eq!(program.after(|| (), END), AS_TEXT);

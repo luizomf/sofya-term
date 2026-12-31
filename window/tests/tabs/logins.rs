@@ -1,9 +1,9 @@
-//! A machine that lets its user in and has no Sofya any more, and one that is slow to answer: how often the app goes there. As in
-//! far.rs a machine is a folder here.
+//! How often the app connects to a machine that accepts its user but has no Sofya any more, and to one that is slow to
+//! answer. As in far.rs, each machine is a folder.
 
 use super::{far::until, *};
 
-/// The ssh gets in and there's no Sofya: each try is a login in the log of that machine, for as long as the tab is there.
+/// Each try is a login in the log of that machine, for as long as the tab is there.
 #[test]
 fn a_tab_of_a_machine_that_lost_its_sofya_logs_in_a_few_times_and_then_when_its_user_asks() {
     let (mut app, machines) = App::with_machines("lost", &["box"]);
@@ -36,7 +36,7 @@ fn a_tab_of_a_machine_that_lost_its_sofya_logs_in_a_few_times_and_then_when_its_
     assert_eq!(there.list.process(1).unwrap(), server, "with what ran there");
 }
 
-/// Before, each Enter began another ssh in the place of the one that was about to get there.
+/// Each Enter once began another ssh in place of the one that was about to get there.
 #[test]
 fn enter_while_a_slow_machine_answers_does_not_keep_it_from_coming_back() {
     let (mut app, machines) = App::with_machines("slow", &["box"]);
@@ -53,7 +53,7 @@ fn enter_while_a_slow_machine_answers_does_not_keep_it_from_coming_back() {
     thread::sleep(Duration::from_millis(300));
     there.mend();
     let began = Instant::now();
-    // What's typed once there's a way gets there, and until then only Enter does anything.
+    // Before there's a connection only Enter does anything, and what is typed after that arrives.
     let came = there.home().join("came");
     while !came.exists() {
         assert!(began.elapsed() < Duration::from_secs(20), "it never came back");

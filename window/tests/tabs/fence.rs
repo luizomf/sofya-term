@@ -1,5 +1,5 @@
-//! What a shell of these tests may open: see tools/fence.sh. The server of another machine is the one that could get out, as the
-//! login on the screen would start it.
+//! Which files a shell of these tests may open: see tools/fence.sh. The server of another machine might escape that,
+//! since it's started as the login on the screen would do it.
 
 use super::{far::until, *};
 
@@ -12,7 +12,7 @@ fn a_shell_of_another_machine_dies_where_macos_would_ask() {
     app.type_in("--host box");
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     assert_eq!(app.place(), machines[0].home());
-    // It stands for the Desktop. With no fence, nobody is asked about it.
+    // In place of the Desktop, so that without a fence nobody is asked about it.
     let fenced = PathBuf::from("/tmp").join(format!("sofya-fenced-{}", std::process::id()));
     fs::write(&fenced, "").unwrap();
     let said = app.folder.join("said");

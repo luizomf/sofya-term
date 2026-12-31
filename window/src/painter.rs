@@ -1,5 +1,5 @@
-//! Draws a [`Frame`] with one instanced draw call: backgrounds, then characters, then
-//! the cursor. Pictures go between these, and break it into a few.
+//! Draws a [`Frame`] in one instanced draw call: backgrounds, then characters, then the cursor. If there are pictures,
+//! which go in between, there are a few calls.
 
 use std::{ops::Range, sync::Arc};
 
@@ -35,7 +35,7 @@ impl Quad {
     }
 
     const fn glyph([x, y]: [i16; 2], glyph: Glyph, color: Rgb) -> Self {
-        // Nothing else is transparent, so the shader takes that for "it has its own".
+        // Nothing else is transparent, so the shader takes this for "it has its own colors".
         let color = if glyph.colored { [0; 4] } else { opaque(color) };
         let position = [x.saturating_add(glyph.offset[0]), y.saturating_add(glyph.offset[1])];
         Self { position, size: glyph.size, source: glyph.at, color }
@@ -46,36 +46,33 @@ const fn opaque([r, g, b]: Rgb) -> [u8; 4] {
     [r, g, b, 255]
 }
 
-/// Lets the CPU write where the GPU reads. Every Mac can, and so can whatever has Vulkan.
+/// Lets the CPU write where the GPU reads. Every Mac can do this, and so can whatever has Vulkan.
 const IN_PLACE: wgpu::Features = wgpu::Features::MAPPABLE_PRIMARY_BUFFERS;
 
-/// How to show the cursor right now, whatever style the program chose.
+/// How to show the cursor now, whatever style the program chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorLook {
     Hidden,
-    /// The window has the keyboard.
     Active,
-    /// It doesn't: an outline.
+    /// The window doesn't have the keyboard: an outline.
     Idle,
 }
 
-/// Everything there is to paint.
 #[derive(Clone, Copy, Debug)]
 pub struct Scene<'a> {
     pub frame: &'a Frame,
     pub cursor: CursorLook,
-    /// What an input method is still composing, such as an accent waiting for its letter.
+    /// What an input method is composing, such as an accent that waits for its letter.
     pub composing: &'a str,
-    /// The one under the pointer, to underline.
+    /// The link under the pointer, to underline.
     pub link: Option<&'a Link>,
-    /// The corner of the first cell, in pixels.
     pub origin: [i16; 2],
 }
 
-/// What goes over the scene, the last ones over the others.
+/// What goes over the scene. Later ones cover earlier ones.
 pub type Marks<'a> = [&'a [Mark]; 2];
 
-/// Something over the scene: a plain rectangle, or an image. In pixels.
+/// Something over the scene: a rectangle in one color, or an image. In pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     pub at: [i16; 2],
@@ -84,17 +81,15 @@ pub struct Mark {
     pub image: Option<Part>,
 }
 
-/// As much of an image as its mark is large.
+/// A part of an image, of the size of its mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub image: Arc<Image>,
-    /// Its upper left corner.
     pub from: [u16; 2],
 }
 
-/// What draws, for as many windows as there are.
 pub struct Gpu {
-    /// For a surface, which takes the two that found the device.
+    /// Makes surfaces, and has to be the instance that found the device.
     #[cfg(target_os = "linux")]
     pub instance: wgpu::Instance,
     #[cfg(target_os = "linux")]
@@ -103,7 +98,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
 }
 
-/// What everybody gets, and the largest picture in one buffer where the GPU takes it. Nobody gets that without asking.
+/// The default limits, except that the largest picture fits in one buffer if the GPU allows that. This has to be asked
+/// for.
 fn with_room_for_a_picture(has: &wgpu::Limits) -> wgpu::Limits {
     let own = wgpu::Limits::default();
     wgpu::Limits {
@@ -144,19 +140,17 @@ pub struct Painter {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    /// The size of what's painted, and the characters: what the shader reads.
+    /// The size of the target, and the atlas: what the shader reads.
     bindings: wgpu::BindGroup,
     size: [u32; 2],
-    /// Every character drawn so far.
     atlas: wgpu::Buffer,
     glyphs: Glyphs,
-    /// Kept between frames for its memory.
     quads: Vec<Quad>,
     layers: Layers,
     pictures: Pictures,
 }
 
-/// How many of a scene's rectangles come before the pictures of each layer.
+/// How many rectangles of the scene come before the pictures of each layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Layers {
     back: usize,
@@ -188,7 +182,7 @@ impl Painter {
         Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![], layers, pictures }
     }
 
-    /// Sets the size of the font, in physical pixels, and returns the size of a cell.
+    /// Sets the font size, in physical pixels, and returns the size of a cell.
     pub fn set_font_size(&mut self, size: f32) -> [u16; 2] {
         #[expect(clippy::float_cmp, reason = "the same setting gives the same number")]
         if self.glyphs.size() != size {
@@ -197,22 +191,19 @@ impl Painter {
         self.glyphs.metrics().cell
     }
 
-    /// Of the font in that size.
     pub const fn metrics(&self) -> &Metrics {
         self.glyphs.metrics()
     }
 
-    /// The next scenes are of this pane.
     pub fn turn_to(&mut self, pane: u32) {
         self.pictures.turn_to(pane);
     }
 
-    /// Takes the font that the settings have by now.
     pub fn renew_font(&mut self) {
         self.glyphs = Glyphs::new(self.glyphs.size());
     }
 
-    /// Paints `scene`, and `marks` over it, on the whole of `target`, which is `size` pixels.
+    /// Paints `scene`, and `marks` over it, on all of `target`, which has `size` in pixels.
     pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) {
         let quads = self.prepare(size, scene, marks);
         self.pictures.prepare(scene.frame, size, scene.origin);
@@ -231,7 +222,7 @@ impl Painter {
         let mut drawn = 0;
         let all = self.quads.len();
         let mut draw = |pass: &mut wgpu::RenderPass<'_>, until: usize| {
-            // A frame that never fit leaves fewer rectangles than the layers of the one before it count on.
+            // If the frame never fit in the atlas there are fewer rectangles than the layers say.
             let until = u32::try_from(until.min(all)).unwrap_or(u32::MAX).max(drawn);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bindings, &[]);
@@ -253,7 +244,7 @@ impl Painter {
         self.queue.submit([encoder.finish()]);
     }
 
-    /// The pixels that belong to the program, across and down.
+    /// The part of the target that belongs to the program, across and down.
     fn screen(&self, size: [u32; 2], Scene { frame, origin, .. }: Scene<'_>) -> [Range<u32>; 2] {
         let cell = self.glyphs.metrics().cell;
         let along = |start: i16, step: u16, count: usize, most: u32| {
@@ -264,7 +255,7 @@ impl Painter {
         [along(origin[0], cell[0], frame.cols.into(), size[0]), along(origin[1], cell[1], frame.rows().len(), size[1])]
     }
 
-    /// Paints `scene` out of sight and returns its pixels, four bytes each.
+    /// Paints `scene` off the screen and returns its pixels, four bytes each.
     pub fn shot(&mut self, [width, height]: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) -> Outcome<Vec<u8>> {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -303,11 +294,10 @@ impl Painter {
         Ok(mapped.chunks(stride as usize).flat_map(|row| &row[..width as usize * 4]).copied().collect())
     }
 
-    /// Uploads what the draw call needs and returns the quads.
+    /// Uploads what the draw call needs, and returns the rectangles.
     ///
-    /// Not through `Queue::write_buffer` or a texture: both copy with the GPU, and one copy a
-    /// frame is enough for Metal's driver to hold 160 MB more. The CPU writes in place instead,
-    /// and only what's new.
+    /// Without `Queue::write_buffer` or a texture, since both copy with the GPU, and a single copy in each frame makes
+    /// Metal's driver hold 160 MB more. Instead, the CPU writes in place, and only what is new.
     fn prepare(&mut self, size: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) -> wgpu::Buffer {
         let mut uploads = vec![];
         let mut emptied = false;
@@ -331,7 +321,7 @@ impl Painter {
             if self.glyphs.grow() {
                 continue;
             }
-            // As large as it gets: start over with only what this frame uses.
+            // The atlas can't grow any more, so it starts over with only what this frame uses.
             if emptied {
                 break;
             }
@@ -351,8 +341,8 @@ impl Painter {
         filled_buffer(&self.device, wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&self.quads))
     }
 
-    /// Makes one of the size that the glyphs need, with the first `kept` bytes of the old one. The
-    /// CPU copies them, for the reason that `prepare` gives.
+    /// Makes an atlas of the size that the glyphs need, with the first `kept` bytes of the old one. The CPU copies
+    /// them: see `prepare`.
     fn replace_atlas(&mut self, kept: u64) {
         let atlas = new_atlas(&self.device, self.glyphs.height());
         self.map(wgpu::MapMode::Read);
@@ -365,14 +355,13 @@ impl Painter {
         self.bindings = bind(&self.device, &self.pipeline, self.size, &self.atlas);
     }
 
-    /// It waits for the last frame, which is on the screen by now.
+    /// Waits for the last frame, which is on the screen by now.
     fn map(&self, mode: wgpu::MapMode) {
         self.atlas.map_async(mode, .., |_| ());
         let done = self.device.poll(wgpu::PollType::wait_indefinitely());
         done.expect("the GPU finishes a frame");
     }
 
-    /// Copies new characters to their places in the atlas.
     fn write(&self, uploads: &[Upload]) {
         if uploads.is_empty() {
             return;
@@ -392,7 +381,6 @@ impl Painter {
     }
 }
 
-/// One that draws rectangles, each of them an instance.
 pub fn new_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -426,7 +414,7 @@ pub fn new_pipeline(
     })
 }
 
-/// It comes mapped.
+/// The buffer is mapped from the start.
 fn new_atlas(device: &wgpu::Device, height: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("atlas"),
@@ -459,7 +447,6 @@ fn bind(
     })
 }
 
-/// A buffer that holds `bytes`, which can't be empty.
 pub fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[u8]) -> wgpu::Buffer {
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -472,7 +459,7 @@ pub fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[
     buffer
 }
 
-/// Turns the frame into rectangles, and says where its pictures go among them.
+/// Turns the frame into rectangles, and returns where its pictures go among them.
 fn compose(
     scene: Scene<'_>,
     glyphs: &mut Glyphs,
@@ -504,7 +491,7 @@ fn compose(
     let mut inks: Vec<Rgb> = vec![]; // of a row
     let mut write = |cell: &Cell, spare: bool, at: [i16; 2], color: Rgb, quads: &mut Vec<Quad>| {
         if let Some((kind, line_color)) = cell.underline {
-            // Under the letters, which stay readable over a line of another color.
+            // Below the letters, which stay readable over a line of another color.
             let color = if color == cell.fg { line_color } else { color };
             quads.push(match kind {
                 Underline::Single => Quad::solid(below(at, underline[0]), [width, underline[1]], color),
@@ -539,7 +526,7 @@ fn compose(
         }
     }
 
-    // What is being composed shows wherever it goes, whether or not the program shows a cursor there.
+    // What is being composed shows even if the program hides the cursor.
     if let Some([x, y]) = frame.caret.filter(|_| !composing.is_empty()) {
         for (offset, character) in composing.chars().enumerate() {
             let at = place(usize::from(x) + offset, y.into());
@@ -585,7 +572,7 @@ fn compose(
     Ok(layers)
 }
 
-/// Those of the cells that have one, and of what's found or selected.
+/// The backgrounds of the cells that have one, and of what is found or selected.
 fn backgrounds(
     frame: &Frame,
     selected: Pair,
@@ -609,7 +596,6 @@ fn backgrounds(
     }
 }
 
-/// Adds what goes over it.
 fn cover(marks: Marks<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
     for &Mark { at, size, color, ref image } in marks.into_iter().flatten() {
         quads.push(match image {
@@ -625,7 +611,7 @@ fn cover(marks: Marks<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads
     Ok(())
 }
 
-/// What the frame has to say, cell by cell.
+/// The text of each cell with its style.
 fn texts(frame: &Frame) -> impl Iterator<Item = (&str, Style)> {
     let cells = frame.rows().flat_map(|row| row.iter().enumerate().map(move |(x, cell)| (cell, roomy(row, x))));
     cells.filter(|(cell, _)| !is_blank(cell)).map(|(cell, spare)| (cell.text.as_str(), style(cell, spare)))
@@ -635,7 +621,7 @@ fn is_blank(cell: &Cell) -> bool {
     cell.text.is_empty() || cell.text == " "
 }
 
-/// `spare` says that the cell after this one can be used.
+/// `spare` means that the next cell can be used.
 const fn style(cell: &Cell, spare: bool) -> Style {
     let Look { bold, italic, wide, .. } = cell.look;
     let room = if wide {
@@ -648,10 +634,10 @@ const fn style(cell: &Cell, spare: bool) -> Style {
     Style { bold, italic, room }
 }
 
-/// What has other colors than its own in this row, from its first column to its last: what a search
-/// found, and over it what's selected.
+/// The columns of a row that don't have their own colors: first what a search found, then what is selected, which
+/// covers that.
 fn covers(frame: &Frame, row: usize, selected: Pair) -> impl Iterator<Item = ([u16; 2], Pair)> {
-    // They come in the order of their rows: see `Frame::apply`.
+    // Sorted by row: see `Frame::apply`.
     let spans = frame.matches.as_ref().map_or(&[][..], |matches| matches.spans.as_slice());
     let first = spans.partition_point(|span| usize::from(span.row) < row);
     let found = spans[first..].iter().take_while(move |span| usize::from(span.row) == row);
@@ -659,11 +645,11 @@ fn covers(frame: &Frame, row: usize, selected: Pair) -> impl Iterator<Item = ([u
     found.chain(frame.selected.get(row).copied().flatten().map(move |cols| (cols, selected)))
 }
 
-/// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and it
-/// isn't one of several in a row, which look better all the same size.
+/// Whether the character at `x` may use the next cell: it's a symbol, that cell is blank, and there's no other symbol
+/// beside it, since several look better at one size.
 ///
-/// Translated from `constraintWidth` in Ghostty 1.4.0's `renderer/cell.zig`. Copyright (c) 2024
-/// Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
+/// Translated from `constraintWidth` in Ghostty 1.4.0's `renderer/cell.zig`. Copyright (c) 2024 Mitchell Hashimoto,
+/// Ghostty contributors; MIT, in licenses/ghostty.txt.
 fn roomy(row: &[Cell], x: usize) -> bool {
     let first = |x: usize| row.get(x).map(|cell| cell.text.chars().next());
     let is_symbol = |character: Option<char>| character.is_some_and(font::is_symbol);
@@ -744,7 +730,7 @@ mod tests {
         assert_eq!(quads(&frame, CursorLook::Hidden)[1..3], [line(0), line(1)]);
     }
 
-    /// Each row looked at all of them: with as many as a screen may have, and as many rows, that was most of a second for a frame.
+    /// When each row looked at all matches, a frame could take most of a second.
     #[test]
     fn a_row_has_what_was_found_in_it_and_looks_at_nothing_else() {
         let span = |row, col| Span { row, cols: [col, col], current: false };
@@ -822,7 +808,6 @@ mod tests {
         assert_eq!(spread, [0, 7]);
     }
 
-    /// The pixels of each row of characters.
     fn rows(painter: &mut Painter, characters: &[char]) -> Vec<Vec<u8>> {
         const COLS: usize = 40;
         let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
@@ -845,7 +830,7 @@ mod tests {
         let height = painter.glyphs.height();
         let crowded = rows(&mut painter, &characters);
         assert!(painter.glyphs.height() > height, "they don't fit at first");
-        // Elsewhere the font may have letters a pixel taller than their cell, which show in the line beside theirs.
+        // On other systems, letters may be a pixel higher than their cell, and reach into the next line.
         let edge =
             if cfg!(target_os = "macos") { 0 } else { 2 * usize::from(painter.glyphs.metrics().cell[0]) * 80 * 4 };
         let inside = |row: &[u8]| row[edge..row.len() - edge].to_vec();
@@ -871,7 +856,7 @@ mod tests {
         assert!(rows(&mut painter, &first) == before, "they were copied to the larger one");
     }
 
-    /// A screen may come from another machine, whose word nobody checked.
+    /// A screen may come from another machine, which can send anything.
     #[test]
     fn a_screen_that_makes_no_sense_is_drawn_anyhow() {
         const FAR: u16 = u16::MAX;
@@ -923,7 +908,7 @@ mod tests {
         }
     }
 
-    /// The second never fits where characters are kept, and the picture has the painter draw in layers.
+    /// The text never fits in the atlas, and the picture makes the painter draw in layers.
     #[test]
     fn a_cell_with_no_end_after_a_picture_is_drawn_anyhow() {
         let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
@@ -946,7 +931,7 @@ mod tests {
     #[test]
     fn a_mark_shows_the_part_of_its_image_that_it_asks_for() {
         let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
-        // A column of ink on the right, and an image with colors of its own.
+        // A column of ink on the right, and an image with its own colors.
         let ink = Image { size: [3, 2], pixels: vec![0, 0, 255, 0, 0, 255], ..Image::default() };
         let blue = Image { size: [1, 2], colored: true, pixels: [[9, 9, 9, 255], [0, 0, 255, 255]].concat(), ..ink };
         let part = |image: &Image, from| Some(Part { image: Arc::new(image.clone()), from });
@@ -972,7 +957,7 @@ mod tests {
             size: [width, 10 * height],
             from: [[0, 0], [1, 1]],
         };
-        // Four cells with a background, then four without; in each group, a picture on all but the first.
+        // Four cells with a background, then four without. Each group has a picture on all but the first.
         let red = Some([255, 0, 0]);
         let cells = (0..8).map(|col| cell(if col % 4 == 2 { "\u{2588}" } else { "" }, red.filter(|_| col < 4)));
         let placements = (0..8).map(|col| {
@@ -1016,7 +1001,7 @@ mod tests {
         assert_eq!(show([4, 1], [[1, 0], [2, 1]]), [75, 125, 175, 160], "twice as wide, from its middle");
     }
 
-    /// The number has the process of the server in it, and each machine numbers its own.
+    /// The number of a picture has the process of its server in it, and two machines may use the same.
     #[test]
     fn a_picture_of_one_pane_is_never_shown_for_that_of_another_with_its_number() {
         let mut painter = shot::painter(20.0).expect("a GPU, or something that acts as one");
@@ -1037,8 +1022,8 @@ mod tests {
         }
     }
 
-    /// Each frame has 780 characters taken at random from 20,901, in four styles: half a large
-    /// screen of a benchmark that no cache survives.
+    /// Each frame has 780 random characters of 20,901, in four styles: half of a large screen, in a benchmark where no
+    /// cache helps.
     #[test]
     #[ignore = "it measures; run it alone, in release"]
     fn new_characters_in_every_frame() {

@@ -1,5 +1,5 @@
-//! The thread that follows a machine. It hears what changes there for as long as there's a way, and looks for one again
-//! when there isn't.
+//! The thread that follows a machine. It hears what changes there while there's a connection, and tries to connect
+//! again when there's none.
 
 use std::{
     ffi::OsString,
@@ -23,12 +23,12 @@ use super::{
 };
 use crate::missing::Prompt;
 
-/// How long to wait before each try, and from then on the last.
+/// How long to wait before each try. The last one repeats.
 const WAITS: [Duration; 4] =
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
-/// The same after a machine said no, to a key or to the one that it has: whoever counts those bans the address that
-/// goes on asking, as fail2ban does at the fifth in ten minutes. Also where the ssh gets in and what's there is of no use, once
-/// each of `WAITS` is over: each try is a login there.
+/// The same after a machine refused the login. fail2ban, for example, bans an address at the fifth failure in ten
+/// minutes. After all of `WAITS`, these also apply if the login works and what runs there is of no use, since each try
+/// is a login.
 const WAITS_REFUSED: [Duration; 5] = [
     Duration::from_mins(5),
     Duration::from_mins(10),
@@ -36,38 +36,38 @@ const WAITS_REFUSED: [Duration; 5] = [
     Duration::from_mins(30),
     Duration::from_hours(1),
 ];
-/// How long after a try that was refused its user may ask for another, with Enter in a tab of it, by how many they asked
-/// for in a row. Whoever presses it every few seconds with the wrong key gets four refusals in ten minutes, and not five.
+/// After a refused login, how long the user has to wait to ask for another try with Enter, by how many they asked for
+/// in a row. With these, somebody who keeps pressing Enter with the wrong key gets four refusals in ten minutes, and
+/// not five.
 const FLOORS: [Duration; 3] = [Duration::ZERO, Duration::from_mins(1), Duration::from_mins(5)];
-/// For how long to look for a way to a machine since no tab has it any more, only to tell it what to close. After that
-/// its shells stay, as they do when the app leaves meanwhile.
+/// How long to go on trying if no tab has the machine any more, only to tell it which panes to close. After that its
+/// shells stay, as they do when the app quits before.
 const LONGEST_OWED: Duration = Duration::from_mins(10);
-/// How long a machine has to answer when the way to it may be gone, or when the network is another one.
+/// How long a machine may take to answer after the network changed, or when the connection may be lost.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// How long it has for what it was told before nobody used it any more.
+/// How long it may take to do what it was told, once nobody uses it any more.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_millis(50);
-/// Of a line, in bytes. One that never ends isn't of `sofya relay`, and would take all the memory.
+/// The longest line, in bytes. `sofya relay` sends none that long, and one without an end would take all the memory.
 const LONGEST: usize = 1 << 23;
-/// What ssh ends with when it's the ssh that failed.
+/// The exit code of ssh when ssh itself failed.
 const NO_WAY: i32 = 255;
-/// How many lines a machine may say in a second. `sofya relay` waits a tenth of a second between two, and each has the app
-/// look at all its windows again.
+/// How many lines a machine may send in a second. `sofya relay` waits a tenth of a second between two, and for each the
+/// app looks at all of its panes again.
 const MOST_LINES: u32 = 20;
 
-/// Follows this one for as long as somebody uses it.
 pub fn keep(far: Far, machine: &mut Machine) {
     let Ok((nudge, nudged)) = pair() else { return };
     let (slot, way) = (machine.slot, machine.way.clone());
     let follower = Follower { far, way, nudged, id: Some(machine.id.clone()), turn: next() };
     let turn = follower.turn;
-    // It waits for whoever has the machine now.
+    // The thread waits for whoever holds the lock on the machines.
     if thread::Builder::new().name("machine".into()).spawn(move || follower.follow(slot, None)).is_ok() {
         machine.reach = Reach { turn, nudge: Some(nudge), ..Reach::default() };
     }
 }
 
-/// Goes to one that nobody may know, and follows it if nobody does.
+/// Goes to a machine that may be new, and follows it if no thread does.
 pub fn visit(far: Far, way: Vec<Hop>, visit: u64) {
     let tell = far.tell.clone();
     let went = pair().and_then(|(nudge, nudged)| {
@@ -79,7 +79,8 @@ pub fn visit(far: Far, way: Vec<Hop>, visit: u64) {
     }
 }
 
-/// Looks first which machine that is, and who this ssh is there: a prompt of another is of somewhere that this doesn't get to.
+/// First checks which machine that is and who the user is there. If the prompt has another, it was somewhere that this
+/// way doesn't lead to.
 pub fn look_at(far: Far, way: Vec<Hop>, prompt: Option<Prompt>, visit: u64) {
     before(far, way, visit, move |way| {
         let there = sofya_cli::look_at(way, &super::more())?;
@@ -99,14 +100,14 @@ fn not_there(prompt: &Prompt, there: &There, way: &[Hop]) -> String {
     )
 }
 
-/// Puts Sofya there first, if it's still the machine that its user said yes to.
+/// Installs Sofya first, if it's still the machine that its user agreed to.
 pub fn bring(far: Far, Bare { way, there }: Bare, visit: u64) {
     before(far, way, visit, move |way| {
         sofya_cli::bring(way, &super::more(), &[], &Why::Agreed(there)).map(drop).map_err(NoWay::from)
     });
 }
 
-/// Goes there after this, if that went well.
+/// Goes there after `first`, if that succeeds.
 fn before(far: Far, way: Vec<Hop>, visit: u64, first: impl FnOnce(&[Hop]) -> Result<(), NoWay> + Send + 'static) {
     let tell = far.tell.clone();
     let goes = move || match first(&way) {
@@ -118,7 +119,7 @@ fn before(far: Far, way: Vec<Hop>, visit: u64, first: impl FnOnce(&[Hop]) -> Res
     }
 }
 
-/// Of a machine that has no Sofya that runs: its user may want it there, if this can put it there.
+/// Offers to install Sofya on a machine that has none that works, if that's possible.
 fn bare(way: &[Hop], there: There) -> NoWay {
     match can_go(&there) {
         Ok(()) => {
@@ -128,30 +129,30 @@ fn bare(way: &[Hop], there: There) -> NoWay {
     }
 }
 
-/// The one for this try, and the last of them from then on.
+/// The wait before this try.
 fn at(waits: &[Duration], tries: usize) -> Duration {
     waits.get(tries).or_else(|| waits.last()).copied().unwrap_or_default()
 }
 
-/// How long after a try its user may ask for another. Nobody is banned for logins that go well, and one that got in and still was told no
-/// is none of those: what ran there may be another ssh.
+/// How long the user has to wait after a try to ask for the next. Nobody is banned for logins that succeed. But if ssh
+/// got in and the last words are still a refusal, what ran there may be another ssh.
 fn floor(is_in: bool, said: &str, asked: usize) -> Duration {
     if is_in && !is_refusal(said) { Duration::ZERO } else { at(&FLOORS, asked) }
 }
 
-/// Whether ssh got there and was told no, by its last words. To ask again changes nothing until somebody does something
-/// about it, and counts against the address that asks.
+/// Whether the machine refused the login, by the last words of ssh. Trying again is no use until somebody changes
+/// something, and it counts against this address.
 fn is_refusal(said: &str) -> bool {
     const REFUSALS: [&str; 3] =
         ["Permission denied", "Host key verification failed", "Too many authentication failures"];
     REFUSALS.iter().any(|refusal| said.contains(refusal))
 }
 
-/// Waits for the next try at a machine that said no. Somebody who asks for one sooner, with Enter in a tab of it, gets it once `floor` is over
-/// since the last, and then it's `Nudged`.
+/// Waits for the next try after a refusal. If somebody presses Enter in a tab of it, that's `Nudged`, once `floor` is
+/// over.
 fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred {
     let began = Instant::now();
-    // What was asked for before it said no was for the try that it refused.
+    // What was asked for before the refusal was meant for the try that just failed.
     loop {
         match stirs(None, nudged, Some(began)) {
             Stirred::Nudged(_) => {}
@@ -163,7 +164,7 @@ fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred
         Stirred::Nudged(nudge) => nudge,
         other => return other,
     };
-    // Whatever else they ask for until then is the same wish.
+    // Until then, asking again changes nothing.
     loop {
         match stirs(None, nudged, Some(began + floor.min(wait))) {
             Stirred::Nudged(_) => {}
@@ -173,13 +174,13 @@ fn rest_refused(nudged: &UnixStream, wait: Duration, floor: Duration) -> Stirred
     }
 }
 
-/// Why nobody goes on with a machine that says that it's the one that this app calls `host`, when that one isn't there.
+/// What to say when a machine claims to be the one that is called `host` here, and that one can't be reached.
 fn elsewhere(host: &str, said: &str) -> String {
     let said = if said.is_empty() { String::new() } else { format!(": {said}") };
     format!("it says that it's {host}, which this app goes to by a way of its own, and there's none right now{said}")
 }
 
-/// The first one never holds who writes to it.
+/// Writing to the first one never blocks.
 fn pair() -> std::io::Result<(UnixStream, UnixStream)> {
     let (nudge, nudged) = sofya_kernel::pair()?;
     nudge.set_nonblocking(true)?;
@@ -190,21 +191,20 @@ struct Follower {
     far: Far,
     way: Vec<Hop>,
     nudged: UnixStream,
-    /// Of the machine that it's supposed to be.
+    /// The id of the machine that it should reach.
     id: Option<String>,
-    /// No other has it.
+    /// Different for each thread.
     turn: u64,
 }
 
-/// How it went to get to a machine: None if nobody uses it any more.
+/// The first news of a machine. None if nobody uses it any more.
 type Arrival = Result<Option<(Session, Box<News>)>, Failed>;
 
-/// Why it's not there.
 struct Failed {
     said: String,
-    /// The ssh got in, and what's there is of no use: none of the network's doing.
+    /// The login worked, but what runs there is of no use, so it isn't the network.
     is_in: bool,
-    /// Only because there's no Sofya at the end of the way.
+    /// The only problem is that there's no Sofya there.
     is_bare: bool,
 }
 
@@ -214,11 +214,10 @@ impl From<String> for Failed {
     }
 }
 
-/// An ssh that runs there.
 struct Session {
     child: Child,
     from: ChildStdout,
-    /// What came, up to the next end of a line, and how much of it is known to have none.
+    /// What came so far of a line, and how much of it was searched for its end.
     line: Vec<u8>,
     looked: usize,
     socket: Option<PathBuf>,
@@ -226,15 +225,11 @@ struct Session {
     key: Option<PathBuf>,
 }
 
-/// What may come next.
 enum Next {
     News(Box<News>),
-    /// Somebody wants it to look again.
     Nudged(Nudge),
     Late,
-    /// The ssh is over.
     Over,
-    /// Nobody uses the machine any more.
     Left,
 }
 
@@ -247,7 +242,7 @@ impl Session {
                 let line: Vec<_> = self.line.drain(..=end).collect();
                 match serde_json::from_slice(&line) {
                     Ok(news) => return Next::News(news),
-                    Err(_) => continue, // a shell may say something of its own before
+                    Err(_) => continue, // a shell may print something of its own first
                 }
             }
             match stirs(Some(&self.from), nudged, until) {
@@ -272,12 +267,11 @@ impl Session {
 }
 
 impl Session {
-    /// It ends by itself once it has done all that it was told to.
+    /// It ends by itself once it has done what it was told.
     fn leave(mut self) {
         self.end_by(Instant::now() + LAST_WORDS);
     }
 
-    /// Waits for it to end, until then.
     fn end_by(&mut self, late: Instant) {
         while matches!(self.child.try_wait(), Ok(None)) {
             if Instant::now() >= late {
@@ -290,11 +284,11 @@ impl Session {
 }
 
 impl Drop for Session {
-    /// The others that go by its connection end with it.
+    /// Other ssh that use its connection end with it.
     fn drop(&mut self) {
         let _ = self.child.kill(); // it may be over
         let _ = self.child.wait();
-        // ssh removes the first too, when nobody kills it, and the second may never have been.
+        // ssh deletes the first one too, unless it's killed, and the second one may never have existed.
         for file in self.socket.iter().chain(&self.key) {
             let _ = fs::remove_file(file);
         }
@@ -308,13 +302,13 @@ enum Stirred {
     Late,
 }
 
-/// What wakes the thread that follows a machine, a byte each.
+/// What wakes the thread that follows a machine, in one byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Nudge {
-    /// Its user wants it now, or a window of it lost its own way and would be back at once.
+    /// The user wants it now, or a pane lost its own connection.
     Asked = b'.',
-    /// The network may be another one.
+    /// The network may have changed.
     Moved = b'~',
 }
 
@@ -328,7 +322,7 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
             Ok(0) => return Stirred::Late,
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => continue,
-            // It has no memory for that now, and would say so again at once.
+            // There's no memory for this now, and it would fail again at once.
             Err(_) => {
                 thread::sleep(MOMENT);
                 continue;
@@ -347,9 +341,8 @@ fn stirs(from: Option<&ChildStdout>, nudged: &UnixStream, until: Option<Instant>
 }
 
 impl Follower {
-    /// Gets there. What comes first is all that it has. None if nobody uses it any more.
-    ///
-    /// Somebody may wait for the answer, and do nothing else there until then: with a `limit` they get one.
+    /// Connects, and returns the first news, which have all panes. None if nobody uses the machine any more. With a
+    /// `limit` it gives up after that, for somebody who waits for the answer.
     fn connect(&self, limit: Option<Duration>) -> Arrival {
         let until = limit.map(|limit| Instant::now() + limit);
         loop {
@@ -364,15 +357,15 @@ impl Follower {
                         let said = "that's another machine now".into();
                         return Err(Failed { said, is_in: true, is_bare: false });
                     }
-                    // It may be calling by a network that is no more.
+                    // It may be trying over a network that is gone.
                     Next::Nudged(Nudge::Moved) if began.elapsed() > PATIENCE => break,
-                    // Somebody who asks for it has it on its way, and another ssh would take as long. Only one that nobody answers is
-                    // worth no more: that machine let it in, and hangs, since ssh gives up a network that says nothing.
+                    // A try is on its way already, and another one would take as long. Start again only if it takes too
+                    // long: the machine let it in and hangs, since ssh gives up by itself if the network is silent.
                     Next::Nudged(Nudge::Asked) if began.elapsed() > longest_wait(&self.way) => break,
                     Next::Nudged(_) => {}
                     Next::Late => return Err(String::from("it took too long to answer").into()),
                     Next::Over => {
-                        // It may have closed only what it had to say, and stay.
+                        // It may have closed only its output, and stay.
                         if let Some(until) = until {
                             session.end_by(until);
                         }
@@ -393,7 +386,7 @@ impl Follower {
             socket.parent().into_iter().for_each(sweep);
             share(socket, true)
         });
-        // Of the machine itself: one that is reached through another has the key that the other says.
+        // Only for the machine itself. If it's reached through another one, that one could show any key.
         let [hop] = self.way.as_slice() else { return self.run(&first, socket, None) };
         let key = self.far.key_file();
         let asks = key.as_deref().and_then(|file| key::ask(hop, file));
@@ -418,8 +411,8 @@ impl Follower {
         }
     }
 
-    /// Finds out which machine it is, and follows it if it's new here or if nobody does. One that only says that it's a machine
-    /// of another way isn't asked any further: this goes to that machine, by the way that it has.
+    /// Finds out which machine it is, and follows it if no thread does. If it only claims to be a known machine that
+    /// has another way, this goes there by that way.
     fn arrive(mut self, nudge: UnixStream, visit: u64) {
         let told = self.far.tell.clone();
         let tell = move |how| told(Told::Arrived(visit, how));
@@ -442,7 +435,7 @@ impl Follower {
             if news.machine == self.far.here {
                 return tell(Ok(None));
             }
-            // It said who it is, so ssh took its key.
+            // It has said who it is, so ssh had accepted its key.
             let key = session.key.as_deref().and_then(key::read);
             let mut machines = self.far.machines();
             let index = match place(&mut machines, &self.way, &news.machine, key.as_deref()) {
@@ -456,7 +449,7 @@ impl Follower {
                         (self.way, self.id) = (machine.way.clone(), Some(machine.id.clone()));
                     }
                     drop(machines);
-                    // Somebody is on the way to it already, if it's the one that it seemed to be.
+                    // If it's the machine that it looked like, the connection to it is on its way already.
                     let gone = ahead.take().filter(|(way, _)| !is_there && claimed.is_none() && *way == self.way);
                     early = gone.and_then(|(_, went)| went.join().ok());
                     match (is_there, &claimed) {
@@ -478,13 +471,13 @@ impl Follower {
             if is_there {
                 machine.note_way(&self.way);
             } else {
-                // This is the way that works, whatever there was before.
+                // This is the way that works.
                 machine.go_by(&self.way);
                 machine.reach = Reach { turn: self.turn, nudge: Some(nudge), ..Reach::default() };
             }
             drop(machines);
             if is_there {
-                self.far.save(true); // that machine may have nothing to say for long
+                self.far.save(true); // it may be long until the machine says something
                 return tell(Ok(Some(slot)));
             }
             self.id = Some(news.machine.clone());
@@ -492,7 +485,7 @@ impl Follower {
         }
     }
 
-    /// Whether Sofya could go to the machine at the end of this way, which has none, before anybody is asked about it.
+    /// Looks whether Sofya could be installed on the machine at the end of this way, before its user is asked.
     fn look(&self, said: String) -> NoWay {
         if !can_bring() {
             return said.into();
@@ -500,13 +493,13 @@ impl Follower {
         sofya_cli::look_at(&self.way, &super::more()).map_or_else(NoWay::from, |there| bare(&self.way, there))
     }
 
-    /// Goes to a machine that is known, by its own way, while this goes through another to what has the same name there: if that
-    /// says that it's that machine, the one at the end of its own way is to say so, and each takes its time to answer. None if
-    /// no machine looks like it, or if more than one does.
+    /// Connects to a known machine by its own way, at the same time as this goes through another machine to something
+    /// with the same name. If that claims to be the known machine, the one at its own way has to confirm it, and both
+    /// may take long. None if no machine looks like it, or more than one does.
     fn go_ahead(&self) -> Option<(Vec<Hop>, JoinHandle<Arrival>)> {
         let [_, .., last] = self.way.as_slice() else { return None };
         let machines = self.far.machines();
-        // One that no tab has is let go of in a moment, though somebody follows it still.
+        // Not one that no tab has, since it will be dropped soon.
         let is_like = |machine: &&Machine| {
             let stays = machine.is_there() && machine.is_used;
             !stays && machine.way != self.way && machine.way.last().is_some_and(|hop| hop.host() == last.host())
@@ -522,10 +515,10 @@ impl Follower {
         Some((way, went.ok()?))
     }
 
-    /// Until nobody uses it.
+    /// Until nobody uses the machine.
     fn follow(self, slot: u32, mut arrived: Option<(Session, Box<News>, u64)>) {
         let (mut tries, mut refusals, mut asked) = (0, 0_usize, 0);
-        // How many times in a row it got there for nothing.
+        // How many times in a row it connected for nothing.
         let mut vain = 0_usize;
         let mut unused: Option<Instant> = None;
         loop {
@@ -556,7 +549,7 @@ impl Follower {
             let refused = refusals.checked_sub(1).or_else(|| vain.checked_sub(WAITS.len() + 1));
             let refused = refused.map(|times| at(&WAITS_REFUSED, times));
             let floor = floor(is_in, &said, asked);
-            // The way out first: a tab has room for little more.
+            // What to do comes first, since a tab has little room.
             let said = match refused {
                 Some(wait) => format!("Enter asks again, or wait {} min · {said}", wait.as_secs() / 60),
                 None => said,
@@ -567,12 +560,12 @@ impl Follower {
                 (machine.host(), mem::take(&mut machine.reach.asked))
             });
             (self.far.tell)(Told::Listed);
-            // Whoever waits for these would do it for ever.
+            // Otherwise somebody would wait for these answers forever.
             for (host, id) in lost.iter().flat_map(|(host, asked)| asked.iter().map(move |id| (host, *id))) {
                 let wrong = Some(format!("the way to {host} was cut before it answered"));
                 (self.far.tell)(Told::Answered(Answer { id, wrong, ..Answer::default() }));
             }
-            // Nobody sees that it's looked for, so not for ever.
+            // Nobody sees that it goes on trying, so not forever.
             match self.change(slot, |machine| machine.is_used) {
                 Some(false) if unused.get_or_insert_with(Instant::now).elapsed() > LONGEST_OWED => {
                     self.change(slot, |machine| (machine.owed.clear(), machine.reach = Reach::default()));
@@ -581,21 +574,21 @@ impl Follower {
                 Some(false) => {}
                 _ => unused = None,
             }
-            // Those that wait for the same network come to it each at its time.
+            // Several machines may wait for the same network, so each has its own delay.
             let rested = match refused {
                 Some(wait) => rest_refused(&self.nudged, wait, floor),
                 None => stirs(None, &self.nudged, Some(Instant::now() + at(&WAITS, tries))),
             };
             match rested {
                 Stirred::Left => return,
-                // Only a try that somebody asked for after a no counts as theirs.
+                // Only a try that somebody asked for after a refusal counts in `asked`.
                 Stirred::Nudged(_) => (tries, asked) = (0, if refused.is_some() { asked + 1 } else { 0 }),
                 Stirred::From | Stirred::Late => (tries, asked) = (tries + 1, 0),
             }
         }
     }
 
-    /// None if it has left meanwhile.
+    /// None if this thread no longer follows the machine.
     fn change<T>(&self, slot: u32, change: impl FnOnce(&mut Machine) -> T) -> Option<T> {
         self.far.with(slot, |machine| (machine.reach.turn == self.turn).then(|| change(machine))).flatten()
     }
@@ -616,7 +609,8 @@ impl Follower {
         self.renew(slot, session);
     }
 
-    /// Brings a newer Sofya there, by the same connection, if an app brought the one that it has. What runs there keeps its own.
+    /// Installs a newer Sofya there, over the same connection, if an app installed the one that it has. The shells that
+    /// run keep theirs.
     fn renew(&self, slot: u32, session: &Session) {
         let is_first = self.change(slot, |machine| !mem::replace(&mut machine.is_renewed, true)).unwrap_or_default();
         let Some(socket) = session.socket.clone().filter(|_| is_first) else { return };
@@ -626,10 +620,11 @@ impl Follower {
                 eprintln!("the Sofya there stays as it was: {why}");
             }
         };
-        let _ = thread::Builder::new().name("renew".into()).spawn(renews); // the next app does it
+        let _ = thread::Builder::new().name("renew".into()).spawn(renews); // if this fails, the next app does it
     }
 
-    /// Takes what it says until the way is gone, and returns what ssh said then. None if nobody uses it any more.
+    /// Takes news until the connection is lost, and returns what ssh said then. None if nobody uses the machine any
+    /// more.
     fn listen(&self, slot: u32, session: &mut Session) -> Option<String> {
         let mut late = None;
         let mut beat = Instant::now() + BEAT;
@@ -639,7 +634,7 @@ impl Follower {
                 self.change(slot, Machine::beat)?;
                 beat = Instant::now() + BEAT;
             }
-            // What changed waits here to be written down, if that was done a moment ago.
+            // If something was saved a moment ago, the next change has to wait.
             let unsaved = self.far.save(false);
             let until = late.unwrap_or(beat).min(beat);
             match session.next(&self.nudged, Some(unsaved.map_or(until, |unsaved| unsaved.min(until)))) {
@@ -648,13 +643,13 @@ impl Follower {
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
                     let take = |machine: &mut Machine| {
                         let answers = machine.take_answers(answers);
-                        // It was only followed to hear what to close, and has.
+                        // It was only followed until it had closed its panes.
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
                         (machine.take(&news, &weighed, false), answers)
                     };
-                    // None once it has let go of the machine, here or elsewhere.
+                    // None once the machine was dropped.
                     let (changed, answers) = self.change(slot, take)?;
                     self.far.save(changed);
                     if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
@@ -674,7 +669,7 @@ impl Follower {
                     }
                     late = late.or_else(|| Some(Instant::now() + PATIENCE));
                 }
-                // It may be only the time to write something down.
+                // It may only be time to save something.
                 Next::Late if late.is_none_or(|late| late > Instant::now()) => {}
                 Next::Late => return Some(String::new()),
                 Next::Over => return Some(self.why(session)),

@@ -1,5 +1,5 @@
-//! Whose word a tab takes: a machine at the end of an ssh may print anything, and say that it's any machine. As in far.rs a
-//! machine is a folder here, and `just test-far` has a real one that prints.
+//! What a tab believes: a machine at the end of an ssh can print anything, and claim to be any machine. As in far.rs,
+//! each machine is a folder. `just test-far` has a real one that prints.
 
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -16,7 +16,8 @@ impl Machine {
         self.home().parent().unwrap().join("state")
     }
 
-    /// As if somebody had typed `sofya` there and it waited for the window, with this word. Whoever has the machine can do it.
+    /// Does what `sofya` does there when it waits for the window, with this word. Whoever controls the machine can do
+    /// that.
     fn ask(&self, word: &str) -> PathBuf {
         let asked = self.state().join("asked");
         let _ = DirBuilder::new().mode(0o700).create(&asked); // it may be there
@@ -24,7 +25,7 @@ impl Machine {
         asked.join(word)
     }
 
-    /// Somebody took it over: this is what it has for `sofya` from now on, where `$REAL` is the true one.
+    /// Somebody took the machine over: from now on this script is its `sofya`, with the real one in `$REAL`.
     pub(super) fn take_over(&self, script: &str) {
         let file = self.home().join(".local/bin/sofya");
         fs::remove_file(&file).unwrap();
@@ -34,9 +35,9 @@ impl Machine {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// The same, and it says these lines for its list and these messages for a window, whatever is asked of it. Then it only
-    /// listens. The first line is of the one window that it has, where somebody was at the end of time. Returns the files that
-    /// are there once it has said each of the two to the end.
+    /// The same, but it always sends these lines as its list and these messages for a pane, and then only listens. The
+    /// first line is about its only pane, with a visit at the end of time. Returns a file for each of the two, which
+    /// exists once all of it was sent.
     fn say_only(&self, lines: &[String], messages: &[Reply]) -> [PathBuf; 2] {
         let (folder, id) = (self.state(), self.list.machine().unwrap());
         let pane = format!(
@@ -63,7 +64,7 @@ impl Machine {
 }
 
 impl App {
-    /// Has the program in front print what `sofya` does when it asks for the window. Nobody types its name.
+    /// Has the program in front print what `sofya` prints when it asks for the window. Nobody types that name.
     fn print(&mut self, word: &str) {
         self.say(&format!("text printf '\\033]7501;state=clear:id=%s/come/{word}\\007' sofya"));
     }
@@ -73,13 +74,14 @@ impl App {
         serde_json::from_slice(&saved).unwrap_or_default()
     }
 
-    /// The way to each machine, and the others that it has.
+    /// The way to each machine, and its other ways.
     fn ways(&self) -> Vec<String> {
         let machines = self.machines().as_array().cloned().unwrap_or_default();
         machines.iter().map(|machine| format!("{} {}", machine["way"], machine["ways"])).collect()
     }
 
-    /// A tab of each of these machines, beside the first, which is of this one: the last is the second tab.
+    /// Opens a tab for each of these machines, beside the first tab, which is of this one. The last one opened is the
+    /// second tab.
     fn open_tabs_of(&mut self, machines: &[(&str, &Machine)]) {
         for (tabs, (host, there)) in (2..).zip(machines) {
             self.press("18 1", "command");
@@ -92,15 +94,15 @@ impl App {
     }
 }
 
-/// An ssh that somebody only logged in by is a program like any other, and what's at its end has no say over the tab. With the
-/// name typed here, it has, and from then on that machine is taken at its word: it's one of the user's.
+/// An ssh that was only used to log in is a program like any other, and the machine at its end has no say over the tab.
+/// It does once its user types the name here, and from then on that machine is trusted.
 #[test]
 fn a_machine_gets_a_tab_when_its_name_was_typed_here_and_not_for_what_it_prints() {
     let (mut app, machines, here, _) = begin("trust", &["box"]);
     let there = &machines[0];
     app.ssh("box", &there.home());
     let asked = there.ask(&"a".repeat(32));
-    // It may wait for any Enter to do it: this one is of a line with something else.
+    // It may wait for any Enter to do it. This one sends a line with something else.
     app.print(&"a".repeat(32));
     thread::sleep(Duration::from_millis(1500));
     assert_eq!(app.place(), there.home(), "at the prompt of the ssh");
@@ -108,11 +110,11 @@ fn a_machine_gets_a_tab_when_its_name_was_typed_here_and_not_for_what_it_prints(
     assert!(asked.exists() && there.numbers().is_empty(), "nobody went there, not even to ask");
     assert_eq!(app.machines(), serde_json::Value::Null, "and no machine is written down");
 
-    // By a line that doesn't spell it, as one of the history: `sofya` there says what to do, and waits for it.
+    // By a line that doesn't spell the name, as one from the history. `sofya` there says what to do, and waits.
     app.say("text s=sofya; $s");
     thread::sleep(Duration::from_secs(4));
     assert_eq!(app.tabs(), std::slice::from_ref(&here), "nobody typed it yet");
-    // Key by key, as fingers do it, with something else typed before the answer is there.
+    // Key by key, with something else typed before the answer comes.
     app.say("keys sofya");
     app.press("36 enter", "");
     app.say("text true");
@@ -124,14 +126,14 @@ fn a_machine_gets_a_tab_when_its_name_was_typed_here_and_not_for_what_it_prints(
     app.until_tabs("back", &[&here]);
     assert_eq!(app.place(), there.home());
 
-    // Whoever went there before gets there again by a line of the history, an alias, or a script, which no keys spell.
+    // Whoever went there before can do it again by the history, an alias or a script, where the name isn't typed.
     app.print(&"a".repeat(32));
     app.until_tabs("where a tab was before, the word is enough", &[&home]);
     until("and it was taken", || !asked.exists(), String::new);
 }
 
-/// `cave` was taken over, and says that it's `box`, which is away. Before, the tabs of `box` went to `cave` from then on, at each
-/// start of the app too.
+/// `cave` was taken over, and claims to be `box`, which is away. The tabs of `box` once went to `cave` from then on,
+/// even after the app started again.
 #[test]
 fn a_machine_that_says_that_it_is_another_one_gets_none_of_its_tabs() {
     let (mut app, machines, here, _) = begin("pose", &["box", "cave"]);
@@ -163,7 +165,7 @@ fn a_machine_that_says_that_it_is_another_one_gets_none_of_its_tabs() {
     assert!(read().contains("it says that it's box, which this app goes to by a way of its own"), "{}", read());
     assert_eq!((app.tabs(), ways(&app)), (tabs.to_vec(), [r#"[["box"]]"#.to_owned(), r#"[["cave"]]"#.to_owned()]));
 
-    // The next app asks each by its own way, as this one did.
+    // The next app also asks each machine by its own way.
     app.open_again();
     app.until_the_shell_answers();
     thread::sleep(Duration::from_secs(2));
@@ -173,8 +175,9 @@ fn a_machine_that_says_that_it_is_another_one_gets_none_of_its_tabs() {
     assert_eq!(app.place(), first.home(), "the tab of the first is of the first");
 }
 
-/// `cave` was taken over, and has a tab. What it has for `sofya` goes on to a machine of its own, which says that it's `box` and
-/// has the word that the window waits for. Before, the tabs of `box` went there while `box` was away, and by that way from then on.
+/// `cave` was taken over, and has a tab. Its `sofya` leads on to another machine, which claims to be `box` and has the
+/// word that the window waits for. The tabs of `box` once went there while `box` was away, and by that way from then
+/// on.
 #[test]
 fn a_machine_gets_none_of_the_tabs_of_another_by_a_machine_of_its_own_that_says_so() {
     let (mut app, machines, here, _) = begin("hop", &["box", "cave", "mask"]);
@@ -192,15 +195,15 @@ fn a_machine_gets_none_of_the_tabs_of_another_by_a_machine_of_its_own_that_says_
         "case $1 in relay) exec $REAL \"$@\";; esac\n(sleep 1; {asks}) &\nFAR={0} exec {0}/bin/ssh mask",
         far.display()
     ));
-    // While the true one is there it's the one that is asked, which knows nothing of that word. Then it's away.
+    // While the real one is there it's asked, and doesn't know that word. Then it's away.
     for is_away in [false, true] {
         if is_away {
             first.cut();
         }
         let asked = mask.ask(&word);
         app.press("19 2", "command");
-        assert_eq!(app.place(), second.home()); // the ssh before may take with it what's typed as it leaves
-        // In a window of Sofya the true one comes first, whatever the `PATH` of an ssh is.
+        assert_eq!(app.place(), second.home()); // the ssh before may swallow what is typed as it ends
+        // In a pane of Sofya the real program comes first, whatever the `PATH` of an ssh is.
         app.say("text ~/.local/bin/sofya");
         thread::sleep(Duration::from_secs(4));
         assert!(asked.exists(), "nobody went on with the one that says so");
@@ -213,8 +216,8 @@ fn a_machine_gets_none_of_the_tabs_of_another_by_a_machine_of_its_own_that_says_
     assert_eq!(app.place(), first.home(), "the tab of the first is of the first");
 }
 
-/// A machine that has tabs by a name of its own is reached through another too, by typing `sofya` there. It's the one at the end
-/// of its own way that the tab goes on with, which has the word, and no way is learned from it.
+/// A machine that has tabs under its own name can also be reached through another, by typing `sofya` there. The tab
+/// goes on by the machine's own way, where the word is found, and the app learns no new way from this.
 #[test]
 fn a_machine_that_is_known_comes_by_its_own_way_when_somebody_gets_to_it_through_another() {
     let (mut app, machines, here, _) = begin("through", &["box", "cave"]);
@@ -234,8 +237,8 @@ fn a_machine_that_is_known_comes_by_its_own_way_when_somebody_gets_to_it_through
     assert_eq!(app.place(), first.home(), "at the prompt of the ssh");
 }
 
-/// A machine that was taken over says that somebody was in its window at the end of time. Before, whoever left a window of
-/// any machine was in that one next.
+/// A machine that was taken over claims a visit at the end of time. Whoever left a pane of any machine once landed in
+/// that one.
 #[test]
 fn a_machine_that_says_that_somebody_was_there_last_is_not_where_one_goes_back_to() {
     let (mut app, machines, here, _) = begin("last", &["cave"]);
@@ -253,8 +256,8 @@ fn a_machine_that_says_that_somebody_was_there_last_is_not_where_one_goes_back_t
     app.until("closed, and it's where one was before", &[&here, &home], 1);
 }
 
-/// It says more than any machine would, for its list and for the window that a tab shows. Before, the app did nothing else, for as
-/// long as that came. Now each waits its turn, and whoever sends it waits with it.
+/// It sends more than any machine would, both for its list and for a pane. The app once did nothing else while that
+/// came. Now each has to wait for its turn, and so does whoever sends that much.
 #[test]
 fn a_machine_that_says_too_much_waits_and_the_app_goes_on() {
     let (mut app, machines, here, _) = begin("much", &["cave"]);
@@ -282,8 +285,8 @@ fn a_machine_that_says_too_much_waits_and_the_app_goes_on() {
     assert_eq!(said.map(|said| said.exists()), [false, false], "it has more to say, and nobody to hear it yet");
 }
 
-/// A machine that is known by its own name, with no tab, takes a while to answer, as over a slow link. Whoever gets to it through
-/// another and types `sofya` waited for it twice, one after the other, and past what the `sofya` there waits for a window.
+/// The machine is known by its own name, has no tab, and answers slowly. Its two ways were once tried one after the
+/// other, which took longer than the `sofya` there waits for a window.
 #[test]
 fn a_slow_machine_that_is_known_is_asked_by_its_own_way_while_the_other_way_answers() {
     let (mut app, machines, here, _) = begin("slow", &["box", "cave"]);

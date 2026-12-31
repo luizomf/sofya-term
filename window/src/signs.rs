@@ -1,6 +1,6 @@
-//! What tells how a window is, at a glance: one sign for each state, the same in the panel, on a tab and in the row of windows.
-//! They're drawn here, as wide as each other, so that none depends on a font and nothing moves from one to the next. Each has a
-//! shape of its own too, for whoever can't tell the colors apart.
+//! The sign for each state of a pane, the same in the panel, on a tab and in the row of panes. They're drawn here, all
+//! of one width, so that they don't depend on a font and nothing moves when one changes. Each also has its own shape,
+//! for people who can't tell the colors apart.
 
 use std::{
     f32::consts::TAU,
@@ -18,33 +18,32 @@ use crate::{
     system,
 };
 
-/// The box that each is drawn in, in units of its own.
+/// The size of the box that each is drawn in, in units of its own.
 const BOX: f32 = 14.0;
-/// How many places the gap of the ring goes through in a turn, and how long it stays in each.
+/// In how many steps the gap goes around the ring, and how long each takes.
 const STEPS: u16 = 12;
 const PACE: Duration = Duration::from_millis(125);
-/// How much of the ring there is where its gap is.
+/// How strong the ring is where its gap is.
 const GAP: f32 = 0.28;
-/// How many times as light as what's around it a sign with a color is at least, or as dark.
+/// The least contrast between a colored sign and what is around it.
 const STANDS_OUT: f32 = 3.0;
 
-/// How a window is. Of two, what shows is the greater: what its user has more to do about.
+/// The state of a pane, from the least to the most urgent. If several apply, the last one shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
     Asleep,
-    /// It printed something since somebody was there.
+    /// Something was printed since somebody was there.
     Printed,
-    /// Its agent does.
+    /// Its agent works.
     Works,
     Rang,
-    /// Its agent did, and nobody has seen it yet.
+    /// Its agent has answered, and nobody has seen that yet.
     Answered,
     /// Its agent waits for its user.
     Needs,
 }
 
 impl State {
-    /// Whether it's for its user to do something about.
     pub fn calls(self) -> bool {
         self >= Self::Rang
     }
@@ -61,16 +60,14 @@ impl State {
     }
 }
 
-/// All of them, in one size.
 pub struct Signs {
     side: u16,
-    /// Each time that the gap of the ring is somewhere else, beside each other.
+    /// The ring with its gap in each place, side by side.
     ring: Arc<Image>,
     others: [Arc<Image>; 5],
 }
 
 impl Signs {
-    /// `side` is in pixels.
     pub fn new(side: u16) -> Self {
         let one = |ink: fn([f32; 2]) -> f32| Arc::new(draw(side, 1, |_, at, scale| cover(ink(at), scale)));
         let turned = |step: u16, at, scale| ring(at, f32::from(step) / f32::from(STEPS), scale);
@@ -82,7 +79,6 @@ impl Signs {
         self.side
     }
 
-    /// With its upper left corner there.
     pub fn mark(&self, state: State, at: [i32; 2]) -> Mark {
         let [moon, plus, bell, check, dot] = &self.others;
         let (image, from) = match state {
@@ -98,7 +94,7 @@ impl Signs {
         Mark { at, size: [self.side; 2], color: state.color(), image }
     }
 
-    /// Turns the rings among these to where they are by now. False if there's none that turns.
+    /// Turns the rings among these to where they are now. False if there are none.
     pub fn turn(&self, marks: &mut [Mark]) -> bool {
         self.turn_to(step(), marks)
     }
@@ -113,10 +109,10 @@ impl Signs {
     }
 }
 
-/// Since when they all turn, together.
+/// All rings turn together, from this moment.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// None while they stand still, for whoever asked the system for less motion.
+/// None if the user asked the system for less motion.
 fn step() -> Option<u16> {
     (!system::is_still()).then(|| {
         let steps = START.elapsed().as_millis() / PACE.as_millis();
@@ -124,13 +120,13 @@ fn step() -> Option<u16> {
     })
 }
 
-/// When a ring is to be painted again, if nothing else has the window painted before that: it turns with whatever does, and a
-/// program that draws all the time makes it cost nothing.
+/// When to paint a ring again, if nothing else paints the window before that. While a program draws all the time, the
+/// ring costs nothing.
 pub fn next_turn() -> Instant {
     Instant::now() + PACE
 }
 
-/// So many pictures beside each other. `ink` says how much there is at a point of one.
+/// Draws this many pictures side by side. `ink` tells how much ink is at a point of one.
 fn draw(side: u16, count: u16, ink: impl Fn(u16, [f32; 2], f32) -> f32) -> Image {
     let scale = f32::from(side) / BOX;
     let pixel = |x: u16, y: u16| {
@@ -143,12 +139,12 @@ fn draw(side: u16, count: u16, ink: impl Fn(u16, [f32; 2], f32) -> f32) -> Image
     Image { offset: [0, 0], size: [side * count, side], colored: false, pixels }
 }
 
-/// How much of a pixel a shape covers, that's so far from its middle. It's less than nothing inside.
+/// How much of a pixel is covered by a shape whose edge is this `far`. Inside of the shape that's negative.
 fn cover(far: f32, scale: f32) -> f32 {
     far.mul_add(-scale, 0.5).clamp(0.0, 1.0)
 }
 
-/// How far a point is from a line between two others.
+/// The distance of a point to a line between two others.
 pub fn from_line([x, y]: [f32; 2], [from, to]: [[f32; 2]; 2]) -> f32 {
     let [across, down] = [to[0] - from[0], to[1] - from[1]];
     let along = (x - from[0]).mul_add(across, (y - from[1]) * down) / across.mul_add(across, down * down);
@@ -173,7 +169,6 @@ fn plus(at: [f32; 2]) -> f32 {
     from_line(at, [[7.0, 3.6], [7.0, 10.4]]).min(from_line(at, [[3.6, 7.0], [10.4, 7.0]])) - 0.95
 }
 
-/// What's left of one round thing behind another.
 fn moon(at: [f32; 2]) -> f32 {
     (from_point(at, [6.7, 7.3]) - 4.7).max(4.1 - from_point(at, [9.0, 5.0]))
 }
@@ -188,9 +183,9 @@ fn bell(at: [f32; 2]) -> f32 {
     [dome, body, brim, clapper, knob].into_iter().fold(f32::INFINITY, f32::min)
 }
 
-/// With its gap so much of a turn from the top.
+/// A ring with its gap at this part of a turn from the top.
 fn ring(at: [f32; 2], turn: f32, scale: f32) -> f32 {
-    // From the middle to the middle of its line, half of how thick that is, and how much of it there is.
+    // The radius of the ring, half of its thickness, and how much of it there is.
     const FAR: f32 = 4.7;
     const THICK: f32 = 1.05;
     const WHOLE: f32 = 0.7;
@@ -211,7 +206,7 @@ mod tests {
 
     const ALL: [State; 6] = [State::Asleep, State::Printed, State::Works, State::Rang, State::Answered, State::Needs];
 
-    /// The one of a sign, in the size of a Retina display.
+    /// The pixels of a sign, in the size for a Retina display.
     fn drawn(signs: &Signs, state: State) -> Vec<u8> {
         let Part { image, from } = signs.mark(state, [0, 0]).image.unwrap();
         let [side, wide] = [signs.side(), image.size[0]].map(usize::from);
@@ -219,7 +214,7 @@ mod tests {
         rows.flat_map(|row| row[from[0].into()..][..side].to_vec()).collect()
     }
 
-    /// Or a name would move when the state of its window does, and who can't tell the colors apart would see one sign.
+    /// Otherwise a name would move when the state changes, or two states would look the same without colors.
     #[test]
     fn signs_have_one_size_and_no_two_have_one_shape() {
         let signs = Signs::new(28);

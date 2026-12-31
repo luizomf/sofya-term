@@ -1,5 +1,5 @@
-//! What there is to click in the rows of tabs and of windows, kept still for whoever is about to click: what
-//! comes or goes by itself waits until the mouse does.
+//! Keeps the rows of tabs and of panes still while somebody may be about to click: what changes by itself waits until
+//! the mouse rests.
 
 use std::{
     mem,
@@ -8,37 +8,35 @@ use std::{
 
 use crate::signs::State;
 
-/// After the mouse moved, how long its user may be on the way to something.
+/// How long after the mouse moved somebody may still be on their way to something.
 const MOVING: Duration = Duration::from_millis(300);
-/// The same, once it's on one of the rows.
+/// The same, once the mouse is on one of the rows.
 const CHOOSING: Duration = Duration::from_secs(2);
 
-/// Something to click.
+/// A tab or a pane in its row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Target {
-    /// No other ever has it.
+    /// Never used again.
     pub id: u64,
     pub text: String,
-    /// Nothing moves when it's another.
+    /// Nothing moves when only this changes.
     pub state: Option<State>,
     pub asleep: bool,
 }
 
-/// The targets of both rows, and which of them are in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rows {
     pub tabs: Vec<Target>,
     pub tab: u64,
-    /// The one of the tab in front, by its name. Empty if nobody gave one.
+    /// The name of the session in front. Empty if it has none.
     pub session: String,
-    /// Those of the tab in front. None if that is plain, and then there's no row for them.
+    /// The panes of the tab in front. None if that is plain, and has no row for them.
     pub windows: Vec<Target>,
     pub window: u64,
 }
 
 impl Rows {
-    /// Whether each is where it was. A window has as much room as its name takes, and a tab as
-    /// much as the others.
+    /// Whether nothing moved. A pane is as wide as its name, but all tabs have the same width.
     fn has_same_places(&self, other: &Self) -> bool {
         let tabs = |rows: &Self| rows.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
         let window = |window: &Target| (window.id, window.text.clone());
@@ -46,7 +44,7 @@ impl Rows {
         tabs(self) == tabs(other) && windows(self) == windows(other)
     }
 
-    /// Takes what doesn't move anything.
+    /// Takes the changes that move nothing.
     fn renew(&mut self, new: &Self) {
         for old in &mut self.tabs {
             if let Some(new) = new.tabs.iter().find(|new| new.id == old.id) {
@@ -71,9 +69,9 @@ impl Rows {
 #[derive(Debug, Default)]
 pub struct Still {
     shown: Rows,
-    /// What they will be.
+    /// What waits to be shown.
     next: Option<Rows>,
-    /// Until when they stay as they are.
+    /// Until when nothing may move.
     until: Option<Instant>,
 }
 
@@ -83,7 +81,7 @@ impl Still {
         &self.shown
     }
 
-    /// `asked` tells whether its user did this, and expects to see it.
+    /// `asked` tells whether the user did this and expects to see it at once.
     pub fn set(&mut self, rows: Rows, asked: bool, now: Instant) {
         self.next = None;
         if asked || self.shown.has_same_places(&rows) || self.until.is_none_or(|until| until <= now) {
@@ -94,12 +92,12 @@ impl Still {
         }
     }
 
-    /// The mouse did, and is on one of the rows or not.
+    /// The mouse moved. `on_row` tells whether it's on one of the rows.
     pub fn moved(&mut self, on_row: bool, now: Instant) {
         self.until = Some(now + if on_row { CHOOSING } else { MOVING });
     }
 
-    /// Changes what waited, if it's time. False if there's nothing to change.
+    /// Shows what waited, if it's time. False if nothing changes.
     pub fn settle(&mut self, now: Instant) -> bool {
         let next = if self.due().is_some_and(|due| due <= now) { self.next.take() } else { None };
         let settles = next.is_some();
@@ -107,7 +105,7 @@ impl Still {
         settles
     }
 
-    /// When there's something to change.
+    /// When something that waits is due.
     pub fn due(&self) -> Option<Instant> {
         self.next.as_ref().and(self.until)
     }

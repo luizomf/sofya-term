@@ -1,5 +1,5 @@
-//! What comes late, when its user went on with something else: the line that they're in the middle of ends where it began.
-//! `text` types a line and Enter, and `keys` only the beginning of one.
+//! A tab or a question that comes late, when its user already does something else, doesn't take the line that they're
+//! typing. `text` types a line and Enter, and `keys` only the beginning of a line.
 
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -9,10 +9,10 @@ use super::{
     *,
 };
 
-/// The two parts of a line that says in which window it ran, in a file where that is.
+/// The two halves of a line that writes down in which pane it ran, in the folder of its shell.
 const LINE: [&str; 2] = ["echo $SOFYA_", "PANE >> ran"];
 
-/// The way of the orders to the machines, which says nothing until this goes.
+/// The connections for orders to the machines, which are silent until this goes.
 pub struct Held(Vec<Pid>);
 
 impl Held {
@@ -31,13 +31,12 @@ impl Held {
         Self(held)
     }
 
-    /// Whether the ssh that they came by have ended.
+    /// Whether the ssh processes of these connections have ended.
     fn is_cut_off(&self, app: &App) -> bool {
         let below = below(app.process.id());
         self.0.iter().all(|process| !below.contains(&process.as_raw_nonzero().get().cast_unsigned()))
     }
 
-    /// The way is gone, and not only silent.
     pub(super) fn end(self) {
         for process in &self.0 {
             kill_process(*process, Signal::KILL).unwrap();
@@ -53,17 +52,18 @@ impl Drop for Held {
     }
 }
 
-/// For a shell, which leaves if the folder goes first, or it would wait for as long as the machine is on.
+/// What makes a shell wait for this file. It also stops when the folder is gone, or it would wait for as long as the
+/// machine is on.
 pub fn until_there_is(file: &Path) -> String {
     let folder = file.parent().unwrap().display();
     format!("until [ -e {} ]; do [ -d {folder} ] || exit; sleep 0.05; done", file.display())
 }
 
-/// Each `sofya` that a machine begins from now on waits until this goes.
+/// Makes each `sofya` that a machine begins from now on wait until this goes.
 pub struct Gate([PathBuf; 2]);
 
 impl Gate {
-    /// Only for those with this word among theirs.
+    /// Only for those with this word among their arguments.
     pub(super) fn new(app: &App, there: &Machine, word: &str) -> Self {
         let files = ["asked-for", "go"].map(|name| app.folder.join(name));
         let asked = files[0].display();
@@ -83,7 +83,7 @@ impl Gate {
     }
 }
 
-/// A tab of here, and one of another machine, where somebody is.
+/// A tab of this machine, and one of another, which is in front.
 fn open(name: &str) -> (App, Machine, [String; 2]) {
     let (mut app, mut machines, here, _) = begin(name, &["box"]);
     app.type_in("--host box");
@@ -98,7 +98,7 @@ impl App {
         fs::read_to_string(self.folder.join("ran")).unwrap_or_default()
     }
 
-    /// Types the end of the line, and it all ran in this window of here, and nothing did in the other machine.
+    /// Types the rest of the line, and checks that all of it ran in this pane, and nothing on the other machine.
     fn ends_the_line_in(&mut self, pane: u32, there: &Machine) {
         self.say(&format!("text {}", LINE[1]));
         let elsewhere = there.home().join("ran");
@@ -107,13 +107,13 @@ impl App {
         assert_eq!((self.ran(), elsewhere.exists()), (format!("%{pane}\n"), false), "in {:?}", self.shown());
     }
 
-    /// Until the app did all that was typed so far, which on a busy machine takes longer than what comes next.
+    /// Waits until the app did all that was typed so far, which may take long on a busy machine.
     fn until_it_did_all(&mut self) {
         let _ = fs::remove_file(self.folder.join("composing")); // what it said before, if it did
         self.until_composing("no", "all that");
     }
 
-    /// Has the machines answer, and not before the app asked.
+    /// Lets the machines answer, but not before the app has asked.
     fn let_go(&mut self, held: Held) {
         self.until_it_did_all();
         drop(held);
@@ -144,7 +144,7 @@ fn a_far_tab_that_comes_late_leaves_the_keyboard_where_its_user_went() {
     until("it's as any other", || said() == "%2\n", said);
 }
 
-/// They may have given up on it, or have run the same elsewhere by then.
+/// Its user may have given up on it, or run the same elsewhere by then.
 #[test]
 fn a_command_typed_for_a_far_tab_that_comes_long_after_waits_for_an_enter() {
     let (mut app, there, _) = open("stale");
@@ -167,7 +167,7 @@ fn a_command_typed_for_a_far_tab_that_comes_long_after_waits_for_an_enter() {
     until("it's there, whole, for who goes there", || said() == "%2\n", said);
 }
 
-/// In a window of the app, and for the tabs that were asked for one after the other too.
+/// Also in a window of the app, and for tabs that were asked for one after the other.
 #[test]
 fn what_was_typed_for_a_far_tab_gets_there_though_its_user_left_and_what_comes_after_does_not() {
     let (mut app, there, [here, home]) = open("typed");
@@ -225,7 +225,7 @@ fn a_far_session_that_comes_late_is_in_the_tab_where_it_was_asked_for() {
     assert_eq!((app.tabs(), app.shown()), (vec![here, App::there(1, "compost")], Some(1)));
 }
 
-/// Its user would find it in front of the one where they type.
+/// It would open in front of the one where they type.
 #[test]
 fn a_far_window_of_the_app_that_comes_late_is_a_tab() {
     let (mut app, there, [here, home]) = open("beside");
@@ -253,7 +253,7 @@ fn a_closed_far_tab_that_comes_back_late_leaves_the_keyboard_where_it_is() {
     app.ends_the_line_in(1, &there);
 }
 
-/// Its window would open over the one where they type.
+/// It would open over the one where they type.
 #[test]
 fn a_closed_far_window_of_the_app_that_comes_back_late_is_a_tab() {
     let (mut app, there, [_, home]) = open("closed-window");
@@ -287,7 +287,7 @@ fn a_far_window_that_sleeps_late_takes_nobody_away_in_the_middle_of_a_line() {
     assert_eq!((app.shown(), app.ran()), (Some(far(1, 1)), String::new()), "half of a line ran here");
 }
 
-/// `sofya --host box` waits for the machine in one tab, and its user types in another.
+/// `sofya --host box` waits for the machine in one tab, while its user types in another.
 #[test]
 fn a_machine_that_comes_late_leaves_the_keyboard_where_it_is() {
     let (mut app, machines, here, _) = begin("visit", &["box"]);
@@ -325,7 +325,7 @@ fn an_ssh_that_goes_on_as_a_tab_late_does_it_where_it_was_typed() {
     app.ends_the_line_in(1, there);
 }
 
-/// It has a terminal, and so it's taken for a person.
+/// It has a terminal, so it's taken for a person.
 #[test]
 fn a_script_that_shows_a_session_waits_for_the_end_of_a_line() {
     let (mut app, machines, here, _) = begin("script", &["box"]);
@@ -342,7 +342,7 @@ fn a_script_that_shows_a_session_waits_for_the_end_of_a_line() {
     thread::sleep(Duration::from_millis(300));
     app.ends_the_line_in(1, &machines[0]);
 
-    // From a tab where nobody is, though they do nothing in theirs.
+    // From a tab that isn't in front, even if its user does nothing in theirs.
     app.say(&later(&second, "barn"));
     app.until_the_shell_answers();
     app.press("19 2", "command");
@@ -352,14 +352,14 @@ fn a_script_that_shows_a_session_waits_for_the_end_of_a_line() {
     thread::sleep(Duration::from_millis(300));
     assert_eq!(app.shown(), Some(2));
 
-    // And whoever waits for it goes there.
+    // Whoever waits for it goes there.
     app.say(&later(&third, "shed"));
     app.until_the_shell_answers();
     fs::write(third, "").unwrap();
     app.until("where it was typed", &["barn", "shed"], 4);
 }
 
-/// The last key was no letter, and yet something comes after it.
+/// The last key was no letter, and still something comes after it.
 #[test]
 fn a_script_that_shows_a_session_takes_nobody_who_is_in_the_middle_of_something() {
     let (mut app, machines, _, _) = begin("middle", &["box"]);
@@ -381,13 +381,13 @@ fn a_script_that_shows_a_session_takes_nobody_who_is_in_the_middle_of_something(
     app.ends_the_line_in(1, &machines[0]);
     fs::remove_file(app.folder.join("ran")).unwrap();
 
-    // An accent, and nothing before it.
+    // An accent with nothing before it.
     show(&mut app, "accent", "", &["compose \u{b4}"]);
     app.say("keys e");
     app.say("text ");
     app.until_the_shell_answers();
 
-    // An editor, after an Enter in it. This script says nothing of where it is.
+    // An editor, after an Enter in it. This script doesn't say in which pane it is.
     let editor = "text printf '\\033[?1049h'; cat > written";
     show(&mut app, "editor", "env -u SOFYA_PANE", &["focus", editor, "text one"]);
     app.say("text two");
@@ -395,8 +395,8 @@ fn a_script_that_shows_a_session_takes_nobody_who_is_in_the_middle_of_something(
     until("all of it is there", || written() == "one\ntwo\n", written);
 }
 
-/// The new tab is in front once they are back, and nothing takes them from where they are. A closed one that came back is no tab
-/// that they typed for, so it only has a mark.
+/// The new tab is in front when they come back, and nothing takes them out of the other app. A closed tab that came
+/// back only gets a mark, since they didn't type for it.
 #[test]
 fn whoever_went_to_another_app_finds_a_far_tab_where_it_was_asked_for() {
     let (mut app, there, [here, home]) = open("browser");
@@ -426,13 +426,13 @@ fn whoever_went_to_another_app_finds_a_far_tab_where_it_was_asked_for() {
     assert!(!raised.exists(), "they are in another app");
 }
 
-/// Or what they type after that Enter would stay in the window that they came from.
+/// Otherwise what they type after that Enter would stay in the window that they came from.
 #[test]
 fn a_session_that_another_window_of_the_app_shows_gets_the_keyboard() {
     let (mut app, ..) = begin("windows", &[]);
     app.press("45 n", "command");
     app.until_list("another window", &[1, 2]);
-    app.say("focus"); // of the first one
+    app.say("focus"); // the first one
     app.until_the_shell_answers();
     let raised = app.folder.join("raised");
     let _ = fs::remove_file(&raised); // there may be none
@@ -441,7 +441,7 @@ fn a_session_that_another_window_of_the_app_shows_gets_the_keyboard() {
     until("it's in front", || which() == "another", which);
 }
 
-/// They would come between it and its user, whose Enter would be for a shell behind it.
+/// A tab that came to the front would be between the question and its user, whose Enter would go to a shell.
 #[test]
 fn what_comes_while_the_app_asks_whether_to_quit_leaves_the_keyboard_to_the_question() {
     let (mut app, there, [here, home]) = open("asking");
@@ -504,7 +504,7 @@ fn a_far_tab_that_never_comes_says_so_without_the_keyboard() {
     app.say("keys lost");
     app.press("18 1", "command");
     app.say(&format!("keys {}", LINE[0]));
-    app.until_it_did_all(); // or there's no way to ask by
+    app.until_it_did_all(); // or it couldn't ask at all
     there.cut();
     until("its ssh is over", || held.is_cut_off(&app), String::new); // or it could still answer
     drop(held);
@@ -516,7 +516,7 @@ fn a_far_tab_that_never_comes_says_so_without_the_keyboard() {
     assert_eq!(app.tabs(), [here, home]);
 }
 
-/// These know where to go before any machine says a word.
+/// These know where to go before any machine has answered.
 #[test]
 fn what_is_known_of_a_far_window_shows_at_once() {
     let (mut app, there, [here, _]) = open("known");

@@ -1,8 +1,8 @@
-//! Where the app hears from another `sofya`. One typed as `sofya -e COMMAND` leaves the command to
-//! the app that runs, which opens a tab for it.
+//! The socket where the app hears from other `sofya` processes. For example `sofya -e COMMAND` hands its command to the
+//! app that runs, which opens a tab for it.
 //!
-//! Whoever knocks can start programs, as whoever reaches a server can: the door is a socket beside
-//! theirs, which only the same user can open.
+//! Whoever connects can start programs, as at the socket of a server. So this one is beside those, in a folder that
+//! only the same user can open.
 
 use std::{
     ffi::OsString,
@@ -22,42 +22,42 @@ use sofya_wire::{Inbox, pack};
 
 use crate::{Outcome, sessions::SpawnRequest};
 
-/// How long either side waits for what the other has ready.
+/// How long either side waits for something that the other has ready.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// Before it tries again to let somebody in, when the app or the machine has no more files or memory for that.
+/// How long to wait after the app or the machine had no file or memory to accept a connection.
 const PAUSE: Duration = Duration::from_millis(100);
-/// How long a command waits for the app to take it: enough to answer a question in one of its windows.
+/// How long a command waits for the app: enough to answer a question in one of its windows.
 const LONGEST: Duration = Duration::from_secs(30);
 
-/// Another build may be at the other side: new ones go last, and none changes. One that isn't
-/// understood gets no answer.
+/// The other side may be another build, so none of these ever changes, and new ones go last. One that isn't understood
+/// gets no answer.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ask {
-    /// Runs this in a tab.
+    /// Opens a tab that runs this.
     Open(SpawnRequest),
-    /// This app has started, and wants the door. No answer when the other leaves it.
+    /// This app has just started and wants the socket. There's no answer if the other one quits for it.
     Door,
     /// Shows this pane, in a new tab if it has none.
     Show(u32),
-    /// The same, but in the tab that has the pane `from`, where somebody typed it.
+    /// Shows this pane in the tab that has the pane `from`, where somebody typed the command.
     Go { pane: u32, from: u32 },
-    /// Shows a machine, by what an ssh needs to get there: see `Hop`.
+    /// Shows a machine, given what ssh needs to get there: see `Hop`.
     Visit(Vec<OsString>),
-    /// Whether a tab here has this pane, and no other window shows it: all is well then.
+    /// Whether a tab here has this pane, and no other window shows it.
     Has(u32),
 }
 
-/// None if all went well, or why it didn't.
+/// None if all went well, or else why not.
 type Answer = Option<String>;
 
-/// Whoever asked, and waits.
 #[derive(Debug)]
 pub struct Caller(UnixStream);
 
 impl Caller {
-    /// Whoever gave up, with Control C or because this took too long, doesn't expect it done later.
+    /// Whether it still waits. Somebody who pressed Control C, or for whom this took too long, doesn't expect it to be
+    /// done later.
     pub fn waits(&mut self) -> bool {
-        // It has nothing more to say, so what it could send is its leaving.
+        // It has nothing more to say, so reading only tells whether it left.
         let left = self.0.set_nonblocking(true).and_then(|()| self.0.read(&mut [0]));
         let waits = left.is_err_and(|error| error.kind() == ErrorKind::WouldBlock);
         waits && self.0.set_nonblocking(false).is_ok()
@@ -73,24 +73,24 @@ pub fn door(list: &List) -> PathBuf {
     list.state().join("door")
 }
 
-/// Asks the app that runs to show a pane, which was asked for in the pane `from`. One from before that could be said
-/// hangs up, and gives it a tab.
+/// Asks the app that runs to show a pane, on behalf of the pane `from`. An app too old for `Go` hangs up, and then gets
+/// a `Show`.
 pub fn ask_to_show(door: &Path, pane: u32, from: Option<u32>) -> Option<Result<(), String>> {
     let went = from.and_then(|from| ask(door, &Ask::Go { pane, from }));
     went.or_else(|| ask(door, &Ask::Show(pane)))
 }
 
-/// Asks the app that runs. None if there isn't one, or it left instead of answering.
+/// Asks the app that runs. None if there's none, or it quit instead of answering.
 pub fn ask(door: &Path, ask: &Ask) -> Option<Result<(), String>> {
     ask_within(door, ask, [PATIENCE, LONGEST])
 }
 
-/// The same, for a machine that may take long to answer, or never do.
+/// The same for a machine, which may take long to answer.
 pub fn ask_to_visit(door: &Path, way: Hop) -> Option<Result<(), String>> {
     ask_within(door, &Ask::Visit(way.into_words()), [LONGEST, PATIENCE])
 }
 
-/// The first wait is in silence.
+/// Waits `short` in silence, then says so and waits `long`.
 fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Result<(), String>> {
     let mut stream = match sofya_kernel::connect(door) {
         Err(error) if is_shut(&error) => return None,
@@ -101,7 +101,7 @@ fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Re
     if !stirs(&stream, short) {
         eprintln!("sofya: the app that runs is busy. Is there a question in one of its windows?");
         if !stirs(&stream, long) {
-            // It won't do it later: it sees that nobody waits.
+            // The app won't do it later, since it sees that nobody waits.
             return Some(Err("the app that runs doesn't answer".into()));
         }
     }
@@ -109,39 +109,39 @@ fn ask_within(door: &Path, ask: &Ask, [short, long]: [Duration; 2]) -> Option<Re
     Some(answer.map_or(Ok(()), Err))
 }
 
-/// Whether that's what a door with nobody behind it says. Of any other error it's not known.
+/// Whether this error means that nobody listens at the socket.
 fn is_shut(error: &io::Error) -> bool {
     [ErrorKind::NotFound, ErrorKind::ConnectionRefused].contains(&error.kind())
 }
 
-/// Whether the other side says something, or leaves, before so long.
+/// Whether the other side says something, or leaves, within this time.
 fn stirs(stream: &UnixStream, within: Duration) -> bool {
     let end = Instant::now() + within;
     loop {
         let left = Timespec::try_from(end.saturating_duration_since(Instant::now())).unwrap_or_default();
         match poll(&mut [PollFd::new(stream, PollFlags::IN)], Some(&left)) {
             Err(rustix::io::Errno::INTR) => {}
-            stirred => return stirred != Ok(0), // what went wrong shows when it's read
+            stirred => return stirred != Ok(0), // an error shows when it's read
         }
     }
 }
 
-/// From now on `tell` hears, on a thread of its own, of all who ask. Another app that runs keeps the
-/// door, unless it leaves.
+/// Listens at the socket on a thread of its own, and calls `tell` for each request. If another app has the socket, it
+/// keeps it unless it quits.
 pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Result<()> {
-    // Two that start at once would both find nobody, and the second would shut out the first.
+    // Two apps that start at once would both find nobody, and the second would take the socket from the first.
     let turn = File::options().create(true).truncate(false).write(true).open(door.with_file_name("door-lock"))?;
     turn.lock()?;
     let end = Instant::now() + PATIENCE;
     let there = sofya_kernel::connect(door).map(Some);
     if let Some(stream) = there.or_else(|error| if is_shut(&error) { Ok(None) } else { Err(error) })? {
-        stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user, and so for long
+        stream.set_read_timeout(Some(PATIENCE))?; // it may be waiting for its user
         if let Ok(Some(_)) = exchange::<Answer>(stream, &Ask::Door) {
             return Ok(());
         }
         while !sofya_kernel::connect(door).is_err_and(|error| is_shut(&error)) {
             if Instant::now() > end {
-                return Ok(()); // it stays after all
+                return Ok(()); // it didn't quit after all
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -151,10 +151,10 @@ pub fn open(door: &Path, tell: impl Fn(Ask, Caller) + Send + 'static) -> io::Res
     thread::Builder::new().name("door".into()).spawn(move || -> ! {
         loop {
             let Ok(mut stream) = sofya_kernel::accept(&listener) else {
-                thread::sleep(PAUSE); // whoever knocks waits until there are files again
+                thread::sleep(PAUSE); // until there are files again
                 continue;
             };
-            // Whoever connects and says nothing would keep the others out.
+            // Somebody who connects and says nothing would keep the others out.
             let heard = stream.set_read_timeout(Some(PATIENCE)).and_then(|()| hear(&mut stream));
             if let Ok(Some(ask)) = heard {
                 tell(ask, Caller(stream));
@@ -175,7 +175,7 @@ fn say(stream: &mut UnixStream, message: &impl Serialize) -> io::Result<()> {
     stream.write_all(&bytes)
 }
 
-/// None if the other side hung up instead.
+/// None if the other side hung up.
 fn hear<T: DeserializeOwned>(stream: &mut UnixStream) -> io::Result<Option<T>> {
     let mut inbox = Inbox::default();
     loop {
@@ -197,8 +197,8 @@ mod tests {
 
     use crate::folder::Folder;
 
-    /// Leaves a socket that nobody listens to, as a program that crashed does. Nobody ever listened to
-    /// this one: a program that another test starts may get hold of a listener, and answer for it.
+    /// Leaves a socket that nobody listens to, as an app that crashed does. Nobody ever listened to this one, since a
+    /// program that another test starts could inherit the listener and answer.
     fn abandon(path: &Path) {
         let socket = socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
         bind(socket, &SocketAddrUnix::new(path).unwrap()).unwrap();
@@ -210,7 +210,7 @@ mod tests {
         (folder, door)
     }
 
-    /// Opens a door whose app does as it's told.
+    /// An app that gives this answer to all.
     fn app(door: &Path, answer: Option<Result<(), &'static str>>) -> mpsc::Receiver<Ask> {
         let (tell, told) = mpsc::channel();
         open(door, move |ask, caller| {
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(told.recv().unwrap(), Ask::Open(request));
     }
 
-    /// Another build may be at the other side, so these stay as they are.
+    /// Another build may be at the other side.
     #[test]
     fn what_is_asked_keeps_its_bytes() {
         let bytes = |ask: &Ask| {
@@ -311,7 +311,7 @@ mod tests {
         assert!(second.try_recv().is_err());
     }
 
-    /// An old build with no window hangs up instead of answering, and is gone a moment later.
+    /// An older app with no window hangs up, and quits a moment later.
     #[test]
     fn an_app_that_leaves_gives_its_door_to_the_one_that_asked() {
         let (_folder, door) = place();
@@ -320,7 +320,7 @@ mod tests {
             let mut stream = sofya_kernel::accept(&old).unwrap();
             let asked = hear::<Ask>(&mut stream).unwrap();
             drop(stream);
-            thread::sleep(Duration::from_millis(100)); // and still listens meanwhile
+            thread::sleep(Duration::from_millis(100)); // it still listens meanwhile
             asked
         });
         let new = app(&door, Some(Ok(())));
@@ -384,7 +384,6 @@ mod tests {
         assert!(asked.iter().all(|(app, _)| *app == asked[0].0), "the same one: {asked:?}");
     }
 
-    /// One that crashed left its door behind.
     #[test]
     fn a_door_that_nobody_minds_is_taken() {
         let (_folder, door) = place();

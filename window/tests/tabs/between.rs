@@ -1,12 +1,12 @@
-//! The window of a machine in the middle, by which a tab went on to a third one, when somebody goes to it while there is no way there.
-//! As in far.rs a machine is a folder here.
+//! A tab goes through a pane of a second machine to a third one. What happens to that pane if somebody goes back to it
+//! while there's no connection. As in far.rs, each machine is a folder.
 
 use super::{
     far::{Machine, until},
     *,
 };
 
-/// With a tab at the third machine, by a window of the second.
+/// With a tab at the third machine, through a pane of the second.
 fn at_the_third(name: &str) -> (App, Vec<Machine>) {
     let (mut app, machines) = App::with_machines(name, &["box", "cave"]);
     let (there, third) = (&machines[0], &machines[1]);
@@ -22,7 +22,7 @@ fn at_the_third(name: &str) -> (App, Vec<Machine>) {
     app.until_tabs("the third", &[&App::there(2, "home")]);
     assert_eq!(app.place(), third.home());
     until_covered("it is out of sight there", there, true);
-    // So that the app stays when that one closes.
+    // Keeps the app open when that one closes.
     app.open_tab();
     app.until_the_shell_answers();
     app.press("18 1", "command");
@@ -35,7 +35,7 @@ fn until_covered(what: &str, there: &Machine, wanted: bool) {
     until(what, || covered() == [wanted], || format!("{:?}", covered()));
 }
 
-/// Nobody there hears that they are back in it, as there is no way to say so.
+/// The machine can't hear that its user is back in the pane, since there's no connection.
 #[test]
 fn a_window_that_its_user_went_back_to_with_no_way_there_is_no_way_of_a_tab_any_more() {
     let (mut app, machines) = at_the_third("back");
@@ -59,7 +59,7 @@ fn a_window_that_its_user_went_back_to_with_no_way_there_is_no_way_of_a_tab_any_
     assert_eq!(there.list.process(1).unwrap(), server, "what runs there goes on");
 }
 
-/// It is in the lists of its machine while the app is away, so somebody there goes to it, and has it from then on.
+/// While the app is away the pane is in the lists of its machine, so whoever goes to it there has it from then on.
 #[test]
 fn a_window_that_somebody_there_went_to_meanwhile_is_theirs_when_the_app_is_back() {
     let (mut app, machines) = at_the_third("theirs");

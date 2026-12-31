@@ -21,7 +21,7 @@ use crate::{
     window::{SIZE, grid_size, origin},
 };
 
-/// Time for a program to draw something.
+/// How long the program has to draw something.
 const POSE: Duration = Duration::from_secs(2);
 /// Of a high density screen.
 const SCALE: f32 = 2.0;
@@ -55,7 +55,6 @@ pub fn take(options: &Options, path: &Path) -> Outcome<()> {
     Ok(write_ppm(BufWriter::new(create(path)?), [width, height], &pixels)?)
 }
 
-/// One that has no window to paint.
 pub fn painter(font_size: f32) -> Outcome<Painter> {
     Ok(Painter::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8Unorm, font_size))
 }

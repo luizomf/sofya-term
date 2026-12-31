@@ -1,25 +1,24 @@
-//! Opens an address that a program showed. It may be hostile, so nothing here can run a file.
+//! Opens an address that a program printed. It may be hostile, so nothing here can run a file.
 
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, thread};
 
 use crate::system;
 
-/// What an address leads to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// A site or an email address, for the program that the system has for it.
+    /// A site or an email address, which the system opens with the program for it.
     Address(String),
-    /// Only to be shown in its folder: opening one may run it.
+    /// A file, which is only shown in its folder, since opening it may run it.
     File(OsString),
 }
 
 pub fn open(address: &str) {
     let Some(target) = target(address) else { return };
-    // Somebody has to wait for it to end.
+    // Somebody has to wait for its end.
     thread::spawn(move || system::open(target));
 }
 
-/// None for any kind but a site, an email address and a file.
+/// None for anything else than a site, an email address or a file.
 fn target(address: &str) -> Option<Target> {
     let has_a_program = ["https://", "http://", "mailto:"].iter().any(|scheme| address.starts_with(scheme));
     let shown = file(address).map(Target::File);

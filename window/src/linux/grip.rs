@@ -1,5 +1,5 @@
-//! How the mouse holds a window. One with no title bar has no edges of the desktop's, so they're ours to pull; and
-//! nobody says that a click is the second of two.
+//! How the mouse moves and resizes a window. One without a title bar has no edges from the desktop, so this handles
+//! them. It also finds double clicks, which no event tells.
 
 use std::time::{Duration, Instant};
 
@@ -9,23 +9,25 @@ use winit::{
     window::{CursorIcon, ResizeDirection as To, Window},
 };
 
-/// How far from the edge the mouse has it, in logical pixels. It's within the margin of the terminal, so no letter is under.
+/// How close to an edge the mouse has to be, in logical pixels. That's inside of the margin of the terminal, so no
+/// letter is there.
 const NEAR: f64 = 6.0;
 
-/// How long after a click the next one is its second. What desktops have unless somebody chose another.
+/// The longest time between the two clicks of a double click: the default of most desktops.
 const SOON: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct Grip {
     under: Option<To>,
-    /// When the button went down, unless that was a second click, and where.
+    /// When and where the button went down, unless that was the second click.
     pressed: Option<(Instant, PhysicalPosition<f64>)>,
     is_double: bool,
     at: PhysicalPosition<f64>,
 }
 
 impl Grip {
-    /// Whether what the mouse does is for an edge. `bar` tells whether the desktop has them.
+    /// Whether this event was for an edge. `bar` tells that the window has a title bar, and then the desktop handles
+    /// its edges.
     pub fn touch(&mut self, window: &Window, event: &WindowEvent, bar: bool) -> bool {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -45,7 +47,7 @@ impl Grip {
                 if let Err(error) = window.drag_resize_window(under) {
                     eprintln!("the window keeps its size: {error}");
                 }
-                true // the button comes up for the desktop, which has the mouse until then
+                true // the desktop has the mouse until the button is up, and gets that event
             }
             WindowEvent::CursorLeft { .. } => {
                 self.under = None;
@@ -55,7 +57,7 @@ impl Grip {
         }
     }
 
-    /// Whether the last click was the second of two.
+    /// Whether the last click was the second of a double click.
     pub const fn is_double_click(&self) -> bool {
         self.is_double
     }

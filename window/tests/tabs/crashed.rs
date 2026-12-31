@@ -1,9 +1,9 @@
-//! An app that left with no time to say so, and the window of this machine that a tab of it came by. As in far.rs a machine is a
-//! folder here.
+//! The app crashed while one of its tabs was on another machine, reached through a pane of this one. As in far.rs, each
+//! machine is a folder.
 
 use super::{far::until, *};
 
-/// Meanwhile nobody goes back to it, and whoever is there finds it in the list.
+/// Until then nobody goes back to the pane, but it's in the list for whoever is there.
 #[test]
 fn a_window_that_a_tab_came_by_is_out_of_sight_again_when_the_app_that_crashed_is_back() {
     let (mut app, machines) = App::with_machines("crashed", &["box"]);

@@ -1,12 +1,13 @@
-//! What the shell at the end of an ssh says when it knows of no `sofya`: a machine without it can't say so by itself. It's looked
-//! for only after its user typed the name there (see `typed.rs`), since a file that somebody prints may have any line in it.
+//! Finds out that a shell at the end of an ssh knows no `sofya`, by its error on the screen, since a machine without
+//! Sofya can't say so itself. This only looks after its user has typed that name there (see `typed.rs`), since any file
+//! that is printed may have such a line.
 
 use std::fmt::{self, Display, Formatter};
 
 use sofya_wire::Frame;
 
 const NAME: &str = "sofya";
-/// What Ubuntu says after the name, with no shell before it: in English, and as its translations have it.
+/// What Ubuntu prints after the name, with no shell before it, in English and in its translations.
 const NOT_FOUND: [&str; 13] = [
     "command not found",
     "befehl nicht gefunden",
@@ -23,17 +24,15 @@ const NOT_FOUND: [&str; 13] = [
     "未找到命令",
 ];
 
-/// The shell knows of none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
-    /// See `Typed::is_alone`.
     pub is_alone: bool,
-    /// None if the prompt where it was typed says nothing like that.
+    /// None if the prompt where it was typed has no user and host.
     pub prompt: Option<Prompt>,
 }
 
-/// Who somebody is, and where, as in `me@box:~$ sofya`. It's how one tells the shell of this ssh from one in a container there, one of
-/// another user, or one an ssh further.
+/// The user and the host of a prompt, as in `me@box:~$ sofya`. They tell the shell of this ssh from one in a container
+/// there, of another user, or at the end of another ssh.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub user: String,
@@ -46,59 +45,58 @@ impl Display for Prompt {
     }
 }
 
-/// How many lines of the screen say that there's no such program. Shells say it in the language of their user, all but the
-/// name, and what they put around it.
+/// How many lines of the screen say that there's no such program. Shells translate the message, but not the name and
+/// what is around it.
 pub fn refusals(frame: &Frame) -> usize {
     frame.text().lines().filter(|line| is_refusal(line)).count()
 }
 
 fn is_refusal(line: &str) -> bool {
-    // `bash: sofya: …`, `sh: 1: sofya: not found`.
+    // As in `bash: sofya: …` and `sh: 1: sofya: not found`.
     let before = line.rsplit_once(": ").map_or("", |(before, _)| before);
     let as_most = before.split(": ").skip(1).any(|part| part == NAME);
-    // With no shell before it, as Ubuntu and csh have it, it may also be the `sofya` that is there which says something.
-    // French has a space before the colon, and Chinese a colon of its own with none after it.
+    // Ubuntu and csh print no shell before the name, so the line could also be from a `sofya` that is there. French has
+    // a space before the colon, and Chinese a colon of its own with no space after it.
     let said = line.strip_prefix(NAME).and_then(|rest| rest.trim_start().strip_prefix([':', '\u{ff1a}']));
     let alone = said.map(|said| said.trim_start().to_lowercase());
     let is_alone = alone.is_some_and(|said| NOT_FOUND.iter().any(|words| said.starts_with(words)));
-    // `zsh: command not found: sofya`, `fish: Unknown command: sofya`.
+    // As in `zsh: command not found: sofya` and `fish: Unknown command: sofya`.
     let at_the_end = ["zsh: ", "fish: "].iter().any(|shell| line.starts_with(shell)) && line.ends_with(": sofya");
-    // What Debian and Ubuntu say when something like it could be installed.
+    // As Debian and Ubuntu print when a similar program could be installed.
     as_most || is_alone || at_the_end || line.contains("'sofya'")
 }
 
-/// What the shell said since there were so `many` of those, if it did.
+/// What the shell said after there were this `many` such lines, if anything.
 pub fn missing(frame: &Frame, many: usize, is_alone: bool) -> Option<Missing> {
     (refusals(frame) > many).then(|| Missing { is_alone, prompt: prompt(frame) })
 }
 
-/// The one where it was typed, which may have a row of its own above, as that of many themes.
+/// The prompt where it was typed. Many themes have a line above for the user and the host.
 fn prompt(frame: &Frame) -> Option<Prompt> {
     let text = frame.text();
     let lines: Vec<_> = text.lines().collect();
     let answer = lines.iter().rposition(|line| is_refusal(line))?;
     let typed = lines[..answer].iter().rposition(|line| line.contains(NAME) && !is_refusal(line))?;
-    // What's after its end is of the command.
+    // What comes after the end of the prompt belongs to the command.
     let line = lines[typed];
     let end = end_of(line).or_else(|| line.find(NAME))?;
     let here = &line[..end];
     if here.contains(char::is_alphanumeric) {
         return words(here).find_map(who);
     }
-    // Only one that begins with it and has nothing typed in it, or it's a line of before, or what some program said, as
-    // `me@box: Permission denied`.
+    // Only if the line begins with it, and nothing is typed there. Otherwise it's an older line, or the output of a
+    // program, such as `me@box: Permission denied`.
     let above = lines.get(typed.checked_sub(1)?)?.trim_start_matches(is_around);
     let first = words(above).next()?;
     who(first).filter(|_| end_of(above).is_none() && !above[first.len()..].starts_with(": "))
 }
 
-/// What a prompt ends with, before what is typed.
 const ENDS: [&str; 5] = ["$ ", "# ", "% ", "> ", "\u{276f} "];
 fn end_of(line: &str) -> Option<usize> {
     ENDS.iter().filter_map(|end| line.find(end)).min()
 }
 
-/// What Kali has for an @.
+/// Kali has this instead of an @.
 const KALI: char = '\u{327f}';
 
 fn is_around(one: char) -> bool {
@@ -109,7 +107,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_around)
 }
 
-/// The user may be one of a domain, with an @ of its own.
+/// The user may be of a domain, with an @ of its own.
 fn who(word: &str) -> Option<Prompt> {
     let (user, machine) = word.rsplit_once(['@', KALI])?;
     let is_whole = !user.is_empty() && !machine.is_empty();
@@ -173,7 +171,7 @@ mod tests {
         for (line, name) in [
             ("root@3f2a9c1d0b7e:/# sofya", Some("root@3f2a9c1d0b7e")),
             ("[root@box ~]# sofya", Some("root@box")),
-            ("me@box.garden.org ~ % sofya", Some("me@box.garden.org")),
+            ("me@box.example.org ~ % sofya", Some("me@box.example.org")),
             ("(venv) me@box:~$ cd deep; sofya", Some("me@box")),
             ("$ sofya", None),
             ("box:~# sofya", None),

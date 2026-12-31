@@ -1,6 +1,5 @@
-//! The row of tabs, above the terminal and under the title bar when there's one. It's only
-//! numbers: where each tab is, and what to paint there. Whoever asks for it has the mouse and the
-//! window. All of it is in pixels, but for the constants.
+//! The row of tabs, above the terminal and below the title bar if there's one. This is only numbers: where each tab is,
+//! and what to paint there. All in pixels, except for the constants.
 
 use std::sync::Arc;
 
@@ -16,27 +15,23 @@ use crate::{
     theme::mix,
 };
 
-/// In logical pixels: above the tabs, their own height, between two of them, at both ends of the
-/// row, and around a title.
+/// In logical pixels: the space above the tabs, their height, the space between them, at both ends of the row, and
+/// around a title.
 const TOP: f32 = 4.0;
 const HEIGHT: f32 = 22.0;
 const GAP: f32 = 6.0;
 const SIDE: f32 = 8.0;
 const PADDING: f32 = 8.0;
-/// For how it is, at both ends of a tab: a title doesn't move when that changes.
+/// The room for the sign at both ends of a tab. It's always kept, so that the title never moves.
 const BELL: f32 = 20.0;
 const SIGN: f32 = 14.0;
-/// Of a corner.
 const RADIUS: f32 = 6.0;
-/// Of the titles.
 const FONT_SIZE: f32 = 12.0;
 
-/// How much of the text's color there is in a tab, and in its title: the one in front, and the
-/// others.
+/// How much of the text's color goes into a tab and into its title: for the one in front, and for the others.
 const FRONT: [f32; 2] = [0.21, 1.0];
 const BEHIND: [f32; 2] = [0.055, 0.88];
 
-/// How the user wants the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Shown,
@@ -44,24 +39,24 @@ pub enum Wanted {
 }
 
 impl Wanted {
-    /// With one tab there's none to hide, and to find it gone with the next one would be a surprise.
+    /// With a single tab nothing changes, since there's no row to see: it would be a surprise when the next tab opens.
     pub const fn toggled(self, tabs: usize) -> Self {
         if matches!(self, Self::Shown) && tabs > 1 { Self::Hidden } else { Self::Shown }
     }
 
-    /// How many tabs the row has, when the window has so many.
+    /// How many tabs the row has if the window has this many.
     pub const fn in_row(self, tabs: usize) -> usize {
         if matches!(self, Self::Shown) { tabs } else { 0 }
     }
 }
 
-/// What the terminal gives up to it: nothing when there's only one tab.
+/// How much of the terminal the row takes. Nothing if there's only one tab.
 pub fn height(tabs: usize, scale: f32) -> i16 {
     if tabs < 2 { 0 } else { whole((TOP + HEIGHT) * scale) }
 }
 
-/// What the tabs of a screen are drawn with. It's kept, and so is the disc: each new image takes a
-/// place among the letters, and a title may change many times a second.
+/// What the tabs of a screen are drawn with. Kept between frames, since each new image takes room in the atlas and a
+/// title may change many times a second.
 pub struct Look {
     pub scale: f32,
     pub labels: Labels,
@@ -78,7 +73,6 @@ impl Look {
     }
 }
 
-/// Of tabs of the same width, which fill what the terminal has of the window's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub tabs: usize,
@@ -87,7 +81,7 @@ pub struct Row {
 }
 
 impl Row {
-    /// Which tab is here, or nearest. None below the row or past its end, or without one.
+    /// The tab at this place, or the nearest. None below the row, past its end, or without tabs.
     pub fn find(&self, [x, y]: [f64; 2]) -> Option<usize> {
         (y < f64::from(height(self.tabs, self.scale)) && x < f64::from(self.width)).then(|| self.nearest(x))
     }
@@ -97,12 +91,11 @@ impl Row {
         after.last().unwrap_or(0)
     }
 
-    /// The left and the right of a tab.
     fn edges(&self, index: usize) -> [i32; 2] {
         let side = i32::from(whole(SIDE * self.scale));
         let tabs = i32::try_from(self.tabs).unwrap_or(i32::MAX).max(1);
         let room = i32::try_from(self.width).unwrap_or(i32::MAX).saturating_sub(2 * side).max(0);
-        // With so many tabs that there's hardly room for them, the space between goes first.
+        // With so many tabs that there's hardly room for them, the space between shrinks first.
         let gap = i32::from(whole(GAP * self.scale)).min(room / tabs / 4);
         let start = |index: usize| {
             let all = i64::from(room + gap) * i64::try_from(index).unwrap_or(i64::MAX);
@@ -111,7 +104,7 @@ impl Row {
         [start(index), start(index + 1) - gap]
     }
 
-    /// These tabs, the one that has the number `front` being the lighter one.
+    /// What to paint for these tabs. The one with the id `front` is lighter.
     pub fn marks(&self, tabs: &[Target], front: u64, look: &mut Look) -> Vec<Mark> {
         let Look { labels, disc, signs, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
@@ -127,7 +120,7 @@ impl Row {
             let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
             let title = labels.center(&target.text, [left + bell, right - bell], baseline, letters);
             if let Some(state) = target.state {
-                // Right before the title, where there's room for it anyway.
+                // Right before the title.
                 let start = title.first().map_or(left + bell, |letter| f64::from(letter.at[0]));
                 let side = i32::from(signs.side());
                 #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
@@ -140,14 +133,13 @@ impl Row {
     }
 }
 
-/// So much of the text's color over the background's.
 pub fn tint(share: f32) -> Rgb {
     let Colors { background, foreground, .. } = settings::now().theme.colors;
     mix(background, foreground, share)
 }
 
-/// A rectangle with round corners: the four quarters of a disc, and what is between them. One with
-/// no room for them is left square.
+/// A rectangle with round corners: the four quarters of a disc, and what is in between. If it's too small for them, its
+/// corners are square.
 pub fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Image>, color: Rgb) -> Vec<Mark> {
     let radius = i32::from(disc.size[0] / 2);
     let mark = |[x, y]: [i32; 2], [width, height]: [i32; 2], image| {
@@ -174,7 +166,6 @@ pub fn rounded([left, top]: [i32; 2], [width, height]: [i32; 2], disc: &Arc<Imag
     ]
 }
 
-/// How much of each pixel it covers.
 pub fn disc(radius: u16) -> Image {
     let (side, middle) = (2 * radius, f32::from(radius));
     let ink = |x: u16, y: u16| {
@@ -312,7 +303,7 @@ mod tests {
         assert_eq!(before.len(), 4, "a disc for all the corners, and three letters");
         assert_eq!(images("a", 2), before, "another one in front");
         let new = images("aa", 0).difference(&before).count();
-        // How many depends on how wide the letter is, and so on the font.
+        // How many depends on the width of the letter, and so on the font.
         let is_right = if cfg!(target_os = "macos") { new == 1 } else { (1..=2).contains(&new) };
         assert!(is_right, "the same letter, elsewhere in a pixel: {new}");
     }

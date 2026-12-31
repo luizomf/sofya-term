@@ -1,5 +1,5 @@
-//! Each shell that ends leaves one less, until the tab closes: a session that its user left doesn't come back by that, and one that does is
-//! there to type in.
+//! Shells end one after the other until the tab closes. That doesn't bring back a session that its user left, and one
+//! that does come back can be typed in at once.
 
 use std::io;
 
@@ -14,7 +14,7 @@ impl App {
         self.press("2 d", "");
     }
 
-    /// In the only tab, of the session `work` of a machine that has no other, with this app at the end of an ssh or not.
+    /// Goes to the session `work`, the only one of that machine: by `sofya` typed at the end of an ssh, or by `--host`.
     fn at_work_there(&mut self, there: &Machine, by_ssh: bool) {
         self.until_the_shell_answers();
         let work = |_: &[Pane]| Ok::<_, io::Error>(Pane { session: "work".into(), ..Pane::default() });
@@ -46,7 +46,8 @@ fn a_session_of_another_machine_that_was_left_does_not_come_back_when_the_shell_
     there.until_awake("the session goes on there", &[1]);
 }
 
-/// Its shell only waits, and nobody gave it a name: that ends with a tab that is closed, and not with one that its user left.
+/// Its shell only waits, and it has no name. Such a pane ends when its tab is closed, but not when its user has left
+/// it.
 #[test]
 fn a_terminal_of_another_machine_that_was_left_goes_on_when_the_tab_closes() {
     let (mut app, machines) = App::with_machines("left-plain", &["box"]);
@@ -92,7 +93,7 @@ fn nor_does_it_when_it_was_left_for_the_ssh_that_led_there() {
     there.until_awake("the session goes on there", &[1]);
 }
 
-/// Nor in the only tab, which goes with the window.
+/// Not even in the only tab, which goes with the window.
 #[test]
 fn a_session_of_this_machine_that_was_left_does_not_come_back_either() {
     let mut app = App::open("left-here");
@@ -110,7 +111,8 @@ fn a_session_of_this_machine_that_was_left_does_not_come_back_either() {
     assert_eq!(app.list(), [2], "the session goes on");
 }
 
-/// The only tab goes back to the other session of that machine, which nobody had to wake: what's typed at once gets to its shell.
+/// The only tab goes back to the other session of that machine, which is awake: what is typed at once reaches its
+/// shell.
 #[test]
 fn a_window_of_another_machine_where_a_tab_goes_back_to_is_there_to_type_in() {
     let (mut app, machines) = App::with_machines("left-back", &["box"]);

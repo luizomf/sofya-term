@@ -1,6 +1,6 @@
-//! What's pasted or dropped into a tab of another machine and has to go there first: a file, or a picture. Its path there is
-//! typed once all of it has arrived. What its user types meanwhile waits here, or a line would be sent without the picture that
-//! it's about. If that never comes, all that was typed does, and runs nothing.
+//! Files and pictures that are pasted or dropped into a tab of another machine, and have to be sent there first. Their
+//! paths are typed once all has arrived. What its user types meanwhile waits here, or a line would run without the file
+//! that it's about. If the file never arrives the typed text still goes there, but runs nothing.
 
 use std::{
     collections::BTreeSet,
@@ -16,70 +16,68 @@ use crate::{
     tab::one_line,
 };
 
-/// How long it may take before anything shows. Nobody notices less, and a picture takes less in most networks.
+/// How long a transfer may take before it shows. A picture is faster than this in most networks.
 const MOMENT: Duration = Duration::from_millis(300);
-/// Between two looks at how much has gone.
 const PACE: Duration = Duration::from_millis(200);
-/// Between a path and what was typed after it. Claude Code drops an Enter that comes while it takes the picture, which was
-/// over in 50 ms each time.
+/// The time between a path and what was typed after it. Claude Code drops an Enter that comes while it reads the
+/// picture, which took it less than 50 ms each time.
 const BREATH: Duration = Duration::from_millis(100);
-/// How long nothing may go or come before nobody waits any more, as an ssh does with a network that is gone.
+/// How long nothing may move before the transfer is given up. An ssh whose network is gone says nothing.
 const SILENCE: Duration = Duration::from_secs(15);
-/// After something went wrong, until whoever is there is asked if they hear: what had come by then says nothing of now.
+/// After a failure, how long until the other side is asked for an answer. Anything that came before that says nothing
+/// of now.
 const SETTLED: Duration = Duration::from_millis(250);
-/// How long they may take to answer before their user reads what it waits for.
+/// How long the other side may take to answer before its user is told.
 const WAIT: Duration = Duration::from_secs(1);
-/// Of a name, in characters, with what it is at its end. A longer one leaves no room for what's said of it.
+/// The longest name to show, in characters. A longer one leaves no room for the rest of the message.
 const LONGEST: usize = 40;
 const ENDING: usize = 12;
 
 enum Stage {
-    /// With how much had stirred, and when that was last seen to be more.
+    /// `stirs` counts what has moved, and `last` is when that last grew.
     OnItsWay { courier: Courier, stirs: u64, last: Instant },
-    /// What to paste.
+    /// The text to paste.
     Arrived(String),
-    /// Since when.
+    /// The path was typed at this time.
     Pasted(Instant),
-    /// It never will be there, since then. Whether the other side was asked if they hear.
+    /// It will never arrive. `is_asked` tells whether the other side was asked for an answer.
     Failed { when: Instant, is_asked: bool },
 }
 
 struct Sending {
-    /// No other has it.
     id: u64,
-    /// The window that it's for, wherever its user is by then.
+    /// The pane that it's for, wherever its user is by then.
     pane: u32,
     what: String,
-    /// What its machine is called.
     host: String,
     pieces: Vec<Piece>,
     began: Instant,
     stage: Stage,
     /// What was typed after it.
     held: Vec<Request>,
-    /// That may run a line. Not from the first that failed on: the line would go without it.
+    /// Whether that may run a line. Not after an earlier one failed, since the line would miss it.
     may_run: bool,
 }
 
-/// Whether what's typed for a window gets there.
+/// Whether what is typed for a pane gets there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Open,
-    /// Not now, or nobody knows.
+    /// Not now, or it isn't known.
     Shut,
-    /// The window is no more, or what ran there is over.
+    /// The pane is gone, or the program there has ended.
     Gone,
 }
 
-/// Those of a window of the app, in the order that they were asked for.
+/// What a window of the app has on its way, in the order it was asked for.
 #[derive(Default)]
 pub struct Sendings {
     all: Vec<Sending>,
-    /// Why the last one for a window went nowhere, until its user types there.
+    /// Why the last one for a pane failed, until its user types there.
     wrong: Option<(u32, String)>,
 }
 
-/// What a clipboard or a drag has that has to go to another machine before it's of any use there. None if it's only text.
+/// The files and pictures of a clipboard or a drag, which another machine can't open here. None if it's only text.
 pub fn loads(pieces: &[Piece]) -> Option<Vec<Load>> {
     let file = |piece: &Piece| match piece {
         Piece::File(path) => Some(Load::File(path.clone())),
@@ -110,13 +108,14 @@ fn short(name: &str) -> String {
     start.chain(['…']).chain(name.chars().skip(count - ENDING)).collect()
 }
 
-/// The same, for what a program looks for by itself with Control V: only pictures.
+/// Only the pictures, for a program that looks for one after Control V.
 pub fn pictures(pieces: &[Piece]) -> Option<Vec<Load>> {
     loads(pieces).filter(|loads| loads.len() == pieces.len() && loads.iter().all(Load::is_picture))
 }
 
 impl Sendings {
-    /// These are on their way to the window `pane`, to be pasted in the place of the files of `pieces`, or alone if there are none.
+    /// Adds a transfer to `pane`. The paths there take the place of the files in `pieces`, or are pasted alone if
+    /// that's empty.
     pub fn begin(&mut self, id: u64, pane: u32, [what, host]: [String; 2], pieces: Vec<Piece>, courier: Courier) {
         self.wrong = None;
         let began = Instant::now();
@@ -133,18 +132,18 @@ impl Sendings {
         self.all.is_empty()
     }
 
-    /// Something didn't go to this window, for this reason.
+    /// Says in this pane that something wasn't sent, and why.
     pub fn refuse(&mut self, pane: u32, [what, host]: &[String; 2], why: &str) {
         self.wrong = Some((pane, said(what, host, why)));
     }
 
-    /// The same, for what never was to go there, with all that there's to say of it. None if nothing is wrong by now.
+    /// The same with a complete message, for what was never to be sent. None takes the message away.
     pub fn complain(&mut self, pane: u32, why: Option<String>) {
         self.wrong.take_if(|(wrong, _)| *wrong == pane);
         self.wrong = why.map(|why| (pane, why)).or_else(|| self.wrong.take());
     }
 
-    /// Keeps what's typed for this window, if something is on its way there. Gives it back if nothing is.
+    /// Keeps what is typed for this pane while something is on its way there. Otherwise gives it back.
     pub fn hold(&mut self, pane: u32, request: Request) -> Option<Request> {
         if let Some(last) = self.all.iter_mut().rfind(|sending| sending.pane == pane) {
             last.held.push(request);
@@ -154,12 +153,11 @@ impl Sendings {
         Some(request)
     }
 
-    /// Whether this one is still on its way.
     pub fn has(&self, id: u64) -> bool {
         self.all.iter().any(|sending| sending.id == id && sending.is_on_its_way())
     }
 
-    /// It arrived, at these paths, or it didn't.
+    /// Takes the result of a transfer: the paths there, or why it failed.
     pub fn end(&mut self, id: u64, how: Result<Vec<String>, String>) {
         let Some(at) = self.all.iter().position(|sending| sending.id == id && sending.is_on_its_way()) else { return };
         match how {
@@ -168,18 +166,18 @@ impl Sendings {
         }
     }
 
-    /// Its user doesn't want to wait for the last one that goes to this window. False if there's none.
+    /// Gives up on the last one that goes to this pane. False if there's none.
     pub fn give_up(&mut self, pane: u32) -> bool {
         let last = self.all.iter().rposition(|sending| sending.pane == pane && sending.is_on_its_way());
         last.inspect(|at| self.fail(*at, None)).is_some()
     }
 
-    /// Lets go of all that this window waits for, and of what was typed after it, as a terminal does with Control C.
+    /// Drops everything that this pane waits for, with what was typed after it, as a terminal does with Control C.
     pub fn forget(&mut self, pane: u32) {
         self.all.retain(|sending| sending.pane != pane);
     }
 
-    /// What was typed after it still comes, and runs nothing.
+    /// What was typed after it still goes there, and runs nothing.
     fn fail(&mut self, at: usize, why: Option<&str>) {
         let failed = &mut self.all[at];
         failed.stage = Stage::Failed { when: Instant::now(), is_asked: false };
@@ -190,7 +188,8 @@ impl Sendings {
         self.all[at..].iter_mut().filter(|sending| sending.pane == pane).for_each(|sending| sending.may_run = false);
     }
 
-    /// Gives up on what is silent. Returns the windows that have to be asked if they hear, before `go_on` says what they get.
+    /// Gives up on what has been silent for too long. Returns the panes that have to be asked for an answer before
+    /// `go_on`.
     pub fn look(&mut self) -> Vec<u32> {
         for at in 0..self.all.len() {
             if let Stage::OnItsWay { courier, stirs, last } = &mut self.all[at].stage {
@@ -214,7 +213,7 @@ impl Sendings {
         asked
     }
 
-    /// What windows get by now, in order, each by its number. `way` says which of them would get it.
+    /// What each pane gets now, in order. `way` tells which of them would get it.
     pub fn go_on(&mut self, way: impl Fn(u32) -> Way) -> Vec<(u32, Vec<Request>)> {
         let panes: BTreeSet<_> = self.all.iter().map(|sending| sending.pane).collect();
         let mut free = vec![];
@@ -223,7 +222,7 @@ impl Sendings {
                 Way::Open => free.push((pane, self.release(pane))),
                 Way::Shut => {}
                 Way::Gone => {
-                    // Something else may run there by the time that there's a way.
+                    // Something else may run there by the time that it can be reached.
                     if self.of(pane).any(|sending| !sending.held.is_empty()) {
                         self.wrong = Some((pane, "what you typed is lost: what ran here had ended".into()));
                     }
@@ -234,7 +233,8 @@ impl Sendings {
         free
     }
 
-    /// The path of the first, if it arrived, and what was typed after it once that was read. Then the same for the next.
+    /// The path of the first one, if it arrived, and then what was typed after it, once the program has read the path.
+    /// Then the same for the next.
     fn release(&mut self, pane: u32) -> Vec<Request> {
         let mut free = vec![];
         while let Some(at) = self.all.iter().position(|sending| sending.pane == pane) {
@@ -254,7 +254,7 @@ impl Sendings {
         free
     }
 
-    /// What to say over this window. None as long as nobody would have noticed anything.
+    /// What to say over this pane, once a transfer takes long enough to be noticed.
     pub fn note(&self, pane: u32) -> Option<String> {
         let wrong = || self.wrong.as_ref().filter(|(wrong, _)| *wrong == pane).map(|(_, why)| why.clone());
         for Sending { what, host, stage, began, .. } in self.of(pane) {
@@ -272,10 +272,10 @@ impl Sendings {
         wrong()
     }
 
-    /// When there's something else to do or to say. What waits for a way there goes on when somebody hears of one.
+    /// When there's something else to do or to say. What waits for a connection goes on when that is back.
     pub fn due(&self) -> Option<Instant> {
         let due = |Sending { stage, began, .. }: &Sending| match stage {
-            // At a time that no other event puts off, as a film would.
+            // At fixed times, or frequent events, as during a film, would put it off forever.
             Stage::OnItsWay { .. } => {
                 Some(*began + if began.elapsed() < MOMENT { MOMENT } else { PACE * (count(began.elapsed()) + 1) })
             }
@@ -294,8 +294,8 @@ impl Sending {
     }
 }
 
-/// The same, with nothing in it that runs a line: from the first Enter on it's a paste, where that is only a new line. Keys that
-/// type nothing, such as arrows, have no place there. A program that can't tell a paste from typing makes Sofya ask first.
+/// What was typed, changed so that it runs nothing: from the first Enter on it's a paste, where an Enter is only a new
+/// line. Keys with no text, such as arrows, are dropped. For a program that can't tell pastes, Sofya asks first.
 fn unsent(mut held: Vec<Request>) -> Vec<Request> {
     let Some(enter) = held.iter().position(is_enter) else { return held };
     let mut text = String::new();
@@ -318,12 +318,11 @@ fn unsent(mut held: Vec<Request>) -> Vec<Request> {
     held
 }
 
-/// How many times it was time to look.
 fn count(elapsed: Duration) -> u32 {
     u32::try_from(elapsed.as_millis() / PACE.as_millis()).unwrap_or(u32::MAX - 1)
 }
 
-/// The same pieces, as they are typed there.
+/// The same pieces, as they are typed on the other machine.
 fn there(pieces: &[Piece], paths: Vec<String>) -> String {
     let mut paths = paths.into_iter().map(|path| Piece::File(path.into()));
     let mut there: Vec<_> = pieces
@@ -341,7 +340,7 @@ const fn is_press(request: &Request) -> bool {
     !matches!(request, Request::Key(Key { action: Action::Release, .. }))
 }
 
-/// Whether a shell may run a line with it. Control J, M and O do too.
+/// Whether this may run a line in a shell. Control J, M and O do too.
 fn is_enter(request: &Request) -> bool {
     match request {
         Request::Key(Key { action: Action::Release, .. }) => false,
@@ -374,7 +373,7 @@ mod tests {
         key("Enter", "\r")
     }
 
-    /// With one on its way for each of these windows, by the numbers 0, 1 and so on, and this typed after each.
+    /// A transfer for each of these panes, numbered from 0, with this typed after each.
     fn sending(panes: &[u32], typed: &[Request]) -> Sendings {
         let mut sendings = Sendings::default();
         for (id, pane) in panes.iter().enumerate() {
@@ -400,7 +399,7 @@ mod tests {
         }
     }
 
-    /// All that this window gets in the next second or so.
+    /// All that this pane gets within a second.
     fn later(sendings: &mut Sendings, pane: u32) -> Vec<Request> {
         let mut all = vec![];
         for _ in 0..12 {
@@ -459,13 +458,13 @@ mod tests {
         assert!(sendings.note(1).is_some() && sendings.hold(1, text("x")).is_some());
         assert_eq!(sendings.note(1), None, "its user has read it");
 
-        // The other one still comes, and the same line would have both.
+        // The other one still arrives, and the line is about both.
         let mut sendings = sending(&[1, 1], &line);
         sendings.end(0, Err(String::new()));
         sendings.end(1, at("/b"));
         assert_eq!(later(&mut sendings, 1), [&as_text[..], &[paste("/b")], &as_text].concat());
 
-        // What comes before a failure is whole.
+        // What comes before a failure is complete.
         let mut sendings = sending(&[1, 1], &line);
         sendings.end(1, Err(String::new()));
         sendings.begin(2, 1, [String::new(), String::new()], vec![], Courier::idle());
@@ -502,7 +501,7 @@ mod tests {
         assert_eq!((sendings.hold(1, text("b")), sendings.due()), (None, None));
         assert_eq!(sendings.go_on(|_| Way::Open), [(1, vec![text("a"), text("b")])]);
 
-        // It arrived, and then there was no way.
+        // It arrived, and then the connection was lost.
         let mut sendings = sending(&[1], &[enter()]);
         sendings.end(0, at("/a"));
         assert_eq!(sendings.go_on(|_| Way::Shut), []);
@@ -526,7 +525,7 @@ mod tests {
         assert_eq!(sendings.note(1).unwrap(), "a.png didn't go to studio: nothing moved for 15 seconds");
         assert_eq!(later(&mut sendings, 1), [text("a"), text("a")]);
 
-        // The app was busy, as with a question, and has yet to hear that it's there.
+        // The app was busy, as with a question, and hasn't heard yet that it arrived.
         let mut sendings = sending(&[1], &[enter()]);
         if let Stage::OnItsWay { courier, .. } = &sendings.all[0].stage {
             courier.finish();
@@ -560,7 +559,7 @@ mod tests {
         assert_eq!([pictures(&pieces), pictures(&[file, keys]), pictures(&[])], [None, None, None]);
         assert_eq!(there(&pieces, vec!["/there/1".into(), "/there/a b".into()]), "/there/1 and /there/a\\ b");
         assert_eq!(there(&[], vec!["/picture.png".into()]), "/picture.png", "it was in no file");
-        // Whoever is there says where it is, and it's typed there: nothing in it is a key.
+        // The other side says the path, and it's typed there, so nothing in it may act as a key.
         assert_eq!(there(&[], vec!["/a\u{1b}[201~\nid\n".into()]), "$'/a\\033[201~\\012id\\012'");
     }
 }

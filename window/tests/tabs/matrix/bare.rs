@@ -1,4 +1,4 @@
-//! A machine that has no Sofya, with a shell and an sshd as they come: what the shell says is what brings the question.
+//! A machine without Sofya, with a shell and an sshd as they come. The question comes from what the shell says.
 
 use super::*;
 

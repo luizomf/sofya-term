@@ -1,9 +1,9 @@
-//! A link that goes silent, as when a laptop goes to another network, and what the machine at the other side keeps meanwhile of the
-//! tabs that came there.
+//! A connection that goes silent, as when a laptop goes to another network, and what the machine at the other side does
+//! meanwhile with the panes of its tabs.
 
 use super::*;
 
-/// Longer than a relay there takes to give up whoever says nothing, and than its ssh takes to end.
+/// Longer than it takes the relay there to give up a silent app, and its ssh to end.
 const FOR_LONG: Duration = Duration::from_secs(70);
 
 fn until_there(what: &str, wanted: &(Vec<String>, usize)) {
@@ -14,13 +14,13 @@ fn until_there(what: &str, wanted: &(Vec<String>, usize)) {
     }
 }
 
-/// No tab is left to press Enter in, and nobody there heard that it closed.
+/// The machine didn't hear that the tab closed, and there's no tab left to press Enter in.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn the_last_tab_of_a_machine_that_closes_in_the_silence_ends_there_once_there_is_a_way() {
     let (mut app, way) = open("m-owed");
     let here = app.names().remove(0);
-    // For less than either side takes to notice, and for more.
+    // For less time than either side takes to notice, and for more.
     for lasts in [5, 40] {
         app.go(false, "bash", "bash");
         app.until_names("a tab there", &[&here, "home@1"]);
@@ -38,7 +38,8 @@ fn the_last_tab_of_a_machine_that_closes_in_the_silence_ends_there_once_there_is
     }
 }
 
-/// The app that went by it never comes back, and nobody hears it leave. Its list of tabs says for ever that the window has one.
+/// The app that went through it is gone, and the machine didn't hear that. The last list of tabs that it got still has
+/// the pane.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_window_on_the_way_to_a_third_machine_shows_there_once_nobody_is_left_to_go_back_to_it() {

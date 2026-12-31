@@ -1,5 +1,5 @@
-//! What `sofya list-keys` prints: each key of the app and what it does. The keys come from what finds them when they're
-//! pressed, which is asked about each that there is, so none is told that isn't so.
+//! The output of `sofya list-keys`. It asks the code that handles the keys about each possible one, so it can't be
+//! wrong.
 
 use sofya_wire::{Scroll, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -9,7 +9,7 @@ use crate::{
     prefix::{Command, commands},
 };
 
-/// Those with a name that one of ours may have.
+/// The named keys that a shortcut may have.
 const NAMED: [(NamedKey, &str); 13] = [
     (NamedKey::Enter, "Enter"),
     (NamedKey::Tab, "Tab"),
@@ -27,10 +27,10 @@ const NAMED: [(NamedKey, &str); 13] = [
 ];
 const F11: (NamedKey, &str) = (NamedKey::F11, "F11");
 
-/// Where a keyboard has two characters on a key, with Shift it's the same as the first of them.
+/// Characters that Shift makes of others. If both do the same, the list only has the second.
 const SHIFTED: [(&str, &str); 3] = [("{", "["), ("}", "]"), ("<", ",")];
 
-/// Without the last one where that's a key of the desktop.
+/// Without Super, which belongs to the desktop on other systems.
 const TRIED: usize = if MAC { 4 } else { 3 };
 const MODIFIERS: [(ModifiersState, &str); 4] = [
     (ModifiersState::CONTROL, "Control"),
@@ -39,7 +39,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
     (ModifiersState::SUPER, "Command"),
 ];
 
-/// The first eight tabs, and the nine windows, are told in one line.
+/// The first eight tabs, and the nine panes, share a line.
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
@@ -119,7 +119,6 @@ pub fn keys() -> String {
     )
 }
 
-/// Those that do this, one after the other.
 fn of<T: Copy + PartialEq + Numbered>(all: &[(String, T)], wanted: T) -> String {
     let its = all.iter().filter(|(_, found)| *found == wanted);
     let its: Vec<_> =
@@ -127,9 +126,9 @@ fn of<T: Copy + PartialEq + Numbered>(all: &[(String, T)], wanted: T) -> String 
     its.join(", ")
 }
 
-/// What there are several of, by their number.
+/// Shortcuts that differ only by a number.
 trait Numbered {
-    /// The key of the last, if this is the first.
+    /// The key of the last one, if this is the first.
     fn up_to(self) -> Option<usize>;
 }
 
@@ -145,7 +144,7 @@ impl Numbered for Command {
     }
 }
 
-/// Without what has no key here.
+/// Leaves out what has no key on this system.
 fn table<'a>(lines: impl Iterator<Item = (String, &'a str)>) -> String {
     let lines: Vec<_> = lines.filter(|(keys, _)| !keys.is_empty()).collect();
     let width = lines.iter().map(|(keys, _)| keys.chars().count()).max().unwrap_or(0);
@@ -153,7 +152,7 @@ fn table<'a>(lines: impl Iterator<Item = (String, &'a str)>) -> String {
     lines.concat()
 }
 
-/// Every key with every modifier that does something, by as few modifiers as that takes.
+/// Every key with the fewest modifiers that make it do something.
 fn shortcuts() -> Vec<(String, Shortcut)> {
     let characters = (' '..='~').filter(|character| !character.is_ascii_uppercase() && *character != ' ');
     let characters = characters
@@ -176,7 +175,7 @@ fn shortcuts() -> Vec<(String, Shortcut)> {
     all
 }
 
-/// These, a bit for each of `MODIFIERS`.
+/// The modifiers of this number, which has a bit for each of `MODIFIERS`.
 fn state(modifiers: usize) -> impl Iterator<Item = (ModifiersState, &'static str)> {
     MODIFIERS.into_iter().enumerate().filter(move |(bit, _)| modifiers >> bit & 1 == 1).map(|(_, one)| one)
 }
@@ -208,7 +207,7 @@ mod tests {
         }
     }
 
-    /// One that isn't among those that are tried would do something, and nobody would be told.
+    /// A key that isn't tried could do something, and the list wouldn't have it.
     #[test]
     fn every_key_with_a_name_that_is_looked_for_is_tried() {
         let code = include_str!("keys.rs").split("#[cfg(test)]").next().unwrap();

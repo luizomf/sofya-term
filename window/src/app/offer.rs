@@ -1,5 +1,5 @@
-//! What happens when its user goes to a machine that has no Sofya: the app offers to put it there, and with a yes the tab goes
-//! on with that machine. What goes there came with this app: see `bring` in the crate of the commands.
+//! Going to a machine that has no Sofya: the app offers to put it there, and with a yes the tab goes on with that
+//! machine. What it puts there came with this app: see `bring` in `cli`.
 
 use std::time::Instant;
 
@@ -13,13 +13,11 @@ use super::{
 };
 use crate::{far::Bare, missing::Missing, notice, system::offer, tab::AppEvent, view::View};
 
-/// What waits for an answer.
 pub(super) struct Offer {
     bare: Bare,
     wait: Wait,
 }
 
-/// Whether what waited for a machine is for a person who can be asked.
 pub(super) const fn may_offer(wait: &Wait) -> bool {
     match &wait.then {
         Then::Show(_) => true,
@@ -29,9 +27,9 @@ pub(super) const fn may_offer(wait: &Wait) -> bool {
 }
 
 impl App {
-    /// Somebody typed `sofya` in this window, at the end of an ssh, and the shell there knows of none. It may still be there,
-    /// out of what that shell looks through. A line that has it do something, as `sofya ls`, isn't done by going there: that
-    /// one ends at what the shell said.
+    /// Somebody typed `sofya` at the end of an ssh in this pane, and the shell there found none. It may still be there,
+    /// outside of its `PATH`. A line with a command, as `sofya ls`, isn't what going there does, so it ends with what
+    /// the shell said.
     pub(super) fn come_to_nobody(&mut self, events: &ActiveEventLoop, from: u32, missing: Missing) -> Outcome<()> {
         let view = self.tabs().flat_map(|tab| &tab.views).find(|view| view.pane.number == from);
         let ssh = view.and_then(View::front).and_then(sofya_kernel::arguments);
@@ -39,8 +37,8 @@ impl App {
         self.come(events, from, Word::Nobody(missing), Some(&ssh))
     }
 
-    /// Asks whether to put it on this machine, for what waits for that. Whoever went on with something else would type the rest of it
-    /// into the question.
+    /// Asks whether to put Sofya on this machine. Not if the user went on with something else, or they would type the
+    /// rest of it into the question.
     pub(super) fn offer(&mut self, bare: Bare, wait: Wait) {
         let host = bare.way.last().map_or_default(Hop::host);
         if self.arrival_of(&wait) == Arrival::Aside && !self.windows.is_empty() {
@@ -68,7 +66,7 @@ impl App {
         offer(&question, &details, "Put It There", tell);
     }
 
-    /// Its user answered, about the machine at the end of this `way`: another may have been asked about since.
+    /// Takes the answer about the machine at the end of this `way`. Another one may have been asked about since.
     pub(super) fn hear_answer(&mut self, way: &[Hop], is_yes: bool) -> Outcome<()> {
         let Some(offer) = self.offered.iter().position(|offer| offer.bare.way == way) else { return Ok(()) };
         let Offer { bare, mut wait } = self.offered.remove(offer);
@@ -77,7 +75,7 @@ impl App {
             let host = bare.way.last().map_or_default(Hop::host);
             return answer(Some(caller), Err(format!("there's no Sofya on {host}, and nothing changed there").into()));
         }
-        // One who gave up meanwhile hears nothing, and the yes was for the app.
+        // A command that gave up meanwhile gets no answer. The yes itself was given in the app.
         wait.asked = Some(self.asked());
         wait.caller = wait.caller.and_then(|mut caller| caller.waits().then_some(caller));
         let host = bare.way.last().map_or_default(Hop::host);

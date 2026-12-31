@@ -1,5 +1,4 @@
-//! Where a link goes, shown over a corner of the terminal while Command points at it: what a program
-//! writes on a link may name another place.
+//! Shows where a link goes, in a corner of the terminal, while Command points at it: its text may name another place.
 
 use std::fmt::Write;
 
@@ -8,28 +7,27 @@ use crate::{
     row::{Look, rounded, tint, whole},
 };
 
-/// In logical pixels: how tall it is, how far from the edges, and what's around its text.
+/// In logical pixels: the height, the distance to the edges, and the space around the text.
 const HEIGHT: f32 = 22.0;
 const MARGIN: f32 = 8.0;
 const PADDING: f32 = 8.0;
-/// How much of the text's color there is under it.
+/// How much of the text's color its background has.
 const PLATE: f32 = 0.21;
-/// In characters: no window shows more of one.
+/// In characters. No window shows more.
 const LONGEST: usize = 1000;
-/// What stands for the part of a name that has no room.
 const MORE: &str = "…";
 
-/// An address as it's shown. Its name is whole, or cut at its start with a mark: its end says whose it is.
-/// The rest may be cut at its end.
+/// An address as it's shown. If the name of its site doesn't fit it's cut at the start, since its end says whose it is.
+/// The rest may be cut at the end.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shown {
-    /// Up to the end of the name of its site. Empty if it has none.
+    /// Up to the end of the name of the site. Empty if it has none.
     name: String,
     rest: String,
 }
 
-/// So that nobody takes it for another. Whoever's name comes before the site is left out: it may look like
-/// a site. Where a browser may read another site than the system does, both are there.
+/// Makes an address readable, so that nobody takes it for another. The user name before the site is left out, since it
+/// may look like a site. If a browser would go to another site than the system does, both are shown.
 pub fn readable(address: &str) -> Shown {
     let is_scheme = |scheme: &str| scheme.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte));
     let Some((scheme, after)) = address.split_once("://").filter(|(scheme, _)| is_scheme(scheme)) else {
@@ -37,18 +35,18 @@ pub fn readable(address: &str) -> Shown {
     };
     let (mut site, mut rest) = split(after, &['/', '?', '#']);
     if ["http", "https"].contains(&scheme) {
-        // To a browser a \ is a /, and there may be any number of them before the site.
+        // A browser takes a \ for a /, and any number of them before the site.
         let (other, its_rest) = split(after.trim_start_matches(['/', '\\']), &['/', '\\', '?', '#']);
         if site.is_empty() {
             (site, rest) = (other, its_rest);
         } else if site != other {
-            site = format!("{other} or {site}"); // no address has a space
+            site = format!("{other} or {site}"); // no address has a space, so this is no part of it
         }
     }
     Shown { name: format!("{scheme}://{site}"), rest: plain(rest.chars().take(LONGEST)) }
 }
 
-/// The name of a site, which ends before one of these, and what's after it, from its port on.
+/// The name of a site, which ends at one of these, and what comes after it, from the port on.
 fn split<'a>(address: &'a str, ends: &[char]) -> (String, &'a str) {
     let (site, _) = address.split_at(address.find(ends).unwrap_or(address.len()));
     let (user, host) = site.rsplit_once('@').map_or(("", site), |(_, host)| ("…@", host));
@@ -59,7 +57,7 @@ fn split<'a>(address: &'a str, ends: &[char]) -> (String, &'a str) {
     (format!("{user}{}", plain(name.chars().skip(name.chars().count().saturating_sub(LONGEST)))), rest)
 }
 
-/// Letters that pass for others, or can't be seen, are the bytes that they are.
+/// Shows characters that look like others, or can't be seen, as their bytes.
 fn plain(text: impl Iterator<Item = char>) -> String {
     let mut plain = String::new();
     for character in text {
@@ -67,7 +65,7 @@ fn plain(text: impl Iterator<Item = char>) -> String {
             plain.push(character);
         } else {
             for byte in character.encode_utf8(&mut [0; 4]).bytes() {
-                let _ = write!(plain, "%{byte:02X}"); // a string takes anything
+                let _ = write!(plain, "%{byte:02X}"); // writing to a string can't fail
             }
         }
     }
@@ -79,18 +77,19 @@ impl Shown {
         format!("{}{}", self.name, self.rest)
     }
 
-    /// Whether not even its name has room, with a mark that says that something is cut.
+    /// Whether even the name doesn't fit, with a mark that something is cut.
     fn is_name_cut(&self, room: f64, width: impl Fn(&str) -> f64) -> bool {
         width(&self.text()) > room && width(&self.name) + width(MORE) > room
     }
 }
 
-/// Whether the mouse, so far from the top, is where it goes in a terminal that ends there. Then it goes to the top.
+/// Whether the mouse, this far from the top, is where the address goes in a terminal with this bottom. Then it goes to
+/// the top.
 pub fn is_under(mouse: f64, bottom: i32, scale: f32) -> bool {
     mouse >= f64::from(bottom) - f64::from(2.0f32.mul_add(MARGIN, HEIGHT) * scale)
 }
 
-/// In a terminal that has this corner and this size, at its top or at its bottom.
+/// What to paint in a terminal with this corner and size, at its top or bottom.
 pub fn marks(address: &Shown, terminal: [i32; 4], at_top: bool, scale: f32, look: &mut Look) -> Vec<Mark> {
     let [left, above, wide, high] = terminal;
     let [height, margin] = [HEIGHT, MARGIN].map(|length| i32::from(whole(length * scale)));
@@ -130,10 +129,10 @@ mod tests {
             ("https://good.com/\\@bad.com", "https://good.com", "/\\@bad.com"),
             ("https://good.com?@bad.com", "https://good.com", "?@bad.com"),
             ("https://g\u{43e}od.com/\u{202e}é d", "https://g%D0%BEod.com", "/%E2%80%AE%C3%A9%20d"),
-            // The system goes to the second.
+            // The system goes to the second one.
             ("https://good.com\\@bad.com/x", "https://good.com or …@bad.com", "/x"),
             ("https://\\bad.com/x", "https://bad.com or \\bad.com", "/x"),
-            // The system finds no site, and hands them to the browser.
+            // The system finds no site, and hands it to the browser.
             ("https:///bad.com/good.com", "https://bad.com", "/good.com"),
             ("https:////\\good.com@bad.com:1/x", "https://…@bad.com", ":1/x"),
             ("https://bad.com:000443/x", "https://bad.com", ":000443/x"),

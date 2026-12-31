@@ -1,5 +1,4 @@
-//! What a window does with what is selected in it, for the middle button of the mouse, which pastes that in any program: on a
-//! Mac nothing does.
+//! Keeps what is selected for the middle button, which pastes it in any program. A Mac doesn't do that by itself.
 
 use sofya_wire::{Action, Button, Key, Request};
 
@@ -7,7 +6,7 @@ use super::TerminalWindow;
 use crate::system;
 
 impl TerminalWindow {
-    /// Something may have just been selected. The answer comes only if it was.
+    /// Asks for the selected text. The answer only comes if there is some.
     pub(super) fn ask_for_selected(&mut self) {
         if system::PASTES_SELECTED {
             self.seeks = false;
@@ -15,7 +14,7 @@ impl TerminalWindow {
         }
     }
 
-    /// Whether this key moves the end of what is selected: see `stretch` in the server.
+    /// Whether this key moves the end of the selection: see `stretch` in the server.
     pub(super) fn selects(&self, request: &Request) -> bool {
         let Request::Key(Key { code, shift: true, ctrl: false, alt: false, action, .. }) = request else {
             return false;
@@ -24,13 +23,11 @@ impl TerminalWindow {
         moves && *action != Action::Release && self.view().frame().selected.iter().any(Option::is_some)
     }
 
-    /// The same, for its user, who wants to look for it.
     pub(super) fn seek_selected(&mut self) {
         self.seeks = true;
         self.send(&Request::Selected);
     }
 
-    /// It's this, and whoever asked last wants it.
     pub(super) fn take_selected(&mut self, text: &str) {
         if self.seeks {
             self.view_mut().search_for(text);
@@ -40,9 +37,9 @@ impl TerminalWindow {
         }
     }
 
-    /// The left button may have selected something as it came up, and the middle one pastes. A program that takes the whole
-    /// screen may have a use of its own for that, and nobody here knows if it does: there it takes Shift, as whatever else the
-    /// mouse does here.
+    /// Handles the left button, which may have selected something as it came up, and the middle one, which pastes. A
+    /// program with the whole screen may use the middle button itself, and nothing here tells whether it does. So there
+    /// it takes Shift, as the rest of the mouse does.
     pub(super) fn follow_click(&mut self, button: Button, pressed: bool) {
         if button == Button::Left && !pressed {
             self.ask_for_selected();

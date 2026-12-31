@@ -1,9 +1,12 @@
-// Stands for ssh, by its name, where a machine is a folder: `$FAR/box` is the one that `box` names, with a `home` and a
-// `state`. With a line it runs that there, and with none a shell, in a terminal of its own, as ssh does. While there's a
-// `cut` in the folder of the machine there's no way to it, and what was open ends as when a network goes. While there's a `slow`,
-// a file goes there and no further than its first bytes. While there's a `denied`, it lets nobody in, and writes a line in `asked` for each who tried.
-// All of them have the ports of this one: with `-W` it goes to one, or says that nobody has it, as ssh does. Tests of the app put it before the
-// real one: see tabs/far.rs.
+// Takes the place of ssh. A machine is a folder: `$FAR/box` is `box`, with a `home` and a `state`. With a command it
+// runs that there, and without one a shell, in a terminal of its own, as ssh does. With `-W` it connects to a port, or
+// says that nobody has it. All machines have the ports of this one. See tabs/far.rs.
+//
+// Files in the folder of a machine change how that behaves:
+//
+// - `cut`: it can't be reached, and open connections end as when a network goes.
+// - `slow`: of a file that is sent there, only the first bytes arrive.
+// - `denied`: it refuses all logins, and adds a line to `asked` for each.
 #include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
@@ -29,7 +32,7 @@ static int has(const char *name) {
 static int is_cut(void) { return has("cut"); }
 
 static void go(char *line, int has_terminal) {
-    // None of them has the Sofya that whoever runs this may have in the Applications of this Mac.
+    // No machine finds the Sofya that may be in the Applications of this Mac.
     for (char *app = line; app && (app = strstr(app, ":/Applications/"));) app[1] = '-';
     static char home[1100], state[1100], place[4096], path[4200], all[1200], lang[] = "LANG=en_US.UTF-8";
     snprintf(place, sizeof place, "%s/home", far);
@@ -53,7 +56,7 @@ static int send_all(int to, const char *bytes, ssize_t size) {
     return 1;
 }
 
-// A command goes on when a link is cut, and only its pipes say so. A terminal ends with it.
+// When a connection is lost a command goes on, and only its pipes tell it. A shell in a terminal ends.
 static int leave(pid_t child, const char *said) {
     if (raw) tcsetattr(0, TCSANOW, &before);
     if (child) kill(child, SIGKILL);
@@ -61,7 +64,7 @@ static int leave(pid_t child, const char *said) {
     return 255;
 }
 
-// To `localhost:80`, as by a connection that others share.
+// Connects to `localhost:80`, as through a shared connection.
 static int visit(char *place) {
     char *port = strrchr(place, ':'), bytes[65536];
     *port++ = 0;
@@ -115,7 +118,7 @@ int main(int count, char **words) {
     if (is_cut()) return fprintf(stderr, "ssh: connect to host %s port 22: Network is unreachable\n", words[at]), 255;
     if (place) return visit(place);
     char *line = at + 1 < count ? words[at + 1] : NULL;
-    // Of the far end: where what's typed goes, and where what it prints comes from.
+    // `to` gets what is typed, and `from` has what the machine prints.
     int status = 0, to = -1, from = -1, in[2], out[2];
     struct winsize size = {24, 80, 0, 0};
     ioctl(0, TIOCGWINSZ, &size);
@@ -144,10 +147,10 @@ int main(int count, char **words) {
         }
     }
     signal(SIGPIPE, SIG_IGN);
-    // Enough for the line before a file, and not for the smallest of the tests.
+    // Enough for the line before a file, and less than the smallest file of the tests.
     int has_files = line && strstr(line, "--files"), first = 40;
     for (int types = 1, hears = 1;;) {
-        // It said all that it had to, and may still listen.
+        // It has closed its output, but may still read.
         if (!hears && waitpid(child, &status, WNOHANG) == child) return code(status);
         if (is_cut() || has("denied")) return leave(line ? 0 : child, "Connection closed by remote host");
         fd_set ready;
@@ -174,7 +177,7 @@ int main(int count, char **words) {
             ssize_t size = read(from, bytes, sizeof bytes);
             if (size <= 0 && !line) break;
             hears = size > 0;
-            // Whoever read it has left, and the other end hears of it by its pipe.
+            // Nobody reads this any more, and the other end finds out by its pipe.
             if (hears && !send_all(1, bytes, size)) return leave(line ? 0 : child, "");
         }
     }

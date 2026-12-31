@@ -1,13 +1,15 @@
-//! The row of the windows of a session, in the last line of the terminal, or under it when that's a block:
-//! `notes:1   code:2`, close together, and the session at the right. With one window too if somebody gave a name to it or to the session, since the two make
-//! the name that every command takes, `docs:2`. Without a name it's a terminal as any other, and has no row: only the
-//! light of Control B comes over its last line.
+//! The row with the panes of a session, in the last line of the terminal, or below it when that's a block: `notes:1 ¶
+//! code:2`, and the name of the session at the right.
 //!
-//! What sits on the terminal's black is written as the terminal is: in its font, a character to a cell, from the first
-//! column to the last. So all but the corner of the line and the size of a cell is in cells here.
+//! A single pane has the row too if it or its session has a name, since the two make the name for the commands, such as
+//! `docs:2`. Without a name it's a plain terminal with no row, and only the light of Control B shows over its last
+//! line.
 //!
-//! The sign of how a window is comes right after its name, in the space between two names, and nearer to its own: nobody has to ask
-//! whose it is. The space is always there, so a sign that comes, goes or changes moves nothing.
+//! The row is written in the font of the terminal, one character in each cell, from the first column to the last. So
+//! most numbers here are in cells.
+//!
+//! The sign of a pane comes right after its name, closer to it than to the next one. Its space is always kept, so
+//! nothing moves when a sign comes, goes or changes.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -24,28 +26,27 @@ use crate::{
     still::{Rows, Target},
 };
 
-/// What's after each name, for its sign and the air around that. More of the air is on the side of the next name.
+/// The cells after each name, for its sign and the space around that.
 const MARK: i32 = 4;
-/// How much of a cell is between a name and its sign.
+/// The space between a name and its sign, in cells.
 const CLOSE: f32 = 0.4;
-/// How large a sign is, to a cell.
+/// The size of a sign, relative to a cell.
 const SIGN: f32 = 0.66;
-/// The longest that a window may be, with what's after it, and a session.
+/// The most cells for a pane with its sign, and for a session.
 const LONGEST: i32 = 32;
 const SESSION: i32 = 24;
-/// How much of the text's color there is in a window that is awake, and in one that sleeps.
+/// How much of the text's color a pane has that is awake, and one that sleeps.
 const AWAKE: f32 = 0.75;
 const ASLEEP: f32 = 0.42;
 
-/// What it says at the right while Control B waits for the next key.
+/// Shown at the right while Control B waits for the next key.
 const LIGHT: &str = "Ctrl+B";
-/// What stands for the end of a name that doesn't fit.
 const MORE: &str = "…";
 
 /// A character, and how many cells it takes.
 type Letter = (String, i32);
 
-/// What its letters are drawn with: the terminal's font, in its size.
+/// What the row is drawn with, in the font and the size of the terminal.
 pub struct Look {
     font: Font,
     drawn: HashMap<Letter, Arc<Image>>,
@@ -53,16 +54,14 @@ pub struct Look {
 }
 
 impl Look {
-    /// `size` is in pixels.
     pub fn new(size: f32) -> Self {
         let font = Font::new(size.into());
         let [width, height] = font.metrics().cell;
-        // Even, so that it has a middle.
+        // An even number, so that it has a middle.
         let across = whole(SIGN * f32::from(height)).unsigned_abs().min(2 * width) / 2 * 2;
         Self { font, drawn: HashMap::new(), signs: Signs::new(across.max(2)) }
     }
 
-    /// Writes this from a corner on.
     fn write(&mut self, letters: &[Letter], [mut left, top]: [i32; 2], color: Rgb) -> Vec<Mark> {
         let width = i32::from(self.font.metrics().cell[0]);
         let mut marks = vec![];
@@ -80,7 +79,7 @@ impl Look {
     }
 }
 
-/// How many cells each window takes with its mark, and the session.
+/// How many cells each pane takes with its sign, and the session.
 pub fn lengths(rows: &Rows) -> Lengths {
     let window = |(index, window): (usize, &Target)| {
         let name = length(&set(&window.text)) + length(&set(&number(index)));
@@ -89,7 +88,7 @@ pub fn lengths(rows: &Rows) -> Lengths {
     Lengths { windows: rows.windows.iter().enumerate().map(window).collect(), session: length(&set(&rows.session)) }
 }
 
-/// The characters of a line, as the terminal has them.
+/// The characters of a line, with their widths in a terminal.
 fn set(text: &str) -> Vec<Letter> {
     let letters = text.graphemes(true).filter(|letter| letter.width() > 0);
     letters.map(|letter| (letter.into(), if letter.width() > 1 { 2 } else { 1 })).collect()
@@ -103,7 +102,7 @@ fn length(letters: &[Letter]) -> i32 {
     letters.iter().map(|letter| letter.1).sum()
 }
 
-/// As much of it as fits in so many cells, and an ellipsis if that isn't all.
+/// As much of it as fits in this many cells, with an ellipsis if something is cut.
 fn shorten(mut letters: Vec<Letter>, room: i32) -> Vec<Letter> {
     if length(&letters) <= room {
         return letters;
@@ -117,12 +116,11 @@ fn shorten(mut letters: Vec<Letter>, room: i32) -> Vec<Letter> {
     letters
 }
 
-/// A window has a few thousand pixels.
 fn near(pixels: i32) -> i16 {
     i16::try_from(pixels).unwrap_or(i16::MAX)
 }
 
-/// By `lengths`.
+/// Where each pane is in the row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lengths {
     pub windows: Vec<i32>,
@@ -141,19 +139,18 @@ pub struct Strip<'a> {
 }
 
 impl Strip<'_> {
-    /// Which window is here.
     pub fn find(&self, [x, y]: [f64; 2]) -> Option<usize> {
         let inside = x >= 0.0 && (f64::from(self.at[1])..f64::from(self.at[1] + self.cell[1])).contains(&y);
         self.edges().iter().position(|[_, right]| inside && x < f64::from(self.pixel(*right)))
     }
 
-    /// How far from the left of a window this is.
+    /// How far this is from the left of a pane.
     pub fn hold(&self, index: usize, x: f64) -> f64 {
         x - self.edges().get(index).map_or(0.0, |[left, _]| f64::from(self.pixel(*left)))
     }
 
-    /// Which place a window goes to, when it's dragged so that its left would be here: where it moves the least.
-    /// The others may be longer or shorter, and it never jumps back and forth between two of them.
+    /// The new place of a pane that is dragged until its left is here: the one where it moves the least. This way it
+    /// never jumps back and forth between two others of different widths.
     pub fn place(&self, index: usize, left: f64) -> usize {
         let edges = self.edges();
         let lengths = edges.iter().map(|[left, right]| right - left).enumerate();
@@ -165,21 +162,20 @@ impl Strip<'_> {
         (0..lefts.len()).min_by(|one, other| far(one).total_cmp(&far(other))).unwrap_or(index)
     }
 
-    /// Where a column begins.
     const fn pixel(&self, column: i32) -> i32 {
         self.at[0] + column * self.cell[0]
     }
 
-    /// For the session or the light, with a cell before it. Nothing else goes there. A session gives up its own before the
-    /// numbers of the windows have no place for a mark, which may be of one that calls its user.
+    /// The room for the session or the light, with a cell before it. The session gets less before the panes have no
+    /// room for their signs, since one of those may call its user.
     fn room(&self) -> i32 {
         let light = i32::try_from(LIGHT.len()).unwrap_or(0) + 1;
         let numbers: i32 = (0..self.lengths.windows.len()).map(|index| length(&set(&number(index))) - 1 + MARK).sum();
         (self.lengths.session + 1).min(SESSION + 1).min(self.columns - numbers).max(light).min(self.columns / 3)
     }
 
-    /// The first column of each window, and the one after its last. Without room for all of them the longest give up
-    /// theirs.
+    /// The first column of each pane, and the one after its last. If there isn't room for all, the longest ones are
+    /// cut.
     fn edges(&self) -> Vec<[i32; 2]> {
         let mut left = self.columns - self.room();
         let mut sorted = self.lengths.windows.clone();
@@ -201,7 +197,7 @@ impl Strip<'_> {
         edges.collect()
     }
 
-    /// The windows, the one in front being blue, and the session, or the light of Control B while that waits.
+    /// What to paint: the panes, with the one in front in blue, and the session, or the light while Control B `waits`.
     pub fn marks(&self, rows: &Rows, waits: bool, look: &mut Look) -> Vec<Mark> {
         let Colors { background, palette: [_, _, _, _, blue, ..], .. } = settings::now().theme.colors;
         let top = self.at[1];
@@ -215,7 +211,7 @@ impl Strip<'_> {
         for (index, (window, [left, right])) in rows.windows.iter().zip(self.edges()).enumerate() {
             let color = if window.id == rows.window { blue } else { tint(if window.asleep { ASLEEP } else { AWAKE }) };
             let end = right - MARK;
-            // A name may lose its end, and the number is what a command takes.
+            // The name may be cut, but never the number, which commands take.
             let number = set(&number(index));
             let digits = length(&number) - 1;
             let room = end - left - length(&number);
@@ -239,7 +235,7 @@ impl Strip<'_> {
         marks
     }
 
-    /// All of the line from this pixel on.
+    /// The rest of the line from this pixel on.
     fn under_from(&self, left: i32, color: Rgb) -> Mark {
         let left = left.max(0);
         let size = [(self.right - left).max(0).unsigned_abs(), self.cell[1].unsigned_abs()];
@@ -254,7 +250,6 @@ mod tests {
     use crate::signs::State;
 
     const COLUMNS: i32 = 100;
-    /// Where the terminal is.
     const LEFT: i32 = 16;
 
     fn rows(names: &[&str]) -> Rows {
@@ -272,7 +267,7 @@ mod tests {
         Strip { lengths, right: 2000, at: [LEFT, 1000], cell: [10, 20], columns }
     }
 
-    /// With those of the font.
+    /// With the cells of the font.
     fn real<'a>(lengths: &'a Lengths, look: &Look, columns: i32) -> Strip<'a> {
         Strip { cell: look.font.metrics().cell.map(i32::from), ..strip(lengths, columns) }
     }
@@ -371,7 +366,7 @@ mod tests {
         }
     }
 
-    /// As the text above it does.
+    /// The same columns as the text above it.
     #[test]
     fn the_first_name_begins_in_the_first_column_and_the_session_ends_in_the_last() {
         for size in [9.0, 13.0, 26.0, 47.0] {
@@ -389,7 +384,7 @@ mod tests {
         }
     }
 
-    /// In a narrow terminal it's by them that somebody sees which one calls.
+    /// In a narrow terminal, only the signs show which pane calls.
     #[test]
     fn a_long_session_gives_its_room_to_the_signs() {
         let mut look = Look::new(26.0);
@@ -435,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_dragged_window_goes_past_another_once_and_does_not_come_back_by_itself() {
-        // A short one, a long one and a short one: under a mouse that stands still they would take turns.
+        // A short, a long and a short one: with a simpler rule, they would take turns under a mouse that stands still.
         let mut lengths = long(&[5, 30, 6]);
         let mut at = 0;
         let hold = strip(&lengths, COLUMNS).hold(at, 40.0);

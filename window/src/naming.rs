@@ -1,5 +1,5 @@
-//! A name that somebody types for a session or for a window of it: what a key does to it, what the bar says
-//! meanwhile, and whether it can be. The bar is the one of `search.rs`.
+//! Typing a new name for a session or a pane, in the same bar as the search: what each key does, what the bar shows,
+//! and whether the name is allowed.
 
 use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState};
@@ -12,21 +12,18 @@ use crate::{
     view::View,
 };
 
-/// A name that is being typed.
 pub struct Naming {
-    /// Of the session, and not of the window.
+    /// Names the session, and not the pane.
     session: bool,
     field: Search,
-    /// Why it can't be that.
+    /// Why the name isn't allowed.
     wrong: Option<&'static str>,
 }
 
-/// What becomes of a name with a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fared {
-    /// It's still being typed.
     Typed,
-    /// It's in the list.
+    /// The name is in the list now.
     Given,
     Dropped,
 }
@@ -39,7 +36,7 @@ impl Naming {
         Self { session, field, wrong: None }
     }
 
-    /// The next letter takes the place of what's there.
+    /// Selects the whole name, so that the next letter replaces it.
     pub const fn select(&mut self) {
         self.field.focus();
     }
@@ -48,7 +45,7 @@ impl Naming {
         self.field.insert(text);
     }
 
-    /// `typed` is what the key types, and `tab` the one whose name it is.
+    /// `typed` is the text of the key, and `tab` has the session or the pane.
     pub fn press(
         &mut self,
         key: &Key,
@@ -71,14 +68,14 @@ impl Naming {
         Fared::Typed
     }
 
-    /// Gives the name that was typed. With an empty one it has none.
+    /// Saves the name. An empty one removes it.
     fn finish(&mut self, tab: &Tab, list: &Shells) {
         let name = one_line(self.field.text());
         let pane: &Pane = &tab.view().pane;
         let renamed = if self.session {
             list.name_session(pane, &name)
         } else {
-            // One that ended has no name to keep.
+            // A pane that has ended needs no name.
             let is_lost = |there: bool| !there && !list.is_gone(pane.number);
             list.name_window(pane.number, &name).map(|there| is_lost(there).then_some("can't be read"))
         };
@@ -88,7 +85,7 @@ impl Naming {
         });
     }
 
-    /// What the bar says meanwhile. `composing` is what an input method has yet to finish.
+    /// What the bar shows. `composing` is what an input method hasn't finished yet.
     pub fn shown(&self, composing: &str, view: &View) -> Shown {
         let (hint, what) = if self.session { ("no name".into(), "session") } else { (view.what_runs(), "window") };
         Shown::naming(&self.field, composing, &hint, self.wrong.unwrap_or(what))
@@ -107,7 +104,7 @@ mod tests {
 
     const NONE: ModifiersState = ModifiersState::empty();
 
-    /// Two sessions in a list, the first of which nobody named.
+    /// Two sessions, the first with no name.
     fn list(folder: &Folder) -> Shells {
         let list = List::at(folder).unwrap();
         for (session, automatic) in [("home", Some("home".into())), ("garden", None)] {
@@ -121,7 +118,7 @@ mod tests {
         Tab::new(&SavedTab { session: session.into(), ..SavedTab::default() }, &list.read().unwrap()).unwrap()
     }
 
-    /// Types this in the place of what's there, and Enter.
+    /// Types this instead of the old name, and Enter.
     fn give(naming: &mut Naming, name: &str, tab: &Tab, list: &Shells) -> Fared {
         naming.press(&Key::Named(NamedKey::Backspace), None, ModifiersState::SUPER, tab, list);
         naming.insert(name);

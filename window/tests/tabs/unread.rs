@@ -1,4 +1,4 @@
-//! How the app begins when nobody can tell what its file of the tabs says.
+//! How the app begins when the file with its tabs can't be understood.
 
 use super::{far::until, *};
 
@@ -12,7 +12,7 @@ fn a_file_of_the_tabs_that_makes_no_sense_is_kept_and_what_runs_has_a_tab() {
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.until_the_shell_answers();
     let (file, aside) = (app.folder.join("windows.json"), app.folder.join("windows.unread"));
-    // How many tabs each of its windows has, by the file.
+    // How many tabs each saved window has.
     let tabs = || {
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap_or_default()).unwrap_or_default();
         let windows = saved["windows"].as_array().cloned().unwrap_or_default();
@@ -24,7 +24,7 @@ fn a_file_of_the_tabs_that_makes_no_sense_is_kept_and_what_runs_has_a_tab() {
         fs::write(&file, "{\"windows\": [{").unwrap();
         if !can_keep {
             fs::remove_file(&aside).unwrap();
-            fs::create_dir(&aside).unwrap(); // nothing takes the place of that
+            fs::create_dir(&aside).unwrap(); // so that nothing can take its place
         }
         app.process = App::start(&app.folder);
         until("a tab for each", || tabs() == [1, 1], || format!("{:?}", tabs()));

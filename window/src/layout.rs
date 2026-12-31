@@ -1,5 +1,5 @@
-//! Where the terminal is in its window, with what goes by it: the block around it when something stands beside it, and
-//! the line for the windows of its session. All in pixels.
+//! Where the terminal is in its window, with the border around it when it's a block, and the row with the panes of its
+//! session. All in pixels.
 
 use sofya_wire::Size;
 
@@ -9,42 +9,39 @@ use crate::{
     window::{grid_size, origin},
 };
 
-/// In logical pixels, around the row of the windows of a session: above its line, and below it.
+/// In logical pixels: the space above and below the row of panes.
 const AIR: f32 = 8.0;
-/// The least that the foot of the panel takes, for its letters.
+/// The least height of the panel's foot.
 const LEAST_FOOT: f32 = 24.0;
 
-/// All that it depends on.
+/// What the layout depends on.
 #[derive(Clone, Copy, Debug)]
 pub struct Given {
-    /// Of the window.
     pub size: [u32; 2],
     pub scale: f32,
-    /// How many tabs there are in their row.
     pub tabs: usize,
-    /// How much of the width is only the panel's. With none the terminal is alone.
+    /// How much of the width only the panel has. With 0 the terminal is alone.
     pub aside: u32,
-    /// Of the terminal's font: a cell, and where a capital starts and ends in it, from its top.
+    /// The size of a cell in the terminal's font, and the top and the bottom of a capital in it.
     pub cell: [u16; 2],
     pub capital: [i32; 2],
-    /// Whether the windows of the session have a row.
+    /// Whether the panes of the session have a row.
     pub has_strip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
-    /// The block that it is, with its border: the corner and the size. None for one that is alone.
+    /// The corner and the size of the block with its border. None if the terminal is alone.
     pub block: Option<[i32; 4]>,
-    /// All that's the terminal's, without the border: the corner and the size.
+    /// The corner and the size of the terminal, inside of the border.
     pub inside: [i32; 4],
-    /// Where the first cell is.
     pub origin: [i16; 2],
-    /// Without the line for the windows of a session, if they have one.
+    /// Without the row of panes, if there's one.
     pub grid: Size,
     pub floor: Floor,
 }
 
-/// The line for the windows of the session, or where it would be: the last one of the terminal.
+/// The row of panes, or where it would be: the last line of the terminal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Floor {
     /// Its corner, and the size of a cell.
@@ -55,7 +52,7 @@ pub struct Floor {
     pub right: i32,
 }
 
-/// Until the window says how it is.
+/// Before the window tells its size.
 impl Default for Layout {
     fn default() -> Self {
         let grid = Size { cols: 1, rows: 1, cell: [1; 2] };
@@ -68,28 +65,28 @@ impl Layout {
         if given.aside == 0 { Self::alone(given) } else { Self::beside(given) }
     }
 
-    /// What a box over the terminal is in the middle of. A row of windows on its last line is no part of it.
+    /// The area that a box over the terminal is centered in, without a row of panes on its last line.
     pub const fn middle(&self) -> [i32; 4] {
         let [left, top, width, height] = self.inside;
         [left, top, width, if self.block.is_some() { height } else { self.floor.at[1] - top }]
     }
 
-    /// Along the top of the terminal: where a line starts, and how long it is. In a block it's between the corners.
+    /// Where a line along the top of the terminal starts, and its length. In a block it's between the corners.
     pub fn top(&self, scale: f32) -> [i32; 3] {
         let [left, top, width, _] = self.inside;
         let corner = if self.block.is_some() { i32::from(whole(RADIUS * scale)) } else { 0 };
         [left + corner, top, (width - 2 * corner).max(0)]
     }
 
-    /// The terminal has all that there is under the tabs. The row of the windows is where it is beside the panel, for it not to
-    /// move when that comes and goes: what's left of a line stands over it, and not under.
+    /// A terminal alone has all the room below the tabs. The row of panes is where it would be beside the panel, so
+    /// that it doesn't move when the panel opens. What is left of a line is above it.
     fn alone(&Given { size, scale, tabs, cell, capital, has_strip, .. }: &Given) -> Self {
         let [width, height] = size.map(near);
         let (top, origin) = (i32::from(row::height(tabs, scale)), origin(tabs, scale));
         let mut grid = grid_size(size, origin, cell);
         let (first, high) = (i32::from(origin[1]), i32::from(cell[1]));
-        // Even with one window that has a name: a second one moves nothing, and which one it is can always be read. A
-        // plain terminal has all of the lines.
+        // Even a single pane has the row if its session has a name: a second one moves nothing, and one can always see
+        // which it is. A plain terminal has all the lines.
         let line = if has_strip {
             let line = row_of_windows(height, cell[1], capital, scale);
             grid.rows = u16::try_from((line - first) / high).unwrap_or(1).max(1);
@@ -106,7 +103,7 @@ impl Layout {
         Self { block: None, inside: [0, top, width, (height - top).max(0)], origin, grid, floor }
     }
 
-    /// It's a block, as what stands beside it is, and the line of the windows is under it.
+    /// Beside the panel it's a block, with the row of panes below it.
     fn beside(given: &Given) -> Self {
         let &Given { size, scale, tabs, aside, cell, capital, has_strip } = given;
         let [width, height] = size.map(near);
@@ -138,20 +135,20 @@ impl Layout {
     }
 }
 
-/// From the bottom of the block to that of the window, for the row of the windows under it.
+/// The space between the bottom of the block and that of the window, for the row of panes.
 fn under(cell: u16, scale: f32) -> i32 {
     let least = LEAST_FOOT + GAP - BORDER;
     (i32::from(cell) + 2 * i32::from(whole(AIR * scale))).max(whole(least * scale).into())
 }
 
-/// The top of the row of the windows, in a window so high. It's in the middle of what's under the block by its letters, and
-/// not by the cell, where they stand higher than the middle.
+/// The top of the row of panes, in a window of this height. Its letters are in the middle of the space below the block,
+/// not its cell, where letters stand higher than the middle.
 fn row_of_windows(height: i32, cell: u16, capital: [i32; 2], scale: f32) -> i32 {
     height - under(cell, scale) / 2 - i32::midpoint(capital[0], capital[1])
 }
 
-/// How high the foot of the panel is beside a terminal with cells so high: the line over it goes on from the border
-/// that a terminal with a row under it has there, whatever the font.
+/// The height of the panel's foot beside a terminal with cells of this height. The line above it goes on from the lower
+/// border of a terminal with a row of panes, in any font.
 pub fn foot(cell: u16, scale: f32) -> i32 {
     under(cell, scale) - i32::from(whole(GAP * scale)) + border(scale)
 }
@@ -168,7 +165,7 @@ mod tests {
     const SIZE: [u32; 2] = [3396, 2106];
     const ASIDE: u32 = 736;
 
-    /// With the font in this size, in logical pixels.
+    /// The font size is in logical pixels.
     fn given(font_size: f32, scale: f32) -> Given {
         let font = Font::new((font_size * scale).into());
         let (cell, capital) = (font.metrics().cell, font.metrics().capital());
@@ -221,7 +218,7 @@ mod tests {
         assert_eq!((floor.at[0], floor.columns), (46, grid.cols.into()), "the row begins and ends where the text does");
     }
 
-    /// One line goes from side to side: the border under the terminal, and the one over the foot of the panel.
+    /// One line goes all the way: the lower border of the terminal, and the line above the foot of the panel.
     #[test]
     fn the_foot_of_the_panel_goes_on_from_the_border_of_the_terminal_in_any_font() {
         for scale in [1.0, 1.5, 2.0] {
@@ -253,7 +250,7 @@ mod tests {
         }
     }
 
-    /// A tab with no row reaches down as far as the panel does, which is as high in every tab.
+    /// A terminal with no row of panes reaches as far down as the panel, which has one height in all tabs.
     #[test]
     fn without_a_row_the_terminal_ends_where_the_panel_does() {
         let given = Given { has_strip: false, ..given(19.0, 2.0) };

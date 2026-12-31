@@ -98,7 +98,8 @@ fn main() -> ExitCode {
     let show = match outcome {
         Some(sofya_cli::Outcome::Over(code)) => return code,
         Some(sofya_cli::Outcome::Show { pane, from }) => {
-            // Typed in a window that shows on another machine, or by `sofya attach` in another terminal: it's the one to go there.
+            // Typed in a window that is shown on another machine, or in a `sofya attach` in another terminal: that's
+            // where it has to show.
             if from.is_some_and(is_elsewhere)
                 && let Some(sofya_cli::Outcome::Over(code)) = sofya_cli::called(Some(pane))
             {
@@ -107,7 +108,7 @@ fn main() -> ExitCode {
             Some(Wanted::Pane(pane, from))
         }
         Some(sofya_cli::Outcome::Keys) => {
-            let _ = io::stdout().write_all(listing::keys().as_bytes()); // whoever reads it may have enough
+            let _ = io::stdout().write_all(listing::keys().as_bytes()); // whoever reads it may stop early
             return ExitCode::SUCCESS;
         }
         Some(sofya_cli::Outcome::Visit(hop)) => {
@@ -122,7 +123,7 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    // A Mac opens it by launchd, and a menu elsewhere gives it no argument.
+    // macOS opens the app through launchd. Elsewhere a menu starts it, without arguments.
     let is_opened = if cfg!(target_os = "macos") { app::stays() } else { arguments.is_empty() };
     let Err(error) = run(arguments, show) else { return ExitCode::SUCCESS };
     if is_read(io::stderr(), env::var_os("SSH_CONNECTION").is_some(), is_opened) {
@@ -133,13 +134,14 @@ fn main() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Whether no app here shows this pane, though somebody typed something in it: on another machine, or in another terminal.
+/// Whether no app here shows this pane, where a command was typed: then it's shown on another machine, or in another
+/// terminal.
 fn is_elsewhere(pane: u32) -> bool {
     List::open().is_ok_and(|list| door::ask(&door(&list), &Ask::Has(pane)) != Some(Ok(())))
 }
 
-/// Whether somebody may read what goes there, so that no box has to say it on the screen. One would stay there after a script or an
-/// ssh, with nobody to answer it.
+/// Whether somebody may read the errors, so that none has to come up in a box. After a script or an ssh, a box would
+/// stay on the screen with nobody to answer it.
 fn is_read(errors: impl AsFd, from_afar: bool, is_opened: bool) -> bool {
     // Such as `/dev/null`, or the journal of a desktop.
     let is_nowhere = |kind: FileType| kind.is_char_device() || kind.is_socket();
@@ -149,32 +151,29 @@ fn is_read(errors: impl AsFd, from_afar: bool, is_opened: bool) -> bool {
     from_afar || !is_opened || errors.is_terminal() || kind.is_ok_and(|kind| !is_nowhere(kind))
 }
 
-/// A new file, or an error that says which one it was: the system's own only says what went wrong.
+/// Makes a new file, with its path in the error: the system only says what went wrong.
 fn create(path: &Path) -> Outcome<File> {
     File::create(path).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-/// Says what went wrong, and doesn't wait for anyone to read it.
 fn report(error: &dyn std::error::Error) {
     eprintln!("sofya: {error}");
     system::show_error(&error.to_string());
 }
 
-/// To an app that a browser brought. What somebody opened in there would be gone from sight once the app is where it belongs, since a
-/// copy for trying things out has sessions of its own.
+/// For an app that was just downloaded. The sessions of a copy outside Applications are its own, so they would be out
+/// of sight once the app is moved to where it belongs.
 const MOVE_IT: &str = "Nothing was opened, since macOS runs this copy from a temporary place. In the Finder, drag Sofya to Applications, \
 and open it there. If that's where it is, drag it out and in again.";
 
-/// What a command wants to see.
 enum Wanted {
-    /// This pane, asked for in that one.
+    /// This pane, asked for in the second one.
     Pane(u32, Option<u32>),
     Machine(Hop),
 }
 
-/// Shows this, or what the arguments say.
 fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
-    // A Mac has one of each app, and brings it to the front. Elsewhere a menu starts another, for one more terminal.
+    // A Mac runs an app once, and brings it to the front. Elsewhere a menu starts it again to get one more terminal.
     let is_for_a_tab = is_for_a_tab(&arguments) || arguments.is_empty() && cfg!(target_os = "linux");
     let options = match &show {
         Some(Wanted::Pane(pane, _)) => Options { show: Some(*pane), ..Options::default() },
@@ -213,12 +212,12 @@ fn run(arguments: Vec<OsString>, show: Option<Wanted>) -> Outcome<()> {
     app::run(options, list)
 }
 
-/// Where shells begin when nobody said where: the Dock and the Finder open an app in `/`.
+/// The home for shells that would begin in `/`, where the Dock and the Finder start an app.
 fn home_instead(folder: &Path) -> Option<PathBuf> {
     env::home_dir().filter(|home| folder == Path::new("/") && home.is_dir())
 }
 
-/// Only a command, with no other option before it: those are for a window of its own.
+/// Whether the command goes to a tab of the app that runs. With another option before it, it gets an app of its own.
 fn is_for_a_tab(arguments: &[OsString]) -> bool {
     arguments.first().is_some_and(|first| first == "-e")
 }
@@ -252,8 +251,8 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Options, Strin
     Ok(options)
 }
 
-/// Where a program is, as a shell finds it. The app that starts it may know less than the shell where
-/// it was typed: it's another one, or the same after the Mac was turned off and on.
+/// Finds a program as a shell does. It's done here because the app may have another `PATH`: it may be one that was
+/// already running, or the one that runs again after a restart of the Mac.
 fn find(program: &OsStr, folders: &OsStr) -> PathBuf {
     let runs = |path: &PathBuf| fs::metadata(path).is_ok_and(|it| it.is_file() && it.permissions().mode() & 0o111 != 0);
     let found = if program.as_encoded_bytes().contains(&b'/') {
@@ -261,7 +260,7 @@ fn find(program: &OsStr, folders: &OsStr) -> PathBuf {
     } else {
         env::split_paths(folders).map(|folder| folder.join(program)).find(runs)
     };
-    // Whoever starts it says that it isn't there.
+    // Starting it will fail, and say that it isn't there.
     found.and_then(|found| path::absolute(found).ok()).unwrap_or_else(|| program.into())
 }
 
@@ -288,7 +287,7 @@ mod tests {
         let help = printed("--help").unwrap();
         assert!(help.contains("  -e COMMAND ARGS...    ") && help.contains("  new-window            "));
         for line in include_str!("usage.txt").lines().skip(1) {
-            let (name, does) = line.split_at(24); // the columns of the commands
+            let (name, does) = line.split_at(24); // the column where the descriptions begin
             assert!(line.len() <= 80 && name.ends_with("  ") && !does.starts_with(' '), "{line}");
         }
         assert_eq!(printed("--font-size 11 --version"), Some(name_and_version("sofya", option_env!("SOFYA_COMMIT"))));
@@ -299,7 +298,7 @@ mod tests {
         assert_eq!(printed("--font-size 11 -e git --version"), None);
     }
 
-    /// Four of these stayed on a screen after somebody asked for help by ssh.
+    /// A box that nobody can answer stays on the screen of that machine, as after a `--help` over ssh.
     #[test]
     fn a_box_says_what_went_wrong_only_when_nobody_can_read_it() {
         let nowhere = || File::options().write(true).open("/dev/null").unwrap();

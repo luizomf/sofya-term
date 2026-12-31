@@ -1,4 +1,4 @@
-//! Which key was pressed: one of the window's own, or one for the server, in the words it knows.
+//! Turns a key into a shortcut of the window, or into a request for the server.
 
 use sofya_wire::{Action, Key, Request, Scroll, Seek};
 use winit::{
@@ -9,65 +9,53 @@ use winit::{
 
 pub const MAC: bool = cfg!(target_os = "macos");
 
-/// What the panel says of its keys: to go there in a new tab, to search, and to have it stay.
+/// What the panel shows for the keys that open a pane in a new tab, search, and pin the panel.
 pub const HINTS: [&str; 3] =
     if MAC { ["⌘⏎", "⌘P", "⇧⌘S"] } else { ["Ctrl+Shift+Enter", "Ctrl+Shift+P", "Ctrl+Shift+Alt+S"] };
 
-/// What the window does by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
-    /// What the last command printed.
     CopyOutput,
     Paste,
     SelectAll,
-    /// Empties the screen and what scrolled away.
     Clear,
     Scroll(Scroll),
-    /// Opens the bar to look for something, or goes back to it.
     Search,
-    /// Looks for what's selected.
     SearchSelected,
-    /// To another match.
     Seek(Seek),
     EndSearch,
     Bigger,
     Smaller,
     OwnSize,
-    /// Reads the settings again.
     Reload,
     FullScreen,
-    /// Shows the title bar, or hides it.
     Bar,
-    /// The same for the row of tabs.
     Row,
-    /// Opens the panel with every session, or closes it.
     Panel,
-    /// Opens it to stay there, or has the open one stay, or closes one that stays.
+    /// Opens the panel pinned, or pins the open one, or closes a pinned one.
     Pin,
-    /// To the next window whose agent needs its user, or answered.
+    /// Goes to the next pane whose agent needs its user, or has answered.
     NextCall,
-    /// Opens the list of emoji and symbols.
     Emoji,
     Minimize,
-    /// A new window.
     Open,
     OpenTab,
-    /// The first one is 0, and one that isn't there means the last.
+    /// Counted from 0. One that doesn't exist means the last.
     Tab(usize),
     NextTab,
     PreviousTab,
-    /// The last tab or window that was closed.
+    /// Reopens the last tab or window that was closed.
     Reopen,
-    /// The tab, and the window with its last one.
+    /// Closes the tab, and with the last one the window.
     Close,
-    /// The window with all its tabs, as its red button does.
+    /// Closes the window with all its tabs, as its red button does.
     CloseAll,
-    /// The shell of the tab, which closes with it.
+    /// Ends the shell of the tab, which closes with it.
     End,
-    /// The app, with all its windows, which are there the next time. A Mac has this in a menu, and nobody here hears of it.
+    /// Quits the app, whose windows come back the next time. On a Mac this is in the menu, and never comes by here.
     Quit,
-    /// Types this, as other terminals on a Mac do: shells know it, and not the key.
+    /// Types this, as other terminals on a Mac do for this key.
     Type(&'static str),
 }
 
@@ -76,13 +64,13 @@ pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut>
     find(&key, modifiers).filter(|shortcut| !event.repeat || may_repeat(*shortcut))
 }
 
-/// By the key without its modifiers.
+/// `key` is the key without its modifiers.
 pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     if MAC { find_shortcut(key, modifiers) } else { find_elsewhere(key, modifiers) }
 }
 
-/// A key held down a little long doesn't end one shell after the other, nor close all the windows, nor have the
-/// panel come and go, nor pass by a window that calls.
+/// Whether a key that is held repeats this. Not if it would end one shell after another, close all windows, open and
+/// close the panel, or skip a pane that calls.
 const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
@@ -96,7 +84,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
     )
 }
 
-/// What a letter with Command does when there's no window to take it.
+/// What a letter with Command does when there's no window.
 pub fn without_window(letter: &str, shift: bool) -> Option<Shortcut> {
     let modifiers = if shift { ModifiersState::SUPER | ModifiersState::SHIFT } else { ModifiersState::SUPER };
     let shortcut = find_shortcut(&Logical::Character(letter.into()), modifiers);
@@ -119,10 +107,10 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
-        // These and no other, since it can't be undone.
+        // Only with these modifiers, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::CloseAll,
-        // H and L as in vim: to the left and to the right.
+        // H and L as in vim: left and right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
@@ -165,12 +153,12 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     })
 }
 
-/// What the modifiers would be on a Mac, for what goes by those.
+/// The modifiers that would be down on a Mac.
 pub fn as_on_a_mac(modifiers: ModifiersState) -> ModifiersState {
     if MAC { modifiers } else { with_command(modifiers) }
 }
 
-/// What stands for Command where there's none: Control and Shift together. With Alt too, that's Shift and Command.
+/// Control and Shift together stand for Command on other systems, and with Alt for Shift and Command.
 fn with_command(modifiers: ModifiersState) -> ModifiersState {
     if !modifiers.contains(ModifiersState::CONTROL.union(ModifiersState::SHIFT)) {
         return modifiers;
@@ -179,12 +167,12 @@ fn with_command(modifiers: ModifiersState) -> ModifiersState {
     ModifiersState::SUPER | shift
 }
 
-/// Whether the mouse points at an address with these down.
+/// Whether the mouse points at links with these down.
 pub fn points(modifiers: ModifiersState) -> bool {
     if MAC { modifiers.super_key() } else { modifiers.control_key() }
 }
 
-/// The same shortcuts as on a Mac, by `with_command`, and those that Ghostty has where there's no Command.
+/// The shortcuts of a Mac with other modifiers: see `with_command`. Also those that Ghostty has on other systems.
 fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     const NONE: ModifiersState = ModifiersState::empty();
     const ALT: ModifiersState = ModifiersState::ALT;
@@ -216,7 +204,7 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
     })
 }
 
-/// Which of the two Option keys is down, on a Mac: the left one is Alt, and the right one types.
+/// Which Option key is down, on a Mac: the left one is Alt, and the right one types other characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
@@ -224,14 +212,13 @@ pub enum Side {
 }
 
 impl Side {
-    /// Winit goes by the left one too, when both are.
+    /// If both are down the left one counts, as in winit.
     pub fn of(modifiers: Modifiers) -> Self {
-        // Elsewhere the one that types is no Alt at all.
+        // On other systems the key that types other characters isn't an Alt.
         if !MAC || modifiers.lalt_state() == ModifiersKeyState::Pressed { Self::Left } else { Self::Right }
     }
 }
 
-/// What a key that isn't a shortcut is for the server.
 pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> Request {
     let action = match (event.state, event.repeat) {
         (ElementState::Released, _) => Action::Release,
@@ -242,7 +229,7 @@ pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> R
     let mut key = describe(event.physical_key, &logical, event.text.as_deref(), modifiers, option, action);
     let command = [KeyCode::SuperLeft, KeyCode::SuperRight].map(PhysicalKey::Code);
     if is_down(event.physical_key, command, modifiers.super_key(), action) {
-        // As a Mac has it: with Command, Shift makes no capitals.
+        // As on a Mac: with Command, Shift makes no capitals.
         if !modifiers.alt_key() {
             key.text = key.text.and(key.plain).map(String::from);
         }
@@ -252,14 +239,14 @@ pub fn translate(event: &KeyEvent, modifiers: ModifiersState, option: Side) -> R
     }
 }
 
-/// Whether it gives something to do to whoever gets it. With another key down, it's a line break for the agents.
+/// Whether it's an Enter that sends something. With a modifier, agents take it for a line break.
 pub fn is_enter(request: &Request) -> bool {
     let Request::Key(key) = request else { return false };
     let is_plain = !(key.shift || key.ctrl || key.alt);
     is_plain && key.action == Action::Press && ["Enter", "NumpadEnter"].contains(&key.code.as_str())
 }
 
-/// Whether a modifier is, which has these two keys: winit tells of them first, and of it later.
+/// Whether a modifier is down, which has these two keys. winit tells of the key first, and updates the modifiers later.
 fn is_down(physical: PhysicalKey, keys: [PhysicalKey; 2], before: bool, action: Action) -> bool {
     if keys.contains(&physical) { action != Action::Release } else { before }
 }
@@ -281,13 +268,14 @@ fn describe(
         is_down(physical, [left, right].map(PhysicalKey::Code), modifiers.contains(modifier), action)
     };
     let typed = text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control)).map(ToOwned::to_owned);
-    // Option is spent once it chose what was typed: a π, or the [ of a German keyboard. Alt elsewhere chooses nothing.
+    // Option has done its work when it chose the character, such as a π, or the [ of a German keyboard. On other
+    // systems Alt chooses nothing.
     let spent = typed.as_deref().is_some_and(|text| option == Side::Right || MAC && !text.is_ascii());
-    // The character before Ctrl turned it into a control code.
+    // The character before Control made it a control code.
     let text = typed.or_else(|| plain.filter(|_| modifiers.control_key()).map(String::from));
     Key {
         code: match physical {
-            // winit names them after the W3C values.
+            // winit names keys after the W3C values.
             PhysicalKey::Code(code) => format!("{code:?}"),
             PhysicalKey::Unidentified(_) => String::new(),
         },
@@ -304,7 +292,6 @@ fn describe(
 mod tests {
     use super::*;
 
-    /// With the left Option, if any.
     fn letter(plain: &str, code: KeyCode, text: &str, modifiers: ModifiersState) -> Key {
         beside(Side::Left, plain, code, text, modifiers)
     }
@@ -343,7 +330,7 @@ mod tests {
         assert_eq!(space(Some(" "), ModifiersState::empty()).text.as_deref(), Some(" "));
     }
 
-    /// Winit still says that it's up as it goes down, and the other way around.
+    /// winit still says that it's up as it goes down, and the reverse.
     #[test]
     fn a_modifier_is_down_from_its_own_press_to_its_own_release() {
         let shift = |action, modifiers| {
@@ -362,7 +349,7 @@ mod tests {
         assert_eq!(letter("p", KeyCode::KeyP, "π", ModifiersState::ALT).alt, !MAC, "a keyboard that has it, elsewhere");
     }
 
-    /// Which of these are on the keys varies: a German keyboard has [ on the 5, with Option.
+    /// A German keyboard has [ on the 5, with Option.
     #[test]
     fn the_right_option_types_and_the_left_is_alt_whatever_the_key_has() {
         let (option, shift) = (ModifiersState::ALT, ModifiersState::SHIFT);
@@ -378,7 +365,7 @@ mod tests {
         assert!(describe(code, &arrow, None, option, Side::Right, Action::Press).alt);
     }
 
-    /// Whether the keyboard has a ç or makes it with Option.
+    /// On a key of its own, or made with Option.
     #[test]
     fn a_letter_with_a_cedilla_is_typed_as_it_is_in_each_repeat() {
         for (plain, code, modifiers) in

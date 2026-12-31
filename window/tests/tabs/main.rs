@@ -1,5 +1,5 @@
-//! Which session each tab shows, in the app itself: what commands typed in a tab do to it, what keys do, and where
-//! the panel goes. Nobody sees its windows, by hide.m.
+//! Tests of the app itself: which session each tab shows, what commands typed in a tab do to it, what keys do, and
+//! where the panel goes. Its windows stay hidden: see hide.m.
 #![cfg(target_os = "macos")]
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -55,12 +55,12 @@ use sofya_panes::{List, Pane};
 
 const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
 const PATIENCE: Duration = Duration::from_secs(20);
-/// Each app has its number, as two tests may choose the same name and run at the same time.
+/// A number for each app, since two tests may choose the same name and run at the same time.
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
-/// What a source beside these tests makes, with this name for the file. It's kept for the next time, by what's in the source:
-/// macOS looks into each new program before it runs, one at a time for the whole machine, and many copies of the tests wait
-/// for that.
+/// Compiles a source beside these tests into a file with this name. It's kept for as long as the source doesn't change,
+/// since macOS checks each new program before it first runs, one at a time for the whole machine, and other copies of
+/// the tests would wait for that.
 fn made(source: &str, name: &str, options: &[&str]) -> PathBuf {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -89,25 +89,24 @@ fn hide() -> PathBuf {
     made("hide.m", "hide.dylib", &options)
 }
 
-/// Those that the app with this folder had for its own, by hide.m, however it ended. macOS goes through all that nobody let go of
-/// each time that any app ends.
+/// Releases the clipboards that hide.m made for the app with this folder, however that ended. Each time any app ends,
+/// macOS goes through all that were never released.
 fn let_go_of_clipboards(state: &Path) {
     let mut let_go = Command::new(made("let-go.m", "let-go", &["-fobjc-arc", "-framework", "Cocoa"]));
     let_go.args(["copied", "dragged"].map(|name| format!("sofya-{name}-{}", state.display())));
     let _ = sofya_kernel::output(&mut let_go); // it's only untidy
 }
 
-/// Each ends with the app, however that ended, or it would stay for as long as the machine that it went to.
+/// Each ends with the app, however that ended. If not, it would stay for as long as the machine that it went to.
 fn until_its_ssh_are_over(state: &Path) {
     let theirs = format!("ControlPath={}/", state.display());
     let left = || sofya_kernel::output(Command::new("pgrep").args(["-lf", &theirs])).unwrap().stdout;
     far::until("an ssh stays", || left().is_empty(), || String::from_utf8_lossy(&left()).into_owned());
 }
 
-/// Where the app is in its folder if a test needs it as it's installed: only that one shows boxes.
+/// Where the app is in its folder, for a test that needs an installed one: only that shows boxes.
 const INSTALLED: &str = "Sofya.app/Contents/MacOS/sofya";
 
-/// Puts it there.
 fn install_app(folder: &Path) {
     let programs = folder.join(INSTALLED).with_file_name("");
     fs::create_dir_all(&programs).unwrap();
@@ -129,10 +128,10 @@ impl App {
         Self::open_with(name, |_| ())
     }
 
-    /// With something in its folder before it begins.
+    /// `prepare` may put something in its folder before it begins.
     fn open_with(name: &str, prepare: impl FnOnce(&Path)) -> Self {
         assert!(PathBuf::from(SOFYA).with_file_name("sofya-server").exists(), "cargo build -p sofya-server first");
-        // Short: a socket's path has at most 104 bytes.
+        // Short, since the path of a socket has at most 104 bytes.
         let number = OPENED.fetch_add(1, Ordering::Relaxed);
         let folder = PathBuf::from("/tmp").join(format!("sofya-{name}-{number}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
@@ -153,11 +152,10 @@ impl App {
         Self::prepared(if installed.exists() { &installed } else { Path::new(SOFYA) }, folder)
     }
 
-    /// This one, for whoever has this folder.
     fn prepared(program: &Path, folder: &Path) -> Command {
         let mut sofya = Command::new(program);
         sofya.current_dir(folder).env("SOFYA_STATE_DIR", folder).env("SHELL", "/bin/sh");
-        sofya.env("HOME", folder.join("home")); // or the shells run what the one who runs this has for theirs
+        sofya.env("HOME", folder.join("home")); // or the shells would run the startup files of whoever runs this
         let far = folder.join("far");
         let path =
             env::join_paths(std::iter::once(far.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())));
@@ -167,7 +165,7 @@ impl App {
         sofya
     }
 
-    /// The app of another machine, to which the one of this one is `box`.
+    /// The app of another machine, which knows this one as `box`.
     fn beside(&self, name: &str) -> Self {
         Self::open_with(name, |folder| {
             fs::create_dir_all(folder.join("far/bin")).unwrap();
@@ -176,14 +174,14 @@ impl App {
         })
     }
 
-    /// Ends the app, and opens it again with what it had written down.
+    /// Kills the app, and opens it again with what it had saved.
     fn open_again(&mut self) {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
         self.process = Self::start(&self.folder);
     }
 
-    /// What a window says from now on, in its names or over its terminal: see hide.m.
+    /// Collects what the windows say from now on, in their titles or over the terminal: see hide.m.
     fn hear_labels(&self) {
         fs::write(self.folder.join("labels"), "").unwrap();
     }
@@ -193,7 +191,7 @@ impl App {
         far::until(words, || said().contains(words), said);
     }
 
-    /// Quits it as its user does, with whatever it had to end.
+    /// Quits it as its user does, and ends what it asks about.
     fn quit(&mut self) {
         self.say("quit");
         self.until_it_left();
@@ -207,7 +205,6 @@ impl App {
         }
     }
 
-    /// The numbers of the windows in the list.
     fn list(&self) -> Vec<u32> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
@@ -222,7 +219,7 @@ impl App {
         }
     }
 
-    /// Which window each tab shows, as it was written down.
+    /// Which pane each tab shows, as saved.
     fn panes(&self) -> Vec<u64> {
         let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
         let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
@@ -238,7 +235,7 @@ impl App {
         }
     }
 
-    /// Until the shell of this window is there.
+    /// Waits until the shell of this pane is in this folder.
     fn until_folder(&self, pane: u32, folder: &Path) {
         let end = Instant::now() + PATIENCE;
         let now = || {
@@ -274,8 +271,8 @@ impl App {
         }
     }
 
-    /// Has something run in the tab that shows, until it ends. It's what says that it runs: to its shell nothing does yet, for an
-    /// instant.
+    /// Runs something in the tab in front, until it's ended. The program itself tells that it has begun, since for an
+    /// instant its shell doesn't know yet.
     fn keep_busy(&mut self) {
         self.keep_busy_for("1000");
     }
@@ -291,17 +288,15 @@ impl App {
         fs::remove_file(busy).unwrap();
     }
 
-    /// See hide.m.
     fn say(&mut self, line: &str) {
         writeln!(self.process.stdin.as_mut().unwrap(), "{line}").unwrap();
     }
 
-    /// A command of Sofya, typed in the tab that shows.
     fn type_in(&mut self, command: &str) {
         self.say(&format!("text {SOFYA} {command}"));
     }
 
-    /// The session of each tab, as it was written down for the next time.
+    /// The session of each tab, as saved.
     fn tabs(&self) -> Vec<String> {
         let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
         let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
@@ -309,7 +304,7 @@ impl App {
         tabs.iter().map(|tab| tab["session"].as_str().unwrap().to_owned()).collect()
     }
 
-    /// The window that the tab in front shows, as it was written down.
+    /// The pane that the tab in front shows, as saved.
     fn shown(&self) -> Option<u64> {
         let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
         let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
@@ -317,8 +312,8 @@ impl App {
         window["tabs"][usize::try_from(window["front"].as_u64()?).unwrap()]["pane"].as_u64()
     }
 
-    /// Waits until these are the tabs, and somebody is in this window, which is awake. When the shell of another ends the
-    /// list says so before the app is here, and until then what's typed is for the one that ended.
+    /// Waits until these are the tabs, and somebody is in this pane, which is awake. When the shell of another pane
+    /// ends, the list knows that before the app does, and until then what is typed goes to the one that ended.
     fn until(&self, what: &str, tabs: &[&str], pane: u32) {
         let end = Instant::now() + PATIENCE;
         loop {
@@ -332,8 +327,8 @@ impl App {
         }
     }
 
-    /// One that is only starting may lose what's typed, and looks like a program that runs: to put it to sleep
-    /// would ask first.
+    /// A shell that is only starting may lose what is typed. It also looks like a program that runs, so putting it to
+    /// sleep would ask first.
     fn until_the_shell_answers(&mut self) {
         let answer = self.folder.join("answer");
         self.say(&format!("text : > {}", answer.display()));
@@ -347,12 +342,11 @@ impl App {
 }
 
 impl App {
-    /// A command of Sofya, from outside.
     fn run(&self, arguments: &[&str]) {
         self.run_in(None, arguments);
     }
 
-    /// The same, by a script in the window with this number. It's hidden too: one that finds no app becomes one.
+    /// The same, from a script in this pane. It's hidden too, since it becomes an app if it finds none.
     fn run_in(&self, pane: Option<u32>, arguments: &[&str]) {
         let mut sofya = Command::new(SOFYA);
         sofya.args(arguments).env("SOFYA_STATE_DIR", &self.folder).env("SOFYA_LIST", &self.folder);
@@ -370,28 +364,25 @@ impl App {
         assert!(sofya.wait().unwrap().success(), "{arguments:?}");
     }
 
-    /// Presses a key once, with these others down.
+    /// Presses a key once, while these others are down.
     fn press(&mut self, key: &str, held: &str) {
         self.say(&format!("down {key} {held}"));
         self.say(&format!("up {key} {held}"));
     }
 
-    /// Opens the panel, or closes it.
     fn call_panel(&mut self) {
         self.press("35 p", "command");
     }
 
-    /// Opens the panel pinned, or closes it.
     fn pin_panel(&mut self) {
         self.press("1 s", "shift+command");
     }
 
-    /// How wide the terminal is, by its shell, which has to have the keyboard.
     fn columns(&mut self) -> u32 {
         self.size()[1]
     }
 
-    /// How many lines it has: one less while there's a row for the windows of the session.
+    /// Waits until the terminal has this many lines. It's one less while there's a row for the panes of the session.
     fn until_lines(&mut self, what: &str, lines: u32) {
         let end = Instant::now() + PATIENCE;
         while self.size()[0] != lines {
@@ -400,7 +391,6 @@ impl App {
         }
     }
 
-    /// Of the terminal, in lines and columns.
     fn size(&mut self) -> [u32; 2] {
         let size = self.folder.join("size");
         self.say(&format!("text stty size > {}", size.display()));
@@ -417,13 +407,13 @@ impl App {
         }
     }
 
-    /// Goes from the panel to what its cursor is on.
+    /// Goes to what the cursor of the panel is on.
     fn enter(&mut self) {
         self.press("36 enter", "");
     }
 
-    /// Presses Enter in the panel until it goes somewhere, and that's to be here: it shows by itself what others do,
-    /// and nothing says when.
+    /// Presses Enter in the panel until it has led here. The panel follows by itself what others do, and nothing tells
+    /// when it has.
     fn enter_until(&mut self, tabs: &[&str]) {
         let end = Instant::now() + PATIENCE;
         while self.tabs() != tabs {
@@ -433,7 +423,7 @@ impl App {
         }
     }
 
-    /// Whether the panel is pinned, as it was written down for the next time.
+    /// Waits until this is saved.
     fn until_pinned(&self, pinned: bool) {
         let end = Instant::now() + PATIENCE;
         let is_so = || {
@@ -454,14 +444,14 @@ impl App {
         }
     }
 
-    /// The server of each window from the first on. None for one that sleeps.
+    /// The server of each pane, in order. None for one that sleeps.
     fn servers(&self) -> Vec<Option<u32>> {
         let mut panes: Vec<_> = self.list.read().unwrap().iter().map(|pane| pane.number).collect();
         panes.sort_unstable();
         panes.into_iter().map(|pane| self.list.process(pane).unwrap()).collect()
     }
 
-    /// Has the window that shows write down what it's told.
+    /// Has the pane in front write down what it gets.
     fn write_down(&mut self, name: &str) -> PathBuf {
         let file = self.folder.join(name);
         self.say(&format!("text cat > {}", file.display()));
@@ -473,8 +463,8 @@ impl App {
         file
     }
 
-    /// Does this until the window that shows is told of it, so that one that goes astray can be seen later. Returns
-    /// what's there by then.
+    /// Does this until the pane in front has got it, so that later one that goes astray can be seen. Returns all that
+    /// the pane got by then.
     fn until_heard(&mut self, file: &PathBuf, lines: &[&str], part: &str) -> String {
         let end = Instant::now() + PATIENCE;
         while !fs::read_to_string(file).unwrap().contains(part) {
@@ -496,8 +486,7 @@ impl App {
         }
     }
 
-    /// Types a last line, and waits until all that this window was told is there: this, and nothing else.
-    /// Whether an accent waits for its letter.
+    /// Waits until an accent waits for its letter, or until none does.
     fn until_composing(&mut self, wanted: &str, after: &str) {
         let end = Instant::now() + PATIENCE;
         while fs::read_to_string(self.folder.join("composing")).unwrap_or_default() != wanted {
@@ -531,7 +520,7 @@ impl Drop for App {
         }
         let _ = fs::remove_dir_all(&self.folder);
         if !thread::panicking() {
-            until_its_ssh_are_over(&self.folder); // the last: what is here ends though this fails
+            until_its_ssh_are_over(&self.folder); // last, so that all else has ended even if this fails
         }
     }
 }
@@ -578,7 +567,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     app.until("the one before that is awake, in its own tab", &[first, "b"], 3);
     assert!(app.list.process(4).unwrap().is_none(), "and that one sleeps on");
 
-    // Whoever types fast doesn't wait for the tab to change.
+    // Somebody who types fast doesn't wait for the tab to change.
     app.until_the_shell_answers();
     app.type_in("a -t c");
     app.until("to go there wakes it", &[first, "c"], 4);
@@ -589,7 +578,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     assert!(app.list.process(4).unwrap().is_none());
 }
 
-/// A tmux at the other side has to hear it, and there's nobody else for it while an ssh only shows a prompt.
+/// A tmux on the other side needs it, and nobody does while an ssh only shows a prompt.
 #[test]
 fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     let mut app = App::open("ssh");
@@ -613,7 +602,7 @@ fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     let heard = app.until_heard(&far, &control_b, "\u{2}");
     assert!(heard.starts_with("<\n"), "nothing before that: {heard:?}");
     app.say("text >");
-    // The window may hear of the end a moment later, and what goes there until then does nothing.
+    // The window may hear of the end a moment later, and until then what goes there does nothing.
     let last = || app.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
     while last() != Some(2) {
         assert!(Instant::now() < end + PATIENCE, "it still goes to the other side");
@@ -622,7 +611,8 @@ fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     }
 }
 
-/// Whoever types fast, or holds a key a little long, gets to the window that they meant, and no shell hears of it.
+/// Somebody who types fast, or holds a key a little long, still gets to the pane that they meant, and no shell gets a
+/// key.
 #[test]
 fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     let mut app = App::open("panel");
@@ -633,7 +623,7 @@ fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     }
     let there = app.write_down("first");
 
-    // It stays open with its key held, and that key writes nothing.
+    // It stays open while its key is held, and that key types nothing.
     app.say("down 35 p command");
     for _ in 0..3 {
         app.say("again 35 p command");
@@ -660,7 +650,7 @@ fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     app.until("with nothing typed, back to the last one", &[first.as_str()], 1);
     app.until_written(&there, "end\n");
 
-    // Command W and what comes after Control B are for the panel, or for nobody.
+    // Command W and the key after Control B go to the panel, or to nobody.
     app.call_panel();
     app.say("prefix 8 c");
     app.press("13 w", "command");
@@ -668,7 +658,7 @@ fn the_panel_goes_where_it_is_told_and_touches_nothing_else() {
     assert_eq!(app.servers(), servers, "nothing else woke, or ended");
 }
 
-/// The rest of a name isn't for the shell that comes to the front while somebody types it.
+/// If a shell comes to the front while somebody types a name, it doesn't get the rest of that.
 #[test]
 fn the_panel_keeps_the_keyboard_whatever_comes_to_the_front() {
     let mut app = App::open("stays");
@@ -710,7 +700,7 @@ fn the_panel_keeps_the_keyboard_whatever_comes_to_the_front() {
     app.until("where it was", &[first, "garden", "thief"], 4);
     app.until_written(&thief, "end\n");
 
-    // What does close it is a key of its user that goes to a tab.
+    // Only a key of its user that goes to a tab closes it.
     app.call_panel();
     app.say("keys ga");
     app.press("18 1", "command");
@@ -745,7 +735,7 @@ fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
     app.say(r"text printf '\033[?1000h\033[?1006h'");
     let there = app.write_down("first");
     let mut heard = app.until_heard(&there, &["click 100 300"], "[<0;");
-    // A click beside the panel closes it, with the key that waited for another.
+    // A click beside the panel closes it, and drops the Control B that waited for another key.
     app.call_panel();
     app.press("11 b", "control");
     app.say("click 100 300");
@@ -753,7 +743,7 @@ fn the_mouse_the_clipboard_and_an_input_method_reach_the_panel_and_no_shell() {
     heard += "cend\n";
     app.until_written(&there, &heard);
 
-    // One on the only row, in the middle of it, goes there in this tab.
+    // A click on the only row, in its middle, goes there in this tab.
     app.call_panel();
     app.say("keys gar");
     app.press("11 b", "control");
@@ -801,7 +791,7 @@ fn a_panel_opened_pinned_has_the_keyboard_and_the_same_key_closes_it() {
     app.until_the_shell_answers();
     assert_eq!(app.columns(), narrow, "and the panel, but nobody asked for it now");
 
-    // With no room for both it's out of sight, so the key brings it.
+    // Without room for both it's hidden, so the key shows it.
     app.say("size 700 640");
     app.pin_panel();
     app.say("keys garden");
@@ -814,7 +804,7 @@ fn a_panel_opened_pinned_has_the_keyboard_and_the_same_key_closes_it() {
     app.until_the_shell_answers();
 }
 
-/// Whoever sees nothing move presses Tab again and again, and would find them all at the prompt.
+/// Somebody who sees nothing move presses Tab again and again, and would find them all at the prompt.
 #[test]
 fn tab_in_a_panel_just_opened_pinned_moves_in_it_and_never_reaches_the_shell() {
     let mut app = App::open("tab");
@@ -849,7 +839,7 @@ fn tab_in_a_panel_just_opened_pinned_moves_in_it_and_never_reaches_the_shell() {
     app.until_pinned(true);
 }
 
-/// With releases told too: a program would hear of a key that went down here and up there.
+/// A program that also gets releases would hear of a key that went down here and up there.
 #[test]
 fn what_the_panel_has_no_use_for_reaches_no_shell() {
     let mut app = App::open("odd");
@@ -914,7 +904,7 @@ fn the_key_that_pins_the_panel_is_told_to_no_program() {
     app.until("it opens", &[first.as_str()], 1);
     app.until_pinned(false);
     app.until_the_shell_answers();
-    app.say(r"text printf '\033[>3u'"); // it hears of the keys with Command that nobody else takes, held ones too
+    app.say(r"text printf '\033[>3u'"); // it gets the keys with Command that nobody else takes, held ones too
     let there = app.write_down("first");
     let heard = app.until_heard(&there, &["down 34 i command", "up 34 i command"], "[105;9");
     app.say("down 35 p shift+command");
@@ -932,14 +922,14 @@ fn the_key_that_pins_the_panel_is_told_to_no_program() {
     app.until_written(&there, &format!("{heard}end\n"));
 }
 
-/// Of a window with no tab in this one, only its own server tells what runs there, which names it.
+/// If a pane has no tab in this app, only its server knows the program that runs there, which is its name.
 #[test]
 fn an_open_panel_finds_what_others_have_just_done() {
     let mut app = App::open("news");
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[first.as_str()], 1);
-    // It starts another program when somebody writes in the pipe. That one prints, as most do: a server looks when something is
-    // printed or typed, and for half a second more.
+    // It starts another program when somebody writes to the pipe, and prints, as most do. A server only looks when
+    // something is printed or typed, and for half a second after that.
     let go = app.folder.join("go");
     assert!(sofya_kernel::output(Command::new("mkfifo").arg(&go)).unwrap().status.success());
     fs::write(app.folder.join("news"), "news\n").unwrap();
@@ -957,7 +947,7 @@ fn an_open_panel_finds_what_others_have_just_done() {
     app.enter_until(&["orchard"]);
 }
 
-/// A new tab is a terminal as any other, and becomes a session when somebody makes one of it.
+/// A new tab is a plain terminal, until somebody makes a session of it.
 #[test]
 fn the_row_comes_with_a_second_window_or_with_a_name_and_goes_with_them() {
     let mut app = App::open("plain");
@@ -1040,7 +1030,7 @@ fn a_closed_tab_leaves_nothing_in_the_list_unless_something_runs_or_has_a_name()
     assert!(app.servers().iter().all(Option::is_some), "and they all go on");
 }
 
-/// The first tab, and two more that are in folders of their own.
+/// The first tab, and two more in folders of their own.
 fn three_tabs(app: &mut App) -> [PathBuf; 2] {
     let first = sofya_panes::name_after(Some(&app.folder));
     app.until("it opens", &[&first], 1);
@@ -1097,7 +1087,7 @@ fn a_closed_tab_comes_back_in_its_place_with_a_new_shell_in_its_folder() {
     app.until_panes("the same one", &[1, 5, u64::from(back), 4]);
 }
 
-/// As with a disk that is full, or too many files open. The first try that failed had forgotten it.
+/// As when the disk is full or too many files are open. The first try that failed once made the app forget the tab.
 #[test]
 fn a_closed_tab_whose_shell_cannot_begin_now_comes_back_later() {
     let mut app = App::open("full");
@@ -1113,7 +1103,7 @@ fn a_closed_tab_whose_shell_cannot_begin_now_comes_back_later() {
     app.until_the_shell_answers();
     app.until_panes("there's no place for it", &[1]);
     allow(0o700);
-    // The one before it goes first, or nobody would get to that while something is wrong with this.
+    // The tab before it comes back first, or nobody could get to that while something is wrong with this one.
     for (count, folder) in (2..).zip(folders.iter().rev()) {
         app.reopen_tab();
         far::until("there is now", || app.list().len() == count, || format!("{:?}", app.list()));
@@ -1121,7 +1111,7 @@ fn a_closed_tab_whose_shell_cannot_begin_now_comes_back_later() {
     }
 }
 
-/// A tab like any other, whose user closes it while something runs there that ends a little later.
+/// Closes a new tab while something runs in it that ends a little later.
 fn close_one_that_ends_later(app: &mut App, pane: u32) {
     app.open_tab();
     app.until_in_list("another", pane);
@@ -1230,7 +1220,7 @@ fn what_a_tab_was_ends_with_the_tab_and_not_before() {
     app.until_list("both of them, and not the session", &[2, 4]);
 }
 
-/// Its shell runs whatever its user has it run first, and nobody typed any of it.
+/// Its shell runs whatever its user has it run first, and nobody typed any of that.
 #[test]
 fn a_tab_that_is_closed_as_it_opens_goes_too() {
     let mut app = App::open("starts");
@@ -1272,7 +1262,7 @@ fn tabs_that_nobody_went_to_since_the_app_opened_go_when_they_are_closed() {
     app.until_list("the app leaves with the last one, and not before that is gone", &[]);
 }
 
-/// Whoever types fast while the machine is busy: the app hears of both before it has a moment for itself.
+/// On a busy machine, the app hears of both before it has a moment for itself.
 #[test]
 fn a_tab_that_opens_and_closes_in_one_breath_leaves_nothing() {
     let mut app = App::open("breath");
@@ -1294,7 +1284,7 @@ fn a_server_that_ended_is_gone_though_the_app_goes_on() {
     assert!(app.process.try_wait().unwrap().is_none());
 }
 
-/// As out of a tmux.
+/// As in tmux.
 #[test]
 fn whoever_leaves_a_session_is_back_at_the_prompt_of_their_tab() {
     let mut app = App::open("leave");
@@ -1362,8 +1352,7 @@ fn a_session_may_have_the_name_of_the_folder_where_a_tab_begins() {
     assert_eq!(app.list(), [1, 2, 3]);
 }
 
-/// What was written down about the tabs may be older than they are, and the server of one that is not in front hears that
-/// nobody shows it.
+/// The saved tabs may be older than the real ones, and the server of a tab in the background says that nobody shows it.
 #[test]
 fn quitting_ends_no_tab_however_new_it_is_or_whoever_took_its_name() {
     let mut app = App::open("fast");
@@ -1443,7 +1432,7 @@ fn a_closed_window_of_the_app_comes_back_with_its_tabs_each_in_its_folder() {
     assert_eq!(folders, [Some(app.folder.clone()), Some(b), Some(c)]);
 }
 
-/// `docs/permissions.md` says that what's typed at a prompt is never written down, and an ssh is typed there.
+/// `docs/permissions.md` says that what is typed at a prompt is never written down, and an ssh is typed there.
 #[test]
 fn the_host_of_an_ssh_is_said_and_never_written_down() {
     const HOST: &str = "anvil-that-nobody-else-has";
@@ -1519,7 +1508,7 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
     app.open_again();
     app.until_the_shell_answers();
     app.until_lines("the next time", fewer);
-    // With no window nobody hears that the key is up.
+    // Without a window nobody hears that the key is up.
     for (what, ends) in [("one that was closed", "down 13 w command"), ("one whose shell ended", "text exit")] {
         app.say(ends);
         app.say("without-window dock");
@@ -1562,7 +1551,7 @@ fn the_bar_that_looks_for_something_has_the_keyboard_until_its_user_leaves_it() 
     app.say("keys d");
     app.until_written(&there, "end\nbdend\n");
 
-    // What names a window takes its place, and gives it to it.
+    // The bar for a name takes the place and the keyboard of the search.
     app.press("3 f", "command");
     app.say("click 100 300");
     app.say("prefix 43 ,");
@@ -1595,7 +1584,7 @@ fn a_name_that_cannot_be_is_corrected_where_it_was_typed() {
     app.enter();
     app.until("the third one can be", &["work"], 1);
 
-    // Escape and a click leave it as it was.
+    // Escape and a click change nothing.
     for leave in ["down 53 \u{1b}", "click 100 300"] {
         name_session(&mut app);
         app.say("keys other");
@@ -1623,7 +1612,7 @@ fn the_mouse_finds_in_the_panel_what_is_out_of_sight_and_its_search() {
     app.enter_until(&["s39"]);
     app.until("typed after a click on the search", &["s39"], 31);
 
-    // Beside the terminal what sleeps is behind a line at the bottom.
+    // Beside the terminal, the panes that sleep are behind a line at the bottom.
     app.call_panel();
     app.say("click 690 581");
     app.say("wheel 700 200 -99");
@@ -1674,7 +1663,7 @@ fn a_session_begins_with_the_name_that_was_searched_for_and_not_found() {
     assert!(panes.iter().all(|pane| pane.number != 3 || pane.automatic.is_none()), "its user named it: {panes:?}");
 }
 
-/// Whoever searched before has that open under the name.
+/// If its user searched before, that bar is still open under the one for the name.
 #[test]
 fn all_of_a_name_is_selected_and_not_the_search_under_it() {
     let mut app = App::open("all");
@@ -1700,7 +1689,7 @@ fn all_of_a_name_is_selected_and_not_the_search_under_it() {
     }
 }
 
-/// Or it shows in the terminal, and the input method may take the next key for its letter.
+/// Otherwise it shows in the terminal, and the input method may take the next key for its letter.
 #[test]
 fn an_accent_begun_in_the_bar_ends_when_its_user_leaves_it() {
     let mut app = App::open("accent");

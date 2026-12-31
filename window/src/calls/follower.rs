@@ -1,5 +1,5 @@
-//! How each window of this machine is, whether or not it has a tab: its user goes from one session to another in the same
-//! tab, and what they left there goes on.
+//! Follows the agents in all panes of this machine, with or without a tab: when their user changes the session of a
+//! tab, what they left there goes on.
 
 use std::{
     io::{self, Write as _},
@@ -10,17 +10,16 @@ use std::{
 use sofya_panes::List;
 use sofya_wire::{COMMANDS, Details, Doing, Inbox, Notice, Past, Reply, Request, Status, pack};
 
-/// What comes of a window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// And whether its program says how it is, if its server tells that.
+    /// The details, and whether the program reports, if its server tells.
     Does(Details, Option<bool>),
-    /// More of what the next of those tells, if its server does. What came last stands.
+    /// More about the details that come next. Until another comes, this one stands.
     Doing(Doing),
-    /// What came before this app, if its server tells that. It comes before the first of those.
+    /// What came before this app, if its server tells. Comes before the first details.
     Past(Past),
-    /// Its program rang, or notified, with these words if it gave any. While somebody has it in front of them, that comes
-    /// only to the link that shows it.
+    /// The program rang, or notified with these words. While somebody has the pane in front of them, only the link that
+    /// shows it gets this.
     Word(String),
 }
 
@@ -30,9 +29,9 @@ impl Heard {
     }
 }
 
-/// Has a thread hear of this one until its server is gone, which is a None. False if nobody is there, or if it's from
-/// before anyone could ask. `keep` gets how the shell is, each time that changes, on that thread and before `tell` gets what
-/// comes after it.
+/// Starts a thread that follows this pane until its server is gone, and then says None. False if there's no server, or
+/// it's too old. Each time the status of the shell changes, `keep` gets it on that thread, before `tell` gets what
+/// comes after.
 pub fn follow(
     list: &List,
     pane: u32,

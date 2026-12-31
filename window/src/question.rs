@@ -1,12 +1,11 @@
-//! What the user is asked before something that can't be undone.
+//! What to ask before something that can't be undone.
 
 use crate::{system::confirm, tab::one_line};
 
-/// How much of a paste is shown.
 const LINES: usize = 8;
 const COLUMNS: usize = 80;
 
-/// Whether to paste this into a program that takes each line for a command. `later` is as in `confirm`.
+/// Whether to paste this into a program that runs each line as a command. `later` is as in `confirm`.
 pub fn confirm_paste(text: &str, later: impl FnOnce() + Send + 'static) -> bool {
     let question = match text.lines().count() {
         1 => "Paste this line and run it?".into(),
@@ -16,7 +15,7 @@ pub fn confirm_paste(text: &str, later: impl FnOnce() + Send + 'static) -> bool 
     confirm(&question, &format!("{why}\n\n{}", preview(text)), "Paste", later)
 }
 
-/// Its beginning, as it can be read.
+/// The beginning of the text, readable.
 fn preview(text: &str) -> String {
     let short = |line: &str| {
         let line = one_line(line);

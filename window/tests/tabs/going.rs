@@ -1,5 +1,5 @@
-//! What it costs to go to a window: nothing while its server hangs or while somebody else has the list, and it's written
-//! down where somebody was.
+//! Going to a pane never waits, even if its server hangs or somebody else has locked the list, and the visit is still
+//! saved.
 
 use std::{
     io::ErrorKind,
@@ -11,10 +11,10 @@ use rustix::process::{Pid, Signal, kill_process};
 
 use super::{far::until, *};
 
-/// Far more than a busy machine takes, and less than anyone waits for a server.
+/// Much longer than a busy machine takes, and shorter than anyone waits for a server.
 const AT_ONCE: Duration = Duration::from_secs(2);
 
-/// A server that hangs, until this goes.
+/// A server that hangs, until this is dropped.
 pub struct Frozen(Pid);
 
 impl Frozen {
@@ -33,7 +33,7 @@ impl Drop for Frozen {
 }
 
 impl App {
-    /// The longest that the app kept anyone waiting, in this time.
+    /// The longest time that the app didn't respond, during `time`.
     fn longest_wait(&mut self, time: Duration) -> Duration {
         let (file, began) = (self.folder.join("composing"), Instant::now());
         let mut longest = Duration::ZERO;
@@ -47,8 +47,7 @@ impl App {
         longest
     }
 
-    /// A session with nothing around it, and another that has no tab any more, whose window is the second. Returns the name of
-    /// the first.
+    /// A session on its own, and another without a tab, whose pane is the second. Returns the name of the first.
     fn leave_a_garden(&mut self) -> String {
         let first = sofya_panes::name_after(Some(&self.folder));
         self.until("it opens", &[&first], 1);
@@ -74,7 +73,7 @@ fn a_server_that_lets_nobody_in_holds_nothing_and_shows_once_it_does() {
     let mut app = App::open("hangs");
     app.leave_a_garden();
     let frozen = Frozen::new(&app, 2);
-    // As many as the system keeps for it.
+    // As many connections as the system keeps waiting for it.
     let end = Instant::now() + PATIENCE;
     while let Ok(Some(_)) = app.list.knock(2) {
         assert!(Instant::now() < end, "it takes them all");
@@ -115,7 +114,7 @@ fn what_is_typed_in_a_window_that_hangs_waits_for_it() {
     until("it's done there", || typed.exists(), String::new);
 }
 
-/// Whoever has the list is slow on a busy machine, and a user goes on to another window faster than that.
+/// On a busy machine whoever has the list is slow, and a user is on the next pane before that ends.
 #[test]
 fn a_window_that_somebody_went_through_while_the_list_was_taken_was_visited_all_the_same() {
     let mut app = App::open("through");
@@ -147,7 +146,7 @@ fn a_window_that_somebody_went_through_while_the_list_was_taken_was_visited_all_
     assert!(began <= through && through < now, "{through}, and {now}, since {began}");
 }
 
-/// Its server hangs as the call comes: the same words wait for their turn.
+/// The second call has the same words as the first, so it has to wait, and by then the server hangs.
 #[test]
 fn a_call_knows_what_runs_in_a_window_without_asking_its_server() {
     let mut app = App::open("asks");

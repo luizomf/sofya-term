@@ -1,6 +1,5 @@
-//! What a window does with what's pasted or dropped into it, when that has to go to another machine first: it's sent, the
-//! one it's for gets it once it's there, and some keys give up on it. What waits for its turn meanwhile is in
-//! `../sending.rs`, and knows of no window.
+//! Pastes and drops into a tab of another machine: files are sent there first, and the pane gets their paths.
+//! `../sending.rs` has the queue of what is on its way.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -22,7 +21,7 @@ use crate::{
 };
 
 impl TerminalWindow {
-    /// Pastes these, which may have to go to another machine first: nothing there could open a file of this one.
+    /// Pastes these, after sending them if the pane is on another machine, which can't open files of this one.
     pub(super) fn give_pieces(&mut self, pieces: Vec<Piece>) {
         match sending::loads(&pieces).filter(|_| far::machine_of(self.view().pane.number).is_some()) {
             Some(loads) => self.send_there(pieces, loads),
@@ -33,12 +32,12 @@ impl TerminalWindow {
         }
     }
 
-    /// Has the machine of the window that shows get these, and pastes there where they are once it has them.
+    /// Sends these to the machine of the current pane, and pastes their paths once they're there.
     pub(super) fn send_there(&mut self, pieces: Vec<Piece>, loads: Vec<Load>) {
         static COUNT: AtomicU64 = AtomicU64::new(1);
         let view = self.view();
         if view.notice().is_some() {
-            return; // as for what's typed
+            return;
         }
         let (pane, host) = (view.pane.number, view.host().unwrap_or_default());
         let (id, tell) = (COUNT.fetch_add(1, Ordering::Relaxed), teller(&self.proxy));
@@ -54,12 +53,10 @@ impl TerminalWindow {
         self.show_notice();
     }
 
-    /// Whether what has this number is on its way from here.
     pub fn waits_for(&self, id: u64) -> bool {
         self.sendings.has(id)
     }
 
-    /// It's there, or it won't be.
     pub fn take_sent(&mut self, id: u64, how: Result<Vec<String>, String>) {
         self.sendings.end(id, how);
         self.follow_sendings();
@@ -69,7 +66,7 @@ impl TerminalWindow {
         self.tabs.iter_mut().flat_map(|tab| &mut tab.views).find(|view| view.pane.number == pane)
     }
 
-    /// Does what's due for what is on its way: gives windows what they waited for, and shows how much has gone.
+    /// Gives panes what they waited for, and shows how much has gone.
     pub fn follow_sendings(&mut self) {
         if self.sendings.is_empty() {
             return;
@@ -89,16 +86,16 @@ impl TerminalWindow {
             for request in requests {
                 view.send(request);
                 if keys::is_enter(request) {
-                    self.given.push(view.pane.number); // it's theirs, though it waited
+                    self.given.push(view.pane.number); // it was typed by hand, though it waited
                 }
             }
         }
         self.show_notice();
     }
 
-    /// Whether this key is for what goes to another machine: Control V, where a program there would look for a picture in the
-    /// clipboard of that machine, and Escape, as long as there's something to give up on. Control C gives up on all of it, and
-    /// goes there as always.
+    /// Whether this key is for what goes to another machine. Control V is, where a program there would look for a
+    /// picture in the clipboard of its own machine. So is Escape, while something can be given up. Control C gives up
+    /// on everything, and also goes to the program.
     pub(super) fn is_for_sending(&mut self, event: &KeyEvent) -> bool {
         let (pane, modifiers) = (self.view().pane.number, self.modifiers);
         if modifiers.is_empty() && event.logical_key == Key::Named(NamedKey::Escape) {
@@ -115,7 +112,7 @@ impl TerminalWindow {
                 false
             }
             Key::Character("v") if self.view().seeks_pictures_there() => {
-                self.send_picture(keys::translate(event, modifiers, self.option)) // it says itself when there's none
+                self.send_picture(keys::translate(event, modifiers, self.option)) // without a picture it sends the key itself
             }
             _ => false,
         }

@@ -1,5 +1,5 @@
-//! What a panel beside the terminal has in the place of the rows of a wide one: a window that is awake with two lines, the
-//! second for what goes on there, those that sleep in a line at the bottom, and what to do when a search finds nothing.
+//! The parts that only the panel beside the terminal has: a pane that is awake in two lines, the second for what goes
+//! on there, the line at the bottom that says how many sleep, and what shows when a search finds nothing.
 
 use super::{
     BEFORE_SESSION, DIM, EDGE, FAINT, Frame, Look, MARK, MARK_STANDS_OUT, NAME_STANDS_OUT, PADDING, Shown,
@@ -19,42 +19,41 @@ use crate::{
     signs::{State, from_line},
 };
 
-/// In logical pixels: how high one is, and what's between two.
+/// In logical pixels: the height of a card, and the space between two.
 pub const HEIGHT: f32 = 54.0;
 pub const APART: f32 = 4.0;
-/// What's over its first line, and how high each line is.
+/// The space above the first line, and the height of each line.
 const ABOVE: f32 = 7.0;
 const FIRST: f32 = 21.0;
 const SECOND: f32 = 19.0;
-/// Where its picture is, and what's left at the end of its lines. Both start after the picture, for the marks and the pictures to
-/// have columns of their own.
+/// Where the picture starts, and the space at the end of the lines. The marks are to the left of the pictures, in a
+/// column of their own.
 const LEFT: f32 = 28.0;
 const RIGHT: f32 = 8.0;
-/// Its picture, and what's after it.
+/// The size of the picture, and the space after it.
 const PICTURE: f32 = 14.0;
 const AFTER_PICTURE: f32 = 7.0;
-/// What sleeps has no picture, and its name begins where the others do.
+/// A pane that sleeps has no picture, but its name begins where the others do.
 pub const BEFORE_NAMES: f32 = LEFT + PICTURE + AFTER_PICTURE;
-/// What's before the name of a window, and before the time.
+/// The space before the name of a pane, and before the time.
 const BETWEEN: f32 = 10.0;
-/// The time has this much room from the start, or the end of a name would go when a minute is over.
+/// The room for the time, taken from the start. Otherwise the name would get shorter when the first minute is over.
 const ROOM_FOR_TIME: &str = "00m";
-/// With less room than this for a name there's none.
+/// With less room than this, the name of the pane isn't shown.
 const LEAST_NAME: f32 = 24.0;
-/// What an answer that nobody has seen is written with: less than a question, and more than the rest.
+/// How strong the text of an answer is that nobody has seen: less than a question, and more than the rest.
 const ANSWER: f32 = 0.88;
 
-/// The line of those that sleep.
+/// The line that says how many panes sleep.
 pub const FOLD: f32 = 36.0;
-/// Around it, for the light under it.
+/// The space around it, inside of its background.
 const IN_FOLD: f32 = 3.0;
 
-/// When a search finds nothing: how high what says so is, where its lines start, and how high what can be done is.
+/// When a search finds nothing: the height of the message, where its lines start, and the height of the offer below it.
 pub const LOST: f32 = 52.0;
 const LOST_LINES: [f32; 2] = [4.0, 26.0];
 pub const NEW: f32 = 35.0;
 
-/// A window that is awake.
 pub fn card(
     group: &Group,
     row: &Row,
@@ -108,8 +107,7 @@ pub fn card(
     marks
 }
 
-/// What the second line has: where a search found it, if the first line doesn't tell, or else what goes on there, or
-/// what's known of it.
+/// The second line: where a search found the pane, if the first line doesn't show that, or else what goes on there.
 fn says(row: &Row) -> (&str, &[usize]) {
     let Row { entry: Entry { number, name, title, folder, path, words, .. }, lit, .. } = row;
     if !lit.folder.is_empty() {
@@ -124,7 +122,7 @@ fn says(row: &Row) -> (&str, &[usize]) {
     }
 }
 
-/// `session:number · machine  name`, in one line. Of what doesn't fit the name goes first.
+/// `session:number · machine ¶ name`, in one line. If it doesn't fit, the name is dropped first.
 fn names(
     group: &Group,
     row: &Row,
@@ -143,7 +141,7 @@ fn names(
     marks
 }
 
-/// One that sleeps, or a folder, where a search found it.
+/// A pane that sleeps or a folder, as a search shows it.
 pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let is_folder = matches!(row.item, Item::Folder(_));
     let mark = mark_of(&row.entry, group.is_below).filter(|_| !is_folder);
@@ -156,7 +154,7 @@ pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: b
     let mut room = [f64::from(x) + look.far(BEFORE_NAMES), f64::from(x + wide) - look.far(RIGHT)];
     let (text, lit) = says(row);
     if !lit.is_empty() {
-        // Where it was found is at the end, or its user would wonder why it's here.
+        // Where it was found is at the end, or its user would wonder why it's in the list.
         let start = (room[1] - look.words.width(text)).max(f64::midpoint(room[0], room[1]));
         let baseline = look.text.baseline(y, high);
         marks.extend(write_end(text, lit, [start, room[1] + 1.0], baseline, colors[1], &mut look.words));
@@ -166,7 +164,7 @@ pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: b
     marks
 }
 
-/// How many sleep, always at the bottom: a window that wakes doesn't move it.
+/// The line that says how many panes sleep. It's always at the bottom, so that a pane that wakes doesn't move it.
 pub fn fold(shown: &Shown<'_>, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     let Some(fold) = shown.rows.fold() else { return vec![] };
     let [left, _, width, _] = frame.area;
@@ -185,7 +183,7 @@ pub fn fold(shown: &Shown<'_>, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     marks.extend(write_mark(State::Asleep, f64::from(x), box_of, look));
     let several = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
     let text = format!("{} asleep, in {}", several(fold.windows, "window"), several(fold.sessions, "session"));
-    // Closed, it's the only one to tell where its user is.
+    // While the line is closed, nothing else tells that the user is in one of these.
     let ink = match (is_chosen, fold.has_here && !fold.is_open) {
         (true, _) => tint(1.0),
         (_, true) => on_panel(4, NAME_STANDS_OUT),
@@ -203,7 +201,7 @@ pub fn fold(shown: &Shown<'_>, frame: &Frame, look: &mut Look) -> Vec<Mark> {
     marks
 }
 
-/// That nothing has the name that was typed, and where that was looked for: a machine that's off may be why.
+/// Says that the search found nothing, and on which machines: one that is off may be why.
 pub fn lost(shown: &Shown<'_>, [x, y, wide, _]: [i32; 4], look: &mut Look) -> Vec<Mark> {
     let room = [f64::from(x) + look.far(BEFORE_SESSION), f64::from(x + wide) - look.far(RIGHT)];
     let [first, second] = LOST_LINES.map(|line| y + look.px(line));
@@ -214,7 +212,7 @@ pub fn lost(shown: &Shown<'_>, [x, y, wide, _]: [i32; 4], look: &mut Look) -> Ve
     marks
 }
 
-/// A session by that name. The key is said here, since Enter alone does nothing.
+/// Offers a session with that name. It shows the key, since Enter alone does nothing here.
 pub fn new(shown: &Shown<'_>, [x, y, wide, high]: [i32; 4], look: &mut Look) -> Vec<Mark> {
     let mut marks = vec![];
     if shown.hover == Some(&Item::New) {
@@ -237,12 +235,11 @@ pub fn new(shown: &Shown<'_>, [x, y, wide, high]: [i32; 4], look: &mut Look) -> 
     marks
 }
 
-/// What a program is known by, in one color: with colors of their own they would call as loud as a question.
+/// The picture of a program, in one color. With their own colors, pictures would stand out as much as a question.
 pub fn picture(program: Program, scale: f32) -> Image {
-    /// Half of how thick its lines are.
     const THICK: f32 = 0.75;
     let lines: Vec<_> = match program {
-        // As the sign that Claude Code has in the title of its window.
+        // The sign that Claude Code puts in its title.
         Program::Claude => (0..10_u8)
             .map(|ray| {
                 let (sin, cos) = (f32::from(ray) * std::f32::consts::PI / 5.0).sin_cos();
@@ -254,7 +251,7 @@ pub fn picture(program: Program, scale: f32) -> Image {
     drawn(&lines, THICK, scale)
 }
 
-/// These lines, with round ends, each `thick` to either side.
+/// Draws these lines with round ends, `thick` to each side.
 fn drawn(lines: &[[[f32; 2]; 2]], thick: f32, scale: f32) -> Image {
     let side = whole(PICTURE * scale).unsigned_abs();
     let ink = |x: u16, y: u16| {

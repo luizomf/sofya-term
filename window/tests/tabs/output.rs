@@ -1,10 +1,10 @@
-//! The key that copies what the last command printed. The clipboard is one of the test's own: see hide.m.
+//! The key that copies what the last command printed. The test has its own clipboard: see hide.m.
 
 use super::{far::until, going::Frozen, *};
 
 impl App {
-    /// Has a file print what a shell that marks its commands does around one that prints this, of one line: more
-    /// than that isn't pasted without a question.
+    /// Has a file print what a marked shell would, around a command that prints this. It's one line, since pasting more
+    /// asks first.
     fn print_marked(&mut self, name: &str, text: &str) {
         let file = self.folder.join(name);
         fs::write(&file, format!("\x1b]133;A\x07\x1b]133;C\x07{text}\x1b]133;D;0\x07")).unwrap();
@@ -12,7 +12,7 @@ impl App {
         self.until_the_shell_answers();
     }
 
-    /// Presses the key, and returns what's in the clipboard by the time that it has `wanted`.
+    /// Presses the key until the clipboard has `wanted`, and returns what is in it.
     fn until_copied(&mut self, what: &str, wanted: &str) {
         static ASKED: AtomicU32 = AtomicU32::new(0);
         self.press("8 c", "shift+command");
@@ -62,7 +62,7 @@ fn a_key_copies_it_from_another_machine_too() {
     app.until_copied("all of it", "alpha beta");
 }
 
-/// Whoever has gone elsewhere may have copied something there by the time that a slow server answers.
+/// By the time that a slow server answers, its user may have copied something elsewhere.
 #[test]
 fn what_was_to_be_copied_is_not_once_its_user_went_to_another_tab() {
     let mut app = App::open("late");

@@ -1,12 +1,12 @@
-//! A page that a program on another machine serves only to that one, as `http://localhost:5173`, open here. A port of this
-//! machine goes there, by the connection that the tabs of that machine have: each time that the browser comes in, an ssh of its own takes it to the
-//! port there.
+//! Opens a page that a program on another machine serves only to that machine, such as `http://localhost:5173`. A port
+//! of this machine leads there, by the connection that the tabs of that machine use: each time the browser connects, an
+//! ssh takes that to the port there.
 //!
-//! The port is Sofya's and not one that ssh has, which it does have a way for (`ssh -O forward`). That one is of the connection, which goes on
-//! after the tab, and after Sofya, for as long as the browser has a page open. What's Sofya's is gone with it, however it ends.
+//! ssh can do this by itself (`ssh -O forward`), but such a port belongs to the connection, which outlives the tab and
+//! even Sofya while the browser has a page open. This one is gone with Sofya, however that ends.
 //!
-//! What's clicked may be from anybody. It gets nothing here: an address of that machine never opens as one of this one, and
-//! what has a port of this one keeps it.
+//! A link may be written by anybody, and it can't reach anything here with this: an address of that machine never opens
+//! as one of this machine, and a port that some program here has stays with that program.
 
 use std::{
     ffi::OsString,
@@ -22,8 +22,8 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-/// How a machine is called by itself, how to reach that there, and what to call it here. A program that says the fourth, or
-/// the last, hears on every address that its machine has.
+/// The names of a machine for itself, each with how to reach it there, and what to call it here. A program that prints
+/// the fourth or the last one listens on all addresses of its machine.
 const ITSELF: [[&str; 3]; 5] = [
     ["localhost", "localhost", "localhost"],
     ["127.0.0.1", "127.0.0.1", "127.0.0.1"],
@@ -31,38 +31,37 @@ const ITSELF: [[&str; 3]; 5] = [
     ["0.0.0.0", "127.0.0.1", "localhost"],
     ["[::]", "localhost", "localhost"],
 ];
-/// What ssh says, with `-v`, once somebody there took the connection. It says nothing else that tells.
+/// What ssh says with `-v` once a program there accepted the connection. Nothing else in its output tells.
 const TAKEN: &str = "master session id";
-/// And when nobody did.
+/// What it says when none did.
 const REFUSED: &str = "refused by peer";
-/// How long the other machine has to say one or the other. After that the browser finds out.
+/// How long to wait for one of the two. After that the browser finds out by itself.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// How long somebody here has to answer at a port. On the same machine it's at once, unless it hangs.
+/// How long a program here may take to answer at a port. On the same machine it's immediate, unless the program hangs.
 const MOMENT: Duration = Duration::from_millis(200);
-/// Of ports that look free, when another program is faster.
+/// How many free ports to try, since another program may take one first.
 const TRIES: usize = 3;
-/// How many may be in at once by one port. A browser has six or so for a page, and an app may have 256 files open: whoever here
-/// comes in without end takes none of those that the shells need.
+/// The most connections at once for one port. A browser has some six for a page. An app may only have 256 files open,
+/// and the shells need some of them.
 const MOST: usize = 24;
 
-/// The address of a page that a machine has for itself.
+/// The address of a page that a machine serves to itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
-    /// Up to the name of the site.
+    /// Up to the host.
     before: String,
-    /// One of `ITSELF`.
     itself: [&'static str; 3],
     port: u16,
-    /// From after the port on.
+    /// Everything after the port.
     rest: String,
 }
 
 impl Page {
-    /// None for a page of anybody else.
+    /// None if the address is of another host.
     pub fn of(address: &str) -> Option<Self> {
         let schemes = [("http://", 80), ("https://", 443)];
         let (scheme, usual) = schemes.into_iter().find(|(scheme, _)| address.starts_with(scheme))?;
-        // As a browser reads it: a \ is a /, and there may be any number of them before the name.
+        // As a browser reads it: a \ is a /, and there may be any number of them before the host.
         let after = address[scheme.len()..].trim_start_matches(['/', '\\']);
         let (site, rest) = after.split_at(after.find(['/', '\\', '?', '#']).unwrap_or(after.len()));
         let (user, site) = site.split_at(site.rfind('@').map_or(0, |at| at + 1));
@@ -78,29 +77,25 @@ impl Page {
         Some(Self { before: format!("{scheme}{user}"), itself, port, rest: rest.into() })
     }
 
-    /// What its user knows it by.
     pub fn name(&self) -> String {
         format!("{}:{}", self.itself[0], self.port)
     }
 
-    /// Where it is on its machine, as ssh wants it.
+    /// Its host and port there, as ssh wants them.
     pub fn there(&self) -> String {
         format!("{}:{}", self.itself[1], self.port)
     }
 
-    /// The same page, by this port of this machine.
     pub fn here(&self, port: u16) -> String {
         format!("{}{}:{port}{}", self.before, self.itself[2], self.rest)
     }
 }
 
-/// The connection to a machine, as those that go by it see it.
 #[derive(Clone, Debug)]
 pub struct Shared {
-    /// What runs ssh.
     program: OsString,
     pub socket: PathBuf,
-    /// Only for whoever looks at what runs here.
+    /// Shows in the list of processes.
     pub host: String,
 }
 
@@ -109,8 +104,8 @@ impl Shared {
         Self { program: "ssh".into(), socket, host }
     }
 
-    /// An ssh to this place there, for its input and its output. It has no settings of its user, and if the connection is gone
-    /// it's not for this one to make another.
+    /// An ssh that connects its input and output to this place there. It ignores the settings of its user, and if the
+    /// connection is gone it fails instead of making another.
     fn ssh(&self, more: &[&str], there: &str) -> Command {
         let mut path = OsString::from("ControlPath=");
         path.push(&self.socket);
@@ -120,14 +115,14 @@ impl Shared {
         ssh
     }
 
-    /// Whether somebody there answers at the place of this page. An error if there's no way to know, as the connection is gone.
+    /// Whether a program there answers at the host and port of this page. An error if the connection is gone.
     pub fn serves(&self, page: &Page) -> Result<bool, String> {
         self.serves_within(PATIENCE, page)
     }
 
     fn serves_within(&self, patience: Duration, page: &Page) -> Result<bool, String> {
         let mut ssh = self.ssh(&["-v"], &page.there());
-        // Its input stays open: at the end of it, whoever is there may leave.
+        // Its input stays open, since the program there may leave at the end of it.
         ssh.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut ssh = sofya_kernel::start(&mut ssh).map_err(|error| format!("ssh: {error}"))?;
         let errors = ssh.stderr.take().ok_or("ssh says nothing")?;
@@ -136,12 +131,12 @@ impl Shared {
             let mut last = String::new();
             for line in BufReader::new(errors).lines().map_while(Result::ok) {
                 if line.contains(TAKEN) {
-                    return drop(tell.send(Ok(true))); // nobody waits any more if it's late
+                    return drop(tell.send(Ok(true))); // if it's late, nobody waits any more
                 }
                 last = line;
             }
             let is_refused = last.contains(REFUSED);
-            let _ = tell.send(if is_refused { Ok(false) } else { Err("the way there was cut".into()) }); // the same
+            let _ = tell.send(if is_refused { Ok(false) } else { Err("the way there was cut".into()) });
         });
         let said = told.recv_timeout(patience).unwrap_or(Ok(true));
         let _ = ssh.kill(); // it may be over
@@ -150,16 +145,17 @@ impl Shared {
     }
 }
 
-/// A port of this machine that goes to a page of another, on both of the addresses that `localhost` has here. It's let go of with this, and so is
-/// whoever came in by it.
+/// A port of this machine that leads to a page of another, on both addresses of `localhost`. Dropping it closes the
+/// port and all of its connections.
 pub struct Port {
     pub number: u16,
-    /// The thread that has it ends when this goes.
+    /// The thread ends when this is dropped.
     _end: UnixStream,
 }
 
 impl Port {
-    /// The same one as there if it can be, since pages know their own address. None if there's none to have.
+    /// Uses the same port number as there if it can, since some pages have their own address in them. None if no port
+    /// is free.
     pub fn open(shared: Shared, page: &Page) -> Option<Self> {
         let same = Some(page.port).filter(|port| is_free(*port));
         let (number, doors) =
@@ -171,8 +167,9 @@ impl Port {
     }
 }
 
-/// Whether nobody here answers at this port of `localhost`, which is two addresses. It takes a look, since a Mac lets anybody have a port on
-/// these who asks, though another program hears on every address, and gives them what was for that one.
+/// Whether nothing on this machine answers at this port of `localhost`, on either address. Opening it isn't enough to
+/// know: a Mac allows that even if another program listens on all addresses, and this would take what is meant for that
+/// program.
 fn is_free(port: u16) -> bool {
     let both = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)];
     both.into_iter().all(|address| {
@@ -183,17 +180,18 @@ fn is_free(port: u16) -> bool {
     })
 }
 
-/// One that the system gives. It's let go of, to be taken on both.
+/// A port that the system chose. It's closed again, to be opened on both addresses.
 fn free() -> Option<u16> {
     let turn = sofya_kernel::alone();
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?.local_addr().ok()?.port();
-    drop(turn); // by now nobody has it
+    drop(turn); // it's closed by now
     is_free(port).then_some(port)
 }
 
-/// Both addresses, or the only one on a machine that has no IPv6. None if another has either, or the system keeps it for itself.
+/// Opens both addresses, or the only one if the machine has no IPv6. None if either is in use, or reserved by the
+/// system.
 fn take(port: u16) -> Option<Vec<TcpListener>> {
-    // Or a program that starts meanwhile has the port too, and answers there after this let go of it.
+    // Or a program that starts meanwhile would inherit the port, and keep it open after this closes it.
     let _turn = sofya_kernel::alone();
     let mut doors = vec![TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?];
     match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
@@ -201,11 +199,11 @@ fn take(port: u16) -> Option<Vec<TcpListener>> {
         Err(error) if [ErrorKind::AddrInUse, ErrorKind::PermissionDenied].contains(&error.kind()) => return None,
         Err(_) => {}
     }
-    // Whoever knocked may have left by the time that it's let in.
+    // Somebody who connected may be gone before `accept`.
     doors.iter().all(|door| door.set_nonblocking(true).is_ok()).then_some(doors)
 }
 
-/// Somebody who came in, and the end of an ssh that goes there.
+/// A connection from the browser, and one end of the ssh that carries it.
 struct Visit {
     browser: TcpStream,
     near: UnixStream,
@@ -213,17 +211,17 @@ struct Visit {
 
 impl Visit {
     fn end(&self) {
-        // One at a time: on a Mac, of a browser that has said all that it had to, both at once do nothing.
+        // One at a time: on a Mac, closing both at once does nothing if the browser has already closed its side.
         for how in [Shutdown::Write, Shutdown::Read] {
             let _ = self.browser.shutdown(how); // it fails when it's over already
-            let _ = self.near.shutdown(how); // the same
+            let _ = self.near.shutdown(how);
         }
     }
 }
 
-/// Lets in whoever comes, until `ended` says that nobody has the port any more.
+/// Accepts connections until `ended` tells that the port was dropped.
 fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &str) {
-    let mut visits: Vec<Weak<Visit>> = vec![]; // the thread of each has it, and closes it
+    let mut visits: Vec<Weak<Visit>> = vec![]; // the thread of each one owns it, and closes it
     loop {
         visits.retain(|visit| visit.strong_count() > 0);
         let is_full = visits.len() >= MOST;
@@ -235,7 +233,8 @@ fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &s
         }
         if waiting.first().is_some_and(|ended| !ended.revents().is_empty()) {
             drop(waiting);
-            // First, so that whoever is sent out finds nobody at the door. A program that is only starting has a copy of it too.
+            // Close the port first, so that whoever is disconnected finds nobody there. A program that is just starting
+            // has a copy of it too.
             let turn = sofya_kernel::alone();
             drop(doors);
             drop(turn);
@@ -243,39 +242,39 @@ fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &s
         }
         for door in doors.iter().filter(|_| !is_full) {
             let turn = sofya_kernel::alone();
-            let came = door.accept(); // it never waits
+            let came = door.accept(); // it never blocks
             drop(turn);
             match came.and_then(|(browser, _)| let_in(browser, shared.ssh(&[], there))) {
                 Ok(visit) => visits.push(visit),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => thread::sleep(MOMENT), // as with too many files open, and whoever it was is still at the door
+                Err(_) => thread::sleep(MOMENT), // such as too many open files, and the connection still waits
             }
         }
     }
 }
 
 fn let_in(browser: TcpStream, mut ssh: Command) -> io::Result<Weak<Visit>> {
-    browser.set_nonblocking(false)?; // on a Mac it's as the door is
-    let _ = browser.set_nodelay(true); // or it's only slower
+    browser.set_nonblocking(false)?; // on a Mac it inherits this from the listener
+    let _ = browser.set_nodelay(true); // if this fails, it's only slower
     let (near, far) = sofya_kernel::pair()?;
     ssh.stdin(OwnedFd::from(far.try_clone()?)).stdout(OwnedFd::from(far)).stderr(Stdio::null());
     let child = sofya_kernel::start(&mut ssh)?;
-    drop(ssh); // it has the other end, and nobody would notice when the child is gone
+    drop(ssh); // it has a copy of the other end, and would hide that the child is gone
     let visit = Arc::new(Visit { browser, near });
     let its = Arc::downgrade(&visit);
     thread::Builder::new().name("visit".into()).spawn(move || carry(child, &visit))?;
     Ok(its)
 }
 
-/// Until both sides have said all that they had to, or one is gone.
+/// Copies in both directions until both sides are done, or one is gone.
 fn carry(mut ssh: Child, visit: &Visit) {
     thread::scope(|scope| {
         scope.spawn(|| {
-            let _ = io::copy(&mut &visit.browser, &mut &visit.near); // it fails when the other side is gone, which the other way tells
+            let _ = io::copy(&mut &visit.browser, &mut &visit.near); // an error means that the other side is gone, and the other direction notices too
             let _ = visit.near.shutdown(Shutdown::Write);
         });
-        let _ = io::copy(&mut &visit.near, &mut &visit.browser); // the same
-        visit.end(); // a page is whole once it's said, and what its browser would add goes nowhere
+        let _ = io::copy(&mut &visit.near, &mut &visit.browser);
+        visit.end(); // the page is complete, and nothing that the browser may add matters
     });
     let _ = ssh.kill(); // it may be over
     let _ = ssh.wait();
@@ -308,7 +307,7 @@ mod tests {
             ("http://[::1]:8000/a", "[::1]:8000", "[::1]:8000", "http://[::1]:7/a"),
             ("http://0.0.0.0:8000/", "0.0.0.0:8000", "127.0.0.1:8000", "http://localhost:7/"),
             ("http://[::]:8000/", "[::]:8000", "localhost:8000", "http://localhost:7/"),
-            // All of these get a browser to this machine too.
+            // A browser would take all of these for this machine too.
             (r"http://localhost:80\@a.b/", "localhost:80", "localhost:80", r"http://localhost:7\@a.b/"),
             (r"http:///\localhost:80/", "localhost:80", "localhost:80", "http://localhost:7/"),
             ("http://a.b@localhost:80/", "localhost:80", "localhost:80", "http://a.b@localhost:7/"),
@@ -360,11 +359,11 @@ mod tests {
 
     impl Drop for Stand {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.folder); // it's only untidy
+            let _ = fs::remove_dir_all(&self.folder); // it would only be untidy
         }
     }
 
-    /// Says what it was asked for, and then what it hears.
+    /// Prints its arguments, and then its input.
     const ECHO: &str = "echo \"$*\"; exec cat";
     const HERE: [&str; 2] = ["127.0.0.1", "[::1]"];
 
@@ -373,7 +372,7 @@ mod tests {
     }
 
     fn knock(here: &str, port: u16) -> io::Result<BufReader<TcpStream>> {
-        // Or an ssh that starts meanwhile has a copy of it on a Mac, and it stays open after this let go of it.
+        // On a Mac, an ssh that starts meanwhile would inherit it and keep it open.
         let turn = sofya_kernel::alone();
         let to = TcpStream::connect(format!("{here}:{port}"))?;
         drop(turn);
@@ -387,7 +386,7 @@ mod tests {
         line
     }
 
-    /// The system gives ports in order, so another copy of the tests may have the next one before anybody looks.
+    /// The system gives ports in order, so another run of the tests may get the next one first.
     fn unused() -> u16 {
         (0..100).find_map(|_| free()).unwrap()
     }
@@ -411,7 +410,7 @@ mod tests {
             assert_eq!(visit.read(&mut [0]).unwrap_or(0), 0, "whoever was in is out");
         }
         for here in HERE {
-            // On a busy Mac somebody may still answer for an instant, and is gone. A program that got the door by accident would keep it
+            // On a busy Mac somebody may still answer for an instant. A program that inherited the port would keep it
             // for as long as it runs.
             let end = Instant::now() + 10 * PATIENCE;
             while let Ok(mut came) = knock(here, there.port) {
@@ -469,7 +468,7 @@ mod tests {
             ("Connection closed by UNKNOWN port 65535", Err("the way there was cut".into())),
         ] {
             let stand = Stand::new("nobody", &format!("echo 'debug1: a' >&2; echo '{said}' >&2; exit 255"));
-            // On a busy machine a script alone may take seconds to begin.
+            // On a busy machine, a script may take seconds just to start.
             assert_eq!(stand.shared.serves_within(20 * PATIENCE, &page(5173)), serves);
         }
     }

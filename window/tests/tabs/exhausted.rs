@@ -1,11 +1,11 @@
-//! What the app does when it may open no more files, or only a few: a window that it can't look at is no window that ended.
+//! What the app does when it can open no more files, or only a few. A pane that it can't look at hasn't ended.
 
 use rustix::process::{Resource, getrlimit};
 
 use super::{far::until, *};
 
 impl App {
-    /// Opens it again, with what it says in a file.
+    /// Opens the app again, with its errors in a file.
     fn open_with_its_words(&mut self) -> PathBuf {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
@@ -15,13 +15,13 @@ impl App {
         said
     }
 
-    /// Its tabs are written down from the time before too, so that says nothing.
+    /// Waits until the app is open. Its saved tabs don't tell, since they're also there from the time before.
     fn until_it_is_there(&mut self) {
         self.press("18 1", "command");
         self.until_the_shell_answers();
     }
 
-    /// Has room for so many files more, and no longer than this takes.
+    /// Leaves the app only this many free files during `meanwhile`.
     fn with_room_for(&mut self, files: u32, meanwhile: impl FnOnce(&mut Self)) {
         self.say(&format!("hoard {files}"));
         meanwhile(self);
@@ -29,7 +29,7 @@ impl App {
     }
 }
 
-/// Four shells that only wait, each in its tab, one that runs something in another, and one with no tab at all.
+/// Four shells that only wait, each in a tab, one pane in another tab where something runs, and one pane without a tab.
 fn open(name: &str) -> (App, PathBuf) {
     let mut app = App::open(name);
     app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
@@ -58,10 +58,10 @@ fn open(name: &str) -> (App, PathBuf) {
 fn no_tab_closes_and_no_shell_ends_because_the_app_has_no_files_left() {
     let (mut app, said) = open("spent");
     let servers = app.servers();
-    thread::sleep(Duration::from_secs(3)); // the shells are new no more, and could go with their tabs
+    thread::sleep(Duration::from_secs(3)); // the shells no longer count as new, and could go with their tabs
     for files in (0..=12).chain([0]) {
         app.with_room_for(files, |app| {
-            // It has to look at all of them, and then to hear each of them.
+            // It has to look at all of them, and then to connect to each.
             app.list.edit(1, |pane| pane.name = format!("with {files}")).unwrap();
             thread::sleep(Duration::from_millis(150));
             app.pin_panel();
@@ -83,7 +83,7 @@ fn no_tab_closes_and_no_shell_ends_because_the_app_has_no_files_left() {
     app.until_in_list("and it goes on as before", 7);
 }
 
-/// What fails first may be only that another tab in front isn't written down.
+/// The first thing that fails may be only that the app can't save which tab is in front.
 #[test]
 fn whoever_only_goes_to_another_tab_is_told_too() {
     let (mut app, said) = open("told");
@@ -99,7 +99,7 @@ fn whoever_only_goes_to_another_tab_is_told_too() {
 fn a_tab_that_there_are_no_files_for_ends_no_other() {
     let (mut app, said) = open("no-tab");
     let servers = app.servers();
-    thread::sleep(Duration::from_secs(3)); // as above
+    thread::sleep(Duration::from_secs(3)); // the shells no longer count as new
     for files in 0..=8 {
         app.with_room_for(files, |app| {
             app.open_tab();
@@ -158,7 +158,7 @@ fn a_tab_of_another_machine_stays_too() {
         });
         assert_eq!(app.tabs(), tabs, "with room for {files}");
     }
-    // The way there goes, and there's nothing to go back with for a while.
+    // The connection is lost, and for a while there are no files for another.
     there.cut();
     app.with_room_for(0, |_| {
         there.mend();

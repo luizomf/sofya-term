@@ -1,5 +1,5 @@
-//! Which build of the app this is. An app that stays with no window is still there when a new build
-//! takes its place on the disk, and has to give way to it.
+//! Whether the app on the disk is still this one. An app with no window goes on running when a newer build replaces it,
+//! and then has to make room for that.
 
 use std::{
     env, fs, io,
@@ -12,11 +12,10 @@ use crate::Outcome;
 
 pub struct Build {
     program: PathBuf,
-    /// The file that this one was started from.
     file: File,
 }
 
-/// It tells a file from another one put in its place, and from itself with something else in it.
+/// Tells a file from another one in its place, and from itself with other contents.
 #[derive(PartialEq, Eq)]
 struct File {
     disk: u64,
@@ -41,12 +40,12 @@ impl Build {
         Ok(Self { program, file })
     }
 
-    /// Whether there's another one in its place. While there's none it's still this one.
+    /// Whether another build is in its place. False if there's no file at all.
     pub fn is_old(&self) -> bool {
         File::at(&self.program).is_ok_and(|file| file != self.file)
     }
 
-    /// Opens the one in its place, as from the Dock. It's for this one to leave then.
+    /// Opens the new build, as from the Dock. This one should quit then.
     pub fn open_new(&self) -> Outcome<()> {
         let app = self.program.ancestors().nth(3).ok_or("it isn't in an app")?; // from Contents/MacOS
         let opened = sofya_kernel::output(Command::new("/usr/bin/open").arg("-n").arg(app))?;

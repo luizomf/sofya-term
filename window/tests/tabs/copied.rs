@@ -1,9 +1,9 @@
-//! What a program in a tab of another machine copies is for whoever sees that tab, in the clipboard of this one.
+//! What a program copies in a tab of another machine goes to the clipboard of this one, if its user sees the tab.
 
 use super::{far::until, *};
 
-/// Copies this as programs do that know of terminals (OSC 52), once there's no file `hold`. Claude Code does it wherever it runs, and
-/// gives it to the `pbcopy` of its machine too if it sees no ssh, as here.
+/// Copies this with OSC 52, once the file `hold` is gone. Claude Code always does so. If it sees no ssh, as here, it
+/// also gives the text to the `pbcopy` of its machine.
 fn copies(text: &str) -> String {
     format!(
         "text while [ -e hold ]; do sleep 0.05; done; printf '\\033]52;c;%s\\007' $(printf '{text}' | base64); : > done"
@@ -11,7 +11,7 @@ fn copies(text: &str) -> String {
 }
 
 impl App {
-    /// What is in the clipboard of this machine.
+    /// The clipboard of this machine.
     fn copied(&mut self) -> String {
         let file = self.folder.join("copied");
         let _ = fs::remove_file(&file);
@@ -33,7 +33,7 @@ impl App {
     }
 }
 
-/// It left whole, and the server hung up on the window that sent it.
+/// It was sent whole, and the server closed the connection of that window.
 #[test]
 fn a_paste_that_no_message_has_room_for_is_refused_with_a_word() {
     let mut app = App::open("large");
@@ -63,7 +63,7 @@ fn what_a_program_copies_in_a_tab_of_another_machine_is_in_the_clipboard_of_this
     app.until_clipboard_has("one two");
     fs::remove_file(home.join("done")).unwrap();
 
-    // Out of sight it's another program's word against what its user copied here since.
+    // While nobody sees the tab, its user may have copied something here, and that stays.
     fs::write(home.join("hold"), "").unwrap();
     app.say(&copies("behind"));
     app.press("18 1", "command");

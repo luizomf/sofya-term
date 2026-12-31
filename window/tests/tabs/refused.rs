@@ -1,8 +1,8 @@
-//! A machine that lets nobody in: a key that is locked, or another one in its place. As in far.rs a machine is a folder here.
+//! A machine that refuses the login: the key was removed or replaced. As in far.rs, each machine is a folder.
 
 use super::{far::until, *};
 
-/// Whoever counts the tries that it refused, as fail2ban does, bans the address that goes on asking.
+/// A program that counts refused logins, such as fail2ban, bans an address that goes on trying.
 #[test]
 fn a_tab_of_a_machine_that_says_no_asks_again_when_its_user_does_and_not_every_few_seconds() {
     let (mut app, machines) = App::with_machines("no", &["box"]);

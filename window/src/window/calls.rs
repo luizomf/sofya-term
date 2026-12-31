@@ -1,6 +1,5 @@
-//! What a window knows for the calls to its user: what they gave to a program, where they are and what they left, and what
-//! programs say to them. The app takes it from here, and gives back the signs to show. When to call is in `../calls.rs`,
-//! which knows of no window.
+//! What the window tells the app about its user: what they gave to a program, where they are and what they left. The
+//! app gives back the signs to show. `../calls.rs` decides when to call the user.
 
 use std::{collections::HashMap, mem, time::Instant};
 
@@ -11,7 +10,7 @@ use super::TerminalWindow;
 use crate::{calls::Told, keys, notice, prefix::is_modifier};
 
 impl TerminalWindow {
-    /// What comes of an Enter is for whoever pressed it: see `../calls.rs`.
+    /// Notes an Enter, since the answer to it is for whoever pressed it: see `../calls.rs`.
     pub(super) fn note_enter(&mut self, request: &Request) {
         if keys::is_enter(request) {
             self.given.push(self.view().pane.number);
@@ -34,12 +33,11 @@ impl TerminalWindow {
         self.left.extend(self.eyes().map(|(pane, _)| pane));
     }
 
-    /// The window that somebody has in front of them, and when they last did something here. None if they're elsewhere.
+    /// The pane that the user has in front of them, and when they last did something there. None if they're elsewhere.
     pub fn eyes(&self) -> Option<(u32, Instant)> {
         (self.is_focused() && !self.hidden && !self.is_empty()).then(|| (self.view().pane.number, self.touched))
     }
 
-    /// Shows what agents do, in the windows where there's something to say of that.
     pub fn show_told(&mut self, told: &HashMap<u32, Told>) {
         if self.told != *told && !self.is_empty() {
             self.told.clone_from(told);
@@ -48,7 +46,7 @@ impl TerminalWindow {
     }
 }
 
-/// Whether somebody is there, to do this.
+/// Whether somebody has to be there for this event.
 pub(super) const fn is_by_hand(event: &WindowEvent) -> bool {
     matches!(
         event,
@@ -61,7 +59,7 @@ pub(super) const fn is_by_hand(event: &WindowEvent) -> bool {
     )
 }
 
-/// Whether they typed or clicked there, whatever that did. Command alone is only the beginning of it.
+/// Whether somebody typed or clicked. Command alone doesn't count yet.
 pub(super) fn is_act(event: &WindowEvent) -> bool {
     match event {
         WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {

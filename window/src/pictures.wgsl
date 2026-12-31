@@ -1,12 +1,12 @@
-// A picture, or a part of one, as large as it's asked to be.
+// // Draws a picture, or a part of one, at any size.
 
-// Row after row, four bytes for each pixel.
+// // Row by row, with four bytes for each pixel.
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
 
 struct Tile {
-    // The corner and the size, on a target that goes from 0 to 1.
+    // // The corner and the size, on a target that goes from 0 to 1.
     @location(0) place: vec4<f32>,
-    // The corner and the size of what it shows, in pixels of the picture.
+    // // The corner and the size of the part to show, in pixels of the picture.
     @location(1) source: vec4<f32>,
     @location(2) picture: vec2<u32>,
 }
@@ -28,7 +28,7 @@ fn vertex(@builtin(vertex_index) index: u32, tile: Tile) -> Corner {
     return out;
 }
 
-// Past an edge, the edge goes on.
+// // Outside of the picture, takes the nearest pixel of its edge.
 fn pixel(at: vec2<f32>, picture: vec2<u32>) -> vec4<f32> {
     let inside = vec2<u32>(clamp(at, vec2<f32>(0.0), vec2<f32>(picture - 1u)));
     return unpack4x8unorm(pixels[inside.y * picture.x + inside.x]);

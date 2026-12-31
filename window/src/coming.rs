@@ -1,5 +1,5 @@
-//! What's typed for a window that another machine is about to begin: that takes as long as the way there and back, and whoever
-//! opened it types on. It waits here, and is the first that the new one gets.
+//! Keeps what is typed while another machine begins a pane, which takes as long as the way there and back. The new pane
+//! gets it first.
 
 use std::time::{Duration, Instant};
 
@@ -7,55 +7,52 @@ use sofya_wire::Request;
 
 use crate::typed::{goes_on, runs};
 
-/// How long it may take before anything shows. On most networks it's there by then.
+/// How long it may take before anything shows. Most networks are faster.
 const MOMENT: Duration = Duration::from_millis(300);
-/// How long what was typed for one may run without its user there. Whoever left it for longer gave up on it by then, and has
-/// maybe run the same somewhere else.
+/// How long what was typed for a pane may still run if its user has left. After a longer wait they have given up, and
+/// may have run the same elsewhere.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// One that was asked for.
 struct Begun {
-    /// Of the order, as its answer has it. One that was asked for later has a higher number.
+    /// The number of the order, which its answer has. Later orders have higher numbers.
     order: u64,
     typed: Vec<Request>,
-    /// When the last of that was.
+    /// When something was last typed for it.
     when: Instant,
-    /// Its user is where they asked for it, and hasn't been anywhere else since.
+    /// Its user has stayed where they asked for it.
     is_awaited: bool,
 }
 
-/// One that is there now, or never will be.
+/// A pane that is there now, or never will be.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ended {
     pub order: u64,
-    /// What was typed for it.
     pub typed: Vec<Request>,
-    /// That was too long ago to run by itself.
+    /// It was typed too long ago to run by itself.
     pub is_old: bool,
-    /// Its user still waits for it.
     pub is_awaited: bool,
 }
 
 impl Ended {
-    /// Whether something would be missed.
     pub fn has_typed(&self) -> bool {
         self.typed.iter().any(|request| goes_on(request).is_some())
     }
 
-    /// What of it goes to a window without its user there: all, or what comes before its first Enter if that's old.
+    /// What a pane gets if its user isn't there: everything, or if that `is_old` only what comes before the first
+    /// Enter.
     pub fn typed_for_nobody(&self) -> &[Request] {
         let end = self.typed.iter().position(runs).filter(|_| self.is_old);
         &self.typed[..end.unwrap_or(self.typed.len())]
     }
 }
 
-/// Those that a window of the app asked for, in order.
+/// The panes that a window of the app has asked for, in order.
 #[derive(Default)]
 pub struct Coming {
     begun: Vec<Begun>,
-    /// The pane where its user is meanwhile. Somewhere else they type for what they see.
+    /// The pane where its user waits. In any other, they type for what they see.
     from: u32,
-    /// When to say that the last one is on its way, until that's done.
+    /// When to say that the last one is on its way. None once that's done.
     due: Option<Instant>,
 }
 
@@ -67,13 +64,13 @@ impl Coming {
         self.due = Some(when + MOMENT);
     }
 
-    /// Its user went somewhere else, and waits for none of these. Back there they type for what they see.
+    /// Its user went to another pane, and no longer waits for any of these, even if they come back.
     pub fn leave(&mut self) {
         self.begun.iter_mut().for_each(|begun| begun.is_awaited = false);
         self.due = None;
     }
 
-    /// Whether what's typed where this pane shows is for one of these.
+    /// Whether what is typed in this pane is for one of these.
     pub fn takes(&self, shown: u32) -> bool {
         self.from == shown && self.begun.last().is_some_and(|last| last.is_awaited)
     }
@@ -87,14 +84,15 @@ impl Coming {
         self.due
     }
 
-    /// What to say where this pane shows, of the machine `host`: nothing on the screen tells of what's typed.
+    /// What to say over this pane while the machine `host` begins the other. Otherwise nothing on the screen would show
+    /// what is typed.
     pub fn note(&self, shown: u32, host: Option<&str>) -> Option<String> {
         let host = host.unwrap_or("its machine");
         let says = self.due.is_none() && self.takes(shown);
         says.then(|| format!("a new window is on its way from {host}, and gets what you type"))
     }
 
-    /// For the last that was asked for.
+    /// Keeps this for the last one that was asked for.
     pub fn hold(&mut self, request: Request) {
         if let Some(last) = self.begun.last_mut() {
             last.typed.push(request);
@@ -102,7 +100,8 @@ impl Coming {
         }
     }
 
-    /// The one of this order is here, where `shown` is what its user sees. None if it's not of this window.
+    /// The pane of this order is here, or failed. `shown` is the pane that its user sees. None if this window hasn't
+    /// asked for it.
     pub fn end(&mut self, order: u64, shown: u32) -> Option<Ended> {
         let at = self.begun.iter().position(|begun| begun.order == order)?;
         let Begun { typed, when, is_awaited, .. } = self.begun.remove(at);
@@ -110,7 +109,7 @@ impl Coming {
         Some(Ended { order, typed, is_old, is_awaited: is_awaited && self.from == shown })
     }
 
-    /// The one of this order was awaited and shows now, as `shown`. So are those that were asked for after it.
+    /// The pane of this order shows now, as `shown`. Its user waits there for those that were asked for later.
     pub fn go_on(&mut self, order: u64, shown: u32) {
         self.from = shown;
         self.begun.iter_mut().filter(|begun| begun.order > order).for_each(|begun| begun.is_awaited = true);
@@ -140,7 +139,7 @@ mod tests {
         assert!(coming.takes(1) && !coming.takes(2), "it's for the other tab");
         assert_eq!(coming.end(9, 1), None, "of another window");
         assert_eq!(coming.end(7, 1), Some(ended(7, &["a"], true)));
-        coming.leave(); // the one that showed until now
+        coming.leave(); // the pane that showed until now
         coming.go_on(7, 3);
         assert!(coming.takes(3) && !coming.takes(1));
         coming.hold(text("c"));

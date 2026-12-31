@@ -1,4 +1,4 @@
-//! The windows, all in one process: a Mac gives each process an icon in the Dock.
+//! The app: all its windows, in one process, since a Mac gives each process an icon in the Dock.
 
 mod calls;
 mod come;
@@ -57,34 +57,30 @@ use crate::{
     window::TerminalWindow,
 };
 
-/// After the list changed, for what else is about to: many windows may end at once, and a server makes its
-/// socket a moment before it answers there.
+/// After a change in the list, how long to wait for others. Many windows may end at once, and a new server only answers
+/// a moment after it makes its socket.
 const TOGETHER: Duration = Duration::from_millis(20);
 
-/// Between two looks at the list, while nothing tells when it changes.
 const PAUSE: Duration = Duration::from_secs(1);
 
-/// For so long after a closed tab couldn't come back, those that were closed before it go first.
+/// After a closed tab couldn't come back, how long the ones closed before it are tried first.
 const REST: Duration = Duration::from_secs(10);
 
-/// A window of this machine, whichever.
+/// Stands for this machine where a pane is expected.
 const HERE: u32 = 0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
-    /// What to say, instead of opening a window.
+    /// Text to print, instead of opening a window.
     pub print: Option<String>,
-    /// In logical pixels. None for the usual one.
+    /// In logical pixels. None for the size of the settings.
     pub font_size: Option<f32>,
     /// Where to save a picture, instead of opening a window.
     pub shot: Option<PathBuf>,
-    /// Where to write, for each frame, when it was drawn and how long that took.
+    /// Where to log when each frame was drawn and how long it took.
     pub pace: Option<PathBuf>,
-    /// The pane to show.
     pub show: Option<u32>,
-    /// Another machine to show.
     pub visit: Option<Hop>,
-    /// Empty for the user's shell.
     pub command: Vec<OsString>,
 }
 
@@ -94,27 +90,22 @@ impl Options {
     }
 }
 
-/// What only the app can do, and a window asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     Open,
     OpenTab,
     Reopen,
-    /// The tab that shows.
     Close,
-    /// The window, with all its tabs.
     CloseAll,
-    /// Another window in the session that shows.
+    /// Opens another window in the session in front.
     OpenWindow,
-    /// The window of it that shows, for good.
     End,
-    /// The same one, until somebody goes there.
+    /// Puts the pane in front to sleep, until somebody goes there.
     Sleep,
-    /// The session that the tab showed before.
     GoBack,
-    /// The terminal that it was before any session.
+    /// Goes from a session back to the plain terminal that the tab was before.
     Leave,
-    /// This pane, in the tab that shows it or in this one, or in a new one.
+    /// Shows this pane, in the tab that has it, in this one, or in a new one.
     Go {
         pane: u32,
         new_tab: bool,
@@ -124,26 +115,25 @@ pub enum Wish {
         folder: PathBuf,
         new_tab: bool,
     },
-    /// The same, called this, in the folder of the window that shows and on its machine.
+    /// The same, with a new session of this name, in the folder and on the machine of the pane in front.
     BeginAs(String),
-    /// The next window whose agent needs its user, or answered.
+    /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
-    /// To read the settings again.
     Reload,
     Quit,
 }
 
-/// Whether to go on with no window, as apps do on a Mac. What someone started by hand, in a
-/// terminal that waits for it, ends with its last window instead. Shells notice neither.
+/// Whether the app goes on with no window, as apps do on a Mac. One that was started by hand in a terminal ends with
+/// its last window, since that terminal waits for it. The shells go on either way.
 pub fn stays() -> bool {
     getppid().is_some_and(Pid::is_init)
 }
 
-/// Runs the app until it's told to quit, or the last window is closed.
+/// Runs until the app is told to quit, or its last window closes and it doesn't stay.
 pub fn run(options: Options, list: List) -> Outcome<()> {
     let events = system::event_loop()?;
     let proxy = events.create_proxy();
-    // It fails when the app is leaving, and nobody is left to tell.
+    // It fails when the app is leaving.
     let list = Shells::new(list, move |told| drop(proxy.send_event(AppEvent::Far(told))))?;
     let mut app = App {
         options,
@@ -181,54 +171,51 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
 struct App {
     options: Options,
     list: Shells,
-    /// What other machines are about to answer, by the number that comes with it.
+    /// Requests that other machines have yet to answer, by the number that comes with the answer.
     waiting: HashMap<u64, Wait>,
-    /// What the user was asked about a machine that has no Sofya.
+    /// Machines with no Sofya that the user was asked about.
     offered: Vec<Offer>,
-    /// None while another app writes down how its windows are, or when this one gave way to a new build.
+    /// Lets this app save its windows. None while another app does, or after this one gave way to a new build.
     keeper: Option<Keeper>,
     stays: bool,
     build: Build,
     proxy: EventLoopProxy<AppEvent>,
-    /// All the windows draw with the same one. The first of them finds it, and the last one takes
-    /// it along: it's half of the memory.
+    /// Shared by all windows. The first one finds it, and it goes with the last: it's half of the memory.
     gpu: Option<Gpu>,
     windows: Vec<TerminalWindow>,
-    /// How the last one of them was, also when nothing of it can come back.
+    /// How the last window was, even if nothing in it can come back.
     last: Option<SavedWindow>,
-    /// The window that had the keyboard last.
     used: Option<WindowId>,
-    /// The one that comes out of the Dock, to be in front once it's there.
+    /// A window on its way out of the Dock, to be brought to the front once it's there.
     rising: Option<WindowId>,
-    /// The windows that were there the last time and don't show, and what was closed.
+    /// Windows of the last time that weren't opened again, and what was closed since.
     saved: Saved,
-    /// Which of the closed ones couldn't come back, and when.
+    /// Closed tabs that couldn't come back, and when that was tried.
     missed: Vec<(Closed, Instant)>,
-    /// What the tabs had, and what of it ends now.
+    /// Shells that lost their tab, until it's known whether they end.
     leftovers: Leftovers,
-    /// What's written down isn't how things are.
+    /// Something changed that has to be saved.
     stale: bool,
-    /// Why the last window closed, when it wasn't the user's wish.
+    /// Why the last window closed, if the user didn't close it.
     error: Option<Box<dyn std::error::Error>>,
-    /// The panes that can't be read, and that the user was told of.
+    /// Panes that can't be read, and that the user was told about.
     damaged: HashMap<u32, Damage>,
-    /// When to look again at what couldn't be opened, or to write down what couldn't be.
+    /// When to try again to open or to save something that failed.
     again: Option<Instant>,
-    /// The last look at the list wasn't all of it, and its user was told.
+    /// The list could only be read in part, and the user was told.
     is_short: bool,
-    /// How things are couldn't be written down.
     unsaved: bool,
-    /// What agents do for the user, in any window.
+    /// What agents do, in any window, and whether to call the user for it.
     calls: Calls,
     board: Board,
-    /// The panes of this machine that tell of it.
+    /// The panes of this machine whose server tells this app what runs there.
     followed: HashSet<u32>,
-    /// Whether to quit is being asked.
     asks: bool,
 }
 
 impl App {
-    /// Opens a window with these tabs, where it was. None of them shows elsewhere, and those that are gone stay so.
+    /// Opens a window with these tabs, in its old place. Tabs that another window shows are left out, and so are those
+    /// whose shell is gone.
     fn open(&mut self, events: &ActiveEventLoop, mut saved: SavedWindow, panes: &[Pane]) -> Outcome<()> {
         let taken = self.sessions();
         let front = saved.tabs.get(saved.front).map(|tab| tab.session.clone());
@@ -239,10 +226,10 @@ impl App {
         }
         saved.front = tabs.iter().position(|tab| Some(&tab.session) == front.as_ref()).unwrap_or(0);
         saved.area = saved.area.filter(|area| is_visible(events, area));
-        // As in the one where its user is.
+        // As in the window that was used last.
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
-            // Its panel lists what that one's did, and its title bar shows if that one's did.
+            // The panel and the title bar are as in that window.
             let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
             let like =
                 like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
@@ -250,7 +237,7 @@ impl App {
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let mut window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, &self.list, tabs, &saved, font_size)?;
-        // It has room for the frames of one window.
+        // The log is for one window.
         if let Some(file) = self.options.pace.as_deref().filter(|_| self.windows.is_empty()) {
             window.keep_pace(file)?;
         }
@@ -258,7 +245,6 @@ impl App {
         Ok(())
     }
 
-    /// Those that have a tab.
     fn sessions(&self) -> HashSet<String> {
         self.tabs().map(|tab| tab.session.clone()).collect()
     }
@@ -267,13 +253,13 @@ impl App {
         self.windows.iter().flat_map(TerminalWindow::tabs)
     }
 
-    /// The same, by the names that they have in this list.
+    /// The same, with the names that they have in this list.
     fn taken(&self, panes: &[Pane]) -> HashSet<String> {
         let shown = self.tabs().flat_map(|tab| &tab.views).map(|view| view.pane.number).collect();
         back::sessions_of(panes, &shown)
     }
 
-    /// The list, and a word about what can't be read in it, once: no tab shows that.
+    /// Reads the list. Tells the user about panes that can't be read, once for each, since no tab shows them.
     fn read_list(&mut self) -> Outcome<Vec<Pane>> {
         let (damaged, panes): (Vec<_>, _) = self.list.read_all()?.into_iter().partition(|pane| pane.damage.is_some());
         let now = damaged.iter().filter_map(|pane| Some((pane.number, pane.damage.clone()?))).collect();
@@ -285,7 +271,7 @@ impl App {
         Ok(panes)
     }
 
-    /// Everything that was there the last time, or a new session if there's nothing.
+    /// Opens the windows of the last time, or a new session if there are none.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         let panes = self.read_list()?;
         let Saved { windows, closed } = mem::take(&mut self.saved);
@@ -294,7 +280,7 @@ impl App {
         for window in windows {
             let saved = window.clone();
             if let Err(error) = self.open(events, window, &panes) {
-                self.saved.windows.push(saved); // or the next time would know nothing of it
+                self.saved.windows.push(saved); // or it wouldn't be saved for the next start
                 opened = Err(error);
             }
         }
@@ -304,28 +290,28 @@ impl App {
         opened
     }
 
-    /// Reads what was there, unless another app has it: then this one is only for what it's asked to show.
+    /// Reads what the last app saved. If another app has that now, this one only shows what it was asked for.
     fn remember(&mut self) -> Outcome<()> {
         let keeper = if self.keeper.is_none() { Keeper::take(self.list.here())? } else { self.keeper.take() };
         if keeper.is_some() {
             let mut panes = self.list.read()?;
-            // The last app had these out of sight, and they're for `sweep`.
+            // The last app covered these. `sweep` decides what becomes of them.
             for pane in &mut panes {
                 pane.covered |= pane.way;
             }
-            // What goes on elsewhere goes on without a tab too.
+            // A window of another machine doesn't need a tab to go on.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             let mut found = Saved::read(self.list.here())?;
             if found.is_none() {
                 Saved::set_aside(self.list.here());
             }
-            self.keeper = keeper; // from now on: without what was read it would write that there was nothing
+            self.keeper = keeper; // only after the read, or this app would save an empty state over it
             if let Some(found) = &mut found {
-                let coming = self.coming_back(); // this app wrote those down too, and has them
+                let coming = self.coming_back(); // this app saved these itself, and has them already
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
             self.saved = Saved::begin(found, &panes, awake);
-            // What this app said that it has, the last time, may be more than it has now, and that would keep them.
+            // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &panes, &self.saved);
         }
@@ -347,14 +333,12 @@ impl App {
         self.open_new(events, None, request)
     }
 
-    /// A new session in a window of its own.
     fn open_new(&mut self, events: &ActiveEventLoop, area: Option<Area>, request: SpawnRequest) -> Outcome<()> {
         let pane = begin(self.list.here(), request, Named::Automatically)?;
         let tabs = vec![SavedTab::from(&pane)];
         self.open(events, SavedWindow { area, tabs, ..SavedWindow::default() }, &self.list.read()?)
     }
 
-    /// A new session, in a window beside this one if there's one, and in the same folder.
     fn open_beside(&mut self, events: &ActiveEventLoop, id: Option<WindowId>) -> Outcome<()> {
         let beside = self.windows.iter().find(|window| Some(window.id()) == id);
         if let Some(pane) = beside.and_then(Self::elsewhere) {
@@ -364,29 +348,28 @@ impl App {
         self.open_new(events, self.area_beside(id), request)
     }
 
-    /// Where a new window goes that somebody asked for in this one.
     fn area_beside(&self, id: Option<WindowId>) -> Option<Area> {
         let areas: Vec<_> = self.windows.iter().filter_map(TerminalWindow::own_area).collect();
         self.windows.iter().find(|window| Some(window.id()) == id)?.area_beside(&areas)
     }
 
-    /// Shows a pane where its session has a tab. If it has none, the tab with the pane `from` shows it, or a new one
-    /// of the window used last.
+    /// Shows a pane in the tab of its session. If there's none, in the tab with the pane `from`, or in a new one of the
+    /// window that was used last.
     fn show(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<()> {
         let index = self.show_here(events, pane, from)?;
         let window = index.map_or_else(|| self.windows.last(), |index| self.windows.get(index));
-        // Whoever types in a panel would go on in the shell of another window.
+        // While somebody types in a panel, another window at the front would send the next keys to its shell.
         let window = window.filter(|_| !self.windows.iter().any(TerminalWindow::is_choosing));
         self.rising = window.filter(|window| !window.raise()).map(TerminalWindow::id);
         Ok(())
     }
 
-    /// The same, and brings nothing to the front of other apps. Returns which window has it, or None if it's a new one.
+    /// The same, without bringing the app to the front. Returns the window that shows it, or None if it's a new one.
     fn show_here(&mut self, events: &ActiveEventLoop, pane: u32, from: Option<u32>) -> Outcome<Option<usize>> {
         let panes = self.list.read()?;
         let found = panes.iter().find(|one| one.number == pane);
         let tab = SavedTab::from(found.ok_or_else(|| format!("there's no window %{pane}"))?);
-        self.follow_list(&panes, true); // it may be newer than what the windows know
+        self.follow_list(&panes, true); // the windows may know an older list
         self.drop_empty();
         let mut shown = self.windows.iter_mut().position(|window| window.go_to(pane));
         if let Some(from) = from.filter(|_| shown.is_none()) {
@@ -406,7 +389,7 @@ impl App {
         Ok(index)
     }
 
-    /// It has a tab again, or is about to.
+    /// Forgets that this pane was closed, since it's about to have a tab again.
     fn forget_closed(&mut self, pane: &Pane) {
         for Closed { window, .. } in &mut self.saved.closed {
             window.tabs.retain(|tab| !tab.is_of(pane));
@@ -418,19 +401,20 @@ impl App {
         self.saved.windows.retain(|window| !window.tabs.is_empty());
     }
 
-    /// Has the windows follow the list. When a session ends, its tab goes back to another. One that never showed
-    /// another, or whose user left that one, closes, as whoever opened it for a moment expects, unless it's the only one.
+    /// Has the windows follow the list. When a session ends, its tab goes back to the one that it showed before. A tab
+    /// that never showed another closes, unless it's the only one, since it was opened just for that. So does one whose
+    /// user chose to leave the earlier session.
     fn follow_list(&mut self, panes: &[Pane], asked: bool) {
         let mut taken = self.taken(panes);
         let is_only = self.tabs().count() == 1;
-        // Another app may show what has no tab here.
+        // Without the keeper, another app may be showing the sessions that have no tab here.
         let is_alone = self.keeper.is_some();
         let list = &self.list;
         let mut back = |tab: &Tab| {
             let before = tab.before.as_ref().filter(|spot| !spot.left);
             let goes = is_alone && (is_only || before.is_some());
             let awake = |pane| list.is_free(pane);
-            // A tab goes on in its own machine, or back to where it came from.
+            // A tab stays on its machine, or goes back to where it came from.
             let machine = far::machine_of_session(&tab.session);
             let is_near = |pane: &&Pane| {
                 machine_of(pane.number) == machine || before.is_some_and(|spot| spot.session == pane.session)
@@ -445,27 +429,28 @@ impl App {
         self.windows.iter_mut().for_each(|window| window.sync(panes, asked, &mut back));
     }
 
-    /// Whether what ends or sleeps may lead there by itself: it's awake, and shows here or nowhere.
+    /// Whether a tab may go to this pane by itself: it's awake, and shown here or nowhere.
     fn may_lead_to(&self, pane: u32) -> bool {
         self.tabs().any(|tab| tab.is_here(pane)) && self.list.is_awake(pane) || self.list.is_free(pane)
     }
 
-    /// Goes to where somebody was before this window, which went to sleep. With nothing awake it stays there.
+    /// Goes from a pane that was put to sleep to the one used before it. If nothing is awake, it stays.
     fn leave(&mut self, events: &ActiveEventLoop, slept: u32) -> Outcome<()> {
         let mut panes = self.list.read()?;
         let Some(slept) = panes.iter().find(|pane| pane.number == slept).cloned() else { return Ok(()) };
         if self.keeper.is_none() {
-            panes.retain(|pane| pane.session == slept.session); // another app may show the others
+            panes.retain(|pane| pane.session == slept.session); // another app may show the other sessions
         }
         let next = back::after_sleep(&panes, &slept, |pane| self.may_lead_to(pane));
         next.map_or(Ok(()), |next| self.show(events, next, Some(self.tab_for(next, slept.number))))
     }
 
-    /// Goes to the session where somebody was before the one of this pane: to its tab, if it has one. With none awake, it says so.
+    /// Goes to the session that was used before the one of this pane, in its own tab if it has one. If none is awake,
+    /// it says so.
     fn go_back(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
         let Some(here) = panes.iter().find(|pane| pane.number == from) else { return Ok(()) };
-        // Another machine takes a moment to say that a window there woke, and whoever was in it here knows.
+        // Another machine takes a moment to report that a window woke there, and the tab that has it knows already.
         let views = self.tabs().flat_map(|tab| &tab.views).filter(|view| view.is_awake());
         let shown: HashSet<_> = views.map(|view| view.pane.number).collect();
         let next = back::before(&panes, &here.session, |pane| shown.contains(&pane) || self.list.is_awake(pane));
@@ -478,8 +463,8 @@ impl App {
         self.show(events, next, Some(self.tab_for(next, from)))
     }
 
-    /// Goes from a session to the terminal that this tab was before it, or to a new one in the same folder if it never
-    /// was one, or if that ended or has a tab of its own by now. One that is a terminal already stays.
+    /// Goes from a session back to the plain terminal that this tab was before. If there was none, or it ended or has a
+    /// tab of its own, a new one begins in the same folder. In a plain terminal this does nothing.
     fn leave_session(&mut self, events: &ActiveEventLoop, from: u32) -> Outcome<()> {
         let panes = self.list.read()?;
         let found = self.windows.iter().find_map(|window| Some((window, window.tabs().find(|tab| tab.has(from))?)));
@@ -487,7 +472,7 @@ impl App {
         let Some((window, tab)) = found.filter(|(_, tab)| is_away(tab) || !tab.is_plain()) else { return Ok(()) };
         let taken = self.taken(&panes);
         let find = |number: u32| panes.iter().find(|pane| pane.number == number && !taken.contains(&pane.session));
-        // Back by the way that it came, first.
+        // First the ones that this tab came through.
         let shell = tab.through.iter().rev().copied().find_map(find).or_else(|| find(tab.shell?));
         let shell = match shell {
             Some(pane) => pane.number,
@@ -498,7 +483,7 @@ impl App {
         Ok(())
     }
 
-    /// Whoever was in a window that ended goes to where they were before it, if a tab beside it has that.
+    /// When the pane in front ended, goes to the one used before it, if a tab of the same window has that.
     fn move_on(&mut self, panes: &[Pane]) {
         let used = self.used_index().map(|index| &mut self.windows[index]);
         let Some(window) = used.filter(|window| !window.is_empty()) else { return };
@@ -512,8 +497,8 @@ impl App {
         }
     }
 
-    /// Writes down how the windows are, if that changed, and lets go of what no tab has any more. The other shells
-    /// don't depend on it.
+    /// Saves the windows if something changed, and lets go of shells that no tab has any more. The shells don't depend
+    /// on what is saved.
     fn save(&mut self) {
         let mut stale = mem::take(&mut self.stale);
         for window in &mut self.windows {
@@ -525,7 +510,7 @@ impl App {
             let tabs = self.windows.iter().flat_map(TerminalWindow::tabs);
             self.leftovers.follow(&self.list, tabs);
             self.leave_ways();
-            // After that, which may have something for them to do.
+            // At the end, since what comes before may still need these machines.
             let waiting = self.waiting.values().filter_map(|wait| wait.machine);
             self.list.keep(&self.had().filter_map(machine_of).chain(waiting).collect());
         }
@@ -533,7 +518,7 @@ impl App {
             return;
         }
         let mut saved = self.saved.clone();
-        // Until they're back they are closed, for whoever quits meanwhile.
+        // Tabs on their way back are saved as closed, in case the app quits before they come.
         saved.closed.extend(self.coming_back().into_iter().cloned());
         saved.windows.extend(self.windows.iter().map(TerminalWindow::saved));
         if let Some(Err(error)) = self.keeper.as_mut().map(|keeper| keeper.save(&saved)) {
@@ -543,16 +528,16 @@ impl App {
         }
     }
 
-    /// The windows that the tabs have, in front or not, and those that they can go back to.
+    /// The panes of all tabs, in front or not, and those that the tabs can go back to.
     fn had(&self) -> impl Iterator<Item = u32> {
         self.tabs().flat_map(|tab| tab.views.iter().map(|view| view.pane.number).chain(tab.behind()))
     }
 
-    /// Says which windows have a tab, before anything ends. An app that keeps nothing for the next time says nothing: it would
-    /// speak for the one that does.
+    /// Writes down which panes have a tab, before any of them ends. Without the keeper it says nothing, since another
+    /// app speaks for them.
     fn tell_tabs(&self) {
         if self.keeper.is_some() {
-            // Those that it found and was not asked to show, too, and those on their way back.
+            // Also those of the last time that weren't opened, and those on their way back.
             let found = self.saved.windows.iter().flat_map(|window| &window.tabs).flat_map(SavedTab::panes);
             let coming =
                 self.coming_back().into_iter().flat_map(|closed| &closed.window.tabs).flat_map(SavedTab::panes);
@@ -561,14 +546,13 @@ impl App {
         }
     }
 
-    /// The same, whether or not anything changed.
     fn save_all(&mut self) {
         self.stale = true;
         self.save();
     }
 
-    /// Has the other machines looked for as soon as there may be a way again. A link that's gone may say nothing, and one
-    /// that is looked for now and then would come back late.
+    /// Looks for the other machines as soon as the network may be back. A dead connection says nothing, and looking
+    /// only now and then would find it late.
     fn watch_network(&self) {
         let list = self.list.clone();
         system::when_it_wakes(move || list.look_again());
@@ -585,7 +569,6 @@ impl App {
         }
     }
 
-    /// Tells the app of each change in the list, whoever makes it.
     fn watch_list(&self) {
         let proxy = self.proxy.clone();
         let folder = self.list.here().folder().to_owned();
@@ -595,12 +578,12 @@ impl App {
                 if changes.as_ref().is_ok_and(|changes| changes.wait().is_ok()) {
                     thread::sleep(TOGETHER);
                 } else {
-                    // The machine may have nothing left for this. Meanwhile it looks now and then.
+                    // The system may have no room for a watch now. Meanwhile this looks every now and then.
                     thread::sleep(PAUSE);
                     changes = Changes::of(&folder);
                 }
                 if proxy.send_event(AppEvent::Listed).is_err() {
-                    break; // the app is leaving
+                    break;
                 }
             }
         };
@@ -609,7 +592,7 @@ impl App {
         }
     }
 
-    /// A door is a comfort: without one, others open windows of their own.
+    /// Lets other processes ask this app to show something. If that fails, they open windows of their own.
     fn open_door(&self) {
         let proxy = self.proxy.clone();
         // It fails when the app is leaving, and then nobody gets an answer.
@@ -619,7 +602,8 @@ impl App {
         }
     }
 
-    /// One that has to give way leaves without a word, and whoever asked does as if nobody was there.
+    /// An app that has to give way to a new build leaves without an answer, and the caller goes on as if there were no
+    /// app.
     fn hear(&mut self, events: &ActiveEventLoop, ask: Ask, mut caller: Caller) {
         if self.windows.is_empty() && self.build.is_old() {
             return events.exit();
@@ -649,27 +633,27 @@ impl App {
             Ask::Has(pane) if self.tabs().any(|tab| tab.is_here(pane)) => Ok(()),
             Ask::Has(_) => Err("no tab here has it, or another window shows it now".into()),
         };
-        caller.answer(&done); // it's for them to say what went wrong
+        caller.answer(&done); // the caller prints the error
         self.settle(events, Ok(()));
     }
 
-    /// Brings back the last tabs that were closed, each where it was. Those that sleep by now come back too, and one
-    /// that ended because nobody had named it begins again in its folder.
+    /// Brings back what was closed last, in its place. A pane that sleeps by now comes back too. One that ended because
+    /// nobody had named it begins again in its folder.
     fn undo_close(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
-        self.leftovers.hurry(); // or one could be on its way out
+        self.leftovers.hurry(); // or one of them could be ending right now
         let asked = self.asked();
         while let Some(closed) = self.take_closed() {
             if self.has_to_wait(&closed, asked) || self.reopen(events, closed, asked)? {
                 return Ok(());
             }
         }
-        // One that this app found and was not asked to show.
+        // Or a window of the last time that wasn't opened again.
         let Some(window) = self.saved.windows.pop() else { return Ok(()) };
         self.open(events, window, &self.list.read()?)
     }
 
-    /// The last that was closed, but for those that couldn't come back just now, if there's another: while a machine is away
-    /// nobody would get to what was closed before a tab of it.
+    /// What was closed last. If its machine didn't answer a moment ago, an earlier one goes first, or that one would
+    /// keep everything before it from coming back.
     fn take_closed(&mut self) -> Option<Closed> {
         self.missed.retain(|(_, since)| since.elapsed() < REST);
         let closed = &mut self.saved.closed;
@@ -678,7 +662,7 @@ impl App {
         Some(closed.remove(last))
     }
 
-    /// Brings these back. False if there's nothing left of them. If something goes wrong they're there for another try.
+    /// Brings these tabs back. False if nothing is left of them. After an error they can be tried again.
     fn reopen(&mut self, events: &ActiveEventLoop, closed: Closed, asked: Asked) -> Outcome<bool> {
         let back = self.bring_back(events, closed.clone(), asked);
         if back.is_err() {
@@ -687,7 +671,6 @@ impl App {
         back
     }
 
-    /// For another try.
     fn keep_missed(&mut self, closed: Closed) {
         self.missed.push((closed.clone(), Instant::now()));
         self.keep_closed(closed);
@@ -701,7 +684,7 @@ impl App {
         }
         let mut panes = self.list.read()?;
         let taken = self.sessions();
-        // It may have another name by now, or another window in front.
+        // It may have another name by now, or another pane in front.
         for index in 0..closed.window.tabs.len() {
             let tab = &mut closed.window.tabs[index];
             let ended = tab.pane;
@@ -728,13 +711,13 @@ impl App {
         }
         let is_aside = self.arrival_since(asked) == Arrival::Aside;
         if let Some(open) = self.windows.iter_mut().find(|open| open.born == window.born) {
-            // Only one is closed at a time in a window that stays.
+            // Tabs of a window that is still open were closed one at a time.
             for tab in tabs {
                 let place = open.after(&left);
                 if is_aside { open.add_aside(tab, place) } else { open.add(tab, place) }
             }
         } else if let Some(used) = self.used_index().filter(|_| is_aside) {
-            // Its window would open over the one where they type.
+            // A window of their own would open over the one where the user types.
             let used = &mut self.windows[used];
             for (place, tab) in (used.next()..).zip(tabs) {
                 used.add_aside(tab, place);
@@ -745,7 +728,7 @@ impl App {
         Ok(true)
     }
 
-    /// Begins a session in the place of one that ended, whose window was this one, for what was closed at its right too.
+    /// Begins a session for one that ended, and has everything that was closed refer to the new one.
     fn begin_again(&mut self, ended: u32, folder: &str) -> Outcome<Pane> {
         let folder = (!folder.is_empty()).then(|| folder.into());
         let pane = begin(self.list.here(), SpawnRequest { folder, ..SpawnRequest::default() }, Named::Automatically)?;
@@ -764,14 +747,14 @@ impl App {
         self.stale = true;
     }
 
-    /// Opens what there is, or lets a newer build do it.
+    /// Opens what there is, or starts the newer build and leaves that to it.
     fn wake(&mut self, events: &ActiveEventLoop) {
         if self.build.is_old() {
             self.save_all();
-            self.keeper = None; // the new one wants it, and may be faster than this one leaves
+            self.keeper = None; // the new app needs it, and may start before this one is gone
             match give_way(&self.build, self.list.here()) {
                 Ok(()) => return events.exit(),
-                Err(error) => report(&*error), // and this one opens them
+                Err(error) => report(&*error),
             }
             self.open_door();
         } else {
@@ -781,7 +764,7 @@ impl App {
         self.settle(events, opened);
     }
 
-    /// Shows what the settings say by now. Quitting would do it too, and end every shell.
+    /// Applies the settings as they are now, with no need to quit.
     fn reload(&mut self) {
         let before = settings::now().size;
         settings::load();
@@ -789,7 +772,6 @@ impl App {
         self.windows.iter_mut().for_each(|window| window.dress(size));
     }
 
-    /// A key that no window had.
     fn obey(&mut self, events: &ActiveEventLoop, shortcut: &Shortcut) {
         if self.windows.is_empty() && self.build.is_old() {
             return self.wake(events);
@@ -802,8 +784,8 @@ impl App {
         self.settle(events, opened);
     }
 
-    /// For whoever wanted back what was closed and has no window: what this app didn't close, or a new shell. Not while a tab
-    /// waits for its machine, or there would be both. Before `settle`, which has no other window to say in what went wrong.
+    /// With no window left, opens one of the last time or a new shell. Not while a tab waits for its machine, or both
+    /// would come. It runs before `settle`, which needs a window to show an error in.
     fn open_if_nothing_comes(&mut self, events: &ActiveEventLoop) {
         if self.stays && self.windows.is_empty() && self.waiting.is_empty() {
             self.wake(events);
@@ -816,17 +798,16 @@ impl App {
         self.stale |= self.windows.len() != before;
     }
 
-    /// Lets go of the windows with no tabs. When none is left it rests, or leaves if something went
-    /// wrong, and otherwise says what did while the others go on.
+    /// Removes windows with no tabs. When none is left the app rests, or ends if something went wrong. While there are
+    /// others, it shows the error there.
     fn settle(&mut self, events: &ActiveEventLoop, result: Outcome<()>) {
         if let Some(last) = self.windows.last() {
-            // For the one after it.
             self.options.font_size = Some(last.font_size());
             self.last = Some(last.saved());
         }
         self.drop_empty();
-        // On a busy machine many events come before `about_to_wait`, and one may close a tab that nobody took note of yet:
-        // its shell would stay.
+        // Saved now: on a busy machine many events may come before `about_to_wait`. One could close a tab that wasn't
+        // saved yet, and its shell would never be let go.
         self.save();
         match result {
             Err(error) if is_short(&*error) && !self.windows.is_empty() => self.tell_short(&*error),
@@ -842,7 +823,7 @@ impl App {
 }
 
 impl ApplicationHandler<AppEvent> for App {
-    /// winit gives a window only once the app is running.
+    /// winit makes windows only once the app runs.
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.windows.is_empty() {
             system::begin(events);
@@ -851,9 +832,8 @@ impl ApplicationHandler<AppEvent> for App {
                 eprintln!("quitting will leave the shells running");
             }
             let proxy = self.proxy.clone();
-            // It fails once the app is leaving, and then there's nobody to open anything.
             if !system::when_opened_again(move || drop(proxy.send_event(AppEvent::Opened))) {
-                self.stays = false; // or nothing would bring a window
+                self.stays = false; // or nothing could open a window again
             }
             let proxy = self.proxy.clone();
             system::watch_keys(move |letter, shift| {
@@ -886,7 +866,7 @@ impl ApplicationHandler<AppEvent> for App {
                     let Some(said) = news.take() else { break };
                     news = window.hear(link, said);
                 }
-                // One that was closed is over too, and nobody has to know.
+                // If no window took it, its tab was closed already, and there's nothing to update.
                 if over && news.is_none() {
                     self.refresh(false);
                     self.settle(events, Ok(()));
@@ -912,19 +892,19 @@ impl ApplicationHandler<AppEvent> for App {
                 self.refresh(false);
                 self.settle(events, Ok(()));
             }
-            // With a window, macOS brings it to the front.
+            // If there's a window, macOS brings it to the front by itself.
             AppEvent::Opened if self.windows.is_empty() => self.wake(events),
             AppEvent::Opened => {}
             AppEvent::Pressed(shortcut) => self.obey(events, &shortcut),
             AppEvent::Leaves(yes) => self.leave_if(events, yes),
             AppEvent::Looked(room) => self.show_notice(room),
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
-            // macOS brings the app to the front by itself, but not the right window.
+            // macOS brings the app to the front, but not the right window.
             AppEvent::Called(pane) => {
                 self.windows.iter_mut().for_each(TerminalWindow::leave_panel);
                 let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
                 let from = used.or_else(|| self.windows.last()).map(|window| window.view().pane.number);
-                // It may have ended meanwhile, and then there's nothing to show or to say.
+                // The pane may have ended meanwhile, and that's no error.
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
@@ -938,7 +918,6 @@ impl ApplicationHandler<AppEvent> for App {
                     window.take_fetched(place, what, found);
                 }
             }
-            // None has it if nobody waits for it any more.
             AppEvent::Sent(id, how) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.waits_for(id)) {
                     window.take_sent(id, how);
@@ -1005,12 +984,13 @@ impl ApplicationHandler<AppEvent> for App {
         system::catch_up();
     }
 
-    /// Command Q, a shutdown, and the last window if it goes with it.
+    /// On Command Q, at a shutdown, and with the last window if the app doesn't stay.
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.save_all();
         self.list.save_far();
-        // Whoever quits was asked about a shell that a closed tab left on its way to its first prompt, as about the others, and
-        // may open the app again at once. With the last window nobody was, and nobody sees the wait.
+        // A closed tab may have left a shell that was still starting. Whoever quits was asked about it as about the
+        // others, and may open the app again at once, so it ends now. With the last window nobody was asked, and nobody
+        // sees the wait.
         if is_quitting() {
             self.leftovers.hurry();
         } else {
@@ -1021,7 +1001,7 @@ impl ApplicationHandler<AppEvent> for App {
 
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if event == WindowEvent::CloseRequested && system::desktop_ends() {
-            return events.exit(); // nobody closed it, and it's there the next time
+            return events.exit(); // nobody closed the window, so it's there the next time
         }
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
@@ -1037,7 +1017,7 @@ impl ApplicationHandler<AppEvent> for App {
             Some(Wish::Close) => {
                 let shown = window.tab().id;
                 let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.id != shown && tab.has(pane.number));
-                let panes = self.list.read().unwrap_or_default(); // without it, the tab beside this one
+                let panes = self.list.read().unwrap_or_default(); // without the list, the tab beside this one is shown
                 let next = back::last_awake(&panes, is_beside, |pane| self.list.is_free(pane));
                 let closed = window.close(next.map(|pane| pane.number));
                 self.keep_closed(closed);
@@ -1123,14 +1103,14 @@ impl ApplicationHandler<AppEvent> for App {
     }
 }
 
-/// Opens the build that took the place of this one, which has to leave then.
+/// Starts the build that replaced this one, which then has to leave.
 fn give_way(build: &Build, list: &List) -> Outcome<()> {
-    // The new one would ask for the door, and wait for this one, which waits for it to open.
-    let _ = fs::remove_file(door(list)); // it may be another's, and gone
+    // Without this the new app would find the door, and ask this one, which is waiting for it to start.
+    let _ = fs::remove_file(door(list)); // it may be gone, or another app's
     build.open_new()
 }
 
-/// Not on a screen that's gone, nor under the edge of one: its middle can be seen.
+/// Whether the middle of this place is on some screen.
 fn is_visible(events: &ActiveEventLoop, area: &Area) -> bool {
     events.available_monitors().any(|monitor| area.has_middle_in(monitor.position(), monitor.size()))
 }

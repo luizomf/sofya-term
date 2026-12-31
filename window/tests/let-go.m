@@ -1,4 +1,4 @@
-// Lets go of the clipboards with these names. macOS keeps each one until somebody does, though whoever made it is gone.
+// Releases the clipboards with these names. macOS keeps each one until somebody does that, even after its app is gone.
 #import <AppKit/AppKit.h>
 
 int main(int count, char **names) {

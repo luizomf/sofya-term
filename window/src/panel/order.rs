@@ -1,4 +1,4 @@
-//! What moves by itself in the panel, and when: tests of all of it together.
+//! Tests of what moves by itself in the panel, and when.
 
 use std::{collections::HashMap, os::unix::net::UnixStream, time::Instant};
 
@@ -20,12 +20,12 @@ use crate::{
 
 const NONE: ModifiersState = ModifiersState::empty();
 
-/// A pinned panel, and some tabs of three windows, all awake: the first tab has the panes 1 to 3, the second 4 to 6.
+/// A pinned panel, and tabs of three panes, all awake: the first tab has the panes 1 to 3, the second 4 to 6.
 struct Pinned {
     stage: Stage,
     here: u32,
     told: HashMap<u32, Told>,
-    /// What the windows are linked to, which are awake while these are open.
+    /// The other ends of the links. A pane is awake while its own is open.
     servers: Vec<UnixStream>,
 }
 
@@ -53,7 +53,6 @@ impl Pinned {
         self.list();
     }
 
-    /// The list changed.
     fn list(&mut self) {
         self.stage.panel.take(self.stage.panes.clone(), &self.stage.tabs, &self.stage.list, |_, _| ());
         self.follow();
@@ -78,12 +77,10 @@ impl Pinned {
         &self.stage.panel.open.as_ref().unwrap().rows
     }
 
-    /// Those that show, from the top.
     fn panes(&self) -> Vec<u32> {
         self.rows().groups().iter().flat_map(|group| &group.rows).map(|row| row.entry.pane).collect()
     }
 
-    /// Has the mouse in the first row, this far from its left.
     fn point_at(&mut self, right: i32) {
         let [left, top, ..] = self.stage.panel.area().unwrap();
         self.stage.panel.point([f64::from(left + right), f64::from(top + 150)]);
@@ -93,7 +90,7 @@ impl Pinned {
         self.point_at(60);
     }
 
-    /// As it comes from a Mac: where the mouse is, and that it clicked.
+    /// A click as a Mac sends it: first the place of the mouse, and then the button.
     fn click(&mut self) -> Wish {
         self.point();
         self.stage.panel.click(false)
@@ -137,7 +134,7 @@ fn nothing_moves_under_the_hand_of_its_user_and_all_of_it_does_when_they_leave()
     assert_eq!(pinned.panes(), [1, 2, 3]);
 }
 
-/// Whoever types in the terminal may have left the mouse over the panel.
+/// Somebody who types in the terminal may have left the mouse over the panel.
 #[test]
 fn a_click_of_a_mouse_that_rests_goes_nowhere_once_what_is_under_it_moved() {
     for moves_later in [false, true] {
@@ -256,7 +253,7 @@ fn machines_are_apart_and_in_each_all_goes_by_name_and_number() {
     assert_eq!(panes(&rows), still, "nothing moves by itself");
     rows.order();
     assert_eq!(panes(&rows)[..7], [6, 10, 4, 11, 3, 8, 1], "who needs them comes first on its machine");
-    // One that comes meanwhile goes to its machine.
+    // A pane that comes later goes to the others of its machine.
     all.push(session("dock", "dock", None, &[(12, 1, true), (13, 2, false)]));
     rows.follow(all);
     assert_eq!(panes(&rows), [6, 10, 4, 11, 3, 12, 8, 1, /* asleep */ 13, 9, 5, 7, 2]);
@@ -264,7 +261,7 @@ fn machines_are_apart_and_in_each_all_goes_by_name_and_number() {
     assert_eq!(panes(&rows), [6, 10, 12, 4, 11, 3, 8, 1, /* asleep */ 9, 13, 5, 7, 2]);
 }
 
-/// The app opens a way to each of these for the panel alone.
+/// The app connects to each of these for the panel alone.
 #[test]
 fn what_an_agent_says_is_there_at_once_in_a_window_that_no_tab_has() {
     let mut pinned = Pinned::new("no-tab", 1);
@@ -292,13 +289,13 @@ fn what_an_agent_says_is_there_at_once_in_a_window_that_no_tab_has() {
     }
 }
 
-/// It's painted at most every `BETWEEN`, for as long as any of them talks.
+/// Painted at most every `BETWEEN`, for as long as any of them prints.
 #[test]
 #[ignore = "it measures, and wants a release build"]
 fn an_agent_that_talks_beside_two_hundred_windows_costs_little() {
     let mut pinned = Pinned::new("talks", 4);
     for number in 19..=200 {
-        // Half of them in sessions that nobody named, which are called by what runs there.
+        // Half of them are in sessions with no name, which are called by what runs there.
         let session = format!("shed-{}", if number > 110 { number } else { number / 3 });
         let automatic = (number > 110).then(|| session.clone());
         pinned.stage.panes.push(Pane { number, session, automatic, order: number, ..Pane::default() });

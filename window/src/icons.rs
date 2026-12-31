@@ -10,7 +10,6 @@ use crate::fit::{
     Sizing::{Cover, FitCover1, Stretch},
 };
 
-/// The rule for `icon`, if it has one.
 pub fn rule(icon: char) -> Option<&'static Fit> {
     let code = u32::from(icon);
     let after = ICONS.partition_point(|(first, ..)| *first <= code);
