@@ -77,9 +77,10 @@ have too (OSC 7577). So each shell gets a secret of its own in `$OSC7577_TOKEN`,
 that isn't signed with it. A file that you `cat` or a machine at the end of an `ssh` doesn't have it, unless you send it there: keep it out of the
 `SendEnv` of your `ssh`. Every program that you start in that window does have it, and so does whatever those start: the commands that an agent
 runs for you too, unless the agent takes it out first, as Pi does. Such a one can speak for any program of yours that is in front in that window. It
-can't while that is Claude Code, which tells Sofya by its own files and never by this code. The most that it gets is a line for Pi with another
-conversation, or no line. Sofya takes only an id and
-[the options that it knows](agents.md#pi-where-you-left-it), writes the line itself, and leaves the Enter to you.
+can't for the shell itself, nor while Claude Code is in front, which tells Sofya by its own files and never by this code. The most that it gets is a
+line for Pi with another conversation and with others of [the options that Sofya knows](agents.md#pi-where-you-left-it), or no line. One that you
+never typed can matter as much as one that is missing: with `--no-extensions`, an extension that you set up to hold Pi back isn't loaded. Sofya
+takes only an id and those options, writes the line itself, and leaves the Enter to you.
 
 **A wait says what the program there said.** One that wants to can make a failure look like a success. Don't let `ended 0` decide something that
 matters about a program that you don't trust.
@@ -101,7 +102,8 @@ In `~/.local/state/sofya`, where only you can enter:
 
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.
 
-Before you press Enter on the line that brings an agent back, look at it: a sandbox or a variable that limited it from outside isn't in it.
+Before you press Enter on the line that brings an agent back, look at it: a sandbox or a variable that limited it from outside isn't in it,
+and neither is [an option that Pi keeps to itself](agents.md#pi-where-you-left-it).
 
 ## What goes out
 
