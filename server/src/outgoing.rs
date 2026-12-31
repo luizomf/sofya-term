@@ -76,6 +76,11 @@ impl Outgoing {
             .any(|piece| piece.told_by.is_some() && client.is_none_or(|client| piece.told_by == Some(client)))
     }
 
+    /// How much an agent is still to be told.
+    pub fn left_to_tell(&self) -> usize {
+        self.pieces.iter().filter(|piece| piece.told_by.is_some()).map(|piece| piece.bytes.len()).sum()
+    }
+
     /// Who told an agent what it has yet to read before it gets the rest.
     pub fn waits_for_an_agent(&self) -> Option<u64> {
         self.pieces.front().filter(|piece| piece.waits)?.told_by

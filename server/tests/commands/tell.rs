@@ -148,3 +148,61 @@ fn an_agent_that_dies_while_it_is_told_leaves_nothing_to_its_shell() {
         assert!(!home.folder.join("rantouch").exists(), "{has_line}: nor was it left on the line");
     }
 }
+
+/// It takes more than the 10 seconds after which an agent that reads nothing counts as one that hangs.
+#[test]
+fn an_agent_that_reads_slowly_gets_all_of_its_message() {
+    let home = Home::new("tell-slow");
+    let pane = home.open(&[]);
+    let script = r"stty raw -echo; printf '\033]7501;state=idle:app=agent\a'
+while dd bs=64 count=1 2>/dev/null >> got; do sleep 0.1; done";
+    begin(&home, pane, script);
+    let mut talk = home.talk(pane);
+    let text = format!("{}\nand the end", "a long brief ".repeat(600));
+    talk.ask(&tell(&text));
+    assert!(matches!(talk.hear(), Reply::Typed(_)));
+    let end = Instant::now() + PATIENCE;
+    let got = || fs::read_to_string(home.folder.join("got")).unwrap();
+    while !got().ends_with("and the end\r") {
+        assert!(Instant::now() < end, "{} of {}", got().len(), text.len());
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(got().len(), text.len() + 1);
+}
+
+/// Such a shell reads whatever lies there as soon as it's in front, before anybody could take that away. And once an
+/// agent has read nothing for long, nothing lies there any more.
+#[test]
+fn what_a_dead_agent_never_read_is_on_no_line_of_a_shell_that_marks_nothing() {
+    for (name, shell, inside) in [("tell-line", "/bin/sh", ""), ("tell-line-in", "/bin/zsh", "/bin/sh")] {
+        let home = Home::new(name);
+        let pane = home.open_in(shell, &[], &[]);
+        if !inside.is_empty() {
+            home.talk(pane).write(Typing { awaited: false, ..line_of(inside) });
+        }
+        for hangs_for_long in [false, true] {
+            let _ = fs::remove_file(home.folder.join("process"));
+            begin(&home, pane, DEAF);
+            let mut talk = home.talk(pane);
+            talk.ask(&tell("touch ran\ntouch ran; "));
+            if hangs_for_long {
+                let said = talk.hear();
+                assert!(matches!(&said, Reply::Failed(why) if why.contains("doesn't read")), "{name}: {said:?}");
+            } else {
+                thread::sleep(Duration::from_millis(1500));
+            }
+            kill_the_agent(&home);
+            thread::sleep(Duration::from_millis(500)); // nobody types, so only the server can see to it
+            let over = home.folder.join("over");
+            home.talk(pane).write(Typing { awaited: false, ..line_of("touch over") });
+            let end = Instant::now() + PATIENCE;
+            while !over.exists() {
+                let screen = || home.talk(pane).capture(Part::Rows([None, None]));
+                assert!(Instant::now() < end, "{name}, {hangs_for_long}: {}", screen());
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!home.folder.join("ran").exists(), "{name}, {hangs_for_long}: it was left on the line");
+            fs::remove_file(over).unwrap();
+        }
+    }
+}

@@ -238,6 +238,9 @@ computer: Sofya can't see that an agent died at the other end of an `ssh` or in 
 it. A command for that shell goes with `--shell`: `sofya type -t $pane --shell --enter 'claude --continue'`. `send-keys` doesn't look, so write with
 `type`.
 
+If an agent reads nothing for 10 seconds, it hangs: `type` fails with 1 and takes back what the agent hasn't read, so that no shell gets it once
+somebody ends that agent.
+
 ### When somebody is typing there too
 
 A line that somebody left begun is theirs, so don't erase it. `type` waits 10 seconds for them, or less with a shorter `--timeout`, and then

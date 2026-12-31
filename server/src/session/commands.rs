@@ -40,6 +40,10 @@ use crate::{
 const READING: Duration = Duration::from_secs(1);
 /// How often to look after that.
 const SELDOM: Duration = Duration::from_millis(100);
+/// An agent that reads nothing for this long hangs. What waits for it would go to the shell once somebody ends it.
+const LONGEST_READING: Duration = Duration::from_secs(10);
+/// Control U, which empties the line in a shell.
+const ERASE: &[u8] = b"\x15";
 /// After this long without output, a program has shown all that it read. One that never stops printing gets `SHOWING`.
 /// Gemini CLI takes an Enter for one more line of a paste until 40 ms after it, and then until it has drawn again, which
 /// takes longer right after its start or on a busy machine. With 60 ms, two in three first texts stayed in its box there.
@@ -81,8 +85,8 @@ const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: 
 const HISTORY: &str = "bash there would take a ! or a ^ of that for something of its history, and run another line or \
                        none: put it between single quotes, or type set +H there first. type --anyway types it as it is";
 const TOO_LATE: &str = "the program there ended before all of it was typed";
-const DEAF: &str = "the agent there doesn't read what's typed, and somebody else typed there meanwhile. It never got the \
-                    message";
+const DEAF: &str = "the agent there doesn't read what's typed, not in 10 seconds or not before somebody else typed there. It \
+                    never got all of the message";
 const LEFT: &str = "the agent that was there has left, and a shell would run this. If it's a command and not a message, \
                     type --shell types it there";
 
@@ -222,6 +226,10 @@ impl Session<'_> {
             for given in given {
                 self.follow_given(given)?;
             }
+            if self.is_deaf() {
+                self.hush();
+                continue;
+            }
             if !self.outgoing.waits() {
                 self.waits_since = None;
                 return Ok(());
@@ -237,8 +245,8 @@ impl Session<'_> {
             let still = now.saturating_duration_since(self.printed.max(read));
             let shown = still >= SHOWN || now.saturating_duration_since(read) >= SHOWING;
             // Lines wait in the terminal for a program that reads those, and one before this may still be there.
-            let is_deaf = is_unread && self.outgoing.waits_for_an_agent().is_some() && !self.gives_lines();
-            if waited < READING && !shown || is_deaf {
+            let has_to_wait = is_unread && self.outgoing.waits_for_an_agent().is_some() && !self.gives_lines();
+            if waited < READING && !shown || has_to_wait {
                 return Ok(());
             }
             self.waits_since = None;
@@ -272,7 +280,25 @@ impl Session<'_> {
 
     /// Whether something was typed that no program has read. A terminal that gives whole lines only counts those.
     pub(super) fn is_unread(&self) -> bool {
-        self.open_tty().is_ok_and(|tty| ioctl_fionread(&tty).is_ok_and(|unread| unread > 0))
+        self.unread() > 0
+    }
+
+    fn unread(&self) -> u64 {
+        self.open_tty().ok().and_then(|tty| ioctl_fionread(&tty).ok()).unwrap_or(0)
+    }
+
+    /// Whether an agent that is being told something hasn't read any of it for long.
+    fn is_deaf(&mut self) -> bool {
+        let unread = if self.outgoing.tells(None) { self.unread() } else { 0 };
+        if unread == 0 {
+            self.stuck = None;
+            return false;
+        }
+        let now = Instant::now();
+        let left = self.outgoing.left_to_tell(); // a full queue may look the same each time, though it reads
+        let before = self.stuck.filter(|(unread_then, left_then, _)| (*unread_then, *left_then) == (unread, left));
+        let (.., since) = *self.stuck.insert(before.unwrap_or((unread, left, now)));
+        now.saturating_duration_since(since) >= LONGEST_READING
     }
 
     /// The side of the program. Opened each time: the terminal would seem in use after its last program is gone.
@@ -443,6 +469,7 @@ impl Session<'_> {
         // An agent that hangs may never read it.
         let is_long = self.waits_since.is_some_and(|(since, _)| since.elapsed() >= READING);
         let read = self.outgoing.waits().then_some(if is_long { SELDOM } else { LOOK });
+        let read = read.or_else(|| self.outgoing.tells(None).then_some(SELDOM));
         back.into_iter().chain(look).chain(read).min()
     }
 
@@ -604,7 +631,13 @@ impl Session<'_> {
         if self.is_unread()
             && let Ok(tty) = self.open_tty()
         {
-            let _ = tcflush(&tty, QueueSelector::IFlush); // the shell may be reading it by now, without the Enter
+            let _ = tcflush(&tty, QueueSelector::IFlush);
+        }
+        // A shell reads all that waits as soon as it's in front, faster than anybody can take it away. In a list, as in
+        // `agent; other`, the next program may get this key instead.
+        let front = tcgetpgrp(&self.pty).ok().filter(|front| !sofya_kernel::all_ended(number(*front)));
+        if front.is_some() && !self.has_agent() {
+            self.outgoing.push(ERASE);
         }
         self.next_look = Some(Instant::now()); // whoever told it has to hear of this
     }

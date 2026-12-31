@@ -631,6 +631,8 @@ struct Session<'a> {
     /// Since when the text on its way waits for the program to read what went before, and when some of that was last
     /// seen unread.
     waits_since: Option<(Instant, Instant)>,
+    /// How much an agent hasn't read of what it's being told, how much isn't even written, and since when it's as much.
+    stuck: Option<(u64, usize, Instant)>,
     turn: Turn,
     direct: Direct,
     hands: Hands,
@@ -760,6 +762,7 @@ impl<'a> Session<'a> {
             clients,
             outgoing: Outgoing::default(),
             waits_since: None,
+            stuck: None,
             turn: Turn::new(runs, now),
             direct: Direct::default(),
             hands: Hands::default(),
@@ -1395,7 +1398,16 @@ impl<'a> Session<'a> {
         }
         // Right now, and not with the answers of the terminal: a key would overtake it.
         let say = mem::take(&mut self.terminal.effect_handler_mut::<Effects>()?.say);
-        self.outgoing.push(&say);
+        // The first line goes alone. If the agent hangs and somebody ends it, a shell may read what it didn't, and would
+        // run each line that has an end.
+        let end = say.iter().position(|byte| b"\r\n".contains(byte)).filter(|_| self.outgoing.told_by.is_some());
+        if let Some((first, rest)) = end.and_then(|end| say.split_at_checked(end)) {
+            self.outgoing.push(first);
+            self.outgoing.wait();
+            self.outgoing.push(rest);
+        } else {
+            self.outgoing.push(&say);
+        }
         self.follow_text(text, self.terminal.mode(Mode::BRACKETED_PASTE)?, who)?;
         self.typed()?;
         Ok(true)
