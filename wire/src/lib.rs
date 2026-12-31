@@ -1,10 +1,10 @@
-//! What crosses the socket between the server, which keeps a shell and its screen, and a
-//! window, which shows it: requests in, frames out.
+//! The messages between the server, which keeps a shell and its screen, and a window, which shows it: requests go in,
+//! frames come out.
 //!
-//! This is the only thing the two share. The server knows nothing of fonts, windows or
-//! which key a person pressed on what keyboard; a window knows nothing of escape sequences.
+//! This is all that the two share. The server knows nothing of fonts, windows or keyboard layouts, and a window knows
+//! nothing of escape sequences.
 
-// A panic here takes the shell with it.
+// A panic here ends the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod frame;
@@ -26,22 +26,21 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 
 /// The versions of the messages that this build speaks.
 ///
-/// A shell keeps the server it was born with, and the app is replaced meanwhile, so each side has to
-/// get along with an older other one: the server writes its versions down, and whoever connects
-/// says the newest that both speak.
+/// A server lives as long as its shell, while the app may be updated, so each side has to work with an older one of the
+/// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
-/// What was said once keeps its bytes. New messages go after the others, in a new version, and none
-/// that's here changes.
+/// So the bytes of a message never change. A new message goes after the others, in a new version.
 pub const VERSIONS: RangeInclusive<u32> = 1..=7;
 
-/// Of images on one screen, in bytes, with four for each pixel: as many as in Ghostty, or some nine times a large display. A server
-/// keeps no more, and lets the oldest ones go.
+/// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
+/// display. A server drops the oldest ones above this.
 pub const IMAGES: usize = 320_000_000;
 
 /// The first version with `Reply::Alternate`.
 pub const ALTERNATE: u32 = 2;
 
-/// The first version for who uses a shell without showing it: all from `Request::Type` and `Reply::Typed` on.
+/// The first version for clients that use a shell without showing it: everything from `Request::Type` and
+/// `Reply::Typed` on.
 pub const COMMANDS: u32 = 3;
 
 /// The first version with `Reply::Asks`.
@@ -53,7 +52,7 @@ pub const SCROLLED: u32 = 5;
 /// The first version with `Reply::Reported`.
 pub const REPORTED: u32 = 5;
 
-/// The first version whose server refuses `Part::Output` to a window when it would be all that was done in an ssh.
+/// The first version whose server refuses `Part::Output` to a window when that would be a whole ssh session.
 pub const OUTPUTS: u32 = 5;
 
 /// The first version with `Reply::Doing`.
@@ -62,15 +61,14 @@ pub const DOING: u32 = 6;
 /// The first version with `Reply::Past`.
 pub const PAST: u32 = 7;
 
-/// The newest version that both sides speak, or None if there isn't one.
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
     let newest = *VERSIONS.end().min(theirs.end());
     (VERSIONS.contains(&newest) && theirs.contains(&newest)).then_some(newest)
 }
 
-/// What a program answers to `--version`, such as `sofya 0.1.0 (29bd557)`. The commit is the `SOFYA_COMMIT` that there was when
-/// it was built, which `tools/build.sh` gives. A plain `cargo build` has none.
+/// What a program answers to `--version`, such as `sofya 0.1.0 (29bd557)`. The commit is `SOFYA_COMMIT` at build time,
+/// which `tools/build.sh` sets. A plain `cargo build` has none.
 #[must_use]
 pub fn name_and_version(program: &str, commit: Option<&str>) -> String {
     let version = env!("CARGO_PKG_VERSION");
@@ -80,173 +78,165 @@ pub fn name_and_version(program: &str, commit: Option<&str>) -> String {
     }
 }
 
-/// A color: red, green and blue.
+/// Red, green and blue.
 pub type Rgb = [u8; 3];
 
-/// What a client asks of the server. It may be a window, or a program that only wants to know something.
+/// What a client asks of the server. The client may be a window or a command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    /// The version that the client speaks: the first request of any.
+    /// The version that the client speaks. Always the first request.
     Hello(u32),
-    /// Shows the screen in this window, or in the same one with other colors. Another that showed it is
-    /// told so with a `Taken`.
+    /// Shows the screen in this window, or changes its colors. Another window that showed it gets a `Taken`.
     Attach {
         size: Size,
         colors: Box<Colors>,
     },
-    /// The window shows something else, and stays connected.
+    /// Stops showing the screen, and stays connected.
     Detach,
-    /// The window took a `Screen`. From the first of these on, no other comes with `UNSEEN` of them on their
-    /// way, so one that wants that says it before it attaches: one far away, where megabytes of them may wait.
-    /// A socket of the same machine holds little.
+    /// The window took a `Screen`. Once it has said this, the server never has more than `UNSEEN` screens on their way
+    /// to it. So a window that is far away, where megabytes of them could pile up, says it before it attaches. The
+    /// socket of a local one holds little.
     Seen,
-    /// Asks for a `Status` now, and for another whenever it changes.
     Watch,
     /// A key press, repeat or release, for the program.
     Key(Key),
-    /// A key with Command, for the programs that want those.
+    /// A key with Command, for the programs that ask for those.
     Command(Key),
-    /// What an input method made, such as "é".
+    /// Text from an input method, such as "é".
     Text(String),
-    /// A paste, which the server may hold back with a `Risky`.
+    /// A paste. The answer may be a `Risky` instead.
     Paste(String),
-    /// Pastes what a `Risky` brought, once its user wants it all the same.
+    /// Pastes the text of a `Risky`, after its user said yes.
     PasteAnyway(String),
-    /// The mouse did something.
     Pointer(Pointer),
-    /// Copies the selected text. The answer is a `Clipboard`, or nothing when no text is selected.
+    /// Copies the selected text. The answer is a `Clipboard`, or nothing when nothing is selected.
     Copy,
     /// Asks for the link at this column and row. The answer is a `Link`.
     Find([u16; 2]),
     /// Whether the window has the keyboard.
     Focus(bool),
-    /// The window's grid has another size.
     Resize(Size),
-    /// Empties the screen and what scrolled away.
+    /// Clears the screen and what scrolled away.
     Clear,
     SelectAll,
     Scroll(Scroll),
-    /// Looks for this from now on, or for nothing if it's empty. The answer is in each screen.
+    /// Searches for this until told otherwise, or stops if it's empty. The matches come with each screen.
     Search(String),
-    /// Goes to another match.
     Seek(Seek),
-    /// Asks for the selected text, to search for it. The answer is a `Selected`, or nothing when no text is.
+    /// Asks for the selected text, to search for it. The answer is a `Selected`, or nothing when nothing is selected.
     Selected,
-    /// Types this, from who may not show the shell. The answer is a `Typed`, a `Held` or a `Failed`, and what else
-    /// the client asks is heard after it.
+    /// Types this, for a client that needn't show the shell. The answer is a `Typed`, a `Held` or a `Failed`, and the
+    /// next requests of this client wait for it.
     Type(Box<Typing>),
-    /// Asks to be told when this comes. The answer is a `Waited` or a `Failed`. Who doesn't want to wait any longer
-    /// hangs up.
+    /// Waits for this. The answer is a `Waited` or a `Failed`. To give up, the client hangs up.
     Wait(Until),
-    /// Asks for what's on the screen, or was. The answer is a `Captured` or a `Failed`.
+    /// Asks for text of the screen, or of what scrolled away. The answer is a `Captured` or a `Failed`.
     Capture(Capture),
     /// Asks for the `Details` now, and again whenever they change.
     Follow,
 }
 
-/// How many screens may be on their way to a window. The socket alone doesn't tell: whatever carries
-/// it further keeps megabytes of its own, all of them old by the time they arrive.
+/// How many screens may be on their way to a window. An ssh in between holds megabytes, and those would be old when
+/// they arrive.
 pub const UNSEEN: u32 = 2;
 
-/// What the server answers. When the shell ends, it hangs up.
+/// What the server says. When the shell ends, it hangs up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     /// The server refuses the client, for this reason.
     Refused(String),
     Screen(Box<Screen>),
-    /// The next piece of a picture that the next screen shows for the first time.
+    /// A piece of a picture that the next screen shows for the first time.
     Pixels {
-        /// Another one, or other pixels in its place, never has this number, not even from another server of the same machine.
+        /// No other picture ever has this number, not even one of another server of the same machine.
         picture: u64,
         size: [u32; 2],
         #[serde(with = "bytes")]
         pixels: Vec<u8>,
     },
-    /// Another window shows it now. This one may attach again.
+    /// Another window shows the screen now. This one may attach again.
     Taken,
     Status(Box<Status>),
-    /// Text for the clipboard: what was selected, or what a program copied.
+    /// Text for the clipboard: the selection, or what a program copied.
     Clipboard(String),
-    /// The selected text that a `Selected` request asked for.
+    /// The answer to a `Selected`.
     Selected(String),
-    /// The link that a `Find` asked for, if there's one.
+    /// The answer to a `Find`.
     Link(Option<Link>),
-    /// A paste that was held back: the program would take each line for a command, and run it.
+    /// A paste that was held back, since the program would run each line of it as a command.
     Risky(String),
-    /// A program rang. It comes to the window that shows it, or to those who watch if there's none.
+    /// A program rang the bell. Goes to the window that shows it, or without one to those who watch.
     Bell,
-    /// A program has something to say to its user, who may be elsewhere. It comes to the same ones.
+    /// A notification from a program. Goes to the same clients as a `Bell`.
     Notice(Notice),
-    /// Whether a program has the alternate screen, as those that take all of it do. It comes to those who watch and
-    /// speak `ALTERNATE`, at first and whenever it changes.
+    /// Whether a program has the alternate screen. Goes to clients that watch and speak `ALTERNATE`, at first and at
+    /// each change.
     Alternate(bool),
-    /// All of it was typed. The number is that of the last Enter that the shell got, by then, from anybody.
+    /// All of it was typed. The number is that of the last Enter that the shell had got by then, from anybody.
     Typed(u64),
-    /// Nothing was typed: somebody else has a line begun there, and had it for as long as the client would wait.
+    /// Nothing was typed: somebody else had a line begun for as long as the client would wait.
     Held,
-    /// What was asked can't be done, for this reason, and nothing was.
+    /// Nothing was done, for this reason.
     Failed(String),
-    /// What was waited for came, after the Enter with this number.
+    /// The wait is over, after the Enter with this number.
     Waited {
         turn: u64,
         how: How,
-        /// Somebody gave it something else to do since then, so this may be how that went.
+        /// Somebody gave the program something else to do meanwhile, so this may be the end of that.
         mixed: bool,
     },
     Captured {
         text: String,
-        /// The beginning of it is lost.
+        /// The beginning is missing.
         is_cut: bool,
     },
     Details(Box<Details>),
-    /// Somebody at the other end of an ssh wants the window that shows this one to show their machine. It comes to that
-    /// window, if it speaks `COMING`.
+    /// A `sofya` at the other end of an ssh asks the window to show that machine. Goes to the window that shows this
+    /// shell, if it speaks `COMING`.
     Asks {
-        /// What they said to be known by, there.
+        /// The word by which that `sofya` knows its own request.
         token: String,
-        /// What the ssh in front was started with, its own name first. None if there's none.
+        /// The arguments of the ssh in front, with its name first. None if there's no ssh.
         ssh: Option<Vec<OsString>>,
     },
-    /// Where the next screen is, in all that there is to see. It comes to a window that speaks `SCROLLED`, when that's another
-    /// place than the last. Until the first there's nothing out of sight.
+    /// Where the next screen is in all that can be scrolled. Goes to a window that speaks `SCROLLED`, when this
+    /// changes. Before the first one, nothing is out of sight.
     Scrolled(Scrolled),
-    /// The `Details`, and whether a program there says how it is by itself (OSC 7501). To one that speaks `REPORTED` it comes
-    /// in the place of each `Reply::Details`, and also when only that changed.
+    /// The `Details`, and whether a program there reports how it is (OSC 7501). A client that speaks `REPORTED` gets
+    /// this instead of `Reply::Details`, also when only that changes.
     Reported {
         details: Box<Details>,
         reports: bool,
-        /// When something was last printed there, or when it began: in milliseconds since 1970. Nothing is said for this alone,
-        /// so it's only for who has just asked.
+        /// When something was last printed, or else when the shell began: in milliseconds since 1970. A change of this
+        /// alone isn't sent, so only the first answer is up to date.
         printed: u64,
     },
-    /// More of what goes on there. It comes to one that asked for the details and speaks `DOING`, right before those that it's
-    /// about, and also when only this changed.
+    /// More about what goes on. A follower that speaks `DOING` gets it right before the details that it belongs to, and
+    /// also when only this changes.
     Doing(Doing),
-    /// What an app that has just begun missed of it. It comes to one that asked for the details and speaks `PAST`, right before
-    /// those that it's about, and also when only this changed.
+    /// What an app that has just started missed. A follower that speaks `PAST` gets it right before the details that it
+    /// belongs to, and also when only this changes.
     Past(Past),
 }
 
-/// How a shell is, for whoever doesn't look at it.
+/// How a shell is, for clients that don't show it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
-    /// The process of the shell, or of the command that runs instead. None when neither does.
+    /// The process of the shell, or of the command that runs instead. None when neither runs.
     pub shell: Option<u32>,
-    /// Where it is.
+    /// Its current folder.
     pub folder: Option<OsString>,
-    /// The programs in front, by the names of their files: the one that leads the others comes first.
+    /// The programs in front, by the names of their files, with the leader of the group first.
     pub programs: Vec<String>,
-    /// What the program calls itself. Empty when it doesn't say.
     pub title: String,
-    /// Whether a window shows it.
     pub shown: bool,
-    /// It printed something since a window showed it.
+    /// Something was printed since a window last showed it.
     pub printed: bool,
-    /// It rang since then.
+    /// The bell rang since then.
     pub rang: bool,
 }
 
-/// Bytes all at once. One by one, a picture would take a hundred times longer.
+/// Serializes bytes as one piece. One by one, a picture would take a hundred times longer.
 mod bytes {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -259,27 +249,26 @@ mod bytes {
     }
 }
 
-/// A desktop notification (OSC 9 or 777), as the program wrote it, which may be anything.
+/// A desktop notification (OSC 9 or 777), as the program wrote it: it may have any characters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
-    /// Empty when it gave none.
     pub title: String,
     pub body: String,
 }
 
-/// Where to scroll, through what left the screen.
+/// Where to scroll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scroll {
     Top,
     Bottom,
     PageUp,
     PageDown,
-    /// To where the command before began, if the shell marks them (OSC 133).
+    /// To the prompt before, if the shell marks them (OSC 133).
     PromptUp,
     PromptDown,
 }
 
-/// Which match to go to from this one. The first is the newest, and after the last one comes the first again.
+/// Which match to go to. The first one is the newest, and the last one is followed by the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Seek {
     Older,
@@ -291,23 +280,21 @@ pub enum Seek {
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
-    /// Of a cell, in pixels. Programs that draw pictures ask for it.
+    /// The size of a cell in pixels, for programs that draw pictures.
     pub cell: [u16; 2],
 }
 
-/// The window's theme. Programs ask the terminal for its colors, and change them, so the
-/// server has to be told.
+/// The theme of the window. The server needs it because programs may ask for the colors, and change them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Colors {
     pub foreground: Rgb,
     pub background: Rgb,
     pub cursor: Rgb,
-    /// The 16 that have names: black, red, ..., bright white.
+    /// Black, red, green, yellow, blue, magenta, cyan and white, and then their bright versions.
     pub palette: [Rgb; 16],
 }
 
 impl Colors {
-    /// Whether what isn't text is lighter than the text.
     #[must_use]
     pub fn is_light(&self) -> bool {
         let level = |color: Rgb| color.map(u32::from).iter().sum::<u32>();
@@ -315,26 +302,25 @@ impl Colors {
     }
 }
 
-/// A key event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key {
-    /// The key itself, wherever the layout puts its letter, by its W3C `code`: "`KeyA`", "Enter".
+    /// The physical key, whatever letter the layout puts there, by its W3C `code`: "`KeyA`", "Enter".
     pub code: String,
     pub action: Action,
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
-    /// The character on the key by itself, which is what Ctrl and Alt combine with.
+    /// The character of the key without modifiers, which Control and Alt combine with.
     pub plain: Option<char>,
-    /// What the key types with Shift and the layout applied.
+    /// What the key types, with Shift and the layout applied.
     pub text: Option<String>,
 }
 
-/// A mouse event. The server knows whether the program asked for it.
+/// A mouse event. Only the server knows whether the program asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pointer {
     pub act: Act,
-    /// In pixels, from the corner of the first cell. A drag may go outside.
+    /// In pixels from the corner of the first cell. A drag may go outside.
     pub at: [i32; 2],
     pub shift: bool,
     pub ctrl: bool,
@@ -346,9 +332,9 @@ pub enum Act {
     Press(Button),
     Release(Button),
     Move,
-    /// By so many lines, up being negative.
+    /// Lines, negative for up.
     Wheel(i32),
-    /// By so many columns, left being negative.
+    /// Columns, negative for left.
     Sideways(i32),
 }
 
@@ -362,9 +348,8 @@ pub enum Button {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     pub address: String,
-    /// The column and row of its first cell.
     pub start: [u16; 2],
-    /// It goes on in the next row when it has more than fit.
+    /// May be more than fit in the row, and then it goes on in the next one.
     pub cells: u16,
 }
 

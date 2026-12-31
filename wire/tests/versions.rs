@@ -1,5 +1,5 @@
-//! What was said once keeps its bytes, or shells and windows of different builds stop understanding each
-//! other. Those bytes are in `version*.bin`.
+//! The messages of each version keep their bytes, which are in `version*.bin`. Otherwise shells and windows of
+//! different builds couldn't talk to each other.
 
 use std::time::Duration;
 
@@ -9,8 +9,8 @@ use sofya_wire::{
     Size, Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
-/// Whoever changes one of these leaves behind the shells that run. Something new goes in a version of its
-/// own, with its own bytes.
+/// Never change these bytes, or the shells that run now are lost. A new message goes in a new version, with its own
+/// file.
 #[test]
 fn what_version_1_said_keeps_its_bytes() {
     let mut bytes = vec![];
@@ -239,7 +239,7 @@ fn matches() -> Matches {
     Matches { total: 70_000, current: Some(300), spans: vec![span(true), span(false)], looking: true }
 }
 
-/// With a cell for each way to underline.
+/// With a cell for each kind of underline.
 fn line() -> Line {
     let look = Look { wide: true, bold: false, italic: true, strikethrough: false };
     let kinds = [Underline::Single, Underline::Double, Underline::Curly, Underline::Dotted, Underline::Dashed];

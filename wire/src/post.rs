@@ -1,4 +1,4 @@
-//! Messages in a stream of bytes: the length, then the message.
+//! Messages in a stream of bytes, each after its length.
 
 use std::io::{self, ErrorKind, Read};
 
@@ -6,18 +6,19 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Request;
 
-/// The longest message, in bytes. Whoever hears of a longer one takes the other side for something that speaks another
-/// language, and lets go of it.
+/// The longest message, in bytes. After a longer one the receiver takes the other side for something that isn't Sofya,
+/// and hangs up.
 const LONGEST: usize = 64 << 20;
-/// The longest text that fits in a message, with what says what it's for. Only a paste comes near it.
+/// The longest text that fits in a message beside its tag. Only a paste comes near it.
 const LONGEST_TEXT: usize = LONGEST - 16;
 const HEADER: usize = size_of::<u32>();
 
 impl Request {
-    /// Has the server paste this. When no message has room for it, what to say to whoever wanted it.
+    /// A request to paste this.
     ///
     /// # Errors
-    /// Above 64 MB.
+    ///
+    /// Above 64 MB, with what to tell the user.
     pub fn paste(text: String) -> Result<Self, &'static str> {
         if text.len() > LONGEST_TEXT {
             Err("nothing was pasted: that's more than 64 MB")
@@ -27,8 +28,8 @@ impl Request {
     }
 }
 
-/// Serializes `message` at the end of `out`, after its length. One that the other side would refuse is an error, and nothing of it
-/// is there.
+/// Appends `message` to `out`, after its length. If it's too long for the other side it's an error, and `out` stays as
+/// it was.
 pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
     let message = postcard::to_stdvec(message).map_err(invalid)?;
     if message.len() > LONGEST {
@@ -40,12 +41,12 @@ pub fn pack(message: &impl Serialize, out: &mut Vec<u8>) -> io::Result<()> {
     Ok(())
 }
 
-/// A buffer for bytes that have yet to be whole messages.
+/// Collects bytes until they are whole messages.
 #[derive(Debug, Default)]
 pub struct Inbox(Vec<u8>);
 
 impl Inbox {
-    /// Takes in what one `read` gives. False when the other side is gone.
+    /// Adds the bytes of one `read`. False when the other side is gone.
     pub fn fill(&mut self, stream: &mut impl Read) -> io::Result<bool> {
         let mut buffer = [0; 16 * 1024];
         loop {
@@ -55,14 +56,15 @@ impl Inbox {
                     return Ok(read > 0);
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                // So says Linux of one that left with something unread, once all that it said was read.
+                // Linux says this when the other side left with something unread, and only after everything it had sent
+                // was read.
                 Err(error) if error.kind() == ErrorKind::ConnectionReset => return Ok(false),
                 Err(error) => return Err(error),
             }
         }
     }
 
-    /// The next message, or None until all of it has come.
+    /// The next message, or None while it isn't complete.
     pub fn take<T: DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         let Some((header, rest)) = self.0.split_first_chunk() else { return Ok(None) };
         let length = u32::from_le_bytes(*header) as usize;
@@ -88,7 +90,7 @@ mod tests {
 
     use super::*;
 
-    /// The server goes on when the window is replaced by a newer one, which has to understand it.
+    /// A server lives on when the app is updated, and the new window has to understand it.
     #[test]
     fn a_cell_is_packed_as_the_first_version_did() {
         for text in ["", "a", "e\u{301}", "👨\u{200d}👩\u{200d}👧\u{200d}👦", "longer than what fits in the cell"]
@@ -117,7 +119,7 @@ mod tests {
         assert!(!inbox.fill(&mut [].as_slice()).unwrap(), "the other side is gone");
     }
 
-    /// The window sent it whole, and the server hung up: the window lost its shell for a paste.
+    /// A paste that is too long once made the server hang up, and the window lost its shell.
     #[test]
     fn what_the_other_side_would_refuse_never_leaves() {
         let text = "a".repeat(LONGEST_TEXT);

@@ -1,22 +1,21 @@
-//! Where a window keeps the pixels of a picture.
+//! The memory for the pixels of a picture.
 
 use std::{io, ops::Deref};
 
 use memmap2::MmapMut;
 
-/// A list of bytes with room of its own, straight from the system, which gets it back with the picture.
+/// Bytes in memory that comes straight from the system, and goes back to it with the picture.
 ///
-/// What a `Vec` leaves,
-/// macOS keeps ready for the next one, hundreds of megabytes of it, for as long as the program runs.
+/// What a `Vec` frees, macOS keeps for the next one: hundreds of megabytes, for as long as the program runs.
 #[derive(Debug, Default)]
 pub struct Pixels {
-    /// None for no bytes, which no system gives room for.
+    /// None for no bytes, since the system gives no empty mapping.
     room: Option<MmapMut>,
     length: usize,
 }
 
 impl Pixels {
-    /// Of none yet, and with room for so many bytes.
+    /// An empty list, with room for this many bytes.
     pub(crate) fn with_room(bytes: usize) -> io::Result<Self> {
         let room = if bytes == 0 { None } else { Some(MmapMut::map_anon(bytes)?) };
         Ok(Self { room, length: 0 })
@@ -26,7 +25,7 @@ impl Pixels {
         self.room.as_ref().map_or(0, |room| room.len())
     }
 
-    /// Takes in more, or nothing if there's no room for all of it.
+    /// Adds these bytes, or none if there's no room for all of them.
     pub(crate) fn extend(&mut self, more: &[u8]) {
         let end = self.length.saturating_add(more.len());
         if let Some(free) = self.room.as_mut().and_then(|room| room.get_mut(self.length..end)) {

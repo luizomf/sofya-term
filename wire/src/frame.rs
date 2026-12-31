@@ -11,21 +11,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::{IMAGES, Pixels, Rgb};
 
-/// A cell of the grid: its text and how it looks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
-    /// Usually one character, more for an accent or an emoji built from parts. It's
-    /// kept in the cell itself: a screen has thousands of them, sixty times a second.
+    /// Usually one character, but more for an accent or a composed emoji. Kept in the cell, without an allocation: a
+    /// screen has thousands of them, sixty times a second.
     pub text: CompactString,
     pub look: Look,
     pub fg: Rgb,
     /// None is the terminal's own background, which needs no painting.
     pub bg: Option<Rgb>,
-    /// The line has its own color, usually that of the text.
+    /// With its color, which is usually that of the text.
     pub underline: Option<(Underline, Rgb)>,
 }
 
-/// The style of an underline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Underline {
     Single,
@@ -35,7 +33,6 @@ pub enum Underline {
     Dashed,
 }
 
-/// The attributes of a cell's text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "each one is an independent attribute")]
 pub struct Look {
@@ -45,7 +42,7 @@ pub struct Look {
     pub strikethrough: bool,
 }
 
-/// The cursor, where it shows.
+/// The cursor, when it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
     pub col: u16,
@@ -55,7 +52,6 @@ pub struct Cursor {
     pub color: Rgb,
 }
 
-/// The shape of the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shape {
     Block,
@@ -64,7 +60,7 @@ pub enum Shape {
     Underline,
 }
 
-/// The screen. Of its lines, only those that changed since the last one; the rest is always there.
+/// What changed since the last screen: `lines` has only the rows that did, and everything else is always there.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
     pub cols: u16,
@@ -72,44 +68,40 @@ pub struct Screen {
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Option<Cursor>,
-    /// The column and row where text goes, even while the program hides the cursor. None when that's
-    /// out of sight.
+    /// The column and row where text goes, even while the program hides the cursor. None when that isn't in view.
     pub caret: Option<[u16; 2]>,
-    /// What the program calls itself. Empty when it doesn't say.
     pub title: String,
     pub progress: Option<Progress>,
     pub lines: Vec<Line>,
     /// In the order to draw them.
     pub placements: Vec<Placement>,
-    /// None when nobody looks for anything, or what they look for is in too many places.
+    /// None when nothing is searched for, or there are too many matches.
     pub matches: Option<Matches>,
-    /// What the user looks for is in so many places that the server gave up.
+    /// The server gave up the search, since there are too many matches.
     pub too_many: bool,
-    /// What the output behind it took to parse.
+    /// How long the output behind this screen took to parse.
     pub parsing: Duration,
 }
 
-/// How many rows there are out of sight, on each side of a screen.
+/// How many rows are out of sight, above and below the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scrolled {
     pub above: u32,
-    /// At the end, where what's printed next shows, there are none.
+    /// 0 at the end, where new output shows.
     pub below: u32,
 }
 
-/// A picture on the screen, or a part of one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     pub picture: u64,
     pub layer: Layer,
-    /// Its corner, in pixels from the first cell. It may be out of the screen.
+    /// Its corner, in pixels from the first cell. It may be outside of the screen.
     pub at: [i32; 2],
     pub size: [u32; 2],
-    /// The corner and the size of what it shows, in pixels of the picture.
+    /// The part of the picture that it shows: the corner and the size, in pixels.
     pub from: [[u32; 2]; 2],
 }
 
-/// Where a picture goes, beside the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Layer {
     /// Even below the background of the cells.
@@ -118,50 +110,46 @@ pub enum Layer {
     AboveText,
 }
 
-/// The matches that a search has found so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Matches {
     pub total: u32,
-    /// Which one the user went to, the newest being 0.
+    /// The match that the user went to, counted from the newest, which is 0.
     pub current: Option<u32>,
-    /// Those in sight.
     pub spans: Vec<Span>,
-    /// It has yet to look through all that there was when it was asked.
+    /// The search hasn't been through everything yet.
     pub looking: bool,
 }
 
-/// A match, or the part of it that's in one row.
+/// A match, or the part of it in one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub row: u16,
-    /// The first and the last.
     pub cols: [u16; 2],
-    /// It's the one that the user went to.
+    /// The match that the user went to.
     pub current: bool,
 }
 
-/// Of all the pictures that a window holds for one screen, in bytes: what a server keeps for both of its own, where each pixel may
-/// have three bytes.
+/// The most bytes of pictures that a window holds: what a server keeps for both of its screens, where a pixel may have
+/// only three bytes.
 const MOST: usize = 2 * (IMAGES / 3 * 4);
 
-/// How many bytes a picture of this size has. None if it's larger than any that a server keeps.
 fn whole(size: [u32; 2]) -> Option<usize> {
     let bytes = size.iter().try_fold(4_usize, |all, side| all.checked_mul(usize::try_from(*side).ok()?));
     bytes.filter(|bytes| *bytes <= IMAGES)
 }
 
-/// Of a screen: a thousand columns and as many rows.
+/// The most cells of a screen: a thousand columns and as many rows.
 const MOST_CELLS: usize = 1 << 20;
-/// Of the text of a cell, in bytes. A character with all that may go over and around it has far less.
+/// The most bytes of text in a cell. A character with all its accents has far less.
 const LONGEST_TEXT: usize = 128;
-/// Of the title of a screen, in bytes: as much as a server of another machine may say in a message of its own.
+/// The most bytes of a title.
 const LONGEST_TITLE: usize = 1 << 16;
-/// Of a screen, and of those that wait for one.
+/// The most pictures of a screen, and of those that wait for one.
 const MOST_PICTURES: usize = 1 << 12;
-/// Of what a search found, in sight.
+/// The most matches in sight.
 const MOST_SPANS: usize = 1 << 16;
 
-/// An image, with four bytes for each pixel: red, green, blue and how opaque it is.
+/// An image, with four bytes for each pixel: red, green, blue and alpha.
 #[derive(Debug, Default)]
 pub struct Picture {
     pub size: [u32; 2],
@@ -169,10 +157,11 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// One that's all there.
+    /// A complete picture.
     ///
     /// # Errors
-    /// When the system has no room for it.
+    ///
+    /// When the system has no memory for it.
     pub fn new(size: [u32; 2], pixels: &[u8]) -> io::Result<Self> {
         let mut picture = Self { size, pixels: Pixels::with_room(pixels.len())? };
         picture.pixels.extend(pixels);
@@ -180,15 +169,14 @@ impl Picture {
     }
 }
 
-/// A progress report (OSC 9;4): how far a program says that it is in what it's doing.
+/// A progress report (OSC 9;4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     pub state: State,
-    /// Of a hundred. None when it doesn't know.
+    /// None when the program doesn't know.
     pub percent: Option<u8>,
 }
 
-/// The state of what the progress is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
     Going,
@@ -196,18 +184,17 @@ pub enum State {
     Paused,
 }
 
-/// A row of the screen, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
     pub row: u16,
-    /// The first and the last column of what's selected in it.
+    /// The first and the last selected column.
     pub selected: Option<[u16; 2]>,
-    /// The first and the last columns of each line above its cells, in the color of their text.
+    /// The first and the last column of each overline, which has the color of the text below it.
     pub overlines: Vec<[u16; 2]>,
     pub cells: Vec<Cell>,
 }
 
-/// Cuts a text that no cell has room for.
+/// Cuts a text that is too long for a cell.
 fn shorten(text: &mut CompactString) {
     if text.len() > LONGEST_TEXT {
         let end = (0..=LONGEST_TEXT).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
@@ -215,8 +202,8 @@ fn shorten(text: &mut CompactString) {
     }
 }
 
-/// The lines over a row as a server makes them: each after the one before, and inside the row. Any other would be drawn over and
-/// over.
+/// Keeps the overlines that a server would make: in order, apart from each other and inside the row. Others could be
+/// drawn over and over.
 fn apart(mut overlines: Vec<[u16; 2]>, width: usize) -> Vec<[u16; 2]> {
     let mut free = 0;
     overlines.retain(|[first, last]| {
@@ -229,12 +216,12 @@ fn apart(mut overlines: Vec<[u16; 2]>, width: usize) -> Vec<[u16; 2]> {
     overlines
 }
 
-/// The window's copy of the screen, as those that came leave it.
+/// A window's copy of the screen, kept up to date by `apply`.
 #[derive(Debug, Default)]
 pub struct Frame {
     pub cols: u16,
     pub cells: Vec<Cell>,
-    /// For each row, the first and the last column of what's selected in it.
+    /// For each row, the first and the last selected column.
     pub selected: Vec<Option<[u16; 2]>>,
     pub title: String,
     pub background: Rgb,
@@ -246,11 +233,11 @@ pub struct Frame {
     pub placements: Vec<Placement>,
     pub matches: Option<Matches>,
     pub too_many: bool,
-    /// Nothing for as long as the server doesn't tell, as one from before `SCROLLED`.
+    /// All zero with a server that is older than `SCROLLED`.
     pub scrolled: Scrolled,
-    /// For each row, the first and the last columns of each line above its cells.
+    /// For each row, the first and the last column of each overline.
     pub overlines: Vec<Vec<[u16; 2]>>,
-    /// Those that it shows, and pieces of those that the next one will.
+    /// The pictures on the screen, and pieces of those of the next one.
     pub pictures: HashMap<u64, Picture>,
 }
 
@@ -259,7 +246,7 @@ impl Frame {
         self.cells.chunks(usize::from(self.cols).max(1))
     }
 
-    /// A copy with no images: those may have hundreds of megabytes.
+    /// A copy without the pictures, which may take hundreds of megabytes.
     #[must_use]
     pub fn without_pictures(&self) -> Self {
         Self {
@@ -282,11 +269,11 @@ impl Frame {
         }
     }
 
-    /// Takes in the next one. The server sends every line of a screen whose size changed. A picture that
-    /// it doesn't show is forgotten: the server knows that, and sends it again if it comes back.
+    /// Applies the next screen. After a change of size the server sends every line. A picture that isn't on this screen
+    /// is dropped, and the server knows that and sends it again if it comes back.
     ///
-    /// A server of another machine may be anybody's by now, and what it sends is drawn as it is. So only what a screen can have
-    /// is kept: who draws it counts on that, and would stop for good on the rest, with all the tabs.
+    /// A server on another machine may have been taken over, so this keeps only what a real screen can have. Anything
+    /// else could make the drawing panic, and take all the tabs with it.
     pub fn apply(&mut self, mut screen: Screen) {
         if usize::from(screen.cols) * usize::from(screen.rows) > MOST_CELLS {
             return; // no window has so many
@@ -299,7 +286,7 @@ impl Frame {
         if let Some(matches) = &mut screen.matches {
             matches.spans.retain(|span| span.row < screen.rows);
             matches.spans.truncate(MOST_SPANS);
-            // Whoever draws a row looks for its own among them, and not at all of them for each row.
+            // So that whoever draws a row finds its matches without going through all of them.
             matches.spans.sort_by_key(|span| span.row);
         }
         let width = usize::from(screen.cols);
@@ -331,8 +318,8 @@ impl Frame {
         (self.placements, self.parsing) = (screen.placements, screen.parsing);
     }
 
-    /// Takes in more of a picture. The first piece begins it. A server here sends what it keeps, and one on another machine
-    /// may send anything: a picture gets no more than its size says, and those that wait for a screen no more than `MOST` together.
+    /// Adds a piece to a picture, or begins one. A server on another machine may send anything, so a picture gets no
+    /// more bytes than its size says, and all that wait for a screen no more than `MOST`.
     pub fn collect(&mut self, picture: u64, size: [u32; 2], pixels: &[u8]) {
         if !self.pictures.contains_key(&picture) {
             if self.pictures.len() >= MOST_PICTURES {
@@ -340,7 +327,7 @@ impl Frame {
             }
             let held: usize = self.pictures.values().map(|known| known.pixels.room()).sum();
             let Some(room) = whole(size).filter(|room| held.saturating_add(*room) <= MOST) else { return };
-            let Ok(pixels) = Pixels::with_room(room) else { return }; // there's no more: it isn't shown
+            let Ok(pixels) = Pixels::with_room(room) else { return }; // no memory, so it isn't shown
             self.pictures.insert(picture, Picture { size, pixels });
         }
         if let Some(known) = self.pictures.get_mut(&picture) {
@@ -348,7 +335,7 @@ impl Frame {
         }
     }
 
-    /// What a person would read, without the blanks at the end of a line or of the screen.
+    /// The text of the screen, without the blanks at the end of each line and of the screen.
     #[must_use]
     pub fn text(&self) -> String {
         let line = |row: &[Cell]| {
@@ -424,7 +411,7 @@ mod tests {
         frame.collect(2, [u32::MAX, u32::MAX], &[1; 4]);
         frame.collect(3, [1 << 14, 1 << 14], &[1; 4]);
         assert_eq!(frame.pictures.len(), 1, "no server keeps one of that size");
-        // Each says that it's large, and brings four bytes: the room for them is taken at once.
+        // Each claims to be large and brings four bytes, but the memory for all of it is taken at once.
         for picture in 10..1000 {
             frame.collect(picture, [4096, 4096], &[1; 4]);
         }
@@ -432,12 +419,12 @@ mod tests {
         assert!(held <= MOST && frame.pictures.len() == 1 + MOST / (4 * 4096 * 4096), "{held}");
     }
 
-    /// The server doesn't send again what it sent once.
+    /// The server sends each picture only once.
     #[test]
     fn the_photos_of_the_next_screen_have_room_beside_those_of_this_one() {
         const SIZE: [u32; 2] = [4000, 3000];
         let bytes = SIZE.iter().map(|side| *side as usize).product::<usize>() * 3;
-        let count = (IMAGES / bytes) as u64; // as many as a server keeps, sent with three bytes for each pixel
+        let count = (IMAGES / bytes) as u64; // as many as a server keeps, with three bytes for each pixel
         let mut frame = Frame::default();
         for picture in 0..2 * count {
             frame.collect(picture, SIZE, &[1; 4]);
