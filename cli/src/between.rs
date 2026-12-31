@@ -4,14 +4,15 @@
 //! there would run each word. So a command notes to whom it wrote, and the next one finds out that it's gone.
 //!
 //! These are small files in the folder `between`, named after both windows: `agent-18-20` says that %18 wrote to an
-//! agent in %20. No server knows of them.
+//! agent in %20, and `waits-18-20-4711` that process 4711 waits there until %20 is done. No server knows of them.
 
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs::{self, File, TryLockError},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    thread,
+    process, thread,
     time::{Duration, Instant},
 };
 
@@ -20,13 +21,14 @@ use sofya_panes::{
     agents::{AGENTS, Agent},
     make_private, replace,
 };
-use sofya_wire::{Activity, Stop};
+use sofya_wire::{Activity, Details, Stop};
 
 use crate::Failure;
 
 const FOLDER: &str = "between";
 /// How the names of the files begin.
 const AGENT: &str = "agent-";
+const WAITS: &str = "waits-";
 /// Longer than anybody works at one thing with another. A window's number never comes back, so an old file only takes
 /// room.
 const LONGEST_MEMORY: Duration = Duration::from_hours(24 * 30);
@@ -150,6 +152,60 @@ impl<'a> Pair<'a> {
         read(&self.file(AGENT))
     }
 
+    /// Notes that whoever typed this waits from now on until the other window is done. None if that one is busy waiting
+    /// for this one already, maybe by way of others: then both would wait for good.
+    /// If that can't be found out, as on a full disk, this one just waits.
+    pub fn wait(&self) -> Option<Waiting> {
+        self.try_to_wait().unwrap_or(Some(Waiting(None)))
+    }
+
+    fn try_to_wait(&self) -> io::Result<Option<Waiting>> {
+        if self.from == OUTSIDE {
+            return Ok(Some(Waiting(None))); // nobody can wait for that
+        }
+        let turn = self.turn()?; // or two could begin at once, and neither would see the other
+        let all = self.waits()?;
+        let file = self.folder().join(format!("{WAITS}{}-{}-{}", self.from, self.to(), process::id()));
+        let lock = File::create(&file)?;
+        lock.lock()?;
+        let waiting = Waiting(Some((file, lock)));
+        drop(turn);
+        let mut seen = HashSet::new();
+        let mut next = vec![self.to()];
+        while let Some(pane) = next.pop() {
+            if pane == self.from {
+                return Ok(None);
+            }
+            if seen.insert(pane) && all.iter().any(|(from, _)| *from == pane) && self.is_busy(pane) {
+                next.extend(all.iter().filter(|(from, _)| *from == pane).map(|(_, to)| *to));
+            }
+        }
+        Ok(Some(waiting))
+    }
+
+    /// Whether what waits there may be what keeps it from being done. An agent that has answered or asks something, or
+    /// a shell at its prompt, left the wait in the background. One that hangs or can't tell isn't known to wait, and
+    /// whoever waits for that hears of it.
+    fn is_busy(&self, pane: u32) -> bool {
+        let works = |details: Details| details.activity == Activity::Working;
+        self.list.details_within(pane, GLANCE).is_ok_and(|details| details.is_some_and(works))
+    }
+
+    /// Who waits for whom now. One that crashed let go of its file, which is removed.
+    fn waits(&self) -> io::Result<Vec<(u32, u32)>> {
+        let mut all = vec![];
+        for file in fs::read_dir(self.folder())?.flatten() {
+            let Some((from, to)) = numbers(&file.file_name(), WAITS) else { continue };
+            match File::open(file.path()).map(|lock| lock.try_lock()) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {} // it's just over
+                Ok(Ok(())) => forgive(fs::remove_file(file.path()))?,
+                Ok(Err(TryLockError::WouldBlock)) => all.push((from, to)),
+                Ok(Err(TryLockError::Error(error))) | Err(error) => return Err(error),
+            }
+        }
+        Ok(all)
+    }
+
     fn folder(&self) -> PathBuf {
         self.list.state().join(FOLDER)
     }
@@ -190,10 +246,26 @@ fn read(file: &Path) -> io::Result<Option<String>> {
     }
 }
 
+/// It's gone already, which is as good.
+fn forgive(removed: io::Result<()>) -> io::Result<()> {
+    removed.or_else(|error| if error.kind() == ErrorKind::NotFound { Ok(()) } else { Err(error) })
+}
+
 /// The two windows in the name of a file of this kind.
 fn numbers(name: &OsStr, kind: &str) -> Option<(u32, u32)> {
     let mut numbers = name.to_str()?.strip_prefix(kind)?.split('-').map(str::parse);
     Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+}
+
+/// While this lives, others can see that its window waits. The lock goes with the process, however that ends.
+pub struct Waiting(Option<(PathBuf, File)>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some((file, _)) = &self.0 {
+            let _ = fs::remove_file(file); // or whoever waits next does
+        }
+    }
 }
 
 /// The agent that a line for a shell opens, alone or after others, as in `cd shop && LANG=C claude`.

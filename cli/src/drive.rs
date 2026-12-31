@@ -46,9 +46,9 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     }
     let text = text(&given, enter)?;
     let anyway = given.has_word("anyway");
-    let waits = enter && !given.has_word("no-wait");
+    let wants_to_wait = enter && !given.has_word("no-wait");
     let (pane, from) = other(list, &given, "type")?;
-    if waits && from == Some(pane.number) {
+    if wants_to_wait && from == Some(pane.number) {
         return Err("this window can't be done while it waits for itself: --no-wait only types".to_owned().into());
     }
     if text.is_empty() && !enter {
@@ -68,11 +68,19 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     steps.extend((!text.is_empty()).then(|| Step::Paste(text.clone())));
     steps.extend(enter.then(|| key("Enter").map(Step::Key)).flatten());
     let for_agent = agent.is_some();
-    let typing = Typing { steps, patience, anyway, awaited: waits && until.is_none() };
+    let is_for_a_stop = wants_to_wait && until.is_none();
+    let waiting = if is_for_a_stop { pair.wait() } else { None };
+    let is_round = is_for_a_stop && waiting.is_none();
+    let waits = wants_to_wait && !is_round;
+    // Even if it won't wait: a shell with a command that runs gets nothing from who meant to.
+    let typing = Typing { steps, patience, anyway, awaited: is_for_a_stop };
     let then = waits.then(|| until.clone().unwrap_or(Until::Stop));
     let mut talk = Order { typing, for_agent, then, timeout }.give(list, &pane)?;
     if enter && !for_agent {
         let _ = pair.note_line(&text); // it was typed, and that's what counts
+    }
+    if is_round {
+        return Err(format!("that was typed, so don't type it again. {}", round(pane.number)).into());
     }
     if !waits {
         return Ok(None);
@@ -82,6 +90,15 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
         pair.forget(); // it was told to leave, or was no agent. Whoever only waits can't know what ended
     }
     Ok(None)
+}
+
+/// Why this didn't wait, for an agent that has nobody to ask.
+fn round(pane: u32) -> String {
+    format!(
+        "This didn't wait: %{pane} is waiting until this window is done, itself or by way of others, and both would \
+         wait for good\n\
+         End your turn here, and %{pane} goes on. Two that talk with each other write with type --enter --no-wait"
+    )
 }
 
 /// An option after the text would be typed as text, which nobody means.
@@ -266,6 +283,10 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
         return over(pane.number)?.map_or(Err(gone), |stop| tell(&stop));
     }
     let pair = Pair::of(list, from, pane.number);
+    let waiting = if until.is_none() { pair.wait() } else { None };
+    if until.is_none() && waiting.is_none() {
+        return Err(round(pane.number).into());
+    }
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
     finish(list, &pair, &mut talk, until.as_ref(), late).map(|_| None)
 }

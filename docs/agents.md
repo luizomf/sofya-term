@@ -213,6 +213,10 @@ sofya capture-pane -t $pane -S -                 # all that it said
 
 Its answer is on its screen, so there's no `--output`. The person isn't called for work that you gave.
 
+**Two that talk with each other don't wait.** Each writes with `--enter --no-wait` and ends its turn, and the answer comes as its next message. If one
+waits until the other is done, that one can't wait for it in turn, or both would do so for good. Sofya sees it among the windows of this computer, also
+with others in between: the second one's message is typed, and its command fails at once with 1 and says why.
+
 **If that agent is gone,** closed, killed or never opened, only its shell is left, and it would run what you write as a command. So once you've
 written to an agent, waited for it or opened it, `type` types nothing there when it isn't, and fails with 1. That goes for the shells of this
 computer: Sofya can't see that an agent died at the other end of an `ssh` or in a container. Look at what happened, and open it again or tell whoever counts on
