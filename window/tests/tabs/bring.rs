@@ -20,7 +20,7 @@ pub fn open(name: &str) -> (App, Machine) {
     for (program, line) in [
         (
             "uname",
-            "case $1 in -s) echo Linux ;; -m) echo x86_64 ;; -n) echo box.garden ;; *) exec /usr/bin/uname \"$@\" ;; esac",
+            "case $1 in -s) echo Linux ;; -m) echo x86_64 ;; -n) echo box.example ;; *) exec /usr/bin/uname \"$@\" ;; esac",
         ),
         ("id", "case $1 in -un) echo me ;; *) exec /usr/bin/id \"$@\" ;; esac"),
         ("sha256sum", "exec /usr/bin/shasum -a 256 \"$@\""),

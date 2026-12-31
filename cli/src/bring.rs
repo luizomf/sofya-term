@@ -244,7 +244,7 @@ mod tests {
     const KIND: &str = "x86_64";
 
     fn there(has: &str) -> There {
-        There::read(&format!("sofya Linux {KIND} {has} me box.garden /home/of me\n")).unwrap()
+        There::read(&format!("sofya Linux {KIND} {has} me box.example /home/of me\n")).unwrap()
     }
 
     fn kits() -> Kits {
@@ -289,8 +289,8 @@ mod tests {
     #[test]
     fn a_machine_says_who_it_is_in_one_line_that_nothing_else_looks_like() {
         let there = there("none");
-        assert_eq!([&*there.user, &*there.name, &*there.home], ["me", "box.garden", "/home/of me"]);
-        for name in ["box", "box.garden", "BOX"] {
+        assert_eq!([&*there.user, &*there.name, &*there.home], ["me", "box.example", "/home/of me"]);
+        for name in ["box", "box.example", "BOX"] {
             assert!(there.is_called("me", name), "{name}");
         }
         for (user, name) in [("me", "3f2a9c1d0b7e"), ("me", ""), ("root", "box")] {
