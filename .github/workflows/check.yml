@@ -34,7 +34,8 @@ jobs:
             libpango1.0-dev mesa-vulkan-drivers tmux vim zsh
           sudo ln -sf bash /bin/sh # as on Fedora and a Mac: the tests write for it
           # Here anybody may write where zsh has its completions, and Ubuntu's own `zshrc` would stop to ask about that.
-          zsh -fc 'autoload -U compaudit; compaudit' | sudo xargs -r chmod go-w
+          zsh -fc 'autoload -U compaudit; compaudit || true' | sudo xargs -r chmod go-w
+          zsh -fc 'autoload -U compaudit; compaudit' # fails if any is still open
           echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       # Which letter comes from which font is part of what's tested.
       - run: brew install --quiet --cask font-fira-code-nerd-font font-jetbrains-mono
