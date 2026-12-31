@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
 /// So the bytes of a message never change. A new message goes after the others, in a new version.
-pub const VERSIONS: RangeInclusive<u32> = 1..=7;
+pub const VERSIONS: RangeInclusive<u32> = 1..=8;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -60,6 +60,9 @@ pub const DOING: u32 = 6;
 
 /// The first version with `Reply::Past`.
 pub const PAST: u32 = 7;
+
+/// The first version with `Reply::Direct`.
+pub const DIRECT: u32 = 8;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
@@ -217,6 +220,9 @@ pub enum Reply {
     /// What an app that has just started missed. A follower that speaks `PAST` gets it right before the details that it
     /// belongs to, and also when only this changes.
     Past(Past),
+    /// Whether an agent that Sofya knows has the alternate screen itself, and not a tmux where it runs. Goes to clients
+    /// that watch and speak `DIRECT`, at each change. Before the first one, it's false.
+    Direct(bool),
 }
 
 /// How a shell is, for clients that don't show it.

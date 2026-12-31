@@ -29,6 +29,8 @@ pub enum News {
     Status(Box<Status>),
     /// Whether a program has the alternate screen. A server from before version 2 never tells.
     Alternate(bool),
+    /// Whether an agent has it itself, and not a tmux where it runs. A server from before version 8 never tells.
+    Direct(bool),
     Taken,
     Copied(String),
     /// The output of the last command and whether its beginning is missing, or why there's none.
@@ -123,6 +125,7 @@ fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Resu
             Some(Reply::Taken) => tell(News::Taken),
             Some(Reply::Status(status)) => tell(News::Status(status)),
             Some(Reply::Alternate(alternate)) => tell(News::Alternate(alternate)),
+            Some(Reply::Direct(direct)) => tell(News::Direct(direct)),
             Some(Reply::Clipboard(text)) => tell(News::Copied(text)),
             Some(Reply::Selected(text)) => tell(News::Selected(text)),
             Some(Reply::Captured { text, is_cut }) => tell(News::Output(Ok((text, is_cut)))),

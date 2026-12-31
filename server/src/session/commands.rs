@@ -21,6 +21,7 @@ use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
     client::{Client, Errand},
+    direct::Direct,
     draft::{self, Draft, Shown},
     erases::Erase,
     hands::Hands,
@@ -96,6 +97,7 @@ impl Session<'_> {
             match told {
                 Told::Mark(mark) => {
                     self.fit.go_on(now);
+                    self.direct = Direct::default();
                     self.follow_mark(mark, now)?;
                     self.turn.mark(mark, now);
                 }
@@ -105,15 +107,18 @@ impl Session<'_> {
                         let input = Agent::called(&app).and_then(|agent| agent.input);
                         self.draft.program = self.who_reports().zip(input);
                     }
+                    self.direct.report(&app);
                     self.turn.report(report, now);
                     self.hands.follow(&self.turn, now);
                 }
                 Told::Clear(id) => {
                     self.fit.go_on(now);
                     self.turn.clear(&id, now);
+                    self.direct.stands &= !self.turn.reports().is_empty();
                 }
                 Told::Expands => self.expands = true,
                 Told::Silent => self.turn.expect_nothing(now),
+                Told::Begins => self.direct = Direct::default(),
                 Told::Asks(token) => self.pass_on(token),
                 Told::WayBack(body) => self.hear_way_back(&body),
             }

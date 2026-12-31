@@ -84,6 +84,15 @@ fn what_version_7_added_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version7.bin"));
 }
 
+#[test]
+fn what_version_8_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for direct in [false, true] {
+        pack(&Reply::Direct(direct), &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version8.bin"));
+}
+
 fn requests_of_commands() -> Vec<Request> {
     let enter = Key {
         code: "Enter".into(),

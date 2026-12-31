@@ -10,7 +10,7 @@ use std::{
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size, process::Pid};
 use sofya_wire::{
-    ALTERNATE, COMMANDS, DOING, Details, Doing, Inbox, PAST, Past, REPORTED, Reply, Request, SCROLLED, Screen,
+    ALTERNATE, COMMANDS, DIRECT, DOING, Details, Doing, Inbox, PAST, Past, REPORTED, Reply, Request, SCROLLED, Screen,
     Scrolled, Status, Typing, UNSEEN, Until, VERSIONS, pack,
 };
 
@@ -57,6 +57,7 @@ pub struct Client {
     past: Option<Past>,
     scrolled: Scrolled,
     alternate: Option<bool>,
+    direct: bool,
     /// The version that it speaks, once it has said so.
     version: Option<u32>,
     /// How many screens are on their way, if it reports each one that it took.
@@ -89,6 +90,7 @@ impl Client {
             past: None,
             scrolled: Scrolled::default(),
             alternate: None,
+            direct: false,
             version: None,
             unseen: None,
             pictures: HashSet::new(),
@@ -188,6 +190,14 @@ impl Client {
         if self.speaks(ALTERNATE) && self.outbox.is_empty() && self.alternate != Some(alternate) {
             self.alternate = Some(alternate);
             let _ = self.tell(&Reply::Alternate(alternate));
+        }
+    }
+
+    /// The same for an agent that is right there, which none is before it hears of one.
+    pub fn inform_of_direct(&mut self, direct: bool) {
+        if self.speaks(DIRECT) && self.outbox.is_empty() && self.direct != direct {
+            self.direct = direct;
+            let _ = self.tell(&Reply::Direct(direct));
         }
     }
 

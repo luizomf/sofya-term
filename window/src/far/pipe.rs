@@ -57,7 +57,7 @@ enum Kind {
 }
 
 /// The kind of each message, by its first byte, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 23] = [
+const KINDS: [Kind; 24] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -82,6 +82,7 @@ const KINDS: [Kind; 23] = [
     Kind::None,  // Reported
     Kind::None,  // Doing
     Kind::None,  // Past
+    Kind::Other, // Direct
 ];
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;
@@ -398,6 +399,7 @@ mod tests {
             Reply::Bell,
             notice,
             Reply::Alternate(true),
+            Reply::Direct(true),
             Reply::Scrolled(Scrolled::default()),
         ] {
             assert!(takes(guard, &reply), "{reply:?}");

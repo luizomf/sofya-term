@@ -578,7 +578,7 @@ fn a_tab_goes_from_one_session_to_another_and_back() {
     assert!(app.list.process(4).unwrap().is_none());
 }
 
-/// A tmux on the other side needs it, and nobody does while an ssh only shows a prompt.
+/// A tmux on the other side needs it, and nobody does while an ssh only shows a prompt, or an agent.
 #[test]
 fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     let mut app = App::open("ssh");
@@ -603,9 +603,19 @@ fn control_b_goes_through_an_ssh_only_to_what_has_the_whole_screen() {
     assert!(heard.starts_with("<\n"), "nothing before that: {heard:?}");
     app.say("text >");
     // The window may hear of the end a moment later, and until then what goes there does nothing.
-    let last = || app.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
-    while last() != Some(2) {
+    let last = |app: &App| app.list.read().unwrap().into_iter().max_by_key(|pane| pane.visited).map(|pane| pane.number);
+    while last(&app) != Some(2) {
         assert!(Instant::now() < end + PATIENCE, "it still goes to the other side");
+        writeln!(app.process.stdin.as_ref().unwrap(), "prefix 19 2").unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    app.say("prefix 18 1");
+    app.until("back at the ssh again", &[&session], 1);
+    app.say("text *");
+    while last(&app) != Some(2) {
+        assert!(Instant::now() < end + 2 * PATIENCE, "an agent on the whole screen has the key");
+        thread::sleep(Duration::from_millis(100));
         writeln!(app.process.stdin.as_ref().unwrap(), "prefix 19 2").unwrap();
         thread::sleep(Duration::from_millis(100));
     }

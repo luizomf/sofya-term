@@ -120,7 +120,8 @@ command is about the window where you type it. You can shorten a command while n
 them work with the app closed too.
 
 With tmux, mosh, screen or zellij in front, `Ctrl+B` goes to that program. In an `ssh` it goes to the other side while something there
-has the whole screen. Anywhere else, press it twice to send one.
+has the whole screen, since that may be a tmux. A Claude Code or a Pi right there isn't one, so the key stays with Sofya. Anywhere else, press it
+twice to send one.
 
 A sign after a window's name says how it is, and a tab has the one of its windows that asks most of you. [The signs](#the-signs) are the
 same everywhere. A dim name sleeps.

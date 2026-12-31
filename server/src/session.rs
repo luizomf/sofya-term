@@ -39,7 +39,7 @@ use libghostty_vt::{
     },
     focus,
     grid_ref::TrackedGridRef,
-    key::Encoder,
+    key::{Encoder, KittyKeyFlags},
     kitty::graphics::{Image, ImageFormat},
     mode::Mode,
     paste,
@@ -64,6 +64,7 @@ use crate::{
     Outcome,
     client::{Client, Errand},
     conversation::Talk,
+    direct::Direct,
     draft::Draft,
     erases::Erases,
     fit::Fit,
@@ -415,6 +416,8 @@ enum Told {
     Expands,
     /// This shell can't mark its commands.
     Silent,
+    /// A program asked for the name of this terminal, as many do when they begin.
+    Begins,
     /// A `sofya` at the end of an ssh asks for the window, with this word: see `Reply::Asks`.
     Asks(String),
     /// How to come back to a program, as it reported that: see `resume`.
@@ -527,6 +530,7 @@ impl OnXtversion for Effects {
     /// progress and whole frames on, and others show images. A name of our own would tell them nothing. `TERM_PROGRAM`
     /// tells the two apart.
     fn on_xtversion<'t>(&mut self, _: &'t Terminal<'_>) -> Option<&'t [u8]> {
+        self.told.push(Told::Begins);
         Some(concat!("ghostty 1.4.0 (sofya ", env!("CARGO_PKG_VERSION"), ")").as_bytes())
     }
 }
@@ -628,6 +632,7 @@ struct Session<'a> {
     /// seen unread.
     waits_since: Option<(Instant, Instant)>,
     turn: Turn,
+    direct: Direct,
     hands: Hands,
     shown: Option<Instant>,
     printed: Instant,
@@ -754,6 +759,7 @@ impl<'a> Session<'a> {
             outgoing: Outgoing::default(),
             waits_since: None,
             turn: Turn::new(runs, now),
+            direct: Direct::default(),
             hands: Hands::default(),
             shown: None,
             printed: now,
@@ -1057,7 +1063,9 @@ impl<'a> Session<'a> {
         while !left.is_empty() {
             let (mut bytes, erase, rest) = self.erases.split(left);
             while !bytes.is_empty() {
-                bytes = self.image_files.write(&mut self.terminal, bytes)?;
+                let rest = self.image_files.write(&mut self.terminal, bytes)?;
+                self.direct.follow(bytes.get(..bytes.len().saturating_sub(rest.len())).unwrap_or_default());
+                bytes = rest;
                 self.hear(now)?;
             }
             if let Some(erase) = erase {
@@ -1574,14 +1582,23 @@ impl<'a> Session<'a> {
         }
         // At once, with the frame that shows it, since what a key does depends on this.
         let alternate = self.terminal.active_screen()? == Screen::Alternate;
+        let direct = alternate && self.is_direct()?;
         // Also at once: whoever looks for a window that isn't shown may take this one.
         self.watched.status.shown = self.is_shown();
         for client in self.clients.iter_mut().filter(|client| client.watches) {
             client.inform_of_alternate(alternate);
+            client.inform_of_direct(direct);
             client.inform(&self.watched.status, self.watched.front);
         }
         self.kept.write();
         Ok(())
+    }
+
+    /// Whether an agent is right there: see `direct.rs`. In tmux and screen a program can wrap its report so that they
+    /// pass it on. But those never ask this terminal for the keys in the form of Kitty's protocol, as agents do.
+    fn is_direct(&self) -> Outcome<bool> {
+        let reports = self.direct.stands && !self.turn.reports().is_empty();
+        Ok(reports && self.terminal.kitty_keyboard_flags()? != KittyKeyFlags::DISABLED)
     }
 
     fn resize(&mut self, size: Size) -> Outcome<()> {

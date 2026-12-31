@@ -439,6 +439,7 @@ impl Panel {
                 view.note(*status);
             }
             News::Alternate(alternate) => view.alternate = Some(alternate),
+            News::Direct(direct) => view.direct = direct,
             News::Bell => view.rang = true,
             News::Over(_) => view.end(None),
             // No window shows this pane, and notifications are for those with a tab.

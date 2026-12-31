@@ -22,8 +22,8 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 use sofya_panes::{List, Pane, Place};
 use sofya_wire::{
-    ALTERNATE, Act, Action, Button, Colors, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress, Reply,
-    Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
+    ALTERNATE, Act, Action, Button, Colors, DIRECT, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress,
+    Reply, Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
 #[path = "session/echo.rs"]
@@ -418,6 +418,59 @@ fn whoever_watches_hears_of_the_alternate_screen_if_its_version_has_a_word_for_i
         match older.hear().expect("the server is there") {
             Reply::Status(status) => over = status.title == "over",
             other => panic!("{other:?}, which version 1 didn't have"),
+        }
+    }
+}
+
+/// By this a window tells an agent at the end of an ssh from a tmux there, which needs Control B. So whatever may be a tmux
+/// has to count as one.
+#[test]
+fn whoever_watches_hears_when_an_agent_has_the_screen_itself() {
+    const REPORT: &str = r"\033]7501;state=working:app=claude-code\a";
+    const WHOLE: &str = r"\033[?1049h";
+    let agent = format!(r"{WHOLE}\033[>5u{REPORT}");
+    // Each begins where the one before it ended.
+    let steps = [
+        (agent.clone(), true, "an agent"),
+        (WHOLE.into(), false, "it was killed, and a tmux began"),
+        (REPORT.into(), true, "it only came back from an editor"),
+        (r"\033]7501;state=clear\a".into(), false, "it takes the report back"),
+        (REPORT.into(), true, "and has another"),
+        (r"\033[?1049l".into(), false, "it left the whole screen"),
+        (agent.clone(), true, "another"),
+        (r"\033[>q".into(), false, "it was killed, and something began that keeps off the whole screen"),
+        (agent.clone(), true, "a third"),
+        (r"\033]7501;state=working:app=zellij\a".into(), false, "zellij, which reports by itself"),
+        (agent.clone(), true, "a fourth"),
+        (r"\033[<9u".into(), false, "what tmux passes on, if it's told to: it has no such keys"),
+        (agent, true, "a fifth"),
+        (r"\033]133;A\a".into(), false, "it was killed, and a shell has a prompt there"),
+    ];
+    let prints = steps.each_ref().map(|(prints, ..)| format!("read -r _; printf '{prints}'")).join("; ");
+    let prints = format!(r"{prints}; read -r _; printf '\033]2;over\a'");
+    let server = Server::start("direct", &sh(&format!("printf ready; {prints}; sleep 60")));
+    let mut older = server.stranger();
+    older.ask(&Request::Hello(DIRECT - 1));
+    older.ask(&Request::Watch);
+    let mut watcher = watcher(&server);
+    let mut window = server.window();
+    window.see("ready");
+    for (prints, wanted, what) in steps {
+        window.type_in("\r");
+        let said = loop {
+            if let Reply::Direct(direct) = watcher.hear().expect("the server is there") {
+                break direct;
+            }
+        };
+        assert_eq!(said, wanted, "{what}: {prints}");
+    }
+    window.type_in("\r");
+    let mut over = false;
+    while !over {
+        match older.hear().expect("the server is there") {
+            Reply::Status(status) => over = status.title == "over",
+            Reply::Alternate(_) => {}
+            other => panic!("{other:?}, which version 7 didn't have"),
         }
     }
 }

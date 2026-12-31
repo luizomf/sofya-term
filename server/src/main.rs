@@ -4,6 +4,7 @@
 
 mod client;
 mod conversation;
+mod direct;
 mod draft;
 mod erases;
 mod fit;

@@ -800,6 +800,7 @@ impl TerminalWindow {
                 self.name(false);
             }
             News::Alternate(alternate) => view.alternate = Some(alternate),
+            News::Direct(direct) => view.direct = direct,
             News::Taken => {
                 view.lose();
                 self.follow();

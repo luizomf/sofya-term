@@ -72,6 +72,8 @@ pub struct View {
     begins: bool,
     /// Whether a program has the alternate screen. None while that isn't known, or if the server is too old to tell.
     pub alternate: Option<bool>,
+    /// An agent has it itself, and not a tmux where it runs. False while that isn't known.
+    pub direct: bool,
     /// When its shell ended while it showed, and the process of that shell.
     left: Option<(Instant, Option<u32>)>,
     /// Another app or host shows it.
@@ -146,6 +148,7 @@ impl View {
             short: None,
             begins: false,
             alternate: None,
+            direct: false,
             left: None,
             taken: false,
             cut: None,
@@ -269,7 +272,7 @@ impl View {
             (self.frame, self.next) = (frame, None);
         }
         (self.link, self.id, self.trouble, self.taken, self.alternate) = (Some(link), id, None, false, None);
-        (self.hears, self.is_mute, self.is_unreached, self.short) = (false, false, false, None);
+        (self.hears, self.is_mute, self.is_unreached, self.short, self.direct) = (false, false, false, None, false);
         (self.owes_selected, self.owes_output, self.after_selected) = (None, None, 0);
         self.finds.set(0);
         self.begins = self.pane.command.is_empty() && list.is_new(self.pane.number);
@@ -624,10 +627,10 @@ impl View {
     }
 
     /// Whether Control B is for the program there. An ssh may only lead to a shell. If it has the alternate screen,
-    /// there's a tmux or an editor on the other side, and nothing here tells which. The client of mosh always has that
-    /// screen.
+    /// there's a tmux or an editor on the other side, and nothing here tells which, unless it's an agent that says how it's
+    /// doing. The client of mosh always has that screen.
     pub fn takes_control_b(&self) -> bool {
-        let is_whole = || self.alternate.unwrap_or_else(|| self.there.is_none());
+        let is_whole = || !self.direct && self.alternate.unwrap_or_else(|| self.there.is_none());
         self.fronts(|program| program != "ssh" || is_whole())
     }
 
@@ -823,6 +826,10 @@ mod tests {
                 view.alternate = alternate;
                 assert_eq!(view.takes_control_b(), own, "{:?}, {alternate:?}", view.status);
             }
+            // An agent at the other end of an ssh.
+            view.direct = true;
+            assert_eq!(view.takes_control_b(), own == always, "{:?}", view.status);
+            view.direct = false;
         }
         view.end(None);
         assert!(!view.takes_control_b(), "it sleeps, and there's no other way out of it");
