@@ -172,9 +172,12 @@ fn step(bytes: &[u8], erase: u8) -> Step {
         [ESC, b'O', last, ..] => Step::Took(3, letter_key(*last).map(plain).into_iter().collect()),
         [ESC, b']' | b'P' | b'_' | b'^' | b'X', rest @ ..] => string(bytes[1], rest),
         [ESC, rest @ ..] => match step(rest, erase) {
-            Step::Took(size, input) => Step::Took(size + 1, input.into_iter().map(with_alt).collect()),
-            Step::Paste(size) => Step::Paste(size + 1),
             Step::Partial => Step::Partial,
+            Step::Took(size, input) if input.iter().any(|input| matches!(input, Input::Key(..) | Input::Text(_))) => {
+                Step::Took(size + 1, input.into_iter().map(with_alt).collect())
+            }
+            // An answer that came right after Escape has no Alt.
+            Step::Took(..) | Step::Paste(_) => one(named("Escape")),
         },
         [byte, ..] if [erase, 0x7f].contains(byte) => one(named("Backspace")),
         [b'\r', ..] => one(named("Enter")),
@@ -628,6 +631,13 @@ mod tests {
             let came = came(bytes);
             assert!(came.iter().all(|input| matches!(input, Input::Answer(_))), "{}: {came:?}", bytes.escape_ascii());
         }
+    }
+
+    #[test]
+    fn an_escape_right_before_an_answer_or_a_paste_is_not_lost() {
+        assert_eq!(came(b"\x1b\x1b[0n"), [named("Escape"), Input::Answer(Answer::Here)]);
+        assert_eq!(came(b"\x1b\x1b[200~x\x1b[201~"), [named("Escape"), Input::Paste("x".into())]);
+        assert!(matches!(came(b"\x1b\x1b[<0;1;1M").as_slice(), [Input::Key(..), Input::Mouse(_)]));
     }
 
     #[test]
