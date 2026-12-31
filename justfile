@@ -70,7 +70,7 @@ messages:
 
 [private]
 test:
-    @cargo test --quiet {{ crates }} --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
+    @cargo test --quiet --no-fail-fast {{ crates }} --locked > target/test.txt 2>&1 || { grep -vE '^(running|\.+|test result: ok|$)' target/test.txt; exit 1; }
 
 # Whoever gets the repository gets every commit of it: no secrets, no paths of someone's home.
 [private]

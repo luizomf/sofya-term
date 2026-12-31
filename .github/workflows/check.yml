@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   workflow_call:
+  workflow_dispatch: # for a branch, on what isn't at hand: gh workflow run check.yml --ref BRANCH
 permissions:
   contents: read
 concurrency:
