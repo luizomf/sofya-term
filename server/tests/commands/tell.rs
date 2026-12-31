@@ -228,3 +228,31 @@ fn what_a_dead_agent_never_read_is_on_no_line_of_a_shell_that_marks_nothing() {
         }
     }
 }
+
+/// Its Enter may come from somebody else, or later.
+#[test]
+fn a_message_with_no_enter_is_on_no_line_either() {
+    for (name, shell) in [("tell-bare", "/bin/zsh"), ("tell-bare-sh", "/bin/sh")] {
+        let home = Home::new(name);
+        let pane = home.open_in(shell, &[], &[]);
+        for wait in [300, 2000] {
+            let _ = fs::remove_file(home.folder.join("process"));
+            begin(&home, pane, DEAF);
+            let mut talk = home.talk(pane);
+            let steps = vec![Step::Paste("touch ran; ".into())];
+            talk.ask(&Request::Tell(Box::new(Typing { steps, patience: None, anyway: false, awaited: false })));
+            thread::sleep(Duration::from_millis(wait));
+            kill_the_agent(&home);
+            thread::sleep(Duration::from_millis(500));
+            home.talk(pane).write(Typing { awaited: false, ..line_of("touch over") });
+            let over = home.folder.join("over");
+            let end = Instant::now() + PATIENCE;
+            while !over.exists() {
+                assert!(Instant::now() < end, "{name}, {wait}");
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!home.folder.join("ran").exists(), "{name}, {wait}: it was left on the line");
+            fs::remove_file(over).unwrap();
+        }
+    }
+}

@@ -571,6 +571,9 @@ impl Session<'_> {
                 }
             }
         }
+        if wrote && self.outgoing.told_by.is_some() {
+            self.outgoing.wait(); // it isn't told before the agent has read it, and until then a shell may get it
+        }
         Ok(())
     }
 
