@@ -45,12 +45,13 @@ don't. The command above avoids this. To open it all the same, with each version
    there for about an hour.
 4. Choose Open Anyway in the box that comes, and type your password.
 
-**The first time that a program in a window talks to another machine at home,** macOS asks to *Allow "sofya-server" to find devices on local
+**The first time that a program in a window talks to another machine at home,** macOS asks to *Allow "Sofya" to find devices on local
 networks*. It's for what you run there, as in any terminal. If you say no, `ssh` and the like fail in your own network with an error that doesn't
 say why. Change it in System Settings, Privacy & Security, Local Network.
 
 After an update macOS may ask again for what you had [allowed](permissions.md). It does after each build that you make yourself, since that
-one has no certificate.
+one has no certificate. The local network has two oddities: macOS asks once more for the shells that stayed open, and from a new one the first
+try may fail with `No route to host`. The next one works.
 
 ## On Linux
 

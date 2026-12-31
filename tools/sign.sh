@@ -53,14 +53,15 @@ while IFS= read -r one; do listed+=("$one"); done < <(security list-keychains -d
 security list-keychains -d user -s ${listed[@]+"${listed[@]}"} "$keychain"
 grep -qi "$root" <<< "$(security find-identity -p codesigning "$keychain")" || die "that key isn't the one of $root"
 
-# The app comes last, since its signature covers the rest.
+# The app comes last, since its signature covers the rest. one-app.sh says why the server has the app's identifier.
 sign() { codesign --force --sign "$root" --keychain "$keychain" --timestamp=none "$@"; }
-sign --identifier $id.sofya-server "$app/Contents/MacOS/sofya-server"
+sign --identifier $id "$app/Contents/MacOS/sofya-server"
 sign --identifier $id "$app"
 
 codesign --verify --deep --strict "$app"
 is() { codesign --verify -R="identifier \"$1\" and certificate root = H\"$root\"" "$2"; }
 is $id "$app"
-is $id.sofya-server "$app/Contents/MacOS/sofya-server"
+is $id "$app/Contents/MacOS/sofya-server"
+"$(dirname "$0")/one-app.sh" "$app"
 grep -qF "certificate root = H\"$root\"" <<< "$(codesign -d -r- "$app" 2> /dev/null)" || die "macOS would tie it to something else"
 echo "signed: $app"

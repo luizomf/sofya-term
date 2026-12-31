@@ -39,6 +39,7 @@ END
 id=io.github.luizomf.sofya-term
 # When it was committed, as in rpm.sh. If two builds have the same number, notifications show the icon of the first.
 when=$(git log -1 --format=%ct 2> /dev/null || date +%s)
+# After an update the open shells run from .Sofya-before.app. Without CFBundleDisplayName macOS calls them by that name.
 cat > $app/Contents/Info.plist <<END
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -48,6 +49,7 @@ cat > $app/Contents/Info.plist <<END
   <key>CFBundleIconFile</key><string>Sofya</string>
   <key>CFBundleIdentifier</key><string>$id</string>
   <key>CFBundleName</key><string>Sofya</string>
+  <key>CFBundleDisplayName</key><string>Sofya</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(cargo pkgid -p sofya | sed 's/.*[#@]//')</string>
   <key>CFBundleVersion</key><string>$when</string>
@@ -66,9 +68,11 @@ if grep -raqF "$HOME" $app; then
 fi
 chmod -R u=rwX,go=rX $app
 # Without a certificate, which is enough for this Mac. sign.sh signs a release. macOS ties what the user allowed to the identifier,
-# so none should change: here the server has the app's, and in a release its own, with `.sofya-server` at the end.
+# so it should never change. The server has the app's, and its UUID: see one-app.sh.
+python3 tools/uuid.py $app/Contents/MacOS/sofya $app/Contents/MacOS/sofya-server
 codesign --force --sign - --identifier $id $app/Contents/MacOS/sofya-server
 codesign --force --sign - $app
+tools/one-app.sh $app
 rm -rf target/Sofya.app
 mv $app target/Sofya.app
 echo "$PWD/target/Sofya.app"
