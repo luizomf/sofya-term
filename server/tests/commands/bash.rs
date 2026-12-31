@@ -108,6 +108,15 @@ fn a_bash_gets_no_line_that_it_would_take_for_its_history() {
     assert!(!talk.capture(Part::Rows([None, None])).contains("two"), "nothing of what was refused got there");
 }
 
+/// Our file would take one of them back, as it does for a bash that only has it from the mode it began in.
+#[test]
+fn a_bash_keeps_the_options_that_its_environment_gives_it() {
+    let Some(bash) = new_bash() else { return };
+    let home = home("bash-options", TWO_LINES);
+    let pane = home.open_in(bash, &[], &[("BASHOPTS", "inherit_errexit".as_ref())]);
+    assert_eq!(home.talk(pane).give("shopt -q inherit_errexit"), Stop::Ended(0));
+}
+
 #[test]
 fn a_bash_that_ran_nothing_says_no_code() {
     let Some(bash) = new_bash() else { return };

@@ -62,8 +62,9 @@ fn instead(shell: Command, name: &str, kept: &str, value: &Path) -> Command {
 /// Whether this bash can be told without changing what its user has.
 fn can_mark(bash: &OsStr) -> bool {
     static IS_NEW: OnceLock<bool> = OnceLock::new();
-    // Our file has it leave POSIX mode, where these say that it stays.
-    let is_posix = ["POSIXLY_CORRECT", "SHELLOPTS"].iter().any(|name| env::var_os(name).is_some());
+    // Our file has it leave POSIX mode, where these say that it stays. And it takes back an option that came with the mode,
+    // which the last one may have asked for.
+    let is_posix = ["POSIXLY_CORRECT", "SHELLOPTS", "BASHOPTS"].iter().any(|name| env::var_os(name).is_some());
     // In that mode it takes no function whose name isn't a plain one, as `BASH_FUNC_my-tool%%`.
     let is_odd = |name: &[u8]| {
         let function = name.strip_prefix(b"BASH_FUNC_").and_then(|name| name.strip_suffix(b"%%"));
