@@ -266,6 +266,30 @@ fn a_shell_that_marks_its_commands_says_when_it_waits() {
     assert!(home.list.end_plain(pane).unwrap() && !home.list.has(pane).unwrap());
 }
 
+/// On a busy machine, what a shell runs before its first prompt may take longer than anybody would guess.
+#[test]
+fn a_shell_that_takes_long_to_start_goes_unless_somebody_gave_it_something() {
+    let home = Home::new("slow");
+    fs::write(home.path.join(".profile"), "touch began; sleep 4.5\n").unwrap();
+    let begin = |name: &str| {
+        let (automatic, folder) = (Some(name.into()), Some(home.path.clone()));
+        let pane = Pane { session: name.into(), automatic, folder, ..Pane::default() };
+        let pane = home.list.add(|_| Ok::<_, Error>(pane)).unwrap();
+        home.start(&pane, &[], "/bin/bash");
+        let window = home.show(pane.number);
+        until(|| home.path.join("began").exists());
+        fs::remove_file(home.path.join("began")).unwrap();
+        (pane.number, window)
+    };
+    let (pane, window) = begin("docs");
+    leave(window);
+    assert!(home.list.close(pane, true, || false).unwrap() && !home.list.has(pane).unwrap());
+    let (pane, window) = begin("docs");
+    say(&window, &Request::Text("echo hello\r".into()));
+    leave(window);
+    assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "it has something to do");
+}
+
 /// The helpers of some prompts run like this.
 #[test]
 fn what_has_no_terminal_keeps_nothing() {

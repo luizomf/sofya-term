@@ -117,7 +117,7 @@ pub fn has(terminal: &Terminal<'_>, text: &str, from: Option<&TrackedGridRef<'st
     } else {
         capture(terminal, &screen, &Printed::default())?.map(|(text, _)| text)
     };
-    Ok(printed.is_some_and(|printed| printed.contains(text)))
+    Ok(printed.map_or(text.is_empty(), |printed| printed.contains(text)))
 }
 
 /// The first and the last cell of the output, up to the cursor if it hasn't ended. None if it's empty.
