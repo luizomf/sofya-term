@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use sofya_panes::{List, Pane, Place};
 use sofya_wire::{
     ALTERNATE, Act, Action, Button, Colors, DIRECT, Frame, Inbox, Key, Matches, Notice, Picture, Pointer, Progress,
@@ -946,13 +946,14 @@ fn a_shell_inside_another_hears_nothing_that_a_program_that_died_asked_for() {
 #[test]
 fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside() {
     let inner = r#"set -m; stty raw -echo; printf "\033[H\033[2Jinner"; read -r _
-        (sleep 1; kill -9 $FIRST; printf gone) &
+        (until [ -e go ]; do sleep 0.05; done; kill -9 $FIRST; printf gone) &
         sh -c 'printf "\033[?1004h\033[H\033[2Jagain "; head -c 3 | tr "\033" E'
         printf "\r\nprompt "; read -r line; set +m; printf %s "$line" | tr "\033" E; sleep 60"#;
     let outer = r#"stty raw -echo; exec 2</dev/tty; set -m
         sh -c 'printf "\033[?1004h\r\nasked"; dd bs=1 count=1 2>/dev/null >&2; kill -STOP $$'
         FIRST=$(jobs -p) sh -c "$INNER"; :"#;
     let server = Server::start_as("reports-outside", &["/bin/sh", "-ic", outer], |server| {
+        at_home(server);
         server.env("INNER", inner);
     });
     let mut window = server.window();
@@ -961,6 +962,7 @@ fn a_shell_inside_another_hears_nothing_though_one_that_asked_before_was_outside
     window.see("inner");
     window.type_in("\n");
     window.see("again");
+    fs::write(server.home.join("go"), "").unwrap();
     window.see("gone");
     thread::sleep(Duration::from_millis(300)); // until the outer shell has noticed
     window.ask(&Request::Focus(false));

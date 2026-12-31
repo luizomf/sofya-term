@@ -1,5 +1,7 @@
 //! How many files the server and its shell may open, and what the server does with none left.
 
+use std::io::{Read as _, Write as _};
+
 use rustix::process::{Resource, getrlimit};
 
 use super::*;
@@ -48,6 +50,22 @@ fn a_server_with_no_files_left_goes_on_with_whoever_it_has_and_rests() {
     window.see("meanwhile");
 
     drop(others);
+    // A Mac ends the connection of one that waits while the server has no files: #39.
+    let is_let_in = || {
+        let Ok(mut one) = UnixStream::connect(&server.place.socket) else { return false };
+        let mut said = vec![];
+        for request in [Request::Hello(*VERSIONS.end()), attach()] {
+            pack(&request, &mut said).unwrap();
+        }
+        // Even to set how long it may wait fails once the connection has ended.
+        one.set_read_timeout(Some(PATIENCE)).is_ok()
+            && one.write_all(&said).is_ok()
+            && one.read(&mut [0]).is_ok_and(|read| read > 0)
+    };
+    let end = Instant::now() + PATIENCE;
+    while !is_let_in() {
+        assert!(cfg!(target_os = "macos") && Instant::now() < end, "nobody comes in any more");
+    }
     let mut late = server.window();
     late.see("meanwhile");
     late.type_in("after\r");

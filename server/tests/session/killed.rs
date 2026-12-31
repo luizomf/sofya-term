@@ -32,6 +32,18 @@ fn follow(screen: &str, words: &[&str]) -> bool {
     words.iter().try_fold(0, next).is_some() && !["editing", "editor"].iter().any(|drawn| screen.contains(drawn))
 }
 
+/// Starts something that lives for a second longer than the program, and says who it is.
+const CHILD: &str = "sh -c 'echo $$ > child; exec sleep 1' &";
+
+fn until_the_child_is_gone(server: &Server) {
+    let end = Instant::now() + PATIENCE;
+    let child = || fs::read_to_string(server.home.join("child")).ok()?.trim().parse().ok().and_then(Pid::from_raw);
+    while child().is_none_or(|child| test_kill_process(child).is_ok()) {
+        assert!(Instant::now() < end, "it's still there");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// A program whose last words come together with those of the shell, while the server is busy and reads a key first.
 /// The shell shows that key and the next four. `after` is what the program does before it ends.
 fn after_last_words(name: &str, first: &str, [last, after]: [&str; 2]) -> (Server, Window) {
@@ -210,10 +222,12 @@ fn the_last_words_of_a_program_stay_above_the_prompt() {
 #[test]
 fn what_a_program_asked_for_as_it_drew_ends_with_it() {
     let last = r"\033[2;5H\033[?1000h\033[?1006h\033[>1u\r\nthe link was cut\r\n";
-    for (name, after, wait) in [("killed-asking", "", 0), ("killed-asking-late", "(exec sleep 1) &", 1500)] {
-        let (_server, mut window) = after_last_words(name, r"\033[?1049h\033[Hfirst editing", [last, after]);
+    for (name, after) in [("killed-asking", ""), ("killed-asking-late", CHILD)] {
+        let (server, mut window) = after_last_words(name, r"\033[?1049h\033[Hfirst editing", [last, after]);
         window.wait(|screen| screen.contains("prompt"), "the prompt");
-        thread::sleep(Duration::from_millis(wait)); // until the child is gone too
+        if !after.is_empty() {
+            until_the_child_is_gone(&server);
+        }
         window.press("Escape", None);
         window.wait(|screen| follow(screen, &["before", "\nthe link was cut\n", "prompt"]), "the reason");
         window.point(2, 2, Act::Press(Button::Left));
@@ -275,17 +289,19 @@ fn a_last_line_as_wide_as_the_window_stays_whole() {
 /// A child may live a moment longer than the program, and the prompt comes before its end.
 #[test]
 fn the_prompt_stays_when_a_child_of_the_program_ends_after_it() {
-    let editor = r#"printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; sleep 1 & kill -9 $$"#;
+    let editor = r#"printf "\033[?1049h\033[>1uediting"; dd bs=1 count=1 2>/dev/null >&2; "#;
+    let editor = format!("{editor}{CHILD} kill -9 $$");
     let script =
         format!("stty raw -echo; exec 2</dev/tty; set -m; printf before; sh -c \"$CHILD\"; {PROMPT}; sleep 60");
     let server = Server::start_as("killed-child", &sh(&script), |server| {
+        at_home(server);
         server.env("CHILD", editor);
     });
     let mut window = server.window();
     window.see("editing");
     window.type_in("q");
     window.see("prompt");
-    thread::sleep(Duration::from_millis(1500));
+    until_the_child_is_gone(&server);
     window.press("Escape", None);
     window.type_in("xxxx");
     window.wait(|screen| follow(screen, &["before", "prompt Exxxx"]), "the same prompt");
