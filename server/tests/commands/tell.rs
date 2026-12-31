@@ -1,0 +1,150 @@
+//! What is meant for an agent goes to an agent or nowhere. The shell that one leaves behind would run it.
+
+use rustix::process::{Pid, Signal, kill_process};
+
+use super::*;
+
+/// Report as an agent does, and say which process they are. One reads nothing, and the other all.
+const DEAF: &str = r"stty raw -echo; printf '\033]7501;state=idle:app=agent\a'; echo $$ > process; exec sleep 60";
+const READS: &str =
+    r"stty raw -echo; printf '\033]7501;state=idle:app=agent\a'; echo $$ > process; exec cat > /dev/null";
+
+fn tell(text: &str) -> Request {
+    Request::Tell(Box::new(Typing { awaited: false, ..line_of(text) }))
+}
+
+fn kill_the_agent(home: &Home) {
+    let end = Instant::now() + PATIENCE;
+    let process = || fs::read_to_string(home.folder.join("process")).ok()?.trim().parse().ok();
+    let agent = loop {
+        if let Some(agent) = process().and_then(Pid::from_raw) {
+            break agent;
+        }
+        assert!(Instant::now() < end, "it never began");
+        thread::sleep(Duration::from_millis(10));
+    };
+    thread::sleep(Duration::from_millis(200)); // until it's the last program of the script
+    kill_process(agent, Signal::KILL).unwrap();
+}
+
+fn begin(home: &Home, pane: u32, script: &str) -> Talk {
+    fs::write(home.folder.join("agent"), script).unwrap();
+    let mut talk = home.talk(pane);
+    assert!(matches!(talk.write(Typing { awaited: false, ..line_of("/bin/sh agent") }), Reply::Typed(_)));
+    talk.ask(&Request::Follow);
+    talk.details("an agent", |details| details.activity == Activity::Stopped(Stop::Idle));
+    talk
+}
+
+fn wait_for_the_shell(home: &Home, pane: u32) {
+    let mut talk = home.talk(pane);
+    talk.ask(&Request::Follow);
+    talk.details("a shell again", |details| {
+        matches!(details.activity, Activity::Untold | Activity::Stopped(Stop::Ended(4)))
+    });
+    home.talk(pane).write(Typing { awaited: false, ..line_of("touch left") });
+    let end = Instant::now() + PATIENCE;
+    while !home.folder.join("left").exists() {
+        assert!(Instant::now() < end, "the shell never came back");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(200)); // until its prompt is there, which this one doesn't tell
+}
+
+/// The second shell doesn't mark its commands, so only the kernel says that the agent is gone. The third is inside
+/// another.
+#[test]
+fn a_shell_never_gets_what_an_agent_was_told() {
+    for (name, shell, inside) in
+        [("tell", "/bin/zsh", ""), ("tell-sh", "/bin/sh", ""), ("tell-in", "/bin/sh", "/bin/sh")]
+    {
+        let home = Home::new(name);
+        let pane = home.open_in(shell, &[], &[]);
+        if !inside.is_empty() {
+            home.talk(pane).write(Typing { awaited: false, ..line_of(inside) });
+        }
+        let mut talk = home.talk(pane);
+        talk.ask(&tell("touch ran"));
+        assert!(matches!(talk.hear(), Reply::Failed(why) if why.contains("--shell")), "{name}: there was none yet");
+        begin(&home, pane, AGENT);
+        talk.ask(&tell("one"));
+        assert!(matches!(talk.hear(), Reply::Typed(_)), "{name}");
+        home.wait_to_see(pane, "answer to one");
+        talk.write(Typing { awaited: false, ..line_of("quit") });
+        // Until the shell reads again, or the next line would lie there unread, which the deaf one leaves so.
+        wait_for_the_shell(&home, pane);
+        begin(&home, pane, DEAF);
+        kill_the_agent(&home);
+        let end = Instant::now() + PATIENCE;
+        // Until the shell has its place, the dead one may still seem to be there, and nobody runs a thing.
+        loop {
+            talk.ask(&tell("touch ran"));
+            match talk.hear() {
+                Reply::Failed(why) if why.contains("--shell") => break,
+                other => assert!(Instant::now() < end, "{name}: {other:?}"),
+            }
+        }
+        // The shell may have read a first letter before the server took the rest away.
+        talk.write(Typing { awaited: false, ..line_of(": ; touch over") });
+        while !home.folder.join("over").exists() {
+            let screen = || home.talk(pane).capture(Part::Rows([None, None]));
+            assert!(Instant::now() < end, "{name}: the shell is not itself again: {}", screen());
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!home.folder.join("ran").exists(), "{name}");
+    }
+}
+
+/// It hangs, and somebody ends it a while later. Whoever told it something may have given up by then.
+#[test]
+fn a_deaf_agent_gets_no_enter_and_its_shell_nothing_at_all() {
+    let home = Home::new("tell-deaf");
+    let pane = home.open(&[]);
+    begin(&home, pane, DEAF);
+    let mut talk = home.talk(pane);
+    talk.ask(&tell("touch ran"));
+    thread::sleep(Duration::from_millis(1500));
+    drop(talk);
+    kill_the_agent(&home);
+    assert_eq!(home.talk(pane).give("touch over"), Stop::Ended(0));
+    assert!(home.folder.join("over").exists() && !home.folder.join("ran").exists());
+    // Somebody's keys don't wait behind that.
+    fs::remove_file(home.folder.join("process")).unwrap();
+    begin(&home, pane, DEAF);
+    let mut talk = home.talk(pane);
+    talk.ask(&tell("touch ran"));
+    thread::sleep(Duration::from_millis(1500));
+    let mut keys = home.talk(pane);
+    let steps = vec![Step::Key(enter())];
+    keys.ask(&Request::Type(Box::new(Typing { steps, patience: None, anyway: true, awaited: false })));
+    assert!(matches!(keys.hear(), Reply::Typed(_)));
+    assert!(matches!(talk.hear(), Reply::Failed(why) if why.contains("doesn't read")));
+}
+
+/// It dies while the text waits for somebody's line there, or with the text read by nobody and the Enter on its way.
+#[test]
+fn an_agent_that_dies_while_it_is_told_leaves_nothing_to_its_shell() {
+    let home = Home::new("tell-late");
+    for has_line in [true, false] {
+        let _ = fs::remove_file(home.folder.join("process"));
+        let pane = home.open(&[]);
+        begin(&home, pane, if has_line { READS } else { DEAF });
+        let mut window = home.talk(pane);
+        if has_line {
+            window.attach(SIZE);
+            window.ask(&Request::Text("mine".into()));
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut talk = home.talk(pane);
+        talk.ask(&tell("touch ran"));
+        if has_line {
+            thread::sleep(Duration::from_millis(300));
+        }
+        kill_the_agent(&home);
+        let said = talk.hear();
+        assert!(matches!(said, Reply::Failed(_)), "{has_line}: {said:?}");
+        assert_eq!(home.talk(pane).give("touch over"), Stop::Ended(0), "{has_line}");
+        assert!(home.folder.join("over").exists() && !home.folder.join("ran").exists(), "{has_line}");
+        assert!(!home.folder.join("rantouch").exists(), "{has_line}: nor was it left on the line");
+    }
+}

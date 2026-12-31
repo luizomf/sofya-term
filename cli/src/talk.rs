@@ -53,6 +53,8 @@ pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), F
 }
 
 pub struct Talk {
+    /// The version of the messages that both speak.
+    pub version: u32,
     stream: UnixStream,
     inbox: Inbox,
 }
@@ -67,7 +69,7 @@ impl Talk {
         let version = version.ok_or_else(|| {
             format!("%{pane} was opened by another version of Sofya, which doesn't know this: it will after it sleeps and wakes")
         })?;
-        let mut talk = Self { stream, inbox: Inbox::default() };
+        let mut talk = Self { version, stream, inbox: Inbox::default() };
         talk.ask(&[Request::Hello(version)])?;
         Ok(talk)
     }

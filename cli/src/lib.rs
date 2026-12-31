@@ -4,6 +4,7 @@
 //! Names and options are tmux's, since those are the ones that people know.
 
 mod attach;
+mod between;
 mod bring;
 mod come;
 mod drive;

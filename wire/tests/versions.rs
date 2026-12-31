@@ -93,6 +93,15 @@ fn what_version_8_added_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version8.bin"));
 }
 
+#[test]
+fn what_version_9_added_keeps_its_bytes() {
+    let steps = vec![Step::Paste("é\n".into())];
+    let typing = Typing { steps, patience: Some(10_000), anyway: false, awaited: true };
+    let mut bytes = vec![];
+    pack(&Request::Tell(Box::new(typing)), &mut bytes).unwrap();
+    assert_eq!(bytes, include_bytes!("version9.bin"));
+}
+
 fn requests_of_commands() -> Vec<Request> {
     let enter = Key {
         code: "Enter".into(),

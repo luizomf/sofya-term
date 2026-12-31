@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
 /// So the bytes of a message never change. A new message goes after the others, in a new version.
-pub const VERSIONS: RangeInclusive<u32> = 1..=8;
+pub const VERSIONS: RangeInclusive<u32> = 1..=9;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -63,6 +63,9 @@ pub const PAST: u32 = 7;
 
 /// The first version with `Reply::Direct`.
 pub const DIRECT: u32 = 8;
+
+/// The first version with `Request::Tell`.
+pub const TELL: u32 = 9;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
@@ -137,6 +140,9 @@ pub enum Request {
     Capture(Capture),
     /// Asks for the `Details` now, and again whenever they change.
     Follow,
+    /// The same as `Type`, for words that only an agent should read: if none is in front when they would go, nothing is
+    /// typed, since a shell would run them.
+    Tell(Box<Typing>),
 }
 
 /// How many screens may be on their way to a window. An ssh in between holds megabytes, and those would be old when

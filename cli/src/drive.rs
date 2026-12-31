@@ -12,7 +12,9 @@ use sofya_panes::{List, Pane, Start, readable};
 use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
-    Done, Failure, SIZE, environment,
+    Done, Failure, SIZE,
+    between::Pair,
+    environment,
     give::{Order, milliseconds},
     is_from_afar,
     keys::key,
@@ -28,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 pub const FOUND: &str = "found";
 /// The long options of `type`. `--host` adds `bytes`, the size of the input, so that the other side knows whether all
 /// of it came.
-const WORDS: [&str; 7] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet=", "bytes="];
+const WORDS: [&str; 8] = ["enter", "no-wait", "anyway", "shell", "timeout=", "text=", "quiet=", "bytes="];
 
 pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("type", arguments, "", "t", &WORDS)?;
@@ -49,19 +51,37 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if waits && from == Some(pane.number) {
         return Err("this window can't be done while it waits for itself: --no-wait only types".to_owned().into());
     }
-    let mut steps = vec![];
-    steps.extend((!text.is_empty()).then(|| Step::Paste(text.clone())));
-    steps.extend(enter.then(|| key("Enter").map(Step::Key)).flatten());
-    if steps.is_empty() {
+    if text.is_empty() && !enter {
         return Err(Failure::Usage("type needs something to type, in its words or in its input".into()));
     }
     let patience =
         (!anyway && !text.is_empty()).then(|| milliseconds(timeout.map_or(PATIENCE, |timeout| timeout.min(PATIENCE))));
+    let late = timeout.map(|timeout| Instant::now() + timeout);
+    let pair = Pair::of(list, from, pane.number);
+    let agent = if given.has_word("shell") {
+        pair.forget();
+        None
+    } else {
+        pair.agent(timeout.map_or(PATIENCE, |timeout| timeout.min(PATIENCE)))?
+    };
+    let mut steps = vec![];
+    steps.extend((!text.is_empty()).then(|| Step::Paste(text.clone())));
+    steps.extend(enter.then(|| key("Enter").map(Step::Key)).flatten());
+    let for_agent = agent.is_some();
     let typing = Typing { steps, patience, anyway, awaited: waits && until.is_none() };
     let then = waits.then(|| until.clone().unwrap_or(Until::Stop));
-    let late = timeout.map(|timeout| Instant::now() + timeout);
-    let mut talk = Order { typing, then, timeout }.give(list, &pane)?;
-    if waits { finish(list, pane.number, &mut talk, until.as_ref(), late) } else { Ok(None) }
+    let mut talk = Order { typing, for_agent, then, timeout }.give(list, &pane)?;
+    if enter && !for_agent {
+        let _ = pair.note_line(&text); // it was typed, and that's what counts
+    }
+    if !waits {
+        return Ok(None);
+    }
+    let how = finish(list, &pair, &mut talk, until.as_ref(), late)?;
+    if how == Some(Stop::Ended(0)) {
+        pair.forget(); // it was told to leave, or was no agent. Whoever only waits can't know what ended
+    }
+    Ok(None)
 }
 
 /// An option after the text would be typed as text, which nobody means.
@@ -161,8 +181,15 @@ pub fn start(list: &List, pane: &Pane, size: Option<[u16; 2]>) -> Result<UnixStr
     Ok(list.start(pane, how)?)
 }
 
-/// Waits until it's done, and prints how that went.
-fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: Option<Instant>) -> Done {
+/// Waits until it's done, and prints how that went. Returns how it stopped, unless it was for a text.
+fn finish(
+    list: &List,
+    pair: &Pair<'_>,
+    talk: &mut Talk,
+    until: Option<&Until>,
+    late: Option<Instant>,
+) -> Result<Option<Stop>, Failure> {
+    let pane = pair.to();
     let mut is_mixed = false;
     let how = match talk.hear(late)? {
         Some(Reply::Waited { how, mixed, .. }) => {
@@ -174,10 +201,13 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
         None => How::Stopped(list.end_of(pane)?.map_or(Stop::Gone, Stop::Ended)),
     };
     let How::Stopped(stop) = how else {
-        return crate::say([FOUND.into()]);
+        return crate::say([FOUND.into()]).map(|_| None);
     };
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());
+    }
+    if !matches!(stop, Stop::Ended(_)) {
+        pair.notice();
     }
     let told = tell(&stop);
     if is_mixed {
@@ -186,7 +216,7 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
     if let Some(Until::Text(text)) = until {
         return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
     }
-    told
+    told.map(|_| Some(stop))
 }
 
 /// Prints how it stopped. It fails unless it went well, so that an `&&` stops there. A program that asks something
@@ -235,8 +265,9 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     if let Err(gone) = keep(list, &pane) {
         return over(pane.number)?.map_or(Err(gone), |stop| tell(&stop));
     }
+    let pair = Pair::of(list, from, pane.number);
     talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
-    finish(list, pane.number, &mut talk, until.as_ref(), late)
+    finish(list, &pair, &mut talk, until.as_ref(), late).map(|_| None)
 }
 
 pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
@@ -256,7 +287,7 @@ pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
     let has_text = steps.iter().any(|step| matches!(step, Step::Text(_)));
     let patience = has_text.then(|| milliseconds(PATIENCE));
     let typing = Typing { steps, patience, anyway: true, awaited: false };
-    Order { typing, then: None, timeout: None }.give(list, &pane).map(|_| None)
+    Order { typing, for_agent: false, then: None, timeout: None }.give(list, &pane).map(|_| None)
 }
 
 pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {

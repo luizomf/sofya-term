@@ -65,6 +65,7 @@ In the code a **pane** is a shell with its server, which people call a window: `
 | `list.lock` | held by the program that changes the list, one at a time |
 | `next` | the number for the next pane |
 | `ended/17` | the exit code of a pane that is gone, for a day |
+| `between/` | what a window knows of another that it works with: `agent-18-20` names the agent of `%20` that `%18` wrote to, and `lock` is for who changes these files |
 | `windows.json` | the app's windows, their tabs, and those that were closed |
 | `windows.unread` | the last `windows.json` that made no sense |
 | `tabs/` | which panes have a tab, a file for each app |

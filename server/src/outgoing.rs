@@ -25,11 +25,17 @@ struct Piece {
     bytes: Vec<u8>,
     /// Goes only after the program has read what went before.
     waits: bool,
+    /// Only an agent may get it, from this client.
+    told_by: Option<u64>,
     then: Option<Given>,
 }
 
 #[derive(Debug, Default)]
-pub struct Outgoing(VecDeque<Piece>);
+pub struct Outgoing {
+    pieces: VecDeque<Piece>,
+    /// Who tells an agent what is added now.
+    pub told_by: Option<u64>,
+}
 
 impl Outgoing {
     pub fn push(&mut self, bytes: &[u8]) {
@@ -38,55 +44,77 @@ impl Outgoing {
         }
         match self.last() {
             Some(piece) => piece.bytes.extend_from_slice(bytes),
-            None => self.0.push_back(Piece { bytes: bytes.into(), ..Piece::default() }),
+            None => self.add(Piece { bytes: bytes.into(), ..Piece::default() }),
         }
     }
 
     pub fn then(&mut self, given: Given) {
         match self.last() {
             Some(piece) => piece.then = Some(given),
-            None => self.0.push_back(Piece { then: Some(given), ..Piece::default() }),
+            None => self.add(Piece { then: Some(given), ..Piece::default() }),
         }
     }
 
     /// What is added next waits until the program has read everything before it.
     pub fn wait(&mut self) {
-        self.0.push_back(Piece { waits: true, ..Piece::default() });
+        self.add(Piece { waits: true, ..Piece::default() });
+    }
+
+    fn add(&mut self, piece: Piece) {
+        self.pieces.push_back(Piece { told_by: self.told_by, ..piece });
     }
 
     fn last(&mut self) -> Option<&mut Piece> {
-        self.0.back_mut().filter(|piece| piece.then.is_none())
+        let told_by = self.told_by;
+        self.pieces.back_mut().filter(|piece| piece.then.is_none() && piece.told_by == told_by)
+    }
+
+    /// Whether an agent is still being told something, and by this client if one is given.
+    pub fn tells(&self, client: Option<u64>) -> bool {
+        self.pieces
+            .iter()
+            .any(|piece| piece.told_by.is_some() && client.is_none_or(|client| piece.told_by == Some(client)))
+    }
+
+    /// Who told an agent what it has yet to read before it gets the rest.
+    pub fn waits_for_an_agent(&self) -> Option<u64> {
+        self.pieces.front().filter(|piece| piece.waits)?.told_by
+    }
+
+    /// Leaves out whatever only an agent may get.
+    pub fn hush(&mut self) {
+        self.pieces.retain(|piece| piece.told_by.is_none());
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.pieces.is_empty()
     }
 
     pub fn waits(&self) -> bool {
-        self.0.front().is_some_and(|piece| piece.waits)
+        self.pieces.front().is_some_and(|piece| piece.waits)
     }
 
     /// The program has read everything, or won't.
     pub fn go_on(&mut self) {
-        if let Some(piece) = self.0.front_mut() {
+        if let Some(piece) = self.pieces.front_mut() {
             piece.waits = false;
         }
     }
 
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.pieces.clear();
     }
 
     /// Writes what `stream` has room for, up to a piece that waits, and returns what happened by that.
     pub fn write(&mut self, stream: &mut impl Write) -> io::Result<Vec<Given>> {
         let mut given = vec![];
-        while let Some(piece) = self.0.front_mut().filter(|piece| !piece.waits) {
+        while let Some(piece) = self.pieces.front_mut().filter(|piece| !piece.waits) {
             write_some(stream, &mut piece.bytes)?;
             if !piece.bytes.is_empty() {
                 break;
             }
             given.extend(mem::take(&mut piece.then));
-            self.0.pop_front();
+            self.pieces.pop_front();
         }
         Ok(given)
     }

@@ -314,6 +314,20 @@ impl Turn {
         self.follow_reports(now);
     }
 
+    /// Whether the shell has never marked anything, so that only the kernel knows when a program ended.
+    pub fn is_unmarked(&self) -> bool {
+        self.stage == Stage::Unmarked
+    }
+
+    /// The program that reported isn't there any more, and nobody says how it ended.
+    pub fn leave(&mut self, now: Instant) {
+        self.reports.clear();
+        self.works = None;
+        self.question = None;
+        self.stop = None;
+        self.since = now;
+    }
+
     pub fn end(&mut self, code: i32, now: Instant) {
         self.reports.clear();
         self.works = None;

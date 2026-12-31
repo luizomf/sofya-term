@@ -101,6 +101,7 @@ In `~/.local/state/sofya`, where only you can enter:
 - your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
   the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);
 - in `files`, what was sent here from another machine, for a week;
+- in `between`, which window wrote to an agent in which other, and that agent's name, for a month. What it wrote isn't there;
 - [what Sofya itself needs](design.md#the-list-of-windows): sockets, locks, and what went wrong in a server.
 
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.

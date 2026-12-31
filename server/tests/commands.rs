@@ -34,6 +34,8 @@ mod killed;
 mod outputs;
 #[path = "commands/reports.rs"]
 mod reports;
+#[path = "commands/tell.rs"]
+mod tell;
 #[path = "commands/way_back.rs"]
 mod way_back;
 

@@ -1,0 +1,222 @@
+//! What a window knows of another that it works with, so that two agents can do without a person between them.
+//!
+//! An agent only learns that another died when it looks. Until then it writes to it as before, and the shell that is left
+//! there would run each word. So a command notes to whom it wrote, and the next one finds out that it's gone.
+//!
+//! These are small files in the folder `between`, named after both windows: `agent-18-20` says that %18 wrote to an
+//! agent in %20. No server knows of them.
+
+use std::{
+    ffi::OsStr,
+    fs::{self, File, TryLockError},
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use sofya_panes::{
+    List, SHELLS,
+    agents::{AGENTS, Agent},
+    make_private, replace,
+};
+use sofya_wire::{Activity, Stop};
+
+use crate::Failure;
+
+const FOLDER: &str = "between";
+/// How the names of the files begin.
+const AGENT: &str = "agent-";
+/// Longer than anybody works at one thing with another. A window's number never comes back, so an old file only takes
+/// room.
+const LONGEST_MEMORY: Duration = Duration::from_hours(24 * 30);
+/// In place of a window, for whoever types outside of Sofya: all of them are one.
+const OUTSIDE: u32 = 0;
+/// Before the name of an agent that was only opened, and hasn't been seen there.
+const OPENED: &str = "opened ";
+/// How long to ask a window how it is, or to wait for another command that changes these files.
+const GLANCE: Duration = Duration::from_millis(500);
+/// How long a shell may take to begin what was typed.
+const FORKING: Duration = Duration::from_secs(1);
+const AGAIN: Duration = Duration::from_millis(50);
+
+pub struct Pair<'a> {
+    pub list: &'a List,
+    pub from: u32,
+    to: u32,
+}
+
+impl<'a> Pair<'a> {
+    pub fn of(list: &'a List, from: Option<u32>, to: u32) -> Self {
+        Self { list, from: from.unwrap_or(OUTSIDE), to }
+    }
+
+    pub const fn to(&self) -> u32 {
+        self.to
+    }
+
+    /// How the agent is that will read what's typed, if there's one, which is noted. Fails if there was one and it's gone:
+    /// then nothing may be typed, nor a window that sleeps wake up for it. One that was just opened gets this long to say
+    /// its first word.
+    pub fn agent(&self, patience: Duration) -> Result<Option<Activity>, Failure> {
+        let known = self.known()?;
+        let began = Instant::now();
+        loop {
+            let (Ok(details), Ok(told)) = (self.list.details(self.to()), self.list.told(self.to())) else {
+                return Ok(known.map(|_| Activity::Untold)); // it hangs, and whoever types there hears of that
+            };
+            if told.is_some() {
+                let _ = self.note(&self.name()); // it's there, and this only matters once it isn't
+                return Ok(told);
+            }
+            let Some(known) = &known else { return Ok(None) };
+            let opened = known.strip_prefix(OPENED);
+            let runs = details.as_ref().and_then(|details| details.at_prompt).map(|at_prompt| !at_prompt);
+            // A shell that marks nothing doesn't say when it began what was typed.
+            let is_beginning = details.is_some()
+                && opened.is_some()
+                && runs.unwrap_or_else(|| began.elapsed() < FORKING || !self.has_shell_in_front());
+            if !is_beginning {
+                return Err(self.gone(opened.unwrap_or(known), details.as_ref().map(|details| &details.activity)));
+            }
+            if began.elapsed() >= patience {
+                return Err(Failure::Other(format!(
+                    "nothing was typed: {} was opened in %{1}, and hasn't said yet that it's ready\n\
+                     wait-window -t %{1} waits until it does, and capture-pane -t %{1} shows what it's at. If something else runs \
+                     there, type --shell types it all the same",
+                    opened.unwrap_or(known),
+                    self.to()
+                )));
+            }
+            thread::sleep(AGAIN);
+        }
+    }
+
+    fn gone(&self, name: &str, activity: Option<&Activity>) -> Failure {
+        let now = match activity {
+            None => "It sleeps, and a new shell would run this".into(),
+            Some(Activity::Stopped(Stop::Ended(code))) => {
+                format!("The last command there ended with {code}, and a shell would run this")
+            }
+            Some(_) => "A shell would run this, or whatever is there now".to_owned(),
+        };
+        Failure::Other(format!(
+            "nothing was typed: {name} isn't in %{0} any more. {now}\n\
+             If it's a command and not a message, type --shell types it there. capture-pane -t %{0} shows what's left",
+            self.to()
+        ))
+    }
+
+    /// Notes that this line was given to a shell, if it opens an agent. That may fail, with nobody to tell whoever
+    /// writes to it next.
+    pub fn note_line(&self, line: &str) -> io::Result<()> {
+        opens(line).map_or(Ok(()), |agent| self.note(&format!("{OPENED}{}", agent.name)))
+    }
+
+    /// Notes that an agent is there, if so. Whoever waited for it to open writes to it next.
+    pub fn notice(&self) {
+        if matches!(self.list.told_within(self.to(), GLANCE), Ok(Some(_))) {
+            let _ = self.note(&self.name()); // the wait went well all the same
+        }
+    }
+
+    /// From now on what's typed there may be for a shell.
+    pub fn forget(&self) {
+        let _ = fs::remove_file(self.file(AGENT)); // at worst, the next text is refused once more
+    }
+
+    /// The name of the agent, for people. Another one may be a script, and then its program is only a shell.
+    fn name(&self) -> String {
+        let programs = self.programs();
+        let agent = programs.iter().find_map(|program| Agent::in_file(program));
+        agent.map_or_else(|| "the agent".into(), |agent| agent.name.into())
+    }
+
+    fn has_shell_in_front(&self) -> bool {
+        // Alpine has all of its small programs in one.
+        let is_shell = |name: &str| name == "busybox" || SHELLS.contains(&name);
+        self.programs().first().is_none_or(|program| is_shell(program.trim_start_matches('-')))
+    }
+
+    fn programs(&self) -> Vec<String> {
+        self.list.status(self.to()).ok().flatten().map_or_default(|status| status.programs)
+    }
+
+    fn file(&self, kind: &str) -> PathBuf {
+        self.folder().join(format!("{kind}{}-{}", self.from, self.to()))
+    }
+
+    fn known(&self) -> io::Result<Option<String>> {
+        read(&self.file(AGENT))
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.list.state().join(FOLDER)
+    }
+
+    /// Until this is dropped, nobody else changes these files. Fails if one that hangs has it.
+    fn turn(&self) -> io::Result<File> {
+        make_private(&self.folder())?;
+        let turn = File::create(self.folder().join("lock"))?;
+        let end = Instant::now() + GLANCE;
+        loop {
+            match turn.try_lock() {
+                Ok(()) => return Ok(turn),
+                Err(TryLockError::WouldBlock) if Instant::now() < end => thread::sleep(Duration::from_millis(1)),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn note(&self, what: &str) -> io::Result<()> {
+        let _turn = self.turn()?;
+        for old in fs::read_dir(self.folder())?.flatten() {
+            if numbers(&old.file_name(), AGENT).is_none() {
+                continue; // a lock, which goes with whoever holds it
+            }
+            let age = old.metadata().and_then(|file| file.modified()).ok().and_then(|then| then.elapsed().ok());
+            if age.is_some_and(|age| age > LONGEST_MEMORY) {
+                let _ = fs::remove_file(old.path()); // or the next one does
+            }
+        }
+        replace(&self.file(AGENT), what.as_bytes())
+    }
+}
+
+fn read(file: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        said => said.map(Some),
+    }
+}
+
+/// The two windows in the name of a file of this kind.
+fn numbers(name: &OsStr, kind: &str) -> Option<(u32, u32)> {
+    let mut numbers = name.to_str()?.strip_prefix(kind)?.split('-').map(str::parse);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+}
+
+/// The agent that a line for a shell opens, alone or after others, as in `cd shop && LANG=C claude`.
+fn opens(line: &str) -> Option<&'static Agent> {
+    let is_before = |word: &&str| word.contains('=') || ["command", "env", "exec", "nohup"].contains(word);
+    let programs =
+        line.split(['&', ';', '|', '\n']).filter_map(|one| one.split_whitespace().find(|word| !is_before(word)));
+    programs.filter_map(|word| word.rsplit('/').next()).find_map(|program| {
+        AGENTS.into_iter().find(|agent| agent.program == program) //
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_opens_an_agent_is_known_however_it_begins() {
+        for line in ["claude", "cd shop && LANG=C claude --model x", "exec /opt/bin/pi", "make; claude"] {
+            assert!(opens(line).is_some(), "{line}");
+        }
+        for line in ["", "echo claude", "ls pi", "A=1", "claudette"] {
+            assert!(opens(line).is_none(), "{line}");
+        }
+    }
+}

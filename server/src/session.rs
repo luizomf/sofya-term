@@ -20,7 +20,7 @@ use std::{
             process::ExitStatusExt,
         },
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime},
@@ -62,7 +62,7 @@ use sofya_wire::{
 
 use crate::{
     Outcome,
-    client::{Client, Errand},
+    client::{Client, Errand, Reader},
     conversation::Talk,
     direct::Direct,
     draft::Draft,
@@ -668,6 +668,8 @@ struct Session<'a> {
     fit: Fit,
     /// The process group of the shell, or of the command that runs instead of one.
     leader: Option<Pid>,
+    /// The group in front when a program last reported how it is, and its first program.
+    reporter: Option<(Pid, Option<PathBuf>)>,
     /// The group in front when something was last printed, and the one before it that is still alive.
     fronts: [Option<Pid>; 2],
     /// Who asked for each of `REPORTS` that is on. The leader isn't noted, and neither is one that nobody can tell any
@@ -785,6 +787,7 @@ impl<'a> Session<'a> {
             held_since: None,
             fit: Fit::default(),
             leader: None,
+            reporter: None,
             fronts: [None; 2],
             askers: [None; REPORTS.len()],
             taken: Taken::default(),
@@ -1054,6 +1057,9 @@ impl<'a> Session<'a> {
         self.own_words();
         self.note_askers()?;
         self.note_taken()?;
+        if self.turn.is_unmarked() {
+            self.miss_the_agent(Instant::now());
+        }
         Ok(true)
     }
 
@@ -1294,15 +1300,10 @@ impl<'a> Session<'a> {
                     client.tell(&Reply::Selected(text))?;
                 }
             }
-            Request::Type(typing) => client.errand = Some(Errand::Type(typing, Instant::now())),
+            Request::Type(typing) => client.errand = Some(Errand::Type(typing, Reader::Any, Instant::now())),
+            Request::Tell(typing) => client.errand = Some(Errand::Type(typing, Reader::Agent, Instant::now())),
             Request::Wait(until) => client.errand = Some(Errand::Wait(until, Instant::now())),
-            Request::Capture(wanted) => {
-                let captured = self.capture(&wanted, client)?;
-                if client.tell(&captured).is_err() {
-                    // Without an answer, whoever asked would wait forever.
-                    client.tell(&Reply::Failed("there's more of it than fits in a message, 64 MB".into()))?;
-                }
-            }
+            Request::Capture(wanted) => self.give_text(&wanted, client)?,
             Request::Follow => client.follows = true,
         }
         Ok(())
@@ -1336,6 +1337,9 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let types = types(key);
+        if who == Giver::Window {
+            self.give_up_on_a_deaf_agent();
+        }
         if types && who == Giver::Window {
             if gives(key, &bytes) && self.talk.is_too_soon(Instant::now()) {
                 return Ok(());
@@ -1365,6 +1369,7 @@ impl<'a> Session<'a> {
 
     fn write_text(&mut self, text: &str, who: Giver) -> Outcome<()> {
         if who == Giver::Window {
+            self.give_up_on_a_deaf_agent();
             self.touch_offer(text.as_bytes());
         }
         self.outgoing.push(text.as_bytes());
@@ -1375,6 +1380,9 @@ impl<'a> Session<'a> {
     /// Writes it as a paste, without control codes. If it has a line break and nobody is `sure`, it writes nothing and
     /// returns false.
     fn paste(&mut self, text: &str, sure: bool, who: Giver) -> Outcome<bool> {
+        if who == Giver::Window {
+            self.give_up_on_a_deaf_agent();
+        }
         let options = paste::Options::new().with_allow_unsafe(sure);
         let mimes = [ClipboardMime::new(b"text/plain")];
         match self.terminal.paste(options, &mimes, |_, out| out.write_all(text.as_bytes())) {

@@ -2,8 +2,9 @@
 
 use std::{
     fs::File,
-    mem,
+    io, mem,
     os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -12,15 +13,18 @@ use rustix::{
     fs::OFlags,
     io::{Errno, ioctl_fionread},
     process::Pid,
-    termios::{LocalModes, tcgetattr, tcgetpgrp},
+    termios::{LocalModes, QueueSelector, tcflush, tcgetattr, tcgetpgrp},
 };
-use sofya_panes::agents::{Agent, Input};
+use sofya_panes::{
+    SHELLS,
+    agents::{Agent, Input},
+};
 use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, Reply, Step, Stop, Typing, Until};
 
 use super::{Effects, Giver, Line, Session, Told};
 use crate::{
     Outcome,
-    client::{Client, Errand},
+    client::{Client, Errand, Reader},
     direct::Direct,
     draft::{self, Draft, Shown},
     erases::Erase,
@@ -34,6 +38,8 @@ use crate::{
 
 /// How long a program may take to read what was typed. After this the Enter goes anyway, since it may never read.
 const READING: Duration = Duration::from_secs(1);
+/// How often to look after that.
+const SELDOM: Duration = Duration::from_millis(100);
 /// After this long without output, a program has shown all that it read. One that never stops printing gets `SHOWING`.
 /// Gemini CLI takes an Enter for one more line of a paste until 40 ms after it, and then until it has drawn again, which
 /// takes longer right after its start or on a busy machine. With 60 ms, two in three first texts stayed in its box there.
@@ -75,6 +81,10 @@ const NOTHING_RAN: &str = "the shell doesn't say that it ran anything for that: 
 const HISTORY: &str = "bash there would take a ! or a ^ of that for something of its history, and run another line or \
                        none: put it between single quotes, or type set +H there first. type --anyway types it as it is";
 const TOO_LATE: &str = "the program there ended before all of it was typed";
+const DEAF: &str = "the agent there doesn't read what's typed, and somebody else typed there meanwhile. It never got the \
+                    message";
+const LEFT: &str = "the agent that was there has left, and a shell would run this. If it's a command and not a message, \
+                    type --shell types it there";
 
 /// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
@@ -107,6 +117,7 @@ impl Session<'_> {
                         let input = Agent::called(&app).and_then(|agent| agent.input);
                         self.draft.program = self.who_reports().zip(input);
                     }
+                    self.reporter = tcgetpgrp(&self.pty).ok().map(|front| (front, first_program(front)));
                     self.direct.report(&app);
                     self.turn.report(report, now);
                     self.hands.follow(&self.turn, now);
@@ -198,6 +209,7 @@ impl Session<'_> {
     /// Writes what the program has room for, up to a piece that waits until the rest was read.
     pub(super) fn write(&mut self) -> Outcome<()> {
         loop {
+            self.keep_from_the_shell();
             let given = match self.outgoing.write(&mut self.pty) {
                 // A Mac gives this error once the program is gone. How it ended comes next, and is told to whoever was
                 // typing.
@@ -224,7 +236,9 @@ impl Session<'_> {
             let waited = now.saturating_duration_since(since);
             let still = now.saturating_duration_since(self.printed.max(read));
             let shown = still >= SHOWN || now.saturating_duration_since(read) >= SHOWING;
-            if waited < READING && !shown {
+            // Lines wait in the terminal for a program that reads those, and one before this may still be there.
+            let is_deaf = is_unread && self.outgoing.waits_for_an_agent().is_some() && !self.gives_lines();
+            if waited < READING && !shown || is_deaf {
                 return Ok(());
             }
             self.waits_since = None;
@@ -258,10 +272,13 @@ impl Session<'_> {
 
     /// Whether something was typed that no program has read. A terminal that gives whole lines only counts those.
     pub(super) fn is_unread(&self) -> bool {
+        self.open_tty().is_ok_and(|tty| ioctl_fionread(&tty).is_ok_and(|unread| unread > 0))
+    }
+
+    /// The side of the program. Opened each time: the terminal would seem in use after its last program is gone.
+    fn open_tty(&self) -> io::Result<File> {
         let flags = i32::try_from((OFlags::NOCTTY | OFlags::NONBLOCK).bits()).unwrap_or(0);
-        // Opened each time: the terminal would seem in use after its last program is gone.
-        let tty = File::options().read(true).custom_flags(flags).open(&self.tty);
-        tty.is_ok_and(|tty| ioctl_fionread(&tty).is_ok_and(|unread| unread > 0))
+        File::options().read(true).custom_flags(flags).open(&self.tty)
     }
 
     /// Whether the program gets whole lines, as one with no prompt of its own does.
@@ -392,8 +409,11 @@ impl Session<'_> {
             let id = client.id;
             let Some(errand) = client.errand.take() else { continue };
             let progress = match errand {
-                Errand::Type(typing, since) => self.try_to_type(typing, since, id, now)?,
-                Errand::Typing => Progress::Going(errand, None),
+                Errand::Type(typing, reader, since) => self.try_to_type(typing, reader, since, id, now)?,
+                Errand::Typing(Reader::Agent) if !self.outgoing.tells(Some(id)) => {
+                    Progress::Done(Reply::Failed(if self.has_agent() { DEAF } else { TOO_LATE }.into()))
+                }
+                Errand::Typing(_) => Progress::Going(errand, None),
                 Errand::Wait(until, next) => {
                     let asked = *client.asked.get_or_insert(self.turn.number);
                     let progress = self.look_for(until, next, asked, now)?;
@@ -420,20 +440,38 @@ impl Session<'_> {
     pub(super) fn wait_for_commands(&self) -> Option<Duration> {
         let back = self.clients.iter().any(|client| client.is_back).then_some(Duration::ZERO);
         let look = self.next_look.map(|next| next.saturating_duration_since(Instant::now()));
-        back.into_iter().chain(look).chain(self.outgoing.waits().then_some(LOOK)).min()
+        // An agent that hangs may never read it.
+        let is_long = self.waits_since.is_some_and(|(since, _)| since.elapsed() >= READING);
+        let read = self.outgoing.waits().then_some(if is_long { SELDOM } else { LOOK });
+        back.into_iter().chain(look).chain(read).min()
     }
 
-    fn try_to_type(&mut self, typing: Box<Typing>, since: Instant, id: u64, now: Instant) -> Outcome<Progress> {
+    fn try_to_type(
+        &mut self,
+        typing: Box<Typing>,
+        reader: Reader,
+        since: Instant,
+        id: u64,
+        now: Instant,
+    ) -> Outcome<Progress> {
+        // Another message for an agent has to wait, unless nobody waits for the one before it any more.
+        let teller = self.outgoing.waits_for_an_agent();
+        if teller.is_some_and(|teller| reader == Reader::Any || !self.clients.iter().any(|client| client.id == teller))
+        {
+            self.give_up_on_a_deaf_agent();
+        }
         if !self.outgoing.is_empty() {
-            return Ok(Progress::Going(Errand::Type(typing, since), None));
+            return Ok(Progress::Going(Errand::Type(typing, reader, since), None));
         }
+        self.miss_the_agent(now);
         if let Some(wait) = self.wait_to_read(now)? {
-            return Ok(Progress::Going(Errand::Type(typing, since), Some(wait)));
+            return Ok(Progress::Going(Errand::Type(typing, reader, since), Some(wait)));
         }
-        if let Some(wait) = self.turn.may_tell(now).filter(|_| typing.awaited) {
-            return Ok(Progress::Going(Errand::Type(typing, since), Some(wait)));
+        if let Some(wait) = self.turn.may_tell(now).filter(|_| typing.awaited && reader == Reader::Any) {
+            return Ok(Progress::Going(Errand::Type(typing, reader, since), Some(wait)));
         }
         let trouble = match () {
+            () if reader == Reader::Agent && !self.has_agent() => Some(LEFT.to_owned()),
             () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
@@ -460,7 +498,7 @@ impl Session<'_> {
             return Ok(if left.is_zero() {
                 Progress::Done(Reply::Held)
             } else {
-                Progress::Going(Errand::Type(typing, since), Some(left.min(wait)))
+                Progress::Going(Errand::Type(typing, reader, since), Some(left.min(wait)))
             });
         }
         if typing.patience.is_some() {
@@ -470,9 +508,18 @@ impl Session<'_> {
         self.withdraw_offer();
         // Only where the shell reads it: text typed ahead may be for the program that runs. A `!` typed by hand is left
         // alone, since its user sees the line and may want zsh to expand it.
-        let mut expands = self.expands && !is_bash && self.is_first(now);
+        let expands = self.expands && !is_bash && self.is_first(now);
+        self.outgoing.told_by = (reader == Reader::Agent).then_some(id);
+        let typed = self.type_all(typing.steps, expands, who);
+        self.outgoing.then(Given::All(id));
+        self.outgoing.told_by = None;
+        typed?;
+        Ok(Progress::Going(Errand::Typing(reader), None))
+    }
+
+    fn type_all(&mut self, steps: Vec<Step>, mut expands: bool, who: Giver) -> Outcome<()> {
         let mut wrote = false;
-        for step in typing.steps {
+        for step in steps {
             if let Step::Paste(text) | Step::Text(text) = &step {
                 self.has_text |= !text.trim().is_empty();
             }
@@ -497,8 +544,69 @@ impl Session<'_> {
                 }
             }
         }
-        self.outgoing.then(Given::All(id));
-        Ok(Progress::Going(Errand::Typing, None))
+        Ok(())
+    }
+
+    /// Whether an agent reads what is typed now. One that was killed took nothing back, and only some shells say that
+    /// a command ended. So this also looks who has the keyboard: the first shell, or one inside it, which only its name
+    /// tells from a tool that the agent runs. An agent may be a script of a shell too, or have taken the place of the
+    /// first one with `exec`, and then it's still what it was when it reported.
+    fn has_agent(&self) -> bool {
+        !self.turn.reports().is_empty() && !tcgetpgrp(&self.pty).is_ok_and(|front| self.is_shell_again(front))
+    }
+
+    fn is_shell_again(&self, front: Pid) -> bool {
+        let is_first = self.turn.runs != Runs::Command && Some(front) == self.leader;
+        let reporter = self.reporter.as_ref().filter(|(group, _)| *group == front);
+        if is_first && reporter.is_none() || sofya_kernel::all_ended(number(front)) {
+            return true;
+        }
+        let program = first_program(front);
+        let is_shell = program.as_ref().is_some_and(|program| {
+            // Alpine has all of its small programs in one.
+            SHELLS.iter().chain(&["busybox"]).any(|shell| program.ends_with(shell))
+        });
+        is_shell && (is_first || reporter.is_none_or(|(_, before)| *before != program))
+    }
+
+    /// Notes that no agent is there any more, if so. A shell that marks its commands says it itself, and how it ended.
+    pub(super) fn miss_the_agent(&mut self, now: Instant) {
+        if self.turn.reports().is_empty() {
+            return;
+        }
+        let front = tcgetpgrp(&self.pty).ok().filter(|front| !sofya_kernel::all_ended(number(*front)));
+        let has_reported = |front| self.reporter.as_ref().is_some_and(|(group, _)| *group == front);
+        if front.is_some_and(|front| !has_reported(front) && self.is_shell_again(front)) {
+            self.turn.leave(now);
+        }
+    }
+
+    /// Drops what an agent was being told if it has ended: the part that it hasn't read, and the rest, the Enter above
+    /// all. The shell is next to read.
+    fn keep_from_the_shell(&mut self) {
+        if self.outgoing.tells(None) && !self.has_agent() {
+            self.hush();
+        }
+    }
+
+    /// Whoever types next would wait for as long as an agent that hangs doesn't read what it was told. Its Enter never
+    /// goes before that, or the shell would have both once somebody ends the agent.
+    pub(super) fn give_up_on_a_deaf_agent(&mut self) {
+        let is_late = self.waits_since.is_some_and(|(since, _)| since.elapsed() >= READING);
+        if is_late && self.outgoing.waits_for_an_agent().is_some() {
+            self.hush();
+        }
+    }
+
+    fn hush(&mut self) {
+        self.outgoing.hush();
+        self.waits_since = None;
+        if self.is_unread()
+            && let Ok(tty) = self.open_tty()
+        {
+            let _ = tcflush(&tty, QueueSelector::IFlush); // the shell may be reading it by now, without the Enter
+        }
+        self.next_look = Some(Instant::now()); // whoever told it has to hear of this
     }
 
     /// Whether what is typed now begins a line that the shell reads.
@@ -573,7 +681,15 @@ impl Session<'_> {
         }
     }
 
-    pub(super) fn capture(&self, wanted: &Capture, client: &Client) -> Outcome<Reply> {
+    pub(super) fn give_text(&self, wanted: &Capture, client: &mut Client) -> Outcome<()> {
+        if client.tell(&self.capture(wanted, client)?).is_err() {
+            // Without an answer, whoever asked would wait forever.
+            client.tell(&Reply::Failed("there's more of it than fits in a message, 64 MB".into()))?;
+        }
+        Ok(())
+    }
+
+    fn capture(&self, wanted: &Capture, client: &Client) -> Outcome<Reply> {
         let found = words::capture(&self.terminal, wanted, &self.output)?;
         let is_empty = found.as_ref().is_some_and(|(text, _)| text.is_empty());
         // The command that asks is itself the last one, and means the one before.
@@ -649,7 +765,7 @@ impl Session<'_> {
         self.outgoing.clear();
         (self.line, self.has_text, self.draft) = (Line::None, false, Draft::default());
         for client in &mut self.clients {
-            if matches!(client.errand, Some(Errand::Typing | Errand::Type(..))) {
+            if matches!(client.errand, Some(Errand::Typing(_) | Errand::Type(..))) {
                 client.answer(&Reply::Failed(TOO_LATE.into()));
             }
         }
@@ -669,4 +785,13 @@ impl Session<'_> {
             client.answer(&Reply::Waited { turn, how: How::Stopped(stop.clone()), mixed: false });
         }
     }
+}
+
+/// The program that a process group began with, if it still runs.
+fn first_program(group: Pid) -> Option<PathBuf> {
+    sofya_kernel::program(number(group))
+}
+
+const fn number(group: Pid) -> u32 {
+    group.as_raw_nonzero().get().unsigned_abs()
 }

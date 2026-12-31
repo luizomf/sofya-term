@@ -7,7 +7,7 @@ use std::{
 };
 
 use sofya_panes::{List, Pane, agents::AGENTS};
-use sofya_wire::{Reply, Request, Typing, Until};
+use sofya_wire::{Reply, Request, TELL, Typing, Until};
 
 use crate::{Failure, drive::wake, is_from_afar, talk::Talk};
 
@@ -22,6 +22,8 @@ const A_LITTLE: Duration = Duration::from_millis(500);
 
 pub struct Order {
     pub typing: Typing,
+    /// Only an agent may get it. A server too old to see to that types it all the same.
+    pub for_agent: bool,
     pub then: Option<Until>,
     pub timeout: Option<Duration>,
 }
@@ -52,7 +54,9 @@ impl Order {
     /// None if somebody had a line there for all that time.
     fn ask(&self, list: &List, pane: &Pane, end: Instant) -> Result<Option<Talk>, Failure> {
         let mut talk = wake(list, pane)?;
-        let mut requests = vec![Request::Type(Box::new(self.typing.clone()))];
+        let typing = Box::new(self.typing.clone());
+        let is_told = self.for_agent && talk.version >= TELL;
+        let mut requests = vec![if is_told { Request::Tell(typing) } else { Request::Type(typing) }];
         requests.extend(self.then.clone().map(Request::Wait));
         talk.ask(&requests)?;
         let patience = Duration::from_millis(self.typing.patience.unwrap_or_default());

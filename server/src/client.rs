@@ -21,13 +21,22 @@ const PIECE: usize = 1 << 16;
 /// wake up once more.
 const ROOM: usize = 1 << 18;
 
+/// Whom a text is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// Whatever has the keyboard.
+    Any,
+    /// An agent, and never the shell that it leaves behind.
+    Agent,
+}
+
 /// A request that takes time. The next one is heard after it.
 #[derive(Debug)]
 pub enum Errand {
     /// To type this, asked at that moment.
-    Type(Box<Typing>, Instant),
+    Type(Box<Typing>, Reader, Instant),
     /// The text is on its way to the program.
-    Typing,
+    Typing(Reader),
     /// To wait for this, and not to check before that moment.
     Wait(Until, Instant),
 }

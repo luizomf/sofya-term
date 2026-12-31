@@ -22,6 +22,7 @@ mod covered;
 mod empty;
 mod exhausted;
 mod far;
+mod gone;
 mod held;
 mod hung;
 mod output;

@@ -254,7 +254,11 @@ impl List {
         self.details_within(pane, PATIENCE)
     }
 
-    pub(crate) fn details_within(&self, pane: u32, patience: Duration) -> io::Result<Option<Details>> {
+    /// The same, for a caller that can't wait long for a server that hangs.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn details_within(&self, pane: u32, patience: Duration) -> io::Result<Option<Details>> {
         if self.version(pane)?.is_none_or(|version| version < COMMANDS) {
             return Ok(None);
         }
@@ -265,6 +269,14 @@ impl List {
     }
 
     /// What a program there says about itself, as agents do. None if none does, and as in `details`.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn told(&self, pane: u32) -> io::Result<Option<Activity>> {
+        self.told_within(pane, PATIENCE)
+    }
+
+    /// The same, for a caller that can't wait long for a server that hangs.
     ///
     ///  # Errors
     ///  As above.
