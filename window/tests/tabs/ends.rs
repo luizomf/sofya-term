@@ -45,12 +45,18 @@ fn quitting_waits_for_no_shell_that_is_still_starting() {
 #[test]
 fn an_app_that_leaves_with_its_last_tab_waits_for_a_shell_that_is_still_starting() {
     let (mut app, first) = open("last");
-    start_slowly(&app, 15);
+    let go = app.folder.join("go");
+    let profile = format!("until [ -e '{}' ]; do sleep 0.1; done\n", go.display());
+    fs::write(app.folder.join("home/.profile"), profile).unwrap();
     app.open_tab();
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.press("18 1", "command");
     app.close_tab();
     app.close_tab();
+    // Not for long: after three seconds it no longer counts as one that is starting.
+    thread::sleep(Duration::from_millis(500));
+    assert!(app.process.try_wait().unwrap().is_none(), "it waits");
+    fs::write(go, "").unwrap();
     app.until_it_left();
     assert_eq!(app.list(), [0; 0], "both went, the one that had yet to get to its prompt too");
 }
