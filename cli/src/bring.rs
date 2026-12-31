@@ -182,7 +182,8 @@ impl There {
 
 /// Looks at the machine at the end of this way, and changes nothing there.
 ///
-/// # Errors When it can't be reached, in words for the user.
+/// # Errors
+/// When it can't be reached, in words for the user.
 pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
     let host = way.last().map_or_default(Hop::host);
     let found = Visit::begin(way, more, &[], false).and_then(|visit| {
@@ -194,7 +195,8 @@ pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
 
 /// Whether this can put Sofya on this machine, which has none that runs.
 ///
-/// # Errors When it can't, in words for the user.
+/// # Errors
+/// When it can't, in words for the user.
 pub fn can_go(there: &There) -> Result<(), String> {
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
     let takes = kits.takes(there, &Why::Asked).map_err(|why| format!("{there}: {why}"))?;
@@ -207,7 +209,8 @@ const NO_KITS: &str = "this copy of Sofya came without the programs for other ma
 /// Puts Sofya at the end of this way, unless it has the same build or a newer one. Returns the machine, and whether
 /// anything was done.
 ///
-/// # Errors When that failed, in words for the user. What was there before is untouched.
+/// # Errors
+/// When that failed, in words for the user. What was there before is untouched.
 pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> Result<(There, bool), String> {
     let host = way.last().map_or_default(Hop::host);
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
@@ -224,7 +227,8 @@ pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> R
 /// Updates a Sofya that was put there by this, over a connection that is open. Windows that run there keep their
 /// server.
 ///
-/// # Errors As `bring`.
+/// # Errors
+/// As `bring`.
 pub fn renew(way: &[Hop], more: &[OsString], first: &[OsString]) -> Result<(), String> {
     // A build that is only being tried updates no other machine.
     if !is_installed() && env::var_os(ELSEWHERE).is_none() || !can_bring() {

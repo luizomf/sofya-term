@@ -173,14 +173,16 @@ fn name_session(list: &List, number: u32, name: &str) -> io::Result<()> {
 /// Hides a window whose user went on to another machine, or shows it again. A hidden one ends with its ssh, since
 /// nobody would see what's left.
 ///
-/// # Errors When the list can't be read or changed.
+/// # Errors
+/// When the list can't be read or changed.
 pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
     if list.cover(number, is_covered)? && is_covered { end_after_ssh(list, number) } else { Ok(()) }
 }
 
 /// Hides it again after a cut connection, unless somebody used it since.
 ///
-/// # Errors As `cover`.
+/// # Errors
+/// As `cover`.
 pub fn cover_again(list: &List, number: u32) -> io::Result<()> {
     if list.cover_again(number)? { end_after_ssh(list, number) } else { Ok(()) }
 }

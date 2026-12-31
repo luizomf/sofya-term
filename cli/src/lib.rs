@@ -785,7 +785,7 @@ fn rename_window(list: &List, arguments: &[OsString]) -> Done {
     if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(format!("%{number} has just ended").into()) }
 }
 
-/// Fails for a window whose file is damaged: the others can be used even if something of them couldn't be read.
+/// Fails if the file of the window couldn't be read. Only one that is damaged is lost: another may be readable later.
 fn check_read(pane: &Pane) -> Result<(), Failure> {
     let number = pane.number;
     match &pane.damage {

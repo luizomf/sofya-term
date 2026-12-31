@@ -126,7 +126,8 @@ impl<'a> Format<'a> {
 
     /// Always in one line, whatever a folder or a title has in it.
     ///
-    /// # Errors When nobody can tell how the window is.
+    /// # Errors
+    /// When nobody can tell how the window is.
     pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> io::Result<String> {
         let is_awake = list.process(pane.number)?.is_some();
         let status = answered(list.status(pane.number))?;
