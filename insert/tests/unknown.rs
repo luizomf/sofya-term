@@ -1,4 +1,4 @@
-//! A view that takes no text, as winit's could be some day, is left alone.
+//! A view that takes no text is left alone. winit's could be one some day.
 #![cfg(target_os = "macos")]
 
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel};
@@ -12,7 +12,7 @@ define_class!(
 
 fn main() {
     let view = Plain::alloc(MainThreadMarker::new().expect("the main thread"));
-    // SAFETY: a view starts like this.
+    // SAFETY: the initializer of a view.
     let view: Retained<Plain> = unsafe { msg_send![view, init] };
     assert!(!sofya_insert::take_text(&view));
     let added = Plain::class().instance_method(sel!(insertText:replacementRange:));

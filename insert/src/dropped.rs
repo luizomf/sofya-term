@@ -1,6 +1,5 @@
-//! What is dragged into a window, or pasted. winit 0.30 takes files alone, by their paths; this takes text and
-//! addresses too, and does with all of it what Ghostty 1.4.0 does in
-//! `NSPasteboard+Extension.swift` and `Ghostty.Shell.swift`.
+//! What is dragged into a window, or pasted. winit 0.30 only takes files, by their paths. This also takes text and
+//! addresses, and handles all of it as Ghostty 1.4.0 does in `NSPasteboard+Extension.swift` and `Ghostty.Shell.swift`.
 //! Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors; MIT, in licenses/ghostty.txt.
 
 use std::{
@@ -36,11 +35,10 @@ pub enum Piece {
 type Tell = Rc<dyn Fn(Vec<Piece>)>;
 
 thread_local! {
-    /// Whom to tell, for each view.
     static TAKERS: RefCell<Vec<(Weak<NSView>, Tell)>> = const { RefCell::new(vec![]) };
 }
 
-/// Calls `tell` with what is dropped on `view`, which winit put in a window. False when that can't be arranged.
+/// Calls `tell` with what is dropped on `view`, which has to be winit's. False if this fails.
 #[must_use]
 pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(Vec<Piece>) + 'static) -> bool {
     static ADDED: OnceLock<bool> = OnceLock::new();
@@ -56,21 +54,22 @@ pub fn take_drops(view: &Retained<NSView>, tell: impl Fn(Vec<Piece>) + 'static) 
     true
 }
 
-/// What the clipboard has for Command V. Empty when nothing in it is a file or text, as when it's a picture.
+/// What Command V pastes. Empty if the clipboard has neither files nor text, as with a picture.
 ///
-/// With a file copied in the Finder comes its name, as text, which leads nowhere: that's the file alone.
+/// A file that was copied in the Finder comes with its name as text. Only the file counts, since the name alone leads
+/// nowhere.
 #[must_use]
 pub fn copied() -> Vec<Piece> {
     contents(&NSPasteboard::generalPasteboard())
 }
 
-/// The picture in the clipboard, as a PNG. None if there's none.
+/// The picture in the clipboard, as a PNG.
 #[must_use]
 pub fn copied_picture() -> Option<Vec<u8>> {
     picture(&NSPasteboard::generalPasteboard())
 }
 
-/// What to type for these: the paths of files as a shell wants them, and any other text as it is.
+/// What to type for these: the paths of files, quoted for a shell, and any other text as it is.
 #[must_use]
 pub fn typed(pieces: &[Piece]) -> String {
     let texts: Vec<_> = pieces
@@ -83,7 +82,7 @@ pub fn typed(pieces: &[Piece]) -> String {
     texts.join(" ")
 }
 
-/// Puts this text in the clipboard, in place of what was there. False when macOS doesn't take it.
+/// False if macOS doesn't take it.
 #[must_use]
 pub fn copy(text: &str) -> bool {
     write(&NSPasteboard::generalPasteboard(), text)
@@ -96,7 +95,7 @@ fn write(board: &NSPasteboard, text: &str) -> bool {
 }
 
 fn types() -> [&'static NSPasteboardType; 2] {
-    // SAFETY: a constant of the system's.
+    // SAFETY: a constant of the system.
     let file = unsafe { NSPasteboardTypeFileURL };
     // SAFETY: as above.
     let text = unsafe { NSPasteboardTypeString };
@@ -106,7 +105,7 @@ fn types() -> [&'static NSPasteboardType; 2] {
 fn add(view: &NSView) -> bool {
     let class = ptr::from_ref(AsRef::<AnyObject>::as_ref(view).class()).cast_mut();
     let enter: extern "C-unwind" fn(&NSView, Sel, &AnyObject) -> NSDragOperation = enter;
-    // SAFETY: a function's address. Whoever calls it gives it the type back, as the text below says.
+    // SAFETY: a function's address. The caller gives it its type back, by the text below.
     let enter: Imp = unsafe { mem::transmute(enter) };
     // SAFETY: the class lives as long as the program. The text is the type of `enter`: it returns
     // an NSUInteger (Q), and takes an object (@), the selector (:) and another object (@).
@@ -122,7 +121,7 @@ fn add(view: &NSView) -> bool {
     entered.as_bool() && performed.as_bool()
 }
 
-/// The system asks only about the types that the view registered for.
+/// No check of the type is needed: the system only asks for those that the view registered.
 const extern "C-unwind" fn enter(_: &NSView, _: Sel, _: &AnyObject) -> NSDragOperation {
     NSDragOperation::Copy // the arrow gets a plus sign
 }
@@ -144,9 +143,9 @@ fn contents(board: &NSPasteboard) -> Vec<Piece> {
     board.pasteboardItems().map_or_default(|items| items.iter().filter_map(|item| content(&item)).collect())
 }
 
-/// What takes a picture by its file knows a PNG, and few know a TIFF, which is all that some apps copy.
+/// Programs that open pictures know PNG, but few know TIFF, which is all that some apps copy.
 fn picture(board: &NSPasteboard) -> Option<Vec<u8>> {
-    // SAFETY: a constant of the system's.
+    // SAFETY: a constant of the system.
     let png = unsafe { NSPasteboardTypePNG };
     if let Some(png) = board.dataForType(png) {
         return Some(png.to_vec());
@@ -161,18 +160,18 @@ fn picture(board: &NSPasteboard) -> Option<Vec<u8>> {
 
 fn content(item: &NSPasteboardItem) -> Option<Piece> {
     let [file, text] = types();
-    // The Finder names a file by a number, and `path` finds where it is.
+    // The Finder gives the number of a file, and `path` turns that into its path.
     let file = item.stringForType(file).and_then(|address| NSURL::URLWithString(&address));
     let path = file.filter(|address| address.isFileURL()).and_then(|address| address.path());
     path.map(|path| Piece::File(path.to_string().into()))
         .or_else(|| item.stringForType(text).map(|text| Piece::Text(text.to_string())))
 }
 
-/// The path as someone would type it, a backslash before each character that means something to a
-/// shell. A path may have a line break, which could run what is on the line, and other control
-/// codes, which a paste leaves out. Then it goes in `$'…'`, where they can be written with letters.
+/// The path as somebody would type it, with a backslash before each character that means something to a shell. A path
+/// may have a line break, which could run the line, or other control codes, which a paste drops. Then it goes in
+/// `$'…'`, where they're written as escapes.
 fn escaped(path: &Path) -> String {
-    let path = path.to_string_lossy(); // what macOS says of a path is always text
+    let path = path.to_string_lossy(); // macOS only has paths that are valid text
     let mut out = String::with_capacity(path.len());
     if path.contains(char::is_control) {
         out.push_str("$'");
@@ -181,7 +180,7 @@ fn escaped(path: &Path) -> String {
                 '\\' | '\'' => out.extend(['\\', character]),
                 character if character.is_control() => {
                     for byte in character.encode_utf8(&mut [0; 4]).bytes() {
-                        let _ = write!(out, "\\{byte:03o}"); // a String takes anything
+                        let _ = write!(out, "\\{byte:03o}"); // writing to a String can't fail
                     }
                 }
                 character => out.push(character),
@@ -216,10 +215,10 @@ mod tests {
 
     use super::*;
 
-    /// The app only uses clipboards on its main thread, and two threads at once make macOS fail now and then.
+    /// The app only uses clipboards on its main thread. If two threads use them at once, macOS sometimes fails.
     static CLIPBOARDS: Mutex<()> = Mutex::new(());
 
-    /// macOS keeps one with a name until somebody lets go of it, and goes through them all each time that any app ends.
+    /// macOS keeps a named clipboard until somebody releases it, and goes through all of them each time any app ends.
     struct Clipboard(Retained<NSPasteboard>);
 
     impl Drop for Clipboard {
@@ -237,15 +236,15 @@ mod tests {
         }
     }
 
-    /// One that no other has. A `pasteboardWithUniqueName` has the time for a name, and whoever asks for one at the same
-    /// instant, in any process, gets the same.
+    /// A clipboard that no other process has. `pasteboardWithUniqueName` makes the name from the time, so two processes
+    /// that ask at the same instant get the same one.
     fn own_clipboard() -> Clipboard {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let name = format!("sofya-insert-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         Clipboard(NSPasteboard::pasteboardWithName(&NSString::from_str(&name)))
     }
 
-    /// A clipboard of its own, with what each item is, and the text for it.
+    /// What is typed for a clipboard with these items, each with its types and texts.
     fn pasted(items: &[&[(&NSPasteboardType, &str)]]) -> Option<String> {
         let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
         let board = own_clipboard();
@@ -275,12 +274,13 @@ mod tests {
         assert_eq!(pasted(&[&[(&NSString::from_str("public.png"), "a picture")]]), None);
     }
 
-    /// Any page can have its reader copy or drag that, and in a tab of another machine the file would go there.
+    /// A page could make its reader copy or drag such a text, and in a tab of another machine the file would be sent
+    /// there.
     #[test]
     fn a_text_that_reads_as_the_address_of_a_file_is_a_text() {
         let [_, text] = types();
         let address = "file:///x/secret";
-        // SAFETY: a constant of the system's.
+        // SAFETY: a constant of the system.
         let url = unsafe { NSPasteboardTypeURL };
         assert_eq!(pasted(&[&[(text, address)]]).as_deref(), Some(address));
         assert_eq!(pasted(&[&[(url, address), (text, address)]]).as_deref(), Some(address));
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn a_picture_is_a_png_whatever_the_app_that_copied_it_knows() {
         const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
-        // One gray pixel, which is all that a TIFF needs to say.
+        // A TIFF with a single gray pixel.
         let mut tiff = b"II*\0\x08\0\0\0\x08\0".to_vec();
         for (tag, kind, value) in [
             (256_u16, 3_u16, 1_u32),
@@ -319,7 +319,7 @@ mod tests {
         tiff.extend([0, 0, 0, 0, 0x80]);
         let _turn = CLIPBOARDS.lock().unwrap_or_else(PoisonError::into_inner);
         let board = own_clipboard();
-        // SAFETY: constants of the system's.
+        // SAFETY: constants of the system.
         let [png, other] = unsafe { [NSPasteboardTypePNG, NSPasteboardTypeTIFF] };
         board.clearContents();
         assert!(board.setData_forType(Some(&NSData::with_bytes(&tiff)), other));

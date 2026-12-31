@@ -1,5 +1,4 @@
-//! What a window of winit reports when the system gives it text, when keys do, and when something
-//! is dropped on it.
+//! What a window of winit reports when the system gives it text, when keys do, and when something is dropped on it.
 #![cfg(target_os = "macos")]
 
 use std::{
@@ -23,18 +22,17 @@ use winit::{
     window::{Window, WindowId},
 };
 
-/// Each has a person's marks, a joiner, or a pair of letters that make a flag.
+/// Emoji with several code points: a skin tone or gender, a joiner, or the two letters of a flag.
 const PICKED: [&str; 9] =
     ["🔪", "👬", "👭", "👫", "🙆\u{200d}♀️", "🦹\u{200d}♀️", "👨\u{200d}👩\u{200d}👧\u{200d}👦", "👩🏽\u{200d}💻", "🇧🇷"];
 
 #[derive(Default)]
 struct App {
     window: Option<Window>,
-    /// The text that was reported, and the keys, in brackets.
+    /// The reported text, with the keys in brackets.
     heard: String,
-    /// The window has another scale, and its new size should be next.
+    /// The scale of the window has changed, and its new size should come next.
     rescaled: bool,
-    /// What was dropped.
     dropped: Rc<RefCell<Vec<String>>>,
     end: Option<Instant>,
 }
@@ -88,7 +86,7 @@ fn view() -> Retained<NSView> {
     app.windows().firstObject().and_then(|window| window.contentView()).expect("winit's view")
 }
 
-/// As the system does with what was picked from its list.
+/// As the system does with an emoji from its list.
 fn insert(view: &NSView, text: &str) {
     let nowhere = NSRange::new(NSNotFound.cast_unsigned(), 0);
     // SAFETY: a method of any view that takes text.
@@ -96,7 +94,7 @@ fn insert(view: &NSView, text: &str) {
 }
 
 define_class!(
-    /// As much of a drag as is asked about.
+    /// The part of a drag that is asked about.
     #[unsafe(super(NSObject))]
     #[ivars = Retained<NSPasteboard>]
     struct Drag;
@@ -109,12 +107,12 @@ define_class!(
     }
 );
 
-/// Files, text, both at once, and what is neither.
+/// Drops files, text, both at once, and something that is neither.
 fn drop_all(view: &NSView) {
-    // SAFETY: constants of the system's.
+    // SAFETY: constants of the system.
     let (file, text) = unsafe { (NSPasteboardTypeFileURL, NSPasteboardTypeString) };
     let named = |path: &str| NSURL::fileURLWithPath(&NSString::from_str(path)).absoluteString().expect("an address");
-    // The Finder gives the number of a file, which has to be there.
+    // The Finder gives the number of a file, which has to exist.
     let real = env::temp_dir().canonicalize().expect("a folder").join(format!("sofya drop {}", std::process::id()));
     fs::write(&real, "").expect("a file");
     let number = NSURL::fileURLWithPath(&NSString::from_str(real.to_str().expect("a plain path")));
@@ -129,7 +127,8 @@ fn drop_all(view: &NSView) {
 }
 
 fn drop(view: &NSView, items: &[(&NSString, &NSString)], taken: bool) {
-    // One called unique has the time for a name, and another process may ask for it at the same instant.
+    // Not `pasteboardWithUniqueName`, whose name comes from the time: another process may ask for it at the same
+    // instant.
     let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&format!("sofya-typing-{}", std::process::id())));
     board.clearContents();
     let items: Vec<_> = items
@@ -142,15 +141,15 @@ fn drop(view: &NSView, items: &[(&NSString, &NSString)], taken: bool) {
         .collect();
     assert!(board.writeObjects(&NSArray::from_retained_slice(&items)));
     let drag = Drag::alloc().set_ivars(board);
-    // SAFETY: an NSObject starts like this.
+    // SAFETY: the initializer of NSObject.
     let drag: Retained<Drag> = unsafe { msg_send![super(drag), init] };
-    // SAFETY: what a view answers when something is over it.
+    // SAFETY: a method of a view that takes drops, with a drag.
     let how: NSDragOperation = unsafe { msg_send![view, draggingEntered: &*drag] };
     assert_eq!(how, NSDragOperation::Copy);
-    // SAFETY: and when it's dropped there.
+    // SAFETY: the same.
     let took: bool = unsafe { msg_send![view, performDragOperation: &*drag] };
-    // Or macOS keeps it, and goes through all of them each time that an app ends.
-    // SAFETY: it takes nothing, and returns nothing.
+    // Otherwise macOS keeps it, and goes through all of them each time any app ends. SAFETY: it takes nothing, and
+    // returns nothing.
     let () = unsafe { msg_send![drag.ivars(), releaseGlobally] };
     assert_eq!(took, taken);
 }

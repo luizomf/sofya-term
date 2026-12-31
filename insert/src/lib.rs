@@ -1,10 +1,9 @@
-//! What reaches a window with no key: `take_drops` is for what is dragged into it, `copied` for what
-//! is pasted, and `take_text` for what the system types. And `copy`, for the way back.
+//! What gets into a window without a key: `take_drops` is for what is dragged into it, `copied` for what is pasted, and
+//! `take_text` for what the system types. And `copy`, for the way back.
 //!
-//! An emoji picked from the system's list, or words said aloud, reach an app as text that no key
-//! typed. winit 0.30 drops it: it takes only what an input method was composing. So this has the
-//! text composed first, all at once, and winit reports it as it does the rest, with an
-//! `Ime::Commit`. winit 0.31 does so by itself, and this can go.
+//! An emoji from the system's list, or dictated text, reaches an app as text that no key typed. winit 0.30 drops that,
+//! since it only takes what an input method was composing. So this has the text composed first, all at once, and winit
+//! reports it as usual, with an `Ime::Commit`. winit 0.31 does this by itself, and then this can go.
 #![cfg(target_os = "macos")]
 
 mod dropped;
@@ -23,16 +22,15 @@ pub use dropped::{Piece, copied, copied_picture, copy, take_drops, typed};
 
 type Insert = unsafe extern "C-unwind" fn(&NSView, Sel, &AnyObject, NSRange);
 
-/// What winit does with text. None if it's not there to be found.
+/// winit's own method for text. None if it wasn't found.
 static INSERT: OnceLock<Option<Insert>> = OnceLock::new();
 
 thread_local! {
-    /// The text that comes now is a key's, and winit reports the key.
+    /// The text that comes now is from a key, which winit reports by itself.
     static TYPING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Lets every window take text that comes with no key. `view` is what winit put in one of them. False when
-/// that can't be arranged.
+/// Lets all windows take text that comes without a key. `view` is winit's, from any of them. False if this fails.
 #[must_use]
 pub fn take_text(view: &NSView) -> bool {
     INSERT.get_or_init(|| replace(view)).is_some()
@@ -40,16 +38,16 @@ pub fn take_text(view: &NSView) -> bool {
 
 fn replace(view: &NSView) -> Option<Insert> {
     let class = AsRef::<AnyObject>::as_ref(view).class();
-    class.instance_method(sel!(insertText:replacementRange:))?; // or there's nothing to add to
+    class.instance_method(sel!(insertText:replacementRange:))?; // without it there's nothing to replace
     let class = ptr::from_ref(class).cast_mut();
     let watch: extern "C-unwind" fn(&NSView, Sel, &AnyObject) = watch;
-    // SAFETY: a function's address. Whoever calls it gives it the type back, as the text below says.
+    // SAFETY: a function's address. The caller gives it its type back, by the text below.
     let watch: Imp = unsafe { mem::transmute(watch) };
     // SAFETY: the class lives as long as the program. The text is the type of `watch`: it returns
     // nothing (v), and takes an object (@), the selector (:) and another object (@).
     let watched = unsafe { ffi::class_addMethod(class, sel!(interpretKeyEvents:), watch, c"v@:@".as_ptr()) };
     if !watched.as_bool() {
-        return None; // winit has one of its own now, and this one doesn't know it
+        return None; // this version of winit has its own, which isn't known here
     }
     let insert: extern "C-unwind" fn(&NSView, Sel, &AnyObject, NSRange) = insert;
     // SAFETY: as above.
@@ -59,15 +57,14 @@ fn replace(view: &NSView) -> Option<Insert> {
         let types = c"v@:@{_NSRange=QQ}".as_ptr();
         ffi::class_replaceMethod(class, sel!(insertText:replacementRange:), insert, types)
     };
-    // SAFETY: that's the type of this method, in winit as in any view that takes text.
+    // SAFETY: the type of this method in any view that takes text, winit's included.
     old.map(|old| unsafe { mem::transmute::<Imp, Insert>(old) })
 }
 
-/// winit asks this of its view for each key. The system answers with calls to the view, and one of
-/// them may be to `insert`.
+/// winit calls this on its view for each key. The system answers by calling the view, and that may include `insert`.
 extern "C-unwind" fn watch(view: &NSView, _: Sel, events: &AnyObject) {
     let before = TYPING.replace(true);
-    // SAFETY: the system's own, which the class had before, with what it was given.
+    // SAFETY: the method of the superclass, which the view had before, with the same argument.
     let () = unsafe { msg_send![super(view, NSView::class()), interpretKeyEvents: events] };
     TYPING.set(before);
 }
@@ -77,16 +74,16 @@ extern "C-unwind" fn insert(view: &NSView, selector: Sel, text: &AnyObject, plac
     if !TYPING.get() {
         compose(view, text);
     }
-    // SAFETY: what it was called with.
+    // SAFETY: the arguments of this call.
     unsafe { insert(view, selector, text, place) };
     if !TYPING.get() {
-        // Or winit takes the next key for the end of a composition, and drops it.
+        // Otherwise winit takes the next key for the end of a composition, and drops it.
         compose(view, ns_string!(""));
     }
 }
 
-/// Has the system forget an accent that waits for its letter, or whatever else is being composed: the next key begins
-/// anew. winit says so with an empty `Ime::Preedit`.
+/// Has the system drop an accent that waits for its letter, or whatever else is being composed. winit reports that as
+/// an empty `Ime::Preedit`.
 pub fn stop_composing(view: &NSView) {
     // SAFETY: a method of any view that takes text. winit's passes it on to the system.
     let () = unsafe { msg_send![view, unmarkText] };
@@ -94,7 +91,7 @@ pub fn stop_composing(view: &NSView) {
 
 fn compose(view: &NSView, text: &AnyObject) {
     let nowhere = NSRange::new(NSNotFound.cast_unsigned(), 0);
-    // SAFETY: winit's view has this method, which is how an input method shows what it composes.
+    // SAFETY: winit's view has this method, by which an input method shows what it composes.
     let () =
         unsafe { msg_send![view, setMarkedText: text, selectedRange: NSRange::new(0, 0), replacementRange: nowhere] };
 }
