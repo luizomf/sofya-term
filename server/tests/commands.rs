@@ -512,8 +512,8 @@ fn who_types_in_a_program_that_ends_meanwhile_is_told() {
     assert_eq!(talk.stop(), Stop::Ended(3));
 }
 
-/// Some agents take an Enter that comes within 40 ms of a paste for one more line of it. This one is slow to read, and
-/// counts from then on.
+/// Some agents take an Enter that comes soon after a paste for one more line of it. This one is slow to read, and counts
+/// from then on.
 #[test]
 fn an_enter_comes_well_after_the_text_was_read() {
     const TIMES: &str = r#"
@@ -544,7 +544,7 @@ sleep 60
         })
         .collect();
     times.sort_unstable();
-    assert!(times[1] > 40, "{times:?}, and a busy machine only holds one of them up");
+    assert!(times[1] > 80, "{times:?}, and a busy machine only holds one of them up");
 }
 
 #[test]

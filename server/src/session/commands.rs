@@ -34,8 +34,9 @@ use crate::{
 /// How long a program may take to read what was typed. After this the Enter goes anyway, since it may never read.
 const READING: Duration = Duration::from_secs(1);
 /// After this long without output, a program has shown all that it read. One that never stops printing gets `SHOWING`.
-/// Gemini CLI takes an Enter that comes within 40 ms of a paste for one more line of it.
-const SHOWN: Duration = Duration::from_millis(60);
+/// Gemini CLI takes an Enter for one more line of a paste until 40 ms after it, and then until it has drawn again, which
+/// takes longer right after its start or on a busy machine. With 60 ms, two in three first texts stayed in its box there.
+const SHOWN: Duration = Duration::from_millis(100);
 const SHOWING: Duration = Duration::from_millis(150);
 const LOOK: Duration = Duration::from_millis(4);
 /// Between two searches for a text in what was printed, and between two `Details`.
