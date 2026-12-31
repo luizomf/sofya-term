@@ -135,7 +135,7 @@ const OTHERS: [&str; 25] = [
 ];
 
 /// Between the end of a shell and that of its pane. When a Mac is turned off, the shell and the server end some
-/// milliseconds apart, or more if it's busy. Nobody sees this wait.
+/// milliseconds apart, or more if it's busy. A tab stays for this long only if its shell ended without a key.
 const GRACE: Duration = Duration::from_secs(3);
 /// A key pressed this shortly before the shell ended may have ended it.
 const JUST_NOW: Duration = Duration::from_secs(2);
@@ -145,8 +145,8 @@ const PAUSE: Duration = Duration::from_millis(100);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 /// Runs until the shell ends or the command goes well, and the pane leaves the list. An error means that it was ended
-/// from outside, or never began: then the pane stays in the list, asleep. With a size it starts without waiting for a
-/// window.
+/// from outside, or never began: then the pane stays in the list, asleep. It also does, without an error, if no window
+/// comes. With a size it starts without waiting for one.
 pub fn run(listener: &UnixListener, command: &[OsString], size: Option<[u16; 2]>, kept: &mut Kept) -> Outcome<()> {
     let mut clients = vec![];
     let comes = size.is_none();

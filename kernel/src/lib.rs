@@ -44,8 +44,8 @@ pub fn hear_signals() {
 
 /// Closes the files that whoever started this process left open for it, except for the standard three.
 ///
-/// Such a pipe would stay open for as long as this process and its children live, and so would whoever waits for its
-/// end. Call this first of all, while every open file is still somebody else's.
+/// Such a pipe would stay open for as long as this process and its children live, and whoever waits for its end would
+/// wait that long. Call this first of all, while every open file is still somebody else's.
 pub fn close_inherited() {
     let Ok(open) = fs::read_dir("/dev/fd") else { return };
     let open: Vec<RawFd> = open.filter_map(|file| file.ok()?.file_name().to_str()?.parse().ok()).collect();

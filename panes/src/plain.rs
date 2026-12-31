@@ -2,8 +2,8 @@
 //! it. A session is plain while it has one window, and neither of the two has a name that somebody gave.
 //!
 //! If a plain session is closed while its shell only waits, it leaves the list, as a tab of any terminal does. Apart
-//! from this and `List::end_after_ssh`, Sofya ends no shell that nobody named. So if anything is uncertain, it stays:
-//! at worst its user finds a shell too many.
+//! from this and `List::end_after_ssh`, Sofya only ends a shell that a window has shown when somebody says so. So if
+//! anything is uncertain, it stays: at worst its user finds a shell too many.
 //!
 //! Three facts decide whether it may go: no app has a tab with it (`may_end`), no window shows it, and its shell waits
 //! with nothing to do (`waits`). A clock only limits how long to check again while one of them is about to change

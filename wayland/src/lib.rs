@@ -48,7 +48,8 @@ use wayland_protocols_plasma::server_decoration_palette::client::{
     org_kde_kwin_server_decoration_palette_manager::OrgKdeKwinServerDecorationPaletteManager,
 };
 
-/// How long another program may take to send what it offers. Meanwhile the window that asked doesn't react.
+/// How long another program may take to send what it offers. The thread that asked waits, so a window has another one
+/// ask.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The same for a picture, which may only be made when somebody asks for it.
 const PATIENCE_FOR_PICTURE: Duration = Duration::from_secs(2);
