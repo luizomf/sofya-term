@@ -42,3 +42,10 @@ jobs:
       - run: brew install --quiet just zig
       - run: just setup
       - run: just check
+        timeout-minutes: 40
+      # What the tests said is in a file until all of them are through, and one that hangs would be cut with no word.
+      - name: What still ran, if that took too long
+        if: failure()
+        run: |
+          ps -xo pid,ppid,etime,args | tail -n 80 | cut -c 1-200
+          tail -n 60 target/test.txt || true # another part of the check may have failed before
