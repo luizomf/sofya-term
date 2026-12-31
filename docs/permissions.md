@@ -5,7 +5,7 @@ runs as you can already do almost anything as you, and a terminal makes that eas
 
 - [What macOS asks](#what-macos-asks)
 - [Typing in other windows](#typing-in-other-windows)
-- [What stays on the disk](#what-stays-on-the-disk)
+- [What stays on the disk](#what-stays-on-the-disk), and [what goes out](#what-goes-out)
 - [Less safe than in Ghostty](#less-safe-than-in-ghostty)
 - [Sofya on another machine](#sofya-on-another-machine), [tabs](#a-tab-of-another-machine),
   [clipboard](#what-another-machine-copies), [files](#files-for-another-machine) and [pages](#pages-of-another-machine) of another machine
@@ -73,6 +73,20 @@ In `~/.local/state/sofya`, where only you can enter:
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.
 
 Before you press Enter on the line that brings Claude Code back, look at it: a sandbox or a variable that limited it from outside isn't in it.
+
+## What goes out
+
+**Sofya sends nothing to anybody.** It has no telemetry, no account and no check for updates: a new version is for you to
+[get](install.md). The app and its servers talk by sockets in the folder above. What does leave this computer, or may:
+
+- **Your `ssh`, to the machines that you name.** Sofya starts the one of your system, with your own `~/.ssh/config`. It also goes back by itself, at
+  each start and when the network returns, to [a machine that has a tab](#a-tab-of-another-machine).
+- **A link that you open** goes to your browser. For [a page of another machine](#pages-of-another-machine) Sofya also opens a port that only
+  this computer can reach. It opens no other.
+- **What you run.** An agent, a `git push` or a prompt that looks for updates does here what it does in any terminal, and Sofya doesn't limit it.
+
+Building Sofya is another matter: that downloads its libraries, and the source of the emulator. The code that does it isn't in what you install.
+`just check` fails if one of the usual libraries for the network gets into the app.
 
 ## Less safe than in Ghostty
 

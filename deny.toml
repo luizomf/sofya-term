@@ -14,7 +14,21 @@ wildcards = "deny"
 allow-wildcard-paths = true
 multiple-versions = "allow" # they come from wgpu and winit, and not much can be done here
 # `wayland` gets the surfaces of winit as pointers, which only mean something to the same version of this crate.
-deny = [{ crate = "wayland-backend", deny-multiple-versions = true }]
+deny = [
+  { crate = "wayland-backend", deny-multiple-versions = true },
+  # Sofya sends nothing to anybody: see "What goes out" in docs/permissions.md. These are what crates that talk to the network are
+  # made of. Only a build script has some, for a download, and none of that is shipped.
+  { crate = "curl-sys" },
+  { crate = "http", wrappers = ["ureq-proto"] },
+  { crate = "httparse", wrappers = ["ureq-proto"] },
+  { crate = "minreq" },
+  { crate = "mio" },
+  { crate = "native-tls" },
+  { crate = "openssl-sys" },
+  { crate = "rustls", wrappers = ["ureq"] },
+  { crate = "socket2" },
+  { crate = "ureq", wrappers = ["libghostty-vt-sys"] },
+]
 
 [sources]
 unknown-registry = "deny"

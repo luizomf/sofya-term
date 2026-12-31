@@ -79,6 +79,9 @@ uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 
 ## Install
 
+Sofya sends nothing to anybody: no telemetry, no account, no check for updates. It only reaches other machines by your own `ssh`, and only those
+that you name. [What goes out](docs/permissions.md#what-goes-out) has the details.
+
 If there's a [release](https://github.com/luizomf/sofya-term/releases) by now, [install that](docs/install.md). Building it takes a few
 minutes. On a Mac (macOS 13 or newer) you need [Rust](https://rustup.rs), [Homebrew](https://brew.sh)
 and Xcode's command line tools (`xcode-select --install`). Then:
