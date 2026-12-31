@@ -19,7 +19,7 @@ use crate::{
     is_from_afar,
     keys::key,
     options::Given,
-    own, parse, parse_with,
+    owed, own, parse, parse_with,
     talk::Talk,
     unsaid, window,
 };
@@ -89,7 +89,11 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if enter && !for_agent {
         let _ = pair.note_line(&text); // it was typed, and that's what counts
     }
-    if is_message && !enter {
+    if enter {
+        let sends = pair.send() || is_message;
+        account(&pair, agent.filter(|_| sends).as_ref());
+    } else if is_message {
+        pair.begin();
         eprintln!(
             "sofya: that's typed and not sent yet: send-keys -t %{} Enter sends it, as --enter does",
             pane.number
@@ -112,6 +116,15 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
 fn is_command(text: &str) -> bool {
     let rest = text.strip_prefix('/');
     rest.is_some_and(|rest| !rest.split_whitespace().next().unwrap_or_default().contains('/'))
+}
+
+/// Notes who owes whom an answer now, for a message with how the agent was that got it. It was typed, so an error here
+/// must not have anybody type it again.
+fn account(pair: &Pair<'_>, message_to: Option<&Activity>) {
+    let _ = pair.answer();
+    if let Some(how) = message_to {
+        let _ = owed::owe(pair, !matches!(how, Activity::Stopped(_)));
+    }
 }
 
 /// Whether an agent is there that takes what's typed for a message, and not for an answer to what it asks.
@@ -247,6 +260,7 @@ fn finish(
     let How::Stopped(stop) = how else {
         return crate::say([FOUND.into()]).map(|_| None);
     };
+    pair.settle();
     if stop == Stop::Gone {
         return Err(format!("%{pane} is gone: its shell ended").into());
     }
@@ -288,8 +302,11 @@ pub fn describe(stop: &Stop) -> String {
 }
 
 pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
-    let given = parse_with("wait-window", arguments, "", "t", &["timeout=", "text=", "quiet="])?;
+    let given = parse_with("wait-window", arguments, "", "t", &["timeout=", "text=", "quiet=", owed::APART])?;
     crate::check_alone("wait-window", &given)?;
+    if let Some(from) = given.word("apart").map_err(Failure::Usage)? {
+        return owed::watch(list, from, given.text('t').map_err(Failure::Usage)?);
+    }
     let until = until(&given)?;
     let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
     // A window whose command went well is off the list already. Then the question is how it ended.
@@ -331,11 +348,22 @@ pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {
             None => steps.push(Step::Text(word.into())),
         }
     }
-    let (pane, _) = other(list, &given, "send-keys")?;
+    let (pane, from) = other(list, &given, "send-keys")?;
     let has_text = steps.iter().any(|step| matches!(step, Step::Text(_)));
     let patience = has_text.then(|| milliseconds(PATIENCE));
+    let has_enter = steps.iter().any(|step| matches!(step, Step::Key(key) if key.code == "Enter"));
+    let pair = Pair::of(list, from, pane.number);
+    // Some write with `type` and send it with this. An Enter may also only choose something.
+    let text = steps.iter().find_map(|step| if let Step::Text(text) = step { Some(text) } else { None });
+    let sends = has_enter && from.is_some() && (pair.send() || text.is_some_and(|text| !is_command(text)));
+    let agent = if sends { list.told(pane.number).ok().flatten() } else { None };
+    let is_message = is_heard(agent.as_ref()) && pair.is_from_an_agent();
     let typing = Typing { steps, patience, anyway: true, awaited: false };
-    Order { typing, for_agent: false, then: None, timeout: None }.give(list, &pane).map(|_| None)
+    Order { typing, for_agent: false, then: None, timeout: None }.give(list, &pane)?;
+    if has_enter {
+        account(&pair, agent.filter(|_| is_message).as_ref());
+    }
+    Ok(None)
 }
 
 pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {

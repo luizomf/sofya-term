@@ -224,6 +224,14 @@ Commands such as `/clear`, and answers to what it asks, go as they are. `--untag
 waits until the other is done, that one can't wait for it in turn, or both would do so for good. Sofya sees it among the windows of this computer, also
 with others in between: the second one's message is typed, and its command fails at once with 1 and says why.
 
+**If the other one stops and says nothing to you, Sofya does.** Once an agent that you wrote to has been still for 10 seconds without a word to you,
+one line comes as your next message: `[from Sofya, not from your user] The agent in %20 ended its turn and wrote nothing to you`, or that it asks
+something, stopped with an error or is gone. If you wrote while it worked and got fewer answers than you sent messages, the line says that it may
+not have answered the last one. Look at its window and decide. An answer counts as a message too, so whoever wrote last hears it at the end
+of a good conversation as well, and has nothing to do then. You aren't told of one that you waited for or closed yourself, nor of one that waits for
+another agent in turn. If two only answer that, with no real work in between, it comes later each time, but one that asks or is gone is told of at once. Sofya can't tell you once your own window sleeps or your
+program ended, or if the other agent is on another machine.
+
 **If that agent is gone,** closed, killed or never opened, only its shell is left, and it would run what you write as a command. So once you've
 written to an agent, waited for it or opened it, `type` types nothing there when it isn't, and fails with 1. That goes for the shells of this
 computer: Sofya can't see that an agent died at the other end of an `ssh` or in a container. Look at what happened, and open it again or tell whoever counts on

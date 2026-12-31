@@ -53,7 +53,11 @@ impl Order {
 
     /// None if somebody had a line there for all that time.
     fn ask(&self, list: &List, pane: &Pane, end: Instant) -> Result<Option<Talk>, Failure> {
-        let mut talk = wake(list, pane)?;
+        self.ask_over(wake(list, pane)?, pane.number, end)
+    }
+
+    /// The same for a window that is awake, over this.
+    pub fn ask_over(&self, mut talk: Talk, pane: u32, end: Instant) -> Result<Option<Talk>, Failure> {
         let typing = Box::new(self.typing.clone());
         let is_told = self.for_agent && talk.version >= TELL;
         let mut requests = vec![if is_told { Request::Tell(typing) } else { Request::Type(typing) }];
@@ -64,7 +68,7 @@ impl Order {
         let mut reply = talk.hear(Some(end.min(slow)));
         if slow < end && matches!(reply, Err(Failure::Late)) {
             if tells() {
-                eprintln!("sofya: waiting for %{} to read all of it. Control C stops the wait", pane.number);
+                eprintln!("sofya: waiting for %{pane} to read all of it. Control C stops the wait");
             }
             reply = talk.hear(Some(end));
         }
@@ -74,7 +78,7 @@ impl Order {
             Ok(Some(Reply::Failed(why))) => Err(why.into()),
             Ok(Some(_)) => Err("its server answered something else".to_owned().into()),
             Ok(None) => Err("it ended before that was typed".to_owned().into()),
-            Err(Failure::Late) => Err(Failure::Unread(self.unread(pane.number))),
+            Err(Failure::Late) => Err(Failure::Unread(self.unread(pane))),
             Err(failure) => Err(failure),
         }
     }

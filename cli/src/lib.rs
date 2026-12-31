@@ -16,6 +16,7 @@ mod help;
 mod keys;
 mod options;
 mod orders;
+mod owed;
 mod relay;
 mod respawn;
 mod talk;
@@ -28,6 +29,7 @@ use std::{
     process::ExitCode,
 };
 
+use between::Pair;
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
 use drive::{capture_pane, send_keys, type_in, wait_window};
@@ -825,6 +827,7 @@ fn kill_session(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-session", arguments, "", "t")?;
     let panes = list.read()?;
     for pane in session(&panes, &target(list, &panes, &given)?.session) {
+        settle(list, &panes, pane.number);
         list.kill(pane.number)?;
     }
     Ok(None)
@@ -832,7 +835,10 @@ fn kill_session(list: &List, arguments: &[OsString]) -> Done {
 
 fn kill_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("kill-window", arguments, "", "t")?;
-    list.kill(window(list, &list.read_all()?, &given, 't')?.number)?;
+    let panes = list.read_all()?;
+    let pane = window(list, &panes, &given, 't')?.number;
+    settle(list, &panes, pane);
+    list.kill(pane)?;
     Ok(None)
 }
 
@@ -857,8 +863,16 @@ fn swap_window(list: &List, arguments: &[OsString]) -> Done {
 
 fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("sleep-window", arguments, "", "t")?;
-    list.sleep(window(list, &list.read_all()?, &given, 't')?.number)?;
+    let panes = list.read_all()?;
+    let pane = window(list, &panes, &given, 't')?.number;
+    settle(list, &panes, pane);
+    list.sleep(pane)?;
     Ok(None)
+}
+
+/// Whoever ends a window needn't hear that it's gone.
+fn settle(list: &List, panes: &[Pane], ended: u32) {
+    Pair::of(list, own(list, panes).ok().map(|own| own.number), ended).settle();
 }
 
 /// Without `-t`, the session that was used last, other than the one where this was typed. Sessions that nobody used

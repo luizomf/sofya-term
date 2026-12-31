@@ -61,7 +61,8 @@ could open the same socket by itself, or change the files that your shell reads.
   that it may run without asking, `sofya type`, `send-keys` and `new-window` are as good as any command. `wait-window`, `list-windows` and
   `capture-pane` only look, though a screen may show a secret.
 - **Who wrote a message is only what the sender says.** `sofya type` tells an agent when [another agent](agents.md#give-work-to-another-agent) writes
-  to it, so that it doesn't take that for your word. A program that wants to can leave it out, or write another.
+  to it, so that it doesn't take that for your word. A program that wants to can leave it out, or write another. The same goes for what begins with
+  `[from Sofya`. What Sofya writes there never has the words of the other program, since those may come from a page that it read.
 - **A sandbox has to keep `~/.local/state/sofya` out.** A program that reaches the sockets there is outside of it.
 - **`sofya --host` opens no door.** Your `ssh` gets into the other machine, or it doesn't. Whoever gets in there as you could already type in the
   windows there.
@@ -103,7 +104,8 @@ In `~/.local/state/sofya`, where only you can enter:
 - your tabs, and the other machines that you went to, with the name, the folder and the command of each window there, and the names of
   the programs in it. [How to have Sofya forget them](using.md#when-something-looks-wrong);
 - in `files`, what was sent here from another machine, for a week;
-- in `between`, which window wrote to an agent in which other, and that agent's name, for a month. What it wrote isn't there;
+- in `between`, which window wrote to an agent in which other, that agent's name and whether an answer is due, for a month. What it wrote
+  isn't there;
 - [what Sofya itself needs](design.md#the-list-of-windows): sockets, locks, and what went wrong in a server.
 
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.

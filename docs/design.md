@@ -65,7 +65,7 @@ In the code a **pane** is a shell with its server, which people call a window: `
 | `list.lock` | held by the program that changes the list, one at a time |
 | `next` | the number for the next pane |
 | `ended/17` | the exit code of a pane that is gone, for a day |
-| `between/` | what a window knows of another that it works with: `agent-18-20` names the agent of `%20` that `%18` wrote to, `waits-18-20-4711` is the lock of a process that waits, and `lock` is for who changes these files |
+| `between/` | what a window knows of another that it works with: `agent-18-20` names the agent of `%20` that `%18` wrote to, `owed-18-20` says that `%18` has to hear how that one stopped, `told-18-20` how often one of them did, and `begun-18-20` that `%18` typed a message there with no Enter yet. `waits-18-20-4711` and `watch-18-20` are locks of a process that waits and of one that watches, and `lock` is for who changes these files |
 | `windows.json` | the app's windows, their tabs, and those that were closed |
 | `windows.unread` | the last `windows.json` that made no sense |
 | `tabs/` | which panes have a tab, a file for each app |
@@ -78,6 +78,11 @@ A copy outside an Applications folder uses `sofya-dev` instead, and `SOFYA_STATE
 
 **Asleep** is a pane whose server isn't there. Nothing has to write that down, so a crash, a restart and `Ctrl+B` `x` all end in the
 same place. Each change is a whole new file in the place of the old one, and a power cut leaves one of the two.
+
+**Whoever gave an agent work hears how it stopped, and no agent has to remember that.** The message itself starts a small process, which watches the
+other window and types one line where the message came from (`cli/src/owed.rs`). It's no part of a server, so it works with the servers of
+older windows. The price: it's gone after a restart of the computer, and so are the agents. What it types means nothing to a shell, since a server from
+before this may still take one for the agent that was there.
 
 **Not being able to look is no answer.** A pane is gone when its file is gone, and asleep when nobody holds its lock. Any other failure,
 such as no files left to open, leaves it as it was, and Sofya tries again. A file that makes no sense is *damaged*, and stays until

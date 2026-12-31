@@ -4,7 +4,8 @@
 //! there would run each word. So a command notes to whom it wrote, and the next one finds out that it's gone.
 //!
 //! These are small files in the folder `between`, named after both windows: `agent-18-20` says that %18 wrote to an
-//! agent in %20, and `waits-18-20-4711` that process 4711 waits there until %20 is done. No server knows of them.
+//! agent in %20, `waits-18-20-4711` that process 4711 waits there until %20 is done, and `owed-18-20` that the agent in
+//! %18 has to hear how the one in %20 stopped, which `watch-18-20` sees to (`owed.rs`). No server knows of them.
 
 use std::{
     collections::HashSet,
@@ -29,6 +30,10 @@ const FOLDER: &str = "between";
 /// How the names of the files begin.
 const AGENT: &str = "agent-";
 const WAITS: &str = "waits-";
+const OWED: &str = "owed-";
+const WATCH: &str = "watch-";
+const TOLD: &str = "told-";
+const BEGUN: &str = "begun-";
 /// Longer than anybody works at one thing with another. A window's number never comes back, so an old file only takes
 /// room.
 const LONGEST_MEMORY: Duration = Duration::from_hours(24 * 30);
@@ -41,6 +46,18 @@ const GLANCE: Duration = Duration::from_millis(500);
 /// How long a shell may take to begin what was typed.
 const FORKING: Duration = Duration::from_secs(1);
 const AGAIN: Duration = Duration::from_millis(50);
+
+/// What an agent that wrote to another has to hear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Debt {
+    /// Goes up with each message. None once nothing is owed.
+    pub message: Option<u32>,
+    /// How many answers may still come. Each word of the other one takes one away. An agent that gets a message while it
+    /// works on another answers both, or only the first, and nobody can tell which.
+    pub missing: u32,
+    /// The other one has written since that message.
+    pub wrote: bool,
+}
 
 pub struct Pair<'a> {
     pub list: &'a List,
@@ -118,6 +135,137 @@ impl<'a> Pair<'a> {
     /// Whether an agent typed this. If its window doesn't say, it's safer to think so.
     pub fn is_from_an_agent(&self) -> bool {
         self.from != OUTSIDE && !matches!(self.list.told_within(self.from, GLANCE), Ok(None))
+    }
+
+    /// Notes that a message was typed there, and that only an Enter sends it.
+    pub fn begin(&self) {
+        let _ = self.turn().and_then(|_turn| File::create(self.file(BEGUN))); // or nobody hears how that one stopped
+    }
+
+    /// Whether an Enter now sends such a message.
+    pub fn send(&self) -> bool {
+        fs::remove_file(self.file(BEGUN)).is_ok()
+    }
+
+    /// Notes that whoever typed this has to hear how the other one stopped. Returns whether somebody has to begin to
+    /// watch for that. `works` tells whether the other one was at something when this came.
+    pub fn owe(&self, works: bool) -> io::Result<bool> {
+        let _turn = self.turn()?;
+        let last = self.debt()?.unwrap_or_default();
+        let message = last.message.map_or(1, |last| last.wrapping_add(1).max(1));
+        let missing = if works { last.missing.saturating_add(1) } else { 1 };
+        self.set_debt(Debt { message: Some(message), missing, wrote: false })?;
+        Ok(self.watch()?.is_some())
+    }
+
+    /// Notes that whoever typed this has written to the other one, which may have been waiting to hear from it.
+    pub fn answer(&self) -> io::Result<()> {
+        if self.from == OUTSIDE || !self.back().file(OWED).exists() {
+            return Ok(());
+        }
+        let _turn = self.turn()?;
+        let back = self.back();
+        let less = |debt: Debt| Debt { missing: debt.missing.saturating_sub(1), wrote: true, ..debt };
+        back.debt()?.map_or(Ok(()), |debt| back.set_debt(less(debt)))
+    }
+
+    const fn back(&self) -> Self {
+        Self { list: self.list, from: self.to, to: self.from }
+    }
+
+    /// Whoever typed this knows how the other one stopped.
+    pub fn settle(&self) {
+        let _ = fs::remove_file(self.file(OWED)); // at worst, it hears it twice
+    }
+
+    /// Notes that nothing is owed for this message any more. It's another matter if one came since. This only deletes,
+    /// so that it also works on a full disk.
+    pub fn close(&self, message: u32) -> io::Result<()> {
+        let _turn = self.turn()?;
+        if self.debt()?.is_some_and(|debt| debt.message == Some(message)) {
+            fs::remove_file(self.file(OWED))?;
+        }
+        Ok(())
+    }
+
+    pub fn debt(&self) -> io::Result<Option<Debt>> {
+        let Some(said) = read(&self.file(OWED))? else { return Ok(None) };
+        let numbers: Vec<u32> = said.split(' ').filter_map(|number| number.parse().ok()).collect();
+        let &[message, missing, wrote] = numbers.as_slice() else { return Ok(None) };
+        Ok(Some(Debt { message: Some(message).filter(|message| *message > 0), missing, wrote: wrote > 0 }))
+    }
+
+    fn set_debt(&self, debt: Debt) -> io::Result<()> {
+        let said = format!("{} {} {}", debt.message.unwrap_or(0), debt.missing, u32::from(debt.wrote));
+        replace(&self.file(OWED), said.as_bytes())
+    }
+
+    /// How often one of the two was told of the other since there was real work. Two that only answer that would go on
+    /// all night, each of them in turn.
+    pub fn times_told(&self) -> u32 {
+        read(&self.told_file()).ok().flatten().and_then(|times| times.parse().ok()).unwrap_or(0)
+    }
+
+    pub fn set_times_told(&self, times: u32) -> io::Result<()> {
+        let _turn = self.turn()?;
+        replace(&self.told_file(), times.to_string().as_bytes())
+    }
+
+    /// One for both ways.
+    fn told_file(&self) -> PathBuf {
+        if self.from < self.to { self.file(TOLD) } else { self.back().file(TOLD) }
+    }
+
+    /// The right to watch for this pair. None if somebody does. Only in a `turn`.
+    fn watch(&self) -> io::Result<Option<File>> {
+        let watch = File::create(self.file(WATCH))?;
+        match watch.try_lock() {
+            Ok(()) => Ok(Some(watch)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    pub fn begin_to_watch(&self) -> io::Result<Option<File>> {
+        let _turn = self.turn()?;
+        self.watch()
+    }
+
+    /// Whether nothing is owed any more. Then that right is free again, and whoever watched has to leave. A message may
+    /// come at any moment, and whoever sends it counts on the one who watches.
+    pub fn is_over(&self) -> io::Result<bool> {
+        if !self.folder().exists() {
+            return Ok(true);
+        }
+        let _turn = self.turn()?;
+        let is_over = self.debt()?.is_none_or(|debt| debt.message.is_none());
+        if is_over {
+            forgive(fs::remove_file(self.file(WATCH)))?;
+        }
+        Ok(is_over)
+    }
+
+    /// Whether the other one gave work to agents that it has to hear of, and whether one of those is busy, maybe with
+    /// what others do for it in turn.
+    pub fn is_expecting(&self) -> io::Result<(bool, bool)> {
+        let mut debts = vec![];
+        for file in fs::read_dir(self.folder())?.flatten() {
+            let Some((from, to)) = numbers(&file.file_name(), OWED) else { continue };
+            let debt = Pair { list: self.list, from, to }.debt()?;
+            debts.extend(debt.filter(|debt| debt.message.is_some()).map(|_| (from, to)));
+        }
+        let mut seen = HashSet::from([self.from, self.to]);
+        let mut next = vec![self.to];
+        let mut is_busy = false;
+        while let Some(pane) = next.pop() {
+            for (_, to) in debts.iter().filter(|(from, _)| *from == pane) {
+                if seen.insert(*to) {
+                    is_busy |= self.is_working(*to);
+                    next.push(*to);
+                }
+            }
+        }
+        Ok((seen.len() > 2, is_busy))
     }
 
     /// Notes that this line was given to a shell, if it opens an agent. That may fail, with nobody to tell whoever
@@ -202,6 +350,11 @@ impl<'a> Pair<'a> {
         self.list.details_within(pane, GLANCE).is_ok_and(|details| details.is_some_and(works))
     }
 
+    /// Whether an agent there works. One that asks something doesn't, since that may take until tomorrow.
+    fn is_working(&self, pane: u32) -> bool {
+        matches!(self.list.told_within(pane, GLANCE), Ok(Some(Activity::Working | Activity::Untold)) | Err(_))
+    }
+
     /// Who waits for whom now. One that crashed let go of its file, which is removed.
     fn waits(&self) -> io::Result<Vec<(u32, u32)>> {
         let mut all = vec![];
@@ -238,7 +391,11 @@ impl<'a> Pair<'a> {
     fn note(&self, what: &str) -> io::Result<()> {
         let _turn = self.turn()?;
         for old in fs::read_dir(self.folder())?.flatten() {
-            if numbers(&old.file_name(), AGENT).is_none() {
+            let is_a = |kind| numbers(&old.file_name(), kind).is_some();
+            if is_a(WATCH) && File::open(old.path()).is_ok_and(|watch| watch.try_lock().is_ok()) {
+                let _ = fs::remove_file(old.path()); // whoever held it was killed
+            }
+            if ![AGENT, OWED, TOLD, BEGUN].into_iter().any(is_a) {
                 continue; // a lock, which goes with whoever holds it
             }
             let age = old.metadata().and_then(|file| file.modified()).ok().and_then(|then| then.elapsed().ok());
@@ -301,5 +458,43 @@ mod tests {
         for line in ["", "echo claude", "ls pi", "A=1", "claudette"] {
             assert!(opens(line).is_none(), "{line}");
         }
+    }
+
+    #[test]
+    fn what_is_owed_for_one_message_says_nothing_of_the_next() {
+        let folder = std::env::temp_dir().join(format!("sofya-owed-{}", process::id()));
+        make_private(&folder).unwrap();
+        let list = List::at(&folder).unwrap();
+        let (pair, back) = (Pair::of(&list, Some(1), 2), Pair::of(&list, Some(2), 1));
+        let owed = || pair.debt().unwrap().map(|debt| (debt.message.unwrap(), debt.missing, debt.wrote));
+        assert!(pair.owe(false).unwrap(), "nobody watches yet");
+        let first = owed().unwrap().0;
+        back.answer().unwrap();
+        assert_eq!(owed(), Some((first, 0, true)));
+        // Two while it works, and one word back.
+        pair.owe(false).unwrap();
+        pair.owe(true).unwrap();
+        let newest = owed().unwrap().0;
+        pair.close(first).unwrap();
+        assert_eq!(owed(), Some((newest, 2, false)));
+        back.answer().unwrap();
+        assert_eq!(owed(), Some((newest, 1, true)));
+        back.answer().unwrap();
+        back.answer().unwrap();
+        assert_eq!(owed(), Some((newest, 0, true)));
+        // It had ended its turn, so nothing of before counts.
+        pair.owe(true).unwrap();
+        pair.owe(false).unwrap();
+        assert_eq!(owed().unwrap().1, 1);
+        assert!(!pair.is_over().unwrap());
+        // Both have the same count.
+        pair.set_times_told(3).unwrap();
+        assert_eq!(back.times_told(), 3);
+        // Somebody deletes all of it.
+        fs::remove_dir_all(folder.join(FOLDER)).unwrap();
+        assert!(pair.is_over().unwrap());
+        back.owe(false).unwrap();
+        assert!(pair.is_over().unwrap(), "the folder is back, without its files");
+        fs::remove_dir_all(folder).unwrap();
     }
 }
