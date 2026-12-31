@@ -27,7 +27,7 @@ const OF_THE_LOGIN: [&str; 2] = ["SSH_AUTH_SOCK", "TMPDIR"];
 /// How the names of the jobs begin. Then come the process that made it, and how many it had made before.
 const NAME: &str = "sofya-start-";
 
-/// A job of `launchd`. It's removed with its files when its server runs.
+/// A job of `launchd`. It's removed with its files once its server runs, or is given up.
 pub struct Job {
     label: String,
     /// The command goes through a pipe: it may contain secrets, and those must not stay on the disk.

@@ -461,8 +461,8 @@ impl List {
         Ok(true)
     }
 
-    /// Writes down the conversation that somebody has there now. Its server also does this when it ends, unless it's of
-    /// an older version.
+    /// Writes down the conversation that somebody has there now. Its server also does this all the time, unless
+    /// it's of an older version.
     pub fn keep_conversation(&self, number: u32) -> io::Result<()> {
         let shell = self.shell(number)?;
         let front = shell.and_then(sofya_kernel::foreground);

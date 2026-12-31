@@ -3,7 +3,7 @@
 # in base64, and SOFYA_KEY_PASSWORD, in plain letters and digits.
 #
 # macOS ties what a user allowed to the app's identifier and certificate. Without a certificate it uses the hash of the build, so each
-# new build asks for everything again. Apple doesn't know this certificate, so macOS still warns when the app is first opened.
+# new build asks for everything again. Apple doesn't know this certificate, so macOS still blocks an app that a browser downloaded.
 #
 # tools/sign.sh new FILE.p12 makes another certificate, with the password in SOFYA_KEY_PASSWORD, and prints the value of `root`
 # below. After that, macOS asks every user again.

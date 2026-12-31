@@ -8,8 +8,8 @@
 # To try a build there with your own home: tools/fence.sh PROGRAM ARGUMENTS. Then those folders only refuse.
 set -euo pipefail
 kill='(with send-signal SIGKILL)'
-# What launchd starts is outside the sandbox. So tests can't run launchctl, and Sofya starts the server itself. A few tests are about
-# launchd and may, since what they start isn't in this folder, which may be on the Desktop.
+# What launchd starts is outside any sandbox, so it refuses requests from inside one, and Sofya starts the server itself.
+# launchctl may leave the sandbox, for a few tests about launchd: what they start isn't in this folder, which may be on the Desktop.
 launchctl='(literal "/bin/launchctl")'
 is_test=yes
 case $1 in
