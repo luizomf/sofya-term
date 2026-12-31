@@ -1,4 +1,4 @@
-//! Where Sofya was just installed: there's no session, and nothing for `-t` to name.
+//! Commands on a machine where Sofya was just installed, with no session yet.
 
 use super::*;
 
@@ -16,7 +16,7 @@ fn with_no_session_yet_it_says_how_to_begin_one_and_that_works() {
     assert_eq!(home.run(&["new-session", "-dP", "-F", "#{pane_id}", "sleep 20"]).unwrap(), "%1");
 }
 
-/// It's the first command of whoever tries what the README has for agents.
+/// The README has agents begin with this command.
 #[test]
 fn a_new_window_begins_a_session_when_there_is_none() {
     let home = Home::new("empty-window");
@@ -31,12 +31,12 @@ fn a_new_window_begins_a_session_when_there_is_none() {
     assert_eq!(home.panes()[1].session, "home", "and one typed in a window is beside it");
 }
 
-/// The window of an ssh whose tab went on by another way: `ls` doesn't show it, and nobody should add to it.
+/// It's covered: its tab went on to another machine. `ls` doesn't show it, and nothing should be added to it.
 #[test]
 fn a_window_that_nobody_sees_is_no_session_to_add_to() {
     let home = Home::new("empty-covered");
     home.run(&["new-session", "-d"]).unwrap();
-    // As one of a tab.
+    // As the app makes one for a tab.
     home.list.edit(1, |pane| (pane.kept, pane.automatic) = (false, Some(pane.session.clone()))).unwrap();
     assert!(home.list.cover(1, true).unwrap());
     assert_eq!(home.run(&["ls"]).unwrap(), "");

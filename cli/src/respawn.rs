@@ -1,7 +1,8 @@
-//! `respawn-window`: another shell in the same window, which keeps its number, its name, its folder and its tab. That's how one
-//! that is open gets the server of a new build.
+//! `respawn-window`: a new shell in the same window, which keeps its number, its name, its folder and its tab. That's
+//! also how an open window gets the server of a new build.
 //!
-//! Whoever types it is often in that window, and ends with its shell. So another process finishes the job, out of that terminal.
+//! Whoever types it is often in that window, and ends with its shell. So another process, outside of that terminal,
+//! finishes the job.
 
 use std::{
     ffi::OsString,
@@ -16,11 +17,10 @@ use sofya_panes::{List, own_program};
 
 use crate::{Done, Failure, SIZE, check_alone, check_read, drive::start, parse_with, window};
 
-/// For the one that finishes the job, with the process group of who asked.
+/// An option for the process that finishes the job, with the process group of the one that asked.
 const APART: &str = "apart=";
-/// How long a shell may be busy with what its user has it run before each prompt, as to give the window a title.
+/// How long a shell may be busy before its prompt, as when it sets the title of the window.
 const HOOKS: Duration = Duration::from_secs(1);
-/// Between two looks at it.
 const AGAIN: Duration = Duration::from_millis(50);
 
 pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
@@ -31,11 +31,11 @@ pub fn respawn_window(list: &List, arguments: &[OsString]) -> Done {
     check_read(pane)?;
     if let Some(own) = given.word("apart").map_err(Failure::Usage)? {
         setsid().map_err(io::Error::from)?;
-        // Now, and not when it was asked: something may have begun since then.
+        // Checked now, and not when it was asked: something may have begun since.
         let rests = if given.has('k') { Ok(()) } else { wait_for_rest(list, pane.number, own.parse().ok()) };
         return rests.and_then(|()| renew(list, pane.number)).map(|()| None).map_err(|failure| {
             if let Failure::Other(why) = &failure {
-                // The terminal may be gone by now, with whoever would read it there.
+                // The terminal may be gone by now, so an error is ignored.
                 let _ = writeln!(io::stderr(), "sofya: {why}");
             }
             Failure::Unheard
@@ -62,7 +62,7 @@ fn wait_for_rest(list: &List, number: u32, own: Option<u32>) -> Result<(), Failu
 
 fn renew(list: &List, number: u32) -> Result<(), Failure> {
     list.sleep(number)?;
-    // Again, since where its shell was is written down by now.
+    // Read again: the folder where its shell was is written by now.
     let panes = list.read_all()?;
     let pane = panes.iter().find(|pane| pane.number == number);
     let pane = pane.ok_or_else(|| format!("%{number} has just ended"))?;

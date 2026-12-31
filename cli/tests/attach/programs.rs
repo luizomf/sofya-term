@@ -1,8 +1,8 @@
-//! What programs draw is there as the server has it.
+//! Programs look the same here as on the server's screen.
 
 use super::*;
 
-/// None if it's not on this machine.
+/// None if this machine doesn't have it.
 pub fn found(program: &str) -> Option<()> {
     let found = env::split_paths(&env::var_os("PATH")?).any(|folder| folder.join(program).exists());
     if !found {
@@ -11,7 +11,7 @@ pub fn found(program: &str) -> Option<()> {
     found.then_some(())
 }
 
-/// Text with words of many colors, wide letters and long lines.
+/// Text with many colors, wide letters and long lines.
 fn file(home: &Home) -> String {
     let path = home.folder.join("some.rs");
     let lines = (0..400).map(|line| {
@@ -34,7 +34,7 @@ fn a_pager_goes_up_and_down() {
     }
 }
 
-/// The server goes back to the screen of the shell by itself, with no word of the program that it does.
+/// The program can't restore the screen, so the server has to.
 #[test]
 fn a_program_that_is_killed_leaves_what_was_there_before_it() {
     let home = Home::new("killed");
@@ -42,7 +42,7 @@ fn a_program_that_is_killed_leaves_what_was_there_before_it() {
     let pane = home.open("a", &[]);
     let mut outer = home.attach("a", SIZE);
     outer.see("$");
-    // Not every `less` takes the whole screen, and what counts here is that something did.
+    // Not every `less` takes the whole screen, and this test needs a program that does.
     let pager =
         r"echo $$ > number; stty raw -echo; printf '\033[?1049h\033[H'; cat some.rs; printf ':\033[K'; read -r line";
     fs::write(home.folder.join("pager"), pager).unwrap();
@@ -76,7 +76,7 @@ fn an_editor_looks_as_it_should() {
 fn a_program_that_redraws_all_the_time_does_too() {
     let Some(()) = found("htop") else { return };
     let home = Home::new("htop");
-    // Every 10 seconds, or the two would be of different moments.
+    // It draws only every 10 seconds, or the two screens would be from different moments.
     let pane = home.open("a", &["htop", "-d", "100"]);
     let mut outer = home.attach("a", [100, 30]);
     outer.see("Load average");
@@ -96,7 +96,7 @@ fn a_flood_ends_as_the_server_has_it() {
     home.compare(pane, &mut outer, "after it");
 }
 
-/// Everything that a cell may have, and characters that terminals don't agree on.
+/// Every look that a cell may have, and characters that terminals disagree about.
 const LOOKS: &str = "\x1b[H\x1b[2J\
     \x1b[1mbold\x1b[0m \x1b[2mfaint\x1b[0m \x1b[3mitalic\x1b[0m \x1b[7minverse\x1b[0m \x1b[8mhidden\x1b[0m \x1b[9mstruck\x1b[0m \x1b[53mover\x1b[0m\r\n\
     \x1b[4m one\x1b[0m \x1b[4:2mtwo\x1b[0m \x1b[4:3mcurly\x1b[0m \x1b[4:4mdots\x1b[0m \x1b[4:3;58:2::255:0:9mred\x1b[0m \x1b[4;58:5:2mgreen\x1b[0m\r\n\

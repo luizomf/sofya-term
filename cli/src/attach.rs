@@ -1,10 +1,11 @@
-//! A window shown in the terminal where this runs, which may be any: the one of a phone, at the end of an ssh.
+//! `sofya attach`: a window shown in whatever terminal this runs in, such as a phone's at the end of an ssh.
 //!
-//! To the server it's a window like those of the app. It gets frames, which `draw.rs` turns into what changes that terminal's
-//! screen, and sends what `input.rs` makes of the keys and the mouse. `terminal.rs` has the terminal itself, and gives it back.
+//! To the server it's a window like those of the app. It gets frames, which `draw.rs` turns into what changes on that
+//! terminal's screen, and sends what `input.rs` makes of the keys and the mouse. `terminal.rs` sets the terminal up and
+//! gives it back as it was.
 //!
-//! Everything here is in one thread that sleeps in `poll`, and nothing in it waits for a slow link: a frame that comes meanwhile
-//! takes the place of the one before.
+//! Everything runs in one thread that sleeps in `poll`, and nothing in it waits for a slow link: a new frame replaces
+//! the one that is still waiting.
 
 mod candle;
 mod draw;
@@ -45,31 +46,28 @@ use draw::Painter;
 use input::{Answer, Input, Mouse};
 use terminal::Terminal;
 
-/// Of what is on its way to the terminal, in bytes: with more than this, a question goes along to know when it gets there.
-/// What a slow link still holds is what Control C would have to wait for.
+/// After this many bytes, the terminal is asked to answer once it has read them. What a slow link still holds is what
+/// Control C would have to wait for, so it stays small.
 const HANDFUL: usize = 2048;
-/// How many such questions may be unanswered before the next frame waits.
+/// With this many answers missing, the next frame waits.
 const UNANSWERED: usize = 2;
-/// A terminal that forgot one isn't waited for any longer.
+/// A terminal that never answers isn't waited for any longer than this.
 const LOST: Duration = Duration::from_secs(5);
-/// How often to see whether anybody is there, while nothing says so.
 const BEAT: Duration = Duration::from_secs(30);
 /// A size often comes in several steps, as when a phone is turned, and a program draws all of its screen for each.
 const SETTLED: Duration = Duration::from_millis(40);
-/// How long a server may take before its user has to know.
+/// After how long the user is told that the server isn't answering.
 const SILENCE: Duration = Duration::from_millis(1500);
-/// The least between two bells.
 const PACE: Duration = Duration::from_secs(1);
-/// Between two clicks that are one.
 const DOUBLE: Duration = Duration::from_millis(500);
-/// Of the text for the clipboard, in bytes. Terminals leave out one that is longer, or much shorter ones.
+/// In bytes. Terminals ignore a copy that is longer, and some ignore much shorter ones.
 const LONGEST_COPY: usize = 1 << 20;
-/// How many lines the wheel moves by a step, through what scrolled away. A program that has the screen hears of each step.
+/// Lines that one step of the wheel scrolls back. A program that has the screen hears of each step instead.
 const LINES: i32 = 3;
 /// How long a window whose shell ended may take to have another, as after `sofya respawn-window`.
 const BACK: Duration = Duration::from_secs(1);
 const MOMENT: Duration = Duration::from_millis(20);
-/// How long to wait for the name of what runs in a window and for how it is, for a list of them.
+/// How long the list of windows waits for the server of each one.
 const NAMING: Duration = Duration::from_millis(200);
 
 const KEYS: &str = "\
@@ -83,20 +81,19 @@ x & sleep, end
 PageUp look back
 d leave";
 
-/// How it ended.
 enum End {
-    /// The window goes on.
+    /// The user left, and the window goes on.
     Left,
-    /// It's over, and there's no other to go to.
+    /// The shell ended, and there's no other window to go to.
     Over,
     Asleep,
-    /// Somebody ended this program, or its terminal is gone.
+    /// A signal ended this program, or its terminal is gone.
     Killed,
 }
 
-/// What the app has a sign for, in a word: what an agent there does, or wants. Nothing when nobody can tell.
+/// What the agent in that window does or wants, as the app shows with a sign. Empty when nobody can tell.
 fn how_it_is(list: &List, pane: u32) -> &'static str {
-    // It has nothing to say any more once somebody was there to read it.
+    // An answer that somebody has read is no news.
     let is_unseen = || list.status_within(pane, NAMING).is_ok_and(|status| status.is_some_and(|it| it.printed));
     match list.told_within(pane, NAMING) {
         Ok(Some(Activity::Working)) => " works",
@@ -106,7 +103,7 @@ fn how_it_is(list: &List, pane: u32) -> &'static str {
     }
 }
 
-/// Shows this window here until its user leaves it. What it says at the end is for them.
+/// Shows this window until its user leaves it, and says how that ended.
 ///
 /// `said` is what came from the terminal before this began.
 pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
@@ -116,7 +113,7 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
     if is_around(list, pane) {
         return Err(format!("this terminal is in %{pane} already, and would show itself").into());
     }
-    // Before the terminal is another: what goes wrong is to be read there.
+    // Before the terminal changes to its other screen, so that an error stays where it can be read.
     let link = Link::to(list, pane, true)?;
     let signals = Signals::hear()?;
     let (terminal, typed) = Terminal::new(said)?;
@@ -152,7 +149,7 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
     };
     client.attach();
     let end = {
-        // What it says would be on a screen that goes away, and it has to be told.
+        // A panic would print on the other screen, which goes away. So it's kept, and printed at the end.
         let hook = panic::take_hook();
         let (tell, told) = mpsc::channel();
         panic::set_hook(Box::new(move |info| drop(tell.send(info.to_string()))));
@@ -172,29 +169,28 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Whether this terminal is a tmux in that window: each frame would be a change in it, and so another frame.
+/// Whether this terminal is a tmux inside that same window: each frame would change the window, which would bring
+/// another frame.
 fn is_around(list: &List, pane: u32) -> bool {
     is_inside(list) && env::var("SOFYA_PANE").is_ok_and(|own| own == format!("%{pane}"))
 }
 
-/// The way to a server.
+/// The connection to the server of a window.
 struct Link {
     pane: Pane,
-    /// As its user calls it, when it was gone to.
+    /// The name of the window when this went to it.
     name: String,
     stream: UnixStream,
     inbox: Inbox,
     out: Vec<u8>,
-    /// Another window shows it, as far as the server said.
     is_shown: bool,
-    /// A program has the alternate screen.
     is_whole: bool,
-    /// It says when it looks back, which older ones don't.
+    /// Its server says how far back the window is scrolled, which older ones don't.
     tells_scroll: bool,
 }
 
 impl Link {
-    /// One that sleeps is woken only for somebody who asked for it.
+    /// `wakes` is for a window that somebody asked for: any other that sleeps goes on sleeping.
     fn to(list: &List, number: u32, wakes: bool) -> Result<Self, Failure> {
         let gone = || Failure::Other(format!("%{number} has just ended"));
         let panes = list.read_all()?;
@@ -203,7 +199,6 @@ impl Link {
         check_read(&pane)?;
         let stream = match list.knock(number)? {
             Some(stream) => stream,
-            // With no size: it begins with the one of this terminal.
             None if wakes => start(list, &pane, None)?,
             None => return Err(format!("%{number} sleeps").into()),
         };
@@ -220,18 +215,19 @@ impl Link {
             is_whole: false,
             tells_scroll: version >= SCROLLED,
         };
-        // The last one says that each screen will be told of when it's taken, and has to come before the first.
+        // `Seen` tells the server that this will say when it has drawn each screen, and has to come before the first
+        // one.
         for request in [Request::Hello(version), Request::Watch, Request::Seen] {
             link.ask(&request);
         }
-        // Its user is here, and no tab that closes elsewhere is to end it.
+        // Its user is here now, so a tab that closes elsewhere may not end it.
         list.keep(&link.pane)?;
         list.visit(number)?;
         Ok(link)
     }
 
     fn ask(&mut self, request: &Request) {
-        // It fails for one that is larger than any message, and nothing of it goes.
+        // Only a request larger than any message fails, and nothing of it is sent.
         if let Err(error) = pack(request, &mut self.out) {
             eprintln!("a request was lost: {error}");
         }
@@ -249,7 +245,7 @@ impl Link {
         Ok(())
     }
 
-    /// The next thing that it said, if there's one. An error when it's gone.
+    /// The next reply, if there's one. An error when the server is gone.
     fn hear(&mut self) -> io::Result<Option<Reply>> {
         loop {
             if let Some(reply) = self.inbox.take()? {
@@ -265,13 +261,13 @@ impl Link {
     }
 }
 
-/// Where the window is seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     Shown,
     /// Another window has it.
     Taken,
-    /// Here, and nobody answers: until somebody does, it counts as one that nobody sees.
+    /// This shows it, but the terminal stopped answering. Until it does, the server counts the window as one that
+    /// nobody sees.
     Away,
 }
 
@@ -282,52 +278,47 @@ struct Client<'a> {
     painter: Painter,
     signals: Signals,
     link: Link,
-    /// What the server showed last.
     frame: Frame,
     size: Size,
     place: Place,
     focused: bool,
-    /// The terminal may show something else than it should.
+    /// The screen has to be painted again.
     stale: bool,
-    /// Screens that the server has yet to hear that this took.
+    /// Screens that were taken, and that the server wasn't told of yet.
     unseen: usize,
-    /// Bytes for the terminal since the last question.
     on_the_way: usize,
-    /// When each question was asked that it has yet to answer.
+    /// When each question that has no answer yet was asked.
     asked: VecDeque<Instant>,
-    /// When something last came from the terminal.
     heard: Instant,
-    /// Since when it has another size.
+    /// When the terminal last changed its size, until the server is told.
     resized: Option<Instant>,
     /// Since when the server owes a frame.
     owed: Option<Instant>,
-    /// Control B was pressed, and the next key is for this.
+    /// Control B was pressed, and the next key is a command.
     waits: bool,
-    /// It was told to sleep from here, and has no other shell coming.
+    /// The user put this window to sleep from here, so no other shell is coming.
     sends_to_sleep: bool,
-    /// What waits for a yes.
     question: Option<Question>,
     /// Nobody pressed a key since the last paste.
     pasted: bool,
-    /// What there is to know, until the next key, which is for the window all the same.
+    /// A message over the window, until the next key. That key still goes to the window.
     said: Option<String>,
-    /// For the clipboard, once the terminal took what went before. Only the last: a program may copy all the time.
+    /// Text for the clipboard, once the terminal has taken what went before. Only the last one is kept: a program may
+    /// copy all the time.
     copied: Option<String>,
     scrolled: Scrolled,
-    /// Its user began to look back, by a key, in one whose server doesn't tell.
+    /// The user began to look back with a key, for a server that doesn't say how far.
     looks_back: bool,
-    /// The cell where the mouse is.
     pointer: Option<[u16; 2]>,
-    /// The last time that the left button went down.
     pressed: Option<Press>,
     rang: Option<Instant>,
 }
 
-/// What a `y` does, and any other key doesn't.
+/// What waits over the window for a key. A `y` does it, and any other key drops it.
 enum Question {
-    /// Nothing: it's a list that somebody asked for, and any key takes it away.
+    /// A list that somebody asked for. There's nothing to do, and any key takes it away.
     List(String),
-    /// Pastes it, though it would run.
+    /// Text that would run as it's pasted.
     Paste(String),
     Sleep(u32),
     End(u32),
@@ -337,9 +328,8 @@ enum Question {
 struct Press {
     at: [u16; 2],
     when: Instant,
-    /// It still is.
     is_down: bool,
-    /// The mouse left that cell meanwhile, or it's not the first click there.
+    /// It selects text: the mouse left that cell since, or this isn't the first click there.
     selects: bool,
 }
 
@@ -354,7 +344,7 @@ impl Client<'_> {
             if self.show_what_fits().is_err() {
                 return Ok(End::Killed);
             }
-            let _ = self.link.flush(); // when it's gone, what it said last says so
+            let _ = self.link.flush(); // an error comes again when it's read below
             let [terminal, server] = self.sleep()?;
             for signal in self.signals.take()? {
                 match signal {
@@ -385,7 +375,7 @@ impl Client<'_> {
         }
     }
 
-    /// Until the terminal or the server says something, or it's time for something else.
+    /// Sleeps until the terminal or the server says something, or a time is up.
     fn sleep(&self) -> io::Result<[bool; 2]> {
         let flags = |is_empty| if is_empty { PollFlags::IN } else { PollFlags::IN | PollFlags::OUT };
         let mut waiting = [
@@ -411,7 +401,7 @@ impl Client<'_> {
         Ok([waiting[0].revents().intersects(comes), waiting[1].revents().intersects(comes)])
     }
 
-    /// When to see whether anybody is there, or to give up on them.
+    /// When to ask whether anybody is there, or to stop counting on them.
     fn beat(&self) -> Instant {
         self.asked.front().map_or(self.heard, |asked| *asked.max(&self.heard)) + BEAT
     }
@@ -431,7 +421,7 @@ impl Client<'_> {
             self.asked.clear();
         }
         if self.terminal.answers && self.place != Place::Away && now >= self.beat() {
-            // One that said something since then only lost the question.
+            // A terminal that said something since it was asked only lost the question.
             if self.asked.front().is_none_or(|asked| self.heard > *asked) {
                 self.asked.clear();
                 self.question();
@@ -444,7 +434,6 @@ impl Client<'_> {
         }
     }
 
-    /// Something waits to be written.
     const fn has_news(&self) -> bool {
         self.stale || self.copied.is_some()
     }
@@ -453,18 +442,17 @@ impl Client<'_> {
         self.owed.is_some_and(|since| since.elapsed() >= SILENCE)
     }
 
-    /// Asks the terminal to say when it got as far as this.
+    /// Has the terminal answer once it has read everything up to here.
     fn question(&mut self) {
         self.terminal.write(b"\x1b[5n");
         self.asked.push_back(Instant::now());
         self.on_the_way = 0;
     }
 
-    /// Somebody is there.
     fn hear_from_terminal(&mut self) {
         self.heard = Instant::now();
         if self.place == Place::Away {
-            // Who went there meanwhile has it.
+            // Another window took it while nobody answered here.
             if self.link.is_shown {
                 self.place = Place::Taken;
                 self.stale = true;
@@ -474,7 +462,6 @@ impl Client<'_> {
         }
     }
 
-    /// Has the server show the window here.
     fn attach(&mut self) {
         self.link.ask(&Request::Attach { size: self.size, colors: Box::new(self.painter.colors.clone()) });
         if self.focused {
@@ -484,12 +471,11 @@ impl Client<'_> {
     }
 
     fn name(&self) -> String {
-        let panes = self.list.read().unwrap_or_default(); // it had one when it was gone to
+        let panes = self.list.read().unwrap_or_default();
         let pane = panes.iter().find(|pane| pane.number == self.link.pane.number);
         pane.map_or_else(|| self.link.name.clone(), |pane| readable(&address(&panes, pane)))
     }
 
-    /// What to say over the window, when that isn't all that there is.
     fn notice(&self) -> Option<String> {
         match &self.question {
             Some(Question::Paste(text)) => {
@@ -507,8 +493,8 @@ impl Client<'_> {
         self.said.clone().or_else(taken).or_else(late)
     }
 
-    /// The terminal gets the last frame once it took what went before. When it hasn't, `poll` says when it has room: a frame that
-    /// waits for anything else than that, or an answer, would wait for good.
+    /// Paints the last frame once the terminal has taken what went before. Until then `poll` wakes this when there's
+    /// room. A frame may wait only for that or for an answer: nothing would wake it for anything else.
     fn show_what_fits(&mut self) -> io::Result<()> {
         self.terminal.flush()?;
         if self.terminal.is_ready() && self.has_news() && self.asked.len() < UNANSWERED {
@@ -526,7 +512,7 @@ impl Client<'_> {
 
     fn paint(&mut self) {
         let notice = self.notice();
-        // One of another size is from before the last change, and the next one is on its way. Nobody else sends one.
+        // A frame of another size is from before the terminal changed, and the server sends one that fits next.
         let fits =
             [self.frame.cols, u16::try_from(self.frame.rows().len()).unwrap_or(0)] == [self.size.cols, self.size.rows];
         let Scrolled { above, below } = self.scrolled;
@@ -549,7 +535,6 @@ impl Client<'_> {
         }
     }
 
-    /// Hears the server. Where that leads, when it's over.
     fn hear(&mut self) -> Result<Option<End>, Failure> {
         loop {
             let reply = match self.link.hear() {
@@ -565,7 +550,7 @@ impl Client<'_> {
                     (self.owed, self.stale) = (None, true);
                     self.unseen += 1;
                     if self.painter.show_link(None) {
-                        self.find(); // what's under the mouse may be something else
+                        self.find();
                     }
                 }
                 Reply::Taken => (self.place, self.stale, self.owed) = (Place::Taken, true, None),
@@ -573,13 +558,13 @@ impl Client<'_> {
                 Reply::Alternate(is_whole) => self.link.is_whole = is_whole,
                 Reply::Clipboard(text) if text.len() <= LONGEST_COPY => self.copied = Some(text),
                 Reply::Risky(text) if self.pasted => (self.question, self.stale) = (Some(Question::Paste(text)), true),
-                // Their next keys would be the answer.
+                // The keys that they typed next would answer the question.
                 Reply::Risky(_) => self.say("nothing was pasted: each line would have run, and you went on typing"),
                 Reply::Scrolled(scrolled) => self.scrolled = scrolled,
                 Reply::Link(link) => self.stale |= self.painter.show_link(link.as_ref()),
                 Reply::Bell | Reply::Notice(_) => self.ring(),
-                // Somebody typed `sofya attach` in the window that shows. At the end of an ssh in it, it's for a window that can go
-                // to other machines.
+                // Somebody typed `sofya attach` in the window that this shows. When they typed it at the end of an ssh
+                // in there, only a window that can go to other machines has a use for it.
                 Reply::Asks { token, .. } => match receive(self.list, &token, false) {
                     Ok(Some(pane)) => self.go_to(pane),
                     Ok(None) => {}
@@ -590,12 +575,12 @@ impl Client<'_> {
                     }
                 },
                 Reply::Refused(why) => return Err(why.into()),
-                _ => {} // pictures, and what the commands ask for
+                _ => {} // pictures, and answers to the commands
             }
         }
     }
 
-    /// For what a program says to a user who may be looking elsewhere: this terminal can't say more.
+    /// A bell stands for a notification too, since this terminal can show no other.
     fn ring(&mut self) {
         if self.rang.is_none_or(|rang| rang.elapsed() >= PACE) {
             self.rang = Some(Instant::now());
@@ -603,7 +588,7 @@ impl Client<'_> {
         }
     }
 
-    /// The terminal has the clipboard of whoever looks at it.
+    /// Puts the text in the clipboard of whoever looks at this terminal.
     fn copy(&mut self) {
         if let Some(text) = self.copied.take().filter(|text| !text.is_empty()) {
             let text = in_base64(text.as_bytes());
@@ -612,13 +597,14 @@ impl Client<'_> {
         }
     }
 
-    /// The shell ended, or sleeps: to where its user was last, of what is awake and shows nowhere, since they may be typing in that
-    /// one. The end if that's nowhere, or if this one didn't show here any more: then its user is elsewhere too.
+    /// The shell ended, or sleeps: this goes to the window where its user was last, if it's awake and shown nowhere,
+    /// since they may be typing. With no such window it's over, and also when the ended one was no longer shown here:
+    /// then its user is elsewhere.
     fn go_elsewhere(&mut self) -> Result<Option<End>, Failure> {
         let (own, place) = (self.link.pane.clone(), self.place);
         let late = Instant::now() + BACK;
-        // Another shell may take its place in a moment. That's for whoever ended this one to do: `is_awake` also says yes while nobody
-        // can tell, and a shell from here would come before the one that they wanted.
+        // Another shell may be about to take its place, started by whoever ended this one. So nothing here starts one,
+        // which could come first: `is_awake` is also true while nobody can tell.
         while !self.sends_to_sleep && !self.list.is_gone(own.number) && Instant::now() < late {
             if self.list.is_awake(own.number) && self.follow(own.number, false).is_ok() {
                 if place == Place::Shown {
@@ -641,7 +627,7 @@ impl Client<'_> {
         Ok(Some(if self.list.is_gone(own.number) { End::Over } else { End::Asleep }))
     }
 
-    /// What was typed for a window that's gone isn't for the next one, where an Enter may be a yes.
+    /// Keys typed for the window that is gone must not reach the next one, where an Enter may be a yes.
     fn drop_typed(&mut self) -> Result<(), Failure> {
         for input in self.terminal.read()? {
             if let Input::Answer(answer) = input {
@@ -651,7 +637,7 @@ impl Client<'_> {
         Ok(())
     }
 
-    /// Hears another window from now on, and leaves it where it shows.
+    /// Connects to another window, without showing it yet.
     fn follow(&mut self, pane: u32, wakes: bool) -> Result<(), Failure> {
         self.link = Link::to(self.list, pane, wakes)?;
         (self.frame, self.unseen, self.scrolled) = (Frame::default(), 0, Scrolled::default());
@@ -661,7 +647,7 @@ impl Client<'_> {
         Ok(())
     }
 
-    /// If that fails, it stays and says why.
+    /// If that fails, this stays where it is and says why.
     fn go_to(&mut self, pane: u32) {
         if pane == self.link.pane.number && self.place == Place::Shown {
             return;
@@ -685,12 +671,11 @@ impl Client<'_> {
         self.say(if let Failure::Other(why) = failure { readable(&why) } else { "that can't be done now".into() });
     }
 
-    /// Does what somebody did, which may be the end.
     fn take(&mut self, input: Input) -> Result<Option<End>, Failure> {
         match input {
             Input::Answer(answer) => self.learn(&answer),
             Input::Key(key, command) => return self.press(key, command),
-            // No key after Control B types these.
+            // Text that came in one piece is no command after Control B.
             Input::Text(text) => {
                 if !mem::take(&mut self.waits) && !self.is_answered(None)? && self.place == Place::Shown {
                     self.pasted = false;
@@ -727,7 +712,7 @@ impl Client<'_> {
                 self.asked.pop_front();
             }
             Answer::Scheme => self.terminal.ask_again(),
-            // All that was asked is answered.
+            // The terminal has answered everything, so its colors are known by now.
             Answer::Attributes if self.terminal.colors != self.painter.colors => {
                 self.painter.colors = self.terminal.colors.clone();
                 self.painter.forget();
@@ -740,7 +725,7 @@ impl Client<'_> {
         }
     }
 
-    /// A key, or something else that was typed, may be for a question over the window, and not for the window.
+    /// Whether something was typed for a question over the window, and so not for the window.
     fn is_answered(&mut self, letter: Option<&str>) -> io::Result<bool> {
         self.stale |= self.said.take().is_some();
         let Some(question) = self.question.take() else { return Ok(false) };
@@ -782,7 +767,7 @@ impl Client<'_> {
             }
             return Ok(None);
         }
-        // As in tmux, where who looks back goes on so, and leaves with these.
+        // Looking back goes on until one of these keys ends it, as in tmux.
         if self.scrolled.below > 0 || self.looks_back {
             let scroll = match (key.code.as_str(), letter) {
                 ("PageUp", _) => Some(Scroll::PageUp),
@@ -801,7 +786,7 @@ impl Client<'_> {
         Ok(None)
     }
 
-    /// The keys of the app after Control B, but for those that need more than a screen.
+    /// The key after Control B. These are the keys of the app, without those that need more than one screen.
     fn command(&mut self, key: &Key) -> Result<Option<End>, Failure> {
         (self.question, self.said, self.stale) = (None, None, true);
         if key.code == "PageUp" {
@@ -815,7 +800,7 @@ impl Client<'_> {
         }
         let panes = in_sight(self.list.read()?);
         let number = self.link.pane.number;
-        // It may have another name by now.
+        // It may have been renamed since.
         let own = panes.iter().find(|pane| pane.number == number).unwrap_or(&self.link.pane);
         let all: Vec<_> = session(&panes, &own.session).collect();
         let here = all.iter().position(|pane| pane.number == number);
@@ -929,14 +914,15 @@ impl Client<'_> {
         };
         self.link.ask(&Request::Pointer(Pointer { act, at: place, shift, ctrl, alt }));
         if selects {
-            self.link.ask(&Request::Copy); // no key of this terminal gets here for that, and with nothing selected nothing comes
+            self.link.ask(&Request::Copy); // this terminal never sends the key for a copy; the server ignores this when nothing is selected
         }
         if has_moved {
             self.find();
         }
     }
 
-    /// The middle of a cell. While something is selected, its side away from where that began, so that the cell is a part of it.
+    /// The middle of a cell, in pixels. While something is being selected it's the far side of the cell, so that the
+    /// cell is included.
     fn pixels(&self, at: [u16; 2]) -> [i32; 2] {
         let [width, height] = self.size.cell.map(i32::from);
         let [col, row] = at.map(i32::from);
@@ -949,7 +935,7 @@ impl Client<'_> {
         [col * width + inside, row * height + height / 2]
     }
 
-    /// Asks which link is under the mouse, for the terminal to know it as one.
+    /// Asks which link is under the mouse, so that the terminal can show it as one.
     fn find(&mut self) {
         if let Some(at) = self.pointer.filter(|_| self.place == Place::Shown) {
             self.link.ask(&Request::Find(at));
@@ -957,7 +943,6 @@ impl Client<'_> {
     }
 }
 
-/// A screen with nothing on it, for a window that has yet to show anything.
 fn blank(size: Size, painter: &Painter) -> Frame {
     let cells = vec![sofya_wire::Cell::default(); usize::from(size.cols) * usize::from(size.rows)];
     let (background, foreground) = (painter.colors.background, painter.colors.foreground);

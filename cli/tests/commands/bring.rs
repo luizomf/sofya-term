@@ -1,4 +1,4 @@
-//! `sofya --host HOST install`: in each shell that a machine may have, on a Linux, where what goes there is what it's for.
+//! `sofya --host HOST install`, in each shell that a machine may have. It needs Linux, which is what the kits are for.
 
 use std::{
     io::Write as _,
@@ -12,7 +12,7 @@ use super::{far::Far, *};
 
 const SCRIPT: &str = include_str!("../../src/bring.sh");
 
-/// Kits of the programs that these tests run, of this date, and the machine without them.
+/// Kits of this date with the programs of this build, and a machine that doesn't have them.
 fn prepare(name: &str, date: &str) -> (Far, PathBuf) {
     let far = Far::new(name);
     let home = far.folder.as_ref().unwrap().folder.clone();
@@ -47,12 +47,12 @@ fn names(folder: &Path) -> Vec<String> {
     names
 }
 
-/// What it says when it's there, without how to take it out again.
+/// The answer without the hint on how to remove it.
 fn first_line(said: Result<String, String>) -> String {
     said.unwrap().lines().next().unwrap().to_owned()
 }
 
-/// Puts these scripts in the kits, in the place of what was there.
+/// Replaces the programs of the kits with these scripts.
 fn pack(home: &Path, programs: [&str; 2]) {
     let made = home.join("made");
     fs::create_dir(&made).unwrap();
@@ -72,7 +72,6 @@ fn pack(home: &Path, programs: [&str; 2]) {
     fs::write(kits.join("about"), about.replace(before, &sum[..64])).unwrap();
 }
 
-/// All that's in the home of that machine, but for what the tests keep there.
 fn left(home: &Path) -> Vec<String> {
     let found = finish(Command::new("find").arg(".").args(["-mindepth", "1"]).current_dir(home)).stdout;
     let own = |line: &&str| ["./kits", "./made", "./state", "./.zshrc"].iter().any(|own| line.starts_with(own));
@@ -129,7 +128,7 @@ fn what_arrives_by_half_or_does_not_run_there_leaves_nothing() {
     assert_eq!(left(&home), [""; 0], "nor the folders that weren't there before");
 }
 
-/// Its user is asked nothing, and a home that isn't one is no place for it: root would have it in `/`.
+/// A home that isn't one gets nothing either: with `/`, root would have it there.
 #[test]
 fn a_home_that_is_closed_or_is_none_gets_nothing() {
     let (far, home) = prepare("bring-closed", "100");
@@ -146,13 +145,13 @@ fn a_home_that_is_closed_or_is_none_gets_nothing() {
     }
 }
 
-/// The other end hears of it by the pipes that it has: the ssh ends first, and the words of the script have nobody to go to.
+/// A cut link ends the ssh first. Then the script only sees its pipes close, and nobody reads what it says.
 #[test]
 fn a_link_that_is_cut_in_the_middle_leaves_nothing() {
     let (_far, home) = prepare("bring-cut", "100");
     fs::remove_dir_all(home.join(".local")).unwrap();
     let kit = fs::read(home.join("kits/x86_64.tar.gz")).unwrap();
-    // The `sh` of Fedora is bash, which sees other arguments in a trap.
+    // In Fedora `sh` is bash, whose traps see other arguments.
     let signals = [None, Some("-HUP"), Some("-PIPE"), Some("-TERM")];
     for (shell, signal) in ["sh", "bash"].into_iter().flat_map(|shell| signals.map(|signal| (shell, signal))) {
         let mut there = Command::new(shell);
@@ -195,7 +194,8 @@ fn one_that_came_another_way_stays_as_it_is() {
     }
 }
 
-/// The machine went down between one program and the other: what's there is still known, and older than what comes.
+/// As when the machine went down between the two moves: `brought` still knows the programs, and any new kit replaces
+/// them.
 #[test]
 fn an_update_that_was_cut_between_the_two_is_finished_by_the_next() {
     let (far, home) = prepare("bring-between", "100");
@@ -225,7 +225,7 @@ fn only_the_whole_word_puts_anything_on_a_machine() {
     assert_eq!(names(&home.join(".local/bin")), [""; 0]);
 }
 
-/// What comes in for the script: a kit of this date, with programs that say so.
+/// The input of the script: a kit of this date, whose programs print it.
 fn stream(home: &Path, date: u32) -> Vec<u8> {
     let _ = fs::remove_dir_all(home.join("made"));
     let says = format!("echo of {date}");
@@ -236,7 +236,7 @@ fn stream(home: &Path, date: u32) -> Vec<u8> {
     [format!("{date} {sum}\n").as_bytes(), &kit].concat()
 }
 
-/// Runs the script with all of that, and a `mv` that does this first.
+/// Runs the script with that input, and with a `mv` that does `moves` first.
 fn run(home: &Path, stream: &[u8], moves: &str) -> Child {
     static RUNS: AtomicU32 = AtomicU32::new(0);
     let own = home.join("state").join(format!("bin-{}", RUNS.fetch_add(1, Ordering::Relaxed)));
@@ -253,7 +253,7 @@ fn run(home: &Path, stream: &[u8], moves: &str) -> Child {
     there
 }
 
-/// The date of both programs, when they and what is written of them are of the same one.
+/// The date of both programs, once they agree with each other and with `brought`.
 fn date_there(home: &Path) -> String {
     let brought = fs::read_to_string(home.join(".local/share/sofya/brought")).unwrap();
     let date = brought.lines().next().unwrap().to_owned();
@@ -266,7 +266,7 @@ fn date_there(home: &Path) -> String {
     date
 }
 
-/// As from two apps, of which one is older. Whichever begins to put it in its place first, the other comes in the middle of that.
+/// As from two apps, one of them older. The second comes while the first is replacing the programs.
 #[test]
 fn of_two_that_come_at_once_the_newer_stays() {
     let (_far, home) = prepare("bring-two", "100");
@@ -298,7 +298,6 @@ fn of_two_that_come_at_once_the_newer_stays() {
     }
 }
 
-/// What went wrong in the middle of an update is said as it is, and the next one ends it.
 #[test]
 fn an_update_that_fails_in_the_middle_says_so() {
     let (_far, home) = prepare("bring-middle", "100");

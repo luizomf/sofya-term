@@ -1,5 +1,5 @@
-//! What a command types in a window waits for whoever has a line begun there, and for the program to read it. Nobody waits in silence,
-//! and nobody forever: the answer always comes, and says what to do next, since whoever reads it may be an agent with nobody to ask.
+//! Typing in a window may have to wait: for somebody who has an unfinished line there, or for the program to read it.
+//! It always ends with an answer that says what to do next, since the caller may be an agent with nobody to ask.
 
 use std::{
     io::{self, IsTerminal as _},
@@ -11,16 +11,15 @@ use sofya_wire::{Reply, Request, Typing, Until};
 
 use crate::{Failure, drive::wake, is_from_afar, talk::Talk};
 
-/// After how long it says that it waits for somebody.
+/// After how long to say that it waits for somebody.
 const SOON: Duration = Duration::from_millis(500);
 /// The same for a program. A shell takes a while to start, and that's no news.
 const SLOW: Duration = Duration::from_secs(3);
-/// For all of it to be typed, when nobody said how long: more than a shell takes to start and to come to its prompt.
+/// The time to type all of it when no `--timeout` was given: more than a shell takes to start and show its prompt.
 const LONGEST: Duration = Duration::from_mins(1);
-/// For a server that is about to say that somebody else was typing.
+/// More time than the server was given, for its answer to arrive.
 const A_LITTLE: Duration = Duration::from_millis(500);
 
-/// What to type, and what to wait for then.
 pub struct Order {
     pub typing: Typing,
     pub then: Option<Until>,
@@ -28,12 +27,12 @@ pub struct Order {
 }
 
 impl Order {
-    /// Returns once all of it is typed. What comes next is how the wait went.
     pub fn give(mut self, list: &List, pane: &Pane) -> Result<Talk, Failure> {
         let began = Instant::now();
         let end = began + self.timeout.map_or(LONGEST, |timeout| timeout + A_LITTLE);
         let whole = self.typing.patience.map(Duration::from_millis);
-        // The server says that it's held only when it gives up. So it's asked for a moment first, and then for the rest.
+        // The server only says that it's held when it gives up. So it first gets a moment, and then the rest of the
+        // time.
         if let Some(whole) = whole.filter(|whole| tells() && *whole > SOON) {
             self.typing.patience = Some(milliseconds(SOON));
             if let Some(talk) = self.ask(list, pane, end)? {
@@ -50,7 +49,7 @@ impl Order {
         self.ask(list, pane, end)?.ok_or_else(|| Failure::Held(self.held(pane.number, whole)))
     }
 
-    /// None if somebody was typing there until its patience was over.
+    /// None if somebody had a line there for all that time.
     fn ask(&self, list: &List, pane: &Pane, end: Instant) -> Result<Option<Talk>, Failure> {
         let mut talk = wake(list, pane)?;
         let mut requests = vec![Request::Type(Box::new(self.typing.clone()))];
@@ -76,7 +75,8 @@ impl Order {
         }
     }
 
-    /// What happened, and then the ways out: whoever began that line may be asleep, and what they wrote is not to be lost or sent.
+    /// What happened, and then the ways out. That line may belong to somebody asleep, and must be neither lost nor
+    /// sent.
     fn held(&self, pane: u32, patience: Option<Duration>) -> String {
         let why = patience.map_or_else(
             || "a line there, and this Enter would send it".into(),
@@ -101,7 +101,7 @@ impl Order {
     }
 }
 
-/// Whether a person may see what it says while it waits. Whoever came by ssh may have no terminal here, and one there.
+/// Whether a person may read what this says while it waits. Over ssh they may have a terminal there and none here.
 fn tells() -> bool {
     io::stderr().is_terminal() || is_from_afar()
 }

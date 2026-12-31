@@ -1,10 +1,10 @@
-//! What the commands say of windows that they have no files left to look at.
+//! What the commands say when the system has no files left for them.
 
 use sofya_cli::{News, hear};
 
 use super::*;
 
-/// The same command, with no more than so many files.
+/// The same command, allowed to open only this many files.
 fn with_files(files: u32, command: &Command) -> Command {
     let mut shell = Command::new("/bin/sh");
     shell.args(["-c", &format!(r#"ulimit -n {files}; exec "$@""#), "sh"]);
@@ -18,7 +18,7 @@ fn with_files(files: u32, command: &Command) -> Command {
     shell
 }
 
-/// With three windows that run something, and one that sleeps.
+/// Three windows that run something, and one that sleeps.
 fn home(name: &str) -> Home {
     let home = Home::new(name);
     for session in ["a", "b", "c"] {
@@ -48,7 +48,7 @@ fn a_window_that_cannot_be_looked_at_neither_sleeps_nor_is_to_be_ended() {
             if line[0] == "wait-window" && status.success() {
                 assert_eq!(said, "ended 0\n", "with {files}");
             }
-            // It ended well, and nobody knows that now.
+            // The command there ended well, but with no files nobody can know that.
             assert!(line[0] != "wait-window" || status.success() || said.contains("os error"), "{files}: {said}");
             if status.success() && line[0] == "list-windows" {
                 assert_eq!(said.lines().filter(|line| line.contains(" awake ")).count(), 3, "with {files}: {said}");

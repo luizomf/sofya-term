@@ -1,5 +1,5 @@
-//! Options as tmux takes them: `-d -t notes`, `-dt notes` and `-tnotes` are the same, and they come before
-//! anything else. Those that tmux doesn't have are words: `--timeout 5` and `--timeout=5`.
+//! Options as tmux takes them: `-d -t notes`, `-dt notes` and `-tnotes` are the same, and they come before anything
+//! else. The ones that tmux doesn't have are words: `--timeout 5` or `--timeout=5`.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-/// What came with a command.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Given {
     set: Vec<(char, Option<OsString>)>,
@@ -17,12 +16,11 @@ pub struct Given {
 }
 
 impl Given {
-    /// `flags` are the letters that stand alone, and `valued` those that have a value.
     pub fn parse(command: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Self, String> {
         Self::parse_with(command, arguments, flags, valued, &[])
     }
 
-    /// The same, with those that are words, which have a value if there's a `=` after them.
+    /// The same with long options too. Those that end in `=` take a value.
     pub fn parse_with(
         command: &str,
         arguments: &[OsString],
@@ -90,25 +88,23 @@ impl Given {
         value.map(|value| value.to_str().ok_or_else(|| format!("--{name} takes text"))).transpose()
     }
 
-    /// In seconds, with or without a fraction.
     pub fn seconds(&self, name: &str) -> Result<Option<Duration>, String> {
         let parse = |text: &str| Duration::try_from_secs_f64(text.parse().ok()?).ok();
         self.word(name)?.map(|text| parse(text).ok_or_else(|| format!("--{name} takes seconds"))).transpose()
     }
 
-    /// All the values that it was given with.
     pub fn all(&self, letter: char) -> impl Iterator<Item = &OsStr> {
         self.set.iter().filter(move |(one, _)| *one == letter).filter_map(|(_, value)| value.as_deref())
     }
 
-    /// The last one, which is what counts for most.
+    /// The last value, which wins when an option is repeated.
     pub fn text(&self, letter: char) -> Result<Option<&str>, String> {
         let value = self.all(letter).last();
         value.map(|value| value.to_str().ok_or_else(|| format!("-{letter} takes text"))).transpose()
     }
 }
 
-/// A script whose variable is empty says no window, or the option that comes next.
+/// A script with an empty variable passes no window, or the next option in its place.
 fn check_target(value: &OsStr) -> Result<(), String> {
     let value = value.as_bytes();
     if value.is_empty() {

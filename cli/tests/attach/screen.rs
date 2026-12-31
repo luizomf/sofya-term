@@ -1,4 +1,4 @@
-//! The emulator, and what's on a screen, from it or from a frame, in the same words.
+//! The emulator, and one form for what a screen shows, whether it comes from there or from a frame.
 
 use std::fmt;
 
@@ -53,7 +53,7 @@ impl Emulator {
         Self { terminal, size }
     }
 
-    /// Draws this, and gives what it answers.
+    /// Draws these bytes, and returns what the terminal answers.
     pub fn take(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.terminal.vt_write(bytes);
         std::mem::take(&mut self.terminal.effect_handler_mut::<Answers>().unwrap().0)
@@ -64,8 +64,7 @@ impl Emulator {
         self.terminal.resize(size[0], size[1], 8, 16).unwrap();
     }
 
-    /// Whether the shell that comes next finds it as it was.
-    /// What the shell that comes next wouldn't find as it was.
+    /// What the next shell wouldn't find as it was.
     pub fn is_left(&self) -> Vec<String> {
         let mut left = vec![];
         let mut check = |what: &str, is_fine: bool| {
@@ -167,7 +166,7 @@ pub struct SeenCell {
 }
 
 impl SeenCell {
-    /// Without what nobody can see: the color of a letter that isn't there.
+    /// Drops what nobody can see, as the color of a letter that isn't there.
     fn plain(mut self) -> Self {
         if self.text.is_empty() {
             self.text.push(' ');
@@ -179,14 +178,12 @@ impl SeenCell {
     }
 }
 
-/// A screen, whoever draws it.
 pub struct Seen {
     pub cells: Vec<Vec<SeenCell>>,
     pub cursor: Option<([u16; 2], Shape)>,
 }
 
 impl Seen {
-    /// What a frame of the server has to look like.
     pub fn of(frame: &Frame) -> Self {
         let cell = |row: usize, col: usize, cell: &sofya_wire::Cell| {
             let overline =
@@ -206,7 +203,7 @@ impl Seen {
         };
         let line = |(row, cells): (usize, &[sofya_wire::Cell])| {
             let mut line: Vec<_> = cells.iter().enumerate().map(|(col, one)| cell(row, col, one)).collect();
-            // The second cell of a wide one has no look of its own.
+            // The second cell of a wide letter has no look of its own.
             for col in 1..line.len() {
                 if line[col - 1].wide {
                     line[col] = SeenCell { text: " ".into(), wide: false, ..line[col - 1].clone() }.plain();
@@ -219,7 +216,6 @@ impl Seen {
         Self { cells: frame.rows().enumerate().map(line).collect(), cursor }
     }
 
-    /// Where the two aren't the same.
     pub fn compare(&self, wanted: &Self) -> Vec<String> {
         let mut found = vec![];
         if self.cursor != wanted.cursor {

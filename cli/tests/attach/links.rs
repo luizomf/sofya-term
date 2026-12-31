@@ -19,7 +19,8 @@ fn a_terminal_that_answers_nothing_shows_it_all_the_same() {
     assert!(home.list.is_awake(pane));
 }
 
-/// A window keeps the server that it began with, and that may be older than this. One that says so is spoken to as such.
+/// A window keeps the server that it began with, which may be older than this program and has to be spoken to in its
+/// own version.
 #[test]
 fn a_server_of_the_first_version_shows_too() {
     let home = Home::new("old");
@@ -35,7 +36,7 @@ fn a_server_of_the_first_version_shows_too() {
     outer.until("what was above", |outer| !outer.words().contains("typed"));
     outer.say(b"\x1b[<65;5;5M".repeat(20).as_slice());
     outer.see("typed");
-    // It doesn't say that it looks back, and what ends that isn't for the program all the same.
+    // This server doesn't say that the user looks back, and the key that ends it still may not reach the program.
     outer.say(b"q");
     outer.say(b"\x02\x1b[5~");
     outer.until("what was above", |outer| !outer.words().contains("typed"));
@@ -52,7 +53,7 @@ fn a_server_of_the_first_version_shows_too() {
     outer.check_clean("an old one");
 }
 
-/// 20 kB each second, as a bad mobile network.
+/// 20 kB each second, as on a bad mobile network.
 #[test]
 fn control_c_in_a_flood_is_heard_soon_on_a_slow_link() {
     let home = Home::new("slow");
@@ -73,7 +74,7 @@ fn control_c_in_a_flood_is_heard_soon_on_a_slow_link() {
     assert!(pressed.elapsed() < Duration::from_secs(2), "{:?}", pressed.elapsed());
 }
 
-/// A program that copies all the time fills no memory here, and what is typed meanwhile is still seen.
+/// The copies must not pile up in memory, and keys typed meanwhile still work.
 #[test]
 fn only_the_last_of_many_copies_waits_for_a_slow_link() {
     let home = Home::new("copies");
@@ -92,7 +93,7 @@ fn only_the_last_of_many_copies_waits_for_a_slow_link() {
     assert!(took < 2_000_000, "{took} bytes, of 9 million that it copied");
 }
 
-/// The answer to the last question is for this program, and not for the shell after it, however slow the link is.
+/// However slow the link is, the last answer of the terminal is read here, and not by the shell that comes next.
 #[test]
 fn an_answer_that_comes_late_is_not_typed_in_the_shell() {
     let home = Home::new("late");
@@ -111,7 +112,7 @@ fn an_answer_that_comes_late_is_not_typed_in_the_shell() {
     outer.check_clean("a late answer");
 }
 
-/// What it takes to show a key, for one who pays for each byte.
+/// How many bytes it takes to show a key, for somebody who pays for each.
 #[test]
 fn a_key_takes_few_bytes() {
     let home = Home::new("bytes");
@@ -129,7 +130,7 @@ fn a_key_takes_few_bytes() {
     assert!(outer.log.len() - before < 30, "{took}");
 }
 
-/// The next number of a row that looks like chance, and is the same each time.
+/// A simple random generator, so that each seed always gives the same noise.
 fn next(seed: &mut u64) -> usize {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -137,7 +138,7 @@ fn next(seed: &mut u64) -> usize {
     usize::try_from(*seed >> 33).unwrap()
 }
 
-/// Anything that programs may draw with, in any order.
+/// Everything that programs may draw with, in any order.
 fn noise(seed: &mut u64) -> String {
     const PIECES: [&str; 24] = [
         "\x1b[m",
@@ -197,7 +198,7 @@ fn whatever_a_program_draws_is_there() {
     }
 }
 
-/// The first of these bytes that is no text and none of what `draw.rs` writes, with what follows it.
+/// The first byte that is neither text nor something that `draw.rs` writes, with what follows it.
 fn strange(mut bytes: &[u8]) -> Option<String> {
     while let Some((first, rest)) = bytes.split_first() {
         let rest = match (first, rest) {
@@ -226,7 +227,7 @@ fn strange(mut bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// Bytes with no sense, and beginnings of orders that a terminal obeys.
+/// Random bytes, and beginnings of sequences that a terminal obeys.
 #[test]
 fn no_byte_of_a_program_is_an_order_to_the_terminal() {
     const ORDERS: [&[u8]; 14] = [
@@ -270,7 +271,7 @@ fn no_byte_of_a_program_is_an_order_to_the_terminal() {
     outer.say(b"\r");
     outer.see("over");
     outer.settle();
-    // How it asks for the keys, which comes last of what it begins with.
+    // Skips the request for the keyboard protocol, the last thing that is sent at the start.
     let begun = begun + outer.log[begun..].iter().position(|byte| *byte == b'u').map_or(0, |end| end + 1);
     let clusters = if outer.log[begun..].starts_with(b"\x1b[?2027h") { 8 } else { 0 };
     assert_eq!(strange(&outer.log[begun + clusters..]), None);
@@ -282,7 +283,7 @@ fn no_byte_of_a_program_is_an_order_to_the_terminal() {
     outer.check_clean("all of that");
 }
 
-/// Nothing that a program prints gets to the terminal but as something to see.
+/// What a program prints reaches the terminal only as something to look at.
 #[test]
 fn what_a_program_says_to_the_terminal_stays_with_the_server() {
     let home = Home::new("hostile");

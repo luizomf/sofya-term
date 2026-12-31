@@ -18,7 +18,7 @@ sofya-panes.workspace = true
 sofya-wire.workspace = true
 
 [dev-dependencies]
-# What a terminal makes of what `sofya attach` writes there.
+# The tests read with it what `sofya attach` draws in a terminal.
 libghostty-vt.workspace = true
 pty-process.workspace = true
 

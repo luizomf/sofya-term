@@ -1,7 +1,7 @@
-//! What a window on another machine has done to the sessions here. `sofya relay --orders` takes these from its input, a
-//! line of JSON each, and answers in its news: it's there already, and a command of its own by ssh would take longer.
+//! What a window on another machine asks of the sessions here. `sofya relay --orders` reads one JSON line for each
+//! order, and answers in its news. The relay runs anyway, and a new ssh for each command would take longer.
 //!
-//! As with the news, what's here is only added to.
+//! The other side may be another build, so fields are only ever added.
 
 use std::{
     collections::BTreeSet,
@@ -17,81 +17,75 @@ use sofya_panes::{List, Pane, free_session, name_after, text};
 
 use crate::come::receive;
 
-/// By the number of a window, whatever its session is called by then.
+/// Windows go by their number, whatever their session is called by then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Order {
-    /// Nothing: whoever asks wants to know if there's still somebody here.
+    /// Does nothing: it only asks whether somebody still answers.
     Answer,
-    /// Somebody is in it now.
     Visit(u32),
-    /// An empty name is none.
+    /// An empty name takes the name away.
     NameWindow(u32, String),
-    /// Of the session that has it.
     NameSession(u32, String),
     Swap(u32, u32),
-    /// To another place of its session: after the last of these.
+    /// Moves it after the last of these, in its session.
     MoveAfter(u32, Vec<u32>),
     Sleep(u32),
     End(u32),
-    /// The tab that showed it was closed. It ends if nobody would miss it: see `List::close_plain`.
+    /// Its tab was closed. It ends if nobody would miss it: see `List::close_plain`.
     Close(u32),
-    /// The same for one that the tab only had before. One that sleeps stays: its user may want it later.
+    /// The same for a window that the tab showed earlier. One that sleeps stays: its user may want it later.
     LetGo(u32),
-    /// All the windows here that have a tab in the app of this machine: see `List::note_tabs`. It comes before what to close.
+    /// All the windows here that have a tab in that app: see `List::note_tabs`. It comes before those to close.
     Have {
         app: String,
         windows: BTreeSet<u32>,
     },
-    /// A new window, which sleeps until somebody shows it. Its number is in the answer.
+    /// A new window, which sleeps until somebody shows it. The answer has its number.
     Begin(Beginning),
-    /// Somebody typed `sofya` in an ssh, and this is the window with it: see `come.rs`. The answer has the window that they want, if
-    /// they said which, or a new one if this `begins` one.
+    /// Somebody typed `sofya` in an ssh, and this is the window that shows it: see `come.rs`. The answer has the window
+    /// that they asked for, if they named one, or a new one if this `begins` it.
     Come {
         token: String,
         begins: bool,
     },
-    /// That ssh went from a window of this one, which is out of sight until its user is back, or whoever says so leaves: see
-    /// `List::cover`.
+    /// The user went on to another machine from the ssh in this window. It's out of sight until they are back, or until
+    /// whoever sent this leaves. See `List::cover`.
     Cover(u32, bool),
-    /// Whoever said so is here again, by another way. One where somebody was meanwhile stays in sight: see `List::cover_again`.
+    /// The same after a cut connection. A window that somebody used meanwhile stays in sight: see `List::cover_again`.
     CoverAgain(u32),
 }
 
-/// Where something begins.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Beginning {
-    /// In this folder, or else where that one is, or where its user logs in.
+    /// In this folder, or else in the folder of `like`, or in the user's home.
     #[serde(with = "text::path")]
     pub folder: Option<PathBuf>,
     pub like: Option<u32>,
-    /// In the session of that one, and not in another that nobody named.
+    /// In the session of that window, instead of a new one.
     pub beside: bool,
-    /// In a new session that its user calls this. A build from before this has one that nobody named.
+    /// A new session with this name. An older build ignores it, and makes one without a name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
-/// A line of the input.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ordered<T = Order> {
-    /// Of whoever asks, for the answer.
+    /// Chosen by whoever asks, and repeated in the answer.
     pub id: u64,
     pub order: T,
 }
 
-/// How that went.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Answer {
     pub id: u64,
-    /// The window that began.
     pub pane: Option<u32>,
-    /// None if it's done.
+    /// What went wrong. None if it's done.
     pub wrong: Option<String>,
 }
 
-/// Does what comes in, until nothing more does, and tells how each went. Empty lines are to say that somebody is there.
+/// Does each order until the input ends, and tells how it went. An empty line only says that somebody is there.
 pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + Send + 'static)) -> io::Result<()> {
     let mut endings: Vec<JoinHandle<()>> = vec![];
     let mut covered = BTreeSet::new();
@@ -104,7 +98,7 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
                 break;
             }
         };
-        // One that a later build says is no reason to lose the others.
+        // An order that only a later build knows is skipped.
         let Ok(Ordered { id, order }) = serde_json::from_str::<Ordered<Value>>(&line) else { continue };
         let answer = move |done: io::Result<Option<u32>>| match done {
             Ok(pane) => Answer { id, pane, wrong: None },
@@ -112,7 +106,7 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
         };
         match serde_json::from_value(order) {
             Err(_) => tell(answer(Err(io::Error::other("the Sofya there is older, and doesn't know how to do that")))),
-            // It takes its time, and nobody waits for it.
+            // This one takes a while, and nobody waits for it.
             Ok(order @ (Order::Close(_) | Order::LetGo(_))) => {
                 let (list, tell) = (list.clone(), tell.clone());
                 endings.push(thread::spawn(move || tell(answer(follow(&list, order)))));
@@ -127,12 +121,12 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
             }
         }
     }
-    // The last thing that an app says as it leaves is what to close.
+    // What an app sends last, as it leaves, is what to close. So that has to finish.
     for ending in endings {
         let _ = ending.join(); // one that panicked said so
     }
-    // Whoever goes back to these is gone, and nobody else could see them. After a silence it may be here again by another way, which has
-    // them by now, or covers them again.
+    // Whoever covered these is gone and could no longer show them. If only the connection was cut, the app may be back
+    // by another, and covers them again there.
     for number in covered {
         list.let_show(number)?;
     }
@@ -176,18 +170,17 @@ fn name_session(list: &List, number: u32, name: &str) -> io::Result<()> {
     named.map_err(io::Error::other)
 }
 
-/// Takes one out of sight, or back. It ends with its ssh, as nobody would see what's left.
+/// Hides a window whose user went on to another machine, or shows it again. A hidden one ends with its ssh, since
+/// nobody would see what's left.
 ///
-/// # Errors
-/// When the list can't be read or changed.
+/// # Errors When the list can't be read or changed.
 pub fn cover(list: &List, number: u32, is_covered: bool) -> io::Result<()> {
     if list.cover(number, is_covered)? && is_covered { end_after_ssh(list, number) } else { Ok(()) }
 }
 
-/// The same for one that was out of sight, unless somebody was in it since.
+/// Hides it again after a cut connection, unless somebody used it since.
 ///
-/// # Errors
-/// As above.
+/// # Errors As `cover`.
 pub fn cover_again(list: &List, number: u32) -> io::Result<()> {
     if list.cover_again(number)? { end_after_ssh(list, number) } else { Ok(()) }
 }
@@ -202,7 +195,7 @@ fn end_after_ssh(list: &List, number: u32) -> io::Result<()> {
     thread::Builder::new().name("covered".into()).spawn(ends).map(drop)
 }
 
-/// See `List::close`: nobody here gives up before that does.
+/// Never gives up before `List::close` does.
 fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
     list.close(number, asleep_too, || false).map(drop)
 }
@@ -228,7 +221,7 @@ pub fn begin(list: &List, Beginning { folder, like, beside, name }: &Beginning) 
 mod tests {
     use super::*;
 
-    /// Another build may be at the other side: what's here is only added to.
+    /// The other side may be another build, so these lines may only gain fields.
     #[test]
     fn what_a_line_says_stays_as_it_is() {
         for (order, line) in [

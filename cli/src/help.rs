@@ -1,4 +1,4 @@
-//! What `sofya --help` says of one command, for whoever asks with that: `sofya type --help`.
+//! `sofya type --help`: the help of one command.
 
 use std::ffi::OsStr;
 
@@ -6,7 +6,7 @@ use crate::USAGE;
 
 /// A page for each command: how it's typed, its other names, and its options. What it does is in `USAGE`.
 const PAGES: &str = include_str!("commands.txt");
-/// Where what a line is about ends, and what it says of that begins.
+/// The column of `USAGE` where the descriptions begin.
 const COLUMN: usize = 24;
 
 const WAITS: &str = "\
@@ -38,15 +38,13 @@ COMMAND out, and type --enter it there. One that fails stays, to be read.
 A program in a window here that has no terminal to type in shows the new one to
 nobody, even without -d. Few variables go with it: -e adds one.";
 
-/// Whether this asks for it. No command has an option called so.
 pub fn asks(argument: &OsStr) -> bool {
     argument == "--help" || argument == "-h"
 }
 
-/// Its page, and where the rest is.
 pub fn about(command: &str) -> String {
     let (head, rest) = page(command).unwrap_or_default();
-    // Of a command with two names, one says only that it's the other, which is the one that this page is typed with.
+    // The page is typed with the long name. Another name shows only what it's short for.
     let mut names =
         head.split_whitespace().skip(1).filter(|word| word.starts_with(|first: char| first.is_ascii_lowercase()));
     let does = names.find_map(summary).unwrap_or_default();
@@ -60,13 +58,11 @@ pub fn about(command: &str) -> String {
     format!("{}\n\n{end}\n", said.trim_end())
 }
 
-/// The names of a command, with how it's typed, and the rest.
 fn page(command: &str) -> Option<(&'static str, &'static str)> {
     let mut pages = PAGES.split("---\n").map(|page| page.split_once("\n\n").unwrap_or((page, "")));
     pages.find(|(head, _)| head.split_whitespace().any(|word| word.trim_end_matches(',') == command))
 }
 
-/// What `USAGE` says that it does.
 fn summary(command: &str) -> Option<&'static str> {
     let mut lines = USAGE.lines().filter_map(|line| line.split_at_checked(COLUMN));
     lines
@@ -79,7 +75,7 @@ mod tests {
     use super::*;
     use crate::COMMANDS;
 
-    /// Everything begins at the same two columns, and fits in the narrowest window that people have.
+    /// Every line begins at one of two columns, and fits in 80.
     fn check_shape(text: &str) {
         let mut is_example = false;
         for line in text.lines() {
@@ -115,7 +111,7 @@ mod tests {
         assert!(!about("new-window").contains("new-session"), "and nothing of the others");
     }
 
-    /// Whoever writes a script reads it there, and nowhere else.
+    /// Whoever writes a script looks for this here, and nowhere else.
     #[test]
     fn what_waits_says_how_that_ends_and_with_which_code() {
         for command in ["type", "wait-window"] {

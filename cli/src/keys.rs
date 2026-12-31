@@ -2,7 +2,7 @@
 
 use sofya_wire::{Action, Key};
 
-/// Those that have a name, and its W3C `code`.
+/// With the W3C `code` of each.
 const NAMES: [(&str, &str); 25] = [
     ("Enter", "Enter"),
     ("Escape", "Escape"),
@@ -31,7 +31,7 @@ const NAMES: [(&str, &str); 25] = [
     ("CR", "Enter"),
 ];
 
-/// Where a keyboard for English has the characters that aren't letters or digits.
+/// Where a US keyboard has the characters that aren't letters or digits.
 const MARKS: [(char, &str); 12] = [
     (' ', "Space"),
     ('[', "BracketLeft"),
@@ -47,7 +47,7 @@ const MARKS: [(char, &str); 12] = [
     ('`', "Backquote"),
 ];
 
-/// None if it's no key, and so a text to type as it is.
+/// None if it isn't the name of a key, and so is text to type.
 pub fn key(word: &str) -> Option<Key> {
     let mut key = Key {
         code: String::new(),
@@ -59,7 +59,7 @@ pub fn key(word: &str) -> Option<Key> {
         text: None,
     };
     let mut rest = word;
-    // A mark alone, as in `C--`, is the key.
+    // The last mark is the key itself, as in `C--`.
     while let Some((modifier, more)) = rest.split_at_checked(2).filter(|(_, more)| !more.is_empty()) {
         match modifier {
             "C-" | "c-" => key.ctrl = true,
@@ -102,7 +102,7 @@ fn character(key: &mut Key, letter: char) -> Option<()> {
         '0'..='9' => format!("Digit{plain}"),
         _ => MARKS.iter().find(|(mark, _)| *mark == plain)?.1.into(),
     };
-    // With Control a capital is only how some write the letter.
+    // With Control, a capital is only another way to write the letter: `C-C` is `C-c`.
     key.shift |= letter != plain && !key.ctrl;
     key.plain = Some(plain);
     let typed = if key.shift { plain.to_ascii_uppercase() } else { plain };

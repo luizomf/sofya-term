@@ -1,9 +1,8 @@
-//! Another shell in the same window.
+//! `respawn-window`: a new shell in the same window.
 
 use super::*;
 
 impl Home {
-    /// A session called `a` with a zsh, whose window is %1, at its prompt.
     fn with_a_shell(name: &str) -> Self {
         let home = Self::new(name);
         fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
@@ -13,7 +12,7 @@ impl Home {
         home
     }
 
-    /// Once the window has another server than this one, with a shell in it.
+    /// Waits until the window has another server, with a shell in it.
     fn until_another(&self, before: Option<u32>) {
         let shell = || {
             self.list
@@ -34,7 +33,7 @@ impl Home {
 fn a_window_gets_another_shell_in_its_place() {
     let home = Home::with_a_shell("respawn");
     let before = home.list.process(1).unwrap();
-    // What it runs before its prompt, as people have it do, holds it only for a moment.
+    // A hook before the prompt, as many people have, keeps the shell busy only for a moment.
     assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "precmd() { sleep 0.5 }"]).1, "ended 0");
     assert_eq!(home.with_zsh(&["respawn-window", "-t", "%1"]), (0, String::new()));
     home.until_another(before);
@@ -57,14 +56,14 @@ fn what_runs_in_a_window_holds_it_unless_it_is_told_to_end() {
         home.with_zsh(&["send-keys", "-t", "%1", "C-c"]);
         home.with_zsh(&["wait-window", "-t", "%1"]);
     }
-    // By now only what it left in the background runs.
+    // The command is over, and what it left in the background still runs.
     let (code, why) = home.run(&["respawn-window", "-t", "%1"]).unwrap_err();
     assert!(code == 1 && why.contains("-k"), "{code}: {why}");
     assert_eq!(home.with_zsh(&["respawn-window", "-k", "-t", "%1"]), (0, String::new()));
     home.until_another(before);
 }
 
-/// The shell where it was typed ends, and it with that one, before there's another.
+/// The command ends with the shell where it was typed, before the new one starts.
 #[test]
 fn a_window_gets_another_shell_by_what_is_typed_in_it() {
     let home = Home::with_a_shell("respawn-own");
@@ -78,16 +77,16 @@ fn a_window_gets_another_shell_by_what_is_typed_in_it() {
         home.until_another(before);
         home.until("a prompt", || home.with_zsh(&["type", "-t", "%1", "--enter", "true"]).1 == "ended 0");
     }
-    // Not with something else there.
+    // Refused while something runs in the background.
     let before = home.list.process(1).unwrap();
     let said = home.folder.join("said");
     types(&format!("sleep 100 & {sofya} respawn-window 2> {}", said.display()));
     home.until("why not", || home.file("said").contains("something runs in %1"));
-    // Nor from inside a program, as an editor with a text that nobody saved.
+    // Refused from inside a program, such as an editor with a text that isn't saved.
     fs::write(&said, "").unwrap();
     home.with_zsh(&["type", "-t", "%1", "--enter", "kill %1; wait"]);
     types(&format!("awk 'BEGIN {{ system(\"{sofya} respawn-window 2> {}\"); print 6 * 7; getline }}'", said.display()));
-    // While it waits for the other it hears of no Control C.
+    // awk ignores Ctrl+C while the command that it runs goes on, so this waits for what it prints after that.
     home.until("why not from there", || home.run(&["capture-pane", "-p", "-t", "%1"]).unwrap().contains("\n42"));
     assert!(home.file("said").contains("something runs in %1"));
     assert_eq!(home.list.process(1).unwrap(), before);

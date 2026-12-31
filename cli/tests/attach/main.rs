@@ -1,5 +1,5 @@
-//! `sofya attach` in a terminal that isn't Sofya's: a PTY, with an emulator at its other end that reads what is drawn there and
-//! answers as a terminal does. What it shows is compared, cell by cell, with what the server itself sends to a window.
+//! `sofya attach` in a terminal that isn't Sofya's: a PTY with an emulator at its other end, which draws what comes and
+//! answers as a terminal does. What it shows is compared, cell by cell, with what the server sends to a window.
 
 #![expect(clippy::panic, clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -39,22 +39,22 @@ mod windows;
 use screen::{Emulator, Seen};
 
 const PATIENCE: Duration = Duration::from_secs(30);
-/// Of what it says once another window has the shell, as much as fits anywhere.
+/// The beginning of the notice that another window has the shell. The rest may not fit.
 const TAKEN: &str = "open in";
 static OUTERS: AtomicU32 = AtomicU32::new(0);
 const MOMENT: Duration = Duration::from_millis(5);
 const SIZE: [u16; 2] = [80, 24];
-/// Whoever typed the command, who has the terminal after it. A Mac takes it from everybody once the first program in it is gone.
+/// Stands for the shell where the command was typed. It stays after the command ends, since a Mac takes the terminal
+/// from everybody once its first program is gone.
 const SHELL: &str =
     r#"sh -c 'echo $$ > "$OUTER.pid"; exec "$0" "$@"' "$0" "$@"; echo $? > "$OUTER.code"; exec sleep 1000"#;
-/// One that every system has. A new Ubuntu has no other, and without it `less` takes a letter with an accent for no text.
+/// A locale that every system has: a new Ubuntu has no other. With none, `less` takes accented letters for binary.
 const LANG: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
-/// Nobody's defaults, so that whoever takes them for their own shows it.
+/// Colors that nobody has as defaults, so that a program that assumes its own is found out.
 const FOREGROUND: Rgb = [201, 202, 203];
 const BACKGROUND: Rgb = [21, 22, 33];
 const CURSOR: Rgb = [250, 120, 10];
 
-/// A list of its own, with the servers that start in it.
 struct Home {
     folder: PathBuf,
     list: List,
@@ -62,7 +62,7 @@ struct Home {
 
 impl Home {
     fn new(name: &str) -> Self {
-        // Short: a socket's path has at most 104 bytes.
+        // Short, since the path of a socket has at most 104 bytes.
         let folder = PathBuf::from("/tmp").join(format!("sofya-at-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
@@ -70,7 +70,7 @@ impl Home {
         Self { folder, list }
     }
 
-    /// A window with a shell that has no habits, or with this command.
+    /// A window with a plain shell, or with this command.
     fn open(&self, session: &str, command: &[&str]) -> u32 {
         self.open_with(&server(), session, command)
     }
@@ -95,7 +95,7 @@ impl Home {
             ("SHELL", "/bin/sh".as_ref()),
             ("PATH", path.as_os_str()),
             ("LANG", LANG.as_ref()),
-            ("HISTFILE", "/dev/null".as_ref()), // or it writes one while the folder goes
+            ("HISTFILE", "/dev/null".as_ref()), // a history would be written while the folder is being removed
             ("PS1", "$ ".as_ref()),
             ("SOFYA_STATE_DIR", self.folder.as_os_str()),
         ];
@@ -105,7 +105,7 @@ impl Home {
         self.list.start_with(server, pane, how).unwrap();
     }
 
-    /// What somebody who came by ssh types, in a terminal of this size.
+    /// Types `sofya attach` in a terminal of this size, as after an ssh.
     fn attach(&self, target: &str, size: [u16; 2]) -> Outer {
         self.type_with(&["attach", "-t", target], size, |command| command)
     }
@@ -149,7 +149,7 @@ impl Home {
         }
     }
 
-    /// What the server sends to a window with this size, which has the shell from then on.
+    /// What the server sends to a window of this size, which takes the shell from any other.
     fn frame(&self, pane: u32, size: [u16; 2]) -> Frame {
         let [cols, rows] = size;
         let mut window = self.window(pane);
@@ -176,7 +176,7 @@ impl Home {
         }
     }
 
-    /// What a program in a window writes to this file, once that's as wanted.
+    /// Waits until this file, written by a program in a window, is as wanted.
     fn wait_for(&self, file: &str, done: impl Fn(&str) -> bool) -> String {
         let end = Instant::now() + PATIENCE;
         loop {
@@ -189,8 +189,8 @@ impl Home {
         }
     }
 
-    /// Whether what this terminal shows is what the server has, once both are still. Another window asks for that, and then
-    /// somebody brings it back here with Enter, so that the program knows nothing of it.
+    /// Waits until this terminal shows what the server has. Another window takes the shell to ask for that, and Enter
+    /// brings it back here, so the program notices nothing.
     fn compare(&self, pane: u32, outer: &mut Outer, what: &str) {
         let end = Instant::now() + PATIENCE;
         let begun = outer.log.len().saturating_sub(1 << 14);
@@ -231,7 +231,7 @@ fn server() -> PathBuf {
     server
 }
 
-/// The ones that the emulator has, and says that it has.
+/// The emulator's colors, which it also reports when asked.
 fn colors() -> Colors {
     let palette = std::array::from_fn(|index| {
         let level = u8::try_from(index).unwrap() * 9;
@@ -240,7 +240,7 @@ fn colors() -> Colors {
     Colors { foreground: FOREGROUND, background: BACKGROUND, cursor: CURSOR, palette }
 }
 
-/// A window with no screen.
+/// Takes the place of the app's window, and shows nothing.
 struct Window {
     stream: UnixStream,
     inbox: Inbox,
@@ -263,28 +263,23 @@ impl Window {
     }
 }
 
-/// The terminal of somebody else, with `sofya attach` in it.
 struct Outer {
-    /// None once somebody closed it.
     pty: Option<Pty>,
     /// The side of the program, kept open to see how it was left.
     tty: OwnedFd,
     before: Termios,
-    /// The shell.
     child: Child,
-    /// The beginning of the names of the files that say how it goes.
+    /// The files of this one begin with this path.
     own: PathBuf,
     emulator: Emulator,
-    /// All that was drawn.
     log: Vec<u8>,
-    /// It answers nothing.
     is_deaf: bool,
-    /// As with a slow link: the most bytes that it takes in a millisecond, since when, and how many it took.
+    /// As with a slow link: the most bytes that it takes in a millisecond, when that one began, and how many it has
+    /// taken.
     pace: Option<(usize, Instant, usize)>,
 }
 
 impl Outer {
-    /// Takes what there is, and whether that was anything.
     fn pump(&mut self) -> bool {
         let Some(pty) = &mut self.pty else { return false };
         let mut bytes = vec![0; 1 << 16];
@@ -330,7 +325,7 @@ impl Outer {
         self.emulator.see().to_string()
     }
 
-    /// The same in one line, since what's said over the window goes on in the next where it has to.
+    /// The screen as words in one line, since a notice wraps where it has to.
     fn words(&self) -> String {
         self.text().split_whitespace().collect::<Vec<_>>().join(" ")
     }
@@ -360,7 +355,7 @@ impl Outer {
         self.until(text, |outer| outer.text().contains(text));
     }
 
-    /// Until nothing has come for a while.
+    /// Waits until nothing has come for a while.
     fn settle(&mut self) {
         let mut last = Instant::now();
         while last.elapsed() < Duration::from_millis(150) {
@@ -385,7 +380,6 @@ impl Outer {
         Pid::from_raw(fs::read_to_string(self.own.with_extension("pid")).ok()?.trim().parse().ok()?)
     }
 
-    /// With which code it left, once it did.
     fn end(&mut self) -> Option<i32> {
         let mut code = None;
         let own = self.own.with_extension("code");
@@ -398,9 +392,9 @@ impl Outer {
 }
 
 impl Outer {
-    /// Whether the shell that comes next finds the terminal as it was.
+    /// Fails unless the next shell finds the terminal as it was.
     fn check_clean(&mut self, how: &str) {
-        // This one is the kernel's own, until somebody reads.
+        // The kernel sets this flag by itself, until somebody reads.
         let own = rustix::termios::LocalModes::PENDIN;
         let is_same = |now: &Termios| {
             (now.local_modes - own, now.input_modes, now.output_modes, now.control_modes)
@@ -427,7 +421,7 @@ impl Drop for Outer {
         let _ = self.child.kill();
         self.is_deaf = true; // nobody is there to hear it
         let end = Instant::now() + PATIENCE;
-        // On a Mac it isn't over before somebody reads what it wrote last.
+        // On a Mac a program doesn't end before its last output is read.
         while self.child.try_wait().is_ok_and(|status| status.is_none()) && Instant::now() < end {
             self.pump();
             thread::sleep(MOMENT);

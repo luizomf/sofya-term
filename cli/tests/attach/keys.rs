@@ -1,8 +1,8 @@
-//! What somebody types there comes to the program as in any terminal.
+//! Keys reach the program as they would in any terminal.
 
 use super::*;
 
-/// Has all that comes written in a file, as it comes.
+/// Writes every byte that it gets in a file, as it comes.
 const LISTENS: &str = "stty raw -echo; printf ready; : > listens; exec cat > typed";
 
 fn heard(home: &Home, outer: &mut Outer, typed: &[u8], wanted: &[u8]) {
@@ -27,7 +27,7 @@ fn a_program_gets_the_keys_that_were_pressed() {
     home.open("a", &["/bin/sh", "-c", LISTENS]);
     let mut outer = home.attach("a", SIZE);
     outer.see("ready");
-    // As old terminals say them, and as new ones do.
+    // Keys in the encoding of old terminals, and in the one of new ones.
     for (typed, wanted) in [
         ("ls -la|~{}\\\"'", "ls -la|~{}\\\"'"),
         ("\r\t\x7f\x03\x04\x1a\x00", "\r\t\x7f\x03\x04\x1a\x00"),
@@ -45,10 +45,10 @@ fn a_program_gets_the_keys_that_were_pressed() {
     }
     outer.until("a question", |outer| outer.words().contains("y pastes"));
     heard(&home, &mut outer, b"y", b"one\rtwo");
-    heard(&home, &mut outer, b"\x1b", b"\x1b"); // alone, once it's sure of it
+    heard(&home, &mut outer, b"\x1b", b"\x1b"); // an Escape alone goes on once it's clear that nothing follows it
 }
 
-/// What's pasted and what follows it, all at once: the Enter was for the line, and not a yes.
+/// A paste and the keys after it arrive at once. That Enter was for the line, and doesn't say yes to the question.
 #[test]
 fn no_key_typed_before_the_question_answers_it() {
     let home = Home::new("paste");
@@ -65,7 +65,7 @@ fn no_key_typed_before_the_question_answers_it() {
     );
 }
 
-/// It ended by itself in the middle of a line, and the next one may have a question where any key says yes.
+/// The window ends by itself while somebody types, and any key may be a yes in the next one.
 #[test]
 fn what_was_typed_for_a_window_that_ended_is_not_for_the_next() {
     let home = Home::new("next");

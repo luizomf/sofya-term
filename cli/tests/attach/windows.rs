@@ -1,13 +1,13 @@
-//! From one window to another, by the keys and the commands that tmux has.
+//! Going from one window to another, with the keys and commands of tmux.
 
 use super::*;
 
-/// Three of them, each with a number to know it by.
+/// Three windows, each with its own words on the screen.
 fn three(home: &Home) -> [u32; 3] {
     ["one", "two", "three"].map(|name| {
         let pane = home.open("notes", &["/bin/sh", "-c", &format!("echo this is {name}; exec cat")]);
         home.list.visit(pane).unwrap();
-        thread::sleep(Duration::from_millis(3)); // or nobody knows which was the last
+        thread::sleep(Duration::from_millis(3)); // with the same time, nobody knows which was the last
         pane
     })
 }
@@ -60,7 +60,7 @@ fn the_list_says_in_words_how_the_agent_of_each_window_is() {
             let text = outer.text();
             outer.say(b" ");
             outer.until("no list", |outer| !outer.text().contains("4 "));
-            // `cat` may have the name of what has it in one program with others.
+            // Where one program has all the commands, as in BusyBox, `cat` appears by the name of that one.
             let ends =
                 |line: &str, how: &str| ["cat", "busybox"].iter().any(|name| line.ends_with(&format!("{name}{how}")));
             let numbers = ["1* ", "2 ", "3 ", "4 "];
@@ -94,7 +94,7 @@ fn a_new_window_begins_and_the_last_one_is_where_its_end_leads() {
     outer.say(b"y");
     outer.see("this is three");
     assert!(home.list.is_gone(two));
-    // Of any session, and what nobody saw yet comes last.
+    // It goes to the last window that was used in any session. One that was never seen comes last.
     outer.say(b"\x02&y");
     outer.see("this is one");
     outer.say(b"\x02&y");
@@ -113,12 +113,12 @@ fn another_session_is_a_key_or_a_command_away() {
     outer.see("this is three");
     outer.say(b"\x02L");
     outer.until("a shell", |outer| outer.words().ends_with('$'));
-    // Somebody types it there, and it's this terminal that goes.
+    // Typed in a window that this terminal shows, the command moves this terminal.
     outer.say(format!("{} attach -t notes:2\r", env!("CARGO_BIN_EXE_sofya-cli")).as_bytes());
     outer.until("the other", |outer| outer.words() == "this is two");
 }
 
-/// They are pressed without looking, and whoever put a window to sleep would have to do it again.
+/// People press these keys without looking, and would have to put the window to sleep again.
 #[test]
 fn going_back_wakes_nothing_and_says_so() {
     let home = Home::new("back");
@@ -153,7 +153,6 @@ fn a_window_that_gets_another_shell_stays() {
     outer.see("another");
 }
 
-/// Whoever put it to sleep from elsewhere wants it asleep, and this goes to the last one that isn't.
 #[test]
 fn a_window_that_somebody_else_puts_to_sleep_is_not_woken() {
     let home = Home::new("asleep");
@@ -170,7 +169,8 @@ fn a_window_that_somebody_else_puts_to_sleep_is_not_woken() {
     assert!(panes.iter().all(|pane| home.list.process(*pane).unwrap().is_none()));
 }
 
-/// The app and this, or two of these: the last to come has it, in its own size, and the other says so until its user wants it back.
+/// Two terminals, or one and the app: the last to come has the window in its size, and the other shows a notice until
+/// its user wants it back.
 #[test]
 fn of_two_that_show_one_window_the_last_has_it_in_its_size() {
     let home = Home::new("two");
@@ -179,12 +179,12 @@ fn of_two_that_show_one_window_the_last_has_it_in_its_size() {
     let mut large = home.attach("a", [120, 40]);
     large.see("there");
     home.wait_for("size", |size| size == "40 120\n");
-    // With what a hand that knows tmux adds to it.
+    // `-d` as hands used to tmux type it.
     let mut small = home.type_with(&["a", "-d", "-t", "a"], [40, 12], |command| command);
     small.see("there");
     home.wait_for("size", |size| size == "12 40\n");
     large.until("it's told so", |outer| outer.words().contains("open in another window, Enter brings it back"));
-    // Nothing that it does without being asked takes it back.
+    // Events that no user chose, such as a resize, don't take it back.
     large.resize([100, 30]);
     large.say(b"\x1b[Iq\x1b[<0;3;3M");
     large.settle();
@@ -194,7 +194,7 @@ fn of_two_that_show_one_window_the_last_has_it_in_its_size() {
     small.until("it's told so", |outer| outer.words().contains(TAKEN));
 }
 
-/// Somebody types in another one, in the app or in another terminal, and nobody asked for it here.
+/// Somebody may be typing in the window that another terminal shows.
 #[test]
 fn the_end_of_a_window_takes_none_that_another_terminal_shows() {
     let home = Home::new("ended");
@@ -211,7 +211,7 @@ fn the_end_of_a_window_takes_none_that_another_terminal_shows() {
     assert_eq!(large.words(), "this is three");
 }
 
-/// Its user is at the other one, which has it: what comes after its end is for them to say there.
+/// Its user is at the other terminal, and what comes next is decided there.
 #[test]
 fn a_window_that_another_terminal_took_leads_nowhere_when_it_ends() {
     let home = Home::new("taken");
@@ -220,7 +220,7 @@ fn a_window_that_another_terminal_took_leads_nowhere_when_it_ends() {
     small.see("this is one");
     let mut large = home.attach(&format!("%{one}"), SIZE);
     small.until("it's told so", |outer| outer.words().contains(TAKEN));
-    // One with another shell is still that window, and still there.
+    // A new shell in it makes it no other window.
     assert!(home.list.sleep(one).unwrap());
     let pane = home.list.read().unwrap().into_iter().find(|pane| pane.number == one).unwrap();
     home.start(&server(), &pane, &["/bin/sh", "-c", "echo another; exec cat"]);
@@ -244,7 +244,7 @@ fn sofya_alone_shows_the_last_window_or_a_first_one() {
     outer.say(b"\x02d");
     assert_eq!(outer.end(), Some(0));
     three(&home);
-    // And so at the machine itself, with no ssh.
+    // The same without an ssh.
     let mut outer = home.type_with(&[], SIZE, |command| command.env_remove("SSH_CONNECTION"));
     outer.see("this is three");
     outer.say(b"\x02d");
@@ -259,7 +259,7 @@ fn sofya_alone_shows_the_last_window_or_a_first_one() {
 fn nothing_shows_in_a_window_of_sofya_or_with_nobody_to_see_it() {
     let home = Home::new("refused");
     let [one, ..] = three(&home);
-    // An agent in a window has no terminal to type in.
+    // An agent in a window has no terminal as its input.
     let line =
         format!("{} attach -t notes:2 < /dev/null > said 2>&1; echo $? >> said", env!("CARGO_BIN_EXE_sofya-cli"));
     home.open("agent", &["/bin/sh", "-c", &line]);
@@ -267,12 +267,12 @@ fn nothing_shows_in_a_window_of_sofya_or_with_nobody_to_see_it() {
     outer.see("this is one");
     let said = home.wait_for("said", |said| said.ends_with("1\n"));
     assert!(said.contains("nobody typed it"), "{said}");
-    // Nor does one that lost the variable that says where it is: the terminal says it.
+    // A program that lost the variable is found out by asking the terminal.
     let lost = format!("env -u SOFYA_PANE {} attach -t notes:2; exec cat", env!("CARGO_BIN_EXE_sofya-cli"));
     let lost = home.open("lost", &["/bin/sh", "-c", &lost]);
     let mut inside = home.attach(&format!("%{lost}"), SIZE);
     inside.until("a word of why", |outer| outer.words().contains("there's no app here to show it"));
-    // This window is asked to go there, and nothing is drawn inside of it.
+    // The window itself is asked to go there, and nothing is drawn inside of it.
     let own = |command: Command| {
         command.env_remove("SSH_CONNECTION").env("SOFYA_PANE", format!("%{one}")).env("SOFYA_LIST", &home.folder)
     };

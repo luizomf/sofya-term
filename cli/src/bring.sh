@@ -1,10 +1,10 @@
 # shellcheck shell=sh
-# Runs on a machine where Sofya may not be yet: see bring.rs. It says which machine that is, and that's all, unless a kit comes then,
-# with its date and its sum. Nothing takes its place before all of it is there and runs, and what goes wrong until then
-# leaves the machine as it was.
+# Puts Sofya on the machine where this runs: see bring.rs. It first says which machine that is, and stops there unless a
+# kit follows, after a line with its date and its sum. The new programs replace the old ones only once all of them are
+# here and run. Until then, whatever fails leaves the machine as it was.
 bin=$HOME/.local/bin
 share=$HOME/.local/share/sofya
-# What this made, the last one first: a folder for the new ones, and others in the home that weren't there.
+# What this made: a folder for the new programs, and folders of the home that didn't exist, the last one first.
 new='' made='' stage=before turn=''
 left='Nothing changed there'
 
@@ -12,13 +12,13 @@ die() {
   echo "$1. $left" >&2
   exit 1
 }
-# Does this, or gives up with the first thing that it said.
+# Runs this, or gives up with the first line that it printed.
 try() { said=$("$@" 2>&1) || die "$(echo "$said" | head -n 1)"; }
 is() { [ -e "$bin/$1" ] || [ -L "$bin/$1" ]; }
-# How a program in this folder is written down.
+# How `brought` names a program in this folder: with its checksum.
 line() { echo "$2 $(cksum < "$1/$2")"; }
 is_ours() { [ -f "$share/brought" ] && grep -qxF "$(line "$bin" "$1")" "$share/brought"; }
-# Whether the folder can be there, by the first above it that is.
+# Whether the folder exists or could be made here.
 is_open() {
   up=$1
   while [ ! -d "$up" ]; do up=$(dirname "$up"); done
@@ -46,8 +46,8 @@ look
 echo "sofya $(uname -s) $(uname -m) $has $(id -un 2> /dev/null || id -u) $(uname -n) $HOME"
 read -r date sum || exit 0
 
-# Another app may bring one at the same time. From here on they take turns, for as long as each runs, and what the other did counts. A
-# system or a home where nobody can wait for that goes on without.
+# Another app may be doing the same at this moment. From here on they take turns, and each looks at what the other did.
+# Where that can't be waited for, this goes on without a turn.
 turn() {
   [ -z "$turn" ] || return 0
   turn=taken
@@ -56,7 +56,7 @@ turn() {
     timeout -s KILL 30 flock 0 <&9 # whoever leaves hears of no other end
   fi 2> /dev/null
 }
-# The folders go too, while there's nothing in them, and in its turn: another one may count on them until it's over.
+# The folders that this made go too, if they are empty. That needs a turn, since another one may be counting on them.
 leave() {
   trap '' HUP INT TERM PIPE # it may wait for that turn, and whatever ends it then would leave them
   [ -z "$new" ] || rm -rf "$new"
@@ -81,10 +81,10 @@ trap leave EXIT
 trap 'exit 1' HUP INT TERM PIPE
 umask 022
 folders
-# Of one that was cut off with no time to clean up, as by a machine that went down.
+# Left by one that was cut off before it could clean up, as when the machine went down.
 find "$bin" -maxdepth 1 -type d -name '.sofya.??????' -mmin +60 -exec rm -rf {} + 2> /dev/null
 new=$(mktemp -d "$bin/.sofya.XXXXXX" 2>&1) || { said=$new new='' && die "$said"; }
-# A network that is gone says nothing, and this would wait with half of it for as long as the sshd does.
+# A dead network says nothing, and this would wait for as long as the sshd does.
 said=$(timeout 600 cat 2>&1 > "$new/kit") || die "${said:-It took too long to come}"
 [ "$(sha256sum < "$new/kit")" = "$sum  -" ] || die "Only a part of it arrived"
 said=$(tar -xzof "$new/kit" -C "$new" 2>&1) || die "It can't be unpacked in $bin, which may be full: $(echo "$said" | head -n 1)"
@@ -93,7 +93,7 @@ for program in sofya sofya-server; do
 done
 
 turn
-# One that gave up meanwhile took the folders that it had made.
+# Another one that gave up may have removed the folders that it had made.
 folders
 look
 case $has in
@@ -102,7 +102,8 @@ case $has in
   *) if [ "$has" -ge "$date" ]; then exit 0; fi ;;
 esac
 
-# From one line to the next `brought` knows of whatever is there, also if the machine goes down in between.
+# `brought` first lists the old programs and the new ones, so that it knows whatever is there even if the machine goes
+# down between two of these lines.
 sums=$(line "$new" sofya && line "$new" sofya-server)
 { cat "$share/brought" 2> /dev/null || echo 0; } > "$new/both"
 if ! echo "$sums" >> "$new/both" || ! printf '%s\n' "$date" "$sums" > "$new/brought"; then die "There's no room for it"; fi

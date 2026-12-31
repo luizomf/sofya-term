@@ -1,10 +1,10 @@
-//! The same steps in `tmux attach`, for whoever comes from there: the same keys lead to the same screens.
+//! The same keys in `tmux attach` and in `sofya attach` lead to the same screens.
 
 use std::process::Command as Plain;
 
 use super::{programs::found, *};
 
-/// One tmux of its own, gone with this.
+/// A tmux server of its own, which ends when this is dropped.
 struct Tmux(PathBuf);
 
 impl Tmux {
@@ -12,7 +12,7 @@ impl Tmux {
         let tmux = Self(home.folder.join("tmux"));
         let mut begin = Plain::new("tmux");
         begin.arg("-S").arg(&tmux.0).args(["-f", "/dev/null", "-u"]);
-        // With no row of its own, which is what the other doesn't have. And with no wait for what may follow an Escape.
+        // Without the status row, which Sofya doesn't have, and without the wait for what may follow an Escape.
         begin.args(["start-server", ";", "set", "-g", "status", "off", ";", "set", "-g", "base-index", "1"]);
         begin.args([";", "set", "-g", "renumber-windows", "on", ";", "set", "-s", "escape-time", "0"]);
         begin.args([";", "new-session", "-d", "-s", "a", program]);
@@ -43,7 +43,7 @@ fn the_steps_of_tmux_lead_to_the_same_screens() {
         "\x1b[1;31mred\x1b[0m \x1b[7mover\x1b[0m \x1b[4;32mline\x1b[0m ação 日本 👋\r\n",
     )
     .unwrap();
-    fs::write(home.folder.join(".profile"), "PS1='$ '").unwrap(); // both begin a shell as a login does
+    fs::write(home.folder.join(".profile"), "PS1='$ '").unwrap(); // both start a login shell
     let program = "cat page; exec cat";
     let tmux = Tmux::new(&home, program);
     home.open("a", &["/bin/sh", "-c", program]);
@@ -68,7 +68,7 @@ fn the_steps_of_tmux_lead_to_the_same_screens() {
         ("\x02\x02\r", "^B"),
     ] {
         for outer in [&mut theirs, &mut ours] {
-            // It asks the next question once the one before is answered, as somebody's fingers do.
+            // The answer goes only once the question is there, as when a person types.
             let (first, answer) = keys.strip_suffix("&y").map_or((keys, ""), |key| (key, "y"));
             outer.say(first.as_bytes());
             if !answer.is_empty() {

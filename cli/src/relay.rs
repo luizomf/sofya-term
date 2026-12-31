@@ -1,16 +1,15 @@
-//! What a window on another machine hears of the ones here, by an ssh that runs this.
+//! What a window on another machine hears of the windows here, through an ssh that runs this.
 //!
-//! `sofya relay WINDOW` is the way to the server of one: it begins with a line that says who speaks, a `Greeting`, and from
-//! then on what comes in goes to the server and what that says comes out, byte by byte. `sofya relay` tells of
-//! all of them, a line of `News` each time that something changes, and with `--orders` it also does what its input says: see
-//! `orders.rs`. `sofya relay --files` takes files: see `files.rs`.
+//! `sofya relay WINDOW` is a way to the server of one window. It prints a line that says who speaks, a `Greeting`, and
+//! then passes bytes both ways. `sofya relay` tells of all the windows, with a line of `News` for each change. With
+//! `--orders` it also does what its input says: see `orders.rs`. `sofya relay --files` takes files: see `files.rs`.
 //!
-//! Whoever is at the other side says something every now and then, whatever it is, as an empty line or a `Seen`: after half a minute of
+//! The other side has to say something every now and then, such as an empty line or a `Seen`. After half a minute of
 //! silence it's taken for gone.
 //!
-//! The lines are JSON, since the two machines may have builds of different ages: a field never changes its meaning, and
-//! whoever reads one leaves out what it doesn't know. A shell there may print something of its own before the first, so
-//! what makes no sense is skipped.
+//! The lines are JSON because the two machines may have builds of different ages: a field never changes its meaning,
+//! and a reader ignores what it doesn't know. A shell there may print something of its own before the first line, so a
+//! line that makes no sense is skipped.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -45,21 +44,19 @@ use crate::{
     talk::wait,
 };
 
-/// More changes may come right after one, as when a server starts.
+/// Changes often come together, as when a server starts, so this waits for more after the first.
 const TOGETHER: Duration = Duration::from_millis(30);
-/// How long to wait for the servers just found to say how they are. They take a few milliseconds.
+/// How long to wait for servers that were just found to say how they are. They take a few milliseconds.
 const MOMENT: Duration = Duration::from_millis(200);
-/// Between two looks at a server that hangs.
 const AGAIN: Duration = Duration::from_secs(1);
-/// The least between two lines, for a program that never stops changing its title.
+/// The least time between two lines, for a program that never stops changing its title.
 const PACE: Duration = Duration::from_millis(100);
-/// How long the other side may say nothing before it's taken for gone. A window says something every `BEAT`.
 const SILENCE: Duration = Duration::from_secs(30);
-/// Three times as often, as a network may lose some.
+/// How often a window says something. It fits three times in that silence, since a network may lose some.
 pub const BEAT: Duration = Duration::from_secs(10);
-/// What a shell may print before it runs a command, in bytes, for whoever waits for the first line.
+/// Whoever waits for the first line reads at most this many bytes, since a shell may print something before it.
 const LONGEST_NOISE: usize = 1 << 20;
-/// Of what a program notifies, in characters. No notification shows more.
+/// The longest text of a notification that is passed on, in characters. No system shows more.
 const LONGEST_WORD: usize = 256;
 
 /// The first line of `sofya relay WINDOW`.
@@ -67,21 +64,20 @@ const LONGEST_WORD: usize = 256;
 pub struct Greeting {
     /// See `List::machine`.
     pub machine: String,
-    /// Those of the messages that the server speaks: `sofya_wire::shared` says in which one to begin.
+    /// The versions of the messages that its server speaks: `sofya_wire::shared` picks one.
     pub versions: RangeInclusive<u32>,
 }
 
-/// A line of `sofya relay`. The first has all the windows, and any other those that changed since the one before.
+/// A line of `sofya relay`. The first has all the windows, and the next ones what changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct News {
     pub machine: String,
     pub windows: Vec<Window>,
-    /// Those that are on the list no more.
     pub gone: Vec<u32>,
-    /// Of its user there, as a prompt calls it `~`. The first line has it, unless that machine doesn't tell.
+    /// The user's home folder there, to show it as `~`. Only the first line has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
-    /// To what was ordered, whose changes are in this line or in one before.
+    /// The answers to orders. What they changed is in this line, or in one before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answer>,
 }
@@ -89,43 +85,40 @@ pub struct News {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
     pub number: u32,
-    /// As the list has it.
     pub pane: Pane,
     pub awake: bool,
-    /// None if it sleeps, or if its server doesn't say.
+    /// None if it sleeps, or if its server didn't say.
     pub status: Option<WindowStatus>,
-    /// The same.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub details: Option<Details>,
-    /// Whether its program says how it is by itself. None if its server doesn't tell.
+    /// Whether its program reports how it is by itself. None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub reports: Option<bool>,
-    /// More of what goes on there. None if its server doesn't tell.
+    /// None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub doing: Option<Doing>,
-    /// What only somebody who was there would know of that. None if its server doesn't tell.
+    /// Who began what goes on there, and whether a window showed it since. None if its server doesn't tell.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
     pub past: Option<Past>,
-    /// What its program had to say last, to a user who may be elsewhere. Not while a window shows it, which hears it.
+    /// The last thing that its program notified. Not while some window shows it, which hears that by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Word>,
 }
 
-/// A bell, or a notification.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Word {
-    /// How many came, up to this one, since this relay began.
+    /// How many came since this relay began, with this one.
     pub number: u64,
-    /// Empty for a bell.
     pub text: String,
 }
 
-/// None for what a newer build may say.
+/// A field that this build can't read, since a newer one wrote it, is None.
 fn known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
     Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
 }
 
-/// A `Status`, which may change with the version of the messages. What this one has stays as it is, and more may come.
+/// The part of `Status` that goes between machines. That one may change with the version of the messages, and this one
+/// may only gain fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowStatus {
     pub shell: Option<u32>,
@@ -136,12 +129,11 @@ pub struct WindowStatus {
     pub shown: bool,
     pub printed: bool,
     pub rang: bool,
-    /// The host where the ssh in front goes. Only that machine can tell by what it was started with.
+    /// The host of the ssh in front. Only the machine where it runs can see its arguments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goes_to: Option<String>,
 }
 
-/// Of a window of this machine: its processes are here.
 fn goes_to(status: &Status) -> Option<String> {
     let front = status.programs.first().filter(|program| *program == "ssh").and(status.shell)?;
     let arguments = sofya_kernel::arguments(sofya_kernel::foreground(front)?)?;
@@ -162,7 +154,7 @@ impl From<WindowStatus> for Status {
     }
 }
 
-/// The first line that is one of these. It takes nothing of what comes after it.
+/// Reads the first line that parses as this, and nothing after it.
 pub fn hear<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
     let (mut line, mut byte) = (vec![], [0]);
     for _ in 0..LONGEST_NOISE {
@@ -178,7 +170,7 @@ pub fn hear<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
     Err(io::Error::new(ErrorKind::InvalidData, "there's no sofya relay at the other side"))
 }
 
-/// Begins with an empty one, or what was printed before with no line break would be a part of it.
+/// The first line begins with an empty one, to end whatever a shell printed without a line break.
 pub fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
     let start = if first { "\n" } else { "" };
     let line = format!("{start}{}\n", serde_json::to_string(line)?);
@@ -188,15 +180,15 @@ pub fn say(line: &impl Serialize, first: bool) -> io::Result<()> {
 }
 
 pub fn relay(list: &List, arguments: &[OsString]) -> Done {
-    sofya_panes::files::ask_for_more(); // it has a link to each window that is awake
+    sofya_panes::files::ask_for_more(); // it has a connection for each window that is awake
     let given = parse_with("relay", arguments, "", "", &["orders", "files"])?;
     match given.rest.as_slice() {
         [] if given.has_word("files") => files::take(list),
         [] => {
-            files::sweep(list); // or the last of them would stay for good
+            files::sweep(list); // so that the last files don't stay for good on a machine that gets no more
             let (end, ended) = mpsc::channel();
             let (list, silent) = (list.clone(), given.has_word("orders").then(|| end.clone()));
-            // On a thread of its own, which may be stuck saying something that goes nowhere.
+            // On a thread of its own, since it may be stuck in a write that goes nowhere.
             thread::spawn(move || end.send(tell(&list, silent)));
             ended.recv().unwrap_or(Err(Failure::Unheard))
         }
@@ -208,52 +200,50 @@ pub fn relay(list: &List, arguments: &[OsString]) -> Done {
     }
 }
 
-/// Until the server hangs up, or whoever is at the other side does.
 fn pass(list: &List, pane: &Pane) -> Done {
     check_read(pane)?;
-    // Somebody is in it from now on, and no tab that came by it is to end what they do there. Whoever goes back to it with no way here
-    // yet can say so by nothing else.
+    // Somebody uses it from now on, so a tab that was opened on the way to it must no longer end it. `cover` says that
+    // too, for a user who goes back to it before the relay with the orders is there.
     if pane.way {
         list.cover(pane.number, false)?;
     }
     let mut server = match list.knock(pane.number)? {
         Some(server) => server,
-        // With no size: it begins with the one of the window that is about to show it.
         None => start(list, pane, None)?,
     };
     let versions = list.versions(pane.number)?.ok_or_else(|| format!("%{} doesn't say what it speaks", pane.number))?;
     say(&Greeting { machine: list.machine()?, versions }, true)?;
-    // Not by `io::stdout`, which keeps some of it for later.
+    // Without the buffer of `io::stdout`.
     let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
     let (mut input, mut to) = (Input::new()?, server.try_clone()?);
     let (end, ended) = mpsc::channel();
     let over = end.clone();
     thread::spawn(move || over.send(carry_all(&mut server, &mut output).map_err(Failure::from)));
     thread::spawn(move || {
-        // It also fails when the server is gone, which the other way tells.
+        // Any other error is a server that is gone, and the thread above reports that.
         if carry(&mut input, &mut to).is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
-            let _ = end.send(Err(Failure::Silent)); // it's over already
+            let _ = end.send(Err(Failure::Silent)); // fails when that one was first
         }
         let _ = to.shutdown(Shutdown::Write);
     });
     ended.recv().unwrap_or(Err(Failure::Unheard)).map(|()| None)
 }
 
-/// All that a server says until it ends, which is no failure.
+/// Passes on what a server says until it ends, which is no failure.
 fn carry_all(server: &mut UnixStream, output: &mut impl Write) -> io::Result<()> {
     match carry(server, output) {
-        // So says Linux of one that ended with something unread, once all that it said was read.
+        // Linux says this when a server ended without reading everything, after its last words were read.
         Err(error) if error.kind() == ErrorKind::ConnectionReset => Ok(()),
         done => done,
     }
 }
 
-/// What comes in, for as long as somebody is there. When a link goes silent the sshd here may keep it for hours, and the
-/// shell would be taken for one that its user sees: whoever has something to tell them would tell nobody.
+/// The input, which fails after a long silence. When a network dies, the sshd here may hold the connection for hours.
+/// The server would think that its user is watching, and tell nobody else of what happens there.
 pub struct Input(File);
 
 impl Input {
-    /// Not by `io::stdin`, which keeps some of it for later.
+    /// Without the buffer of `io::stdin`.
     pub fn new() -> io::Result<Self> {
         Ok(Self(File::from(io::stdin().as_fd().try_clone_to_owned()?)))
     }
@@ -269,8 +259,8 @@ impl Read for Input {
     }
 }
 
-/// Until the end of what comes. On Linux `io::copy` would do it by `splice`, which holds the lock of a pipe for as long as
-/// it waits for something to put there: the sshd that reads the pipe stops with it, and its whole connection.
+/// Copies until the end. `io::copy` would use `splice` on Linux, which holds the lock of a pipe while it waits for more
+/// to come. The sshd that reads that pipe would stop, and its whole connection with it.
 pub fn carry(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
     let mut bytes = vec![0; 1 << 16];
     loop {
@@ -284,22 +274,20 @@ pub fn carry(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 }
 
 enum Event {
-    /// The list may be another.
     Listed,
     Status(u32, Box<Status>),
     Details(u32, Box<Details>, Option<bool>),
     Doing(u32, Doing),
     Past(u32, Past),
-    /// It rang, or notified with this.
+    /// It rang, or sent this notification.
     Word(u32, String),
-    /// Its server is gone.
     Over(u32),
     Answered(Answer),
-    /// Whoever was told all this is.
+    /// Nobody listens any more.
     Left,
 }
 
-/// What the server of a window said since it let this in.
+/// What the server of a window said since this connected to it.
 #[derive(Clone, Default)]
 struct Heard {
     details: Option<Details>,
@@ -310,22 +298,21 @@ struct Heard {
 }
 
 impl Heard {
-    /// All that there is to tell of the window.
     fn of(self, pane: &Pane, awake: bool, status: Option<WindowStatus>) -> Window {
         let Self { details, reports, doing, past, word } = self;
         Window { number: pane.number, pane: pane.clone(), awake, status, details, reports, doing, past, word }
     }
 }
 
-/// Until whoever reads it leaves, or says that there are no more orders. With `silent` it takes them, and that hears if
-/// nobody is there.
+/// Runs until nobody reads this any more, or until the orders end. With `silent` it takes orders, and tells that one
+/// when the other side goes silent.
 fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
     let machine = list.machine()?;
     let (tell, told) = mpsc::channel();
     watch(list, &tell)?;
     let orders = silent.map(|silent| take_orders(list, &tell, silent)).transpose()?;
     let done = report(list, &machine, &tell, &told);
-    // Nobody reads it any more, and what they said to close as they left may still be closing.
+    // The windows that the app wanted closed as it left may still be closing.
     if let Some(orders) = orders {
         let _ = orders.join(); // one that panicked said so
     }
@@ -334,16 +321,16 @@ fn tell(list: &List, silent: Option<Sender<Done>>) -> Done {
 
 fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Event>) -> Done {
     let mut answers = vec![];
-    // Those that are awake, with what they say of themselves once they do.
+    // The awake windows, with their status once they told it.
     let mut awake: HashMap<u32, Option<WindowStatus>> = HashMap::new();
-    // Those whose server is there and lets nobody in, or that nobody can tell more of now.
+    // Those whose server exists and doesn't answer.
     let mut hung = HashSet::new();
     let mut heard: HashMap<u32, Heard> = HashMap::new();
     let mut panes = vec![];
     let mut said: Option<BTreeMap<u32, Window>> = None;
-    // Whether to read the list, and whether to do that again though nothing tells of a change.
+    // Whether to read the list again now, and whether to do it again later though nothing says that it changed.
     let (mut stale, mut looks_again) = (true, false);
-    // Until when the servers may take to answer, and until when it's too soon for another line.
+    // Until when to wait for the servers to answer, and when the next line may go.
     let (mut late, mut soon) = (Instant::now(), Instant::now());
     loop {
         if mem::take(&mut stale) {
@@ -351,7 +338,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
             match list.read_all() {
                 Ok(read) => panes = keep_known(read, said.as_ref()),
                 Err(error) if said.is_none() => return Err(error.into()),
-                Err(_) => looks_again = true, // this program may have no files left for a moment, and nothing ended for that
+                Err(_) => looks_again = true, // this program may be out of files for a moment, and that ended no window
             }
             hung.clear();
             for number in panes.iter().map(|pane| pane.number) {
@@ -366,7 +353,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                     Ok(false) => {}
                     Err(error) => {
                         looks_again = true;
-                        // One that slept goes on sleeping, as far as anyone knows.
+                        // A window that slept is still taken to sleep.
                         let was_awake = said.as_ref().and_then(|said| said.get(&number)).is_none_or(|was| was.awake);
                         if was_awake || error.kind() == ErrorKind::WouldBlock {
                             hung.insert(number);
@@ -377,7 +364,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         }
         let until = if awake.values().any(Option::is_none) { soon.max(late) } else { soon };
         let left = until.saturating_duration_since(Instant::now());
-        let waits = !left.is_zero() && answers.is_empty(); // somebody is looking at what comes of those
+        let waits = !left.is_zero() && answers.is_empty(); // somebody is waiting for an answer
         if !waits {
             let window = |pane: &Pane| {
                 let is_awake = awake.contains_key(&pane.number) || hung.contains(&pane.number);
@@ -400,7 +387,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
         };
         let first = match event {
             Err(RecvTimeoutError::Timeout) => {
-                stale = !waits; // nobody tells when one that hangs goes on
+                stale = !waits; // nothing tells when a server stops hanging
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return Err(Failure::Unheard),
@@ -428,7 +415,7 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
                     heard.remove(&number);
                     stale = true;
                 }
-                // The system may tell of what it did only later, and the answer would come first.
+                // The news of the change itself may come later than its answer, so the list is read again first.
                 Event::Answered(answer) => {
                     answers.push(answer);
                     stale = true;
@@ -439,14 +426,13 @@ fn report(list: &List, machine: &str, tell: &Sender<Event>, told: &Receiver<Even
     }
 }
 
-/// What was read of each. One whose file can't be read is as it was before, and it's in no list if nobody ever knew more of it:
-/// whoever hears that it's gone closes its tab.
+/// Keeps what was known of a window whose file can't be read now: whoever hears that a window is gone closes its tab.
+/// One that was never read is left out.
 fn keep_known(read: Vec<Pane>, before: Option<&BTreeMap<u32, Window>>) -> Vec<Pane> {
     let known = |number: u32| before.and_then(|before| before.get(&number)).map(|window| window.pane.clone());
     read.into_iter().filter_map(|pane| if pane.damage.is_none() { Some(pane) } else { known(pane.number) }).collect()
 }
 
-/// What's another by now.
 fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap<u32, Window>) -> News {
     let changed = now.iter().filter(|(number, window)| before.and_then(|before| before.get(number)) != Some(window));
     let gone = before.into_iter().flat_map(BTreeMap::keys).filter(|number| !now.contains_key(number));
@@ -459,25 +445,25 @@ fn compare(machine: &str, before: Option<&BTreeMap<u32, Window>>, now: &BTreeMap
     }
 }
 
-/// Does them on a thread of its own, which ends with the program.
+/// On a thread of its own, which ends with the program.
 fn take_orders(list: &List, tell: &Sender<Event>, silent: Sender<Done>) -> io::Result<JoinHandle<()>> {
     let (list, tell, input) = (list.clone(), tell.clone(), BufReader::new(Input::new()?));
     Ok(thread::spawn(move || {
         let answers = tell.clone();
-        // It fails when the program ends.
+        // A send fails when the program is ending.
         let ended = obey(&list, input, &move |answer| drop(answers.send(Event::Answered(answer))));
         if ended.is_err_and(|error| error.kind() == ErrorKind::TimedOut) {
-            let _ = silent.send(Err(Failure::Silent)); // the same
+            let _ = silent.send(Err(Failure::Silent));
         }
-        let _ = tell.send(Event::Left); // the same
+        let _ = tell.send(Event::Left);
     }))
 }
 
-/// Tells of each change in the list, and when nobody reads this any more.
+/// Tells of each change in the list, and of the moment when nobody reads the output any more.
 fn watch(list: &List, tell: &Sender<Event>) -> io::Result<()> {
     let changes = Changes::of(list.folder())?;
     let listed = tell.clone();
-    // They end with the program.
+    // These end with the program.
     thread::spawn(move || {
         while changes.wait().is_ok() {
             thread::sleep(TOGETHER);
@@ -494,13 +480,14 @@ fn watch(list: &List, tell: &Sender<Event>) -> io::Result<()> {
     Ok(())
 }
 
-/// Has a thread hear of this window, if it's awake.
+/// Listens to this window on a thread, if it's awake.
 fn reach(list: &List, pane: u32, tell: &Sender<Event>) -> io::Result<bool> {
     let Some(server) = list.knock(pane)? else { return Ok(false) };
     follow(pane, server, list.version(pane)?, tell.clone()).map(|()| true)
 }
 
-/// Tells how the shell of a pane is, each time that it changes. One of another version says nothing, until it's gone.
+/// Tells how the shell of a pane is, each time that it changes. A server of a version that isn't shared only tells when
+/// it's gone.
 fn follow(pane: u32, mut server: UnixStream, version: Option<u32>, tell: Sender<Event>) -> io::Result<()> {
     let follows = move || {
         let mut hello = vec![];
@@ -555,7 +542,7 @@ mod tests {
         assert_eq!(said, b"the last");
     }
 
-    /// Another build may be at the other side: what's here is only added to.
+    /// The other side may be another build, so these lines may only gain fields.
     #[test]
     fn what_a_line_says_stays_as_it_is() {
         let greeting = Greeting { machine: "a1".into(), versions: 1..=3 };

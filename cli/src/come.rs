@@ -1,9 +1,9 @@
-//! `sofya` at the end of an ssh: the window that shows it goes on with this machine, and nothing is drawn inside of a
-//! terminal inside of a window.
+//! `sofya` typed at the end of an ssh, in a window of Sofya: that window connects to this machine by itself, so no
+//! terminal is drawn inside of another.
 //!
-//! What's typed there reaches that window by an escape sequence, as the end of a report that nobody made (OSC 7501), with a
-//! word made for this once. The window takes the way of the ssh that it sees in front, goes there, and gives the word back, which only
-//! this machine knows: in any other, or in a file that somebody prints, it's of no use.
+//! The two meet through an escape sequence (OSC 7501) that carries a word made for this one time. The window follows
+//! the ssh that it sees in front, gets here on its own, and gives the word back. The word is worth nothing on any other
+//! machine, nor in a file that somebody prints later.
 
 use std::{
     env,
@@ -26,23 +26,22 @@ use crate::{
     orders::{Beginning, begin},
 };
 
-/// What are you, and then what every terminal answers: whoever doesn't know the first is known by the second.
+/// Asks the terminal for its name, and then for its attributes. Every terminal answers the second, so one that doesn't
+/// know the first isn't waited for.
 const QUESTION: &[u8] = b"\x1b[>0q\x1b[c";
-/// How long an answer may take, through any number of machines.
 const PATIENCE: Duration = Duration::from_secs(3);
-/// How long the window may take to come. It has an ssh of its own to open.
+/// How long the window may take to come. It has to open an ssh of its own.
 const LONGEST: Duration = Duration::from_secs(15);
-/// After how long it says what the window may be waiting for. One that comes is there sooner, but for a slow link.
+/// After how long to say what the window may be waiting for. Only a slow link takes longer than this.
 const SOON: Duration = Duration::from_secs(3);
 const MOMENT: Duration = Duration::from_millis(20);
 const CONTROL_C: u8 = 3;
 
-/// What somebody asked for, in a file that has their word for a name. It's gone once the window has come.
+/// What somebody asked for, in a file named after their word. The window removes it when it comes.
 #[derive(Serialize, Deserialize)]
 struct Asked {
-    /// None for the last one where somebody was, or a new one.
+    /// None for the last window that somebody used, or for a new one.
     pane: Option<u32>,
-    /// Where a new one begins.
     #[serde(with = "text::path")]
     folder: Option<PathBuf>,
 }
@@ -51,15 +50,16 @@ fn folder(list: &List) -> PathBuf {
     list.state().join("asked")
 }
 
-/// What came of a call to the window that shows this terminal.
 pub enum Called {
-    /// It goes on with this machine.
+    /// The window that shows this terminal has connected.
     Came,
-    /// It's no window of Sofya. With what came from the terminal meanwhile, its answers and whatever somebody typed.
+    /// The terminal isn't a window of Sofya. This has what came from it meanwhile: its answers, and what somebody
+    /// typed.
     Nobody(Vec<u8>),
 }
 
-/// Whether this terminal is a window of Sofya, as it says itself, whatever the variables say. With what came from it meanwhile.
+/// Whether this terminal says that it's a window of Sofya, whatever the variables say. Also returns what came from it
+/// meanwhile.
 pub fn is_window() -> Result<(bool, Vec<u8>), Failure> {
     let mut terminal = Raw::new()?;
     let said = terminal.ask_who()?;
@@ -74,7 +74,7 @@ fn is_name_in(said: &[u8]) -> bool {
     said.windows(NAME.len()).any(|bytes| bytes == NAME)
 }
 
-/// Has the window that shows this terminal go on with this machine.
+/// Has the window that shows this terminal connect to this machine.
 pub fn come(list: &List, pane: Option<u32>) -> Result<Called, Failure> {
     if !has_terminal() {
         return Ok(Called::Nobody(vec![]));
@@ -102,8 +102,8 @@ pub fn come(list: &List, pane: Option<u32>) -> Result<Called, Failure> {
         let typed = terminal.read(MOMENT)?;
         gave_up = typed.contains(&CONTROL_C);
         if !hinted && Instant::now() >= hint {
-            // The window goes by the keys that were pressed, the first time: a line of the history, or one that was completed,
-            // tells it nothing. It sees what's typed now, and this asks again.
+            // The first time, the window only comes if it saw `sofya` typed key by key. A line from the history or a
+            // completed one doesn't count, so the user has to type it here.
             hinted = true;
             say(b"sofya: the first time on a machine, type sofya and press Enter here\r\n")?;
         } else if hinted && typed.contains(&b'\r') && renew(&file) {
@@ -119,8 +119,8 @@ pub fn come(list: &List, pane: Option<u32>) -> Result<Called, Failure> {
     Err(if gave_up { Failure::Unheard } else { why.to_owned().into() })
 }
 
-/// Gives the window that comes with this word what they asked for, once. None is for the last window where somebody was,
-/// which whoever comes knows, unless it `begins` a new one.
+/// Gives the window that has this word what was asked for, once. None means the last window that somebody used, unless
+/// it `begins` a new one.
 pub fn receive(list: &List, token: &str, begins: bool) -> io::Result<Option<u32>> {
     let nobody = || io::Error::other("nobody asked for that");
     if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -132,9 +132,9 @@ pub fn receive(list: &List, token: &str, begins: bool) -> io::Result<Option<u32>
         asked => asked?,
     };
     let age = fs::metadata(&file)?.modified()?;
-    fs::remove_file(&file)?; // whoever does it is the one that comes
+    fs::remove_file(&file)?; // only one can remove it, and that one goes on
     if SystemTime::now().duration_since(age).is_ok_and(|age| age > LONGEST) {
-        return Err(nobody()); // its ssh was cut meanwhile
+        return Err(nobody());
     }
     let Asked { pane, folder } = serde_json::from_slice(&asked)?;
     match pane {
@@ -143,7 +143,7 @@ pub fn receive(list: &List, token: &str, begins: bool) -> io::Result<Option<u32>
     }
 }
 
-/// Has a word that still waits count from now. False if the window took it meanwhile: nothing puts it back.
+/// Starts the time of a word again. False if the window has taken it, in which case the file isn't made again.
 fn renew(file: &Path) -> bool {
     File::options().write(true).open(file).and_then(|word| word.set_modified(SystemTime::now())).is_ok()
 }
@@ -154,10 +154,10 @@ fn say(bytes: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
-/// The terminal, that gives each key as it comes and shows none, until this goes.
+/// The terminal without echo, one key at a time, until this is dropped.
 struct Raw {
     before: Termios,
-    /// What was typed and not read yet is for whoever has the terminal next.
+    /// Leave what wasn't read yet for whoever reads the terminal next.
     keeps: bool,
 }
 
@@ -170,7 +170,6 @@ impl Raw {
         Ok(Self { before, keeps: false })
     }
 
-    /// What was typed or answered within this time.
     fn read(&self, within: Duration) -> io::Result<Vec<u8>> {
         let _ = self;
         let stdin = io::stdin();
@@ -189,7 +188,7 @@ impl Raw {
         Ok(bytes.get(..read).unwrap_or_default().into())
     }
 
-    /// All that came until it had answered, or said nothing for too long.
+    /// Everything that came until the terminal answered, or was silent for too long.
     fn ask_who(&self) -> io::Result<Vec<u8>> {
         say(QUESTION)?;
         let end = Instant::now() + PATIENCE;
@@ -199,7 +198,7 @@ impl Raw {
             if said.contains(&CONTROL_C) {
                 break;
             }
-            // As in `ESC [ ? 62 ; 22 c`.
+            // The attributes look like `ESC [ ? 62 ; 22 c`.
             let answer = said.windows(3).position(|bytes| bytes == b"\x1b[?").and_then(|at| said.get(at..));
             if answer.is_some_and(|answer| answer.contains(&b'c')) {
                 break;
@@ -209,7 +208,7 @@ impl Raw {
     }
 }
 
-/// In what the server of a window answers to the first question.
+/// How a window of Sofya begins its answer to the first question.
 const NAME: &[u8] = b"(sofya ";
 
 impl Drop for Raw {

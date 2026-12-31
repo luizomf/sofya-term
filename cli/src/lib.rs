@@ -1,7 +1,7 @@
-//! The commands that `sofya` has for sessions and windows, for people and scripts. They change the list by
-//! themselves, whether or not the app runs, and it sees what changed.
+//! The commands for sessions and windows, for people and scripts. They change the list on disk whether or not the app
+//! runs, and the app sees the change.
 //!
-//! The names and the options are tmux's, since those are the ones that everyone knows.
+//! Names and options are tmux's, since those are the ones that people know.
 
 mod attach;
 mod bring;
@@ -48,10 +48,10 @@ use sofya_panes::{
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-/// The size of what no window has shown, nor the others of its session.
+/// The size of a window that was never shown, in a session where none was.
 const SIZE: [u16; 2] = [80, 24];
-/// All that a new shell gets from whoever types the command: an agent has variables that aren't for others,
-/// and a program started by one would take itself for a part of it.
+/// A new shell gets only these from whoever types the command. An agent has variables that aren't for others, and a
+/// program that got them would take itself for a part of that agent.
 const VARIABLES: [&str; 12] = [
     "HOME",
     "USER",
@@ -60,58 +60,53 @@ const VARIABLES: [&str; 12] = [
     "LANG",
     "TMPDIR",
     AGENT,
-    "XDG_RUNTIME_DIR", // where Linux has what the user's own services answer to
+    "XDG_RUNTIME_DIR", // where Linux has the sockets of the user's services
     "DBUS_SESSION_BUS_ADDRESS",
     "WAYLAND_DISPLAY",
     SCREEN,
     "SOFYA_STATE_DIR",
 ];
-/// The keys for ssh. One that came with an ssh leaves with it.
+/// The keys for ssh. Those that came with an ssh are gone when it ends.
 const AGENT: &str = "SSH_AUTH_SOCK";
-/// Where X11 shows windows, which an ssh may bring too.
+/// Where X11 shows windows, which may also come with an ssh.
 const SCREEN: &str = "DISPLAY";
 /// The system's own. A shell adds the user's.
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
-/// How a command ended.
 #[derive(Debug)]
 pub enum Outcome {
     Over(ExitCode),
-    /// It's for the app to show this pane now, in the tab of the pane where somebody typed it, if it was in one.
+    /// The app has to show this pane, in the tab of `from` if that's where somebody typed the command.
     Show {
         pane: u32,
         from: Option<u32>,
     },
-    /// It's for the app to show this machine, in a tab.
     Visit(Hop),
-    /// It's for the app to say which keys it has.
+    /// The app has to print its keys.
     Keys,
 }
 
 enum Failure {
-    /// It wasn't asked right.
+    /// It was typed wrong.
     Usage(String),
-    /// There's no such command.
     Unknown(String),
-    /// It couldn't be done.
     Other(String),
-    /// What was waited for ended badly, as its words said already.
+    /// What was waited for ended badly, and that was printed already.
     Bad,
-    /// Whoever read what it prints has left, as `head` does.
+    /// Whoever read the output has left, as `head` does.
     Unheard,
-    /// Whoever is at the other end of an ssh says nothing any more.
+    /// The other end of the ssh went silent.
     Silent,
-    /// Somebody has a line begun there.
+    /// Somebody has an unfinished line there.
     Held(String),
     /// The program there didn't read all that was typed.
     Unread(String),
-    /// The time for it is up.
     Late,
 }
 
-/// As ssh leaves when a link is cut.
+/// The code of ssh when a connection is cut.
 const CUT: u8 = 255;
-/// The codes for those, which whoever asked may try again. The second is the one of `timeout`.
+/// For what may be worth trying again. The second is the code of `timeout`.
 const HELD: u8 = 3;
 const LATE: u8 = 124;
 
@@ -127,12 +122,11 @@ impl From<io::Error> for Failure {
     }
 }
 
-/// None when there's nothing to show.
 type Done = Result<Option<u32>, Failure>;
 
 type Command = fn(&List, &[OsString]) -> Done;
 
-/// Each with its name, and its short one if it has one.
+/// Each command with its long name, and its short one or an empty string.
 const COMMANDS: [(&str, &str, Command); 25] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
@@ -161,7 +155,7 @@ const COMMANDS: [(&str, &str, Command); 25] = [
     ("relay", "", relay),
 ];
 
-/// What tmux has and Sofya hasn't, for the fingers and the agents that know it from there, with what there is instead.
+/// What tmux has and Sofya doesn't, with what to use instead.
 const OTHERS: [(&[&str], &str); 12] = [
     (&["wait-for"], "wait-window waits until a window is done, and says how that went"),
     (&["split-window", "splitw"], "there are no splits, and new-window opens another window"),
@@ -200,7 +194,7 @@ const OTHERS: [(&[&str], &str); 12] = [
     (&["set-environment", "setenv"], "new-window -e NAME=VALUE gives one to a window"),
 ];
 
-/// The rest of what tmux has. A person or an agent that types one learns that it isn't here, and not that it was misspelt.
+/// The other commands of tmux, so that typing one says that it isn't here instead of calling it a typo.
 const MISSING: &str = "
 bind-key bind break-pane breakp choose-buffer choose-client clear-history clearhist clear-prompt-history clearphist
 clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete-buffer deleteb display-menu menu
@@ -211,10 +205,9 @@ send-prefix server-access set-hook set-option set set-window-option setw show-bu
 show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
 source suspend-client suspendc swap-pane swapp unbind-key unbind unlink-window unlinkw";
 
-/// In no list, so that whoever finds it does so by themselves: the beginning of it is nothing.
+/// Not in any list, and not found by its beginning: whoever finds it does so by themselves.
 const CANDLE: &str = "candle";
 
-/// Where nobody would see it there's nothing to say.
 fn candle() -> Result<(), Failure> {
     if has_terminal() {
         let said = attach::light()?;
@@ -228,7 +221,7 @@ fn elsewhere(name: &OsStr) -> Option<&'static str> {
     instead.or_else(|| MISSING.split_whitespace().any(|one| one == name).then_some(""))
 }
 
-/// The command with this name, or with this short one, or else those whose name begins so.
+/// The command with this long or short name, or else all whose name begins like that.
 fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
     if name.is_empty() {
         return vec![];
@@ -238,7 +231,6 @@ fn commands(name: &str) -> Vec<&'static (&'static str, &'static str, Command)> {
     whole.map_or_else(begun, |one| vec![one])
 }
 
-/// The only one with this name.
 fn named(name: &OsStr) -> Result<&'static (&'static str, &'static str, Command), Failure> {
     match name.to_str().map_or_default(commands).as_slice() {
         [] => Err(Failure::Unknown(elsewhere(name).map_or_else(
@@ -253,17 +245,16 @@ fn named(name: &OsStr) -> Result<&'static (&'static str, &'static str, Command),
     }
 }
 
-/// Whether what comes next is a machine where to run the rest.
 fn is_far(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| name == "--host" || name.starts_with("--host="))
 }
 
-/// Whether an ssh brought this command here. Whoever typed it sees another screen than the one of this machine.
+/// Whether this runs in an ssh, so that the user is looking at the screen of another machine.
 fn is_from_afar() -> bool {
     env::var_os("SSH_CONNECTION").is_some()
 }
 
-/// Whether `sofya` was given one of the commands, or the beginning of some, or where to run one.
+/// Whether `sofya` was given a command, or something that is about one: the beginning of a name, or `--host`.
 #[must_use]
 pub fn is_command(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| !commands(name).is_empty())
@@ -272,7 +263,6 @@ pub fn is_command(name: &OsStr) -> bool {
         || name == CANDLE
 }
 
-/// Runs the first word as a command, with the others. What goes wrong it says by itself.
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
@@ -286,7 +276,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         (is_beside, is_of_keys) = (*whole == "new-window", *whole == "list-keys");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
-        // Only a person changes what a tab shows: a script has no terminal to type in.
+        // Only a person changes what a tab shows. A script has no terminal as its input.
         let typed = || own(&list, &list.read().ok()?).ok().map(|pane| pane.number);
         Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
     };
@@ -307,7 +297,7 @@ pub fn run(words: &[OsString]) -> Outcome {
         Ok(Some((pane, from))) => match Place::of(is_from_afar(), is_somebody_elses(), is_beside) {
             Place::App => Outcome::Show { pane, from },
             Place::Caller => call(Some(pane)).unwrap_or_else(|said| {
-                // It's there all the same.
+                // The window exists even when it can't be shown.
                 if is_beside || !has_terminal() { Outcome::Over(ExitCode::SUCCESS) } else { show_here(pane, &said) }
             }),
             Place::Here => show_here_unless(|| Outcome::Show { pane, from }, |said| show_here(pane, said)),
@@ -316,20 +306,19 @@ pub fn run(words: &[OsString]) -> Outcome {
     }
 }
 
-/// Where what a command has to show is seen.
+/// Where a pane is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
-    /// In the app of this machine.
     App,
-    /// In the window of Sofya at the other end of an ssh, and in this terminal if it's in no such window.
+    /// In the window of Sofya at the other end of the ssh, or in this terminal if there's no such window.
     Caller,
-    /// In this terminal, which is somebody else's.
+    /// In this terminal, which isn't one of ours.
     Here,
 }
 
 impl Place {
-    /// For what was typed in a terminal that's `somebody_elses`, or not. `is_beside` is for a window that opens in a session, which
-    /// tmux shows only to whoever is there.
+    /// Where a command shows its pane. `is_beside` is for a new window in a session that exists, which tmux only shows
+    /// to whoever is in that session.
     const fn of(from_afar: bool, somebody_elses: bool, is_beside: bool) -> Self {
         match (from_afar, somebody_elses && !is_beside) {
             (true, _) => Self::Caller,
@@ -339,17 +328,17 @@ impl Place {
     }
 }
 
-/// Shows it in the terminal where this was typed, which is no window of Sofya, until its user leaves it. `said` is what came from
-/// there already.
+/// Shows it in this terminal, which is no window of Sofya, until its user leaves. `said` is what came from the terminal
+/// before that.
 fn show_here(pane: u32, said: &[u8]) -> Outcome {
     let done = List::open().map_err(Failure::from).and_then(|list| attach::show(&list, pane, said));
     done.map_or_else(|failure| fail(failure, "sofya --help"), |()| Outcome::Over(ExitCode::SUCCESS))
 }
 
-/// What `sofya` alone does for whoever came by ssh, or has no app here.
+/// What `sofya` alone does over ssh, or where there's no app.
 ///
-/// The window of theirs that shows this terminal goes on with this machine, and any other terminal shows the last window where
-/// they were, or a first one.
+/// If the terminal is a window of Sofya, that window connects to this machine. Any other terminal shows the last window
+/// that was used, or a first one.
 #[must_use]
 pub fn go_to_last() -> Outcome {
     if is_from_afar() {
@@ -359,7 +348,8 @@ pub fn go_to_last() -> Outcome {
     show_here_unless(nowhere, show_last)
 }
 
-/// Nothing is drawn inside of a window of Sofya: then it's this. A program there may have lost the variable that says where it is.
+/// Asks the terminal itself whether it's a window of Sofya, since a program in it may have lost the variables. Nothing
+/// is ever drawn inside of one.
 fn show_here_unless(in_a_window: impl FnOnce() -> Outcome, show: impl FnOnce(&[u8]) -> Outcome) -> Outcome {
     match come::is_window() {
         Ok((true, _)) => in_a_window(),
@@ -381,25 +371,23 @@ fn show_last(said: &[u8]) -> Outcome {
     find().map_or_else(|failure| fail(failure, "sofya --help"), |pane| show_here(pane, said))
 }
 
-/// Whether somebody types and reads here. What runs in the background of a shell may do neither.
+/// Whether somebody types and reads here. A command in the background of a shell may do neither.
 fn has_terminal() -> bool {
     let is_in_front = || tcgetpgrp(io::stdin()).is_ok_and(|front| front == getpgrp());
     io::stdin().is_terminal() && io::stdout().is_terminal() && is_in_front()
 }
 
-/// Whether somebody types and reads here, and this is no window of any Sofya, not even by a tmux: the app shows what's asked for
-/// in those.
+/// Whether this is a person's terminal and no window of Sofya. In a window, even through tmux, the app shows what's
+/// asked for.
 fn is_somebody_elses() -> bool {
     has_terminal() && env::var_os("SOFYA_PANE").is_none()
 }
 
-/// Whether somebody typed this in a terminal of this machine that's no window of Sofya.
 #[must_use]
 pub fn is_in_another_terminal() -> bool {
     is_somebody_elses() && !is_from_afar()
 }
 
-/// Says what went wrong.
 fn fail(failure: Failure, help: &str) -> Outcome {
     match failure {
         Failure::Usage(why) => {
@@ -431,7 +419,7 @@ fn fail(failure: Failure, help: &str) -> Outcome {
     }
 }
 
-/// The window of this list where this was typed, by a person.
+/// The window of this list where a person typed this.
 #[must_use]
 pub fn typed_in() -> Option<u32> {
     let list = List::open().ok().filter(|_| io::stdin().is_terminal())?;
@@ -444,7 +432,6 @@ pub fn is_called_from_afar() -> bool {
     is_from_afar() && has_terminal()
 }
 
-/// Whether these words after `sofya` ask for the last window where somebody was, whichever that is, and for nothing else.
 #[must_use]
 pub fn goes_to_last(words: &[&str]) -> bool {
     match words {
@@ -454,8 +441,8 @@ pub fn goes_to_last(words: &[&str]) -> bool {
     }
 }
 
-/// Has the window that shows this terminal come here, to this pane or to where somebody was last. None if it's no window of
-/// Sofya.
+/// Has the window that shows this terminal connect here, to this pane or to the last one that was used. None if it's no
+/// window of Sofya.
 #[must_use]
 pub fn called(pane: Option<u32>) -> Option<Outcome> {
     call(pane).ok()
@@ -472,7 +459,7 @@ fn call(pane: Option<u32>) -> Result<Outcome, Vec<u8>> {
     Ok(Outcome::Over(ExitCode::FAILURE))
 }
 
-/// One that ends a shell is not guessed from its beginning, unless it says which: `sl` is a slip away from `ls`.
+/// A command that ends a shell has to be typed in full, or say which one: `sl` is a slip away from `ls`.
 fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Result<(), Failure> {
     let [long, _] = whole;
     let ends = long == "sleep-window" || ["kill-", "respawn-"].iter().any(|ends| long.starts_with(ends));
@@ -483,7 +470,7 @@ fn check_beginning(name: &OsStr, whole: [&str; 2], arguments: &[OsString]) -> Re
     Err(Failure::Usage(format!("{name} may be {long}, which ends a shell: write all of it, or say which one with -t")))
 }
 
-/// It's for another machine: see `far.rs`. Here whoever types this has it already.
+/// Only for another machine: see `far.rs`. Here it's installed already.
 fn install(_: &List, _: &[OsString]) -> Done {
     Err(Failure::Usage("install is for another machine, as in sofya --host HOST install".into()))
 }
@@ -492,7 +479,6 @@ fn parse(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Resul
     Given::parse(name, arguments, flags, valued).map_err(Failure::Usage)
 }
 
-/// The same, with options that are words.
 fn parse_with(
     name: &str,
     arguments: &[OsString],
@@ -503,7 +489,7 @@ fn parse_with(
     Given::parse_with(name, arguments, flags, valued, words).map_err(Failure::Usage)
 }
 
-/// One that takes nothing but options.
+/// Options and nothing else.
 fn parse_alone(name: &str, arguments: &[OsString], flags: &str, valued: &str) -> Result<Given, Failure> {
     let given = parse(name, arguments, flags, valued)?;
     check_alone(name, &given)?;
@@ -515,13 +501,11 @@ fn check_alone(name: &str, given: &Given) -> Result<(), Failure> {
     extra.map_or(Ok(()), Err)
 }
 
-/// What `-F` wants said of each, if it was given.
 fn format(given: &Given) -> Result<Option<Format<'_>>, Failure> {
     let format = given.text('F').map_err(Failure::Usage)?;
     format.map(Format::parse).transpose().map_err(Failure::Usage)
 }
 
-/// One that takes a name.
 fn parse_name(command: &str, arguments: &[OsString]) -> Result<(Given, String), Failure> {
     let given = parse(command, arguments, "", "t")?;
     let [name] = given.rest.as_slice() else {
@@ -531,22 +515,21 @@ fn parse_name(command: &str, arguments: &[OsString]) -> Result<(Given, String), 
     Ok((given, name))
 }
 
-/// The one that `-t` names, by its session, or where this was typed.
 fn target<'a>(list: &List, panes: &'a [Pane], given: &Given) -> Result<&'a Pane, Failure> {
     let target = given.text('t').map_err(Failure::Usage)?;
     target.map_or_else(|| own(list, panes), |target| Ok(find(panes, target)?))
 }
 
-/// The window that this option names, which may leave out the session where this was typed.
+/// The window that this option names. The session may be left out: then it's the one where this was typed.
 fn window<'a>(list: &List, panes: &'a [Pane], given: &Given, option: char) -> Result<&'a Pane, Failure> {
     let own = own(list, panes);
     let Some(target) = given.text(option).map_err(Failure::Usage)? else { return own };
     Ok(find_from(panes, target, own.ok().map(|pane| pane.session.as_str()))?)
 }
 
-/// Where this was typed.
+/// The window where this was typed.
 fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
-    // Inside tmux it's the one where the server of that tmux began, which may be another by now.
+    // In tmux this variable is from the window where its server began, which may not be the one that shows it now.
     let own = env::var("SOFYA_PANE").ok().filter(|_| env::var_os("TMUX").is_none());
     let own = own.ok_or_else(|| unsaid(panes, "this isn't typed in a window of Sofya: say which one with -t"))?;
     if !is_inside(list) {
@@ -555,21 +538,20 @@ fn own<'a>(list: &List, panes: &'a [Pane]) -> Result<&'a Pane, Failure> {
     Ok(find(panes, &own)?)
 }
 
-/// Whether this runs in a window of this list, even if by a tmux. Another list has another window with the same number.
+/// Whether this runs in a window of this list, even through tmux. Another list may have a window with the same number.
 fn is_inside(list: &List) -> bool {
     let same = |other| Path::new(&other).canonicalize().ok() == list.state().canonicalize().ok();
     env::var_os("SOFYA_LIST").is_some_and(same)
 }
 
-/// What to do where Sofya was just installed.
 const NONE: &str = "there's no session yet: new-session begins one";
 
-/// Whether there's no session, as far as `ls` shows.
+/// Whether `ls` would show nothing.
 fn has_none(panes: &[Pane]) -> bool {
     panes.iter().all(|pane| pane.covered)
 }
 
-/// Somebody has to say which window it is, and no `-t` can while `ls` shows none.
+/// Asks for a `-t`, unless there's no window that it could name.
 fn unsaid(panes: &[Pane], why: &str) -> Failure {
     if has_none(panes) {
         return NONE.to_owned().into();
@@ -577,7 +559,6 @@ fn unsaid(panes: &[Pane], why: &str) -> Failure {
     Failure::Usage(why.into())
 }
 
-/// Each in a line of its own, whatever a folder or a window is called.
 fn say(lines: impl IntoIterator<Item = String>) -> Done {
     let mut out = io::stdout().lock();
     for line in lines {
@@ -607,12 +588,12 @@ fn list_sessions(list: &List, arguments: &[OsString]) -> Done {
     say_all(sessions(&panes).into_iter().map(line))
 }
 
-/// The same as `say`, or why nobody can tell what one of them is.
+/// The same as `say`, or the first error.
 fn say_all(lines: impl Iterator<Item = io::Result<String>>) -> Done {
     say(lines.collect::<io::Result<Vec<_>>>()?)
 }
 
-/// What a server said. None for one that hangs too: it's awake, and says nothing more.
+/// What a server said. None also for one that hangs: it's awake, and nothing more is known.
 fn answered<T>(said: io::Result<Option<T>>) -> io::Result<Option<T>> {
     match said {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
@@ -620,7 +601,7 @@ fn answered<T>(said: io::Result<Option<T>>) -> io::Result<Option<T>> {
     }
 }
 
-/// Without those that their user can't see in the app either, unless one is asked for.
+/// Without those that the app doesn't show either.
 fn in_sight(panes: Vec<Pane>) -> Vec<Pane> {
     panes.into_iter().filter(|pane| !pane.covered).collect()
 }
@@ -631,7 +612,7 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
     let all = given.has('a');
     let panes = if all { in_sight(list.read_all()?) } else { list.read_all()? };
     let only = if all { None } else { Some(target(list, &panes, &given)?.session.as_str()) };
-    // One that can't be read may be of this session too.
+    // A window that can't be read may be of this session too.
     let wanted = |pane: &&Pane| pane.damage.is_some() || only.is_none_or(|only| pane.session == only);
     say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
@@ -648,8 +629,8 @@ fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     say_all(panes.iter().filter(wanted).map(|pane| line(list, &panes, pane, format.as_ref())))
 }
 
-/// `notes:2 %17 awake vim ~/notes`, and the name of the window if somebody gave it one. Of one that can't be
-/// read, its number and its file.
+/// `notes:2 %17 awake vim ~/notes`, with the window's name if it has one. For a window that can't be read, its number
+/// and its file.
 fn line(list: &List, panes: &[Pane], pane: &Pane, format: Option<&Format<'_>>) -> io::Result<String> {
     if let Some(format) = format {
         return format.say(list, panes, pane);
@@ -691,17 +672,18 @@ fn new_session(list: &List, arguments: &[OsString]) -> Done {
     })
 }
 
-/// What a session is called that begins in this folder, when nobody says.
+/// The name for a session that begins in this folder, when none was given.
 fn unnamed(panes: &[Pane], folder: &Path) -> String {
     free_session(&name_after(Some(folder)), panes)
 }
 
-/// With no session yet, and none named, it begins one: it's the first command of many, and there's nothing else that they could mean.
+/// With no session yet it begins one, unless `-t` names one: scripts often start with this command, and it can mean
+/// nothing else.
 fn new_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("new-window", arguments, "dP", "tnceF")?;
     make(list, &given, |panes, folder| match target(list, panes, &given) {
         Err(_) if !given.has('t') && has_none(panes) => Ok(unnamed(panes, folder)),
-        // The same command did well while there was no session, so this says what changed.
+        // The same command worked while there was no session, so this says what changed.
         Err(Failure::Usage(_)) if !given.has('t') => {
             let one = panes.iter().find(|pane| !pane.covered).map_or("notes", |pane| &pane.session);
             Err(Failure::Usage(format!(
@@ -713,7 +695,7 @@ fn new_window(list: &List, arguments: &[OsString]) -> Done {
     })
 }
 
-/// Adds a window to the session that `choose` names. It starts if there's something to run in it.
+/// Adds a window to the session that `choose` names. It starts now if it's shown, or has something to run.
 fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Result<String, Failure>) -> Done {
     let format = format(given)?;
     if format.is_some() && !given.has('P') {
@@ -726,9 +708,9 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
     if command.is_empty() && !shows && given.has('e') {
         return Err(Failure::Usage("-e is for what starts now, and this window will sleep: give it a command".into()));
     }
-    // It would come to the front, where the next keys of whoever is there would go: a program that works in one of
-    // these windows, with no terminal to type in, has no reason to. A launcher does, since a person chose it there.
-    // Nor has a program that came by ssh. A person who did may have a window there, which comes: see `come.rs`.
+    // A window that comes to the front takes the next keys of whoever is there. So it comes only for a person: one who
+    // types in a terminal, or a launcher on this machine, which has no terminal but isn't in a window either. A person
+    // who came by ssh may have a window at the other end: see `come.rs`.
     let is_person = io::stdin().is_terminal() || !is_from_afar() && env::var_os("SOFYA_PANE").is_none();
     let comes = shows && is_person;
     let name = given.text('n').map_err(Failure::Usage)?.unwrap_or_default().to_owned();
@@ -745,7 +727,7 @@ fn make(list: &List, given: &Given, choose: impl FnOnce(&[Pane], &Path) -> Resul
         list.start(&pane, how)?;
     }
     if given.has('P') {
-        // For somebody's -t, which needs its number while the other name says nothing.
+        // The address to use with `-t`. It has the number when the session's name alone wouldn't be enough.
         let panes = list.read_all()?;
         let address = address(&panes, &pane);
         let short = || if address.ends_with('-') { format!("%{}", pane.number) } else { address };
@@ -762,7 +744,7 @@ fn folder(given: Option<&OsStr>) -> Result<PathBuf, Failure> {
     if folder.is_dir() { Ok(folder) } else { Err(format!("{} isn't a folder", folder.display()).into()) }
 }
 
-/// Through the user's shell, or a program that only their files put in the `PATH` would not be found.
+/// Through the user's shell, since only its files may put the program in the `PATH`.
 fn command_line(words: &[OsString]) -> Vec<OsString> {
     let line = match words {
         [] => return vec![],
@@ -803,7 +785,7 @@ fn rename_window(list: &List, arguments: &[OsString]) -> Done {
     if list.edit(number, |pane| pane.name = name)? { Ok(None) } else { Err(format!("%{number} has just ended").into()) }
 }
 
-/// Whether what the list says of it could be read. Only one that's known to be damaged is good for nothing.
+/// Fails for a window whose file is damaged: the others can be used even if something of them couldn't be read.
 fn check_read(pane: &Pane) -> Result<(), Failure> {
     let number = pane.number;
     match &pane.damage {
@@ -832,8 +814,8 @@ fn kill_window(list: &List, arguments: &[OsString]) -> Done {
     Ok(None)
 }
 
-/// tmux goes to another window by this, with `-d` or without. Here everybody stays in the one where they are,
-/// whatever its place is by then, and `-d` is taken for the fingers that type it.
+/// In tmux this may also change which window is shown. Here everybody stays in their own, and `-d` is accepted out of
+/// habit.
 fn swap_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("swap-window", arguments, "d", "st")?;
     let panes = list.read_all()?;
@@ -857,10 +839,10 @@ fn sleep_window(list: &List, arguments: &[OsString]) -> Done {
     Ok(None)
 }
 
-/// Without `-t`, the session that somebody was in last, and not the one where this was typed. A session where
-/// nobody was yet comes after the others.
+/// Without `-t`, the session that was used last, other than the one where this was typed. Sessions that nobody used
+/// come after those.
 fn attach(list: &List, arguments: &[OsString]) -> Done {
-    // `-d` is a habit from tmux, where others may stay in the window: here the last to come always has it alone.
+    // `-d` is a habit from tmux, where others may stay in the window. Here the last to come always has it alone.
     let given = parse_alone("attach-session", arguments, "d", "t")?;
     let panes = list.read_all()?;
     let own = own(list, &panes).ok().map(|pane| pane.session.as_str());
@@ -882,7 +864,7 @@ fn attach(list: &List, arguments: &[OsString]) -> Done {
     check_read(pane).map(|()| Some(pane.number))
 }
 
-/// The one that somebody was in last, but for their `own`. Not a tab that nobody made a session of, unless there's nothing else.
+/// The session that was used last, other than `own`. A tab that nobody named counts only if there's nothing else.
 fn last_session<'a>(panes: &'a [Pane], own: Option<&str>) -> Option<&'a str> {
     let others =
         || panes.iter().filter(|pane| pane.damage.is_none() && !pane.covered && Some(pane.session.as_str()) != own);
@@ -895,7 +877,8 @@ fn has_session(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_alone("has-session", arguments, "", "t")?;
     let panes = list.read_all()?;
     let found = window(list, &panes, &given, 't')?;
-    // Who asks this makes one if there's none, and `new-session` would. Otherwise they'd type in somebody's tab.
+    // Whoever asks this makes the session if there's none. A tab that nobody named would give its name up to that new
+    // session, so it doesn't count.
     let name = given.text('t').ok().flatten().and_then(|target| only_session(target, false));
     if name == Some(&found.session) && gives_way(&panes, &found.session) {
         return Err(
@@ -910,7 +893,7 @@ fn list_keys(_: &List, arguments: &[OsString]) -> Done {
     parse_alone("list-keys", arguments, "", "").map(|_| None)
 }
 
-/// Prints here what a format says of the window. Nothing shows there, so without `-p` it's refused.
+/// Prints what a format says of the window. Without `-p` tmux shows it over the window, which doesn't exist here.
 fn display_message(list: &List, arguments: &[OsString]) -> Done {
     let given = parse("display-message", arguments, "p", "tF")?;
     if !given.has('p') {
@@ -932,11 +915,11 @@ mod tests {
     #[test]
     fn a_window_shows_where_its_user_is() {
         for (from_afar, somebody_elses, is_beside, wanted) in [
-            (false, false, false, Place::App),  // typed in a window of Sofya, or by a script
-            (false, false, true, Place::App),   // the same
-            (false, true, false, Place::Here),  // Terminal.app
-            (false, true, true, Place::App),    // a new window has its place among those of its session
-            (true, true, false, Place::Caller), // an ssh from anywhere
+            (false, false, false, Place::App), // in a window of Sofya, or from a script
+            (false, false, true, Place::App),
+            (false, true, false, Place::Here),  // in another terminal
+            (false, true, true, Place::App),    // a new window belongs with the others of its session
+            (true, true, false, Place::Caller), // over ssh
             (true, false, false, Place::Caller),
             (true, true, true, Place::Caller),
         ] {
@@ -968,7 +951,7 @@ mod tests {
             ("attach", "attach-session"),
             ("ls", "list-sessions"),
             ("list-s", "list-sessions"),
-            ("new", "new-session"), // though a new-window begins so too
+            ("new", "new-session"), // though new-window begins like that too
             ("neww", "new-window"),
             ("rename", "rename-session"),
             ("sw", "swap-window or switch-client"),
@@ -991,7 +974,6 @@ mod tests {
         }
     }
 
-    /// One that is said elsewhere, and only there.
     #[test]
     fn whoever_comes_from_tmux_is_told_what_there_is_instead() {
         for (names, why) in OTHERS {

@@ -1,5 +1,5 @@
-//! Somebody has begun a line where a command is to type, and then left it there: a person hears at once what it waits for, and an agent
-//! always gets an answer that it can go on by.
+//! Somebody left an unfinished line where a command wants to type. A person is told at once what it waits for, and an
+//! agent always gets an answer that says what to do.
 
 use std::{
     fs::File,
@@ -13,10 +13,9 @@ use sofya_wire::{Colors, Request, Size, VERSIONS, pack};
 
 use super::*;
 
-/// The same that the tests of the server use. See there.
+/// A program with an input box: see the tests of the server.
 const BOXED: &str = include_str!("../../../server/tests/commands/boxed.zsh");
 
-/// A window of the app, with somebody at it.
 struct Hand(UnixStream);
 
 impl Hand {
@@ -44,7 +43,7 @@ impl Home {
         self.until(text, || self.run(&["capture-pane", "-t", pane]).is_ok_and(|screen| screen.contains(text)));
     }
 
-    /// Somebody begins a line in this one, and goes to bed.
+    /// Types this without an Enter, and leaves.
     fn leave_a_line(&self, pane: u32, text: &str) -> Hand {
         let mut hand = Hand::at(self, pane);
         hand.types(text);
@@ -52,7 +51,7 @@ impl Home {
         hand
     }
 
-    /// Runs it with a terminal for what it says, and gives that one.
+    /// Runs it with a terminal for its messages, and returns that terminal.
     fn in_a_terminal(&self, line: &[&str]) -> (Child, File) {
         let (pty, pts) = sofya_kernel::open_pty().unwrap();
         let errors = pts.as_fd().try_clone_to_owned().unwrap();
@@ -65,7 +64,6 @@ impl Home {
         self.until(text, || self.file(name).contains(text));
     }
 
-    /// A window with this script in it, which finds `sofya` in `$SOFYA`.
     fn open(&self, session: &str, script: &str) -> String {
         fs::write(self.folder.join(session), script).unwrap();
         let sofya = format!("SOFYA={}", env!("CARGO_BIN_EXE_sofya-cli"));
@@ -73,7 +71,7 @@ impl Home {
         self.run(&line).unwrap()
     }
 
-    /// One that shows each line that it's given. Nothing is typed in a window for as long as it may be starting, so it has had one.
+    /// A window that repeats each line. It gets one first, since `type` waits while a program may be starting.
     fn cat(&self, session: &str) -> String {
         let pane = self.open(session, "stty -echo; while read -r line; do echo \"got $line\"; done");
         self.run(&["type", "-t", &pane, "--enter", "--no-wait", "the first"]).unwrap();
@@ -82,7 +80,7 @@ impl Home {
     }
 }
 
-/// Until it says this, and all of it by then.
+/// Reads until this text comes, and returns everything up to then.
 fn hear(pty: &mut File, text: &str) -> String {
     let mut said = vec![];
     while !String::from_utf8_lossy(&said).contains(text) {
@@ -101,7 +99,7 @@ fn a_person_hears_at_once_what_it_waits_for_and_control_c_leaves_nothing_behind(
         let pane = home.cat(session);
         let mut hand = Hand::at(&home, pane[1..].parse().unwrap());
         hand.types("mine");
-        thread::sleep(Duration::from_millis(300)); // it shows nowhere
+        thread::sleep(Duration::from_millis(300)); // leaves time for a message that must not come
         let began = Instant::now();
         let whole = [&line[..1], &["-t", &pane], &line[1..], &["an agent's"]].concat();
         let (mut child, mut errors) = home.in_a_terminal(&whole);
@@ -110,7 +108,7 @@ fn a_person_hears_at_once_what_it_waits_for_and_control_c_leaves_nothing_behind(
         assert!(said.contains(&format!("begun a line in {pane}")) && said.contains("Control C"), "{said}");
         kill_process(Pid::from_child(&child), Signal::INT).unwrap();
         assert!(!child.wait().unwrap().success());
-        // They go on, and nobody types after them.
+        // Whoever left the line finishes it, and then the command types.
         hand.types("\r");
         home.see(&pane, "got mine");
         thread::sleep(Duration::from_millis(500));
@@ -133,14 +131,14 @@ fn it_types_as_soon_as_they_let_go_of_the_line_after_it_said_that_it_waits() {
     home.see(&pane, "got mine\ngot another's");
 }
 
-/// All that has to be typed there after it waits too, and none of them is to wait forever.
+/// Everything typed after it waits too, and none of it forever.
 #[test]
 fn a_program_that_reads_nothing_holds_nobody_forever() {
     let home = Home::new("held-unread");
     let pane = home.open("deaf", "stty raw -echo; echo ready; exec sleep 100");
     home.see(&pane, "ready");
     home.run(&["type", "-t", &pane, "it has begun by then"]).unwrap();
-    let long = "a text that nobody reads ".repeat(4000); // Linux takes no word of 128 KB
+    let long = "a text that nobody reads ".repeat(4000); // Linux takes no single argument of 128 KB
     let began = Instant::now();
     for text in [&long, "a short one"] {
         let (code, why) = home.run(&["type", "-t", &pane, "--timeout", "1", text]).unwrap_err();
@@ -148,12 +146,12 @@ fn a_program_that_reads_nothing_holds_nobody_forever() {
         assert_eq!(why.lines().count(), 2, "what happened, and what to do: {why}");
     }
     assert!(began.elapsed() < PATIENCE, "{:?}", began.elapsed());
-    // As it says.
+    // What the message advises.
     home.run(&["respawn-window", "-k", "-t", &pane]).unwrap();
 }
 
-/// The first agent has the second do something, in whose box somebody left a draft. There's nobody to ask until the morning. It has only the
-/// answer to go by, so it does what that says, to the letter.
+/// One agent gives work to another, in whose input box somebody left a draft. With nobody to ask, it only has the
+/// answer to go by, and follows it to the letter.
 #[test]
 fn an_agent_gives_another_its_work_though_somebody_left_a_draft_there_and_the_draft_is_as_it_was() {
     let home = Home::new("held-chain");
@@ -180,7 +178,7 @@ fn an_agent_gives_another_its_work_though_somebody_left_a_draft_there_and_the_dr
     );
     let first = home.open("first", &first);
     let mut hand = home.leave_a_line(1, "half a thought");
-    // Twice: the draft is back after the first.
+    // Twice, since the draft has to be back after the first.
     for work in ["count the tests", "count them again"] {
         assert_eq!(home.run(&["type", "-t", &first, "--enter", "--timeout", "40", work]), Ok("done".into()));
         home.has_file("sent", work);
@@ -190,7 +188,7 @@ fn an_agent_gives_another_its_work_though_somebody_left_a_draft_there_and_the_dr
     let codes: Vec<_> = answers.lines().filter_map(|line| line.split_once(": ")).map(|(code, _)| code).collect();
     assert_eq!(codes, ["3", "0", "3", "0"], "{answers}");
     assert_eq!(home.file("did"), format!("send-keys -t {second} C-s\n").repeat(2));
-    // In the morning.
+    // The person comes back and finishes the draft.
     hand.types(" and the rest\r");
     home.has_file("sent", "the rest");
     assert_eq!(home.file("sent"), "count the tests\ncount them again\nhalf a thought and the rest\n");

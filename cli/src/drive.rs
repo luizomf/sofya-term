@@ -1,5 +1,5 @@
-//! The commands that use a window without showing it: they type in it, wait for it and read it. A script or an agent
-//! has another one work by these, and none of them guesses.
+//! The commands that use a window without showing it: they type in it, wait for it and read it. Scripts and agents
+//! drive others with these.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -22,12 +22,12 @@ use crate::{
     unsaid, window,
 };
 
-/// How long to wait while somebody has a line begun there. A `--timeout` is for the work, which may take an hour, and whoever left
-/// that line may be asleep: it only makes this shorter.
+/// How long to wait while somebody has an unfinished line there. `--timeout` is for the work, which may take an hour,
+/// so it only makes this shorter: whoever left that line may be asleep.
 const PATIENCE: Duration = Duration::from_secs(10);
-/// How a wait ends that found its text.
 pub const FOUND: &str = "found";
-/// What `type` has of its own. How many bytes its input has is for `--host` to say, which knows that all of it left.
+/// The long options of `type`. `--host` adds `bytes`, the size of the input, so that the other side knows whether all
+/// of it came.
 const WORDS: [&str; 7] = ["enter", "no-wait", "anyway", "timeout=", "text=", "quiet=", "bytes="];
 
 pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
@@ -64,7 +64,7 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if waits { finish(list, pane.number, &mut talk, until.as_ref(), late) } else { Ok(None) }
 }
 
-/// An option after the text would be typed, by whoever thought that it was one.
+/// An option after the text would be typed as text, which nobody means.
 fn check_order(given: &Given, arguments: &[OsString]) -> Result<(), Failure> {
     let is_ours = |word: &OsString| {
         let word = word.to_str().and_then(|word| word.strip_prefix("--"));
@@ -76,14 +76,14 @@ fn check_order(given: &Given, arguments: &[OsString]) -> Result<(), Failure> {
     late.map_or(Ok(()), |word| Err(Failure::Usage(format!("{} goes before the text, or -- does", word.display()))))
 }
 
-/// Whether `type` with these takes what comes in, for lack of words.
+/// Whether `type` with these arguments reads its text from the input.
 pub fn reads(arguments: &[OsString]) -> bool {
     let words = |given: Given| given.rest;
     !io::stdin().is_terminal()
         && parse_with("type", arguments, "", "t", &WORDS).map(words).is_ok_and(|words| words.is_empty())
 }
 
-/// The words, or else what comes in. A file ends in a line break that is no Enter.
+/// The words, or else the input. With `enter` the last line break is left out, or a file would send two.
 fn text(given: &Given, enter: bool) -> Result<String, Failure> {
     let mut text = if given.rest.is_empty() && !io::stdin().is_terminal() {
         let mut text = String::new();
@@ -129,8 +129,8 @@ fn seconds(given: &Given, name: &str) -> Result<Option<Duration>, Failure> {
     given.seconds(name).map_err(Failure::Usage)
 }
 
-/// The window that `-t` names, which has to: whoever forgets it would type where they are. And the one where this was
-/// typed, if it was in one.
+/// The window that `-t` names, and the one where this was typed, if any. `-t` is required: without it, this would type
+/// in the caller's own window.
 fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>), Failure> {
     let panes = list.read_all()?;
     if !given.has('t') {
@@ -140,12 +140,12 @@ fn other(list: &List, given: &Given, command: &str) -> Result<(Pane, Option<u32>
     Ok((window(list, &panes, given, 't')?.clone(), own))
 }
 
-/// Has it stay in the list, for who will want to know how it went, even if whoever shows it closes the tab.
+/// Keeps the window in the list even if its tab is closed, since somebody will want to know how it ended.
 fn keep(list: &List, pane: &Pane) -> Result<(), Failure> {
     if list.keep(pane)? { Ok(()) } else { Err(format!("%{} has just ended", pane.number).into()) }
 }
 
-/// Its server, which starts if it's asleep, with a shell of few variables.
+/// Connects to its server, and starts one if it's asleep.
 pub fn wake(list: &List, pane: &Pane) -> Result<Talk, Failure> {
     keep(list, pane)?;
     if let Some(talk) = Talk::to(list, pane.number)? {
@@ -161,7 +161,7 @@ pub fn start(list: &List, pane: &Pane, size: Option<[u16; 2]>) -> Result<UnixStr
     Ok(list.start(pane, how)?)
 }
 
-/// Hears how it went, and says it.
+/// Waits until it's done, and prints how that went.
 fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: Option<Instant>) -> Done {
     let mut is_mixed = false;
     let how = match talk.hear(late)? {
@@ -189,7 +189,8 @@ fn finish(list: &List, pane: u32, talk: &mut Talk, until: Option<&Until>, late: 
     told
 }
 
-/// Says how it stopped. It fails when that isn't well, or an `&&` would go on. A program that asks something isn't done.
+/// Prints how it stopped. It fails unless it went well, so that an `&&` stops there. A program that asks something
+/// isn't done.
 fn tell(stop: &Stop) -> Done {
     crate::say([describe(stop)])?;
     match stop {
@@ -208,7 +209,7 @@ pub fn describe(stop: &Stop) -> String {
         Stop::Blocked { kind, why } => vec!["blocked", kind, why],
         Stop::Gone => vec!["gone"],
     };
-    // In one line, whatever the program said: a second one would read as how something else went.
+    // In one line, whatever the program said: a second one would read as another result.
     readable(&words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
@@ -217,7 +218,7 @@ pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     crate::check_alone("wait-window", &given)?;
     let until = until(&given)?;
     let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
-    // One whose command did well is gone with it, and what's asked is how that went.
+    // A window whose command went well is off the list already. Then the question is how it ended.
     let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
     let over = |number| Ok::<_, io::Error>(list.end_of(number)?.map(Stop::Ended));
     let (pane, from) = match other(list, &given, "wait-window") {

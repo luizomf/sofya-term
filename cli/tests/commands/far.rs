@@ -1,5 +1,5 @@
-//! The same commands on another machine. Here a script stands in for ssh, and the machine is a folder; `just test-far`
-//! puts a real ssh in its place, to a container, and that's where a link can be cut.
+//! The commands with `--host`. Here a script takes the place of ssh, and the machine is a folder. `just test-far` runs
+//! the same tests with a real ssh to a container, where a link can also be cut.
 
 use std::{
     collections::BTreeMap,
@@ -25,14 +25,14 @@ use sofya_wire::{Action, Colors, Frame, Inbox, Key, Reply, Request, Size, pack, 
 
 use super::*;
 
-/// With all that a shell on the way could take for something else.
+/// Every character that a shell on the way could treat as its own.
 const ODD: &str = "it's \"$HOME\" $(touch never) `touch never` \\ \\\\ 'a\\'b' * ~ !! ; & | # %\n\ttwo é \u{1f980}";
 
 pub struct Far {
     near: Home,
-    /// Of the machine, when a folder is all that it is.
+    /// The machine, when it's only a folder.
     pub(super) folder: Option<Home>,
-    /// Where the `ssh` is.
+    /// The folder with the `ssh` to use.
     bin: PathBuf,
 }
 
@@ -47,18 +47,19 @@ impl Far {
         fs::create_dir_all(&bin).unwrap();
         let folder = folder.canonicalize().unwrap();
         let sofya = PathBuf::from(env!("CARGO_BIN_EXE_sofya-cli"));
-        // And no links: macOS asks before a login's program may be in a folder like Desktop, where the source may be.
+        // Copies and not links: a link may lead to a folder like Desktop, and macOS asks before a login's program may
+        // use that.
         let turn = sofya_kernel::alone();
         fs::copy(sofya.with_file_name("sofya-server"), bin.join("sofya-server")).unwrap();
         fs::copy(sofya, bin.join("sofya")).unwrap();
         drop(turn);
-        fs::write(folder.join(".zshrc"), "").unwrap(); // or zsh asks for one
+        fs::write(folder.join(".zshrc"), "").unwrap(); // or zsh offers to make one
         let list = List::at(&folder.join("state")).unwrap();
         let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/commands");
         Self { near, folder: Some(Home { folder, list }), bin }
     }
 
-    /// Those there are, each with the shell that it's named after.
+    /// A host for each shell that is installed, with the same name.
     pub(super) fn hosts(&self) -> Vec<&'static str> {
         let is_here = |shell: &&str| finish(Command::new("which").arg(shell)).status.success();
         ["bash", "zsh", "fish"].into_iter().filter(|shell| self.folder.is_none() || is_here(shell)).collect()
@@ -82,7 +83,7 @@ impl Far {
         said(finish(&mut self.command(host, line)))
     }
 
-    /// What a shell there says to a line, with no `sofya` in between.
+    /// Runs a line in the shell of that host, without `sofya`.
     fn shell(&self, host: &str, line: &str) -> String {
         let mut ssh = self.prepare(Command::new(self.bin.join("ssh")));
         said(finish(ssh.args(["--", host, line]).stdin(Stdio::null()))).unwrap_or_default()
@@ -102,7 +103,7 @@ fn said(Output { status, stdout, stderr }: Output) -> Result<String, (i32, Strin
     if status.success() { Ok(out) } else { Err((status.code().unwrap_or(-1), wrong)) }
 }
 
-/// What a window will be, without the pixels.
+/// What a window does with a relay, without drawing.
 struct Window {
     ssh: Child,
     greeting: Greeting,
@@ -135,7 +136,6 @@ impl Window {
         self.ask(&Request::Text(text.into()));
     }
 
-    /// Whether there was one more thing to hear.
     fn step(&mut self) -> bool {
         loop {
             match self.inbox.take().unwrap() {
@@ -164,14 +164,12 @@ impl Window {
         }
     }
 
-    /// As when the ssh dies here.
     fn cut(mut self) {
         self.ssh.kill().unwrap();
         self.ssh.wait().unwrap();
     }
 }
 
-/// One that takes files there.
 struct Sender {
     ssh: Child,
     to: ChildStdin,
@@ -228,7 +226,7 @@ fn a_file_lands_there_whole_by_its_name_or_not_at_all() {
             let (own, last) = path.rsplit_once('/').unwrap();
             assert_eq!(last, name.replace(['\n', '\t'], "_"), "{host}");
             assert_eq!(there(&format!("cksum < {}", quoted(&path))), sum(bytes), "{host}: {name:?}");
-            // A home may give its group to all that's in it, which is an S and lets nobody in.
+            // A folder may pass its group on, which shows as an S and gives no access.
             let others = |path: &str| there(&format!("ls -ld {}", quoted(path)))[4..10].replace('S', "-");
             assert_eq!([others(&path), others(own)], ["------"; 2], "{host}: only its user reads it");
             own.rsplit_once('/').unwrap().0.clone_into(&mut folder);
@@ -242,7 +240,7 @@ fn a_file_lands_there_whole_by_its_name_or_not_at_all() {
         sender.begin("cut", large.len() + 1, &large);
         far.until("it's on its way", || count() == before + 1);
         if far.folder.is_some() {
-            drop(sender.to); // what stands for ssh is the other side too
+            drop(sender.to); // the script that stands for ssh would wait for more input
         } else {
             sender.ssh.kill().unwrap();
         }
@@ -280,7 +278,7 @@ fn a_command_ends_there_as_it_would_here() {
     assert_eq!(code(&["wait-window", "-t", "codes", "--for", "x"]).0, 2);
     let pane = far.run("bash", &["new", "-dP", "-s", "codes-late", "-F", "#{pane_id}", "sleep 60"]).unwrap();
     assert_eq!(code(&["wait-window", "-t", &pane, "--timeout", "0.2"]).0, 124);
-    // These never get to leave.
+    // These are refused here, without an ssh.
     for line in [&["split-window"][..], &["lss"], &["-e", "ls"], &["--host", "bash", "ls"]] {
         let (code, why) = far.run("nowhere", line).unwrap_err();
         assert!(code == 2 && !why.is_empty(), "{line:?}: {code} {why}");
@@ -288,7 +286,7 @@ fn a_command_ends_there_as_it_would_here() {
     let (code_alone, why) = far.run("nowhere", &[]).unwrap_err();
     assert!(code_alone == 1 && why.contains("nowhere"), "a tab is for an app, and there's none: {why}");
     assert_eq!(far.run("nowhere", &["ls"]).unwrap_err().0, 255, "as ssh says that there's no way there");
-    // It takes a terminal, and an ssh that runs a command has none.
+    // It needs a terminal, and ssh gives none to a command.
     let (code, why) = code(&["attach", "-t", "codes"]);
     assert!(code == 1 && why.contains("ssh -t"), "{why}");
     far.run("bash", &["kill-session", "-t", "codes"]).unwrap();
@@ -304,12 +302,12 @@ fn a_file_is_typed_there_whole_or_not_at_all() {
     let path = far.near.folder.join("text");
     let text = format!("{ODD}\n").repeat(3000);
     fs::write(&path, &text).unwrap();
-    // As one that came by a link that was cut.
+    // As when a cut link brought only a part of the text.
     let part = far.shell("bash", "printf half | PATH=~/.local/bin:$PATH sofya type -t whole --bytes 9 2>&1; echo $?");
     assert!(part.contains("only a part") && part.ends_with('1'), "{part}");
     let done = finish(far.command("bash", &["type", "-t", "whole"]).stdin(fs::File::open(&path).unwrap()));
     assert!(done.status.success(), "{done:?}");
-    // What needs no input leaves it for whoever does, as a loop over some machines.
+    // A command that needs no input leaves it unread, so it can run in a loop over hosts.
     let mut input = fs::File::open(&path).unwrap();
     let done = finish(far.command("bash", &["ls"]).stdin(input.try_clone().unwrap()));
     assert!(done.status.success() && input.stream_position().unwrap() == 0, "{done:?}");
@@ -323,9 +321,9 @@ fn a_file_is_typed_there_whole_or_not_at_all() {
 fn a_window_here_shows_a_shell_that_is_there_and_goes_on_without_it() {
     let far = Far::new("shown");
     for host in far.hosts() {
-        far.run(host, &["new", "-d", "-s", "shown"]).unwrap(); // it sleeps, and whoever looks wakes it
+        far.run(host, &["new", "-d", "-s", "shown"]).unwrap(); // it sleeps, and is woken by whoever shows it
         let mut first = far.window(host, "shown");
-        // Each at its time: a shell may drop what was typed ahead of the next one.
+        // One line at a time: a shell may drop what was typed ahead for the next one.
         first.type_in("exec env PS1='re''ady> ' sh\r");
         first.see("\nready>");
         first.type_in("n=0; echo now; while read -r w; do n=$((n+1)); echo \"$w number $n\"; done\r");
@@ -339,7 +337,6 @@ fn a_window_here_shows_a_shell_that_is_there_and_goes_on_without_it() {
         assert!(again.frame.text().contains("line number 1"), "{host}:\n{}", again.frame.text());
         again.type_in("back\r");
         again.see("back number 3");
-        // The end of the shell is the end of the relay.
         far.run(host, &["kill-session", "-t", "shown"]).unwrap();
         while again.step() {}
         assert!(again.ssh.wait().unwrap().success(), "{host}");
@@ -355,7 +352,7 @@ fn a_relay_that_shows_nothing_leaves_a_window_that_wakes_again() {
     let relay = finish(far.command("bash", &["relay", "hollow"]).stdin(Stdio::null()));
     assert!(relay.status.success(), "{relay:?}");
     far.until("sleep", || far.run("bash", &["list-windows", "-t", "hollow"]).unwrap().contains(" asleep "));
-    // With no history to write as it ends, when the folder is gone.
+    // Without a history to write when it ends, since the folder may be gone.
     far.run("bash", &["type", "-t", "hollow", "--enter", "--no-wait", "unset HISTFILE; echo o''ver"]).unwrap();
     assert_eq!(far.run("bash", &["wait-window", "-t", "hollow", "--text", "over"]).unwrap(), "found");
     far.run("bash", &["kill-session", "-t", "hollow"]).unwrap();
@@ -399,7 +396,7 @@ fn whoever_follows_a_machine_hears_what_changes_in_it() {
     far.run("bash", &["kill-session", "-t", "news-c"]).unwrap();
 }
 
-/// What a tab here does to the windows there. Each answer comes no sooner than what it changed.
+/// The orders that a tab sends. An answer never comes before the change that it's about.
 #[test]
 fn a_machine_does_what_it_is_told_by_the_one_who_follows_it() {
     let far = Far::new("orders");
@@ -474,7 +471,7 @@ fn a_window_that_closes_goes_though_the_one_who_showed_it_is_slow_to_leave() {
     };
     let pane = answered(1).unwrap();
     let Window { mut ssh, to: typed, from: shown, .. } = far.window("bash", &format!("%{pane}"));
-    thread::sleep(Duration::from_secs(4)); // it has just begun until then, which is another reason to wait
+    thread::sleep(Duration::from_secs(4)); // until then it may stay only because it just began
     tell(2, Order::Close(pane)).unwrap();
     thread::sleep(Duration::from_secs(3));
     drop((typed, shown));
@@ -497,7 +494,7 @@ fn what_was_told_to_close_does_though_whoever_said_it_is_gone() {
         .find_map(|news| news.answers.into_iter().next())
         .and_then(|answer| answer.pane)
         .unwrap();
-    // Its server waits for a window that never comes, and leaves by itself.
+    // The server waits for a window that never comes, and gives up.
     let window = &mut far.command("bash", &["relay", &format!("%{pane}")]);
     let mut window = sofya_kernel::start(window.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let _: Greeting = hear(window.stdout.as_mut().unwrap()).unwrap();
@@ -525,7 +522,7 @@ fn a_machine_is_one_by_any_of_its_names() {
     assert_ne!(machine("bash"), far.near.list.machine().unwrap());
 }
 
-/// And so its keychain opens, as in one that the app starts.
+/// Only then does its keychain open, as in a window that the app starts.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_window_that_an_ssh_wakes_on_a_mac_belongs_to_the_login_on_its_screen() {
@@ -538,7 +535,7 @@ fn a_window_that_an_ssh_wakes_on_a_mac_belongs_to_the_login_on_its_screen() {
     let script = "launchctl managername; exec sleep 60";
     far.run("bash", &["new", "-d", "-s", "login", "-e", "A=b c", script]).unwrap();
     assert_eq!(far.run("bash", &["wait-window", "-t", "login", "--text", "Aqua"]).unwrap(), "found");
-    // Others may be starting theirs right now.
+    // Other tests may be starting servers at the same time.
     far.until("have no job", || {
         let jobs = finish(Command::new("launchctl").arg("list")).stdout;
         !String::from_utf8_lossy(&jobs).contains("sofya-start")
@@ -559,14 +556,14 @@ fn who_gives_up_waiting_here_gives_up_there() {
         sofya_kernel::start(far.command("bash", &["wait-window", "-t", "give-up"]).stdout(Stdio::piped())).unwrap();
     let there = || far.shell("bash", "pgrep -f '[w]ait-window.*give-up'");
     far.until("wait there", || !there().is_empty());
-    // As Ctrl+C does, with a signal that a job in the background doesn't have its children ignore.
+    // Like Ctrl+C. A job in the background has its children ignore that signal, so this sends another.
     kill_process(Pid::from_child(&waits), Signal::TERM).unwrap();
     waits.wait().unwrap();
     far.until("stop there", || there().is_empty());
     far.run("bash", &["kill-session", "-t", "give-up"]).unwrap();
 }
 
-/// As when a laptop moves to another network: nobody says a word, and each side has yet to find out.
+/// As when a laptop moves to another network: nothing announces it, and each side has to find out.
 #[test]
 #[ignore = "only a real ssh has a link: just test-far"]
 fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
@@ -577,7 +574,7 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     let port: u16 = port.lines().find_map(|line| line.unwrap().strip_prefix("port ")?.parse().ok()).unwrap();
     let silent = Arc::new(AtomicBool::new(false));
     let middle = forward(port, Arc::clone(&silent));
-    // The first `ssh` that is found passes by the middle, and leads to the next one.
+    // The first `ssh` in the path goes through a port that this test can silence, and calls the real one.
     let bin = far.near.folder.join("bin");
     fs::create_dir(&bin).unwrap();
     let script = format!("#!/bin/sh\nexec '{}/ssh' -o Port={middle} \"$@\"\n", far.bin.display());
@@ -592,7 +589,7 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     window.see("one 1");
     silent.store(true, Ordering::Relaxed);
     let began = Instant::now();
-    // Another gets in at once, though the first one is still taken for present there.
+    // A new window gets in at once, though the server still counts on the old one.
     let mut again = far.window("bash", "silent");
     again.see("one 1");
     again.type_in("two\r");
@@ -602,7 +599,7 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     let (given_up, code) = (began.elapsed(), window.ssh.wait().unwrap().code());
     println!("given up after {given_up:.1?}");
     assert!(code == Some(255) && given_up < Duration::from_secs(25), "{code:?} after {given_up:?}");
-    // The other side has heard nothing of it. A window that says nothing is taken for one that's gone, and so is this one.
+    // The relay of the dead link ends by itself after a silence, on the other machine too.
     let (began, relays) = (Instant::now(), "ps -o args | grep -c '[r]elay silent' || :");
     let mut left = far.shell("bash", relays);
     while left != "0" {
@@ -615,7 +612,7 @@ fn a_link_that_goes_silent_is_given_up_and_what_ran_there_is_found_again() {
     far.run("bash", &["kill-session", "-t", "silent"]).unwrap();
 }
 
-/// A way to a port, that stops carrying anything when told.
+/// Forwards a port, and carries nothing once told to be silent.
 fn forward(port: u16, silent: Arc<AtomicBool>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let middle = listener.local_addr().unwrap().port();
@@ -638,7 +635,6 @@ fn forward(port: u16, silent: Arc<AtomicBool>) -> u16 {
     middle
 }
 
-/// To the first host in `SOFYA_TEST_HOST`, or `bash`.
 #[test]
 #[ignore = "numbers to read, and not to pass or fail: just test-far"]
 fn how_long_a_window_takes() {
@@ -671,7 +667,7 @@ fn how_long_a_window_takes() {
     });
     let keys = median(keys.collect());
     far.run(&host, &["kill-session", "-t", "numbers"]).unwrap();
-    // A flood, and Ctrl+C: how many screens are still on the way. One command and not a loop of them, where a shell may
+    // How many screens still arrive after Ctrl+C in a flood of output. It's one command, since in a loop the shell may
     // miss the key between two.
     far.run(&host, &["new", "-d", "-s", "flood", "sh"]).unwrap();
     let mut window = far.window(&host, "flood");

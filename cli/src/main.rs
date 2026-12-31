@@ -1,4 +1,4 @@
-//! The commands by themselves, for a machine where there's no window to show.
+//! The commands alone, for a machine that has no window to show.
 
 use std::{
     env,
@@ -24,7 +24,7 @@ fn main() -> ExitCode {
         eprint!("{USAGE}");
         return ExitCode::from(2);
     };
-    // One typed in a window of Sofya is seen on another machine.
+    // This was typed in a window of Sofya that is shown on another machine.
     let outcome = match outcome {
         Outcome::Show { pane, from: Some(from) } => {
             called(Some(pane)).unwrap_or(Outcome::Show { pane, from: Some(from) })
@@ -48,7 +48,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// It fails when nobody reads it.
 fn print(text: &str) -> ExitCode {
     if io::stdout().write_all(text.as_bytes()).is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

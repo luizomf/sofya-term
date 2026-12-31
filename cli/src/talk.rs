@@ -1,4 +1,4 @@
-//! A word with the server of a window that's awake.
+//! Requests to the server of a window that's awake, and its replies.
 
 use std::{
     io::{self, ErrorKind, Write as _},
@@ -16,16 +16,16 @@ use sofya_wire::{COMMANDS, Inbox, Reply, Request, pack};
 
 use crate::Failure;
 
-/// For what a server answers at once. One that hangs is not worth waiting for.
+/// For what a server answers at once. One that takes longer hangs.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// Until this has something to say. An error when it's late, or when nobody reads what this program prints any more, as
-/// when an ssh that ran it is gone: there's nobody left to wait for.
+/// Waits until this has something to read. Fails when the time is up, or when nobody reads the output of this program
+/// any more, as when the ssh that ran it is gone.
 pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), Failure> {
     const GONE: PollFlags = PollFlags::HUP.union(PollFlags::ERR);
     let out = io::stdout();
     let mut waiting: Vec<_> = stream.map(|stream| PollFd::new(stream, PollFlags::IN)).into_iter().collect();
-    waiting.push(PollFd::new(&out, PollFlags::HUP)); // macOS only says it when asked
+    waiting.push(PollFd::new(&out, PollFlags::HUP)); // macOS only reports it when asked
     loop {
         let left = until.map(|until| until.saturating_duration_since(Instant::now()));
         if left.is_some_and(|left| left.is_zero()) {
@@ -41,13 +41,13 @@ pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), F
             return Ok(());
         }
         let out_says = heard.next().unwrap_or(PollFlags::empty());
-        // On macOS a socket says that too when the other side only has nothing to write there, as the output that Bun gives
-        // to what it runs. Sending nothing tells one from the other, and fails on what is no socket.
+        // On macOS a socket also reports this when the other side merely has nothing to write, as with the output that
+        // Bun gives to its programs. An empty send tells the two apart, and fails on anything that is no socket.
         if out_says.intersects(GONE) && send(&out, &[], SendFlags::empty()).is_err() {
             return Err(Failure::Unheard);
         }
         if !out_says.is_empty() {
-            waiting.pop(); // nor does macOS know of /dev/null
+            waiting.pop(); // macOS can't poll /dev/null, for one
         }
     }
 }
@@ -58,7 +58,6 @@ pub struct Talk {
 }
 
 impl Talk {
-    /// None when it's asleep.
     pub fn to(list: &List, pane: u32) -> Result<Option<Self>, Failure> {
         list.knock(pane)?.map(|stream| Self::over(list, pane, stream)).transpose()
     }
@@ -73,20 +72,19 @@ impl Talk {
         Ok(talk)
     }
 
-    /// All in one go.
+    /// Sends them all in one write.
     pub fn ask(&mut self, requests: &[Request]) -> Result<(), Failure> {
         let mut bytes = vec![];
         for request in requests {
             pack(request, &mut bytes)?;
         }
         match self.stream.write_all(&bytes) {
-            // It may have left with an answer on the way.
+            // The server may have left with its answer already sent.
             Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.into()),
             _ => Ok(()),
         }
     }
 
-    /// What it answers, or None if it left.
     pub fn hear(&mut self, until: Option<Instant>) -> Result<Option<Reply>, Failure> {
         loop {
             if let Some(reply) = self.inbox.take()? {
@@ -101,7 +99,7 @@ impl Talk {
         }
     }
 
-    /// The answer to one that needs no waiting.
+    /// The reply to a request that is answered at once.
     pub fn answer(&mut self, request: Request) -> Result<Reply, Failure> {
         self.ask(&[request])?;
         let reply = self.hear(Some(Instant::now() + PATIENCE)).map_err(|failure| match failure {

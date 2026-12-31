@@ -1,4 +1,4 @@
-//! What others hear of a window whose server hangs.
+//! What the commands and a relay say of a window whose server hangs.
 
 use std::io::BufReader;
 
@@ -12,23 +12,23 @@ fn a_window_that_hangs_is_awake_for_another_machine_and_says_the_rest_once_it_go
     let home = Home::new("hung");
     home.run(&["new", "-d", "-s", "a", "sleep 100"]).unwrap();
     let server = Pid::from_raw(home.list.process(1).unwrap().unwrap().try_into().unwrap()).unwrap();
-    // Not while it changes the list, or that would wait for it too.
+    // Stopped while this has the list, or it could stop in the middle of a change and block the list too.
     let stop = |_: &mut [Pane]| {
         kill_process(server, Signal::STOP).unwrap();
-        thread::sleep(Duration::from_millis(20)); // it may be running, and hears of it a little later
+        thread::sleep(Duration::from_millis(20)); // it stops a little after the signal
     };
     home.list.change(stop).unwrap();
-    // As many as the system keeps for it.
+    // Fills the queue of its socket, so that nobody else gets in.
     let end = Instant::now() + PATIENCE;
     while matches!(home.list.knock(1), Ok(Some(_))) && Instant::now() < end {}
     let mut relay =
         sofya_kernel::start(home.command(None, &["relay"]).stdin(Stdio::null()).stdout(Stdio::piped())).unwrap();
     let mut lines = BufReader::new(relay.stdout.take().unwrap());
     let hung = hear::<News>(&mut lines);
-    kill_process(server, Signal::CONT).unwrap(); // whatever comes of the rest
+    kill_process(server, Signal::CONT).unwrap(); // even if a check failed
     let hung = hung.unwrap().windows.remove(0);
     assert!(hung.awake && hung.status.is_none(), "{hung:?}");
-    // It may be found before it knows what runs there.
+    // The relay may find it before the server knows what runs there.
     let runs =
         |news: News| news.windows.iter().any(|window| window.status.as_ref().is_some_and(|it| !it.programs.is_empty()));
     while !runs(hear(&mut lines).unwrap()) {}

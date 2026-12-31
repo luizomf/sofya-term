@@ -50,7 +50,7 @@ fn whoever_ends_it_finds_the_terminal_as_it_was() {
     }
 }
 
-/// As one at the other side of a link that is gone: hours of frames would wait in memory.
+/// As over a dead link, where hours of frames would pile up in memory.
 #[test]
 fn a_terminal_that_takes_nothing_is_owed_one_frame() {
     let home = Home::new("candle-still");

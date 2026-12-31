@@ -1,4 +1,5 @@
-//! A window where an ssh went on to another machine, which has its tab: no list shows it, for as long as whoever goes back to it is there.
+//! A window whose ssh went on to another machine is covered: its tab shows that machine, and no list shows the window
+//! while somebody may go back to it.
 
 use std::{
     io::{BufReader, Write},
@@ -9,7 +10,6 @@ use sofya_cli::{Answer, News, hear};
 
 use super::*;
 
-/// The one that listens to an app of another machine.
 struct Relay {
     process: Child,
     to: ChildStdin,
@@ -24,7 +24,6 @@ impl Relay {
         Self { process, to, from }
     }
 
-    /// Once it's done.
     fn order(&mut self, order: &str) -> Answer {
         writeln!(self.to, r#"{{"id":1,"order":{order}}}"#).unwrap();
         let mut answers =
@@ -34,7 +33,6 @@ impl Relay {
         answer
     }
 
-    /// As its app does when it quits.
     fn leave(self) {
         let Self { mut process, to, from } = self;
         drop((to, from));
@@ -42,7 +40,7 @@ impl Relay {
     }
 }
 
-/// With nobody to go back to it, it went on where no list shows it, and its user had to know its number to end it.
+/// Otherwise it would run where nobody can find it.
 #[test]
 fn it_shows_again_once_the_one_who_covered_it_is_gone_however_that_was() {
     let home = Home::new("covered");
@@ -55,14 +53,15 @@ fn it_shows_again_once_the_one_who_covered_it_is_gone_however_that_was() {
     relay.order(&cover);
     assert_eq!(listed(), "");
 
-    // It hangs, is killed, or its machine restarts: it says nothing.
+    // The relay is killed or its machine restarts, so it says nothing.
     relay.process.kill().unwrap();
-    // Its number is still there, as it is for good in a container whose first process takes no notice of those that ended.
+    // The process isn't waited for yet, so its number still exists. In a container whose first process never waits,
+    // that's for good.
     home.until("a list with it, as nobody goes back to it", || listed() == shown);
     relay.process.wait().unwrap();
     assert_eq!(listed(), shown);
 
-    // The same app by another way, which may be here before the one of the way before is gone.
+    // After a cut connection, the new relay may be here before the old one is gone.
     let mut before = Relay::new(&home);
     before.order(&cover);
     let mut relay = Relay::new(&home);

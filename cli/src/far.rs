@@ -23,19 +23,20 @@ use crate::{
     drive, help, is_far, named, parse_alone, parse_with,
 };
 
-/// Where `sofya` may be, for an ssh that runs a command and knows less than a shell there would: `~/.local/bin` first,
-/// and an app that nobody put in the `PATH` last. The quotes end after a name since csh makes something of a colon there, and fish
-/// takes no braces.
+/// Where `sofya` may be, since the `PATH` of a command run by ssh is shorter than a shell's: `~/.local/bin` first, and
+/// the app of a Mac last. The quotes end after a name because csh treats a colon there as its own, and fish has no
+/// braces.
 const PATH: &str = "\"$HOME/.local/bin:$PATH\"':/Applications/Sofya.app/Contents/MacOS:'\"$HOME/Applications/Sofya.app/Contents/MacOS\"";
 
 const INSTALL: &str = "install";
 
-/// Runs what comes after `--host HOST` there. It returns when that can't be, when there's nothing after it and it's for the app
-/// to show that machine, or None when it was about that machine and is done. Otherwise ssh takes the place of this program:
-/// whoever ends it ends the ssh, and its code is the one of the command, or 255 when the ssh itself failed.
+/// Runs what comes after `--host HOST` over there. ssh then replaces this program, so its exit code is the command's,
+/// or 255 when ssh itself failed.
+///
+/// It returns the machine when there's no command, for the app to show it, and None when the command was handled here.
 pub fn run(words: &[OsString]) -> Result<Option<Hop>, Failure> {
     let given = parse_with("sofya", words, "", "", &["host="])?;
-    // Of two, one would be left out in silence.
+    // With two of them, one would be ignored in silence.
     let before = &words[..words.len() - given.rest.len()];
     if before.iter().filter(|word| is_far(word)).count() > 1 {
         let why = "one --host at a time: ProxyJump, in ~/.ssh/config, goes to a machine through another";
@@ -53,9 +54,8 @@ pub fn run(words: &[OsString]) -> Result<Option<Hop>, Failure> {
     Err(Failure::Other(format!("ssh: {}", prepare(hop, name, arguments)?.exec())))
 }
 
-/// Puts Sofya there, for whoever would rather not wait for the app to offer it.
 fn install(hop: Hop, name: &OsStr, arguments: &[OsString]) -> Result<(), Failure> {
-    // `sofya --host box i` is some other command that was cut short, or a slip.
+    // `sofya --host box i` is a slip, or another command cut short.
     if name != INSTALL {
         let name = name.display();
         return Err(Failure::Usage(format!(
@@ -82,7 +82,7 @@ fn install(hop: Hop, name: &OsStr, arguments: &[OsString]) -> Result<(), Failure
 fn prepare(hop: Hop, name: &OsString, arguments: &[OsString]) -> Result<Command, Failure> {
     let (command, ..) = named(name)?;
     let mut line = vec![name.clone()];
-    // Whoever calls this in a loop over some hosts would find that the first ssh read all the others.
+    // In a loop over hosts, the first ssh would read the rest of the list from the input.
     let mut input = Stdio::null();
     if *command == "relay" {
         input = Stdio::inherit();
@@ -97,12 +97,12 @@ fn prepare(hop: Hop, name: &OsString, arguments: &[OsString]) -> Result<Command,
     Ok(ssh)
 }
 
-/// The options of ssh that have a value, which may be the next word.
+/// The options of ssh that take a value, which may be the next word.
 const VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
-/// Those that say how to get there, and as whom. The others are for what somebody does there, or for the terminal.
+/// The options that say how to get there, and as whom. The others are for what is done there, or for the terminal.
 const OF_THE_WAY: &str = "46ABbCcFIiJKklmoPp";
 
-/// How to get to a machine from the one before it: what an ssh was given, up to the host, which is the last word.
+/// How to get to a machine from the one before it: the arguments of an ssh up to the host, which comes last.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hop(#[serde(with = "words")] Vec<OsString>);
 
@@ -112,7 +112,7 @@ impl Hop {
         Self(vec![host.into()])
     }
 
-    /// The one of an ssh that runs, by what it was started with. None if that's no ssh to anywhere.
+    /// Read from the command line of an ssh that runs. None if it's no ssh, or goes nowhere.
     #[must_use]
     pub fn of(arguments: &[OsString]) -> Option<Self> {
         let (program, words) = arguments.split_first()?;
@@ -149,19 +149,16 @@ impl Hop {
         None
     }
 
-    /// The words that it's made of.
     #[must_use]
     pub fn into_words(self) -> Vec<OsString> {
         self.0
     }
 
-    /// The other way round.
     #[must_use]
     pub const fn from_words(words: Vec<OsString>) -> Self {
         Self(words)
     }
 
-    /// As its user calls it, without who they are there.
     #[must_use]
     pub fn host(&self) -> String {
         let host = self.0.last().map_or_default(|host| host.to_string_lossy());
@@ -169,16 +166,16 @@ impl Hop {
         readable(host.rsplit_once('@').map_or(host, |(_, host)| host))
     }
 
-    /// All that an ssh needs to run this there. The keys of this side go along only where the next ssh of the way may need them,
-    /// as its user has it.
+    /// The arguments for an ssh that runs `line` there. The keys of this machine are forwarded only where the next ssh
+    /// of the way may need them, and as the user's settings say.
     fn words(&self, line: OsString, more: &[OsString], is_last: bool) -> Vec<OsString> {
         let (host, options) = self.0.split_last().map_or_default(|(host, options)| (host.as_os_str(), options));
-        // As scp: what the settings have for somebody who logs in there has no place here.
+        // As scp does: what the user's settings run or forward at a login has no place here.
         let mut words: Vec<OsString> =
             ["-T", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes"].map(Into::into).into();
-        // Of an option that comes twice the first one counts, so the user's go after ours.
+        // ssh takes the first of an option that comes twice, so these go before the user's.
         words.extend_from_slice(more);
-        // A network that's gone says nothing, and a wait would last forever. It's given up after three of these, 15 seconds.
+        // A dead network says nothing, and ssh would wait forever. Three missing answers, 15 seconds, end it.
         words.extend(["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"].map(Into::into));
         words.extend_from_slice(options);
         words.extend(is_last.then(|| "-a".into()));
@@ -187,8 +184,8 @@ impl Hop {
     }
 }
 
-/// What runs `sofya` with these words at the end of this way. `more` are options for each ssh, and `first` for the one
-/// that begins here.
+/// The command that runs `sofya` with these words at the end of this way. `more` are options for every ssh, and `first`
+/// only for the one that begins here.
 #[must_use]
 pub fn ssh(way: &[Hop], more: &[OsString], first: &[OsString], words: &[OsString]) -> Command {
     let mut line = OsString::from(format!("env PATH={PATH} sofya"));
@@ -199,7 +196,7 @@ pub fn ssh(way: &[Hop], more: &[OsString], first: &[OsString], words: &[OsString
     through(way, more, first, line)
 }
 
-/// The same, for any line that a shell there understands.
+/// The same for any line that a shell there understands.
 pub fn through(way: &[Hop], more: &[OsString], first: &[OsString], mut line: OsString) -> Command {
     let mut ssh = Command::new("ssh");
     let Some((near, others)) = way.split_first() else { return ssh };
@@ -212,10 +209,10 @@ pub fn through(way: &[Hop], more: &[OsString], first: &[OsString], mut line: OsS
     ssh
 }
 
-/// All that comes in, in a file that is on no folder any more, and its size. An ssh that's cut looks like the end of the
-/// text at the other side, and half of a command could run: there it's only typed when all of it came.
+/// Reads all the input into a file that is in no folder, and returns it with its size. When an ssh is cut, the other
+/// side sees only an end, and could run half a command: with the size, it types only what came whole.
 fn whole(mut from: impl io::Read) -> io::Result<(File, u64)> {
-    // On Linux everybody has the same folder for these, and could take a name that they guess.
+    // On Linux everybody shares this folder, and could take a name that they guess.
     let path = env::temp_dir().join(format!("sofya-text-{}", chance()?));
     let mut file = File::options().read(true).write(true).create_new(true).mode(0o600).open(&path)?;
     fs::remove_file(path)?;
@@ -232,7 +229,6 @@ mod tests {
         line.split_whitespace().map(Into::into).collect()
     }
 
-    /// On Linux the folder of these is everybody's.
     #[test]
     fn a_text_goes_by_no_name_that_another_user_could_have_taken() {
         let guessed = env::temp_dir().join(format!("sofya-text-{}", std::process::id()));

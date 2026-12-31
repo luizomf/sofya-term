@@ -1,4 +1,4 @@
-//! What to say of a window, in tmux's words: `#{pane_id} #{pane_current_path}`, or `#S:#I`.
+//! The formats of tmux: `#{pane_id} #{pane_current_path}`, or `#S:#I`.
 
 use std::{io, path::PathBuf};
 
@@ -7,7 +7,6 @@ use sofya_wire::{Activity, Details, Status};
 
 use crate::{answered, drive::describe};
 
-/// A window, and what its server says of it, if it's awake.
 struct Window<'a> {
     list: &'a List,
     panes: &'a [Pane],
@@ -17,7 +16,7 @@ struct Window<'a> {
     details: Option<Details>,
 }
 
-/// What each name says. A number for tmux's 0 and 1.
+/// What each name stands for. Yes and no are 1 and 0, as in tmux.
 type Value = fn(&Window<'_>) -> String;
 
 const VALUES: [(&str, Value); 18] = [
@@ -65,7 +64,7 @@ const VALUES: [(&str, Value); 18] = [
     }),
 ];
 
-/// The names of one letter that tmux has for some of them.
+/// The one-letter names that tmux has for some of them.
 const LETTERS: [(char, &str); 6] = [
     ('S', "session_name"),
     ('I', "window_index"),
@@ -94,7 +93,6 @@ impl Window<'_> {
     }
 }
 
-/// A piece of a format: something to say as it is, or a value.
 enum Piece<'a> {
     Plain(&'a str),
     Value(Value),
@@ -126,10 +124,9 @@ impl<'a> Format<'a> {
         Ok(Self(pieces))
     }
 
-    /// On one line, whatever a folder or a title has in it.
+    /// Always in one line, whatever a folder or a title has in it.
     ///
-    /// # Errors
-    /// When nobody can tell how the window is.
+    /// # Errors When nobody can tell how the window is.
     pub fn say(&self, list: &List, panes: &[Pane], pane: &Pane) -> io::Result<String> {
         let is_awake = list.process(pane.number)?.is_some();
         let status = answered(list.status(pane.number))?;

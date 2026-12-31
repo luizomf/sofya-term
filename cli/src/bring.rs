@@ -1,5 +1,6 @@
-//! Puts Sofya on a machine that has none, by the ssh of its user: the server and the commands for Linux, which came with this
-//! copy of it (`tools/kits.sh`). Nothing is downloaded, neither here nor there, and what goes there is never older than what it had.
+//! Puts Sofya on a machine that has none, over the user's ssh: the server and the commands for Linux, which come with
+//! this copy (`tools/kits.sh`). Nothing is downloaded on either side, and a newer build is never replaced by an older
+//! one.
 
 mod visit;
 
@@ -18,38 +19,35 @@ use visit::{TO_LEAVE, TO_TAKE, Visit};
 
 use crate::far::Hop;
 
-/// Of a name that a machine says, in letters: Linux takes no longer one for itself.
 const LONGEST_NAME: usize = 64;
-/// Of a folder.
 const LONGEST_PATH: usize = 128;
 /// Another folder with kits, for tests.
 const ELSEWHERE: &str = "SOFYA_KITS";
-/// What takes it out again, once nothing of it runs, in any shell.
+/// Removes it all, in any shell, once nothing of it runs.
 pub const TO_REMOVE: &str =
     "rm -rf ~/.local/bin/sofya ~/.local/bin/sofya-server ~/.local/share/sofya ~/.local/state/sofya";
 
-/// Who wants it there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// Its user said yes to this machine, and to no other that may answer by the same name now.
+    /// The user said yes to this machine, and not to another that may answer by the same name now.
     Agreed(There),
-    /// They named the machine themselves.
+    /// The user named the machine in a command.
     Asked,
-    /// It was brought there before, and this one may be newer.
+    /// It was put there before, and this copy may be newer.
     Renews,
 }
 
-/// The programs for other machines, one file for each kind, as `tools/kits.sh` makes them.
+/// The programs for other machines, one file for each kind of processor, as `tools/kits.sh` makes them.
 struct Kits {
     folder: PathBuf,
-    /// Of the commit that they are of, in seconds since 1970.
+    /// When their commit was made, in seconds since 1970.
     date: u64,
     /// Each kind of processor, with the SHA-256 of its file.
     sums: Vec<(String, String)>,
 }
 
 impl Kits {
-    /// Those that came with this program: in the app of a Mac, or where Linux has what a package shares.
+    /// The kits that came with this program: inside the app on a Mac, or in the package's shared folder on Linux.
     fn own() -> Option<Self> {
         if let Some(folder) = env::var_os(ELSEWHERE) {
             return Self::read(folder.into());
@@ -67,7 +65,7 @@ impl Kits {
         Some(Self { folder, date, sums })
     }
 
-    /// The kind of the one for this machine, and its sum.
+    /// The kind of processor and the sum of the kit for this machine.
     fn find(&self, there: &There) -> Option<&(String, String)> {
         let kind = match there.kind.as_str() {
             "amd64" => "x86_64",
@@ -80,12 +78,11 @@ impl Kits {
     fn send(&self, there: &There, mut to: ChildStdin) -> io::Result<()> {
         let Some((kind, sum)) = self.find(there) else { return Ok(()) }; // `takes` said no
         let mut kit = File::open(self.folder.join(format!("{kind}.tar.gz")))?;
-        // It fails when the other side leaves, which says why.
+        // A write fails when the other side leaves, and it says why by itself.
         let _ = writeln!(to, "{} {sum}", self.date).and_then(|()| io::copy(&mut kit, &mut to));
         Ok(())
     }
 
-    /// Whether to put this build there, or why that can't be.
     fn takes(&self, there: &There, why: &Why) -> Result<bool, String> {
         if let Why::Agreed(seen) = why
             && !seen.is_same(there)
@@ -107,21 +104,20 @@ impl Kits {
     }
 }
 
-/// Whether this copy of Sofya has something to bring.
 #[must_use]
 pub fn can_bring() -> bool {
     Kits::own().is_some()
 }
 
-/// A name as people read it in a question. A machine says what it likes there, and with a blank of another kind, or a letter that shows
-/// nothing, it could be a sentence. With a `\`, as a domain has before its user, it could be lines: the boxes of Linux make a new
-/// one of `\n`.
+/// A machine's name as a question can show it. The machine chooses it, so an odd space or an invisible letter could
+/// make it read as a sentence. A `\`, as in `DOMAIN\user`, could break the line: the dialogs of Linux turn `\n` into a
+/// new one.
 fn plain(name: &str) -> String {
     let is_of_a_name = |one: &char| one.is_ascii_alphanumeric() || "._-+@$".contains(*one);
     name.chars().take(LONGEST_NAME).map(|one| if is_of_a_name(&one) { one } else { '?' }).collect()
 }
 
-/// What a machine says of itself, and of who comes to it by this way.
+/// What a machine says of itself and of the user who came in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct There {
     system: String,
@@ -135,11 +131,11 @@ pub struct There {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Has {
     Nothing,
-    /// One that nobody brought by this, or that somebody changed since.
+    /// A Sofya that wasn't put there by this, or that was changed since.
     Other,
-    /// One that was brought, of this date.
+    /// Put there by this, with the date of its kit.
     Brought(u64),
-    /// No place that its user may write in, or none that is theirs.
+    /// The user can't write where it would go.
     Closed,
     Homeless,
 }
@@ -166,13 +162,12 @@ impl There {
         Some(Self { system, kind, has, user, name, home })
     }
 
-    /// Whether there's a Sofya, whoever put it there.
     #[must_use]
     pub const fn has_one(&self) -> bool {
         matches!(self.has, Has::Other | Has::Brought(_))
     }
 
-    /// Whether that's what a prompt calls so: this user, on this machine, by the first part of its name or by all of it.
+    /// Whether a prompt that says `user@name` means this machine. The name may be only its first part.
     #[must_use]
     pub fn is_called(&self, user: &str, name: &str) -> bool {
         let first = |name: &str| name.split('.').next().unwrap_or_default().to_lowercase();
@@ -187,8 +182,7 @@ impl There {
 
 /// Looks at the machine at the end of this way, and changes nothing there.
 ///
-/// # Errors
-/// When there's no way, in words for the user.
+/// # Errors When it can't be reached, in words for the user.
 pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
     let host = way.last().map_or_default(Hop::host);
     let found = Visit::begin(way, more, &[], false).and_then(|visit| {
@@ -200,8 +194,7 @@ pub fn look_at(way: &[Hop], more: &[OsString]) -> Result<There, String> {
 
 /// Whether this can put Sofya on this machine, which has none that runs.
 ///
-/// # Errors
-/// When it can't, in words for the user.
+/// # Errors When it can't, in words for the user.
 pub fn can_go(there: &There) -> Result<(), String> {
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
     let takes = kits.takes(there, &Why::Asked).map_err(|why| format!("{there}: {why}"))?;
@@ -211,11 +204,10 @@ pub fn can_go(there: &There) -> Result<(), String> {
 
 const NO_KITS: &str = "this copy of Sofya came without the programs for other machines";
 
-/// Puts it at the end of this way, if there's none there or an older one that was brought too. Returns that machine, and whether
-/// there was something to do.
+/// Puts Sofya at the end of this way, unless it has the same build or a newer one. Returns the machine, and whether
+/// anything was done.
 ///
-/// # Errors
-/// When it isn't there after this, in words for the user. What was there before is as it was.
+/// # Errors When that failed, in words for the user. What was there before is untouched.
 pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> Result<(There, bool), String> {
     let host = way.last().map_or_default(Hop::host);
     let kits = Kits::own().ok_or_else(|| NO_KITS.to_owned())?;
@@ -229,12 +221,12 @@ pub fn bring(way: &[Hop], more: &[OsString], first: &[OsString], why: &Why) -> R
     brought.map(|there| (there, is_taken)).map_err(|why| format!("{host}: {why}"))
 }
 
-/// Brings a newer one, by a connection that is there, to a machine that has one that was brought. What runs there keeps its own.
+/// Updates a Sofya that was put there by this, over a connection that is open. Windows that run there keep their
+/// server.
 ///
-/// # Errors
-/// As `bring`.
+/// # Errors As `bring`.
 pub fn renew(way: &[Hop], more: &[OsString], first: &[OsString]) -> Result<(), String> {
-    // One that somebody tries changes nothing by itself, there as here.
+    // A build that is only being tried updates no other machine.
     if !is_installed() && env::var_os(ELSEWHERE).is_none() || !can_bring() {
         return Ok(());
     }

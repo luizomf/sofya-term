@@ -1,8 +1,8 @@
-//! However it ends, the terminal is as it was, and the window goes on.
+//! However `sofya attach` ends, the terminal is as it was before, and the window goes on.
 
 use super::*;
 
-/// One with a program that changes all that it can of the terminal.
+/// Changes all the modes of the terminal that it can, and then repeats what is typed.
 const PROGRAM: &str = "printf '\\033[?1049h\\033[?1000h\\033[?2004h\\033[?25l\\033]12;red\\007\\033[5 q\\033]2;title\\007there'; \
                        while read -r x; do echo \"$x\"; done";
 
@@ -44,7 +44,7 @@ fn whoever_ends_it_leaves_the_terminal_as_it_was() {
     }
 }
 
-/// The shell that has the terminal by then edits a line, with settings of its own.
+/// By then the shell is editing a line, with terminal settings of its own.
 #[test]
 fn a_kill_leaves_alone_what_the_shell_did_since() {
     let home = Home::new("since");
@@ -77,7 +77,7 @@ fn it_goes_on_after_a_stop() {
     let home = Home::new("stop");
     let (pane, mut outer) = attached(&home);
     outer.signal(Signal::STOP);
-    // What a shell does then.
+    // A shell takes the terminal back like this when its job stops.
     outer.emulator.take(b"\x1b[?1049l\x1b[?25h\x1b[mthe shell was here\r\n");
     outer.signal(Signal::CONT);
     outer.until("all of it again", |outer| outer.text().starts_with("there") && !outer.text().contains("the shell"));

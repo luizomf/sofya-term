@@ -1,4 +1,4 @@
-//! The commands as somebody types them, with servers of their own.
+//! The commands as they are typed, with servers of their own.
 
 #![expect(clippy::unwrap_used, reason = "that's how a test says what broke")]
 
@@ -31,13 +31,12 @@ use sofya_panes::{List, Pane};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Runs it to its end.
 fn finish(command: &mut Command) -> Output {
     let started = sofya_kernel::start(command.stdout(Stdio::piped()).stderr(Stdio::piped()));
     started.unwrap().wait_with_output().unwrap()
 }
 
-/// A list of its own. What it leaves running ends with it.
+/// A list of its own. What still runs in it ends when this is dropped.
 struct Home {
     folder: PathBuf,
     list: List,
@@ -45,7 +44,7 @@ struct Home {
 
 impl Home {
     fn new(name: &str) -> Self {
-        // Short: a socket's path has at most 104 bytes.
+        // Short, since the path of a socket has at most 104 bytes.
         let folder = PathBuf::from("/tmp").join(format!("sofya-cli-{name}-{}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
@@ -53,12 +52,12 @@ impl Home {
         Self { folder, list }
     }
 
-    /// Run by a program in the window with this number, or in none.
+    /// Runs it as a program in this window would, or outside of any.
     fn type_in(&self, pane: Option<u32>, line: &[&str]) -> Output {
         finish(&mut self.command(pane, line))
     }
 
-    /// What it said to a person, who has a terminal to type in, and with which code.
+    /// Runs it with a terminal as its input, as a person does. Returns the exit code and what it said.
     fn by_hand(&self, pane: Option<u32>, line: &[&str]) -> (i32, String) {
         let (_pty, pts) = sofya_kernel::open_pty().unwrap();
         let typed = pts.as_fd().try_clone_to_owned().unwrap();
@@ -72,7 +71,8 @@ impl Home {
         let mut command = Command::new(sofya);
         command.args(line).current_dir(&self.folder);
         command.env("SOFYA_STATE_DIR", &self.folder).env("SHELL", "/bin/sh").env("SECRET", "hunter2");
-        // Not that of whoever runs this, where a shell would write what was typed. Nor here, as it ends and the folder goes.
+        // The user's own shell files would change the tests, and a history would be written while the folder is being
+        // removed.
         command.env("HOME", &self.folder).env("HISTFILE", "/dev/null");
         command
             .env_remove("TMUX")
@@ -85,7 +85,7 @@ impl Home {
         command
     }
 
-    /// What it printed, or what went wrong with its code.
+    /// What it printed, or its exit code and what went wrong.
     fn run_in(&self, pane: Option<u32>, line: &[&str]) -> Result<String, (i32, String)> {
         let Output { status, stdout, stderr } = self.type_in(pane, line);
         let [out, wrong] = [stdout, stderr].map(|said| String::from_utf8(said).unwrap().trim_end().to_owned());
@@ -96,7 +96,7 @@ impl Home {
         self.run_in(None, line)
     }
 
-    /// The same with a zsh, for what only a shell that marks its commands can say. With all that it said.
+    /// The same with zsh in the windows, whose commands are marked. Returns everything that it said.
     fn with_zsh(&self, line: &[&str]) -> (i32, String) {
         let mut command = self.command(None, line);
         let Output { status, stdout, stderr } = finish(command.env("SHELL", "/bin/zsh").env("HOME", &self.folder));
@@ -104,7 +104,7 @@ impl Home {
         (status.code().unwrap(), said.trim_end().to_owned())
     }
 
-    /// Somebody goes to these, one after the other. Nobody goes to three in a millisecond, whose order may be lost.
+    /// Goes to these windows in this order. Two within a millisecond would have the same time.
     fn visit(&self, panes: &[u32]) {
         for pane in panes {
             self.list.visit(*pane).unwrap();
@@ -116,7 +116,7 @@ impl Home {
         self.list.read().unwrap()
     }
 
-    /// Until zsh isn't what is in front there. No name is of a server that had no time to say it.
+    /// Waits until something other than zsh is in front. Empty means that the server didn't have time to answer.
     fn until_a_command_runs(&self, pane: &str) {
         let front = || self.with_zsh(&["display", "-p", "-t", pane, "#{pane_current_command}"]).1;
         self.until("a command that runs", || !matches!(front().as_str(), "" | "zsh"));
@@ -148,7 +148,7 @@ fn names(panes: &[Pane]) -> Vec<String> {
     panes.iter().map(|pane| format!("{}:{}", pane.session, pane.label())).collect()
 }
 
-/// Runs this as a job of the user's own systemd, and whether it did well. Nobody runs any in most containers.
+/// Runs this as a job of the user's systemd, and returns whether it went well. Most containers have none.
 #[cfg(target_os = "linux")]
 fn as_a_job(kind: &[&str], line: &Command) -> bool {
     let mut run = Command::new("systemd-run");
@@ -160,7 +160,7 @@ fn as_a_job(kind: &[&str], line: &Command) -> bool {
     sofya_kernel::output(&mut run).is_ok_and(|done| done.status.success())
 }
 
-/// As a timer or a queue does it: systemd ends whatever its service left when it's over.
+/// As from a timer or a queue: when a service is over, systemd ends whatever it left running.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_window_that_a_service_opens_outlives_it() {
@@ -173,7 +173,7 @@ fn a_window_that_a_service_opens_outlives_it() {
     assert_eq!(home.run(&["ls"]), Ok("job: 1 window, 1 awake".into()));
 }
 
-/// With no way to whoever makes a scope the server starts all the same, where it is.
+/// The server then starts where it is, without a scope of its own.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_service_with_no_way_to_the_bus_opens_a_window_too() {
@@ -182,20 +182,20 @@ fn a_service_with_no_way_to_the_bus_opens_a_window_too() {
     }
     let home = Home::new("no-bus");
     fs::create_dir(home.folder.join("systemd")).unwrap();
-    // Somebody listens there, and never says a word.
+    // Somebody listens there, and never answers.
     let _silent =
         ["bus", "systemd/private"].map(|name| std::os::unix::net::UnixListener::bind(home.folder.join(name)).unwrap());
     for (name, runtime) in [("gone", std::path::Path::new("/nowhere")), ("silent", &home.folder)] {
         let mut line = home.command(None, &["new", "-d", "-s", name, "sleep 60"]);
         let bus = format!("unix:path={}/bus", runtime.display());
         line.env("XDG_RUNTIME_DIR", runtime).env("DBUS_SESSION_BUS_ADDRESS", bus);
-        // It's gone with its service, unless that leaves it there.
+        // Without a scope the server ends with its service, unless the service lets it live.
         assert!(as_a_job(&["--wait", "-p", "KillMode=process"], &line));
         assert!(home.run(&["ls"]).unwrap().contains(&format!("{name}: 1 window, 1 awake")), "{name}");
     }
 }
 
-/// As with an app of the desktop, which has a scope for all that it starts.
+/// It's the same with an app of the desktop, which shares one scope with all that it starts.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
@@ -215,13 +215,13 @@ fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
         fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap().trim_end().rsplit('/').next().unwrap().to_owned()
     };
     assert_ne!(scope(1), scope(2), "each has its own");
-    // Or it would take that of the machine.
+    // Without the limit it would take the memory of the whole machine.
     let limit = ["--user", "set-property", "--runtime", &scope(1), "MemoryMax=100M", "MemorySwapMax=0"];
     assert!(sofya_kernel::output(Command::new("systemctl").args(limit)).unwrap().status.success());
     home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "tail /dev/zero; echo it is $?"]).unwrap();
     let screen = || home.run(&["capture-pane", "-t", "greedy"]).unwrap_or_default();
     home.until("its end", || screen().contains("\nit is 137"));
-    thread::sleep(Duration::from_secs(1)); // for systemd to do what it does then
+    thread::sleep(Duration::from_secs(1)); // for systemd to act on it
     assert_eq!(home.run(&["ls"]), Ok("greedy: 1 window, 1 awake\nother: 1 window, 1 awake".into()));
 }
 
@@ -276,7 +276,7 @@ fn a_window_sleeps_and_ends_and_the_others_stay_as_they_are() {
     home.run(&["sleep-window", "-t", "a:two"]).unwrap();
     assert_eq!(home.run(&["ls"]).unwrap(), "a: 3 windows, 2 awake");
     assert_eq!(names(&home.panes()), ["a:one", "a:two", "a:three"]);
-    home.run(&["sleep-window", "-t", "a:two"]).unwrap(); // it does already
+    home.run(&["sleep-window", "-t", "a:two"]).unwrap(); // it sleeps already, and that's fine
     home.run(&["kill-window", "-t", "a:1"]).unwrap();
     assert_eq!(names(&home.panes()), ["a:two", "a:three"]);
     home.run(&["kill-session", "-t", "a"]).unwrap();
@@ -314,7 +314,7 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
         names.iter().filter_map(|name| name.strip_prefix("a:")).collect::<Vec<_>>().join(" ")
     };
     for (line, wanted) in [
-        (&["swapw", "-t3"][..], "three two one four"), // typed in the first
+        (&["swapw", "-t3"][..], "three two one four"), // typed in the first window
         (&["swapw", "-t3", "-s4", "-d"], "three two four one"),
         (&["swap-window", "-s", "1", "-t", "4", "-d"], "one two four three"),
         (&["swap", "-d", "-t", "a:two"], "two one four three"),
@@ -344,7 +344,7 @@ fn windows_change_places_as_whoever_uses_tmux_types_it() {
     assert_eq!(row(), "three one four two");
 }
 
-/// What it shows is said where there's no app.
+/// With no app here, the message says which window it would show.
 #[test]
 fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     let home = Home::new("last");
@@ -370,7 +370,8 @@ fn attach_alone_goes_to_the_last_session_that_is_not_this_one() {
     }
 }
 
-/// Which nobody sees, so that it's taken would make no sense.
+/// A tab that nobody named leaves its session's name to whoever asks for it, and it's no session to attach to while
+/// there's another.
 #[test]
 fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
     let home = Home::new("plain");
@@ -382,7 +383,7 @@ fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
     let is_there = |target: &str| home.run(&["has-session", "-t", target]).is_ok();
     let [docs, code] = [begin("docs"), begin("code")];
     let goes = |pane| {
-        // There's no app here to show it, and it says which one that would be.
+        // With no app here, the message says which window it would show.
         home.by_hand(Some(docs), &["a"]).1.contains(&format!("%{pane} "))
     };
     let there = ["docs", "=docs", "docs:", "docs:1", &format!("%{docs}")].map(is_there);
@@ -398,8 +399,8 @@ fn a_new_tab_leaves_its_name_to_whoever_wants_it_and_attach_goes_there_last() {
     assert_eq!((code, why.contains("already")), (1, true), "somebody wanted that one: {why}");
 }
 
-/// Whoever put a window to sleep and left doesn't wake it by coming back, and what others opened out of sight waits
-/// for whoever asks for it.
+/// A window that the user put to sleep isn't woken just by coming back, and one that others opened out of sight waits
+/// until somebody asks for it.
 #[test]
 fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
     let home = Home::new("awake");
@@ -421,11 +422,11 @@ fn attach_goes_to_a_window_that_is_awake_and_to_a_session_where_somebody_was() {
     home.run(&["sleep-window", "-t", "b:1"]).unwrap();
     goes(&["a"], 3);
     home.run(&["sleep-window", "-t", "b:2"]).unwrap();
-    goes(&["a"], 4); // they all sleep
+    goes(&["a"], 4); // all of them sleep
     goes(&["a", "-t", "z"], 5);
 }
 
-/// Each of these ended a window that nobody asked for.
+/// A number alone, or a typo, must not end a window that nobody meant.
 #[test]
 fn a_number_or_a_slip_ends_no_window_but_the_one_that_it_says() {
     let home = Home::new("slip");
@@ -508,7 +509,7 @@ fn what_makes_no_sense_changes_nothing_and_says_why() {
     }
 }
 
-/// Whoever reads the list counts its lines, and a terminal obeys what is printed.
+/// Scripts count the lines, and a terminal would obey the codes in a name.
 #[test]
 fn a_window_has_one_line_whatever_its_folder_and_its_name_are() {
     let home = Home::new("lines");
@@ -546,7 +547,7 @@ fn one_that_cannot_be_read_shows_and_nobody_ends_another_in_its_place() {
     assert_eq!(home.panes().iter().map(|pane| pane.number).collect::<Vec<_>>(), [1, 4]);
 }
 
-/// Whoever hears that it failed runs it again.
+/// An error would have the caller run it again.
 #[test]
 fn a_command_that_ends_at_once_did_well_and_its_window_is_gone_for_everybody() {
     let home = Home::new("quick");
@@ -555,7 +556,7 @@ fn a_command_that_ends_at_once_did_well_and_its_window_is_gone_for_everybody() {
         assert_eq!(home.run(&["neww", "-d", "-t", "a", "echo >> ran"]), Ok(String::new()), "{turn}");
     }
     home.until("run", || home.file("ran").lines().count() == 20);
-    // Long before its file is.
+    // It's out of the list before its file is removed.
     let started = Instant::now();
     home.until("be out of the list", || home.run(&["ls"]) == Ok("a: 1 window, 0 awake".into()));
     assert_eq!(home.run(&["lsw", "-a"]).unwrap().lines().count(), 1);
@@ -564,7 +565,7 @@ fn a_command_that_ends_at_once_did_well_and_its_window_is_gone_for_everybody() {
     home.until("leave nothing", || fs::read_dir(home.list.folder()).unwrap().count() == 1);
 }
 
-/// Each copy of Sofya has a list, and the same numbers in it.
+/// Another copy of Sofya has a list of its own, with the same numbers.
 #[test]
 fn a_window_of_another_list_is_not_the_one_where_it_was_typed() {
     let home = Home::new("lists");
@@ -580,7 +581,7 @@ fn a_window_of_another_list_is_not_the_one_where_it_was_typed() {
     assert_eq!(home.panes(), []);
 }
 
-/// tmux passes on the variables of whoever started its server, whose window may be another one's by now.
+/// tmux gives its windows the variables of whoever started its server, and that window may be another one by now.
 #[test]
 fn inside_tmux_nobody_knows_where_it_was_typed() {
     let home = Home::new("tmux");
@@ -591,7 +592,7 @@ fn inside_tmux_nobody_knows_where_it_was_typed() {
     assert_eq!((output.status.code(), home.panes().len()), (Some(2), 1));
 }
 
-/// The whole of what an agent does with another window, with a shell that reads as people have it.
+/// All that an agent does with another window, with a shell set up as people have it.
 #[test]
 fn an_agent_uses_another_window() {
     let home = Home::new("agent");
@@ -619,7 +620,7 @@ fn an_agent_uses_another_window() {
     assert_eq!(mine(&["send-keys", "-t", "%2", "one two", "Enter", "C-d"]), good(""));
     assert_eq!(mine(&["wait-window", "-t", "%2"]), good("ended 0"));
     assert_eq!(home.file("got"), "one two\n");
-    // Whoever says so is what the key ends: between two commands of a line there may be none.
+    // Ended by a key, since between two commands of one line the shell may report nothing.
     let found = ["type", "-t", "%2", "--enter", "--text", "ready", r#"sh -c 'echo rea""dy; sleep 5'"#];
     assert_eq!(mine(&found), good("found"));
     assert_eq!(mine(&["send-keys", "-t", "%2", "C-c"]), good(""));
@@ -643,7 +644,7 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
         let said = home.run_in(Some(1), &["kill-window", help]).unwrap();
         assert!(said.starts_with("sofya kill-window [-t WINDOW]") && !said.contains("rename"), "{said}");
     }
-    home.run(&["sl", "--help"]).unwrap(); // and that is no way to end a shell
+    home.run(&["sl", "--help"]).unwrap(); // asking for help ends no shell
     assert_eq!(home.panes().len(), 1);
     let (code, why) = home.run(&["killw", "-x"]).unwrap_err();
     assert_eq!((code, &*why), (2, "sofya: kill-window doesn't know -x; sofya kill-window --help says how"));
@@ -652,7 +653,7 @@ fn a_command_says_how_it_is_used_and_does_nothing() {
     assert_eq!(home.run(&["list-keys", "x"]).unwrap_err().0, 2);
 }
 
-/// As `ps` says it of a process, whose window it tells.
+/// The name that `ps` shows for a process, to find its window.
 #[test]
 fn a_window_says_which_terminal_it_is() {
     let home = Home::new("tty");
@@ -675,7 +676,6 @@ fn a_window_that_is_gone_still_says_how_it_ended() {
     assert_eq!(home.run(&["wait-window", "-t", "%77"]).unwrap_err().0, 1);
 }
 
-/// tmux's own, for whoever knows that.
 #[test]
 fn a_command_that_only_tmux_has_is_said_to_be_missing_with_what_there_is() {
     let home = Home::new("tmux");
@@ -689,7 +689,7 @@ fn a_command_that_only_tmux_has_is_said_to_be_missing_with_what_there_is() {
     );
 }
 
-/// As in a container, where nobody logged in.
+/// As in a container, where nobody logged in and `SHELL` isn't set.
 #[test]
 fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
     let home = Home::new("no-shell");
@@ -703,11 +703,11 @@ fn a_window_runs_the_shell_of_the_account_where_nothing_says_which() {
     assert!(name == shell && runs.trim_start_matches('-').starts_with(&shell), "{said}");
 }
 
-/// Whoever is refused knows whether something went there, and what to do.
+/// The message has to say whether anything was typed, and what to do instead.
 #[test]
 fn what_a_window_cannot_tell_is_said_with_the_way_out() {
     let home = Home::new("way-out");
-    // One that no file of ours changes, whatever its version.
+    // Sets a hook of its own, so that Sofya leaves this bash alone, whatever its version.
     fs::write(home.folder.join(".bash_profile"), "export PROMPT_COMMAND=true\n").unwrap();
     let mut command = home.command(None, &["new", "-dP", "-F", "#{pane_id}", "-s", "bash"]);
     finish(command.env("SHELL", "/bin/bash"));
@@ -733,7 +733,7 @@ fn a_wait_fails_when_what_it_waited_for_did_not_end_well() {
     for (program, how) in [
         ("exit 0", (0, "ended 0")),
         ("exit 7", (1, "ended 7")),
-        ("exit 124", (1, "ended 124")), // which isn't that the time was up
+        ("exit 124", (1, "ended 124")), // not the 124 that means a timeout
         (r"printf '\033]7501;state=done:app=agent\a'; sleep 60", (0, "done")),
         (r"printf '\033]7501;state=error:app=agent\a'; sleep 60", (1, "error")),
         (r"printf '\033]7501;state=blocked:app=agent\a'; sleep 60", (1, "blocked")),
@@ -742,7 +742,7 @@ fn a_wait_fails_when_what_it_waited_for_did_not_end_well() {
         let wait = ["wait-window", "-t", &pane, "--timeout", "20"];
         let (code, said) = home.with_zsh(&wait);
         assert_eq!((code, said.as_str()), how, "{program}");
-        // As the docs say to get the words in a script that ends at the first failure.
+        // The way that the docs show for scripts with `set -e`.
         let script = r#"set -e; code=0; how=$("$@") || code=$?; echo "$how, $code""#;
         let sofya = home.command(None, &wait);
         let mut shell = Command::new("/bin/sh");
@@ -753,7 +753,7 @@ fn a_wait_fails_when_what_it_waited_for_did_not_end_well() {
     }
 }
 
-/// What each of these said once was that it went well.
+/// In each of these the end of one command could be taken for the end of another.
 #[test]
 fn a_wait_never_says_that_it_went_well_when_it_does_not_know() {
     for (name, slow) in
@@ -789,12 +789,12 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
             assert_eq!(mine(line), (0, "ended 0".into()), "{line}");
             assert_eq!(output(), printed, "{line}");
         }
-        // By keys, as by hand, it's what the shell makes of it.
+        // Typed as keys, the shell expands it as it does for a person.
         home.with_zsh(&["send-keys", "-t", &pane, "echo wow!!", "Enter"]);
         let (code, said) = home.with_zsh(&["wait-window", "-t", &pane, "--timeout", "10"]);
         assert_eq!(code, i32::from(!verify.is_empty()), "{said}");
         home.with_zsh(&["send-keys", "-t", &pane, "C-c"]);
-        // Until the shell has heard it, which takes a moment on a busy machine, what's typed goes with the line.
+        // On a busy machine the shell may not be back at its prompt yet, and the next text would join this line.
         home.until("a prompt again", || mine("echo next") == (0, "ended 0".into()));
 
         for line in ["echo \"never closed", "echo first\necho 'second"] {
@@ -805,7 +805,7 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
             home.until("a prompt again", || mine("echo next") == (0, "ended 0".into()));
             assert_eq!(output(), "next");
         }
-        // Whoever goes on with it line by line may.
+        // A line that isn't finished can still be typed key by key.
         home.with_zsh(&["send-keys", "-t", &pane, "for i in 1 2; do", "Enter"]);
         home.until("a prompt for the rest", || home.with_zsh(&["capture-pane", "-t", &pane]).1.ends_with("for>"));
         assert_eq!(mine("true").0, 1, "it would be a part of that");
@@ -815,7 +815,7 @@ fn an_exclamation_mark_is_only_that_and_a_line_with_no_end_is_a_failure() {
         assert_eq!(mine("# nothing to run").0, 1);
         assert_eq!(mine("").1, "idle");
     }
-    // A program that the shell began gets the text and nothing else.
+    // A program in front gets the text as it is, with no checks for the shell.
     let pane = home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]).1;
     for line in ["cat > ~/got", "wow!", "^a"] {
         home.with_zsh(&["type", "-t", &pane, "--enter", "--no-wait", line]);
@@ -845,7 +845,7 @@ fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
     let home = Home::new("stray");
     fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\n").unwrap();
     home.with_zsh(&["new", "-dP"]);
-    assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "true"]).1, "ended 0"); // its shell is there
+    assert_eq!(home.with_zsh(&["type", "-t", "%1", "--enter", "true"]).1, "ended 0"); // waits for the shell to start
     let while_it_runs = |line: &str, keys: &[&str]| {
         thread::scope(|scope| {
             let wait = scope.spawn(|| home.with_zsh(&["type", "-t", "%1", "--enter", line]));
@@ -857,10 +857,10 @@ fn an_enter_of_somebody_else_is_not_taken_for_the_answer() {
     };
     let (code, said) = while_it_runs("sh -c 'until [ -e ~/go ]; do sleep 0.05; done'", &["Enter"]);
     assert!(code == 1 && said.contains("somebody else"), "{code} {said}");
-    // The command may be who reads it, and nothing tells.
+    // The keys may be for the command that runs, and nothing can tell.
     let (code, said) = while_it_runs("head -n 1; (exit 5)", &["yes", "Enter"]);
     assert!(code == 1 && said.contains("ended 5") && said.contains("somebody else"), "{code} {said}");
-    // Nor is one that an agent would type into the command that runs.
+    // The same goes for a command that an agent types while another runs.
     home.with_zsh(&["type", "-t", "%1", "--enter", "--no-wait", "sleep 60"]);
     let (code, said) = home.with_zsh(&["type", "-t", "%1", "--enter", "true"]);
     assert!(code == 1 && said.contains("still runs") && said.contains("wait-window"), "{code} {said}");
@@ -901,12 +901,13 @@ fn an_output_has_its_lines_whole_and_says_when_its_beginning_is_lost() {
     home.with_zsh(&["type", "-t", "%1", "--enter", "seq 1 40000"]);
     let (code, said) = home.with_zsh(&["capture-pane", "-t", "%1", "--output"]);
     assert!(code == 0 && said.contains("40000") && said.contains("the beginning is lost"), "{code}");
-    // Which `--text` doesn't take for something that was printed.
+    // `--text` looks for output, and must not match the command itself.
     let typed = ["type", "-t", "%1", "--enter", "--text", "ready", "sleep 0.5; false && echo ready"];
     assert_eq!(home.with_zsh(&typed).0, 1);
 }
 
-/// Which a closed tab takes away when its shell only waits. What came of it may not have been read yet.
+/// A tab that only waits ends when it's closed. After a command used it, it stays, since its output may not have been
+/// read yet.
 #[test]
 fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     let home = Home::new("used");
@@ -916,14 +917,14 @@ fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     };
     let [typed, pressed, waited, alone] = ["typed", "pressed", "waited", "alone"].map(begin);
     let at = |pane: u32| format!("%{pane}");
-    // It sleeps, and this wakes it.
+    // It sleeps, and `type` wakes it.
     home.run(&["type", "-t", &at(typed), "echo"]).unwrap();
     home.run(&["send-keys", "-t", &at(pressed), "Enter"]).unwrap();
     home.run(&["wait-window", "-t", &at(waited)]).unwrap_err();
     home.run(&["send-keys", "-t", &at(waited), "Enter"]).unwrap();
     home.list.edit(waited, |pane| pane.kept = false).unwrap();
-    home.run(&["wait-window", "-t", &at(waited), "--timeout", "0.1"]).unwrap_err(); // sh says nothing
-    // The one where it was opened may go first.
+    home.run(&["wait-window", "-t", &at(waited), "--timeout", "0.1"]).unwrap_err(); // sh doesn't mark its commands
+    // The window where the other was opened may end first.
     let beside = home.run(&["new-window", "-dP", "-t", "alone", "-F", "#{pane_id}"]).unwrap();
     home.run(&["kill-window", "-t", &at(alone)]).unwrap();
     let beside = beside.trim_start_matches('%').parse().unwrap();
@@ -935,7 +936,7 @@ fn a_tab_that_only_waits_stays_once_a_command_used_it() {
     home.run(&["new", "-d", "-s", "typed"]).unwrap_err();
 }
 
-/// As when an ssh that ran it here is gone.
+/// As when the ssh that ran it here is gone.
 #[test]
 fn a_wait_that_nobody_would_hear_the_end_of_ends() {
     let home = Home::new("unheard");
@@ -950,7 +951,7 @@ fn a_wait_that_nobody_would_hear_the_end_of_ends() {
     }
 }
 
-/// Whatever its output is: some of these look, to a system or another, as if nobody read them.
+/// Some of these outputs look, on one system or another, as if nobody read them.
 #[test]
 fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
     let home = Home::new("outputs");
@@ -974,7 +975,7 @@ fn a_wait_lasts_while_somebody_may_read_what_comes_of_it() {
     }
 }
 
-/// 1 MB with all that a shell or a terminal could take for something else.
+/// 1 MB, with every character that a shell or a terminal could treat as its own.
 #[test]
 fn a_long_text_arrives_as_it_was() {
     let home = Home::new("long");

@@ -1,8 +1,9 @@
-//! Files from another machine, for a tab there that shows this one: what's pasted or dropped into it. `sofya relay --files` takes
-//! them from its input, for as long as there are more: for each a line of JSON, a `Parcel`, and then its bytes. It begins by
-//! saying which machine this is, in a line too, since nobody sends anything before that, and says where each file is once it's whole.
+//! Takes the files that are pasted or dropped into a tab on another machine that shows this one.
 //!
-//! They stay for a week, each in a folder of its own, so that none takes the place of another and each keeps its name.
+//! `sofya relay --files` first prints a line that says which machine this is, a `Ready`. Then it reads files from its
+//! input until it ends: for each one a line of JSON, a `Parcel`, and its bytes. It answers each with where the file is.
+//!
+//! They stay for a week, each in a folder of its own, so that it keeps its name and replaces no other.
 
 use std::{
     fs::{self, DirBuilder, File},
@@ -23,32 +24,32 @@ use crate::{
     relay::{Input, carry, hear, say},
 };
 
-/// Where they are, in the folder with all that Sofya has.
 const FOLDER: &str = "files";
 const WEEK: Duration = Duration::from_hours(7 * 24);
 /// What a file is called until all of it is there.
 const PART: &str = ".part";
-/// How many letters the name of a folder of ours has, all of them of a number in base 16.
+/// The name of each file's folder is this many digits in base 16.
 const LETTERS: usize = 12;
-/// Between the last byte of a file and its name, at most.
+/// The most time between the last byte of a file and its final name.
 const LANDING: Duration = Duration::from_mins(1);
-/// Between a folder and the file that's made for it, at most. It takes less than a millisecond.
+/// The most time between making a folder and the file in it. It really takes less than a millisecond.
 const BIRTH: Duration = Duration::from_secs(1);
-/// What stays free on the disk: a twentieth of it, and no more than this.
+/// What stays free on the disk, in bytes, or a twentieth of the disk if that's less.
 const FREE: u64 = 5_000_000_000;
-/// While a file comes, an empty line says so as often as this: whoever sends it may have megabytes on the way.
+/// While a file comes, an empty line goes back this often: the sender may have megabytes on the way, and would think
+/// that nobody is here.
 const BEAT: Duration = Duration::from_secs(1);
-/// Of a name, in bytes, on the systems that there are.
+/// The longest name of a file in bytes, on both systems.
 const LONGEST: usize = 255;
-/// Of what's after its last dot. More than this is no ending.
+/// What comes after the last dot is an ending only up to this many bytes.
 const LONGEST_ENDING: usize = 16;
 
-/// The first line that this side says.
+/// The first line, from this side.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ready {
     /// See `List::machine`.
     pub ready: String,
-    /// How many bytes may come before the disk is nearly full. Whoever doesn't say takes what there is.
+    /// How many bytes may come before the disk is nearly full. An older build doesn't say.
     #[serde(default = "no_end")]
     pub room: u64,
 }
@@ -57,20 +58,17 @@ const fn no_end() -> u64 {
     u64::MAX
 }
 
-/// What comes before the bytes of a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parcel {
     pub name: String,
     pub size: u64,
 }
 
-/// What's said after them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Landed {
     pub landed: String,
 }
 
-/// Until there are no more.
 pub fn take(list: &List) -> Done {
     let folder = list.state().join(FOLDER);
     make_private(&folder)?;
@@ -90,7 +88,7 @@ pub fn take(list: &List) -> Done {
     }
 }
 
-/// What nobody can tell is no reason to take nothing: the disk itself says when it's full.
+/// When nobody can tell, everything is taken: the disk itself says when it's full.
 fn room(folder: &Path) -> u64 {
     statvfs(folder).map_or(u64::MAX, |disk| {
         let [free, all] = [disk.f_bavail, disk.f_blocks].map(|blocks| blocks.saturating_mul(disk.f_frsize));
@@ -98,7 +96,7 @@ fn room(folder: &Path) -> u64 {
     })
 }
 
-/// What comes in, and whoever sends it hears that it does.
+/// The input, which tells the sender every now and then that it's being read.
 struct Told<'a> {
     from: &'a mut Input,
     last: Instant,
@@ -127,9 +125,9 @@ fn silent(error: io::Error) -> Failure {
     if error.kind() == ErrorKind::TimedOut { Failure::Silent } else { error.into() }
 }
 
-/// Puts the next bytes in a file with this name, or leaves nothing if they aren't all there. It never has that name before it's whole.
+/// Writes the next bytes to a file with this name, which it gets only once it's whole. Otherwise nothing is left.
 fn land(folder: &Path, Parcel { name, size }: &Parcel, from: &mut impl Read) -> io::Result<PathBuf> {
-    let own = folder.join(chance()?.get(..LETTERS).unwrap_or_default()); // it's in what its user reads
+    let own = folder.join(chance()?.get(..LETTERS).unwrap_or_default()); // the user sees this in the path, so it's short
     DirBuilder::new().mode(0o700).create(&own)?;
     let (part, path) = (own.join(PART), own.join(fitting(name)));
     let landed = (|| {
@@ -147,7 +145,7 @@ fn land(folder: &Path, Parcel { name, size }: &Parcel, from: &mut impl Read) -> 
     landed.map(|()| path)
 }
 
-/// The same name, or as much of it as a file may have here, and with no code that a terminal or a shell would obey.
+/// The name, cut to what a file may have, and without the codes that a terminal or a shell would obey.
 fn fitting(name: &str) -> String {
     let name: String =
         name.chars().map(|letter| if letter == '/' || letter.is_control() { '_' } else { letter }).collect();
@@ -163,12 +161,12 @@ fn fitting(name: &str) -> String {
     format!("{}{ending}", name.get(..room).unwrap_or_default())
 }
 
-/// Takes out what came to this machine more than a week ago. What nobody can take out stays: nobody waits for that.
+/// Removes the files that came more than a week ago. An error is ignored: nobody waits for this.
 pub fn sweep(list: &List) {
     sweep_in(&list.state().join(FOLDER));
 }
 
-/// Not if a link leads there, which somebody else made.
+/// A link there was made by somebody else, and isn't followed.
 fn sweep_in(folder: &Path) {
     let is_ours = folder.symlink_metadata().is_ok_and(|about| about.is_dir());
     let Some(folders) = is_ours.then(|| fs::read_dir(folder).ok()).flatten() else { return };
@@ -183,13 +181,13 @@ fn sweep_in(folder: &Path) {
     }
 }
 
-/// When this was made, since 1970. Of a link, its own.
+/// When this was made, since 1970. For a link, the link itself.
 #[cfg(not(target_os = "linux"))]
 fn born(path: &Path) -> io::Result<Duration> {
     path.symlink_metadata()?.created()?.duration_since(SystemTime::UNIX_EPOCH).map_err(io::Error::other)
 }
 
-/// The same. The standard library doesn't say it where it goes with musl, as our programs do.
+/// The same, by a call of its own: the standard library doesn't give it with musl, which our programs use.
 #[cfg(target_os = "linux")]
 fn born(path: &Path) -> io::Result<Duration> {
     let about = statx(CWD, path, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::BTIME)?;
@@ -200,15 +198,17 @@ fn born(path: &Path) -> io::Result<Duration> {
     Ok(Duration::new(seconds, about.stx_btime.tv_nsec))
 }
 
-/// Only what `land` put there, as it left it: one file, and nobody has changed it or its folder since. In doubt it stays.
+/// Removes a folder only if it's as `land` left it: one file, and neither changed since. In doubt it stays.
 fn take_out(own: &Path) -> io::Result<()> {
     let mut files = fs::read_dir(own)?;
     let (Some(file), None) = (files.next().transpose()?, files.next()) else { return Ok(()) };
-    let (about, folder) = (file.metadata()?, own.symlink_metadata()?); // of a link, its own
+    let (about, folder) = (file.metadata()?, own.symlink_metadata()?); // of the link, if it's one
     let (written, last) = (about.modified()?, folder.modified()?);
-    // One that was saved over ours is another file, by the same name. A disk that doesn't know when they were made keeps them.
+    // An editor may save by replacing the file with a new one of the same name. A disk that doesn't know when files
+    // were made keeps them all.
     let was_born_with_it = born(&file.path())?.checked_sub(born(own)?).is_some_and(|between| between <= BIRTH);
-    // The folder last changed as the file got its name, right after its last byte. One that never did is from before that.
+    // The folder last changed when the file got its final name, right after its last byte. A file that was never whole
+    // has no such moment.
     let is_as_it_came =
         file.file_name() == PART || last.duration_since(written).is_ok_and(|between| between <= LANDING);
     let is_old = |changed: SystemTime| changed.elapsed().is_ok_and(|age| age > WEEK);
@@ -228,7 +228,7 @@ mod tests {
 
     use super::*;
 
-    /// Another build may be at the other side: what's here is only added to.
+    /// The other side may be an older or newer build, so these lines may only gain fields.
     #[test]
     fn what_a_line_says_stays_as_it_is() {
         let lines = [
@@ -273,7 +273,7 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
-    /// A folder for one test, with a file that landed there, and how to have it be from long ago.
+    /// A folder for one test, with a file that landed in it, and a way to make it look old.
     fn landed(folder: &Path, name: &str) -> PathBuf {
         land(folder, &Parcel { name: name.into(), size: 0 }, &mut io::empty()).unwrap()
     }
@@ -285,7 +285,7 @@ mod tests {
             #[cfg(target_os = "macos")]
             let born = file.metadata().unwrap().created().unwrap();
             file.set_modified(old).unwrap();
-            // A Mac has nothing born after it changed, and forgets when it was.
+            // macOS moves a file's birth back when its change is set earlier, so that goes last.
             #[cfg(target_os = "macos")]
             file.set_times(FileTimes::new().set_created(born)).unwrap();
         }
@@ -306,7 +306,7 @@ mod tests {
         age(&[&cropped]);
         symlink(&new, own(&linked).join("link")).unwrap();
         fs::create_dir(own(&shared).join("work")).unwrap();
-        // The only one there, and of somebody who put it in the place of ours.
+        // A single file, that somebody put in the place of ours.
         fs::remove_file(&swapped).unwrap();
         let work = swapped.with_file_name("work");
         fs::write(&work, "").unwrap();
@@ -317,7 +317,7 @@ mod tests {
             age_all(file);
         }
         age(&[&own(&edited)]);
-        // As an editor saves: another file, that gets the name of the first.
+        // As an editor saves: a new file takes the name of the first.
         let saved = landed(&folder, "a.png");
         thread::sleep(BIRTH + Duration::from_millis(200));
         let new_one = saved.with_file_name("a.png.tmp");
