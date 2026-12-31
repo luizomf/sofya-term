@@ -54,6 +54,8 @@ impl Home {
         let pane = self.list.add(|_| Ok::<_, Error>(pane)).unwrap();
         self.start(&pane, &command, shell);
         if command.is_empty() {
+            // Of an Enter from before the first prompt, the server isn't sure for a second whether it was read.
+            self.until_it_waits(pane.number);
             self.run(pane.number, "echo ready > ready", "ready");
             self.until_it_waits(pane.number);
         }
