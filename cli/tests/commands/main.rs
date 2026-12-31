@@ -222,7 +222,8 @@ fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
     // Without the limit it would take the memory of the whole machine.
     let limit = ["--user", "set-property", "--runtime", &scope(1), "MemoryMax=100M", "MemorySwapMax=0"];
     assert!(sofya_kernel::output(Command::new("systemctl").args(limit)).unwrap().status.success());
-    home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "tail /dev/zero; echo it is $?"]).unwrap();
+    // It looks for the end of a line that has none. Not every `tail` keeps all of it.
+    home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "sed p /dev/zero; echo it is $?"]).unwrap();
     let screen = || home.run(&["capture-pane", "-t", "greedy"]).unwrap_or_default();
     home.until("its end", || screen().contains("\nit is 137"));
     thread::sleep(Duration::from_secs(1)); // for systemd to act on it
