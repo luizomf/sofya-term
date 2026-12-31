@@ -971,7 +971,7 @@ impl<'a> Session<'a> {
     fn listen(&mut self, buffer: &mut [u8]) -> Outcome<bool> {
         // Before the shell's next words: it may ask for the same reports in them.
         self.drop_reports()?;
-        let is_even_again = self.is_even_again();
+        let mut is_even_again = false;
         let started = Instant::now();
         let mut last = started;
         let mut lingers = false;
@@ -1001,6 +1001,11 @@ impl<'a> Session<'a> {
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     self.taken.is_all_read = true;
+                    if mem::replace(&mut is_even_again, self.is_even_again()) {
+                        self.taken.is_uneven = false; // there was nothing more from before that
+                    } else if is_even_again {
+                        continue;
+                    }
                     if !lingers && !self.linger.begins() {
                         break;
                     }
@@ -1027,9 +1032,6 @@ impl<'a> Session<'a> {
         }
         let held = self.terminal.mode(Mode::SYNC_OUTPUT)?;
         self.held_since = held.then(|| self.held_since.unwrap_or(started));
-        if is_even_again {
-            self.note_even();
-        }
         self.own_words();
         self.note_askers()?;
         self.note_taken()?;

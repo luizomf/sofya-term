@@ -43,7 +43,7 @@ pub(super) struct Taken {
     pub(super) is_all_read: bool,
     /// The one that had the whole screen was killed, and may have left the terminal so that a line goes on right below where the
     /// last one ended. What comes meanwhile is of a shell that has yet to undo that.
-    is_uneven: bool,
+    pub(super) is_uneven: bool,
 }
 
 impl Session<'_> {
@@ -131,18 +131,11 @@ impl Session<'_> {
         at_the_left(&words).into()
     }
 
-    /// Whether that was undone, for a shell that doesn't mark its prompts. Asked before a look at what it says: all that was
-    /// printed until then is in that look, if nothing is left to read after it.
+    /// Whether that was undone, for a shell that doesn't mark its prompts. If nothing is left to read after this, all that was
+    /// printed before it was undone was read, and from then on a program that has a line go on below the last one did ask for that.
     pub(super) fn is_even_again(&self) -> bool {
         let goes_left = OutputModes::OPOST | OutputModes::ONLCR;
         self.taken.is_uneven && tcgetattr(&self.pty).is_ok_and(|tty| tty.output_modes.contains(goes_left))
-    }
-
-    /// From now on a program that has a line go on below the last one did ask for that.
-    pub(super) const fn note_even(&mut self) {
-        if self.taken.is_all_read {
-            self.taken.is_uneven = false;
-        }
     }
 
     /// Writes the last words of a program on the screen of the shell, in lines of their own.
