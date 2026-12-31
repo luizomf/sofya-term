@@ -9,7 +9,7 @@ use std::{
 };
 
 use sofya_panes::{List, Pane, Start, readable};
-use sofya_wire::{Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
+use sofya_wire::{Activity, Capture, How, Part, Reply, Request, Step, Stop, Typing, Until};
 
 use crate::{
     Done, Failure, SIZE,
@@ -30,7 +30,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 pub const FOUND: &str = "found";
 /// The long options of `type`. `--host` adds `bytes`, the size of the input, so that the other side knows whether all
 /// of it came.
-const WORDS: [&str; 8] = ["enter", "no-wait", "anyway", "shell", "timeout=", "text=", "quiet=", "bytes="];
+const WORDS: [&str; 9] = ["enter", "no-wait", "anyway", "shell", "untagged", "timeout=", "text=", "quiet=", "bytes="];
 
 pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("type", arguments, "", "t", &WORDS)?;
@@ -44,7 +44,7 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if until.is_some() && given.has_word("no-wait") {
         return Err(Failure::Usage("--no-wait is for not waiting".into()));
     }
-    let text = text(&given, enter)?;
+    let mut text = text(&given, enter)?;
     let anyway = given.has_word("anyway");
     let wants_to_wait = enter && !given.has_word("no-wait");
     let (pane, from) = other(list, &given, "type")?;
@@ -64,6 +64,16 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     } else {
         pair.agent(timeout.map_or(PATIENCE, |timeout| timeout.min(PATIENCE)))?
     };
+    // An answer to what it asks is no message, and has to be as it is.
+    let is_message = !text.is_empty() && !is_command(&text) && is_heard(agent.as_ref());
+    let is_message = is_message && pair.is_from_an_agent();
+    if is_message && !enter && given.has_word("no-wait") {
+        // It thinks that this sends it, and would wait for an answer for good.
+        return Err(Failure::Usage("nothing was typed: --no-wait goes with --enter, which sends the message".into()));
+    }
+    if is_message && !given.has_word("untagged") {
+        text = pair.sign(&text);
+    }
     let mut steps = vec![];
     steps.extend((!text.is_empty()).then(|| Step::Paste(text.clone())));
     steps.extend(enter.then(|| key("Enter").map(Step::Key)).flatten());
@@ -79,6 +89,12 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if enter && !for_agent {
         let _ = pair.note_line(&text); // it was typed, and that's what counts
     }
+    if is_message && !enter {
+        eprintln!(
+            "sofya: that's typed and not sent yet: send-keys -t %{} Enter sends it, as --enter does",
+            pane.number
+        );
+    }
     if is_round {
         return Err(format!("that was typed, so don't type it again. {}", round(pane.number)).into());
     }
@@ -90,6 +106,17 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
         pair.forget(); // it was told to leave, or was no agent. Whoever only waits can't know what ended
     }
     Ok(None)
+}
+
+/// Whether an agent takes this for a command, such as `/clear`, which only works at the beginning. A path is none.
+fn is_command(text: &str) -> bool {
+    let rest = text.strip_prefix('/');
+    rest.is_some_and(|rest| !rest.split_whitespace().next().unwrap_or_default().contains('/'))
+}
+
+/// Whether an agent is there that takes what's typed for a message, and not for an answer to what it asks.
+const fn is_heard(agent: Option<&Activity>) -> bool {
+    matches!(agent, Some(how) if !matches!(how, Activity::Stopped(Stop::Blocked { .. })))
 }
 
 /// Why this didn't wait, for an agent that has nobody to ask.

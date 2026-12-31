@@ -60,6 +60,8 @@ could open the same socket by itself, or change the files that your shell reads.
 - **An agent that asks before each command can go around that** by typing in a window where nothing asks. If yours has a list of commands
   that it may run without asking, `sofya type`, `send-keys` and `new-window` are as good as any command. `wait-window`, `list-windows` and
   `capture-pane` only look, though a screen may show a secret.
+- **Who wrote a message is only what the sender says.** `sofya type` tells an agent when [another agent](agents.md#give-work-to-another-agent) writes
+  to it, so that it doesn't take that for your word. A program that wants to can leave it out, or write another.
 - **A sandbox has to keep `~/.local/state/sofya` out.** A program that reaches the sockets there is outside of it.
 - **`sofya --host` opens no door.** Your `ssh` gets into the other machine, or it doesn't. Whoever gets in there as you could already type in the
   windows there.

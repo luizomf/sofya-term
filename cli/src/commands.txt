@@ -12,6 +12,10 @@ sofya type -t WINDOW [--enter [--text WORDS]] [OPTIONS] [TEXT...]
   --shell               type a command where an agent was that you worked with.
                         Without it nothing is typed once that agent is gone, or
                         a shell would run what you say to it
+  --untagged            type only TEXT. Without it, what an agent types to
+                        another begins with [from the agent in %18, not from
+                        your user], unless it's a command such as /clear. Give
+                        it all at once, with --enter: that's what sends it
   TEXT                  what to type, after all the options, or after a -- if it
                         begins with one. Without it, what comes in: < FILE
 

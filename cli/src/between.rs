@@ -109,6 +109,17 @@ impl<'a> Pair<'a> {
         ))
     }
 
+    /// The text, after who wrote it if that's an agent. Whoever gets it would take it for the word of its user, which
+    /// can allow things that no other agent can. A command such as `/clear` only works at the beginning.
+    pub fn sign(&self, text: &str) -> String {
+        format!("[from the agent in %{}, not from your user] {text}", self.from)
+    }
+
+    /// Whether an agent typed this. If its window doesn't say, it's safer to think so.
+    pub fn is_from_an_agent(&self) -> bool {
+        self.from != OUTSIDE && !matches!(self.list.told_within(self.from, GLANCE), Ok(None))
+    }
+
     /// Notes that this line was given to a shell, if it opens an agent. That may fail, with nobody to tell whoever
     /// writes to it next.
     pub fn note_line(&self, line: &str) -> io::Result<()> {

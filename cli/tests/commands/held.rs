@@ -181,7 +181,7 @@ fn an_agent_gives_another_its_work_though_somebody_left_a_draft_there_and_the_dr
     // Twice, since the draft has to be back after the first.
     for work in ["count the tests", "count them again"] {
         assert_eq!(home.run(&["type", "-t", &first, "--enter", "--timeout", "40", work]), Ok("done".into()));
-        home.has_file("sent", work);
+        home.has_file("sent", &format!("[from the agent in {first}, not from your user] {work}\n"));
         home.see(&second, "❯\u{a0}half a thought");
     }
     let answers = home.file("answers");
@@ -191,7 +191,9 @@ fn an_agent_gives_another_its_work_though_somebody_left_a_draft_there_and_the_dr
     // The person comes back and finishes the draft.
     hand.types(" and the rest\r");
     home.has_file("sent", "the rest");
-    assert_eq!(home.file("sent"), "count the tests\ncount them again\nhalf a thought and the rest\n");
+    let tag = format!("[from the agent in {first}, not from your user]");
+    let sent = format!("{tag} count the tests\n{tag} count them again\nhalf a thought and the rest\n");
+    assert_eq!(home.file("sent"), sent);
 }
 
 /// The same with a line in a shell, which can't be set aside.

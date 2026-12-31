@@ -28,6 +28,7 @@ mod hung;
 mod output;
 mod respawn;
 mod round;
+mod signed;
 
 use sofya_panes::{List, Pane};
 
