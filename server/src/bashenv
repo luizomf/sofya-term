@@ -19,23 +19,25 @@ shopt -u inherit_errexit
 [[ ${HISTFILE@a} == *x* ]] || HISTFILE=~/.bash_history
 [[ ${MAILCHECK@a} == *x* ]] || MAILCHECK=60
 
-# Runs once, after your files, and keeps the exit code that they left.
+# Runs once, after your files, and keeps the exit code that they left. They may have said `set -e` or `set -u`, or have
+# a trap for what fails: so nothing here fails or asks another shell, and what isn't there is empty until this returns.
 _sofya_mark() {
-  builtin local code=$? own
+  builtin local code=$? own -
   builtin unset -f _sofya_mark
-  own=$(builtin declare -p PROMPT_COMMAND PS0 PS2 2> /dev/null)
+  builtin set +u
+  own=${PROMPT_COMMAND@a}${PS0@a}${PS2@a}
   # What marks already does it alone. One that may not change can't be added to, and one that is exported would reach a
   # bash inside, which doesn't have the rest: then nothing is marked, and the window is told not to wait for it.
-  if [[ $own == *'133;C'* ]]; then
+  if [[ ${PROMPT_COMMAND[*]}$PS0$PS2 == *'133;C'* ]]; then
     :
-  elif [[ $own == *'declare -'*([a-zA-Z])[rx]* ]]; then
+  elif [[ $own == *[rx]* ]]; then
     builtin printf '\e]7501;state=clear:id=sofya/silent\a' >&2
   else
-    PS0=${PS0-}'\e]133;C\a'
+    PS0=$PS0'\e]133;C\a'
     PS2='\[\e]133;P;k=i\a\e]7501;state=clear:id=sofya/rest\a\]'$PS2
     # The last of them, since one of yours may print something or take long. It's in a subshell, or a DEBUG trap would run
     # for it, and never the first, or $PROMPT_COMMAND would have it.
-    PROMPT_COMMAND+=() # with `set -u` nothing may be asked of one that isn't there
+    PROMPT_COMMAND+=()
     PROMPT_COMMAND[${#PROMPT_COMMAND[@]} + 1]='(\builtin printf "\e]133;D;%s\a\e]133;A;redraw=last\a" "$?" >&2)'
   fi
   return "$code"

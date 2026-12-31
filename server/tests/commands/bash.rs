@@ -60,6 +60,24 @@ fn a_bash_says_when_a_command_is_over_with_nothing_to_set_up() {
     }
 }
 
+/// What its files ask of every command that fails, they don't ask of ours: such a shell opened, and then ended.
+#[test]
+fn a_bash_that_ends_at_a_failure_opens() {
+    let Some(bash) = new_bash() else { return };
+    for (name, profile) in [
+        ("errexit", "set -e; PS1='$ '"),
+        ("errtrap", "set -E; trap 'echo it failed > ~/failed' ERR; PS1='$ '"),
+        ("nounset", "set -u; unset PS0 PS2; PS1='$ '"),
+    ] {
+        let home = home(&format!("bash-{name}"), profile);
+        let pane = home.open_in(bash, &[], &[]);
+        let mut talk = home.talk(pane);
+        assert_eq!(talk.give("echo $-"), Stop::Ended(0), "{name}");
+        assert!(talk.capture(Part::Output).contains(['e', 'E', 'u']), "{name}: it's still as they said");
+        assert!(!home.folder.join("failed").exists(), "{name}");
+    }
+}
+
 #[test]
 fn a_bash_that_ran_nothing_says_no_code() {
     let Some(bash) = new_bash() else { return };
