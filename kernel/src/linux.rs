@@ -103,6 +103,12 @@ pub fn child(pid: u32) -> io::Result<Option<u32>> {
     Ok(those(|stat| stat.parent == pid)?.first().copied())
 }
 
+/// The process that started this one, or that got it once that one ended.
+#[must_use]
+pub fn parent(pid: u32) -> Option<u32> {
+    Some(stat(pid)?.parent)
+}
+
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees and types to.
 #[must_use]
 pub fn foreground(pid: u32) -> Option<u32> {
@@ -334,7 +340,7 @@ mod tests {
         let mut shell = shell.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         shell.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
         assert!(fs::read_to_string(format!("/proc/{}/stat", shell.id())).is_err(), "it's a name like any other");
-        assert_eq!(stat(shell.id()).unwrap().parent, std::process::id());
+        assert_eq!(parent(shell.id()), Some(std::process::id()));
         assert_eq!(child(shell.id()).unwrap(), None);
         assert!(child(std::process::id()).unwrap().is_some());
         drop(shell.stdin.take());

@@ -12,7 +12,7 @@ use libghostty_vt::{mode::Mode, screen::Screen};
 use rustix::{
     fs::OFlags,
     io::{Errno, ioctl_fionread},
-    process::Pid,
+    process::{Pid, getpgid},
     termios::{LocalModes, QueueSelector, tcflush, tcgetattr, tcgetpgrp},
 };
 use sofya_panes::{
@@ -597,13 +597,17 @@ impl Session<'_> {
     }
 
     /// Notes that no agent is there any more, if so. A shell that marks its commands says it itself, and how it ended.
+    /// An agent may start a shell in front too, as for an editor. And whatever a script starts is a copy of its shell
+    /// at first.
     pub(super) fn miss_the_agent(&mut self, now: Instant) {
         if self.turn.reports().is_empty() {
             return;
         }
         let front = tcgetpgrp(&self.pty).ok().filter(|front| !sofya_kernel::all_ended(number(*front)));
         let has_reported = |front| self.reporter.as_ref().is_some_and(|(group, _)| *group == front);
-        if front.is_some_and(|front| !has_reported(front) && self.is_shell_again(front)) {
+        let parent = |front| Pid::from_raw(sofya_kernel::parent(number(front))?.try_into().ok()?);
+        let is_of_agent = |front| parent(front).and_then(|parent| getpgid(Some(parent)).ok()).is_some_and(has_reported);
+        if front.is_some_and(|front| !has_reported(front) && !is_of_agent(front) && self.is_shell_again(front)) {
             self.turn.leave(now);
         }
     }

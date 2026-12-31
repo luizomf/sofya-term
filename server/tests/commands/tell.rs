@@ -149,6 +149,28 @@ fn an_agent_that_dies_while_it_is_told_leaves_nothing_to_its_shell() {
     }
 }
 
+/// As for an editor. Somebody may be waiting for that agent, and a message for it isn't for that shell.
+#[test]
+fn an_agent_that_starts_a_shell_in_front_is_still_there() {
+    let home = Home::new("tell-inner");
+    let pane = home.open_in("/bin/sh", &[], &[]);
+    // With `set -m` it has a group of its own, but the report has to be read before that one is in front.
+    fs::write(home.folder.join("inner"), "echo more; sleep 1; touch said; read -r line; echo $line > got").unwrap();
+    begin(&home, pane, r"printf '\033]7501;state=idle:app=agent\a'; sleep 1; set -m; /bin/sh inner; sleep 60");
+    let end = Instant::now() + PATIENCE;
+    while !home.folder.join("said").exists() {
+        assert!(Instant::now() < end, "it never began");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut talk = home.talk(pane);
+    talk.ask(&tell("touch ran"));
+    let said = talk.hear();
+    assert!(matches!(said, Reply::Failed(_)), "{said:?}");
+    talk.ask(&Request::Follow);
+    talk.details("the agent", |details| details.activity == Activity::Stopped(Stop::Idle));
+    assert!(!home.folder.join("got").exists());
+}
+
 /// It takes more than the 10 seconds after which an agent that reads nothing counts as one that hangs.
 #[test]
 fn an_agent_that_reads_slowly_gets_all_of_its_message() {

@@ -11,13 +11,13 @@ mod signals;
 pub use apart::{accept, alone, connect, output, pair, start};
 #[cfg(target_os = "linux")]
 pub use linux::{
-    Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys,
-    terminal, write_before,
+    Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, members, parent, peer, program,
+    takes_keys, terminal, write_before,
 };
 #[cfg(target_os = "macos")]
 pub use mac::{
-    Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, members, peer, program, takes_keys,
-    terminal, write_before,
+    Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, members, parent, peer, program,
+    takes_keys, terminal, write_before,
 };
 pub use pty::open_pty;
 pub use signals::{Signal, Signals};

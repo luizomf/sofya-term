@@ -49,6 +49,12 @@ fn list(found: &mut [c_int], write: impl FnOnce(*mut c_void, c_int) -> c_int) ->
     if written > 0 || [Some(0), Some(libc::ESRCH)].contains(&error.raw_os_error()) { Ok(()) } else { Err(error) }
 }
 
+/// The process that started this one, or that got it once that one ended. Only for a process of this user.
+#[must_use]
+pub fn parent(pid: u32) -> Option<u32> {
+    Some(about(pid)?.pbi_ppid)
+}
+
 /// The foreground process group (`tcgetpgrp`) of the terminal of a process: what its user sees and types to.
 #[must_use]
 pub fn foreground(pid: u32) -> Option<u32> {
@@ -355,6 +361,7 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(!all_ended(group), "the second runs");
+        assert_eq!(parent(second.id()), Some(std::process::id()));
         second.kill().unwrap();
         while !all_ended(group) {
             thread::sleep(Duration::from_millis(5));
