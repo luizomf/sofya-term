@@ -458,5 +458,6 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
   `window_name`, `window_active`, `window_activity`, `window_panes`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
   `pane_current_path`, `pane_title`, `pane_width`, `pane_height`, and four of ours, `pane_status`, `pane_asleep`, `pane_activity` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
   conditions don't.
+- `window_id` is the same as `pane_id`, so a command with either one is for that shell alone. Shells with the same `#S:#I` are in one window.
 - `pane_activity` is when the shell last printed something, in seconds since 1970. Silence may only be a pause.
 - `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.

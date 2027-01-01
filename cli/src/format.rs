@@ -30,6 +30,7 @@ const VALUES: [(&str, Value); 23] = [
         let mut others = window.windows.session(&window.pane.session).flat_map(Tiles::panes);
         flag(others.any(|pane| window.is_shown(pane)))
     }),
+    // That of the shell, and not one for all those of a window: whoever asked for their own would type in another.
     ("window_id", |window| format!("%{}", window.pane.number)),
     ("window_index", |window| window.whole.map_or(1, |whole| window.windows.index(whole)).to_string()),
     ("window_name", |window| {
