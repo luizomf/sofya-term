@@ -16,8 +16,8 @@ use rustix::{
     termios::{LocalModes, QueueSelector, tcflush, tcgetattr, tcgetpgrp},
 };
 use sofya_panes::{
-    SHELLS,
     agents::{Agent, Input},
+    shells::{self, Front},
 };
 use sofya_wire::{COMING, Capture, Details, Doing, How, Key, Part, Past, QUIET, Reply, Step, Stop, Typing, Until};
 
@@ -98,6 +98,11 @@ const DEAF: &str = "the agent there doesn't read what's typed, not in 10 seconds
                     never got all of the message";
 const LEFT: &str = "the agent that was there has left, and a shell would run this. If it's a command and not a message, \
                     type --shell types it there";
+/// The agent may well be there. What began the group in front is all that is looked at.
+const UNSURE: &str = "what said that it's an agent there is still in front, and it is a shell that reads its commands \
+                      there, or can't be told from one: it would run this. So it is when the agent is behind a pipe, \
+                      between parentheses, or under a shell that gives its commands no group of their own. If it's a \
+                      command and not a message, type --shell types it there";
 
 /// At the beginning of a line, this has zsh take each `!` of it as it is, and disappears by itself (`zshexpn`, History
 /// Expansion).
@@ -539,7 +544,7 @@ impl Session<'_> {
             return Ok(Progress::Going(Errand::Type(typing, reader, since), Some(wait)));
         }
         let trouble = match () {
-            () if reader == Reader::Agent && !self.has_agent() => Some(LEFT.to_owned()),
+            () if reader == Reader::Agent && !self.has_agent() => Some(self.why_no_agent().to_owned()),
             () if !typing.anyway && self.turn.is_open() => Some(OPEN.to_owned()),
             () if !typing.anyway && self.turn.is_over() => Some(OVER.into()),
             () if !typing.anyway && self.turn.is_blocked() => Some(ASKS.into()),
@@ -642,9 +647,18 @@ impl Session<'_> {
     /// Whether an agent reads what is typed now. One that was killed took nothing back, and only some shells say that
     /// a command ended. So this also looks who has the keyboard: the first shell, or one inside it, which only its name
     /// tells from a tool that the agent runs. An agent may be a script of a shell too, or have taken the place of the
-    /// first one with `exec`, and then it's still what it was when it reported.
+    /// first one with `exec`, and then it's still what it was when it reported. A shell that is known by its name
+    /// and reads its commands there is never one, whatever was printed while it was in front: a file, a job in its
+    /// background or the other end of an `ssh` can say what an agent says.
     fn has_agent(&self) -> bool {
         !self.turn.reports().is_empty() && !tcgetpgrp(&self.pty).is_ok_and(|front| self.is_shell_again(front))
+    }
+
+    /// Why nothing is typed for an agent there: it's gone, or nobody can be sure that a shell doesn't read in its place.
+    fn why_no_agent(&self) -> &'static str {
+        let front = tcgetpgrp(&self.pty).ok().filter(|front| !sofya_kernel::all_ended(number(*front)));
+        let has_reported = |front| self.reporter.as_ref().is_some_and(|(group, _)| *group == front);
+        if !self.turn.reports().is_empty() && front.is_some_and(has_reported) { UNSURE } else { LEFT }
     }
 
     /// Whether the agent that reported has just ended, and whoever started it is about to say how. What it said of itself
@@ -674,12 +688,13 @@ impl Session<'_> {
         if is_first && reporter.is_none() || sofya_kernel::all_ended(number(front)) {
             return true;
         }
-        let program = first_program(front);
-        let is_shell = program.as_ref().is_some_and(|program| {
-            // Alpine has all of its small programs in one.
-            SHELLS.iter().chain(&["busybox"]).any(|shell| program.ends_with(shell))
-        });
-        is_shell && (is_first || reporter.is_none_or(|(_, before)| *before != program))
+        let (kind, program) = kind(front);
+        match kind {
+            Front::Program => false,
+            // It's still what it was when it reported.
+            Front::Script => is_first || reporter.is_none_or(|(_, before)| *before != program),
+            Front::Shell | Front::Unknown => true,
+        }
     }
 
     /// Notes that no agent is there any more, if so. A shell that marks its commands says it itself, and how it ended.
@@ -928,6 +943,17 @@ impl Session<'_> {
 /// The program that a process group began with, if it still runs.
 fn first_program(group: Pid) -> Option<PathBuf> {
     sofya_kernel::program(number(group))
+}
+
+/// What the program is that a process group began with, and its file. Where nobody can tell, nobody is sure that it
+/// isn't a shell: a Mac gives no arguments of a program that is just taking the place of another, as a script does with
+/// `exec`, and no system gives those of another user, as after `sudo -s`.
+fn kind(group: Pid) -> (Front, Option<PathBuf>) {
+    let program = first_program(group);
+    let kind = shells::front(program.as_deref(), || sofya_kernel::arguments(number(group)));
+    // Or the arguments may be of the program that came after it.
+    let is_same = kind == Front::Program || first_program(group) == program;
+    (if is_same { kind } else { Front::Unknown }, program)
 }
 
 const fn number(group: Pid) -> u32 {

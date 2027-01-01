@@ -221,6 +221,18 @@ commands below can wait for it. If it only says that it's idle after it worked, 
 or it worked for less than a third of a second, as some do to clear the conversation. One that says nothing still gets a bell on its tab when it
 rings, and a notification when it sends one (OSC 9 or 777). For a build, ring the bell yourself: `just test; printf '\a'`.
 
+If yours is the script of a shell, start it so that its arguments say so: `sh FILE` or `sh -c TEXT`, with `bash`, `dash`, `ksh`, `zsh`, `fish`
+or `tcsh` too. Options that Sofya knows to leave the shell at that may come before it, as in `bash -euo pipefail -c TEXT`. The command of
+`sofya new` is started so. Sofya hears such an agent whatever began it. But a message for an agent is typed only when what began the
+program in front is no shell that may be reading its commands there, since that would run each one: it goes by the name of that program
+and by its arguments, and a program that it can't look at, as the shell of another user after `sudo -s`, counts as such a shell. So these
+agents are heard and get no message from `type`, which fails with 1 and says so:
+
+- One that was started between parentheses, as `(agent; true)`, or behind a pipe whose first program has ended.
+- One that a launcher started and stayed for, if the launcher is a shell with options that Sofya doesn't know.
+- One under a shell that gives its commands no group of their own: elvish, pwsh, rc, es, or zsh with `nomonitor`.
+- On Linux, one that runs as another user.
+
 One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
 that says which of its options may be typed for you. Sofya never types a command as a program gave it.
 
@@ -422,9 +434,23 @@ another agent in turn. If two only answer that, with no real work in between, it
 program ended, or if the other agent is on another machine.
 
 **If that agent is gone,** closed, killed or never opened, only its shell is left, and it would run what you write as a command. So once you've
-written to an agent, waited for it or opened it, `type` types nothing there when it isn't, and fails with 1. That goes for the shells of this
-computer: Sofya can't see that an agent died at the other end of an `ssh` or in a container. Look at what happened, and open it again or tell whoever counts on
-it. A command for that shell goes with `--shell`: `sofya type -t $pane --shell --enter 'claude --continue'`. `send-keys` doesn't look, so write with
+written to an agent, waited for it or opened it, `type` types nothing there when Sofya sees that it isn't, and fails with 1. Look at what
+happened, and open it again or tell whoever counts on it.
+
+Sofya goes by what began the program in front. When that is a shell of this computer that it knows by its name, and that may be reading
+its commands there, nothing is typed, whatever was printed there since. In these cases it doesn't see that the agent is gone, and types
+your message for whatever is there to run it:
+
+- The shell has a name that Sofya doesn't know, or is run by another program, as `xonsh` is by Python.
+- The shell is behind another program that holds the terminal: the other end of an `ssh`, a container, `tmux`, `screen`, `script`, or a
+  `sudo` that opens a terminal of its own. The agent that died there leaves that program in front, as it was. So does a shell that a
+  program or a script started and that didn't take the terminal for itself: Sofya looks at the one that began what is in front.
+- The agent was behind a pipe whose first program still runs, as in `tail -f log | agent`. That program is what Sofya looks at, so the
+  message is typed, and the shell reads it once the pipe ends.
+- The agent ends while your message is on its way. Sofya takes back what it can, and can't always.
+- What is in front is no shell, and printed what an agent says of itself. It gets your message as any line typed there.
+
+A command for that shell goes with `--shell`: `sofya type -t $pane --shell --enter 'claude --continue'`. `send-keys` doesn't look, so write with
 `type`.
 
 If an agent reads nothing for 10 seconds, it hangs: `type` fails with 1 and takes back what the agent hasn't read, so that no shell gets it once

@@ -123,6 +123,142 @@ fn a_shell_that_marks_nothing_gets_no_message_and_takes_a_command() {
     assert!(!home.folder.join("ran").exists());
 }
 
+/// What an agent says of itself can be in anything that prints: a file, a job in the background, the other end of an
+/// `ssh`. Read while a shell is in front, it makes no agent of that shell, which would run each message. The first has
+/// a shell inside that marks nothing, as `nix develop` or `sudo -s` start one, and the second began with such a shell.
+#[test]
+fn what_was_printed_in_a_shell_makes_no_agent_of_it() {
+    const SAYS: &str = r"printf '\033]7501;state=idle:app=agent\a'";
+    let home = Home::with_an_agent("gone-printed");
+    assert_eq!(home.type_there(&["--no-wait", "--shell", "PS1='inside$ ' /bin/sh"]).0, 0);
+    home.until_a_command_runs("%1");
+    home.run(&["new", "-dP", "/bin/sh"]).unwrap();
+    for (number, pane) in [(1, "%1"), (2, "%2")] {
+        let there = |line: &[&str]| {
+            home.with_zsh(&[&["type", "-t", pane, "--timeout", "20", "--enter", "--no-wait"], line].concat())
+        };
+        let status = || home.with_zsh(&["display", "-p", "-t", pane, "#{pane_status}"]).1;
+        assert_eq!(there(&["--shell", "sh agent"]).0, 0);
+        home.until("an agent", || status() == "idle");
+        assert_eq!(there(&["one"]).0, 0);
+        home.until("its answer", || home.file("heard").ends_with("one\n") && status() == "done");
+        home.end_the_agent();
+        let (code, why) = there(&[MESSAGE]);
+        assert!(code == 1 && why.contains("--shell"), "{pane} before: {code}: {why}");
+        assert_eq!(home.with_zsh(&["send-keys", "-t", pane, SAYS, "Enter"]).0, 0);
+        home.until("what was printed", || home.list.told(number).ok().flatten().is_some());
+        for more in [&[MESSAGE][..], &["--anyway", MESSAGE]] {
+            let (code, why) = there(more);
+            assert!(code == 1 && why.contains("nothing was typed") && why.contains("--shell"), "{pane}: {code}: {why}");
+        }
+        assert!(!home.folder.join("ran").exists(), "{pane}");
+        // An agent that begins there after that is one, and gets what is written to it.
+        assert_eq!(there(&["--shell", "sh agent"]).0, 0);
+        home.until("another agent", || there(&["two"]).0 == 0);
+        home.until("its answer", || home.file("heard").ends_with("two\n"));
+    }
+}
+/// Its reports were those of the script. The shell that it became would run the message.
+#[test]
+fn an_agent_that_became_a_shell_gets_no_message() {
+    let home = Home::with_an_agent("gone-became");
+    fs::write(home.folder.join("rc"), "touch became\n").unwrap();
+    let agent = "printf '\\033]7501;state=idle:app=agent\\a'\nread -r _\nENV=$PWD/rc exec /bin/sh\n";
+    fs::write(home.folder.join("agent"), agent).unwrap();
+    home.begin();
+    assert_eq!(home.type_there(&["--no-wait", "go"]).0, 0);
+    home.until("its shell", || home.folder.join("became").exists());
+    home.is_refused("");
+}
+
+/// Nobody may look at a program that its user can't read, as at the shell of another user after `sudo -s`. It may be a
+/// shell, so no message is typed for it to run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_nobody_can_look_at_gets_no_message() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::with_an_agent("gone-hidden");
+    let [hidden, became] = ["hidden", "became"].map(|name| home.folder.join(name));
+    fs::copy("/bin/bash", &hidden).unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o111)).unwrap();
+    fs::write(home.folder.join(".bashrc"), "PS1='hidden$ '\ntouch became\n").unwrap();
+    let agent = "printf '\\033]7501;state=idle:app=agent\\a'\nread -r _\nexec ./hidden\n";
+    fs::write(home.folder.join("agent"), agent).unwrap();
+    home.begin();
+    assert_eq!(home.type_there(&["--no-wait", "go"]).0, 0);
+    home.until("its shell", || became.exists());
+    home.is_refused("can't be told from one");
+}
+
+/// An agent that didn't begin what is in front is heard as any other: after a launcher that stays, between parentheses,
+/// behind a pipe, or under a shell that gives its commands no group of their own. Whether a message is typed for it
+/// while it's there or not, none is once it is gone.
+#[test]
+fn an_agent_that_something_else_began_is_heard_and_gets_nothing_once_it_is_gone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = Home::with_an_agent("gone-began");
+    let launcher = home.folder.join("launcher");
+    fs::write(&launcher, "#!/bin/sh -\nsh agent\ntrue\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let forms = [
+        "./launcher",
+        "(sh agent; true)",
+        "true | sh agent < /dev/tty",
+        "/usr/bin/env true | sh agent < /dev/tty",
+        "setopt nomonitor; sh agent",
+    ];
+    for (number, form) in (2..).zip(forms) {
+        let pane = format!("%{number}");
+        assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, pane.clone()));
+        let there = |line: &[&str]| {
+            home.with_zsh(&[&["type", "-t", &pane, "--timeout", "20", "--enter", "--no-wait"], line].concat())
+        };
+        let status = || home.with_zsh(&["display", "-p", "-t", &pane, "#{pane_status}"]).1;
+        assert_eq!(there(&["--shell", form]).0, 0, "{form}");
+        home.until(&format!("an agent after {form}"), || status() == "idle");
+        let (code, why) = there(&[&pane]);
+        if form == "./launcher" {
+            // The launcher is the script of a shell, and what it runs is its own.
+            assert_eq!(code, 0, "{form}: {why}");
+            home.until("its answer", || home.file("heard").ends_with(&format!("{pane}\n")) && status() == "done");
+        } else {
+            assert!(code == 0 || why.contains("nothing was typed"), "{form}: {code}: {why}");
+        }
+        home.end_the_agent();
+        let (code, why) = there(&[MESSAGE]);
+        assert!(code == 1 && why.contains("nothing was typed") && why.contains("--shell"), "{form}: {code}: {why}");
+        thread::sleep(Duration::from_millis(300));
+        assert!(!home.folder.join("ran").exists(), "{form}");
+    }
+}
+
+/// Sofya gives the command of a new window to the shell of the account, which runs it as its script, each in its way.
+#[test]
+fn an_agent_is_heard_whatever_shell_of_the_account_began_it() {
+    let home = Home::with_an_agent("gone-account");
+    let has = |shell: &str| fs::exists(shell).unwrap();
+    let fish = ["/usr/bin/fish", "/opt/homebrew/bin/fish", "/usr/local/bin/fish"].into_iter().find(|fish| has(fish));
+    // Where the tests of Linux run, every shell that an account may have is there.
+    assert!(fish.is_some() || cfg!(not(target_os = "linux")), "fish is missing");
+    let others = ["/bin/dash", "/bin/ksh"].into_iter().filter(|shell| has(shell));
+    let mut pane = 1;
+    for shell in ["/bin/zsh", "/bin/bash", "/bin/sh"].into_iter().chain(others).chain(fish) {
+        for line in ["sh agent", "sh agent; true"] {
+            pane += 1;
+            let there = format!("%{pane}");
+            let mut new = home.command(None, &["new", "-dP", "-F", "#{pane_id}", line]);
+            assert_eq!(String::from_utf8(finish(new.env("SHELL", shell)).stdout).unwrap().trim_end(), there);
+            let status = || home.with_zsh(&["display", "-p", "-t", &there, "#{pane_status}"]).1;
+            home.until(&format!("an agent of {shell} with {line}"), || status() == "idle");
+            assert_eq!(home.with_zsh(&["type", "-t", &there, "--timeout", "20", "--enter", &there]).0, 0, "{shell}");
+            assert!(home.file("heard").ends_with(&format!("{there}\n")), "{shell} with {line}");
+            assert_eq!(home.with_zsh(&["kill-window", "-t", &there]).0, 0);
+        }
+    }
+}
+
 /// Its first word comes a moment after its brief.
 #[test]
 fn an_agent_that_is_still_opening_gets_its_message_once_it_is_there() {

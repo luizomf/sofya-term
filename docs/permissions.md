@@ -73,7 +73,14 @@ could open the same socket by itself, or change the files that your shell reads.
 
 **What looks like an agent may not be one.** Any output can have the codes by which an agent says how it's doing (OSC 7501), a file that you
 `cat` included. After an Enter of yours, it can make Sofya call you with a text of its choice. A click there only goes to that window. It can also
-draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun.
+draw something like Claude Code's input box, and so hold `sofya type` back, or let it type where you have a line begun. And a message that an
+agent writes to another is then typed for whatever program is in front, which does with it what it does with any line: a Python that waits, or
+the other end of an `ssh`. Not when what began the program in front is a shell of this computer that Sofya knows by its name and that may
+be reading its commands there, which would run it: those codes are heard there as anywhere, and still no message for an agent is typed.
+Sofya knows no more than that of what is in front. A shell with a name that it doesn't know, or one behind another program that holds the
+terminal (`ssh`, `docker exec`, `tmux`, `screen`, `script`, a `sudo` that opens a terminal of its own) or that started it without giving
+it the terminal, gets the message as any program does, and runs it. So may the shell of an agent that ends while a message is on its way
+to it. And whoever never knew of an agent in a window types there as in any other.
 
 **And it can keep a real agent quiet.** The codes by which a shell says that a command ended (OSC 133) can be in any output too: a job in the
 background, a command of the agent that writes to the terminal, or the other end of an `ssh`. After one of them Sofya takes the agent in that

@@ -819,7 +819,7 @@ fn command_line(words: &[OsString]) -> Vec<OsString> {
         [line] => line.clone(),
         words => words.iter().map(|word| quote(word)).collect::<Vec<_>>().join(OsStr::new(" ")),
     };
-    vec![shell(), "-lic".into(), line]
+    vec![shell(), sofya_panes::FOR_A_LINE.into(), line]
 }
 
 fn environment(given: &Given) -> Result<Vec<(OsString, OsString)>, Failure> {
