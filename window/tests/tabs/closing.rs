@@ -167,6 +167,8 @@ fn one_with_nothing_left_beside_it_comes_back_as_a_tab_and_never_in_one_that_too
     app.until_list("the idle one ends", &[1]);
     app.press("17 t", "command");
     app.until_list("another tab", &[1, 3]);
+    // The list has it first. With no tab at all the window would go, and come back as another one.
+    until("it shows", || app.shown() == Some(3), || format!("{:?}", app.shown()));
     app.list.kill(1).unwrap();
     until("the first one goes", || app.tabs().len() == 1, || format!("{:?}", app.tabs()));
     app.press("17 t", "command");
