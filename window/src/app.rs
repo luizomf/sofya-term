@@ -59,7 +59,7 @@ use crate::{
     shells::Shells,
     system,
     tab::{AppEvent, Tab},
-    walk::{Walk, Way},
+    walk::{Landing, Walk, Way},
     window::{TerminalWindow, is_act},
 };
 
@@ -177,6 +177,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         board: Board::default(),
         followed: HashSet::new(),
         walk: None,
+        landing: None,
         asks: false,
     };
     events.run_app(&mut app)?;
@@ -231,6 +232,8 @@ struct App {
     /// The panes of this machine whose server tells this app what runs there.
     followed: HashSet<u32>,
     walk: Option<Walk>,
+    /// Where the last walk ended, since whoever leaves that at once hasn't seen it either.
+    landing: Option<Landing>,
     asks: bool,
 }
 
@@ -1018,6 +1021,7 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.finish_recent(events);
         let now = Instant::now();
         if self.walk.as_ref().is_some_and(|walk| walk.is_over(now)) {
             self.end_walk();
@@ -1031,6 +1035,7 @@ impl ApplicationHandler<AppEvent> for App {
             .chain(self.calls.due())
             .chain(self.board.due())
             .chain(self.walk.as_ref().and_then(|walk| walk.due(now)))
+            .chain(self.landing.and_then(|landing| landing.due(now)))
             .min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         #[cfg(target_os = "linux")]
@@ -1057,6 +1062,13 @@ impl ApplicationHandler<AppEvent> for App {
         if event == WindowEvent::CloseRequested && system::desktop_ends() {
             return events.exit(); // nobody closed the window, so it's there the next time
         }
+        if event != WindowEvent::Focused(false) {
+            self.finish_recent(events); // first, since the next key is for the window where they go
+        }
+        if self.windows.iter().any(|window| window.id() == id && window.recalls(&event)) {
+            self.note_hands();
+            self.end_walk(); // first, since what they only passed isn't what they used last
+        }
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
             self.used = Some(id);
@@ -1069,9 +1081,11 @@ impl ApplicationHandler<AppEvent> for App {
         }
         let ends_walk = is_act(&event) && !window.walks(&event);
         let wish = window.handle(event);
+        let stays = wish.is_none() && !window.goes_back();
         if ends_walk {
             self.note_hands(); // or what they went through would count as seen
             self.end_walk();
+            self.landing.take_if(|_| stays); // whoever does something there has seen it
         }
         self.grant(events, id, wish);
     }

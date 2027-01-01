@@ -40,11 +40,14 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
     (ModifiersState::SUPER, "Command"),
 ];
 
+/// This runs in a shell, which may be far from the keyboard, so it can't say what is on the key.
+const ABOVE_TAB: &str = "Control and the key above Tab";
+
 /// The first eight tabs, and the nine panes, share a line.
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 49] = [
+pub const SHORTCUTS: [(Shortcut, &str); 50] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -64,6 +67,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 49] = [
     (Shortcut::Panel, "the panel, with every session and window"),
     (Shortcut::Pin, "the panel, beside the terminal"),
     (Shortcut::NextCall, "to the next window whose agent needs you, or answered"),
+    (Shortcut::LastUsed, "back to the window used before; hold Control for a list of them, where Shift goes up"),
     (Shortcut::Walk(Way::Down), "to the next awake window, in the order of the panel"),
     (Shortcut::Walk(Way::Up), "to the one before"),
     (Shortcut::NotSeen, "mark the window as not seen, or as seen; in the panel, the one that is lit"),
@@ -164,7 +168,7 @@ fn shortcuts() -> Vec<(String, Shortcut)> {
     let characters = characters
         .map(|character| (Key::Character(String::from(character).into()), character.to_uppercase().to_string()));
     let named = NAMED.into_iter().chain([F11]).map(|(key, name)| (Key::Named(key), name.to_owned()));
-    let mut all = vec![];
+    let mut all = vec![(ABOVE_TAB.to_owned(), Shortcut::LastUsed)];
     for (key, name) in characters.chain(named) {
         for modifiers in 0..1 << TRIED {
             let Some(shortcut) = found(&key, modifiers) else { continue };

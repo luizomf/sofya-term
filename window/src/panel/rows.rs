@@ -231,6 +231,8 @@ pub struct Rows {
     sessions: Vec<Session>,
     /// The panes on top, in order. All others are below.
     top: Vec<u32>,
+    /// Only these, in this order, while somebody goes back to one of them.
+    recent: Option<Vec<u32>>,
     folders: Vec<PathBuf>,
     query: String,
     groups: Vec<Group>,
@@ -406,9 +408,35 @@ impl Rows {
         self.arrange();
     }
 
+    /// The panes that are awake, by their last use.
+    pub fn by_use(&self) -> Vec<u32> {
+        let entries = self.sessions.iter().flat_map(|session| &session.entries);
+        let mut awake: Vec<_> = entries.filter(|entry| entry.awake && !self.is_ended(entry.pane)).collect();
+        awake.sort_by_key(|entry| entry.use_order());
+        awake.into_iter().map(|entry| entry.pane).collect()
+    }
+
+    pub fn list_recent(&mut self, panes: &[u32], lit: u32) {
+        self.query.clear();
+        self.recent = Some(panes.to_vec());
+        self.arrange();
+        self.cursor = Some(Item::Window(lit));
+    }
+
+    pub fn end_recent(&mut self) {
+        if self.recent.take().is_some() {
+            self.arrange();
+            self.cursor = self.before_this();
+        }
+    }
+
+    pub const fn is_recent(&self) -> bool {
+        self.recent.is_some()
+    }
+
     /// A search has no headings, since it's sorted by how well each one matches.
     fn has_headings(&self) -> bool {
-        !self.is_searching() && self.sessions.windows(2).any(|two| two[0].host != two[1].host)
+        !self.is_searching() && !self.is_recent() && self.sessions.windows(2).any(|two| two[0].host != two[1].host)
     }
 
     /// Takes the sessions as they are now, and leaves each pane in its place. A new one that is awake goes after the
@@ -476,10 +504,10 @@ impl Rows {
         self.entries().filter_map(|row| row.entry.since)
     }
 
-    /// The panes on top, in order, and the one of them where the user is.
+    /// The panes on top, in order, without those that were ended here, and the one of them where the user is.
     pub fn top(&self) -> (Vec<u32>, Option<u32>) {
         let here = self.on_top().find(|(_, entry)| entry.here).map(|(_, entry)| entry.pane);
-        (self.top.clone(), here)
+        (self.top.iter().copied().filter(|pane| !self.is_ended(*pane)).collect(), here)
     }
 
     pub fn here(&self) -> Option<&Entry> {
@@ -494,7 +522,7 @@ impl Rows {
         let is_there = self.sessions.iter().any(|session| self.below(session).next().is_some());
         let has_here = self.here().is_some_and(|here| !self.top.contains(&here.pane));
         let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded, has_here };
-        (self.beside && !self.is_searching() && is_there).then_some(fold)
+        (self.beside && !self.is_searching() && !self.is_recent() && is_there).then_some(fold)
     }
 
     /// Lists the panes that sleep, or no longer, and returns which. The cursor goes along.
@@ -573,7 +601,11 @@ impl Rows {
     }
 
     fn on_top(&self) -> impl Iterator<Item = (&Session, &Entry)> {
-        self.top.iter().filter_map(|pane| {
+        self.find_all(&self.top)
+    }
+
+    fn find_all(&self, panes: &[u32]) -> impl Iterator<Item = (&Session, &Entry)> {
+        panes.iter().filter_map(|pane| {
             self.sessions
                 .iter()
                 .find_map(|session| Some((session, session.entries.iter().find(|entry| entry.pane == *pane)?)))
@@ -605,6 +637,10 @@ impl Rows {
             let is_card = self.beside && !is_line;
             Group { name, host, lit: vec![], is_below: is_line, is_line, is_card, is_headed, is_over, rows }
         };
+        if let Some(recent) = &self.recent {
+            let listed = self.find_all(recent).map(|(session, entry)| group(session, false, vec![entry]));
+            return listed.collect();
+        }
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
         let lines = shown.iter().filter_map(|session| {

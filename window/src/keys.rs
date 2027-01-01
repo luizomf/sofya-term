@@ -63,6 +63,9 @@ pub enum Shortcut {
     PreviousTab,
     /// Goes to the next pane that is awake, in the order of the panel.
     Walk(Way),
+    /// Goes back to the pane that was used before, and from there back again. Only a menu asks for it in this way: see
+    /// `recalls` for the key.
+    LastUsed,
     /// Reopens the last tab or window that was closed.
     Reopen,
     /// Closes the tab, and with the last one the window.
@@ -80,6 +83,21 @@ pub enum Shortcut {
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
     let key = event.key_without_modifiers();
     find(&key, modifiers)
+}
+
+/// Whether this goes back to the pane that was used before, with Control and the key above Tab, or the other way with
+/// Shift. What is on that key depends on the keyboard, so only its place counts.
+///
+/// winit says the same of two keys of a European keyboard of Apple: the one above Tab, and the one beside the left Shift,
+/// which has on it what an American one has above Tab.
+pub fn recalls(key: PhysicalKey, modifiers: ModifiersState) -> Option<Way> {
+    const CONTROL: ModifiersState = ModifiersState::CONTROL;
+    const BOTH: ModifiersState = CONTROL.union(ModifiersState::SHIFT);
+    match modifiers {
+        CONTROL if key == KeyCode::Backquote => Some(Way::Down),
+        BOTH if key == KeyCode::Backquote => Some(Way::Up),
+        _ => None,
+    }
 }
 
 /// Whether this key was held a little too long for what it does, so that neither Sofya nor a program should have it.
@@ -560,6 +578,17 @@ mod tests {
         assert_eq!(["j", "k"].map(|key| find(key, command)), [Shortcut::NextCall, Shortcut::Clear].map(Some));
         assert_eq!(["j", "k"].map(|key| find(key, ModifiersState::CONTROL)), [None, None], "which programs know");
         assert!(!may_repeat(Shortcut::Walk(Way::Down)), "one window for each press");
+    }
+
+    #[test]
+    fn control_and_the_key_above_tab_go_back_whatever_is_on_that_key() {
+        let (control, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let above_tab = PhysicalKey::Code(KeyCode::Backquote);
+        assert_eq!([control, control | shift].map(|held| recalls(above_tab, held)), [Way::Down, Way::Up].map(Some));
+        for held in [ModifiersState::empty(), shift, ModifiersState::SUPER, control | ModifiersState::ALT] {
+            assert_eq!(recalls(above_tab, held), None, "{held:?} is for the system, or a program");
+        }
+        assert_eq!(recalls(PhysicalKey::Code(KeyCode::Tab), control), None, "that's the next tab");
     }
 
     #[test]

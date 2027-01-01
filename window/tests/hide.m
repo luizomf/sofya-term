@@ -6,6 +6,7 @@
 //   that are held, such as `shift+command`, `control` or `option`. `down 36 enter` is Enter.
 // - `prefix 7 x`: Control B, and then this key.
 // - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
+// - `hold control`: that one goes down by itself, and stays. `hold nothing`: whatever was down goes up, with no other key.
 // - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
 // - `right-click 100 300`: the same with the other button.
 // - `point 100 18`: moves the mouse there, with Command held.
@@ -72,6 +73,20 @@ static void key(NSView *view, NSString *text, NSString *plain, int code, NSEvent
                                      isARepeat:how == 'a'
                                        keyCode:code];
     up ? [view keyUp:event] : [view keyDown:event];
+}
+
+// Modifiers that go down or up by themselves. The key is the left Control.
+static void hold(NSView *view, NSEventModifierFlags modifiers) {
+    [view flagsChanged:[NSEvent keyEventWithType:NSEventTypeFlagsChanged
+                                        location:NSZeroPoint
+                                   modifierFlags:modifiers
+                                       timestamp:0
+                                    windowNumber:0
+                                         context:nil
+                                      characters:@""
+                     charactersIgnoringModifiers:@""
+                                       isARepeat:NO
+                                         keyCode:59]];
 }
 
 static void press(NSView *view, NSString *text, NSString *plain, int code, NSEventModifierFlags modifiers) {
@@ -343,6 +358,8 @@ static BOOL type(NSString *line) {
                 NSString *letter = [line substringWithRange:NSMakeRange(at, 1)];
                 press(view, letter, letter, place([line characterAtIndex:at]), 0);
             }
+        } else if ([words[0] isEqual:@"hold"]) {
+            hold(view, [words[1] isEqual:@"control"] ? NSEventModifierFlagControl : 0);
         } else if ([words[0] isEqual:@"click"]) {
             click(view, words[1].doubleValue, words[2].doubleValue, words.count > 3 ? NSEventModifierFlagCommand : 0, NO);
         } else if ([words[0] isEqual:@"right-click"]) {

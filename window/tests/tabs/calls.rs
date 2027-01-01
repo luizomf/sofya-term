@@ -443,6 +443,14 @@ fn an_answer_in_a_window_that_they_only_went_through_is_still_not_seen() {
     };
     until_saved(&app, [&[1], &[]], "it answered");
     thread::sleep(SETTLED); // an answer that has just come isn't seen by whoever comes in the same moment
+    for back in ["down 50 ` control then hold nothing", "menu Window/Last Used Window"] {
+        app.walk_down();
+        app.until("one step", &tabs, 1);
+        app.say(back);
+        app.until("and straight back", &tabs, 3);
+        thread::sleep(3 * LONG_ENOUGH);
+        assert_eq!(app.saved("answers"), [1], "{back}");
+    }
     app.walk_down();
     app.walk_down();
     app.until("they went through it, to the next", &tabs, 2);

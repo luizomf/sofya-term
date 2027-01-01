@@ -5,9 +5,7 @@ use std::{collections::HashMap, time::Instant};
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
 
 use super::{App, TerminalWindow};
-use crate::{Outcome, walk::Way};
-
-const NOWHERE: &str = "no other window is awake";
+use crate::{Outcome, walk::Way, window::NOWHERE};
 
 impl App {
     /// Goes to the next pane on the way, as Enter in the panel would, and never to one that sleeps. If there's no
@@ -29,19 +27,37 @@ impl App {
         };
         self.windows.iter_mut().for_each(|window| window.hold_rows(true));
         self.show(events, next, Some(self.tab_for(next, from)))?;
-        self.walk.get_or_insert_default().arrive(next, Instant::now());
+        self.walk.get_or_insert_default().arrive(from, next, Instant::now());
         Ok(())
     }
 
-    /// Their user does something else, or stays where they are.
+    /// Their user does something else, or stays where they are. To go back leads to where they were before, and not to
+    /// a pane that they only passed. They may have left the last one already, by another way.
     pub(super) fn end_walk(&mut self) {
-        if self.walk.take().is_some() {
-            self.windows.iter_mut().for_each(|window| window.hold_rows(false));
+        let Some(walk) = self.walk.take() else { return };
+        self.landing = walk.last();
+        self.windows.iter_mut().for_each(|window| window.hold_rows(false));
+        let mut stays = walk.stays();
+        let here = self.used_index().map(|index| self.windows[index].view().pane.number);
+        stays.extend(here.filter(|here| stays.last().is_some_and(|last| last != here)));
+        for pane in stays {
+            self.list.visit(pane);
+        }
+    }
+
+    /// Goes where a window wants to, now that its user has let go of Control: see `../recent.rs`.
+    pub(super) fn finish_recent(&mut self, events: &ActiveEventLoop) {
+        let wishes: Vec<_> =
+            self.windows.iter_mut().filter_map(|window| Some((window.id(), window.finish_recent()?))).collect();
+        for (id, wish) in wishes {
+            self.grant(events, id, Some(wish));
         }
     }
 
     /// Whether this pane is in front only on the way to another, as far as anybody can tell yet.
     pub(super) fn passes(&self, pane: u32) -> bool {
-        self.walk.as_ref().is_some_and(|walk| walk.passes(pane, Instant::now()))
+        let now = Instant::now();
+        self.walk.as_ref().is_some_and(|walk| walk.passes(pane, now))
+            || self.landing.is_some_and(|landing| landing.passes(pane, now))
     }
 }

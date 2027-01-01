@@ -157,6 +157,30 @@ fn whether_it_is_drawn_or_what_was_typed_in_it_changes_no_order() {
 }
 
 #[test]
+fn whoever_goes_back_sees_what_is_awake_by_its_last_use_until_they_leave() {
+    let mut pinned = Pinned::new("recent", 2);
+    pinned.go(5);
+    pinned.go(2);
+    pinned.sleep(6);
+    let order = pinned.stage.panel.by_use().unwrap();
+    assert_eq!(order, [2, 5, 3, 4, 1], "where they are, and from there back, with none that sleeps");
+    pinned.stage.panel.begin_typing();
+    pinned.stage.panel.list_recent(&order, 5);
+    assert_eq!(pinned.panes(), [2, 5, 3, 4, 1]);
+    assert_eq!((pinned.rows().cursor(), pinned.rows().fold()), (Some(&Item::Window(5)), None));
+    pinned.sign(4, Some(Sign::Needs));
+    pinned.sleep(3);
+    assert_eq!(pinned.panes(), [2, 5, 3, 4, 1], "nothing moves meanwhile");
+    let before = pinned.stage.panel.marks().to_vec();
+    pinned.stage.panel.list_recent(&order, 4);
+    assert_eq!(pinned.rows().cursor(), Some(&Item::Window(4)));
+    assert!(pinned.stage.panel.marks() != before, "another one is lit"); // they are too long to print
+    pinned.stage.panel.leave();
+    assert_eq!(pinned.panes(), [4, 1, 2, 5], "as it was before, and with what changed since");
+    assert_eq!(pinned.stage.panel.by_use().unwrap(), [2, 5, 4, 1]);
+}
+
+#[test]
 fn nothing_moves_under_the_hand_of_its_user_and_all_of_it_does_when_they_leave() {
     let mut pinned = Pinned::new("still", 1);
     pinned.point();

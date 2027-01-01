@@ -7,7 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use super::{
     Wish, look,
     menu::Choice::{self, End, EndSession, Go, GoInNewTab, Mark},
-    rows::Item,
+    rows::{Entry, Item, Session},
     tests::Stage,
 };
 use crate::{
@@ -243,6 +243,21 @@ fn all_of_the_menu_is_inside_of_the_panel_and_each_line_is_where_it_shows() {
         }
         stage.panel.close();
     }
+}
+
+/// A walk and the key that goes back ask for these.
+#[test]
+fn nobody_goes_to_a_window_that_was_ended_here() {
+    let mut stage = Stage::new("ended-order", 2);
+    stage.open([false, true]);
+    let rows = &mut stage.panel.open.as_mut().unwrap().rows;
+    let entries = (1..=3).map(|pane| Entry { pane, awake: true, ..Entry::default() }).collect();
+    rows.follow(vec![Session { key: "a".into(), name: "a".into(), entries, ..Session::default() }]);
+    rows.sort();
+    assert_eq!((rows.top().0, rows.by_use().len()), (vec![1, 2, 3], 3));
+    rows.end("a:2".into(), false, vec![2]);
+    assert_eq!(rows.top().0, [1, 3]);
+    assert!(!rows.by_use().contains(&2));
 }
 
 #[test]

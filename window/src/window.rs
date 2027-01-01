@@ -14,10 +14,12 @@ mod output;
 mod pages;
 mod panel;
 mod pasting;
+mod recent;
 mod selected;
 mod sending;
 
 pub use pasting::{Found, Place, Use};
+pub use recent::NOWHERE;
 use std::{
     collections::HashMap,
     fs::File,
@@ -36,7 +38,7 @@ use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, Ime, KeyEvent, Modifiers, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState, NamedKey, PhysicalKey},
     platform::modifier_supplement::KeyEventExtModifierSupplement,
@@ -63,6 +65,7 @@ use crate::{
     prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
     quit::{self, Asleep, end_one},
+    recent::Recent,
     row,
     saved::{Area, Closed, SavedTab, SavedWindow},
     sending::Sendings,
@@ -147,6 +150,7 @@ pub struct TerminalWindow {
     spent: Option<PhysicalKey>,
     naming: Option<Naming>,
     panel: Panel,
+    recent: Option<Recent>,
     /// Something changed that has to be saved for the next start.
     pub stale: bool,
     font_size: f32,
@@ -268,6 +272,7 @@ impl TerminalWindow {
             spent: None,
             naming: None,
             panel: Panel::new(saved.unfolded),
+            recent: None,
             stale: true,
             font_size,
             modifiers: ModifiersState::empty(),
@@ -970,6 +975,7 @@ impl TerminalWindow {
                     self.note_leaving();
                     self.stale = true; // the place counts too, in case of a crash later
                     self.wait_for_key(false);
+                    self.forget_recent(); // they went to another app, and not to what is lit
                 }
                 self.focus = if focused { Focus::Here } else { self.focus.lost() };
                 self.light_up();
@@ -982,11 +988,7 @@ impl TerminalWindow {
                 self.hidden = hidden;
                 self.window.request_redraw();
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                self.modifiers = modifiers.state();
-                self.option = Side::of(modifiers);
-                self.seek_address();
-            }
+            WindowEvent::ModifiersChanged(modifiers) => self.take_modifiers(modifiers),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => return self.press(&event),
             WindowEvent::Ime(Ime::Commit(text)) => self.type_text(text),
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
@@ -1044,6 +1046,15 @@ impl TerminalWindow {
         }
     }
 
+    fn take_modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers.state();
+        self.option = Side::of(modifiers);
+        if let Some(recent) = self.recent.as_mut().filter(|_| !self.modifiers.control_key()) {
+            recent.let_go();
+        }
+        self.seek_address();
+    }
+
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
         if pressed {
@@ -1058,6 +1069,9 @@ impl TerminalWindow {
             }
         }
         self.glide.stop();
+        if self.press_recent(event) {
+            return None;
+        }
         if !self.is_in_bar() {
             let key = event.key_without_modifiers();
             let press = Press {
@@ -1188,6 +1202,7 @@ impl TerminalWindow {
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
             Shortcut::Walk(way) => return Some(Wish::Walk(way)),
+            Shortcut::LastUsed => return self.go_back(),
             Shortcut::NotSeen => return Some(Wish::Mark(self.view().pane.number, None)),
             Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
@@ -1621,6 +1636,7 @@ impl TerminalWindow {
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
             .chain(self.panel.due())
+            .chain(self.recent.as_ref().and_then(Recent::due))
             .chain(self.panel_ticks())
             .chain(self.sendings.due())
             .chain(self.coming.due())

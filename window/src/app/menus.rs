@@ -27,6 +27,10 @@ impl App {
         if choice == Choice::Press(Shortcut::Close) && !in_window {
             return system::close_aside();
         }
+        if !matches!(choice, Choice::Press(Shortcut::Walk(_))) {
+            self.note_hands();
+            self.end_walk();
+        }
         let window = self.used_index().filter(|_| in_window).map(|index| &mut self.windows[index]);
         match (window, choice) {
             (Some(window), _) => {

@@ -1,7 +1,7 @@
 //! What is in the menus of a Mac: everything that Sofya does, by its name and with its key, for somebody who knows none
 //! of it yet. Each key is looked up where the keys are handled, so a menu can't show a wrong one.
 
-use sofya_app::{HELP, Keys, Line, Needs, Titled, WINDOW};
+use sofya_app::{HELP, Keys, Line, Needs, Titled, WINDOW, key_above_tab};
 use sofya_wire::{Scroll, Seek};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -150,6 +150,7 @@ const MENUS: &[(&str, &[Row])] = &[
             Press("Next Tab", Shortcut::NextTab),
             Press("Previous Tab", Shortcut::PreviousTab),
             Gap,
+            Press("Last Used Window", Shortcut::LastUsed),
             Press("Next Window in the Panel", Shortcut::Walk(Way::Down)),
             Press("Previous Window in the Panel", Shortcut::Walk(Way::Up)),
             Press("Next Window That Needs You", Shortcut::NextCall),
@@ -196,6 +197,11 @@ fn lines(rows: &[Row], choices: &mut Vec<Choice>) -> Vec<Line> {
 
 fn keys(choice: Choice) -> Keys {
     match choice {
+        // Told, so that the window gets the key, and hears when Control is up.
+        Choice::Press(Shortcut::LastUsed) => {
+            let key = key_above_tab().unwrap_or_else(|| " and the key above Tab".into());
+            Keys::Told(format!("⌃{key}"))
+        }
         Choice::Press(shortcut) => key(shortcut),
         Choice::After(command) => {
             let all = commands();
@@ -259,7 +265,7 @@ mod tests {
         for (shortcut, what) in SHORTCUTS {
             let is_there = choices.contains(&Choice::Press(shortcut));
             assert!(is_there != LEFT_OUT.contains(&shortcut), "{what}: it goes in a menu, or is left out for a reason");
-            assert!(!is_there || key(shortcut) != Keys::None, "{what}: a menu shows a key with Command");
+            assert!(!is_there || keys(Choice::Press(shortcut)) != Keys::None, "{what}: a menu shows its key");
         }
         for (command, what) in COMMANDS {
             // The panel has a key of its own.
