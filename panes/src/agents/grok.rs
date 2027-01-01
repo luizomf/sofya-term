@@ -16,6 +16,7 @@ pub const GROK: Agent = Agent {
     program: "grok",
     is: |name| name == "grok" || name == "grok-native",
     resume: "--resume",
+    by_path: false,
     alone: &[
         "--always-approve",
         "--disable-web-search",
@@ -36,6 +37,7 @@ pub const GROK: Agent = Agent {
         "--tools",
         "-m",
     ],
+    unsaid: &[],
     usual: None,
     marks: "-._:/[],",
     files: Some(Files {

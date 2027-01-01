@@ -102,7 +102,10 @@ impl Conversation {
     #[must_use]
     pub fn reported(command: &[String], process: u32) -> Option<Self> {
         let (program, words) = command.split_first()?;
-        let agent = AGENTS.into_iter().find(|agent| agent.files.is_none() && agent.program == program)?;
+        let agent = AGENTS.into_iter().find(|agent| agent.files.is_none() && is_program(agent, program))?;
+        if !agent.unsaid.is_empty() && !says_all(agent, &sofya_kernel::arguments(process)?) {
+            return None;
+        }
         let (before, rest) = words.split_at(words.iter().position(|word| word == agent.resume)?);
         let (id, after) = rest.split_first()?.1.split_first()?;
         let options = known(agent, &[before, after].concat(), env::home_dir().as_deref()).filter(|_| is_id(id))?;
@@ -139,6 +142,18 @@ impl Conversation {
     pub(crate) fn is_with(&self, other: &Self) -> bool {
         (&self.agent, &self.id) == (&other.agent, &other.id)
     }
+}
+
+/// Whether this is how the agent names its program in what it reports.
+fn is_program(agent: &Agent, program: &str) -> bool {
+    let path = Path::new(program);
+    program == agent.program || agent.by_path && path.is_absolute() && path.ends_with(agent.program)
+}
+
+/// Whether one with these arguments repeats all that held it back in what it reports.
+fn says_all(agent: &Agent, arguments: &[OsString]) -> bool {
+    let is_unsaid = |word: &str| agent.unsaid.contains(&word.split_once('=').map_or(word, |(name, _)| name));
+    !arguments.iter().any(|word| word.to_str().is_some_and(is_unsaid))
 }
 
 /// The options that may be kept, from the whole command line. None if it must not be offered without the others.
@@ -376,6 +391,37 @@ mod tests {
             assert_eq!(reported(command), None, "{command}");
         }
         assert_eq!(Conversation::reported(&[], 1), None);
+    }
+
+    #[test]
+    fn some_name_their_program_by_its_path() {
+        let crush = Agent::called("crush").unwrap();
+        for (program, is_it) in [
+            ("crush", true),
+            ("/usr/local/bin/crush", true),
+            ("bin/crush", false),
+            ("/usr/local/bin/crush/x", false),
+            ("/usr/local/bin/recrush", false),
+            ("/bin/sh", false),
+            ("", false),
+        ] {
+            assert_eq!(is_program(crush, program), is_it, "{program}");
+        }
+    }
+
+    #[test]
+    fn what_one_leaves_out_of_its_report_is_seen_in_its_arguments() {
+        let crush = Agent::called("crush").unwrap();
+        for (line, all) in [
+            ("/usr/bin/crush", true),
+            ("crush --yolo --session 1", true),
+            ("crush --normal", false),
+            ("crush -d --normal=true", false),
+            ("crush --clean", false),
+        ] {
+            let words: Vec<_> = line.split(' ').map(OsString::from).collect();
+            assert_eq!(says_all(crush, &words), all, "{line}");
+        }
     }
 
     fn skills() -> String {

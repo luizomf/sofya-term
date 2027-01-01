@@ -2,6 +2,7 @@
 //! agent alone is in there: `just check` fails when it's named elsewhere.
 
 mod claude;
+mod crush;
 mod grok;
 mod pi;
 mod qwen;
@@ -16,7 +17,7 @@ use std::{
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 4] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK];
+pub const AGENTS: [&Agent; 5] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.
@@ -29,11 +30,16 @@ pub struct Agent {
     pub is: fn(&str) -> bool,
     /// The option before the ID of the conversation that it should go on with.
     pub resume: &'static str,
+    /// Whether it may report its program by its whole path. The line has only the name.
+    pub by_path: bool,
     /// The only options that are kept, since a command line may have a password in it. In a command that the agent
     /// reported, another one means that it isn't offered. Each says the same when it's there twice.
     pub alone: &'static [&'static str],
     /// Kept too, with their value, if that looks like one.
     pub valued: &'static [&'static str],
+    /// Options that it doesn't repeat in the command that it reports, though they held it back. It isn't offered after one
+    /// that was started with any of these.
+    pub unsaid: &'static [&'static str],
     /// Kept too, but only with one value: this folder of the user's home, which the agent reads without the option too.
     pub usual: Option<(&'static str, &'static str)>,
     /// What the value of such an option may have besides letters and digits. A shell must take each as it is, except `[`

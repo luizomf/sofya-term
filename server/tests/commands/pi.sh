@@ -1,6 +1,7 @@
 #!/bin/sh
 # Reports the way back to it as Pi does (OSC 7577), and writes down how it was started. Each line that it reads says
-# what else to report: most of them are what an honest Pi never sends.
+# what else to report: most of them are what an honest Pi never sends. By the name of another agent, it says hello in
+# that one's words.
 id=00000000-0000-7000-8000-$(printf %012d $$)
 previous=
 for word; do
@@ -35,7 +36,7 @@ trap 'exit 0' TERM HUP # as Pi ends then: well, and with no word of it
 echo "$*" >> "$HOME/started"
 echo "${#OSC7577_TOKEN}" > "$HOME/token"
 other=ffffffff-0000-7000-8000-000000000000
-echo "pi is here"
+echo "${0##*/} is here"
 while read -r line; do
   case $line in
     quit)
@@ -63,7 +64,13 @@ while read -r line; do
     unknown) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" --extension ./x.ts ;;
     another) report $$ "$(now)" "$OSC7577_TOKEN" /bin/sh -c "echo $id" ;;
     elsewhere) FOLDER=/ report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" ;;
-    *) report $$ "$(now)" "$OSC7577_TOKEN" pi --session "$id" -t read,grep --no-extensions ;;
+    *)
+      case ${0##*/} in
+        crush) set -- "$0" --session "$id" ;;
+        *) set -- pi --session "$id" -t read,grep --no-extensions ;;
+      esac
+      report $$ "$(now)" "$OSC7577_TOKEN" "$@"
+      ;;
   esac
   echo "answer to $line"
 done
