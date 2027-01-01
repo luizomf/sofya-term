@@ -85,11 +85,18 @@ uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 
 ## Install
 
+> **The first download isn't out yet.** It will be on [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then,
+> [build it yourself](#build-it-yourself).
+
+**[Install the alpha](docs/install.md)** on a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland: you paste a few lines in a terminal.
+Anything may change from one alpha to the next. An update may ask you to end your open shells first, and its notes say when.
+
 Sofya sends nothing to anybody: no telemetry, no account, no check for updates. It only reaches other machines by your own `ssh`, and only those
 that you name. [What goes out](docs/permissions.md#what-goes-out) has the details.
 
-If there's a [release](https://github.com/luizomf/sofya-term/releases) by now, [install that](docs/install.md). Building it takes a few
-minutes. On a Mac (macOS 13 or newer) you need [Rust](https://rustup.rs), [Homebrew](https://brew.sh)
+### Build it yourself
+
+It takes a few minutes. On a Mac (macOS 13 or newer) you need [Rust](https://rustup.rs), [Homebrew](https://brew.sh)
 and Xcode's command line tools (`xcode-select --install`). Then:
 
 ```sh
