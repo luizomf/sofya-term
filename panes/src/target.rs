@@ -247,6 +247,10 @@ mod tests {
         assert_eq!(why("x"), "there's no session x; there's a window x: a:1 (%4)");
         assert_eq!(why("y"), "there's no session y; there's a window y: a:2 (%5), a:3 (%9)");
         assert_eq!(why("b:x"), "there's no session b");
+        assert_eq!(why("%3"), "there's no window %3");
+        assert_eq!(why("%"), "there's no window %");
+        assert_eq!(why("a:z"), "there's no window z in the session a");
+        assert_eq!(why(""), ": is for the session where it's typed, and this is in none: say SESSION:");
         let here =
             ":x is for the session where it's typed, and this is in none: say SESSION:x; there's a window x: a:1 (%4)";
         assert_eq!(why(":x"), here);
