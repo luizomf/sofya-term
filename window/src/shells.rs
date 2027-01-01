@@ -202,6 +202,11 @@ impl Shells {
         self.far.as_ref().is_some_and(|far| far.is_there(pane))
     }
 
+    /// Whether the panel lists this pane, which is taken for granted of one on this machine.
+    pub fn lists(&self, pane: u32) -> bool {
+        machine_of(pane).is_none() || self.far.as_ref().is_some_and(|far| far.lists(pane))
+    }
+
     /// Notes that somebody is in this pane now, as soon as the list is free. Not if its machine can't be reached.
     /// Another machine is told too, for its other users, but this app only trusts its own notes: see `Far::note_visit`.
     pub fn visit(&self, pane: u32) {

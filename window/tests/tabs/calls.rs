@@ -252,6 +252,41 @@ fn a_key_goes_to_the_next_window_that_needs_them_wherever_it_is() {
     until_logged(&log, "go now"); // the keyboard is in the terminal
 }
 
+/// For whoever missed the notification, with Sofya behind something.
+#[test]
+fn the_icon_says_how_many_wait_until_their_user_looks() {
+    let mut app = App::open("badge");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    let log = app.begin_agent();
+    let until = |app: &App, what: &str, wanted: &str| {
+        let badge = || fs::read_to_string(app.folder.join("badge")).unwrap_or_default();
+        far::until(what, || badge() == wanted, badge);
+    };
+    app.say("text go first");
+    app.say("blur");
+    let_go(&log, "first");
+    until(&app, "it answered", "1");
+    app.say("focus");
+    until(&app, "they look", "");
+    app.press("32 u", "shift+command");
+    app.call_panel();
+    app.say("text garden");
+    until(&app, "not seen, and they're elsewhere", "1");
+    app.press("32 u", "shift+command"); // the one in front is no answer, and they leave it
+    app.say("blur");
+    until(&app, "and one more", "2");
+    app.say("focus");
+    app.press("38 j", "command");
+    app.until("they go to the first", &[&first], 1);
+    app.say("blur");
+    until(&app, "and left the other", "1");
+    assert_eq!(app.called(), [""; 0], "the number calls nobody");
+}
+
 /// They glance at an answer, and want to come back to it.
 #[test]
 fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restart() {

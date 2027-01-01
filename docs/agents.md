@@ -17,6 +17,10 @@ a mark in the panel and on the tab. A click on the notification goes there, and 
 machine. [The signs](using.md#the-signs) say at a glance who works, who answered and who needs you. Looked, but have no time to read it now?
 `Shift+Cmd+U` [marks it as not seen](using.md#the-signs).
 
+**Behind other windows, or with none open,** Sofya's icon says how many wait for you: those with a yellow dot or a green check. That's in the
+Dock of a Mac, if Sofya may notify you, and on Linux in the taskbar of KDE and in other docks that know of it. No number on your Mac? Turn on
+*Badge application icon* in System Settings, Notifications, Sofya.
+
 | | |
 | --- | --- |
 | it asks for a permission, a decision or a login | calls at once |

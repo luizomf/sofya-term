@@ -1,7 +1,7 @@
 //! How the app calls its user: it follows what runs in each window, with or without a tab, notes what they did, and
 //! shows the notifications. `../calls.rs` decides when to call, and `../notice.rs` when the screen is free for it.
 
-use std::{collections::HashMap, io::ErrorKind, time::Instant};
+use std::{collections::HashMap, io::ErrorKind, mem, time::Instant};
 
 use sofya_panes::{Pane, index, is_plain, is_spent};
 use winit::window::WindowId;
@@ -9,7 +9,7 @@ use winit::window::WindowId;
 use super::{App, TerminalWindow};
 use crate::{
     Outcome,
-    calls::{Heard, Sign},
+    calls::{Heard, Sign, count_calls},
     far::{self, machine_of},
     notice::{self, Notice, Room},
     system,
@@ -104,8 +104,9 @@ impl App {
     /// Collects from the windows which panes got an Enter, and which were in front of the user.
     pub(super) fn note_hands(&mut self) {
         for window in &mut self.windows {
-            for pane in window.take_left() {
-                self.calls.see(pane, Instant::now());
+            let left = window.take_left();
+            self.calls.see(&left, Instant::now());
+            for pane in left {
                 self.board.see(pane, Instant::now());
             }
             for pane in window.take_given() {
@@ -133,8 +134,13 @@ impl App {
             // It fails when the app is leaving.
             system::answer(Room::now, move |room| drop(proxy.send_event(AppEvent::Looked(room))));
         }
-        let told = self.calls.told();
+        let mut told = self.calls.told();
         self.windows.iter_mut().for_each(|window| window.show_told(&told));
+        told.retain(|pane, _| self.list.lists(*pane) && !self.damaged.contains_key(pane)); // as in `go_to_call`
+        let count = count_calls(&told, &eyes);
+        if mem::replace(&mut self.counted, count) != count {
+            system::show_count(count);
+        }
     }
 
     pub(super) fn show_notice(&mut self, room: Room) {

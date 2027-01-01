@@ -51,7 +51,8 @@ pub fn notify(sender: &str, title: &str, subtitle: &str, body: &str, loud: bool)
             center.addNotificationRequest_withCompletionHandler(&request, None);
         }
     });
-    let wanted = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound;
+    // The badge is the number on the app's icon: see `show_count` in `sofya-app`.
+    let wanted = UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge;
     center.requestAuthorizationWithOptions_completionHandler(wanted, &answered);
 }
 

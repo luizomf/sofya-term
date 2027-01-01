@@ -327,9 +327,15 @@ impl Far {
         panes
     }
 
-    /// Whether its machine lists it.
+    /// Whether its machine lists it, with a tab here or without one.
     pub fn is_there(&self, pane: u32) -> bool {
         let has = |machine: &mut Machine| machine.windows.contains_key(&number(pane));
+        machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
+    }
+
+    /// The same, with a tab: whether `panes` has it.
+    pub fn lists(&self, pane: u32) -> bool {
+        let has = |machine: &mut Machine| machine.is_used && machine.windows.contains_key(&number(pane));
         machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
     }
 

@@ -109,6 +109,12 @@ pub fn next_call(told: &HashMap<u32, Told>, here: u32) -> Option<u32> {
     next.into_iter().find(|pane| *pane != here)
 }
 
+/// How many call their user and aren't in front of them, in `eyes`. One that still needs them counts again once they
+/// leave.
+pub fn count_calls(told: &HashMap<u32, Told>, eyes: &HashMap<u32, Instant>) -> usize {
+    told.iter().filter(|(pane, told)| told.sign.is_some_and(Sign::calls) && !eyes.contains_key(pane)).count()
+}
+
 /// Whom the agent works for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
@@ -561,11 +567,13 @@ impl Calls {
         Some(news)
     }
 
-    /// Its user was there until now.
-    pub fn see(&mut self, pane: u32, now: Instant) {
-        self.arrive([pane].into());
-        if let Some(agent) = self.agents.get_mut(&pane) {
-            agent.see(now);
+    /// Their user had all of these in front of them until now, even if they only went through there.
+    pub fn see(&mut self, panes: &[u32], now: Instant) {
+        self.arrive(panes.iter().copied().collect());
+        for pane in panes {
+            if let Some(agent) = self.agents.get_mut(pane) {
+                agent.see(now);
+            }
         }
     }
 
@@ -758,7 +766,7 @@ mod tests {
 
         fn leave(&mut self) -> &mut Self {
             if !self.eyes.is_empty() {
-                self.calls.see(PANE, self.now);
+                self.calls.see(&[PANE], self.now);
             }
             self.eyes.clear();
             self.look();
@@ -827,6 +835,14 @@ mod tests {
         all.remove(&4);
         assert_eq!(next_call(&all, 9), None, "work calls nobody");
         assert_eq!(next_call(&HashMap::new(), 9), None);
+    }
+
+    #[test]
+    fn those_that_call_are_counted_unless_their_user_is_there() {
+        let signs = [Sign::Needs, Sign::Ended, Sign::Works, Sign::OtherAsks, Sign::OtherEnded, Sign::OtherWorks];
+        let told = (1..).zip(signs).map(|(pane, sign)| (pane, Told { sign: Some(sign), ..Told::default() })).collect();
+        let count = |eyes: &[u32]| count_calls(&told, &eyes.iter().map(|pane| (*pane, Instant::now())).collect());
+        assert_eq!([&[][..], &[1], &[2, 3], &[1, 2], &[9]].map(count), [2, 1, 1, 0, 2]);
     }
 
     /// As Claude Code reports a turn that leaves a server running, and then the end of that server.
@@ -1462,8 +1478,12 @@ mod tests {
         assert_eq!((stage.heard(), stage.calls.due()), (vec![], None), "it's no news");
         assert_eq!(stage.touch().sign(), None);
         stage.calls.mark(PANE, false);
-        stage.calls.see(PANE + 1, stage.now); // they only went through there, and back
+        stage.calls.see(&[PANE + 1], stage.now); // they only went through there, and back
         assert_eq!(stage.touch().sign(), None, "that's coming back too");
+        stage.calls.see(&[PANE, PANE + 1], stage.now);
+        stage.calls.mark(PANE + 1, false);
+        stage.calls.see(&[PANE, PANE + 1], stage.now);
+        assert_eq!(stage.calls.marked(), [PANE + 1], "two at once, and then another app");
     }
 
     #[test]

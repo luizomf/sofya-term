@@ -168,6 +168,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         unsaved: false,
         is_new: false,
         calls: Calls::default(),
+        counted: 0,
         board: Board::default(),
         followed: HashSet::new(),
         asks: false,
@@ -218,6 +219,8 @@ struct App {
     is_new: bool,
     /// What agents do, in any window, and whether to call the user for it.
     calls: Calls,
+    /// How many of them wait for the user, as the icon of the app says.
+    counted: usize,
     board: Board,
     /// The panes of this machine whose server tells this app what runs there.
     followed: HashSet<u32>,
