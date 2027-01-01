@@ -6,12 +6,19 @@
 
 use std::{collections::HashSet, io};
 
-use crate::{List, Pane, Shape, Splits, Spot, Window, Windows, list::session, plain::automatic};
+use crate::{
+    List, Pane, Shape, Splits, Spot, Window, Windows, free_session,
+    list::{compare, session},
+    name_after,
+    plain::automatic,
+};
 
 #[derive(Clone, Debug)]
 enum Write {
     Pane(Box<Pane>),
     Splits(Splits),
+    /// This pane has nothing to do any more with the change of a session's name that isn't finished.
+    Renamed(u32),
 }
 
 /// The list as it will be after these writes.
@@ -27,6 +34,8 @@ struct Draft {
     splits: Splits,
     /// Numbers in the splits that have no file any more.
     gone: HashSet<u32>,
+    /// Those of a session whose change of name isn't finished.
+    renaming: HashSet<u32>,
     writes: Vec<Write>,
 }
 
@@ -181,12 +190,13 @@ impl Draft {
         if number == spot.of {
             return Err(format!("%{number} can't go beside itself"));
         }
-        let (name, other) = (self.pane(number)?.session.clone(), self.pane(spot.of)?.session.clone());
-        if name != other {
-            return Err(format!("%{number} is in the session {name}, and %{} in {other}", spot.of));
-        }
+        let (from, name) = (self.pane(number)?.session.clone(), self.pane(spot.of)?.session.clone());
         self.uncover(number)?;
         self.uncover(spot.of)?;
+        if from != name {
+            self.leave(number)?;
+            self.enter(number, &name, automatic(&self.panes, &name));
+        }
         let windows = self.windows();
         let from = windows.of_pane(number).filter(|window| window.is_split());
         let (is_split, is_there) = (from.is_some(), from.is_some_and(|window| window.has(spot.of)));
@@ -210,6 +220,49 @@ impl Draft {
             self.edit(number, |pane| pane.order = order);
         }
         Ok(())
+    }
+
+    /// Makes a pane the only one of a session of its own, named after its folder.
+    fn alone(&mut self, number: u32) -> Result<(), String> {
+        let pane = self.pane(number)?;
+        if session(&self.panes, &pane.session).nth(1).is_none() {
+            return Err(format!("%{number} is alone in its session"));
+        }
+        let name = free_session(&name_after(pane.folder.as_deref()), &self.panes);
+        self.uncover(number)?;
+        self.leave(number)?;
+        self.enter(number, &name, Some(name.clone()));
+        Ok(())
+    }
+
+    /// Makes a pane a window by itself, if it isn't one, before it goes to another session.
+    fn leave(&mut self, number: u32) -> Result<(), String> {
+        if self.windows().of_pane(number).is_some_and(Window::is_split) {
+            return self.break_off(number);
+        }
+        // It may still be written beside some that are over.
+        self.reshape(|splits| {
+            splits.retain(|one| one != number);
+            Ok(())
+        })
+    }
+
+    /// Takes a window of one pane to another session, as the last one there. All of it is a single write, so it's always in
+    /// one of both. The name was that of the window that it left.
+    fn enter(&mut self, number: u32, name: &str, automatic: Option<String>) {
+        if self.renaming.remove(&number)
+            && let Ok(pane) = self.pane(number).cloned()
+        {
+            // With the name that its session has now, and then nobody takes the one that it gets for the old one.
+            self.writes.extend([Write::Pane(Box::new(pane)), Write::Renamed(number)]);
+        }
+        let all = self.panes.iter().chain(&self.over).filter(|pane| pane.session == name);
+        let order = all.map(|pane| pane.order.saturating_add(1)).max().unwrap_or(0);
+        self.edit(number, |pane| {
+            (pane.session, pane.automatic, pane.order) = (name.into(), automatic, order);
+            pane.name.clear();
+        });
+        self.panes.sort_by(compare);
     }
 
     /// Two panes of a window change places.
@@ -278,6 +331,14 @@ impl List {
     ///  As above.
     pub fn join(&self, number: u32, spot: Spot) -> io::Result<Result<(), String>> {
         self.rearrange(|draft| Ok(draft.join(number, spot)))
+    }
+
+    /// Makes a pane a session of its own, which nobody gave a name.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn alone(&self, number: u32) -> io::Result<Result<(), String>> {
+        self.rearrange(|draft| Ok(draft.alone(number)))
     }
 
     /// Two panes of a window change places.
@@ -360,12 +421,14 @@ impl List {
         let splits = self.splits()?;
         let is_gone = |number: &u32| is_gone(&self.has(*number));
         let gone = splits.shapes().flat_map(Shape::panes).filter(is_gone).collect();
-        let mut draft = Draft { panes, over, unread, splits, gone, writes: vec![] };
+        let renaming = self.still_renamed()?;
+        let mut draft = Draft { panes, over, unread, splits, gone, renaming, writes: vec![] };
         let planned = plan(&mut draft)?;
         for write in draft.writes.iter().filter(|_| planned.is_ok()) {
             match write {
                 Write::Pane(pane) => self.write(pane)?,
                 Write::Splits(splits) => self.write_splits(splits)?,
+                Write::Renamed(number) => self.leave_renaming(*number)?,
             }
         }
         Ok(planned)
@@ -423,9 +486,10 @@ mod tests {
     }
 
     fn copy(draft: &Draft) -> Draft {
-        let Draft { panes, over, unread, splits, gone, .. } = draft;
+        let Draft { panes, over, unread, splits, gone, renaming, .. } = draft;
         let (panes, over, unread) = (panes.clone(), over.clone(), unread.clone());
-        Draft { panes, over, unread, splits: splits.clone(), gone: gone.clone(), writes: vec![] }
+        let (splits, gone, renaming) = (splits.clone(), gone.clone(), renaming.clone());
+        Draft { panes, over, unread, splits, gone, renaming, writes: vec![] }
     }
 
     /// What is there after each single write.
@@ -434,6 +498,7 @@ mod tests {
         let steps = writes.iter().map(|write| {
             match write {
                 Write::Splits(splits) => now.splits = splits.clone(),
+                Write::Renamed(number) => drop(now.renaming.remove(number)),
                 Write::Pane(pane) => {
                     let all = now.panes.iter_mut().chain(&mut now.over);
                     match all.into_iter().find(|one| one.number == pane.number) {
@@ -442,7 +507,7 @@ mod tests {
                     }
                 }
             }
-            now.panes.sort_by(crate::list::compare);
+            now.panes.sort_by(compare);
             copy(&now)
         });
         steps.collect()
@@ -466,13 +531,19 @@ mod tests {
         }
     }
 
+    /// Whether this takes a pane from where it was.
+    fn moves(what: usize) -> bool {
+        (5..=10).contains(&what) || what == 17
+    }
+
     /// Where each window is after a move, all of it, and that its session is settled.
     fn check_places(before: &Draft, now: &Draft, what: usize, number: u32, why: &str) {
         let (first, last) = (seen(before), seen(now));
-        let moved = (5..=10).contains(&what).then_some(number);
+        let moved = moves(what).then_some(number);
         let from = first.iter().find(|window| window.0.contains(&number)).unwrap();
         // One that was a window by itself and joins another leaves its place to the next ones.
-        let leaves = (8..=10).contains(&what) && from.0.len() == 1;
+        let leaves = (8..=10).contains(&what) || what == 17;
+        let leaves = leaves && from.0.len() == 1;
         for (panes, _, session, place) in &first {
             let stays: BTreeSet<_> = panes.iter().copied().filter(|one| Some(*one) != moved).collect();
             if !stays.is_empty() {
@@ -508,7 +579,7 @@ mod tests {
             let mut next = 1;
             for turn in 0..80 {
                 let (before, number, other) = (copy(&now), dice.pane(&now), dice.pane(&now));
-                let what = dice.below(17);
+                let what = dice.below(18);
                 let done = match what {
                     0 | 1 => {
                         let session = ["a", "b"][usize::from(dice.below(4) == 0)];
@@ -529,6 +600,7 @@ mod tests {
                         now.join(number, spot).map(|()| true)
                     }
                     11 => now.exchange(number, other).map(|()| true),
+                    17 => now.alone(number).map(|()| true),
                     12 => {
                         now.arrange(number, |row| {
                             let last = row.len() - 1;
@@ -555,7 +627,7 @@ mod tests {
                         Ok(false)
                     }
                 };
-                now.panes.sort_by(crate::list::compare);
+                now.panes.sort_by(compare);
                 let writes = std::mem::take(&mut now.writes);
                 let Ok(is_move) = done else {
                     now = before; // refused
@@ -581,7 +653,7 @@ mod tests {
                     assert_eq!(all.len(), step.panes.len(), "{}", why());
                     assert_eq!(all.iter().collect::<HashSet<_>>().len(), all.len(), "{}", why());
                     // What stays of each window, when one leaves or comes, has its name and its place.
-                    let moved = (5..=10).contains(&what).then_some(number);
+                    let moved = moves(what).then_some(number);
                     for (panes, name, session, place) in &first {
                         let stays: BTreeSet<_> = panes.iter().copied().filter(|one| Some(*one) != moved).collect();
                         let of = |seen: &Seen| {

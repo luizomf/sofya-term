@@ -46,6 +46,8 @@ pub enum Order {
     Join(u32, Spot),
     /// Makes a shell of a split window a window of its own, the last of its session. The answer has its number.
     Break(u32),
+    /// Makes this one a session of its own.
+    Alone(u32),
     /// These two of a window change places.
     Exchange(u32, u32),
     /// How much of the room is at the left of the line between these two panes, or above it.
@@ -187,6 +189,10 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
             list.break_off(number)?.map_err(io::Error::other)?;
             return Ok(Some(number));
         }
+        Order::Alone(number) => {
+            list.alone(number)?.map_err(io::Error::other)?;
+            return Ok(Some(number));
+        }
         Order::Regrow(number, old, former) => drop(regrow(list, number, old, &former)?),
         Order::Have { app, windows } => list.note_tabs(&app, &windows)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
@@ -315,6 +321,7 @@ mod tests {
                 r#"{"Join":[2,{"of":1,"whole":true,"side":"Up","share":0.25}]}"#,
             ),
             (Order::Break(1), r#"{"Break":1}"#),
+            (Order::Alone(1), r#"{"Alone":1}"#),
             (Order::Exchange(1, 2), r#"{"Exchange":[1,2]}"#),
             (Order::Share(1, 2, 0.25), r#"{"Share":[1,2,0.25]}"#),
             (

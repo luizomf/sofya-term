@@ -406,9 +406,27 @@ impl List {
         if its.any(|pane| pane.damage.is_some() || renaming.is_late(pane)) {
             return Ok(());
         }
-        let count: u64 = String::from_utf8_lossy(&self.renamed()?).parse().unwrap_or(0);
-        fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())?; // before the file goes
+        self.count_renamed()?; // before the file goes
         fs::remove_file(self.panes.join(RENAMING))
+    }
+
+    fn count_renamed(&self) -> io::Result<()> {
+        let count: u64 = String::from_utf8_lossy(&self.renamed()?).parse().unwrap_or(0);
+        fs::write(self.state.join(LOCK), count.wrapping_add(1).to_string())
+    }
+
+    /// The panes of a session whose change of name isn't finished, as when one of them can't be read.
+    pub(crate) fn still_renamed(&self) -> io::Result<HashSet<u32>> {
+        Ok(self.renaming()?.map_or_default(|renaming| renaming.panes.into_iter().collect()))
+    }
+
+    /// Takes a pane out of that, since it goes to another session, which may even have the old name by now. Its file has the
+    /// new one already.
+    pub(crate) fn leave_renaming(&self, number: u32) -> io::Result<()> {
+        let Some(mut renaming) = self.renaming()? else { return Ok(()) };
+        renaming.panes.retain(|pane| *pane != number);
+        self.count_renamed()?;
+        replace(&self.panes.join(RENAMING), &serde_json::to_vec(&renaming)?)
     }
 
     /// Changes some panes, and returns what `change` does. It can't remove any.
