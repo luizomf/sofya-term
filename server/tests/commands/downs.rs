@@ -29,7 +29,8 @@ impl Home {
             thread::sleep(Duration::from_millis(5));
         }
         let still = Duration::from_millis(700); // the server has 3 seconds
-        talk.stream.set_read_timeout(Some(still)).unwrap();
+        // A Mac refuses it on a connection that has ended.
+        assert!(talk.stream.set_read_timeout(Some(still)).is_ok(), "it was sent away at once");
         let since = Instant::now();
         while talk.inbox.fill(&mut talk.stream).is_ok_and(|is_there| {
             assert!(is_there, "it was sent away after {:?}", since.elapsed());
@@ -94,6 +95,9 @@ fn so_does_one_whose_shell_is_in_front_again_as_it_ends() {
 #[test]
 fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
     let home = Home::new("after");
+    // It takes the terminal back, as some do anyway, so it's in front while the kernel clears it away.
+    let slow = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nzshexit() { zselect -t 10 }\n";
+    fs::write(home.folder.join(".zshrc"), slow).unwrap();
     let pane = home.open(&[]);
     let mut talk = home.talk(pane);
     talk.attach(SIZE);
