@@ -177,7 +177,9 @@ fn escaped(path: &Path) -> String {
         out.push_str("$'");
         for character in path.chars() {
             match character {
-                '\\' | '\'' => out.extend(['\\', character]),
+                '\\' => out.push_str("\\\\"),
+                // Never a quote in there: a shell without `$'…'`, such as an older dash, would take it for the end.
+                '\'' => out.push_str("\\047"),
                 character if character.is_control() => {
                     for byte in character.encode_utf8(&mut [0; 4]).bytes() {
                         let _ = write!(out, "\\{byte:03o}"); // writing to a String can't fail
@@ -189,7 +191,7 @@ fn escaped(path: &Path) -> String {
         out.push('\'');
     } else {
         for character in path.chars() {
-            if "\\ ()[]{}<>\"'`!#$&;|*?".contains(character) {
+            if "\\ ()[]{}<>\"'`!#$&;|*?~=^".contains(character) {
                 out.push('\\');
             }
             out.push(character);
@@ -334,6 +336,17 @@ mod tests {
         assert_eq!(escaped(Path::new("/tmp/a-b_c.1/atenção.png")), "/tmp/a-b_c.1/atenção.png");
         assert_eq!(escaped(Path::new("/tmp/my cat's (1).png")), "/tmp/my\\ cat\\'s\\ \\(1\\).png");
         assert_eq!(escaped(Path::new("/tmp/a\nb")), "$'/tmp/a\\012b'");
+    }
+
+    /// dash and other shells without `$'…'` read it as `$` and a text in single quotes, which the first quote ends:
+    /// a name such as `a<line break>';id;#` ran `id` there. And with zsh's `EXTENDED_GLOB`, `^x` is every file but `x`.
+    #[test]
+    fn a_name_ends_no_quote_and_is_no_pattern() {
+        assert_eq!(escaped(Path::new("/t/a\n';id;#")), "$'/t/a\\012\\047;id;#'");
+        assert_eq!(escaped(Path::new("/t/^x ~a =b")), "/t/\\^x\\ \\~a\\ \\=b");
+        let line = escaped(Path::new("/nowhere/^x"));
+        let output = Command::new("/bin/zsh").args(["-o", "extendedglob", "-c", &format!("printf %s {line}")]).output();
+        assert_eq!(String::from_utf8_lossy(&output.expect("a shell").stdout), "/nowhere/^x");
     }
 
     #[test]

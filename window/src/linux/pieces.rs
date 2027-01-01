@@ -47,8 +47,12 @@ fn escaped(path: &str) -> String {
             }
             continue;
         }
+        if has_codes && character == '\'' {
+            out.push_str("\\047"); // never a quote in there: an older dash has no `$'…'`, and would take it for the end
+            continue;
+        }
         let means_something =
-            if has_codes { "\\'".contains(character) } else { "\\ ()[]{}<>\"'`!#$&;|*?\t~=^".contains(character) };
+            if has_codes { character == '\\' } else { "\\ ()[]{}<>\"'`!#$&;|*?\t~=^".contains(character) };
         if means_something {
             out.push('\\');
         }
@@ -72,6 +76,11 @@ mod tests {
         assert_eq!(listed(list), [Piece::File("/a b".into()), Piece::Text("https://a.b/#c".into())]);
         assert_eq!(typed(&listed(list)), "/a\\ b https://a.b/#c");
         assert_eq!(listed("\r\n"), []);
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_has_no_quote_to_end_the_text_early() {
+        assert_eq!(typed(&[Piece::File("/t/a\n';id;#".into())]), "$'/t/a\\012\\047;id;#'");
     }
 
     #[test]
