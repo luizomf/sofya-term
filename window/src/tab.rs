@@ -97,8 +97,6 @@ pub struct Tab {
     pub over: Vec<u32>,
     /// Panes that somebody took from here to another session, so they aren't to end with this tab.
     pub carried: Vec<u32>,
-    /// Whether the last Command W closed one shell of several. While it's still down it closes nothing more.
-    pub closes_one: bool,
     /// When this session came to this tab.
     pub since: Instant,
 }
@@ -129,7 +127,6 @@ impl Tab {
             through: through.clone(),
             over: vec![],
             carried: vec![],
-            closes_one: false,
             since: Instant::now(),
         })
     }

@@ -1179,13 +1179,16 @@ impl TerminalWindow {
         let shortcut =
             shortcut.filter(|one| !matches!(one, Shortcut::Zoom | Shortcut::Go(_)) || self.tab().group().is_split());
         if let Some(shortcut) = shortcut {
-            if shortcut == Shortcut::Close && pressed && !event.repeat {
-                self.tabs[self.current].closes_one = self.tab().group().is_split();
+            let is_split = self.tab().group().is_split();
+            self.spent.take_if(|spent| *spent == event.physical_key && !event.repeat);
+            if shortcut == Shortcut::Close && is_split && pressed {
+                self.spent = Some(event.physical_key);
             }
             // A key held a little too long would send the same file again and again.
             let is_again = match shortcut {
                 Shortcut::Paste => self.view().host().is_some(),
-                Shortcut::Close => self.tab().closes_one, // and end one shell after another
+                // And end one shell after another, the last one too, or those of the tab that comes to the front.
+                Shortcut::Close => is_split || self.spent == Some(event.physical_key),
                 _ => false,
             };
             if pressed && !(event.repeat && is_again) {

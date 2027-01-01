@@ -137,6 +137,23 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     app.until_list("until somebody presses it again", &[1, 2, 3]);
 }
 
+#[test]
+fn a_key_that_closes_a_tab_ends_no_shell_of_the_split_one_that_comes_to_the_front() {
+    let mut app = App::with_two("held-over-two");
+    app.press("17 t", "command");
+    app.until_in("a tab with one", 4);
+    app.until_the_shell_answers();
+    app.say("down 13 w command");
+    app.until_list("it closes", &[1, 2, 3]);
+    until("the split one is in front", || matches!(app.shown(), Some(2 | 3)), || format!("{:?}", app.shown()));
+    thread::sleep(Duration::from_millis(300)); // a keyboard waits before it repeats
+    app.say("again 13 w command then again 13 w command then up 13 w command");
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    until_drawn(&app.list, "nothing of it", &["(2 | 3)", "1"]);
+    app.press("13 w", "command");
+    until("a new press closes one", || drawn(&app.list).len() == 3, || format!("{:?}", drawn(&app.list)));
+}
+
 /// There it would take the keys of whoever types.
 #[test]
 fn a_split_by_a_script_leaves_the_keyboard_where_it_was_and_one_that_a_person_types_takes_it() {
