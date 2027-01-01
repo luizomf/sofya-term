@@ -104,7 +104,8 @@ impl<'a> Windows<'a> {
     }
 
     /// The same for a place in this window, whose own place is certain.
-    pub(crate) fn doubt_in(&self, window: &Window<'_>, target: &str) -> Option<String> {
+    #[must_use]
+    pub fn doubt_in(&self, window: &Window<'_>, target: &str) -> Option<String> {
         let is_sure = self.damage.is_none() && !self.torn.contains(&window.first.number);
         if is_sure { None } else { self.doubt(target) }
     }

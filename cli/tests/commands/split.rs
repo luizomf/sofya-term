@@ -80,6 +80,8 @@ fn only_the_shell_that_is_named_ends_or_sleeps_and_the_others_stay_together() {
     home.run(&["sleep-window", "-t", &two]).unwrap();
     let line = |pane: &str| home.run(&["display", "-p", "-t", pane, "#{window_index}.#{pane_index} #{window_asleep}"]);
     assert_eq!([line(&two), line(&three)], [Ok("2.1 0".into()), Ok("2.2 0".into())], "one of its shells goes on");
+    let own = |pane: &str| home.run(&["display", "-p", "-t", pane, "#{pane_asleep}"]);
+    assert_eq!([own(&two), own(&three)], [Ok("1".into()), Ok("0".into())]);
     // With no -t it's the one where it was typed.
     let number = three.trim_start_matches('%').parse().ok();
     home.run_in(number, &["kill-window"]).unwrap();

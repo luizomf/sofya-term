@@ -568,14 +568,17 @@ fn window<'b, 'a>(
 /// another all the time, so this never takes the one where they are.
 fn pane<'a>(list: &List, windows: &Windows<'a>, given: &Given) -> Result<&'a Pane, Failure> {
     let found = window(list, windows, given, 't')?;
+    let address = windows.address(found.window);
     found.pane.ok_or_else(|| {
+        if let Some(why) = windows.doubt_in(found.window, &address) {
+            return Failure::Other(why);
+        }
         let runs = |pane: &Pane| {
             let status = list.status_within(pane.number, NAMING).ok().flatten();
             let program = status.and_then(|status| status.programs.first().cloned());
             format!("%{} {}", pane.number, program.unwrap_or_else(|| pane.wakes_with()))
         };
         let all: Vec<_> = found.window.panes().map(runs).collect();
-        let address = windows.address(found.window);
         Failure::Other(readable(&format!("{address} is {} shells, say which one: {}", all.len(), all.join(", "))))
     })
 }

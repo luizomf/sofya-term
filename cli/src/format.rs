@@ -21,7 +21,7 @@ struct Window<'a> {
 /// What each name stands for. Yes and no are 1 and 0, as in tmux.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 19] = [
+const VALUES: [(&str, Value); 21] = [
     ("session_name", |window| window.pane.session.clone()),
     ("session_windows", |window| window.windows.session(&window.pane.session).count().to_string()),
     ("session_attached", |window| {
@@ -47,6 +47,11 @@ const VALUES: [(&str, Value); 19] = [
     ("window_panes", |window| window.others().count().to_string()),
     ("pane_index", |window| window.whole.map_or(1, |whole| whole.index(window.pane)).to_string()),
     ("pane_active", |window| flag(window.whole.is_none_or(|whole| whole.current().number == window.pane.number))),
+    ("pane_activity", |window| {
+        let printed = window.list.printed(window.pane.number).ok().flatten();
+        printed.map_or_default(|printed| (printed / 1000).to_string())
+    }),
+    ("pane_asleep", |window| flag(!matches!(window.list.process(window.pane.number), Ok(Some(_))))),
     ("pane_pid", |window| window.of_status(|status| status.shell.map(|shell| shell.to_string()))),
     ("pane_tty", |window| {
         window.of_status(|status| Some(sofya_kernel::terminal(status.shell?)?.display().to_string()))

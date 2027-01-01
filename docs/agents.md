@@ -259,7 +259,7 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 - `sofya list-windows -a` lists every window: where it is, its id, whether it's awake, its program and its folder. `-F '…'` takes tmux's names:
   `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
   `window_name`, `window_active`, `window_activity`, `window_panes`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
-  `pane_current_path`, `pane_title`, and two of ours, `pane_status` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
+  `pane_current_path`, `pane_title`, and four of ours, `pane_status`, `pane_asleep`, `pane_activity` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
   conditions don't.
-- `window_activity` is when the window last printed something, in seconds since 1970. Silence may only be a pause.
+- `pane_activity` is when the shell last printed something, in seconds since 1970. Silence may only be a pause.
 - `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.

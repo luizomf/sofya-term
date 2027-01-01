@@ -131,12 +131,6 @@ pub struct Found<'b, 'a> {
     pub pane: Option<&'a Pane>,
 }
 
-impl<'b, 'a> Found<'b, 'a> {
-    fn window(window: &'b Window<'a>) -> Self {
-        Self { window, pane: (!window.is_split()).then(|| window.first()) }
-    }
-}
-
 /// `notes:2.1` is the first pane of `notes:2`. A script made for tmux may count from 0, and that is only taken where no
 /// other can be meant.
 fn split_target(target: &str) -> Option<(&str, usize)> {
@@ -209,13 +203,19 @@ impl<'a> Windows<'a> {
         let (name, window) = target.split_once(':').unwrap_or((target, ""));
         let current = self.current(name).filter(|_| !name.is_empty());
         let current = current.ok_or_else(|| self.no_session(name, window))?;
-        if window.is_empty() { Ok(Found::window(current)) } else { self.find_in(name, window, target) }
+        if window.is_empty() { Ok(self.found(current)) } else { self.find_in(name, window, target) }
+    }
+
+    /// A window with one pane names that, unless it may have another that can't be read.
+    fn found<'b>(&self, window: &'b Window<'a>) -> Found<'b, 'a> {
+        let is_one = !window.is_split() && self.doubt_in(window, "").is_none();
+        Found { window, pane: is_one.then(|| window.first()) }
     }
 
     /// The window of a session that is called or stands so, or a pane of it.
     fn find_in<'b>(&'b self, name: &str, window: &str, target: &str) -> Result<Found<'b, 'a>, String> {
         if let Some(found) = self.find_window(name, window, target)? {
-            return Ok(Found::window(found));
+            return Ok(self.found(found));
         }
         if let Some((window, pane)) = split_target(window).filter(|(window, _)| !window.is_empty())
             && let Some(found) = self.find_window(name, window, target)?
@@ -268,7 +268,7 @@ impl<'a> Windows<'a> {
         let place = if is_back { from.checked_sub(steps) } else { from.checked_add(steps) };
         let found = place.and_then(|place| self.session(own.session()).nth(place.checked_sub(1)?));
         let found = found.ok_or_else(|| format!("{} has no window at {target}", self.address(own)));
-        Some(self.doubt(target).map_or(Ok(()), Err).and(found).map(Found::window))
+        Some(self.doubt(target).map_or(Ok(()), Err).and(found).map(|found| self.found(found)))
     }
 
     /// Why there's no such session. If a window has this name, it says where, for somebody who left out the session.
@@ -426,6 +426,9 @@ mod tests {
             serde_json::from_str(r#"{"windows":[{"shape":{"across":0.5,"first":2,"second":1}}]}"#).unwrap();
         let windows = Windows::of(&named, &splits);
         assert!(windows.find("a:x.1", None).is_err(), "unless it's the other one of that window");
+        for target in ["a", "a:x"] {
+            assert!(windows.find(target, None).unwrap().pane.is_none(), "{target} isn't known to be one shell");
+        }
         // The number of a window here must never lead to a window of another session.
         let panes =
             [pane(1, "a"), pane(4, "2"), Pane { damage: Some(Damage::Broken("half of it".into())), ..pane(5, "") }];

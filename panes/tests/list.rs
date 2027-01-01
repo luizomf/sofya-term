@@ -15,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sofya_panes::{Damage, List, Pane, Side, Splits, Spot, Windows, current, index, listen, session, sessions};
+use sofya_panes::{
+    Conversation, Damage, List, Pane, Side, Splits, Spot, Windows, current, index, listen, session, sessions,
+};
 
 /// Tells a process of these tests that it's one of many, and what to do.
 const ROLE: &str = "SOFYA_TEST_ROLE";
@@ -852,4 +854,21 @@ fn a_pane_that_cannot_be_read_is_not_said_to_be_gone_and_stays_in_its_window() {
     assert!(list.swap(one, two).unwrap());
     fs::write(&file, before).unwrap();
     assert_eq!(now(&list), [vec![two], vec![one, three, new]]);
+}
+
+#[test]
+fn a_new_shell_has_nothing_of_the_one_that_it_was_copied_from() {
+    let home = Home::new("copy");
+    let list = home.list();
+    let one = add(&list, "a").number;
+    let conversation = Some(Conversation::default());
+    let old = |pane: &mut Pane| {
+        (pane.covered, pane.way, pane.visited, pane.ended) = (true, true, 9, Some(1));
+        pane.conversation.clone_from(&conversation);
+    };
+    assert!(list.edit(one, old).unwrap());
+    let new = list.split(beside(one), Clone::clone).unwrap().unwrap();
+    let Pane { covered, way, holder, visited, ended, conversation: its, .. } = pane(&list, new.number);
+    assert_eq!((covered, way, holder, visited, ended, its), (false, false, None, 0, None, None));
+    assert_eq!(pane(&list, one).conversation, conversation, "and that one keeps its own");
 }
