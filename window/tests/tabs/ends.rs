@@ -24,22 +24,52 @@ fn open(name: &str) -> (App, String) {
     (app, first)
 }
 
-#[test]
-fn quitting_waits_for_no_shell_that_is_still_starting() {
-    let (mut app, first) = open("hurry");
-    start_slowly(&app, 45);
+fn what_it_does(app: &App) -> String {
+    let mut sample = Command::new("/usr/bin/sample");
+    sample.arg(app.process.id().to_string()).args(["1", "-mayDie", "-file", "/dev/stdout"]);
+    String::from_utf8_lossy(&sofya_kernel::output(&mut sample).unwrap().stdout).into_owned()
+}
+
+/// Closes a tab whose shell is still starting, and quits. The shell counts as new for all that time, or an app that waits
+/// for it would leave as soon as it doesn't, which is no later than one that waits for nothing on a slow machine. This
+/// way it leaves ten seconds after the tab was closed.
+fn quit_while_one_starts(name: &str, leave: bool) -> App {
+    const WAITS: Duration = Duration::from_secs(7);
+    let (mut app, first) = open(name);
+    start_slowly(&app, 200);
     app.open_tab();
     app.until("another", &[&first, &format!("{first}-2")], 2);
     app.close_tab();
     app.until_panes("closed", &[1]);
+    if leave {
+        fs::write(app.folder.join("leave"), "").unwrap();
+    }
+    let socket = app.list.place(2).socket;
     let start = Instant::now();
-    app.quit();
-    assert!(start.elapsed() < Duration::from_millis(1500), "{:?}", start.elapsed());
+    app.say("quit");
+    while app.process.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < WAITS, "it's still there: {}", what_it_does(&app));
+        // The socket is gone once the shell has ended.
+        sofya_kernel::output(Command::new("/usr/bin/touch").arg("-c").arg(&socket)).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
     let asked = fs::read_to_string(app.folder.join("asked")).unwrap();
     assert_eq!(asked, "Quit Sofya with 2 shells open?", "it's asked about, as any that has no tab");
+    app
+}
+
+#[test]
+fn quitting_waits_for_no_shell_that_is_still_starting() {
+    let app = quit_while_one_starts("hurry", false);
     // It sleeps as the others do, or it's gone if the app quit before anybody saw its shell. Which one it is depends on
     // a few milliseconds, and nothing is lost.
     assert!(app.list().contains(&1) && app.servers().iter().all(Option::is_none), "{:?}", app.servers());
+}
+
+#[test]
+fn quitting_leaves_a_shell_that_is_still_starting_if_its_user_says_so() {
+    let app = quit_while_one_starts("hurry-left", true);
+    assert!(app.list() == [1, 2] && app.servers().iter().all(Option::is_some), "{:?}", app.servers());
 }
 
 #[test]
