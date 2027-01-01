@@ -37,6 +37,8 @@ pub const NAME: &str = "Sofya";
 /// Programs with windows of their own, or that lead to a machine where one may run. `sofya` isn't here since it takes
 /// no keys: a command of it is over before a server could tell, and Control B is then for the tab that it changed.
 const WITH_THEIR_OWN: [&str; 6] = ["tmux", "ssh", "mosh", "mosh-client", "screen", "zellij"];
+/// Those of them that lead to another machine.
+const LEADING: [&str; 3] = ["ssh", "mosh", "mosh-client"];
 
 struct There {
     host: String,
@@ -661,6 +663,7 @@ impl View {
         Target {
             id: self.pane.number.into(),
             text: self.label(),
+            known: String::new(),
             state: self.state(),
             asleep: !self.is_awake() && !self.is_owed(),
         }
@@ -679,13 +682,32 @@ impl View {
         self.program().map_or_else(|| self.pane.wakes_with(), readable)
     }
 
+    /// The program in front that leads to another machine, as much as Sofya knows of it: `ssh cave` with the host that an
+    /// `ssh` was started with, or only its name, also for a mosh and for one that something else started.
+    pub fn way_out(&self) -> Option<String> {
+        if self.goes_to().is_some() {
+            return Some(self.what_runs());
+        }
+        let programs = &self.status.as_ref()?.programs;
+        programs.iter().find(|program| LEADING.contains(&program.as_str())).cloned()
+    }
+
     /// What to call it when neither it nor its session has a name. For an ssh the folder isn't used, since its user
     /// isn't there.
     pub fn place(&self) -> String {
+        format!("{}{}", self.spot(), self.host().map_or_default(|host| format!(" · {host}")))
+    }
+
+    /// The same without its machine.
+    pub fn spot(&self) -> String {
         let folder =
             self.folder().filter(|_| self.goes_to().is_none()).map(|folder| format!(" · {}", last_name(&folder)));
-        let host = self.host().map(|host| format!(" · {host}"));
-        format!("{}{}{}", self.label(), folder.unwrap_or_default(), host.unwrap_or_default())
+        format!("{}{}", self.label(), folder.unwrap_or_default())
+    }
+
+    #[cfg(test)]
+    pub fn be_on(&mut self, host: &str) {
+        self.there = Some(There { host: host.into(), awake: true });
     }
 
     #[cfg(test)]

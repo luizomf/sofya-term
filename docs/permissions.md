@@ -171,10 +171,18 @@ what `sofya` prints, so its word alone gets it nothing. Sofya goes there when yo
 before by the same `ssh`.
 
 - **An `ssh` that you only logged in by stays an `ssh`.** That machine sees what you type and paste, as in any terminal, and no more.
+  Its title can be in the name of the tab, and is whatever that machine says. Sofya knows less of it than of a tab of its own, and the name
+  ends with no more than that: `· ssh cave`, with the host that you gave to that `ssh`, or only `· ssh` or `· mosh-client` when it can't
+  tell where that goes. Inside a tmux or a screen of this computer it sees no `ssh` at all, and the name ends with this computer.
 - **A machine where a tab went once is trusted from then on.** If somebody takes it over, your next `ssh` to it can become its tab without
   you typing `sofya`. Then what you paste or drop there goes there, and Sofya connects to it at each start while it has a tab. The tab says
   which machine it's of, by the name that you typed. One that you went to from there is `box via cave`: that it's `box` is only
   what `cave` says.
+- **Where a tab is comes last in its name, and only Sofya writes it.** The name of a session, a title, a program and a folder come from
+  that machine or from a program, and they may read like the name of a machine. So they never end the name of a tab of another machine,
+  nor a title that of any tab: `· cave` comes after them, and when the name doesn't fit they're cut and it isn't. With so many tabs that `· box via cave` has no room
+  by itself, its end stays. The system draws the title of the window and cuts it as it likes, so that one has only the first 48
+  characters of what was said.
 - **One machine can't pass for another that Sofya knows.** Each has a number of its own, which isn't secret, so Sofya goes by its own way to
   a machine that it knows, and believes a new name only with the key that `ssh` took from it. **It can't check that key** with an OpenSSH older than
   8.5, where your `~/.ssh/config` has a `KnownHostsCommand` for that host, or for a machine that it only reached through another. There, a

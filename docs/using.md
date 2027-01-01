@@ -362,6 +362,10 @@ drops, when you quit, and when your laptop sleeps. Its windows are in your panel
 prompt of that `ssh`, which its tab and the panel call `ssh studio`. If you go on from `studio` to `box` and type `sofya` there, that
 one is `box via studio`.
 
+The name of such a tab always ends in `· studio`, and when it doesn't fit, what comes before is cut. A tmux, a screen or an `ssh` in a
+tab puts its title there: after the title of an `ssh` comes `· ssh studio`, and after any other the name of the computer. What is before
+that last part is [whatever a program said](permissions.md#a-tab-of-another-machine).
+
 `sofya --host studio` opens such a tab from here. Both ways use your own `ssh` and `~/.ssh/config`. They need an
 ssh key, since nobody would see the question for a password, and Sofya opens no port on that machine.
 

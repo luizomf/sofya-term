@@ -118,7 +118,8 @@ impl Row {
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
-            let title = labels.center(&target.text, [left + bell, right - bell], baseline, letters);
+            let room = [left + bell, right - bell];
+            let title = labels.center_with(&target.text, &target.known, room, baseline, letters);
             if let Some(state) = target.state {
                 // Right before the title.
                 let start = title.first().map_or(left + bell, |letter| f64::from(letter.at[0]));

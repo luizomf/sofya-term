@@ -19,6 +19,8 @@ pub struct Target {
     /// Never used again.
     pub id: u64,
     pub text: String,
+    /// What Sofya knows of where a tab is, such as ` · machine`. It's written after the text and is never what gets cut.
+    pub known: String,
     /// Nothing moves when only this changes.
     pub state: Option<State>,
     pub asleep: bool,
