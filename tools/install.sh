@@ -22,6 +22,11 @@ fetch() {
   fail "The download didn't get to the end. Is the network there? Then try again."
 }
 
+# The copy before the one that stays, which open shells may run from
+put_back() {
+  [ ! -e "$new/older" ] || mv "$new/older" $before || true
+}
+
 # All of it in a function, called in the last line: a script that came cut in half does nothing.
 main() {
   [ "$(uname -s)" = Darwin ] || fail "This is for a Mac. For Linux there are packages: $repository/blob/main/docs/install.md#on-linux"
@@ -34,7 +39,7 @@ main() {
   [ -w /Applications ] || fail "You may not write in /Applications. Try from the account of an administrator of this Mac."
 
   new=$(mktemp -d)
-  trap 'rm -rf "$new"' EXIT
+  trap 'rm -rf "$new" || true' EXIT
   fetch -sS -o "$new/SHA256SUMS" "$from/SHA256SUMS"
   echo "Downloading Sofya"
   fetch --progress-bar -o "$new/$file" "$from/$file"
@@ -53,13 +58,23 @@ main() {
   had=
   if [ -e $app ] || [ -L $app ]; then
     had=yes
-    rm -rf $before || fail "An old copy couldn't be deleted: $before. Does it belong to another user of this Mac?"
-    mv $app $before || fail "The one in $app couldn't be moved out of the way, and is still there."
+    # It only goes, with the temporary folder, once the new one is there.
+    [ ! -e $before ] || mv $before "$new/older" ||
+      fail "An old copy couldn't be moved: $before. Does it belong to another user of this Mac?"
+    mv $app $before || {
+      put_back
+      fail "The one in $app couldn't be moved out of the way, and is still there."
+    }
   fi
   mv "$new/Sofya.app" $app || {
     rm -rf $app || true
-    [ -z "$had" ] || mv $before $app
-    fail "It couldn't be put in /Applications. Is the disk full?"
+    [ -n "$had" ] || fail "It couldn't be put in /Applications. Is the disk full?"
+    # If a part of the new one is still there, this would move the old one into it.
+    if [ -e $app ] || ! mv $before $app; then
+      fail "It couldn't be put in /Applications, and the one you had is in $before. To have it back: rm -rf $app && mv $before $app"
+    fi
+    put_back
+    fail "It couldn't be put in /Applications, and the one you had is still there. Is the disk full?"
   }
 
   if [ -n "$had" ]; then
