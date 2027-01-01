@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,7 +30,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501 | any other program |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -174,6 +174,15 @@ Enter:
   `--secret-env-vars` and `--sandbox`. **With any other option that it reports there's no line,**
   such as `--add-dir`. `copilot --resume` has the conversation then.
 - It leaves out the model of `--model`, and `--plan`, which the conversation itself remembers.
+
+### Kimi Code
+
+It says how it's doing by itself, and there's nothing to set up. <a id="kimi-code-where-you-left-it"></a>**After a restart** its way back is typed too,
+as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `kimi -r` and the id of what was open.
+
+- The conversation itself remembers its mode, so one that you began with `--plan`, `--yolo` or `--auto` goes on in that.
+- **Its other options aren't in the line, and Sofya can't know that they were there:** Kimi Code neither reports `--skills-dir`, `--add-dir` and the like
+  nor shows them in its process. If you need them, type them again before your Enter.
 
 ### Any other agent
 

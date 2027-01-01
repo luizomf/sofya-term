@@ -7,7 +7,7 @@ previous= option=
 for word; do
   case $previous in --session | resume) id=$word ;; esac
   case $word in
-    --resume=*) id=${word#*=} ;;
+    --resume=* | session_*) id=${word#*[=_]} ;;
     --no-daemon | --deny-tool=* | --add-dir=*) option=$word ;;
   esac
   previous=$word
@@ -71,6 +71,7 @@ while read -r line; do
     *)
       case ${0##*/} in
         copilot) set -- copilot --resume="$id" ${option:+"$option"} ;;
+        kimi) set -- kimi -r "session_$id" ;;
         crush) set -- "$0" --session "$id" ;;
         codex) set -- "$0" ${option:+"$option"} resume "$id" ;;
         *) set -- pi --session "$id" -t read,grep --no-extensions ;;

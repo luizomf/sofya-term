@@ -114,7 +114,7 @@ In `~/.local/state/sofya`, where only you can enter:
 **What you type at a prompt and what programs print is never written there.** It's in memory, and goes with the shell.
 
 Before you press Enter on the line that brings an agent back, look at it: a sandbox or a variable that limited it from outside isn't in it,
-and neither is [an option that Pi keeps to itself](agents.md#pi-where-you-left-it).
+and neither is an option that [Pi](agents.md#pi-where-you-left-it) or [Kimi Code](agents.md#kimi-code-where-you-left-it) keeps to itself.
 
 ## What goes out
 

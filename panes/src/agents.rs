@@ -6,6 +6,7 @@ mod codex;
 mod copilot;
 mod crush;
 mod grok;
+mod kimi;
 mod pi;
 mod qwen;
 
@@ -19,8 +20,8 @@ use std::{
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 7] =
-    [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX, &copilot::COPILOT];
+pub const AGENTS: [&Agent; 8] =
+    [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX, &copilot::COPILOT, &kimi::KIMI];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.

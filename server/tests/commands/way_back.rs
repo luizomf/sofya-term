@@ -287,6 +287,7 @@ fn each_of_the_others_says_it_in_its_own_words() {
         ("crush", "crush", Some("crush --session ID")),
         ("crush-yolo", "crush --yolo", Some("crush --session ID")),
         ("crush-normal", "crush --normal", None),
+        ("kimi", "kimi", Some("kimi -r session_ID")),
         ("copilot", "copilot", Some("copilot --resume=ID")),
         (
             "copilot-rules",

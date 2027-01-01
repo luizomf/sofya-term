@@ -444,6 +444,16 @@ mod tests {
     }
 
     #[test]
+    fn what_all_ids_begin_with_is_no_part_of_them() {
+        assert_eq!(reported(&format!("kimi -r session_{ID}")), Some(format!("kimi -r session_{ID}")));
+        for command in
+            ["kimi -r".into(), "kimi -r session_".into(), format!("kimi -r {ID}"), format!("kimi session_{ID}")]
+        {
+            assert_eq!(reported(&command), None, "{command}");
+        }
+    }
+
+    #[test]
     fn some_name_their_program_by_its_path() {
         let crush = Agent::called("crush").unwrap();
         for (program, is_it) in [
