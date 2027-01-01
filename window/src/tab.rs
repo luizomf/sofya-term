@@ -187,6 +187,11 @@ impl Tab {
     }
 
     /// The window that shows.
+    /// Whether other shells show beside this one.
+    pub fn has_beside(&self, pane: u32) -> bool {
+        self.groups.iter().any(|group| group.has(pane) && group.is_split())
+    }
+
     pub fn group(&self) -> &Group {
         &self.groups[self.front]
     }

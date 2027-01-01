@@ -171,9 +171,11 @@ impl App {
     /// Has the tab where it was typed show this pane, unless another tab has it already.
     pub(super) fn turn(&mut self, events: &ActiveEventLoop, pane: Option<u32>, asker: &Asker) -> Outcome<()> {
         let pane = pane.ok_or("nothing began there")?;
-        let tab = self.tabs().find(|tab| tab.has(asker.from)).map(|tab| tab.id);
-        let arrival = self.arrival_for(asker);
-        self.bring(events, pane, Spot { from: Some(asker.from), new_tab: false }, arrival)?;
+        let from = self.tabs().find(|tab| tab.has(asker.from));
+        // The shells beside that ssh stay in sight.
+        let new_tab = asker.by_ssh && from.is_some_and(|tab| tab.has_beside(asker.from));
+        let (tab, arrival) = (from.map(|tab| tab.id), self.arrival_for(asker));
+        self.bring(events, pane, Spot { from: Some(asker.from), new_tab }, arrival)?;
         let mut tabs = self.windows.iter_mut().flat_map(TerminalWindow::tabs_mut);
         let turned = tabs.find(|one| Some(one.id) == tab && one.has(pane) && !one.has(asker.from));
         if let Some(turned) = turned.filter(|_| asker.by_ssh) {

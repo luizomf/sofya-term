@@ -4,6 +4,7 @@ use sofya_panes::{Side, Spot};
 
 use super::{
     calls::let_go,
+    come::begin,
     far::{far, until},
     *,
 };
@@ -212,6 +213,25 @@ fn a_tab_with_two_shells_that_nobody_named_is_all_there_after_the_app_quits() {
         app.until("where it was", &[&own], front);
         app.say(&format!("prefix {RIGHT}"));
     }
+}
+
+/// The shells beside the ssh stay in sight, so it isn't the tab that goes on to the other machine.
+#[test]
+fn sofya_in_an_ssh_beside_another_shell_opens_a_tab_of_that_machine() {
+    let (mut app, machines, here, _) = begin("come-beside", &["box"]);
+    let (there, whole) = (&machines[0], app.columns());
+    app.split(1, Side::Right);
+    until("they come together", || app.columns() < whole, String::new);
+    app.ssh("box", &there.home());
+    app.say("text sofya");
+    app.until_tabs("a tab of its own", &[&here, &App::there(1, "home")]);
+    there.until_awake("a new window", &[1]);
+    assert_eq!(app.place(), there.home());
+    assert_eq!(app.seen(), [[1, 2], [1, 2]], "none is out of sight");
+    app.press("18 1", "command");
+    app.until_panes("the first tab", &[1, far(1, 1)]);
+    assert_eq!(app.place(), there.home(), "where the ssh goes on");
+    assert!(app.columns() < whole);
 }
 
 /// On the window the key is for all its shells, and the question says how many those are.
