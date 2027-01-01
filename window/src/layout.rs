@@ -149,6 +149,12 @@ impl Layout {
         slice::from_ref(&self.front).iter().chain(&self.beside)
     }
 
+    /// The blocks with their panes, and whether each has the keyboard: the one in front, if the terminals have it.
+    pub fn lit_blocks(&self, has_keyboard: bool) -> impl Iterator<Item = (u32, [i32; 4], bool)> {
+        let front = self.front.pane;
+        self.places().filter_map(move |place| Some((place.pane, place.block?, has_keyboard && place.pane == front)))
+    }
+
     /// Where this pane is, or the one in front if this doesn't show.
     pub fn place(&self, pane: u32) -> &Place {
         self.beside.iter().find(|place| place.pane == pane).unwrap_or(&self.front)
@@ -518,6 +524,18 @@ mod tests {
         let small = Given { size: [60, 60], ..given(13.0, 2.0) };
         let layout = Layout::new(&Given { shape: &shape, is_split: true, ..small });
         assert!(layout.lines().iter().all(|line| line.share([30.0; 2]).is_none()), "there's nothing to give");
+    }
+
+    #[test]
+    fn only_the_block_in_front_is_lit_while_the_terminals_have_the_keyboard() {
+        let layout = Layout::new(&Given { shape: &three([0.5, 0.5]), is_split: true, front: 2, ..given(13.0, 2.0) });
+        let lit = |has_keyboard| {
+            let lit = layout.lit_blocks(has_keyboard).filter(|(.., lit)| *lit);
+            lit.map(|(pane, area, _)| (pane, Some(area))).collect::<Vec<_>>()
+        };
+        assert_eq!(layout.lit_blocks(true).count(), 3);
+        assert_eq!(lit(true), [(2, layout.place(2).block)]);
+        assert_eq!(lit(false), []);
     }
 
     #[test]

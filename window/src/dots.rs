@@ -2,7 +2,7 @@
 //! terminals has its own, in blue where the keyboard is. They go yellow when somebody needs the user there. Where one
 //! terminal has all the room, a number beside them counts those that it hides.
 
-use sofya_wire::Rgb;
+use sofya_wire::{Colors, Rgb};
 
 use crate::{
     label::{Cut, Labels},
@@ -10,6 +10,7 @@ use crate::{
     row::{self, whole},
     settings,
     signs::State,
+    theme::readable,
 };
 
 /// The size of a dot, and from one to the next.
@@ -26,6 +27,8 @@ const LINE: [f32; 2] = [1.0, 13.0];
 const REST: f32 = 0.7;
 const ABOVE: f32 = 1.0;
 const COUNT: f32 = 0.5;
+/// The least contrast of the blue ones to the background.
+const STANDS_OUT: f32 = 4.5;
 
 /// What the dots of a terminal say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,8 +65,7 @@ impl Look {
         }
         let middle = left + width / 2;
         let at = [middle, top + long(DROP)].map(|at| i16::try_from(at).unwrap_or(i16::MAX));
-        // As the name of the window in front, in the row below.
-        let own = if lit && !said.calls { settings::now().theme.colors.palette[4] } else { color(said.calls, REST) };
+        let own = if lit && !said.calls { here(&settings::now().theme.colors) } else { color(said.calls, REST) };
         let mut marks = dots(at, self.scale, own).to_vec();
         if said.hides > 0 {
             let [start, line] = [middle + long(ASIDE), top + long(LINE[0])];
@@ -88,6 +90,11 @@ pub fn of_window(at: [i16; 2], scale: f32, calls: bool, is_above: bool) -> [Mark
 /// The pixels of a dot's parts on this screen: 1 or 2 for each.
 pub fn step(scale: f32) -> i16 {
     if scale < 1.5 { 1 } else { 2 }
+}
+
+/// The blue of the name of the window in front, in the row below. Lighter in a theme where it would hardly be seen.
+fn here(colors: &Colors) -> Rgb {
+    readable(colors.palette[4], colors.foreground, colors.background, STANDS_OUT)
 }
 
 fn color(calls: bool, rest: f32) -> Rgb {
@@ -159,5 +166,9 @@ mod tests {
         assert!(lit[..6].iter().all(|is_blue| *is_blue), "the three dots");
         assert!(lit.len() > 6 && lit[6..].iter().all(|is_blue| !is_blue), "the number is about the others");
         assert!(!blues(Said { calls: true, ..said }, true)[0], "one that needs them comes first");
+        let mut colors = settings::now().theme.colors.clone();
+        assert_eq!(here(&colors), blue);
+        colors.palette[4] = [0, 0, 238];
+        assert!(here(&colors)[0] > 80, "a dark one is lighter here: {:?}", here(&colors));
     }
 }

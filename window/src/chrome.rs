@@ -826,11 +826,8 @@ impl Chrome {
                 }
             }
             marks.extend(header); // below the border, whose corners are round
-            let layout = self.layout.clone();
-            for place in layout.places() {
-                let Some(area) = place.block else { continue };
-                let edge = block::edge(self.lit && place.pane == layout.front().pane);
-                marks.extend(self.block_look().border(area, edge));
+            for (_, area, lit) in self.layout.clone().lit_blocks(self.lit) {
+                marks.extend(self.block_look().border(area, block::edge(lit)));
             }
             marks.extend(self.dots_of_terminals());
             marks.extend(self.line_marks());
@@ -874,10 +871,9 @@ impl Chrome {
         let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
         let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
         let dots = self.dots.iter().filter(|(pane, _)| Some(*pane) != headed); // the header is in their place
-        let said = |place: &Place| dots.clone().find(|(pane, _)| *pane == place.pane).map(|(_, said)| *said);
-        let keyboard = self.layout.front().pane;
-        let places = self.layout.places().filter_map(|place| Some((place.block?, said(place)?, place.pane)));
-        places.flat_map(|(area, said, pane)| look.marks(area, said, self.lit && pane == keyboard)).collect()
+        let said = |its: u32| dots.clone().find(|(pane, _)| *pane == its).map(|(_, said)| *said);
+        let blocks = self.layout.lit_blocks(self.lit).filter_map(|(pane, area, lit)| Some((area, said(pane)?, lit)));
+        blocks.flat_map(|(area, said, lit)| look.marks(area, said, lit)).collect()
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]
