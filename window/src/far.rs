@@ -956,7 +956,9 @@ impl Machine {
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
-        let asked = mem::take(&mut window.asked);
+        // A question of a number above its own would be of a window of another machine.
+        let mut asked = mem::take(&mut window.asked);
+        asked.retain(|question| question.pane < 1 << SHIFT);
         match window.details.take() {
             Some(details) => self.details.insert(window.number, (details, reports, doing, past, asked)),
             None => self.details.remove(&window.number),
@@ -1242,6 +1244,18 @@ mod tests {
         };
         assert_eq!((by(&["box", "true"]), by(&["box", "mask"])), (Ok(4), Ok(3)), "the one of that name");
         assert!(by(&["box", "third"]).is_err(), "nobody knows which");
+    }
+
+    /// A machine says that its agent was told of a question, by a number that would be of a window of another machine.
+    #[test]
+    fn no_machine_names_the_question_of_a_window_of_another() {
+        let mut machine = Machine { slot: 1, ..Machine::default() };
+        let details = r#""details":{"at_prompt":false,"activity":"Working"}"#;
+        let asked = format!(r#""asked":[{{"pane":{},"told":5}},{{"pane":9,"told":5}}]"#, 2 << SHIFT | 5);
+        let said = window(7, 1, "/").replacen(r#""status":null"#, &format!(r#""status":null,{details},{asked}"#), 1);
+        machine.hear(&news(&[said], &[]), true);
+        let asked: Vec<_> = machine.all_details().flat_map(|(_, does)| does.unwrap().4).map(|one| one.pane).collect();
+        assert_eq!(asked, [Far::pane(1, 9)], "the other one is the window 5 of the machine 3: {asked:?}");
     }
 
     #[test]
