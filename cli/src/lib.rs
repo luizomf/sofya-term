@@ -1001,7 +1001,7 @@ fn has_session(list: &List, arguments: &[OsString]) -> Done {
     // Whoever asks this makes the session if there's none. A tab that nobody named would give its name up to that new
     // session, so it doesn't count.
     let name = given.text('t').ok().flatten().and_then(|target| only_session(target, false));
-    if name == Some(&found.session) && gives_way(&panes, &found.session) {
+    if name == Some(&found.session) && gives_way(&windows, &found.session) {
         return Err(
             format!("there's no session {0}: %{1} is a tab that nobody named", found.session, found.number).into()
         );

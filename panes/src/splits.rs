@@ -36,7 +36,7 @@ const DEEPEST: usize = 64;
 const LEAST: f64 = 0.02;
 
 /// Where something new goes beside what is there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     Left,
     Right,
@@ -45,7 +45,7 @@ pub enum Side {
 }
 
 /// The place for a pane that comes into a window.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spot {
     /// The pane that it goes beside.
     pub of: u32,

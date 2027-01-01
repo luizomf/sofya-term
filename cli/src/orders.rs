@@ -13,12 +13,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sofya_panes::{List, Pane, free_session, name_after, text};
+use sofya_panes::{Closings, List, Pane, Spot, free_session, name_after, text};
 
 use crate::come::receive;
 
 /// Windows go by their number, whatever their session is called by then.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Order {
     /// Does nothing: it only asks whether somebody still answers.
     Answer,
@@ -35,6 +35,15 @@ pub enum Order {
     Close(u32),
     /// The same for a window that the tab showed earlier. One that sleeps stays: its user may want it later.
     LetGo(u32),
+    /// The user of that app closed this one alone, out of a split window: see `List::close_split`. What a tab had is
+    /// closed by other orders, and those that a build before splits sends never end a shell that shows with others.
+    CloseSplit(u32, String),
+    /// As `Close`, or as `LetGo` if it's false, for the whole window of this one: see `List::close_window`.
+    CloseWindow(u32, bool),
+    /// A new shell beside another, in this folder or else in that of the other. The answer has its number.
+    Split(Spot, #[serde(with = "text::path")] Option<PathBuf>),
+    /// Takes a window, or a shell of one, to a place beside another of its session.
+    Join(u32, Spot),
     /// All the windows here that have a tab in that app: see `List::note_tabs`. It comes before those to close.
     Have {
         app: String,
@@ -88,6 +97,7 @@ pub struct Answer {
 /// Does each order until the input ends, and tells how it went. An empty line only says that somebody is there.
 pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + Send + 'static)) -> io::Result<()> {
     let mut endings: Vec<JoinHandle<()>> = vec![];
+    let mut closings = Closings::default();
     let mut covered = BTreeSet::new();
     let mut ended = Ok(());
     for line in from.lines() {
@@ -107,9 +117,20 @@ pub fn obey(list: &List, from: impl BufRead, tell: &(impl Fn(Answer) + Clone + S
         match serde_json::from_value(order) {
             Err(_) => tell(answer(Err(io::Error::other("the Sofya there is older, and doesn't know how to do that")))),
             // This one takes a while, and nobody waits for it.
-            Ok(order @ (Order::Close(_) | Order::LetGo(_))) => {
-                let (list, tell) = (list.clone(), tell.clone());
-                endings.push(thread::spawn(move || tell(answer(follow(&list, order)))));
+            Ok(order @ Order::CloseSplit(..)) => {
+                let (list, tell, closing) = (list.clone(), tell.clone(), closings.begin());
+                endings.push(thread::spawn(move || {
+                    let done = follow(&list, order);
+                    drop(closing);
+                    tell(answer(done));
+                }));
+            }
+            Ok(order @ (Order::Close(_) | Order::LetGo(_) | Order::CloseWindow(..))) => {
+                let (list, tell, before) = (list.clone(), tell.clone(), closings.clone());
+                endings.push(thread::spawn(move || {
+                    before.wait(|| false);
+                    tell(answer(follow(&list, order)));
+                }));
             }
             Ok(order) => {
                 match order {
@@ -145,6 +166,10 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::End(number) => list.kill(number)?,
         Order::Close(number) => close(list, number, true)?,
         Order::LetGo(number) => close(list, number, false)?,
+        Order::CloseSplit(number, app) => drop(list.close_split(number, &app)?),
+        Order::CloseWindow(number, asleep_too) => drop(list.close_window(number, asleep_too, || false)?),
+        Order::Split(spot, folder) => return split(list, spot, folder).map(Some),
+        Order::Join(number, spot) => list.join(number, spot)?.map_err(io::Error::other)?,
         Order::Have { app, windows } => list.note_tabs(&app, &windows)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
         Order::Come { token, begins } => return receive(list, &token, begins),
@@ -202,6 +227,17 @@ fn close(list: &List, number: u32, asleep_too: bool) -> io::Result<()> {
     list.close(number, asleep_too, || false).map(drop)
 }
 
+/// Opens a shell beside another, asleep until somebody shows it.
+///
+/// # Errors
+/// When the list can't be read or changed, or that one can't be split.
+pub fn split(list: &List, spot: Spot, folder: Option<PathBuf>) -> io::Result<u32> {
+    let like = || list.read().ok()?.into_iter().find(|pane| pane.number == spot.of);
+    let folder = folder.filter(|folder| folder.is_dir()).or_else(|| list.folder_of(&like()?)).or_else(env::home_dir);
+    let pane = list.split(spot, |_| Pane { folder, ..Pane::default() })?;
+    pane.map(|pane| pane.number).map_err(io::Error::other)
+}
+
 pub fn begin(list: &List, Beginning { folder, like, beside, name }: &Beginning) -> io::Result<u32> {
     let panes = list.read()?;
     let like = like.and_then(|like| panes.iter().find(|pane| pane.number == like));
@@ -221,6 +257,8 @@ pub fn begin(list: &List, Beginning { folder, like, beside, name }: &Beginning) 
 
 #[cfg(test)]
 mod tests {
+    use sofya_panes::Side;
+
     use super::*;
 
     /// The other side may be another build, so these lines may only gain fields.
@@ -237,6 +275,16 @@ mod tests {
             (Order::End(1), r#"{"End":1}"#),
             (Order::Close(1), r#"{"Close":1}"#),
             (Order::LetGo(1), r#"{"LetGo":1}"#),
+            (Order::CloseSplit(1, "a1".into()), r#"{"CloseSplit":[1,"a1"]}"#),
+            (Order::CloseWindow(1, true), r#"{"CloseWindow":[1,true]}"#),
+            (
+                Order::Split(Spot { of: 1, whole: false, side: Side::Right, share: 0.5 }, None),
+                r#"{"Split":[{"of":1,"whole":false,"side":"Right","share":0.5},null]}"#,
+            ),
+            (
+                Order::Join(2, Spot { of: 1, whole: true, side: Side::Up, share: 0.25 }),
+                r#"{"Join":[2,{"of":1,"whole":true,"side":"Up","share":0.25}]}"#,
+            ),
             (Order::Have { app: "a1".into(), windows: [2, 1].into() }, r#"{"Have":{"app":"a1","windows":[1,2]}}"#),
             (
                 Order::Begin(Beginning { folder: None, like: Some(1), beside: true, name: None }),

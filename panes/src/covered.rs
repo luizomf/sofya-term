@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     List, Pane,
-    plain::{is_plain, is_shell},
+    plain::{is_plain_and_alone, is_shell},
 };
 
 /// Between two checks of an ssh that may have ended.
@@ -79,7 +79,7 @@ impl List {
         self.change(|panes| {
             let may = !is_covered || {
                 let of = panes.iter().find(|pane| pane.number == number);
-                of.is_some_and(|pane| !pane.kept && is_plain(panes, &pane.session))
+                of.is_some_and(|pane| !pane.kept && is_plain_and_alone(panes, &pane.session))
             };
             let pane = panes.iter_mut().find(|pane| pane.number == number).filter(|_| may);
             let holder = is_covered.then(Holder::this);
@@ -95,7 +95,7 @@ impl List {
     pub fn cover_again(&self, number: u32) -> io::Result<bool> {
         self.change(|panes| {
             let found = panes.iter().find(|pane| pane.number == number && pane.was_covered());
-            let Some(is_nobodys) = found.map(|pane| is_plain(panes, &pane.session)) else { return false };
+            let Some(is_nobodys) = found.map(|pane| is_plain_and_alone(panes, &pane.session)) else { return false };
             let holder = is_nobodys.then(Holder::this);
             let its = panes.iter_mut().filter(|pane| pane.number == number);
             its.for_each(|pane| (pane.covered, pane.holder) = (is_nobodys, holder));

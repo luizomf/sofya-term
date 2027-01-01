@@ -9,6 +9,7 @@
 
 pub mod agents;
 pub mod back;
+mod closing;
 mod conversation;
 mod covered;
 pub mod files;
@@ -29,6 +30,7 @@ mod target;
 pub mod text;
 mod windows;
 
+pub use closing::{Closing, Closings};
 pub use conversation::{Conversation, Running};
 pub use covered::Holder;
 pub use list::{Damage, List, Pane, current, last, replace, session, shell, without_damaged};

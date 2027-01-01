@@ -36,20 +36,28 @@ impl List {
     ///  # Errors
     ///  When one of the files can't be read, since it may name this pane.
     pub fn has_tab(&self, number: u32) -> io::Result<bool> {
+        self.has_tab_elsewhere("", &[number])
+    }
+
+    /// Whether any app but this one has a tab with one of these panes.
+    ///
+    ///  # Errors
+    ///  As above.
+    pub fn has_tab_elsewhere(&self, app: &str, panes: &[u32]) -> io::Result<bool> {
         let files = match fs::read_dir(self.state().join(FOLDER)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             files => files?,
         };
         for file in files {
             let file = file?.path();
-            if file.extension().is_some() {
-                continue; // one that is being written
+            if file.extension().is_some() || file.file_name().is_some_and(|name| name == app) {
+                continue; // one that is being written, or that of the app that asks
             }
             let windows: BTreeSet<u32> = match fs::read(file) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 bytes => serde_json::from_slice(&bytes?)?,
             };
-            if windows.contains(&number) {
+            if panes.iter().any(|pane| windows.contains(pane)) {
                 return Ok(true);
             }
         }
@@ -71,12 +79,14 @@ mod tests {
         list.note_tabs("a1", &[1, 2].into()).unwrap();
         list.note_tabs("b2", &[2].into()).unwrap();
         assert_eq!([1, 2, 3].map(has), [true, true, false]);
+        let elsewhere = |app, panes: &[u32]| list.has_tab_elsewhere(app, panes).unwrap();
+        assert!(!elsewhere("a1", &[1]) && elsewhere("a1", &[1, 2]) && elsewhere("b2", &[1]));
         list.note_tabs("a1", &[].into()).unwrap();
         list.note_tabs("a1", &[].into()).unwrap();
         assert_eq!([1, 2].map(has), [false, true]);
         assert!(list.note_tabs("../panes", &[1].into()).is_err());
         fs::write(list.state().join(FOLDER).join("c3"), "[").unwrap();
-        assert!(list.has_tab(1).is_err(), "nobody can tell");
+        assert!(list.has_tab(1).is_err() && list.has_tab_elsewhere("a1", &[1]).is_err(), "nobody can tell");
         fs::remove_dir_all(list.state()).unwrap();
     }
 }
