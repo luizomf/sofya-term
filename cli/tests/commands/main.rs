@@ -216,18 +216,31 @@ fn a_program_that_takes_all_the_memory_ends_no_shell_but_its_own() {
         both.env(name, value);
     }
     assert!(as_a_job(&["--scope"], &both));
-    let scope = |pane: u32| {
+    let group = |pane: u32| {
         let process = home.list.process(pane).unwrap().unwrap();
-        fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap().trim_end().rsplit('/').next().unwrap().to_owned()
+        let group = fs::read_to_string(format!("/proc/{process}/cgroup")).unwrap();
+        group.trim_end().trim_start_matches("0::").to_owned()
     };
-    assert_ne!(scope(1), scope(2), "each has its own");
+    let (events, greedy) =
+        (format!("/sys/fs/cgroup{}/memory.events", group(1)), group(1).rsplit('/').next().unwrap().to_owned());
+    assert_ne!(group(1), group(2), "each has its own");
     // Without the limit it would take the memory of the whole machine.
-    let limit = ["--user", "set-property", "--runtime", &scope(1), "MemoryMax=100M", "MemorySwapMax=0"];
+    let limit = ["--user", "set-property", "--runtime", &greedy, "MemoryMax=100M", "MemorySwapMax=0"];
     assert!(sofya_kernel::output(Command::new("systemctl").args(limit)).unwrap().status.success());
     // It looks for the end of a line that has none. Not every `tail` keeps all of it.
-    home.run(&["type", "-t", "greedy", "--enter", "--no-wait", "sed p /dev/zero; echo it is $?"]).unwrap();
-    let screen = || home.run(&["capture-pane", "-t", "greedy"]).unwrap_or_default();
-    home.until("its end", || screen().contains("\nit is 137"));
+    let line = "sleep 1; sed p /dev/zero; echo it is $?";
+    home.run(&["type", "-t", "greedy", "--enter", "--no-wait", line]).unwrap();
+    // The server has the same limit. If it needs memory before the kernel has all of this back, as for somebody who asks
+    // for the screen, the kernel ends it too. So nobody asks it anything until then.
+    let end = Instant::now() + PATIENCE;
+    while fs::read_to_string(&events).is_ok_and(|events| events.contains("\noom_kill 0\n")) {
+        assert!(Instant::now() < end, "nothing was killed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(500));
+    let screen = home.run(&["capture-pane", "-t", "greedy"]);
+    let now = fs::read_to_string(events);
+    assert!(screen.as_ref().is_ok_and(|screen| screen.contains("\nit is 137")), "{screen:?} {now:?}");
     thread::sleep(Duration::from_secs(1)); // for systemd to act on it
     assert_eq!(home.run(&["ls"]), Ok("greedy: 1 window, 1 awake\nother: 1 window, 1 awake".into()));
 }
