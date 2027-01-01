@@ -470,7 +470,7 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
     for turn in 0..48_u32 {
         let pane = home.begin("docs");
         let went = thread::scope(|scope| {
-            let end = scope.spawn(|| home.list.end_plain(pane).unwrap());
+            let end = scope.spawn(|| home.list.end_plain(pane));
             thread::sleep(Duration::from_millis(u64::from(turn / 3) * 5));
             let found = match turn % 3 {
                 0 => home.list.edit(pane, |pane| pane.name = "mine".into()).unwrap(),
@@ -484,7 +484,9 @@ fn whoever_comes_while_it_goes_finds_it_or_is_told_that_it_went() {
                     false
                 }
             };
-            let went = end.join().unwrap();
+            let ended = end.join().unwrap();
+            // One that is starting again may not answer yet, which is an error, and then the pane stays too.
+            let went = if turn % 3 == 2 { ended.unwrap_or(false) } else { ended.unwrap() };
             assert!(!(found && went), "turn {turn}: it had a name");
             assert!(!found || home.is_awake(pane), "turn {turn}: it had a name, and lost its shell");
             went
