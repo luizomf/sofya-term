@@ -4,6 +4,7 @@ Sofya Term: a terminal whose shells keep running when its window closes.
   sofya COMMAND         do one of the things below
   sofya COMMAND --help  the options of that command, one by one
   sofya --version       which version this is
+  sofya -v --verbose    all that a bug report needs, safe to paste in public
 
 The names are those of tmux, and its short ones work too: ls is list-sessions,
 and lsw is list-windows.

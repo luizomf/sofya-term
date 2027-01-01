@@ -320,7 +320,8 @@ fn an_older_window_goes_on_with_a_newer_server() {
     for version in VERSIONS {
         let mut older = server.stranger();
         let said = fs::read_to_string(&server.place.lock).unwrap();
-        let said: Vec<u32> = said.split(' ').skip(1).map(|number| number.parse().unwrap()).collect();
+        let said: Vec<u32> =
+            said.lines().next().unwrap().split(' ').skip(1).map(|number| number.parse().unwrap()).collect();
         assert_eq!(said, [*VERSIONS.start(), *VERSIONS.end()]);
         older.ask(&Request::Hello(version));
         older.ask(&attach());
@@ -1386,15 +1387,16 @@ fn a_shell_that_leaves_something_running_ends_all_the_same() {
 
 #[test]
 fn a_question_about_itself_is_answered_and_starts_nothing() {
-    for (argument, code, answer) in [
-        ("--help", 0, "sofya-server [--responsible]"),
-        ("--version", 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"))),
-        ("--tabs", 1, "sofya-server: unknown argument --tabs;"),
+    for (arguments, code, answer) in [
+        (&["--help"][..], 0, "sofya-server [--responsible]"),
+        (&["--version"][..], 0, concat!("sofya-server ", env!("CARGO_PKG_VERSION"))),
+        (&["--version", "--verbose"][..], 0, "\nlibghostty-vt "),
+        (&["--tabs"][..], 1, "sofya-server: unknown argument --tabs;"),
     ] {
         let home = PathBuf::from("/tmp").join(format!("sofya-asked-{}", process::id()));
         fs::create_dir(&home).unwrap();
         let mut server = Command::new(env!("CARGO_BIN_EXE_sofya-server"));
-        server.arg(argument).env("SOFYA_STATE_DIR", &home).env("HOME", &home).stdin(Stdio::null());
+        server.args(arguments).env("SOFYA_STATE_DIR", &home).env("HOME", &home).stdin(Stdio::null());
         let mut process = server.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let end = Instant::now() + PATIENCE;
         while process.try_wait().unwrap().is_none() && Instant::now() < end {
@@ -1404,10 +1406,10 @@ fn a_question_about_itself_is_answered_and_starts_nothing() {
         let output = process.wait_with_output().unwrap();
         let left = fs::read_dir(&home).unwrap().count();
         fs::remove_dir_all(&home).unwrap();
-        assert_eq!(output.status.code(), Some(code), "{argument}");
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
         let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
-        assert!(said.contains(answer), "{argument}: {said}");
-        assert_eq!(left, 0, "{argument} left something behind");
+        assert!(said.contains(answer), "{arguments:?}: {said}");
+        assert_eq!(left, 0, "{arguments:?} left something behind");
     }
 }
 

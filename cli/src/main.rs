@@ -6,11 +6,16 @@ use std::{
     process::ExitCode,
 };
 
-use sofya_cli::{Outcome, USAGE, called, go_to_last, is_called_from_afar, is_in_another_terminal, run};
+use sofya_cli::{
+    Outcome, USAGE, asks_for_report, called, go_to_last, is_called_from_afar, is_in_another_terminal, report, run,
+};
 use sofya_wire::name_and_version;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if asks_for_report(&arguments) {
+        return print(&report()); // no window here, so no GPU
+    }
     match arguments.first().and_then(|first| first.to_str()) {
         Some("--version" | "-V" | "-v") => return print(&name_and_version("sofya", option_env!("SOFYA_COMMIT"))),
         Some("--help" | "-h" | "help") => return print(USAGE),

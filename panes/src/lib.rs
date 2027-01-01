@@ -9,6 +9,7 @@
 
 pub mod agents;
 pub mod back;
+mod build;
 mod closing;
 mod conversation;
 mod covered;
@@ -30,6 +31,7 @@ mod target;
 pub mod text;
 mod windows;
 
+pub use build::ServerBuild;
 pub use closing::{Closing, Closings};
 pub use conversation::{Conversation, Running};
 pub use covered::Holder;

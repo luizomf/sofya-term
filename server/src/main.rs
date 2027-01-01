@@ -2,6 +2,7 @@
 // A panic here ends the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+mod about;
 mod client;
 mod conversation;
 mod direct;
@@ -56,8 +57,10 @@ fn main() -> ExitCode {
 fn run() -> Outcome<()> {
     let mut arguments = env::args_os().skip(1).collect::<Vec<_>>().into_iter().peekable();
     // Only the first argument: the others may belong to the command.
+    let is_verbose = env::args_os().skip(1).eq(["--version", "--verbose"]);
     match arguments.peek().and_then(|first| first.to_str()) {
         Some("--help") => return print(include_str!("usage.txt")),
+        Some("--version") if is_verbose => return print(&about::verbose()),
         Some("--version") => return print(&name_and_version("sofya-server", option_env!("SOFYA_COMMIT"))),
         Some("--responsible" | "--pane") | None => {}
         Some(first) => return Err(format!("unknown argument {first}; sofya-server --help lists them all").into()),
@@ -100,9 +103,10 @@ fn run() -> Outcome<()> {
         eprintln!("%{pane} may be out of sight: {error}");
     }
     // Tells the windows whom to end, and which versions to speak. The oldest version comes first, for windows that read
-    // nothing else.
+    // nothing else. Which build this is goes in a second line, for bug reports.
     lock.set_len(0)?;
-    write!(lock, "{} {} {}", std::process::id(), VERSIONS.start(), VERSIONS.end())?;
+    let said = format!("{} {} {}\n{}", std::process::id(), VERSIONS.start(), VERSIONS.end(), about::build().line());
+    lock.write_all(said.as_bytes())?;
     // This process holds the lock, so a socket that exists is from a server that died.
     let listener = listen(&place.socket).map_err(|error| format!("{}: {error}", place.socket.display()))?;
     listener.set_nonblocking(true)?;

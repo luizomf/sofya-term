@@ -28,6 +28,7 @@ mod held;
 mod hung;
 mod output;
 mod owed;
+mod report;
 mod respawn;
 mod round;
 mod signed;

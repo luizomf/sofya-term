@@ -123,13 +123,18 @@ fn with_room_for_a_picture(has: &wgpu::Limits) -> wgpu::Limits {
     }
 }
 
+/// The GPU to draw with.
+pub fn adapter(instance: &wgpu::Instance) -> Result<wgpu::Adapter, wgpu::RequestAdapterError> {
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        ..wgpu::RequestAdapterOptions::default()
+    }))
+}
+
 impl Gpu {
     pub fn new() -> Outcome<Self> {
         let instance = system::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
-            ..wgpu::RequestAdapterOptions::default()
-        }))?;
+        let adapter = adapter(&instance)?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: IN_PLACE,
             required_limits: with_room_for_a_picture(&adapter.limits()),

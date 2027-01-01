@@ -513,6 +513,8 @@ can do. `TERM_PROGRAM` is `sofya`.
   `unread` only means that Sofya couldn't look right now.
 - **Your tabs aren't as you left them,** and there's a `~/.local/state/sofya/windows.unread`. The file that says which tabs you had made no
   sense, so Sofya began with what runs, and that's the old file.
+- **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).
+  It says which build you have and which the servers that run are, which may be older, and your system, with no path, user or machine name.
 - **To have Sofya forget the other machines,** quit it and delete `~/.local/state/sofya/machines.json`. What runs there stays.
 
 ## What Sofya keeps
