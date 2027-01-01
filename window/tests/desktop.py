@@ -333,26 +333,32 @@ def shape_window(desk: Desk) -> None:
 
 def split_it(desk: Desk) -> None:
     """Shells side by side, by the keys and with a real keyboard."""
-    hands, rows, panes = desk.hands, desk.rows(), desk.panes("pane_id")
-    hands.shortcut("d")
-    desk.until("another shell at its right", lambda: desk.panes("window_panes") == ["2", "2"])
-    right = desk.panes("pane_id")[1]
-    desk.until("with a prompt", lambda: "$" in desk.screen(right))
+    hands, rows, before = desk.hands, desk.rows(), desk.panes("pane_id")
+    hands.press(ALT, KEYS["1"])
+
+    def split(what: str, *more: int) -> str:
+        known = desk.panes("pane_id")
+        new = lambda: [pane for pane in desk.panes("pane_id") if pane not in known]  # noqa: E731
+        hands.shortcut("d", *more)
+        desk.until(what, new)
+        pane = new()[0]
+        desk.until("with a prompt", lambda: "$" in desk.screen(pane))
+        return pane
+
+    right = split("another shell at its right")
     hands.type("echo right\n")
     desk.until("has the keyboard", lambda: "\nright" in desk.screen(right))
     hands.press(CONTROL, ALT, LEFTWARDS)
     time.sleep(0.3)
-    hands.shortcut("d", ALT)
-    desk.until("and one below the first", lambda: desk.rows() < rows / 2)
-    below = desk.panes("pane_id")[1]
-    desk.until("with its prompt", lambda: "$" in desk.screen(below))
+    below = split("and one below the first", ALT)
+    desk.until("takes half of its rows", lambda: desk.rows() < rows / 2)
     hands.press(CONTROL, ALT, UP)
     time.sleep(0.3)
     hands.type("echo first\n")
-    desk.until("an arrow goes back", lambda: "\nfirst" in desk.screen(panes[0]))
+    desk.until("an arrow goes back", lambda: "\nfirst" in desk.screen(before[0]))
     for pane in (right, below):
         desk.sofya("kill-pane", "-t", pane)
-    desk.until("it's alone again", lambda: desk.panes("pane_id") == panes and desk.rows() == rows)
+    desk.until("it's alone again", lambda: desk.panes("pane_id") == before and desk.rows() == rows)
 
 
 def hide_flood(desk: Desk) -> None:
