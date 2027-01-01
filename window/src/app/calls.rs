@@ -10,10 +10,10 @@ use super::{App, TerminalWindow};
 use crate::{
     Outcome,
     calls::{Heard, Sign, count_calls},
-    far::{self, machine_of},
+    far::machine_of,
     notice::{self, Notice, Room},
     system,
-    tab::{AppEvent, one_line},
+    tab::{AppEvent, one_line, place},
     view::View,
 };
 
@@ -162,11 +162,33 @@ impl App {
         }
         let host = self.list.known(pane.number).map(|known| known.host);
         let place = if is_plain(&panes, &pane.session) {
-            view.place() + &host.map_or_default(|host| format!(" · {host}"))
+            place(&view.place(), None, host.as_deref())
         } else {
-            format!("{} · {}", far::address(&pane.session, index(&panes, pane), host.as_deref()), view.label())
+            place(&pane.session, Some((index(&panes, pane), &view.label())), host.as_deref())
         };
         let subtitle = view.own_title().unwrap_or_default().into();
         Some(Notice { pane: pane.number, title: place, subtitle, body: one_line(what), calls: true })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tab::place;
+
+    #[test]
+    fn a_call_from_another_machine_says_which_however_long_its_names() {
+        assert_eq!(place("bash · home", None, Some("box")), "bash · home · box");
+        assert_eq!(place("home\u{1f}1", Some((2, "vim · my-mac")), Some("box")), "home:2 · box · vim · my-mac");
+        assert_eq!(place("home", Some((2, "vim")), None), "home:2 · vim");
+        for window in [None, Some((1, "vim"))] {
+            let called = place(&"a ".repeat(200), window, Some("box"));
+            let long = window.map(|(number, _)| (number, "b ".repeat(200)));
+            let called =
+                [called, place("a", long.as_ref().map(|(number, name)| (*number, name.as_str())), Some("box"))];
+            for called in called {
+                let at = called.find(" · box").map(|at| called[..at].chars().count());
+                assert!(at.is_some_and(|at| at < 60) && called.chars().count() < 120, "{called:?}");
+            }
+        }
     }
 }

@@ -71,7 +71,7 @@ use crate::{
     shells::Shells,
     still::{Rows, Target},
     system::{self, Canvas, FORMAT, Fate, Piece},
-    tab::{AppEvent, Tab, one_line},
+    tab::{self, AppEvent, Tab, one_line},
     theme::mix,
     view::{NAME, SILENCE, View},
 };
@@ -886,9 +886,15 @@ impl TerminalWindow {
         if self.focus == Focus::New || !view.limiter.may_say(&what, Instant::now()) {
             return;
         }
-        let address = || far::address(session, index + 1, view.host());
-        let place = if is_plain { view.place() } else { format!("{} · {}", address(), view.label()) };
-        let own = view.own_title().unwrap_or(&place);
+        let place = if is_plain {
+            tab::place(&view.spot(), None, view.host())
+        } else {
+            tab::place(session, Some((index + 1, &view.label())), view.host())
+        };
+        // A title is what the program says, on another machine too, or at the end of an ssh.
+        let elsewhere = view.host().map(ToOwned::to_owned).or_else(|| view.way_out());
+        let titled = view.own_title().map(|title| tab::titled(title, elsewhere.as_deref()));
+        let own = titled.as_deref().unwrap_or(&place);
         // With no title, or the same one, the name of the pane is the title. Otherwise it's below.
         let (title, own) = if title.is_empty() || title == own { (own, "") } else { (title.as_str(), own) };
         let (title, subtitle) = (title.to_owned(), own.to_owned());

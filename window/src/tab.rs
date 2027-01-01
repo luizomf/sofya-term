@@ -32,6 +32,35 @@ const LONGEST: usize = 256;
 /// How many of them the title of the window has before what Sofya knows of the tab, since the system cuts that one, at
 /// its end.
 const SAID_AT_MOST: usize = 48;
+
+/// What a program or another machine said, with no more of it than leaves room for what comes after it in a line
+/// that the system cuts at its end: the machine.
+fn shortened(said: &str) -> String {
+    let more = if said.chars().nth(SAID_AT_MOST).is_some() { "…" } else { "" };
+    format!("{}{more}", said.chars().take(SAID_AT_MOST).collect::<String>())
+}
+
+/// Where a notification comes from: what its window is called, or its session with the number and the name of the
+/// window, and its machine. Another machine says its names itself, so they take no more room than leaves its own in
+/// sight.
+pub fn place(said: &str, window: Option<(usize, &str)>, host: Option<&str>) -> String {
+    let Some(host) = host else {
+        let said = far::name(said);
+        return window.map_or_else(|| said.to_owned(), |(number, label)| format!("{said}:{number} · {label}"));
+    };
+    let said = shortened(&one_line(far::name(said)));
+    match window {
+        // Its address stays as  takes it, so the name of the window comes after the machine.
+        Some((number, label)) => format!("{said}:{number} · {host} · {}", shortened(&one_line(label))),
+        None => format!("{said} · {host}"),
+    }
+}
+
+/// The title that a program gave its window, with where that is when it's elsewhere: the machine of the tab, or the
+/// `ssh` in front. The title is what the program says, so it takes no more room than leaves that in sight.
+pub fn titled(title: &str, elsewhere: Option<&str>) -> String {
+    elsewhere.map_or_else(|| title.to_owned(), |known| format!("{} · {known}", shortened(title)))
+}
 /// `Default_Ignorable_Code_Point` in `DerivedCoreProperties.txt` of Unicode 16.0: what a font shows as nothing, or as an
 /// empty space.
 const IGNORED: [std::ops::RangeInclusive<char>; 17] = [
@@ -293,8 +322,7 @@ impl Tab {
     /// The same in one line, for the title of the window.
     pub fn label(&self, host: &str, is_told: bool) -> String {
         let [said, known] = self.name(host, is_told);
-        let more = if said.chars().nth(SAID_AT_MOST).is_some() { "…" } else { "" };
-        format!("{}{more}{known}", said.chars().take(SAID_AT_MOST).collect::<String>())
+        shortened(&said) + &known
     }
 
     /// Whether its name has the machine in it, whatever the other tabs have.

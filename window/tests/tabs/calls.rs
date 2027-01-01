@@ -87,6 +87,58 @@ pub fn until_logged(log: &Path, line: &str) {
     far::until(line, || read().ends_with(&format!("{line}\n")), read);
 }
 
+/// The folder there is as long as somebody there likes.
+#[test]
+fn a_notification_of_another_machine_says_which_however_long_the_names_there() {
+    let (mut app, machines) = App::with_machines("far-long", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    let home = machines[0].home();
+    fs::write(home.join("hold"), "").unwrap();
+    let long = "a".repeat(160);
+    let waits = "while [ -e ../hold ]; do sleep 0.05; done";
+    app.say(&format!("text mkdir {long}; cd {long}; {waits}; printf '\\033]777;notify;Oven;Ready\\a'; sleep 5"));
+    thread::sleep(SETTLED); // it's in that folder before the tab is left
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::remove_file(home.join("hold")).unwrap();
+    far::until("the oven", || app.called().len() == 1, || format!("{:?}", app.called()));
+    let called = app.called().remove(0);
+    let from = called.split('|').nth(2).unwrap();
+    let at = from.find(" · box").map(|at| from[..at].chars().count());
+    assert!(from.contains("aaaa") && at.is_some_and(|at| at < 60), "{from:?}");
+}
+
+/// The title of a window is what a program there says. A notification of another machine ends in which machine.
+#[test]
+fn a_notification_of_another_machine_says_which_whatever_the_title_there() {
+    let (mut app, machines) = App::with_machines("far-notice", &["box"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    let home = machines[0].home();
+    fs::write(home.join("hold"), "").unwrap();
+    let waits = "while [ -e hold ]; do sleep 0.05; done";
+    app.say(&format!(
+        "text printf '\\033]2;this computer\\a'; {waits}; printf '\\033]777;notify;Oven;Ready\\a'; sleep 5"
+    ));
+    thread::sleep(SETTLED); // the title is there before the tab is left
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::remove_file(home.join("hold")).unwrap();
+    far::until("the oven", || app.called().len() == 1, || format!("{:?}", app.called()));
+    let called = app.called().remove(0);
+    let parts: Vec<_> = called.split('|').collect();
+    assert_eq!(parts[1..3], ["Oven", "this computer · box"]);
+}
+
 #[test]
 fn an_agent_calls_once_for_whoever_gave_it_something_and_never_for_a_command() {
     let mut app = App::open("calls");
