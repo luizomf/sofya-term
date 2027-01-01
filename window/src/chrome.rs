@@ -54,6 +54,8 @@ const TALL: f32 = 30.0;
 /// The height of a line in it, and the most lines.
 const STEP_DOWN: f32 = 18.0;
 const LINES: usize = 6;
+/// The least width of a terminal where it has only the room of that.
+const READABLE: f32 = 300.0;
 /// How much of the text's color there is where a terminal that is carried would land.
 const ZONE: f32 = 0.1;
 /// A tab opens when something has been carried over it for this long.
@@ -776,6 +778,7 @@ impl Chrome {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
                 let area = self.search_area();
+                let room = [self.width(), size.height].map(|length| i32::try_from(length).unwrap_or(i32::MAX));
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
@@ -783,7 +786,7 @@ impl Chrome {
                 }
                 for Over { pane, notice, .. } in &self.over {
                     let area = self.layout.middle(self.layout.place(*pane));
-                    marks.extend(notice.iter().flat_map(|notice| announce(notice, area, row.scale, look)));
+                    marks.extend(notice.iter().flat_map(|notice| announce(notice, area, room, row.scale, look)));
                 }
                 if let Some(search) = &self.search {
                     marks.extend(search.marks(area, row.scale, look));
@@ -1122,9 +1125,14 @@ fn lines(text: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     lines
 }
 
-/// A box with this text, in the middle of this area.
-fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mut Look) -> Vec<Mark> {
-    let [padding, tall, step] = [PADDING, TALL, STEP_DOWN].map(|length| i32::from(row::whole(length * scale)));
+/// A box with this text, in the middle of this area. Over a narrow terminal it takes some of what is beside that, and
+/// it's never out of the window, whose size is `all`.
+fn announce(text: &str, [left, top, room, high]: [i32; 4], all: [i32; 2], scale: f32, look: &mut Look) -> Vec<Mark> {
+    let [padding, tall, step, readable] =
+        [PADDING, TALL, STEP_DOWN, READABLE].map(|length| i32::from(row::whole(length * scale)));
+    let wide = room.max(readable.min(all[0]));
+    let left = (left + (room - wide) / 2).clamp(0, (all[0] - wide).max(0));
+    let room = wide;
     let most = room - 2 * padding;
     let lines = lines(text, |line| look.labels.width(line) <= f64::from(most - 2 * padding));
     let widest = lines.iter().map(|line| look.labels.width(line)).fold(0.0, f64::max);
@@ -1132,7 +1140,8 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mu
     let width = (widest.ceil() as i32 + 2 * padding).min(most).max(0);
     let starts: Vec<_> = (0..).step_by(usize::try_from(step).unwrap_or(1).max(1)).take(lines.len()).collect();
     let height = tall + starts.last().copied().unwrap_or(0);
-    let [left, top] = [left + (room - width) / 2, i32::midpoint(top, top + high) - height / 2];
+    let top = (i32::midpoint(top, top + high) - height / 2).clamp(0, (all[1] - height).max(0));
+    let left = left + (room - width) / 2;
     let mut marks = rounded([left, top], [width, height], &look.disc, tint(0.21));
     let room = [left + padding, left + width - padding].map(f64::from);
     for (line, start) in lines.iter().zip(starts) {
@@ -1162,7 +1171,7 @@ mod tests {
         let mut look = Look::new(1.0);
         let said = "This tab stays where it is. me@box: me can't write in /home/me/.local there, where Sofya goes";
         let mut high = |room| {
-            let marks = announce(said, [0, 0, room, 400], 1.0, &mut look);
+            let marks = announce(said, [0, 0, room, 400], [room, 400], 1.0, &mut look);
             let [left, right] = [
                 marks.iter().map(|mark| mark.at[0]).min(),
                 marks.iter().map(|mark| mark.at[0] + mark.size[0].cast_signed()).max(),
@@ -1174,6 +1183,28 @@ mod tests {
         let [wide, narrow] = [high(1200), high(300)];
         assert_eq!(wide, 30);
         assert!(narrow > 60, "{narrow}");
+    }
+
+    #[test]
+    fn over_a_narrow_terminal_in_a_corner_it_is_wider_than_that_and_not_cut() {
+        let mut look = Look::new(1.0);
+        let mut size = |said, area| {
+            let marks = announce(said, area, [960, 640], 1.0, &mut look);
+            let edge = |axis: usize| {
+                let ends = marks.iter().map(move |mark| (mark.at[axis], mark.at[axis] + mark.size[axis].cast_signed()));
+                let (starts, ends): (Vec<_>, Vec<_>) = ends.unzip();
+                [starts.into_iter().min().unwrap(), ends.into_iter().max().unwrap()]
+            };
+            [edge(0), edge(1)]
+        };
+        let [across, down] = size("there's no room here for another shell", [850, 580, 100, 50]);
+        assert!(across[0] >= 660 && across[1] <= 960 && across[1] - across[0] > 100, "{across:?}");
+        assert!(down[1] - down[0] == 30 && down[1] <= 640, "in one line: {down:?}");
+        let long = "a notice with many words, which takes several lines also there ".repeat(4);
+        for area in [[850, 620, 100, 20], [0, 0, 100, 20]] {
+            let [across, down] = size(&long, area);
+            assert!(across[0] >= 0 && across[1] <= 960 && down[0] >= 0 && down[1] <= 640, "{across:?} {down:?}");
+        }
     }
 
     #[test]
