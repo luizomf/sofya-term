@@ -403,9 +403,10 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     app.say("drag 240 15");
     app.until_in("and the other again", 2);
     app.say("drag 720 15");
+    app.press("53 \u{1b}", "");
     app.say("release 720 15");
-    app.until_in("let go where it is, nothing changes", 3);
-    until_drawn(&app.list, "nothing", &["2", "1", "(4 | 3)"]);
+    app.until_in("where it was", 3);
+    until_drawn(&app.list, "nothing changes", &["2", "1", "(4 | 3)"]);
     app.lift([700, 40], [240, 15]);
     app.until_in("it opens again", 2);
     app.say("drag 480 560");
@@ -417,6 +418,121 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
     app.until_tabs("a tab between the two", &["garden", &format!("{own}-2"), &own]);
     app.until_in("with it", 3);
     until_drawn(&app.list, "all alone", &["2", "1", "4", "3"]);
+}
+
+/// Over its own tab there's nowhere else to go, also when that is the only one and has all the row.
+#[test]
+fn a_shell_gets_a_tab_of_its_own_before_or_after_the_one_where_it_is() {
+    let mut app = App::with_two("own-tab");
+    app.carry([700, 18], [300, 15]);
+    until("a tab before it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    assert_eq!(app.tabs()[1], "garden");
+    app.until_in("with it", 3);
+    until_drawn(&app.list, "both alone", &["2", "1", "3"]);
+}
+
+/// With two tabs, each has half of the row.
+#[test]
+fn the_only_shell_of_a_tab_goes_by_that_tab_to_a_place_beside_others() {
+    let mut app = App::with_two("pulled-tab");
+    app.press("17 t", "command");
+    app.until_in("another tab", 4);
+    app.until_the_shell_answers();
+    let own = app.tabs()[1].clone();
+    let apart = ["(2 | 3)", "1", "4"];
+
+    app.say("click 240 15");
+    app.until_in("the first again", 2);
+    app.say("hold 720 15");
+    app.until_in("what was pressed", 4);
+    app.say("drag 725 40");
+    app.until_in("it's still a tab", 4);
+    app.say("drag 720 300");
+    app.until_in("out of the row, what was there before shows below it", 2);
+    app.press("53 \u{1b}", "");
+    app.until_in("its user gave up", 4);
+    app.say("release 720 300");
+    until_drawn(&app.list, "nothing changes", &apart);
+
+    app.say("hold 720 15");
+    app.say("drag 720 300");
+    app.say("drag 10 15");
+    app.say("release 10 15");
+    app.until_tabs("it only moves among the tabs", &[&own, "garden"]);
+    app.until_in("and is in front", 4);
+    until_drawn(&app.list, "and nothing else changes", &apart);
+
+    app.say("click 720 15");
+    app.until_in("the one with two", 2);
+    app.say("hold 720 15");
+    app.say("drag 720 300");
+    app.say("drag 240 300");
+    app.until_tabs("a tab with several only goes along the row", &["garden", &own]);
+    app.say("release 240 300");
+    until_drawn(&app.list, "with all of them", &apart);
+
+    app.say("hold 720 15");
+    app.say("drag 720 300");
+    app.until_in("over the other", 2);
+    app.say("drag 480 602");
+    app.say("release 480 602");
+    until_drawn(&app.list, "below both", &["((2 | 3) - 4)", "1"]);
+    app.until("in their tab, with the keyboard", &["garden"], 4);
+}
+
+#[test]
+fn a_terminal_that_was_behind_a_tab_comes_back_when_the_shell_of_that_goes_by_it_elsewhere() {
+    let mut app = App::with_two("pulled-behind");
+    app.press("17 t", "command");
+    app.until_in("another tab", 4);
+    app.until_the_shell_answers();
+    let own = app.tabs()[1].clone();
+    app.run(&["new", "-d", "-s", "shed"]);
+    app.type_in("a -t shed");
+    app.until("another session in it", &["garden", "shed"], 5);
+    app.until_the_shell_answers();
+    app.list.change(|panes| panes.iter_mut().for_each(|pane| pane.kept = false)).unwrap();
+
+    app.say("click 240 15");
+    app.until_in("the first", 2);
+    app.say("hold 720 15");
+    app.say("drag 720 300");
+    app.until_in("over it", 2);
+    app.say("drag 480 602");
+    app.say("release 480 602");
+    until_drawn(&app.list, "below both", &["((2 | 3) - 5)", "1", "4"]);
+    app.until("and its terminal is back", &["garden", &own], 5);
+    app.until_awake("nothing ended", &[1, 2, 3, 4, 5]);
+    let kept = |pane: u32| app.list.read().unwrap().iter().any(|one| one.number == pane && one.kept);
+    assert!(kept(5) && !kept(3), "its user gave it a name");
+}
+
+#[test]
+fn the_only_shell_of_a_window_goes_by_the_row_below_to_a_place_beside_others() {
+    let mut app = App::with_two("pulled-window");
+    app.say("prefix 8 c");
+    app.until("another window", &["garden"], 4);
+    app.until_the_shell_answers();
+    app.say("click 40 628");
+    app.until_in("the first", 2);
+
+    app.say("hold 130 628");
+    app.until_in("what was pressed", 4);
+    app.say("drag 130 400");
+    app.until_in("out of the row, what was there before shows", 2);
+    app.press("53 \u{1b}", "");
+    app.until_in("its user gave up", 4);
+    app.say("release 130 400");
+    until_drawn(&app.list, "nothing changes", &["(2 | 3)", "4", "1"]);
+
+    // It was there already, so the one used before it shows.
+    app.say("hold 130 628");
+    app.say("drag 130 400");
+    app.until_in("the other", 2);
+    app.say("drag 480 590");
+    app.say("release 480 590");
+    until_drawn(&app.list, "below both", &["((2 | 3) - 4)", "1"]);
+    app.until_in("with the keyboard", 4);
 }
 
 /// Only a command can take the last one of a session.
@@ -563,7 +679,10 @@ fn a_shell_stays_where_it_is_when_the_other_tab_has_no_room_for_it() {
     app.until_in("with two", 11);
     app.until_the_shell_answers();
     let all = drawn(&app.list);
-    app.carry([700, 40], [240, 15]);
+    app.hear_labels();
+    app.lift([700, 40], [240, 15]);
+    app.until_it_says("no room there");
+    app.say("release 240 15");
     thread::sleep(Duration::from_millis(300)); // for what must not come
     assert_eq!(drawn(&app.list), all);
     app.until_in("where it was", 11);

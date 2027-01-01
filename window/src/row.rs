@@ -117,6 +117,11 @@ impl Row {
         })
     }
 
+    pub fn is_past_middle(&self, index: usize, x: f64) -> bool {
+        let [left, right] = self.edges(index).map(f64::from);
+        x > f64::midpoint(left, right)
+    }
+
     /// The line that shows where a new tab would be.
     pub fn line(&self, index: usize) -> [i32; 4] {
         let (wide, top) = (i32::from(whole(2.0 * self.scale)), i32::from(whole(TOP * self.scale)));

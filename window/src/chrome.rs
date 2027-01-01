@@ -119,6 +119,13 @@ enum Dragged {
     Pane(u32),
 }
 
+/// What the mouse has in its hand, far out of its own row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pulled {
+    Tab,
+    Window,
+}
+
 /// Where a terminal that is carried would land.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Landing {
@@ -126,8 +133,10 @@ pub enum Landing {
     In([i32; 4], bool),
     /// In the tab with this id.
     Tab(u64),
-    /// In a tab of its own, before the one that has this place now.
-    Between(usize),
+    /// In a tab before the one that has this place now. True if that tab is a new one.
+    Between(usize, bool),
+    /// Nowhere, since there's no room for it under the mouse.
+    Nowhere,
 }
 
 /// What is over a terminal.
@@ -342,6 +351,26 @@ impl Chrome {
     /// The terminal that goes with the mouse.
     pub const fn carried(&self) -> Option<u32> {
         if let Some(Dragged::Pane(pane)) = self.dragged { Some(pane) } else { None }
+    }
+
+    /// The tab or the window that goes with the mouse, once that is farther from its row than the row is high.
+    pub fn pulled(&self) -> Option<Pulled> {
+        let [_, y] = self.at();
+        match self.dragged? {
+            Dragged::Tab => (y > f64::from(2 * self.row().depth())).then_some(Pulled::Tab),
+            Dragged::Window(..) => {
+                let Floor { at: [_, top], cell: [_, height], .. } = self.layout.floor;
+                (y < f64::from(top - height)).then_some(Pulled::Window)
+            }
+            Dragged::Line(..) | Dragged::Pane(_) => None,
+        }
+    }
+
+    /// From now on the mouse carries this terminal, and no tab or window. `said` is what goes with the mouse.
+    pub fn lift(&mut self, pane: u32, said: header::Said) {
+        (self.dragged, self.header, self.drawn) = (Some(Dragged::Pane(pane)), said, None);
+        self.window.set_cursor(CursorIcon::Grabbing);
+        self.window.request_redraw();
     }
 
     /// The line that goes with the mouse, and how much of the room it gives to what is before it.
@@ -940,7 +969,8 @@ impl Chrome {
                 let tab = self.rows.shown().tabs.iter().find(|tab| tab.id == id);
                 tab.map_or_default(|tab| format!("\u{2192} {}", tab.text))
             }
-            Some(Landing::Between(_)) => "\u{2192} new tab".into(),
+            Some(Landing::Between(_, true)) => "\u{2192} new tab".into(),
+            Some(Landing::Nowhere) => "no room there".into(),
             _ => String::new(),
         };
         let mut marks = vec![];
@@ -965,7 +995,7 @@ impl Chrome {
         let wide = i32::try_from(row.width).unwrap_or(i32::MAX);
         let mut marks = vec![block::solid([0, 0, wide, row.depth()], settings::now().theme.colors.background)];
         marks.extend(row.marks_for(tabs, [*tab, on], &self.barred, look));
-        if let Some(Landing::Between(index)) = self.landing {
+        if let Some(Landing::Between(index, _)) = self.landing {
             marks.push(block::solid(row.line(index), tint(1.0)));
         }
         marks
@@ -973,6 +1003,11 @@ impl Chrome {
 
     fn carried_row(&self) -> Row {
         Row { tabs: self.rows.shown().tabs.len(), ..self.row() }
+    }
+
+    /// Whether the mouse is in the right half of this tab.
+    pub fn is_past_middle(&self, tab: usize) -> bool {
+        self.carried_row().is_past_middle(tab, self.at()[0])
     }
 
     /// Where what is carried is over the tabs, and the ids of these. The first number is how much of the top they take.

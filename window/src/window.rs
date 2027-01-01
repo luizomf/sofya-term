@@ -193,6 +193,8 @@ pub struct TerminalWindow {
     mouse: [f64; 2],
     /// The pane under the mouse, or the last one that was, and where the mouse is in it.
     under: u32,
+    /// The pane that was in front before the last press on a tab or a window.
+    came_from: u32,
     pointer: [i32; 2],
     /// The buttons that went down in that pane, which has the mouse until they're up.
     held: Vec<Button>,
@@ -246,13 +248,7 @@ impl TerminalWindow {
 
         let scale = scale(&window);
         let painter = Painter::new(gpu, FORMAT, font_size * scale);
-        let born = match saved.born {
-            0 => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-                u64::try_from(now).unwrap_or(u64::MAX)
-            }
-            born => born,
-        };
+        let born = if saved.born == 0 { new_birth() } else { saved.born };
         let focused = window.has_focus();
         let now = Instant::now();
         let mut opened = Self {
@@ -305,6 +301,7 @@ impl TerminalWindow {
             glide: Glide::default(),
             mouse: [0.0; 2],
             under: 0,
+            came_from: 0,
             pointer: [0; 2],
             held: vec![],
             address: None,
@@ -1000,6 +997,7 @@ impl TerminalWindow {
         self.touched = if is_by_hand(&event) { Instant::now() } else { self.touched };
         self.acted = if is_act(&event) { self.touched } else { self.acted };
         let touch = self.chrome.touch(&event);
+        let touch = self.lift().unwrap_or(touch);
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
         }
@@ -1007,19 +1005,8 @@ impl TerminalWindow {
         match touch {
             Touch::Through | Touch::Away => {}
             Touch::Taken => self.point_out(None),
-            // The tab may have ended since it was painted.
-            Touch::Tab(id) => {
-                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
-                    self.show(index);
-                }
-            }
+            Touch::Tab(_) | Touch::Window(_) => self.press_row(&touch),
             Touch::Move(ref left) => self.move_after(left),
-            Touch::Window(pane) => {
-                let is_it = |group: &Group| group.target().id == pane;
-                if let Some(index) = self.tab().groups.iter().position(is_it) {
-                    self.show_window(index);
-                }
-            }
             Touch::MoveWindow { window, ref left } => self.move_window_after(window, left),
             Touch::Header(pane, button) => return self.press_header(pane, button),
             Touch::Line(between, share) => self.move_line(between, share),
@@ -1753,6 +1740,12 @@ impl TerminalWindow {
         let blinks = u32::try_from(still.as_millis() / BLINK.as_millis()).ok()?;
         (self.blinking() && still < RESTLESS).then(|| self.last_key + BLINK * (blinks + 1))
     }
+}
+
+/// What tells a window of the app from all the others, also those that are closed.
+fn new_birth() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    u64::try_from(now).unwrap_or(u64::MAX)
 }
 
 /// At least one line for each event. The system reports less than one for a wheel that turns slowly, and Ghostty

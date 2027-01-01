@@ -194,6 +194,11 @@ impl Draft {
         self.uncover(number)?;
         self.uncover(spot.of)?;
         if from != name {
+            // Somebody gave a name to what it was in. That goes with the last one, and the shell still isn't to end as one
+            // that nobody named.
+            if !self.pane(number)?.is_unnamed() && session(&self.panes, &from).nth(1).is_none() {
+                self.edit(number, |pane| pane.kept = true);
+            }
             self.leave(number)?;
             self.enter(number, &name, automatic(&self.panes, &name));
         }
@@ -469,7 +474,8 @@ mod tests {
 
         fn spot(&mut self, draft: &Draft) -> Spot {
             let side = [Side::Left, Side::Right, Side::Up, Side::Down][self.below(4)];
-            Spot { of: self.pane(draft), whole: self.below(4) == 0, with: None, side, share: 0.5 }
+            let with = (self.below(4) == 0).then(|| self.pane(draft));
+            Spot { of: self.pane(draft), whole: self.below(4) == 0, with, side, share: 0.5 }
         }
     }
 

@@ -11,7 +11,7 @@ use crate::{
     app::Wish,
     calls::Told,
     carry::{self, HALF, Target},
-    chrome::Landing,
+    chrome::{Landing, Pulled, Touch},
     far::machine_of,
     header::{self, Button},
     layout::{Given, Layout},
@@ -227,12 +227,18 @@ impl TerminalWindow {
         let (Some(pane), Some(tab)) = (self.chrome.headed(), self.tabs.get(self.current)) else { return };
         let views = &tab.group().views;
         let Some(view) = views.iter().find(|view| view.pane.number == pane) else { return };
-        let folder = view.folder();
         let others = views.iter().filter(|other| other.pane.number != pane);
+        let said = self.said_of(view, others);
+        self.chrome.say_in_header(said);
+    }
+
+    /// What a header says of this one, where it shows beside these `others`.
+    fn said_of<'a>(&self, view: &'a View, others: impl Iterator<Item = &'a View>) -> header::Said {
+        let (pane, folder) = (view.pane.number, view.folder());
         let is_shared = others.map(View::folder).any(|other| other == folder);
         let folder = folder.filter(|_| !is_shared);
         let Told { sign, words, since } = self.told.get(&pane).cloned().unwrap_or_default();
-        let said = header::Said {
+        header::Said {
             agent: view.agent(),
             name: name_of(view),
             sign,
@@ -243,8 +249,44 @@ impl TerminalWindow {
                 Some(_) => sofya_panes::readable(&folder.to_string_lossy()),
                 None => readable(&folder),
             }),
-        };
-        self.chrome.say_in_header(said);
+        }
+    }
+
+    /// Goes to the tab or the window that was pressed in its row. It may have ended since it was painted.
+    pub(super) fn press_row(&mut self, touch: &Touch) {
+        self.came_from = self.view().pane.number;
+        match *touch {
+            Touch::Tab(id) => {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    self.show(index);
+                }
+            }
+            Touch::Window(pane) => {
+                if let Some(index) = self.tab().groups.iter().position(|group| group.target().id == pane) {
+                    self.show_window(index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes the only shell of a tab, or of a window, out of its row by that tab or window, if the mouse pulled it far
+    /// enough. From then on it's carried as by its header, over what was in front before.
+    pub(super) fn lift(&mut self) -> Option<Touch> {
+        let pulled = self.chrome.pulled()?;
+        let (tab, view) = (self.tab(), self.view());
+        let is_all = pulled == Pulled::Window || tab.groups.len() == 1;
+        if !is_all || tab.group().is_split() || view.pane.covered {
+            return None;
+        }
+        let (pane, said) = (view.pane.number, self.said_of(view, iter::empty()));
+        let before = Some(self.came_from).filter(|before| *before != pane);
+        let before = before.or_else(|| tab.last().filter(|_| pulled == Pulled::Window));
+        self.chrome.lift(pane, said);
+        if let Some(before) = before {
+            self.go_to(before);
+        }
+        Some(Touch::Carry(pane, self.chrome.at()))
     }
 
     /// A click on the header of a terminal gives it the keyboard, and one on a button does that there.
@@ -279,9 +321,9 @@ impl TerminalWindow {
         self.catch_up();
     }
 
-    /// Where this pane would go from here in the tab in front, and how that would be then. None if there's no room for it
+    /// Where this pane would go from here in the tab in front, and how that would be then. `Err` if there's no room for it
     /// there.
-    fn target(&self, pane: u32, at: [f64; 2]) -> Option<(Target, Layout)> {
+    fn target(&self, pane: u32, at: [f64; 2]) -> Option<Result<(Target, Layout), NoRoom>> {
         if is_barred(self.tab(), pane) {
             return None;
         }
@@ -293,7 +335,22 @@ impl TerminalWindow {
             Target::Beside(spot) => layout.has_room([pane, spot.of]),
             Target::Swap(_) => true,
         };
-        has_room.then_some((target, layout))
+        Some(if has_room { Ok((target, layout)) } else { Err(NoRoom) })
+    }
+
+    /// Where it is over the tabs. Its own, where that is in front, has nothing to do with it but to come before or after it.
+    fn slot(&self, pane: u32) -> Option<Slot> {
+        match self.chrome.slot() {
+            (_, Some(Slot::On(index)), ids) if ids.get(index) == Some(&self.tab().id) && self.tab().has(pane) => {
+                Some(Slot::Between(index + usize::from(self.chrome.is_past_middle(index))))
+            }
+            (_, slot, _) => slot,
+        }
+    }
+
+    /// Whether it's all that there is in its tab, so that a tab of its own is the one that it has.
+    fn is_alone(&self, pane: u32) -> bool {
+        self.tabs.iter().any(|tab| tab.has(pane) && tab.views().count() == 1)
     }
 
     /// The tab under the mouse where this pane may go, or where it is.
@@ -322,10 +379,14 @@ impl TerminalWindow {
     /// Shows where a pane that goes with the mouse would land.
     pub(super) fn carry(&mut self, pane: u32, at: [f64; 2]) {
         self.point_out(None);
-        let landing = match self.chrome.slot() {
-            (_, Some(Slot::Between(index)), _) => Some(Landing::Between(index)),
-            (_, Some(Slot::On(_)), _) => self.tab_for(pane).map(|(tab, _)| Landing::Tab(self.tabs[tab].id)),
-            _ => self.target(pane, at).and_then(|(target, after)| {
+        let landing = match self.slot(pane) {
+            Some(Slot::Between(index)) => Some(Landing::Between(index, !self.is_alone(pane))),
+            Some(Slot::On(_)) => match self.tab_for(pane) {
+                Some((tab, _)) => Some(Landing::Tab(self.tabs[tab].id)),
+                None => self.tab_under(pane).filter(|tab| !self.tabs[*tab].has(pane)).map(|_| Landing::Nowhere),
+            },
+            None => self.target(pane, at).and_then(|found| {
+                let Ok((target, after)) = found else { return Some(Landing::Nowhere) };
                 Some(Landing::In(after.place(pane).block?, matches!(target, Target::Swap(_))))
             }),
         };
@@ -360,16 +421,9 @@ impl TerminalWindow {
             return false;
         }
         if let Some(pane) = carried {
-            self.show_tab_of(pane);
+            self.go_to(pane);
         }
         true
-    }
-
-    fn show_tab_of(&mut self, pane: u32) {
-        let index = self.tabs.iter().position(|tab| tab.has(pane));
-        if let Some(index) = index.filter(|index| *index != self.current) {
-            self.show(index);
-        }
     }
 
     /// Puts it there. If that is no place for it, it stays where it was, and so does its user. What goes to another tab is
@@ -377,21 +431,29 @@ impl TerminalWindow {
     pub(super) fn put_pane(&mut self, pane: u32, at: [f64; 2]) -> Option<Wish> {
         let wish = self.land(pane, at);
         if wish.is_none() {
-            self.show_tab_of(pane);
+            self.go_to(pane);
         }
         wish
     }
 
     fn land(&mut self, pane: u32, at: [f64; 2]) -> Option<Wish> {
-        if let (_, Some(slot), ids) = self.chrome.slot() {
+        if let Some(slot) = self.slot(pane) {
+            let (_, _, ids) = self.chrome.slot();
             return match slot {
+                Slot::Between(index) if self.is_alone(pane) => {
+                    let own = self.tabs.iter().position(|tab| tab.has(pane))?;
+                    let left: Vec<_> = ids.iter().take(index).copied().filter(|id| *id != self.tabs[own].id).collect();
+                    self.show(own);
+                    self.move_after(&left);
+                    None
+                }
                 Slot::Between(index) => {
                     Some(Wish::CarryOut(pane, index.checked_sub(1).and_then(|before| ids.get(before).copied())))
                 }
                 Slot::On(_) => self.tab_for(pane).map(|(_, spot)| Wish::CarryTo(pane, spot)),
             };
         }
-        let moved = match self.target(pane, at)?.0 {
+        let moved = match self.target(pane, at)?.ok()?.0 {
             Target::Beside(spot) if !self.tab().has(pane) => return Some(Wish::CarryTo(pane, spot)),
             Target::Beside(spot) => self.list.join(pane, spot),
             Target::Swap(other) => self.list.exchange(pane, other),
@@ -432,6 +494,9 @@ impl TerminalWindow {
         view.unwrap_or_else(|| self.view()).send(request);
     }
 }
+
+/// A shell would have almost nothing to show in there.
+struct NoRoom;
 
 /// Whether this pane can't go to that tab: its program doesn't change machines.
 fn is_barred(tab: &Tab, pane: u32) -> bool {
