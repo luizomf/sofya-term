@@ -283,6 +283,8 @@ Accessibility.
 **Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
 and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
 as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
+Of several shells together it marks one: the one with the keyboard, and in the panel the one whose line is lit. The line of their window marks the
+one whose sign it shows.
 
 ## Search, copy, paste, links
 

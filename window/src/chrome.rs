@@ -324,7 +324,9 @@ impl Chrome {
     /// Shows or hides the status line, in every tab of this window.
     pub fn show_status(&mut self, shows: bool) {
         self.status = shows;
-        self.dragged = None; // a window has nowhere to go now
+        if matches!(self.dragged, Some(Dragged::Window(..))) {
+            self.dragged = None; // it has nowhere to go now
+        }
         self.drawn = None;
         self.approach(self.inside.then_some(self.mouse)); // something else may be under the mouse now
     }

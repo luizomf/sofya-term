@@ -316,7 +316,9 @@ impl Panel {
     fn mark(&self) -> Wish {
         let rows = self.open.as_ref().map(|open| &open.rows);
         match rows.and_then(|rows| rows.cursor().zip(rows.chosen())) {
-            Some((Item::Window(pane), (group, row))) => Wish::Mark(*pane, look::called(group, row)),
+            Some((Item::Window(_) | Item::Split(_), (group, row))) => {
+                Wish::Mark(row.entry.marked_pane(), look::called(group, row))
+            }
             _ => Wish::Nothing,
         }
     }

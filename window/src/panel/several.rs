@@ -138,6 +138,36 @@ fn a_window_has_the_sign_that_its_tab_shows() {
     }
 }
 
+/// The line of a window marks the shell whose sign it shows, and the last one used if none has any.
+#[test]
+fn a_mark_is_for_the_shell_that_the_line_speaks_of() {
+    let mut several = Several::new("marks", &[3, 4, 5, 6]);
+    several.stage.panes[3].visited = 70;
+    for (signs, unseen, pane) in [
+        (vec![], Some(false), 4),
+        (vec![(4, Sign::Ended)], Some(true), 4),
+        (vec![(4, Sign::Works), (5, Sign::Ended)], Some(true), 5),
+        (vec![(4, Sign::Needs), (5, Sign::Ended)], None, 4),
+    ] {
+        several.told = signs.iter().map(|&(pane, sign)| (pane, Told { sign: Some(sign), ..Told::default() })).collect();
+        several.open(true);
+        let mut mark = |item: Item| {
+            several.rows().point_to(item.clone());
+            let entry = several.rows().chosen().unwrap().1.entry.clone();
+            let has_line = Menu::new(several.rows(), &entry, item, true, [0; 2]);
+            let has_line = has_line.lines.iter().any(|line| line.choice == Choice::Mark);
+            assert_eq!(has_line, entry.unseen.is_some());
+            let key = Key::Character("u".into());
+            let wish = several.stage.panel.press_key(&key, None, ModifiersState::SUPER, Some(Shortcut::NotSeen), false);
+            let Wish::Mark(pane, _) = wish else { panic!("{wish:?}") };
+            (entry.unseen, pane)
+        };
+        assert_eq!(mark(Item::Window(4)), (unseen, pane), "{signs:?}");
+        assert_eq!([4, 5].map(|one| mark(Item::Split(one)).1), [4, 5]);
+        several.stage.panel.close();
+    }
+}
+
 #[test]
 fn a_search_finds_one_of_several_shells_and_enter_goes_there() {
     let mut several = Several::new("found", &[3, 4, 5, 6]);

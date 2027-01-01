@@ -72,6 +72,11 @@ pub struct Entry {
     pub splits: Vec<Self>,
 }
 
+/// The one of these shells whose sign their window shows, or the last one used if none has any.
+fn speaker(splits: &[Entry]) -> Option<&Entry> {
+    splits.iter().max_by_key(|one| (one.shown_sign().and_then(|sign| sign.state(one.awake)), one.visited))
+}
+
 impl Entry {
     /// Sorts by last use: the pane where the user is, then the one before, and so on. Those that sleep come last, so
     /// that nobody wakes one by accident.
@@ -82,8 +87,8 @@ impl Entry {
     /// Makes one of the shells of a window. Of those, it has the sign that its tab shows too, and the last use.
     pub fn with(self, splits: Vec<Self>) -> Self {
         let any = |has: fn(&Self) -> bool| splits.iter().any(has);
-        let signs = splits.iter().filter_map(|one| one.sign.map(|sign| (sign, sign.state(one.awake))));
-        let sign = signs.filter(|(_, state)| state.is_some()).max_by_key(|(_, state)| *state).map(|(sign, _)| sign);
+        let first = speaker(&splits);
+        let (sign, unseen) = first.map_or_default(|one| (one.shown_sign(), one.unseen));
         Self {
             awake: any(|one| one.awake),
             away: any(|one| one.away),
@@ -91,6 +96,7 @@ impl Entry {
             printed: any(|one| one.printed),
             here: any(|one| one.here),
             sign,
+            unseen,
             visited: splits.iter().map(|one| one.visited).max().unwrap_or(0),
             agent: None,
             words: String::new(),
@@ -100,6 +106,16 @@ impl Entry {
             splits,
             ..self
         }
+    }
+
+    /// The pane that a mark is for. The row of a window with several shells says how one of them is.
+    pub fn marked_pane(&self) -> u32 {
+        speaker(&self.splits).map_or(self.pane, |one| one.pane)
+    }
+
+    /// Its sign, if that shows while it's awake or asleep, as it is.
+    fn shown_sign(&self) -> Option<Sign> {
+        self.sign.filter(|sign| sign.state(self.awake).is_some())
     }
 
     pub const fn is_split(&self) -> bool {
