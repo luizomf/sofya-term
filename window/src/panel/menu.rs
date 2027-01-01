@@ -35,29 +35,33 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// For what the cursor is on, which is one pane or a whole session. `is_here` says whether it's on this machine:
-    /// the panel ends nothing on another, see `Panel::end`.
-    pub fn new(rows: &Rows, entry: &Entry, is_session: bool, is_here: bool, at: [i32; 2]) -> Self {
+    /// For what the cursor is on: a shell, a window or a whole session. `is_here` says whether it's on this machine: the
+    /// panel ends nothing on another, see `Panel::end`.
+    pub fn new(rows: &Rows, entry: &Entry, of: Item, is_here: bool, at: [i32; 2]) -> Self {
+        let is_session = matches!(of, Item::Session(_));
         let line = |choice, text: &str, key, is_apart| Line { choice, text: text.into(), key, is_apart };
         let mut lines = vec![
             line(Choice::Go, "Go There", "⏎", false),
             line(Choice::GoInNewTab, "Go There in a New Tab", HINTS[0], false),
         ];
         if is_here && !is_session {
+            let all = match rows.shells(entry.pane).len() {
+                all @ 2.. if entry.is_split() => format!(" All {all} Shells"),
+                _ => String::new(),
+            };
             if entry.awake {
-                lines.push(line(Choice::Sleep, "Sleep", "", true));
+                lines.push(line(Choice::Sleep, &format!("Sleep{all}"), "", true));
             }
-            lines.push(line(Choice::End, "End", ENDS, !entry.awake));
+            lines.push(line(Choice::End, &format!("End{all}"), ENDS, !entry.awake));
         }
         let whole = rows.whole(entry.pane);
         let session = whole.as_ref().map_or_default(|(_, panes)| panes.clone());
-        let whole = whole.filter(|(_, panes)| is_here && (is_session || panes.len() > 1));
-        if let Some((name, panes)) = whole {
-            let count = panes.len();
+        let count = rows.count_windows(entry.pane);
+        let whole = whole.filter(|_| is_here && (is_session || count > 1));
+        if let Some((name, _)) = whole {
             let text = format!("End Session {name}, {count} Window{}", if count == 1 { "" } else { "s" });
             lines.push(line(Choice::EndSession, &text, if is_session { ENDS } else { "" }, true));
         }
-        let of = if is_session { Item::Session(entry.pane) } else { Item::Window(entry.pane) };
         Self { of, session, lines, at, lit: None }
     }
 

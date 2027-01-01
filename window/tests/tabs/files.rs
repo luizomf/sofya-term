@@ -1,7 +1,7 @@
 //! A file or a picture that is pasted or dropped into a tab of another machine goes there, and its path there is typed.
 
 use super::{
-    far::{Machine, until},
+    far::{Machine, far, until},
     *,
 };
 
@@ -188,6 +188,26 @@ fn control_v_is_of_a_program_that_wants_no_picture_and_here_nothing_changes() {
     assert_eq!(pasted(&program.after(|| app.press("9 v", "command"), END)), picture);
     assert_eq!(pasted(&program.after(|| app.say(&format!("drop {}", picture.display())), END)), picture);
     assert_eq!(there.files().len(), 3);
+}
+
+/// The picture was pasted there, and what was typed after it too. The one beside it hears what is typed in it.
+#[test]
+fn a_picture_on_its_way_goes_where_it_was_pasted_though_its_user_went_to_the_shell_beside_it() {
+    let (mut app, there, picture) = open("aside");
+    there.split(1);
+    let whole = app.columns();
+    until("they come together", || app.columns() < whole.div_ceil(2) + 1, String::new);
+    let program = Typed::in_front(&mut app, "claude");
+    app.say(&format!("copy-picture {}", picture.display()));
+    there.be_slow(true);
+    app.press("9 v", "control");
+    app.say("keys first");
+    app.say("prefix 124 \u{f703}");
+    app.until_panes("the one beside it", &[1, far(1, 2)]);
+    app.place();
+    let typed = program.after(|| there.be_slow(false), "first");
+    pasted(typed.strip_suffix("first").unwrap());
+    assert_eq!(app.panes(), [1, far(1, 2)], "and the keyboard stays where its user went");
 }
 
 /// The same, as text that runs nothing.

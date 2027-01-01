@@ -3,6 +3,7 @@
 use sofya_panes::{Side, Spot};
 
 use super::{
+    calls::let_go,
     far::{far, until},
     *,
 };
@@ -171,16 +172,91 @@ fn a_window_that_is_split_or_not_while_the_link_is_cut_shows_so_when_it_is_back(
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     app.place();
     let whole = app.size()[1];
-    let spot = Spot { of: 1, whole: false, side: Side::Right, share: 0.5 };
     there.cut();
-    there.list.split(spot, |beside| Pane { command: vec![], ..beside.clone() }).unwrap().unwrap();
+    there.split(1);
     there.mend();
+    app.place(); // what is typed before there's a way is lost
     until("half of it", || app.size()[1] < whole / 2, String::new);
     assert_eq!(app.panes(), [1, far(1, 1)], "the keyboard is where it was");
     there.cut();
     there.list.break_off(2).unwrap().unwrap();
     there.mend();
+    app.place();
     until("all of it again", || app.size()[1] == whole, String::new);
+}
+
+/// The name of its session is the one that Sofya found, so it's as plain as a tab is, but both shells are what its user
+/// asked for.
+#[test]
+fn a_tab_with_two_shells_that_nobody_named_is_all_there_after_the_app_quits() {
+    let mut app = App::open("quits");
+    let own = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&own], 1);
+    app.until_the_shell_answers();
+    let half = app.size()[1] / 2 + 1;
+    app.split(1, Side::Right);
+    until("somebody began another, asleep", || app.size()[1] <= half, String::new);
+    app.say(&format!("prefix {RIGHT}"));
+    until("its place", || app.shown() == Some(2), String::new);
+    app.enter();
+    app.until_awake("until Enter", &[1, 2]);
+    app.say(&format!("prefix {LEFT}"));
+    for front in [1, 2] {
+        app.until("with the keyboard in the same one", &[&own], front);
+        app.until_the_shell_answers();
+        app.quit();
+        app.until_awake("they sleep", &[]);
+        assert_eq!(app.list(), [1, 2], "and none has ended");
+        app.process = App::start(&app.folder);
+        app.until_awake("both are back", &[1, 2]);
+        app.until("where it was", &[&own], front);
+        app.say(&format!("prefix {RIGHT}"));
+    }
+}
+
+/// On the window the key is for all its shells, and the question says how many those are.
+#[test]
+fn the_panel_ends_a_window_with_all_its_shells_and_first_asks_about_any_that_is_busy() {
+    let mut app = App::with_two("ended-two");
+    app.run(&["send-keys", "-t", "%3", "sleep 1000", "Enter"]);
+    let status = || app.list.status(3).unwrap().unwrap().programs;
+    until(
+        "something runs beside the one in front",
+        || status().contains(&"sleep".into()),
+        || format!("{:?}", status()),
+    );
+    app.call_panel();
+    app.say("keys garden");
+    app.end_chosen();
+    app.until_it_asks("End garden:1, with its 2 shells?");
+    app.until_awake("the answer was no", &[1, 2, 3]);
+    app.agree(true);
+    app.end_chosen();
+    app.until_awake("and now yes", &[1]);
+    assert_eq!(app.list(), [1, 2, 3], "until its user leaves the panel");
+    app.leave_panel();
+    app.until_list("both are gone", &[1]);
+}
+
+/// A notice says which shell of which window it's about, as the commands call it.
+#[test]
+fn a_call_from_one_of_several_shells_has_its_address() {
+    let mut app = App::with_two("called-two");
+    app.run(&["new-window", "-d", "-t", "garden"]);
+    app.split(4, Side::Right);
+    app.type_in("a -t garden:2");
+    app.until("the second window", &["garden"], 4);
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the second of its shells", &["garden"], 5);
+    app.until_the_shell_answers();
+    let log = app.begin_agent();
+    app.say("focus");
+    app.say("text ask gone");
+    app.call_panel();
+    app.say("text garden:1");
+    app.until("they went away", &["garden"], 2);
+    let_go(&log, "gone");
+    app.until_called("it needs them", &["5|garden:2.2 · bash||Needs you: tea?"]);
 }
 
 /// The tabs are as they were, with the keyboard in the same shell, and the one that had all the room.

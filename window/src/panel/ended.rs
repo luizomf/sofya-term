@@ -13,7 +13,7 @@ use super::{
 use crate::{
     far::Far,
     keys::Shortcut,
-    quit::{Ending, Fate},
+    quit::{Ending, Fate, Whole},
 };
 
 const NONE: ModifiersState = ModifiersState::empty();
@@ -39,7 +39,7 @@ fn farewell(stage: &Stage) -> Option<String> {
 }
 
 fn one(name: &str, pane: u32, fate: Fate) -> Ending {
-    Ending::new(name.into(), false, vec![pane], fate)
+    Ending::new(name.into(), Whole::Shell, vec![pane], fate)
 }
 
 /// Moves the mouse to the first place where this is.
@@ -107,12 +107,12 @@ fn the_name_of_a_session_ends_all_of_it() {
     stage.open([false, true]);
     stage.panel.open.as_mut().unwrap().rows.point_to(Item::Window(4));
     named(&mut stage, NamedKey::ArrowLeft);
-    let ending = Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End);
+    let ending = Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End);
     assert_eq!(end_key(&mut stage), Wish::End(ending.clone()));
     assert!(stage.panel.note_ended(&ending, &[4, 6]), "5 was busy, and goes on");
     assert_eq!(farewell(&stage).unwrap(), "Ended garden-01, 2 windows");
     let rows = &stage.panel.open.as_ref().unwrap().rows;
-    assert_eq!([4, 5, 6].map(|pane| rows.is_ended(pane)), [true, false, true]);
+    assert_eq!([4, 5, 6].map(|pane| rows.is_over_item(&Item::Window(pane))), [true, false, true]);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn the_menu_does_what_its_line_says_to_the_window_under_the_mouse() {
     assert_eq!(choose(1), Wish::Go { pane: 5, new_tab: false });
     assert_eq!(choose(2), Wish::Go { pane: 5, new_tab: true });
     assert_eq!(choose(3), Wish::End(one("garden-01:2", 5, Fate::End)));
-    assert_eq!(choose(4), Wish::End(Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End)));
+    assert_eq!(choose(4), Wish::End(Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End)));
 }
 
 fn point_to_menu_of(stage: &mut Stage, pane: u32) {
@@ -173,7 +173,7 @@ fn the_menu_ends_no_more_windows_of_a_session_than_it_says() {
     stage.panel.take(stage.panes.clone().into(), &stage.tabs, &stage.list, |_, _| ());
     stage.panel.follow(&stage.tabs, 3, &HashMap::new());
     (0..4).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
-    let ending = Ending::new("garden-01".into(), true, vec![4, 5, 6], Fate::End);
+    let ending = Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End);
     assert_eq!(named(&mut stage, NamedKey::Enter), Wish::End(ending));
 }
 

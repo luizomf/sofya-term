@@ -17,6 +17,8 @@ mod menu;
 #[cfg(test)]
 mod order;
 mod rows;
+#[cfg(test)]
+mod several;
 
 use std::{
     collections::HashMap,
@@ -44,7 +46,7 @@ use crate::{
     link::News,
     painter::Mark,
     prefix::is_modifier,
-    quit::{Ending, Fate, host},
+    quit::{Ending, Fate, Whole, host},
     search::{Search, Wanted},
     sessions::host as this_machine,
     shells::{Listed, Shells},
@@ -269,7 +271,7 @@ impl Panel {
     /// can't.
     pub fn note_ended(&mut self, ending: &Ending, asleep: &[u32]) -> bool {
         let Some(open) = self.open.as_mut().filter(|open| open.typing) else { return false };
-        open.rows.end(ending.name.clone(), ending.is_session, asleep.to_vec());
+        open.rows.end(ending.name.clone(), matches!(ending.whole, Whole::Session(_)), asleep.to_vec());
         open.follows = true;
         self.settle();
         true
@@ -291,14 +293,19 @@ impl Panel {
     fn end(&self, fate: Fate) -> Wish {
         let Some(rows) = self.open.as_ref().map(|open| &open.rows) else { return Wish::Nothing };
         let (Some((group, row)), Some(cursor)) = (rows.chosen(), rows.cursor()) else { return Wish::Nothing };
-        let (Item::Window(pane) | Item::Session(pane)) = *cursor else { return Wish::Nothing };
+        let (Item::Window(pane) | Item::Split(pane) | Item::Session(pane)) = *cursor else { return Wish::Nothing };
         if !is_here(pane) {
             let host = group.host.as_deref().unwrap_or("another machine");
             return Wish::Say(format!("this is on {host}: go there first, and end it from its tab"));
         }
         Wish::End(match (cursor, rows.whole(pane)) {
-            (Item::Session(_), Some((name, panes))) => Ending::new(name.into(), true, panes, fate),
-            _ => Ending::new(look::called(group, row), false, vec![pane], fate),
+            (Item::Session(_), Some((name, panes))) => {
+                Ending::new(name.into(), Whole::Session(rows.count_windows(pane)), panes, fate)
+            }
+            (Item::Window(_), _) if row.entry.is_split() => {
+                Ending::new(look::called(group, row), Whole::Window, rows.shells(pane), fate)
+            }
+            _ => Ending::new(look::called(group, row), Whole::Shell, vec![pane], fate),
         })
     }
 
@@ -310,8 +317,10 @@ impl Panel {
             self.settle();
             return Wish::Nothing; // it has left the list, and the line was never about the one beside it
         }
-        if let (Some(Choice::EndSession), Item::Window(pane)) = (choice, of) {
-            open.rows.point_to(Item::Session(pane)); // all that would go lights up
+        if let (Some(Choice::EndSession), Item::Window(pane) | Item::Split(pane)) = (choice, of)
+            && let Some(window) = open.rows.window(pane)
+        {
+            open.rows.point_to(Item::Session(window)); // all that would go lights up
         }
         let target = open.rows.target();
         self.settle();
@@ -324,6 +333,8 @@ impl Panel {
                 let mut wish = self.end(Fate::End);
                 if let Wish::End(ending) = &mut wish {
                     ending.panes.retain(|pane| session.contains(pane)); // one that joined since wasn't counted
+                    let rows = self.open.as_ref().map(|open| &open.rows);
+                    ending.whole = Whole::Session(rows.map_or(0, |rows| rows.count_windows_with(&ending.panes)));
                 }
                 wish
             }
@@ -341,16 +352,15 @@ impl Panel {
         if std::mem::take(&mut open.unsure) {
             return; // as in `click`
         }
-        let Some(item @ (Item::Window(pane) | Item::Session(pane))) = found else { return };
-        if open.rows.is_ended(pane) {
+        let Some(item @ (Item::Window(pane) | Item::Split(pane) | Item::Session(pane))) = found else { return };
+        if open.rows.is_over_item(&item) {
             return;
         }
         open.typing = true; // nothing moves, as it would in `begin_typing`
-        let is_session = matches!(item, Item::Session(_));
-        open.rows.point_to(item);
+        open.rows.point_to(item.clone());
         open.hover = None;
         if let Some((_, row)) = open.rows.chosen() {
-            open.menu = Some(Menu::new(&open.rows, &row.entry, is_session, is_here(pane), mouse));
+            open.menu = Some(Menu::new(&open.rows, &row.entry, item, is_here(pane), mouse));
         }
     }
 
@@ -462,9 +472,10 @@ impl Panel {
         let find = |pane: &Pane| views.iter().find(|(view, _)| view.pane.number == pane.number);
         let machine = |pane: &Pane| far::machine_of(pane.number).and_then(|machine| open.machines.get(&machine));
         let windows = open.listed.windows();
-        let entry = |pane: &Pane, is_plain: bool| {
+        // `is_part` is for one of the shells of a window that has several.
+        let entry = |pane: &Pane, is_plain: bool, is_part: bool| {
             let found = find(pane);
-            let (name, title, host) = describe(pane, found.map(|(view, _)| *view));
+            let (name, title, host) = describe(pane, found.map(|(view, _)| *view), is_part);
             let home = machine(pane).map_or_else(env::home_dir, |machine| machine.home.clone());
             let readable = |folder: &Path| from_home(folder, home.as_deref());
             let folder = || pane.folder.as_deref().map_or_default(readable);
@@ -473,7 +484,7 @@ impl Panel {
             let agent = found.and_then(|(view, _)| view.agent());
             // Its session is called `ssh garden`, and its user is on that machine. The folder is only where they left
             // from.
-            let is_all_said = is_plain && host;
+            let is_all_said = is_plain && host && !is_part;
             let title = if is_all_said { String::new() } else { title };
             let path = if is_all_said { String::new() } else { path };
             let Told { sign, words, since } = told.get(&pane.number).cloned().unwrap_or_default();
@@ -484,7 +495,7 @@ impl Panel {
                 tells: !is_plain && !is_shown_by_its_picture(&name, agent),
                 name: if is_all_said {
                     String::new()
-                } else if is_plain {
+                } else if is_plain && !is_part {
                     folder()
                 } else {
                     name
@@ -504,22 +515,42 @@ impl Panel {
                 here: pane.number == here,
                 visited: pane.visited,
                 ended: false, // `Rows` knows
+                splits: vec![],
             }
+        };
+        let window = |window: &Window, is_plain: bool| {
+            let first = entry(window.first(), is_plain, false);
+            if !window.is_split() {
+                return first;
+            }
+            let name = if is_plain { first.name.clone() } else { window.first().name.clone() };
+            let address = format!("{}:{}", far::name(window.session()), windows.index(window));
+            Entry { tells: !is_plain && !name.is_empty(), name, address, ..first }
+                .with(window.panes().map(|pane| entry(pane, is_plain, true)).collect())
         };
         let session = |key: &str| {
             let is_plain = windows.is_plain(key);
-            let panes = || windows.session(key).flat_map(Window::panes);
+            let first = windows.session(key).next();
             let what_runs = |pane: &Pane| {
                 find(pane).map_or_else(|| View::new(pane.clone()).what_runs(), |(view, _)| view.what_runs())
             };
-            let name = panes().next().filter(|_| is_plain).map_or_else(|| far::name(key).into(), what_runs);
+            let run = |window: &Window| {
+                let mut run = vec![];
+                for name in window.panes().map(what_runs) {
+                    if !run.contains(&name) {
+                        run.push(name);
+                    }
+                }
+                run.join(", ")
+            };
+            let name = first.filter(|_| is_plain).map_or_else(|| far::name(key).into(), run);
             // Two machines may have sessions of the same name.
-            let host = panes().next().and_then(machine).map(|machine| machine.host.clone());
+            let host = first.map(Window::first).and_then(machine).map(|machine| machine.host.clone());
             Session {
                 key: key.into(),
                 name: host.as_ref().map_or_else(|| name.clone(), |host| format!("{name} · {host}")),
                 host,
-                entries: panes().map(|pane| entry(pane, is_plain)).collect(),
+                entries: windows.session(key).map(|one| window(one, is_plain)).collect(),
             }
         };
         let now = windows.sessions().into_iter().map(session).collect();
@@ -683,7 +714,10 @@ impl Panel {
                 place,
                 looked: &looked,
                 now,
-                ends: matches!(open.rows.cursor(), Some(Item::Window(pane) | Item::Session(pane)) if is_here(*pane)),
+                ends: matches!(
+                    open.rows.cursor(),
+                    Some(Item::Window(pane) | Item::Split(pane) | Item::Session(pane)) if is_here(*pane)
+                ),
                 menu: open.menu.as_ref(),
             };
             open.drawn = Some(look::marks(&shown, &open.plan, &open.frame, look));
@@ -883,12 +917,12 @@ impl Panel {
                 Item::Fold => return self.toggle_fold(),
                 Item::New => return Wish::BeginAs(open.rows.query().into()),
                 Item::Undo => return self.undo(),
-                Item::Window(pane) if open.rows.is_ended(pane) => return Wish::Nothing,
-                Item::Window(_) | Item::Session(_) | Item::Folder(_) => {}
+                item if open.rows.is_over_item(&item) => return Wish::Nothing,
+                Item::Window(_) | Item::Split(_) | Item::Session(_) | Item::Folder(_) => {}
             }
             open.rows.point_to(item);
             self.settle();
-            return self.open.as_ref().map_or(Wish::Nothing, |open| go(open.rows.cursor(), new_tab));
+            return self.open.as_ref().map_or(Wish::Nothing, |open| go(open.rows.target().as_ref(), new_tab));
         }
         let [_, y] = whole(self.mouse);
         if (open.frame.search[0]..open.frame.search[1]).contains(&y) {
@@ -1017,7 +1051,7 @@ const fn is_here(pane: u32) -> bool {
 
 fn go(item: Option<&Item>, new_tab: bool) -> Wish {
     match item {
-        Some(Item::Window(pane)) => Wish::Go { pane: *pane, new_tab },
+        Some(Item::Window(pane) | Item::Split(pane)) => Wish::Go { pane: *pane, new_tab },
         Some(Item::Folder(folder)) => Wish::Begin { folder: folder.clone(), new_tab },
         Some(Item::Session(_) | Item::Fold | Item::New | Item::Undo) | None => Wish::Nothing,
     }
@@ -1106,9 +1140,10 @@ fn last_part(folder: &str) -> String {
 
 /// The name of a pane, what else there is to say of it, and whether that is a host. The name is its own, or else the
 /// program that runs. The rest is the title from the program, or the host of an ssh.
-fn describe(pane: &Pane, view: Option<&View>) -> (String, String, bool) {
+/// The name is that of its window, if it has one, unless it `is_part` of one with others: then it's what runs there.
+fn describe(pane: &Pane, view: Option<&View>, is_part: bool) -> (String, String, bool) {
     let program = view.and_then(View::program);
-    let name = if pane.name.is_empty() {
+    let name = if pane.name.is_empty() || is_part {
         program.map_or_else(|| name_asleep(pane), sofya_panes::readable)
     } else {
         pane.name.clone()
@@ -1157,7 +1192,7 @@ mod tests {
 
     use winit::keyboard::KeyCode;
 
-    use sofya_panes::List;
+    use sofya_panes::{List, Splits};
 
     use super::*;
     use crate::saved::SavedTab;
@@ -1168,6 +1203,7 @@ mod tests {
     pub struct Stage {
         pub panel: Panel,
         pub panes: Vec<Pane>,
+        pub splits: Splits,
         pub tabs: Vec<Tab>,
         pub list: Shells,
     }
@@ -1188,11 +1224,20 @@ mod tests {
             let panes: Vec<_> = (1..=sessions * 3).map(pane).collect();
             let tab = SavedTab { session: "garden-00".into(), pane: 3, ..SavedTab::default() };
             let tabs = vec![Tab::new(&tab, &Listed::from(panes.clone()).windows()).unwrap()];
-            Self { panel: Panel::default(), panes, tabs, list: List::at(&folder).unwrap().into() }
+            let list = List::at(&folder).unwrap().into();
+            Self { panel: Panel::default(), panes, splits: Splits::default(), tabs, list }
+        }
+
+        pub fn listed(&self) -> Listed {
+            Listed { panes: self.panes.clone(), splits: self.splits.clone() }
+        }
+
+        pub fn take(&mut self) {
+            self.panel.take(self.listed(), &self.tabs, &self.list, |_, _| ());
         }
 
         pub fn open(&mut self, how: [bool; 2]) {
-            self.panel.open(how, self.panes.clone().into(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
+            self.panel.open(how, self.listed(), (&self.tabs, 3, &HashMap::new()), &self.list, |_, _| ());
             self.panel.fit(PLACE);
         }
 
@@ -1499,10 +1544,10 @@ mod tests {
             rerun: true,
             ..Pane::default()
         };
-        let name = |pane: &Pane| describe(pane, None).0;
+        let name = |pane: &Pane| describe(pane, None, false).0;
         assert_eq!(name(&pane("code", &["/bin/vim"])), "code");
         assert_eq!(name(&pane("", &["/bin/vim", "notes"])), "vim");
-        let asleep = describe(&pane("code", &["/usr/bin/ssh", "me@anvil"]), None);
+        let asleep = describe(&pane("code", &["/usr/bin/ssh", "me@anvil"]), None, false);
         assert_eq!(asleep, ("code".into(), "anvil".into(), true), "where it goes when it wakes");
         assert_eq!(name(&pane("", &[])), "shell", "the folder is what the session says");
         assert_eq!(name(&Pane { folder: Some("/x/attic".into()), ..pane("", &[]) }), "attic");

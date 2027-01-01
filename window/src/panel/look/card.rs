@@ -30,6 +30,11 @@ pub const APART: f32 = 4.0;
 const ABOVE: f32 = 7.0;
 const FIRST: f32 = 21.0;
 const SECOND: f32 = 19.0;
+/// Of a window with several shells: the space above its first line, the height of the line of each shell, and the space
+/// below the last.
+const ABOVE_SPLITS: f32 = 5.0;
+const SPLIT: f32 = 23.0;
+const BELOW_SPLITS: f32 = 3.0;
 /// Where the picture starts, and the space at the end of the lines. The marks are to the left of the pictures, in a
 /// column of their own.
 const LEFT: f32 = 28.0;
@@ -58,7 +63,105 @@ pub const LOST: f32 = 52.0;
 const LOST_LINES: [f32; 2] = [4.0, 26.0];
 pub const NEW: f32 = 35.0;
 
-pub fn card(
+/// The height of this row of a card.
+pub fn height(group: &Group, row: usize, look: &Look) -> i32 {
+    let last = group.rows.len() - 1;
+    let below = if row == last { look.px(BELOW_SPLITS) } else { 0 };
+    match (row, last) {
+        (0, 0) if !group.rows[0].entry.is_split() => look.px(HEIGHT),
+        (0, _) => look.px(ABOVE_SPLITS) + look.px(FIRST) + below,
+        _ => look.px(SPLIT) + below,
+    }
+}
+
+/// What a row of a card shows: all there is of a window with one shell, or a line of one with several.
+pub fn row(group: &Group, row: &Row, area: [i32; 4], is_chosen: bool, now: u64, look: &mut Look) -> Vec<Mark> {
+    match row.item {
+        Item::Split(_) => split(row, area, is_chosen, now, look),
+        _ if row.entry.is_split() => window(group, row, area, is_chosen, look),
+        _ => card(group, row, area, is_chosen, now, look),
+    }
+}
+
+/// The first line of a window with several shells. What goes on is in the lines of those.
+fn window(group: &Group, row: &Row, [x, y, wide, _]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
+    let first = [y + look.px(ABOVE_SPLITS), look.px(FIRST)];
+    let room = [f64::from(x) + look.far(LEFT), f64::from(x + wide) - look.far(RIGHT)];
+    let named = names(group, row, room, first, colors(&row.entry, is_chosen), look);
+    let mut marks: Vec<_> = strike(&named, first, look).filter(|_| row.entry.ended).into_iter().collect();
+    marks.extend(named);
+    marks
+}
+
+/// The line of one of its shells: the mark, the picture, what goes on there and since when.
+fn split(row: &Row, [x, y, wide, _]: [i32; 4], is_chosen: bool, now: u64, look: &mut Look) -> Vec<Mark> {
+    let entry = &row.entry;
+    let line = [y, look.px(SPLIT)];
+    let mark = mark_of(entry, false).filter(|_| !entry.ended);
+    let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), line, look));
+    let ink = tint(strength(entry, is_chosen));
+    let (picture, start) = draw_picture(entry, x, line, if entry.ended { ink } else { tint(DIM) }, look);
+    marks.push(picture);
+    let (time, end) = write_time(entry, f64::from(x + wide) - look.far(RIGHT), line, now, look);
+    marks.extend(time);
+    let baseline = look.words.baseline(line[0], line[1]);
+    let (text, lit) = says(row);
+    // A shell says nothing, and then this is what runs there.
+    let what_runs = [&entry.name, &entry.folder].into_iter().filter(|part| !part.is_empty());
+    let what_runs = what_runs.map(String::as_str).collect::<Vec<_>>().join(" · ");
+    let is_quiet = lit.is_empty() && entry.words.is_empty() && entry.title.is_empty();
+    let text = if is_quiet { what_runs.as_str() } else { text };
+    let write = if row.lit.folder.is_empty() { write_text } else { write_end };
+    let said = write(text, lit, [start, end], baseline, ink, &mut look.words);
+    marks.extend(strike(&said, line, look).filter(|_| entry.ended));
+    marks.extend(said);
+    marks
+}
+
+/// Of the first line of a card: the address, and the rest.
+fn colors(entry: &Entry, is_chosen: bool) -> [[u8; 3]; 2] {
+    match (is_chosen, entry.here, entry.awake && !entry.away) {
+        _ if entry.ended => [tint(OVER); 2],
+        (true, ..) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
+        (_, true, _) => [on_panel(4, NAME_STANDS_OUT); 2],
+        (_, _, true) => [tint(1.0), tint(DIM)],
+        _ => [tint(DIM), tint(FAINT)],
+    }
+}
+
+/// How strong the text is that says what goes on there.
+const fn strength(entry: &Entry, is_chosen: bool) -> f32 {
+    match entry.sign {
+        _ if entry.ended => OVER,
+        Some(Sign::Needs) => 1.0,
+        Some(Sign::Ended) => ANSWER,
+        _ if is_chosen => TITLE_OF_CHOSEN,
+        _ if entry.awake && !entry.away => DIM,
+        _ => FAINT,
+    }
+}
+
+/// The picture of what runs there, and where the text after it starts.
+fn draw_picture(entry: &Entry, x: i32, [y, high]: [i32; 2], ink: [u8; 3], look: &Look) -> (Mark, f64) {
+    let left = x + look.px(LEFT);
+    let picture = look.pictures.of(entry.agent);
+    let side = i32::from(picture.size[0]);
+    let image = Some(Part { image: picture.clone(), from: [0, 0] });
+    let mark = Mark { image, ..solid([left, y + (high - side) / 2], [side, side], ink) };
+    (mark, f64::from(left + side) + look.far(AFTER_PICTURE))
+}
+
+/// Since when it is so, at the end of a line, and where the room before that ends.
+fn write_time(entry: &Entry, end: f64, [y, high]: [i32; 2], now: u64, look: &mut Look) -> (Vec<Mark>, f64) {
+    let Some(since) = entry.since.filter(|_| !entry.ended) else { return (vec![], end) };
+    let (time, needs) = (ago(since, now), entry.sign == Some(Sign::Needs));
+    let from = end - look.small.width(&time);
+    let ink = if needs { on_panel(3, MARK_STANDS_OUT) } else { tint(DIM) };
+    let marks = look.small.start(&time, [from, end + 1.0], look.small.baseline(y, high), ink);
+    (marks, from.min(end - look.small.width(ROOM_FOR_TIME)) - look.far(BETWEEN))
+}
+
+fn card(
     group: &Group,
     row: &Row,
     [x, y, wide, high]: [i32; 4],
@@ -67,52 +170,26 @@ pub fn card(
     look: &mut Look,
 ) -> Vec<Mark> {
     let entry = &row.entry;
-    let blue = on_panel(4, NAME_STANDS_OUT);
-    let is_there = entry.awake && !entry.away;
-    let colors = match (is_chosen, entry.here, is_there) {
-        _ if entry.ended => [tint(OVER); 2],
-        (true, ..) => [tint(1.0), tint(TITLE_OF_CHOSEN)],
-        (_, true, _) => [blue; 2],
-        (_, _, true) => [tint(1.0), tint(DIM)],
-        _ => [tint(DIM), tint(FAINT)],
-    };
     let first = [y + look.px(ABOVE), look.px(FIRST)];
     let mark = mark_of(entry, false).filter(|_| !entry.ended);
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), first, look));
-    let left = x + look.px(LEFT);
-    let picture = look.pictures.of(entry.agent);
-    let side = i32::from(picture.size[0]);
-    let image = Some(Part { image: picture.clone(), from: [0, 0] });
     let ink = match (entry.ended, entry.here && !is_chosen) {
         (true, _) => tint(OVER),
-        (_, true) => blue,
+        (_, true) => on_panel(4, NAME_STANDS_OUT),
         _ => tint(TITLE_OF_CHOSEN),
     };
-    marks.push(Mark { image, ..solid([left, first[0] + (first[1] - side) / 2], [side, side], ink) });
-
-    let mut end = f64::from(x + wide) - look.far(RIGHT);
-    let start = f64::from(left + side) + look.far(AFTER_PICTURE);
-    let room = [start, end];
-    if let Some(since) = entry.since.filter(|_| !entry.ended) {
-        let (time, needs) = (ago(since, now), entry.sign == Some(Sign::Needs));
-        let from = end - look.small.width(&time);
-        let ink = if needs { on_panel(3, MARK_STANDS_OUT) } else { tint(DIM) };
-        marks.extend(look.small.start(&time, [from, end + 1.0], look.small.baseline(first[0], first[1]), ink));
-        end = from.min(end - look.small.width(ROOM_FOR_TIME)) - look.far(BETWEEN);
-    }
-    let named = names(group, row, [start, end], first, colors, look);
+    let (picture, start) = draw_picture(entry, x, first, ink, look);
+    marks.push(picture);
+    let right = f64::from(x + wide) - look.far(RIGHT);
+    let room = [start, right];
+    let (time, end) = write_time(entry, right, first, now, look);
+    marks.extend(time);
+    let named = names(group, row, [start, end], first, colors(entry, is_chosen), look);
     marks.extend(strike(&named, first, look).filter(|_| entry.ended));
     marks.extend(named);
 
     let second = [first[0] + first[1], (y + high - first[0] - first[1]).min(look.px(SECOND))];
-    let share = match entry.sign {
-        _ if entry.ended => OVER,
-        Some(Sign::Needs) => 1.0,
-        Some(Sign::Ended) => ANSWER,
-        _ if is_chosen => TITLE_OF_CHOSEN,
-        _ if is_there => DIM,
-        _ => FAINT,
-    };
+    let share = strength(entry, is_chosen);
     let baseline = look.words.baseline(second[0], second[1]);
     let (text, lit) = says(row);
     let write = if row.lit.folder.is_empty() { write_text } else { write_end };
@@ -146,6 +223,9 @@ fn names(
 ) -> Vec<Mark> {
     let Entry { name, tells, .. } = &row.entry;
     let baseline = look.text.baseline(y, high);
+    if matches!(row.item, Item::Split(_)) {
+        return write_text(name, &row.lit.name, [from, to], baseline, color, &mut look.text);
+    }
     let (mut marks, end) = write_address(group, row, [from, to], baseline, [color, dim], look);
     let end = end + look.far(BETWEEN);
     if *tells && to - end > look.far(LEAST_NAME) {
@@ -157,7 +237,8 @@ fn names(
 /// A pane that sleeps or a folder, as a search shows it.
 pub fn line(group: &Group, row: &Row, [x, y, wide, high]: [i32; 4], is_chosen: bool, look: &mut Look) -> Vec<Mark> {
     let is_folder = matches!(row.item, Item::Folder(_));
-    let mark = mark_of(&row.entry, group.is_below).filter(|_| !is_folder && !row.entry.ended);
+    let has_mark = !is_folder && !row.entry.ended && !row.entry.is_split();
+    let mark = mark_of(&row.entry, group.is_below).filter(|_| has_mark);
     let mut marks = mark.map_or_else(Vec::new, |mark| write_mark(mark, f64::from(x), [y, high], look));
     let colors = match (is_chosen, is_folder) {
         _ if row.entry.ended => [tint(OVER); 2],
