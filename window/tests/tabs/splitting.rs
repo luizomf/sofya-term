@@ -407,6 +407,27 @@ fn a_shell_goes_by_its_header_to_where_it_is_let_go_and_nowhere_if_its_user_give
     until_drawn(&app.list, "and the others stay", &["(3 - 2)", "1"]);
 }
 
+/// All shells get another size then, in the middle of it.
+#[test]
+fn the_status_line_hides_while_the_mouse_has_a_shell_or_a_line_and_that_goes_on() {
+    let mut app = App::with_two("status-held");
+    let [rows, half] = app.size();
+    app.say("hold 480 300");
+    app.say("drag 620 300");
+    until("the line moves", || app.size()[1] > half, String::new);
+    app.run(&["set", "-g", "status", "off"]);
+    app.until_lines("a row more", rows + 1);
+    app.say("drag 700 320");
+    app.say("release 700 320");
+    until("it stays", || share(&app.list).is_some_and(|share| share > 0.7), || format!("{:?}", share(&app.list)));
+
+    app.lift([100, 18], [800, 300]);
+    app.run(&["set", "-g", "status", "on"]);
+    app.until_lines("a row less", rows);
+    app.say("release 800 300");
+    until_drawn(&app.list, "they change places", &["(3 | 2)", "1"]);
+}
+
 /// A tab is a session, so each of these takes the shell to another one. With two tabs, each has half of the row.
 #[test]
 fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
