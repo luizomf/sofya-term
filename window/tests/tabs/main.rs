@@ -25,6 +25,7 @@ mod leaving;
 mod left;
 mod logins;
 mod matrix;
+mod menus;
 mod output;
 mod pages;
 mod passing;

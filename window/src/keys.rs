@@ -92,7 +92,12 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
 pub fn without_window(letter: &str, shift: bool) -> Option<Shortcut> {
     let modifiers = if shift { ModifiersState::SUPER | ModifiersState::SHIFT } else { ModifiersState::SUPER };
     let shortcut = find_shortcut(&Logical::Character(letter.into()), modifiers);
-    shortcut.filter(|shortcut| matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen))
+    shortcut.filter(|shortcut| needs_no_window(*shortcut))
+}
+
+/// Whether it does something while there's no window.
+pub const fn needs_no_window(shortcut: Shortcut) -> bool {
+    matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen)
 }
 
 fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {

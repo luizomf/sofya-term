@@ -2,6 +2,7 @@
 //! delegate doesn't answer these, and winit accepts no other, so this adds the methods to that one.
 #![cfg(target_os = "macos")]
 
+mod menu;
 mod question;
 mod recorded;
 
@@ -30,6 +31,7 @@ use objc2_app_kit::{
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
 
+pub use menu::{HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, show_menus};
 pub use question::{ask, offer};
 pub use recorded::{is_heard, is_screen_watched};
 

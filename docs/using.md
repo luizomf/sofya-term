@@ -31,6 +31,11 @@ Five words come up all the time:
 The keys here are those of a Mac. [The table](#keys-and-mouse) has those of Linux beside them, and [Sofya on Linux](linux.md) what
 else is different there. Sofya needs Wayland there, and doesn't run on X11.
 
+On a Mac the menus have nearly all that Sofya does, each with its key. `⌃B c` there means `Ctrl+B`, let go, and then `c` (macOS 13
+doesn't show those). On Linux, `sofya list-keys` prints them.
+
+The first window that you ever open has one line about what stays when you close it. It goes with your first key, for good.
+
 ## Open, close, get back
 
 | You | What happens to the shell |

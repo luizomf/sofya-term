@@ -8,6 +8,8 @@ mod aside;
 mod calls;
 mod ending;
 mod glide;
+#[cfg(target_os = "macos")]
+mod menus;
 mod output;
 mod pages;
 mod panel;
@@ -1035,7 +1037,10 @@ impl TerminalWindow {
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
         if pressed {
-            self.end_remark(true);
+            // A remark may name a key, whose modifiers go down first.
+            if !prefix::is_modifier(&event.logical_key) {
+                self.end_remark(true);
+            }
             // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front
             // meanwhile.
             if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {

@@ -28,5 +28,6 @@ A theme is a file with 21 colors. This one is what you get without any:
 
 Its path starts at your home, or in the folder of the settings. Each of the two files has at most 64 KB.
 
-`Shift+Cmd+,` (`Ctrl+Shift+,` on Linux) reads them again, for the shells that are open too. Sofya never writes in them. If a field is
+*Settings…* in the menu Sofya opens the first of the two in your text editor, and this page while there's none. `Shift+Cmd+,`
+(`Ctrl+Shift+,` on Linux) reads them again, for the shells that are open too. Sofya never writes in them. If a field is
 wrong, it says which one and goes on without it.

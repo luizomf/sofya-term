@@ -29,6 +29,8 @@ mod limiter;
 mod link;
 mod listing;
 mod memory;
+#[cfg(target_os = "macos")]
+mod menu;
 mod missing;
 mod naming;
 mod notice;

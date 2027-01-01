@@ -43,7 +43,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 44] = [
+pub const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -90,7 +90,7 @@ const SHORTCUTS: [(Shortcut, &str); 44] = [
     (Shortcut::Type("\x15"), "delete to the beginning of the line"),
 ];
 
-const COMMANDS: [(Command, &str); 14] = [
+pub const COMMANDS: [(Command, &str); 14] = [
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),

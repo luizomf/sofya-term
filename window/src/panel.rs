@@ -705,6 +705,13 @@ impl Panel {
         self.press_key(&key, event.text.as_deref(), modifiers, shortcut, event.repeat)
     }
 
+    /// Does this without a key, as from a menu. The panel has to take it: see `takes`.
+    #[cfg(target_os = "macos")]
+    pub fn choose_shortcut(&mut self, shortcut: Shortcut) -> Wish {
+        let no_key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
+        self.press_key(&no_key, None, ModifiersState::empty(), Some(shortcut), false)
+    }
+
     fn press_key(
         &mut self,
         key: &Key,
@@ -1020,6 +1027,13 @@ fn go(item: Option<&Item>, new_tab: bool) -> Wish {
     }
 }
 
+/// Whether this does something while the panel has the keyboard.
+#[cfg(any(target_os = "macos", test))]
+pub const fn takes(shortcut: Shortcut) -> bool {
+    let is_own = matches!(shortcut, Shortcut::End | Shortcut::SelectAll | Shortcut::Search | Shortcut::Close);
+    is_own || is_harmless(shortcut)
+}
+
 /// What the window still does while the panel is open. Other shortcuts are for the terminal, and some of them would end
 /// a shell or clear a screen that nobody is looking at.
 const fn is_harmless(shortcut: Shortcut) -> bool {
@@ -1211,6 +1225,19 @@ mod tests {
     impl Drop for Stage {
         fn drop(&mut self) {
             drop(fs::remove_dir_all(self.list.here().state()));
+        }
+    }
+
+    #[test]
+    fn a_menu_says_so_when_the_panel_does_nothing_with_it() {
+        for (shortcut, what) in crate::listing::SHORTCUTS {
+            let mut stage = Stage::new("menu", 2);
+            stage.open([false, true]);
+            stage.write("gar");
+            let key = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
+            let wish = stage.panel.press_key(&key, None, NONE, Some(shortcut), false);
+            let selects = matches!(shortcut, Shortcut::SelectAll | Shortcut::Search);
+            assert_eq!(takes(shortcut), selects || wish != Wish::Nothing, "{what}");
         }
     }
 

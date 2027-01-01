@@ -20,6 +20,9 @@
 // - `without-window t shift+command`: waits until there's no window, and presses that. `without-window dock` clicks on
 //   the app in the Dock.
 // - `quit`: Command Q.
+// - `menu File/New Tab`: chooses that in the menus.
+// - `offer 17 t`: what macOS does first with a key that has Command: it asks the menus whether they take it. With
+//   `offer-beside`, the window about the app has the keyboard, and not the one behind it.
 // - `hoard 3`: opens files until only three more can be opened. `hoard none` closes them all.
 // - `limit`: writes to a file how many files the app may open.
 //
@@ -31,6 +34,7 @@
 // - `asked`: the last question, and `enter`: the button that Enter would press. The answer is the second button, which
 //   ends what runs, or the first one if there's a file `leave`. If there's a file `keeps`, the question waits until that
 //   is gone, and without a `leave` the answer is then the last button, Cancel.
+//   What that file says, such as `File/New Tab`, is chosen in the menus while the question is open.
 // - `called`: the notifications, one for each line: the pane, the title, the subtitle and the text.
 // - `opened`: what the app would have the system open, one for each line.
 // - `raised`: whether the last window that asked to be in front is the `first`, which gets all of the above, or
@@ -229,21 +233,24 @@ static BOOL takes_keys(NSWindow *window) {
     return !objc_getAssociatedObject(window, &closed) && [window.contentView respondsToSelector:@selector(insertText:replacementRange:)];
 }
 
+static NSEvent *command(NSString *letter, int code, BOOL shift) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0)
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:letter
+         charactersIgnoringModifiers:letter
+                           isARepeat:NO
+                             keyCode:code];
+}
+
 // The app gets these from macOS, and not from a window.
 static BOOL press_without_window(NSString *letter, NSString *held) {
     for (NSWindow *window in NSApp.windows) if (takes_keys(window)) return NO;
     if ([letter isEqual:@"dock"]) return [NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO], YES;
-    BOOL shift = [held containsString:@"shift"];
-    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
-                                      location:NSZeroPoint
-                                 modifierFlags:NSEventModifierFlagCommand | (shift ? NSEventModifierFlagShift : 0)
-                                     timestamp:0
-                                  windowNumber:0
-                                       context:nil
-                                    characters:letter
-                   charactersIgnoringModifiers:letter
-                                     isARepeat:NO
-                                       keyCode:0];
+    NSEvent *event = command(letter, 0, [held containsString:@"shift"]);
     [NSApp postEvent:event atStart:NO];
     return YES;
 }
@@ -263,6 +270,25 @@ static void tell_limit(void) {
     getrlimit(RLIMIT_NOFILE, &limit);
     NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"limit"];
     [@(limit.rlim_cur).stringValue writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+// Chooses an item as the mouse would. The window in front is the first one meanwhile, since none here ever is.
+static NSWindow *in_front, *with_keys;
+
+static void choose(NSWindow *window, NSString *path) {
+    NSMenu *menu = NSApp.mainMenu;
+    NSMenuItem *item = nil;
+    for (NSString *title in [path componentsSeparatedByString:@"/"]) {
+        NSUInteger at = [menu.itemArray indexOfObjectPassingTest:^BOOL(NSMenuItem *one, NSUInteger place, BOOL *stop) {
+            return [one.submenu ? one.submenu.title : one.title isEqual:title];
+        }];
+        if (at == NSNotFound) return (void)fprintf(stderr, "no menu has %s\n", path.UTF8String);
+        item = menu.itemArray[at];
+        menu = item.submenu;
+    }
+    in_front = with_keys = window;
+    if ([(id)item.target validateMenuItem:item]) [NSApp sendAction:item.action to:item.target from:item];
+    in_front = with_keys = nil;
 }
 
 // False if there was no window for it.
@@ -326,6 +352,15 @@ static BOOL type(NSString *line) {
             [app userNotificationCenter:(id)center() didReceiveNotificationResponse:(id)click withCompletionHandler:^{}];
         } else if ([words[0] isEqual:@"quit"]) {
             dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:nil]; });
+        } else if ([words[0] hasPrefix:@"offer"]) {
+            static NSPanel *about;
+            about = about ?: [NSPanel new];
+            in_front = window;
+            with_keys = [words[0] isEqual:@"offer"] ? window : about;
+            [NSApp.mainMenu performKeyEquivalent:command(words[2], words[1].intValue, NO)];
+            in_front = with_keys = nil;
+        } else if ([words[0] isEqual:@"menu"]) {
+            choose(window, [line substringFromIndex:5]);
         } else if (![words[0] isEqual:@"prefix"]) {
             NSString *letter = [words[2] isEqual:@"enter"] ? @"\r" : words[2], *held = words.count > 3 ? words[3] : @"";
             BOOL control = [held containsString:@"control"], shift = [held containsString:@"shift"];
@@ -377,6 +412,10 @@ __attribute__((constructor)) static void start(void) {
     replace(NSWindow.class, @selector(orderFrontRegardless), nothing);
     replace(NSWindow.class, @selector(orderWindow:relativeTo:), ^(id window, NSInteger place, NSInteger other) {});
     replace(NSWindow.class, @selector(isKeyWindow), ^BOOL(id window) { return YES; });
+    NSWindow *(*front)(id, SEL) = (void *)[NSApplication instanceMethodForSelector:@selector(mainWindow)];
+    replace(NSApplication.class, @selector(mainWindow), ^NSWindow *(id app) { return in_front ?: front(app, @selector(mainWindow)); });
+    NSWindow *(*keys)(id, SEL) = (void *)[NSApplication instanceMethodForSelector:@selector(keyWindow)];
+    replace(NSApplication.class, @selector(keyWindow), ^NSWindow *(id app) { return with_keys ?: keys(app, @selector(keyWindow)); });
     // The system stores the font size for all apps of whoever runs the tests, those of another checkout too.
     replace(NSUserDefaults.class, @selector(setFloat:forKey:), ^(id defaults, float number, NSString *name) {});
     float (*kept)(id, SEL, id) = (void *)[NSUserDefaults instanceMethodForSelector:@selector(floatForKey:)];
@@ -390,6 +429,8 @@ __attribute__((constructor)) static void start(void) {
         for (NSButton *one in alert.buttons)
             if ([one.keyEquivalent isEqual:@"\r"] && !(one.keyEquivalentModifierMask & NSEventModifierFlagCommand))
                 [one.title writeToFile:enter atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        NSString *item = [NSString stringWithContentsOfFile:keeps encoding:NSUTF8StringEncoding error:NULL];
+        for (NSWindow *window in item.length ? NSApp.windows : @[]) if (takes_keys(window)) choose(window, item);
         [[alert messageText] writeToFile:asked atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         BOOL waits = NO;
         while (access(keeps.fileSystemRepresentation, F_OK) == 0) {

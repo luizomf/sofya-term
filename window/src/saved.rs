@@ -213,14 +213,15 @@ impl Saved {
     }
 
     /// Renames a file that can't be understood, for its user to look at. The next one takes its place even if the
-    /// renaming fails, since a terminal that doesn't open is worse.
-    pub fn set_aside(list: &List) {
+    /// renaming fails, since a terminal that doesn't open is worse. False if there's no such file.
+    pub fn set_aside(list: &List) -> bool {
         let (path, aside) = (path(list), path(list).with_extension("unread"));
         match fs::rename(&path, &aside) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return false,
             Err(error) => eprintln!("{} makes no sense, and can't be kept: {error}", path.display()),
             Ok(()) => eprintln!("{} makes no sense, and is {} now", path.display(), aside.display()),
         }
+        true
     }
 
     /// What to open at the start. Each tab keeps a pane that still exists, and no pane is in two tabs. Closed tabs are

@@ -110,6 +110,12 @@ fn no_session(panes: &[Pane], name: &str, window: &str) -> String {
     };
     let has_name = |pane: &&Pane| !(wanted.is_empty() || pane.covered) && pane.name == wanted;
     let found: Vec<_> = panes.iter().filter(has_name).map(|pane| address_and_number(panes, pane)).collect();
+    let has_id = |id: u32| panes.iter().any(|pane| !pane.covered && pane.number == id);
+    if found.is_empty()
+        && let Some(id) = number(wanted).filter(|id| has_id(*id))
+    {
+        return format!("{why}; there's a window with that id, which is %{id}");
+    }
     if found.is_empty() { why } else { format!("{why}; there's a window {wanted}: {}", found.join(", ")) }
 }
 
@@ -196,7 +202,9 @@ mod tests {
         let why = "there's no window 9 in the session a; the session 9 is 9:";
         assert_eq!(find_from(&panes, "9", Some("a")).unwrap_err(), why);
         assert_eq!(find_from(&panes, "9", None).unwrap().number, 7, "typed elsewhere");
-        assert_eq!(find_from(&panes, "2", None).unwrap_err(), "there's no session 2");
+        let why = "there's no session 2; there's a window with that id, which is %2";
+        assert_eq!(find_from(&panes, "2", None).unwrap_err(), why);
+        assert_eq!(find_from(&panes, "8", None).unwrap_err(), "there's no session 8");
         for (target, inside, session) in [
             ("a", true, Some("a")),
             ("=a", true, Some("a")),

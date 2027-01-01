@@ -2,6 +2,7 @@
 
 use std::{
     ffi::OsString,
+    path::Path,
     process::{Command, ExitStatus},
     sync::Arc,
 };
@@ -19,12 +20,21 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-pub use sofya_app::{Question, ask_first, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again};
+pub use sofya_app::{
+    Question, ask_first, close_aside, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again,
+};
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};
 pub use sofya_notify::{notify, when_clicked};
 
-use crate::{Outcome, open::Target, painter::Gpu, reserve, settings, tab::AppEvent};
+use crate::{
+    Outcome,
+    menu::{Choice, menus},
+    open::Target,
+    painter::Gpu,
+    reserve, settings,
+    tab::AppEvent,
+};
 
 pub const MACHINE: &str = "this Mac";
 pub const BAR: bool = false;
@@ -32,6 +42,7 @@ pub const BAR: bool = false;
 pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
     // The menu of the app has this name in it, and it would be that of the program: "Quit sofya".
     NSProcessInfo::processInfo().setProcessName(ns_string!("Sofya"));
+    sofya_app::keep_one_full_screen();
     Ok(EventLoop::with_user_event().build()?)
 }
 
@@ -39,6 +50,15 @@ pub fn event_loop() -> Outcome<EventLoop<AppEvent>> {
 pub fn begin(events: &ActiveEventLoop) {
     // Otherwise a Mac that is set to prefer tabs would make one of each new window.
     events.set_allows_automatic_window_tabbing(false);
+}
+
+/// Shows the menus. `tell` gets what was chosen, and whether a window of the app was in front.
+pub fn show_menus(tell: impl Fn(Choice, bool) + 'static) {
+    let (first, menus, choices) = menus();
+    let chosen = move |place: usize, in_window| choices.get(place).into_iter().for_each(|one| tell(*one, in_window));
+    if !sofya_app::show_menus(first, menus, chosen) {
+        eprintln!("the menus have only what every app has");
+    }
 }
 
 /// For a window without a title bar.
@@ -232,6 +252,11 @@ fn arguments(target: Target) -> Vec<OsString> {
         Target::Address(address) => vec![address.into()],
         Target::File(file) => vec!["-R".into(), file],
     }
+}
+
+/// Opens a file with text in the editor that the user chose for those.
+pub fn edit(file: &Path) -> std::io::Result<ExitStatus> {
+    sofya_kernel::start(Command::new("/usr/bin/open").arg("-t").arg(file))?.wait()
 }
 
 /// Shows an error to somebody who opened the app from the Dock or the Finder, where nobody can read what is printed.

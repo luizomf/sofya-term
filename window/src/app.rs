@@ -7,6 +7,8 @@ mod going;
 mod late;
 mod leaving;
 mod machines;
+#[cfg(target_os = "macos")]
+mod menus;
 mod offer;
 mod short;
 
@@ -161,6 +163,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         again: None,
         is_short: false,
         unsaved: false,
+        is_new: false,
         calls: Calls::default(),
         board: Board::default(),
         followed: HashSet::new(),
@@ -208,6 +211,8 @@ struct App {
     /// The list could only be read in part, and the user was told.
     is_short: bool,
     unsaved: bool,
+    /// Nobody has used Sofya here before, and no window has opened yet.
+    is_new: bool,
     /// What agents do, in any window, and whether to call the user for it.
     calls: Calls,
     board: Board,
@@ -288,7 +293,10 @@ impl App {
             }
         }
         if self.windows.is_empty() && opened.is_ok() {
-            return self.open_new(events, None, SpawnRequest::default());
+            self.open_new(events, None, SpawnRequest::default())?;
+            if mem::take(&mut self.is_new) {
+                self.windows.iter_mut().for_each(TerminalWindow::greet);
+            }
         }
         opened
     }
@@ -305,9 +313,8 @@ impl App {
             // A window of another machine doesn't need a tab to go on.
             let awake = |pane| machine_of(pane).is_none() && self.list.is_awake(pane);
             let mut found = Saved::read(self.list.here())?;
-            if found.is_none() {
-                Saved::set_aside(self.list.here());
-            }
+            let is_first = found.is_none() && !Saved::set_aside(self.list.here());
+            self.is_new = is_first && panes.is_empty();
             self.keeper = keeper; // only after the read, or this app would save an empty state over it
             if let Some(found) = &mut found {
                 let coming = self.coming_back(); // this app saved these itself, and has them already
@@ -843,6 +850,8 @@ impl ApplicationHandler<AppEvent> for App {
             system::watch_keys(move |letter, shift| {
                 without_window(letter, shift).is_some_and(|key| proxy.send_event(AppEvent::Pressed(key)).is_ok())
             });
+            #[cfg(target_os = "macos")]
+            self.show_menus();
             let proxy = self.proxy.clone();
             system::when_clicked(move |session| drop(proxy.send_event(AppEvent::Called(session))));
             self.open_door();
@@ -900,6 +909,8 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Opened if self.windows.is_empty() => self.wake(events),
             AppEvent::Opened => {}
             AppEvent::Pressed(shortcut) => self.obey(events, &shortcut),
+            #[cfg(target_os = "macos")]
+            AppEvent::Chosen(choice, in_window) => self.choose(events, choice, in_window),
             AppEvent::Leaves(yes) => self.leave_if(events, yes),
             AppEvent::Looked(room) => self.show_notice(room),
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
@@ -1017,6 +1028,13 @@ impl ApplicationHandler<AppEvent> for App {
             self.rising = None;
         }
         let wish = window.handle(event);
+        self.grant(events, id, wish);
+    }
+}
+
+impl App {
+    /// Does what this window asks for.
+    fn grant(&mut self, events: &ActiveEventLoop, id: WindowId, wish: Option<Wish>) {
         self.note_hands();
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match wish {

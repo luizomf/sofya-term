@@ -42,6 +42,9 @@ pub enum AppEvent {
     Opened,
     /// A shortcut from the menu, with no window to take it.
     Pressed(Shortcut),
+    /// Something in the menus, and whether a window of the app was in front.
+    #[cfg(target_os = "macos")]
+    Chosen(crate::menu::Choice, bool),
     /// Whether the app may quit, as its user answered.
     Leaves(bool),
     /// Whether the screen is only for its user, or is being shared.

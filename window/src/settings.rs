@@ -54,6 +54,12 @@ pub fn load() {
     }
 }
 
+/// The file, if it's there.
+#[cfg(target_os = "macos")]
+pub fn written() -> Option<PathBuf> {
+    file().filter(|file| file.is_file())
+}
+
 fn file() -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
     Some(base.or_else(|| Some(env::home_dir()?.join(".config")))?.join("sofya/settings.json"))
