@@ -287,6 +287,8 @@ fn each_of_the_others_says_it_in_its_own_words() {
         ("crush", "crush", Some("crush --session ID")),
         ("crush-yolo", "crush --yolo", Some("crush --session ID")),
         ("crush-normal", "crush --normal", None),
+        ("codex", "codex", Some("codex resume ID")),
+        ("codex-daemon", "codex --no-daemon", Some("codex --no-daemon resume ID")),
     ] {
         assert_eq!(comes_back(name, command).as_deref(), line, "{command}");
     }

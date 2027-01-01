@@ -3,9 +3,10 @@
 # what else to report: most of them are what an honest Pi never sends. By the name of another agent, it says hello in
 # that one's words.
 id=00000000-0000-7000-8000-$(printf %012d $$)
-previous=
+previous= option=
 for word; do
-  [ "$previous" != --session ] || id=$word
+  case $previous in --session | resume) id=$word ;; esac
+  case $word in --no-daemon) option=$word ;; esac
   previous=$word
 done
 text() { printf %s "$1" | base64 | tr -d '\n'; }
@@ -67,6 +68,7 @@ while read -r line; do
     *)
       case ${0##*/} in
         crush) set -- "$0" --session "$id" ;;
+        codex) set -- "$0" ${option:+"$option"} resume "$id" ;;
         *) set -- pi --session "$id" -t read,grep --no-extensions ;;
       esac
       report $$ "$(now)" "$OSC7577_TOKEN" "$@"

@@ -4,7 +4,7 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, and any other
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
@@ -30,7 +30,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex | one that sends OSC 7501 | any other program |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -147,6 +147,15 @@ as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `crush 
 - **It comes back asking.** Crush leaves `--yolo` and `--sysadmin` out of what it reports. If your settings have it ask nothing, that's still so.
 - There's no line if you began it with `--normal` or `--clean`, which would be lost, or with `--data-dir`, `--host` or `--prompt`, which may be
   anything. `crush --continue` has the conversation then.
+
+### Codex
+
+It says how it's doing by itself, and there's nothing to set up. <a id="codex-where-you-left-it"></a>**After a restart** its way back is typed too, as
+[Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `codex resume` and the id of what was open.
+
+- **Codex says nothing of a thread that you began with a limit or a freedom of its own,** such as `--sandbox`, `--ask-for-approval`, `--profile`, `-c` or
+  `--search`, so there's no line. `codex resume` has the thread then.
+- The model of `--model` isn't in the line. What you chose with `/permissions` isn't either, but the thread remembers it, full access too.
 
 ### Any other agent
 

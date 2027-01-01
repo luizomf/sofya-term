@@ -2,6 +2,7 @@
 //! agent alone is in there: `just check` fails when it's named elsewhere.
 
 mod claude;
+mod codex;
 mod crush;
 mod grok;
 mod pi;
@@ -17,7 +18,7 @@ use std::{
 use crate::Running;
 
 /// All of them. The first is of whatever was written down before there was more than one.
-pub const AGENTS: [&Agent; 5] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH];
+pub const AGENTS: [&Agent; 6] = [&claude::CLAUDE, &pi::PI, &qwen::QWEN, &grok::GROK, &crush::CRUSH, &codex::CODEX];
 
 pub struct Agent {
     /// Its name in its reports, and in what is written down of its conversations.

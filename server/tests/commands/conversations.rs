@@ -6,12 +6,13 @@ use sofya_panes::Conversation;
 
 use super::*;
 
-const AGENTS: [(&str, &str); 5] = [
+const AGENTS: [(&str, &str); 6] = [
     ("claude", include_str!("claude.sh")),
     ("pi", include_str!("pi.sh")),
     ("qwen", include_str!("qwen.sh")),
     ("grok", include_str!("grok.sh")),
     ("crush", include_str!("pi.sh")),
+    ("codex", include_str!("pi.sh")),
 ];
 
 const TOLD: &str = "claude --dangerously-skip-permissions --effort high --resume ";
