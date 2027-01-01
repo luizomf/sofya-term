@@ -76,7 +76,7 @@ w s windows, sessions
 L the session before
 < > move the window
 % \" a shell beside, below
-arrows to those
+o arrows to those
 ! take it out of there
 x & sleep, end
 PageUp look back
@@ -934,6 +934,7 @@ impl Client<'_> {
             "!" => self.break_off()?,
             "n" => beside(1),
             "p" => beside(all.len().saturating_sub(1)),
+            "o" => part(1),
             _ if ["ArrowRight", "ArrowDown"].contains(&key.code.as_str()) => part(1),
             _ if ["ArrowLeft", "ArrowUp"].contains(&key.code.as_str()) => part(parts.len().saturating_sub(1)),
             "l" => {
@@ -984,7 +985,7 @@ impl Client<'_> {
         if let Some(next) = next {
             self.go_to(next);
         }
-        if key.code.starts_with("Arrow") || ["%", "\""].contains(&letter) {
+        if key.code.starts_with("Arrow") || ["%", "\"", "o"].contains(&letter) {
             self.say_which()?;
         }
         Ok(None)

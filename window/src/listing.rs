@@ -44,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 49] = [
+const SHORTCUTS: [(Shortcut, &str); 51] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -79,6 +79,8 @@ const SHORTCUTS: [(Shortcut, &str); 49] = [
     (Shortcut::Split(Side::Right), "another shell, at the right of this one"),
     (Shortcut::Split(Side::Down), "another shell, below this one"),
     (Shortcut::Go(Side::Left), "to the shell at that side"),
+    (Shortcut::NextShell, "to the next shell of this window"),
+    (Shortcut::PreviousShell, "to the one before"),
     (Shortcut::Zoom, "give all the room to this shell, or back to the others"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
@@ -96,7 +98,7 @@ const SHORTCUTS: [(Shortcut, &str); 49] = [
     (Shortcut::Type("\x15"), "delete to the beginning of the line"),
 ];
 
-const COMMANDS: [(Command, &str); 20] = [
+const COMMANDS: [(Command, &str); 21] = [
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),
@@ -108,6 +110,7 @@ const COMMANDS: [(Command, &str); 20] = [
     (Command::Split(Side::Down), "another shell, below this one"),
     (Command::BreakOff, "make this shell a window of its own"),
     (Command::Toward(Side::Left), "to the shell at that side"),
+    (Command::NextShell, "to the next shell of this window"),
     (Command::Zoom, "give all the room to this shell, or back to the others"),
     (Command::MoveLeft, "move the window to the left"),
     (Command::MoveRight, "move the window to the right"),

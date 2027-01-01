@@ -140,6 +140,7 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | --- | --- | --- |
 | open a shell at the right, below | `Cmd+D`, `Shift+Cmd+D`, or `Ctrl+B` `%` and `"` | `sofya split-window -h`, `sofya split-window` |
 | go to the one at a side | `Option+Cmd` and an arrow, `Ctrl+B` and an arrow, or click it | `sofya select-pane -L`, `-R`, `-U`, `-D` |
+| go to the next, the previous | `Cmd+]` or `Ctrl+B` `o`, `Cmd+[` | |
 | give it all the room, and back | `Shift+Cmd+Enter`, or `Ctrl+B` `z` | |
 | close it | `Cmd+W` | |
 | make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
@@ -291,6 +292,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | **Shells side by side** | | |
 | one more at the right, below | `Cmd+D`, `Shift+Cmd+D` | `Ctrl+Shift+D`, `Ctrl+Shift+Alt+D` |
 | to the one at a side; the program's when there's only one | `Option+Cmd` and an arrow | `Ctrl+Alt` and an arrow |
+| to the next one, to the one before; the program's when there's only one | `Cmd+]`, `Cmd+[` | `Ctrl+Shift+]`, `Ctrl+Shift+[` |
 | all the room for this one, and back; the program's when there's only one | `Shift+Cmd+Enter` | `Ctrl+Shift+Alt+Enter` |
 | **Get around** | | |
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
@@ -358,7 +360,7 @@ The window fills that terminal, with no row of windows. Of [several shells side 
 | `L` | the last awake session |
 | `<`, `>` | move the window along its session |
 | `%`, `"` | a shell beside this one, or below it, and go there |
-| an arrow | the next shell of this window, or the one before |
+| an arrow, `o` | the next shell of this window; `←` and `↑` go to the one before |
 | `!` | make this shell a window of its own |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
 | `X` | leave, and close it as a tab: it ends if it only waits at a prompt, unless it has a name or a command used it before |

@@ -1176,8 +1176,7 @@ impl TerminalWindow {
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
         // And these keys are the program's while a shell is alone.
-        let shortcut =
-            shortcut.filter(|one| !matches!(one, Shortcut::Zoom | Shortcut::Go(_)) || self.tab().group().is_split());
+        let shortcut = shortcut.filter(|one| !one.needs_several() || self.tab().group().is_split());
         if let Some(shortcut) = shortcut {
             let is_split = self.tab().group().is_split();
             self.spent.take_if(|spent| *spent == event.physical_key && !event.repeat);
@@ -1255,11 +1254,14 @@ impl TerminalWindow {
             Command::NameSession => self.begin_naming(true),
             Command::Panel => self.toggle_panel(),
             Command::Split(side) => return Some(Wish::Split(side)),
-            Command::BreakOff | Command::Toward(_) | Command::Zoom if !self.tab().group().is_split() => {
+            Command::BreakOff | Command::Toward(_) | Command::NextShell | Command::Zoom
+                if !self.tab().group().is_split() =>
+            {
                 self.remark(ALONE.into());
             }
             Command::BreakOff => return Some(Wish::BreakOff),
             Command::Toward(side) => self.move_toward(side),
+            Command::NextShell => self.move_along(true),
             Command::Zoom => self.zoom(),
         }
         None
@@ -1323,6 +1325,7 @@ impl TerminalWindow {
             }
             Shortcut::Split(side) => return Some(Wish::Split(side)),
             Shortcut::Go(side) => self.move_toward(side),
+            Shortcut::NextShell | Shortcut::PreviousShell => self.move_along(shortcut == Shortcut::NextShell),
             Shortcut::Zoom => self.zoom(),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),

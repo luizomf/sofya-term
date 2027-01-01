@@ -36,6 +36,7 @@ pub enum Command {
     BreakOff,
     /// Goes to the pane at this side.
     Toward(Side),
+    NextShell,
     /// Gives all the room to the pane in front, or back to the others.
     Zoom,
 }
@@ -182,6 +183,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "!" => Command::BreakOff,
         "&" => Command::End,
         "z" => Command::Zoom,
+        "o" => Command::NextShell,
         digit => Command::Go(digit.parse().ok().filter(|digit| (1..=9).contains(digit))?),
     })
 }
@@ -234,6 +236,7 @@ mod tests {
             (KeyCode::KeyX, "x", "x", NONE, Command::Sleep),
             (KeyCode::KeyX, "x", "X", ModifiersState::SHIFT, Command::CloseTab),
             (KeyCode::KeyZ, "z", "z", NONE, Command::Zoom),
+            (KeyCode::KeyO, "o", "o", NONE, Command::NextShell),
             (KeyCode::Digit7, "7", "&", ModifiersState::SHIFT, Command::End),
             (KeyCode::Digit5, "5", "%", ModifiersState::SHIFT, Command::Split(Side::Right)),
             (KeyCode::Quote, "'", "\"", ModifiersState::SHIFT, Command::Split(Side::Down)),

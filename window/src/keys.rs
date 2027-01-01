@@ -50,6 +50,9 @@ pub enum Shortcut {
     Split(Toward),
     /// Goes to the shell at this side.
     Go(Toward),
+    /// Goes to the next shell of this window, or to the one before.
+    NextShell,
+    PreviousShell,
     /// Gives all the room to one of several shells, or back to the others.
     Zoom,
     /// Counted from 0. One that doesn't exist means the last.
@@ -70,6 +73,13 @@ pub enum Shortcut {
     Quit,
     /// Types this, as other terminals on a Mac do for this key.
     Type(&'static str),
+}
+
+impl Shortcut {
+    /// Whether it's only for several shells in a window. While one is alone, the key is its program's.
+    pub const fn needs_several(self) -> bool {
+        matches!(self, Self::Go(_) | Self::NextShell | Self::PreviousShell | Self::Zoom)
+    }
 }
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
@@ -136,6 +146,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         // H and L as in vim: left and right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
+        Logical::Character("[") if modifiers == ModifiersState::SUPER => Shortcut::PreviousShell,
+        Logical::Character("]") if modifiers == ModifiersState::SUPER => Shortcut::NextShell,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL => Shortcut::NextTab,
         Logical::Named(NamedKey::Tab) if modifiers == ModifiersState::CONTROL | ModifiersState::SHIFT => {
             Shortcut::PreviousTab
@@ -223,6 +235,8 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         // Control, Shift and Alt with its letter bring back a tab.
         (Logical::Named(NamedKey::F11), BOTH) => Shortcut::Bar,
         (Logical::Named(arrow), modifiers) if modifiers == CONTROL | ALT => Shortcut::Go(toward(arrow)?),
+        (Logical::Character("["), modifiers) if modifiers == CONTROL | ModifiersState::SUPER => Shortcut::PreviousShell,
+        (Logical::Character("]"), modifiers) if modifiers == CONTROL | ModifiersState::SUPER => Shortcut::NextShell,
         (Logical::Named(NamedKey::Insert), CONTROL) => Shortcut::Copy,
         (Logical::Named(NamedKey::Insert), SHIFT) => Shortcut::Paste,
         (Logical::Named(NamedKey::PageUp), SHIFT) => Shortcut::Scroll(Scroll::PageUp),
@@ -485,9 +499,15 @@ mod tests {
             ("=", Shortcut::Bigger),
             (",", Shortcut::Reload),
             ("q", Shortcut::Quit),
+            ("]", Shortcut::NextShell),
         ] {
             assert_eq!(find(key, BOTH), Some(shortcut), "{key}");
         }
+        assert_eq!(
+            find("[", CONTROL | ModifiersState::SUPER),
+            Some(Shortcut::PreviousShell),
+            "as Ghostty has it there"
+        );
         for (key, shortcut) in [
             ("w", Shortcut::End),
             ("t", Shortcut::Reopen),
@@ -524,7 +544,7 @@ mod tests {
         assert_eq!(find("1", ModifiersState::empty()), None);
         assert_eq!(find("[", command | shift), Some(Shortcut::PreviousTab));
         assert_eq!(find("]", command | shift), Some(Shortcut::NextTab));
-        assert_eq!(find("[", command), None);
+        assert_eq!(["[", "]"].map(|key| find(key, command)), [Shortcut::PreviousShell, Shortcut::NextShell].map(Some));
         assert_eq!(find("h", command | shift), Some(Shortcut::PreviousTab), "Command H alone hides the app");
         assert_eq!(find("l", command | shift), Some(Shortcut::NextTab));
         assert_eq!(find("b", command | shift), Some(Shortcut::Row));

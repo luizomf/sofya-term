@@ -135,6 +135,15 @@ fn a_key_that_is_held_closes_no_shell_after_the_first() {
     assert_eq!((app.list(), app.tabs()), (vec![1, 2, 3, 5], tabs), "it stays, and so does its tab");
     app.press("13 w", "command");
     app.until_list("until somebody presses it again", &[1, 2, 3]);
+
+    // A hand may let go of Command first. What is left of the key is no letter for the shell that stays.
+    app.until_in("the first two", 2);
+    app.say("down 13 w command");
+    until_drawn(&app.list, "one leaves", &["3", "2", "1"]);
+    app.until_in("the other is alone", 3);
+    thread::sleep(Duration::from_millis(300));
+    app.say("again 13 w then again 13 w then up 13 w");
+    app.until_the_shell_answers();
 }
 
 #[test]
@@ -558,4 +567,20 @@ fn a_shell_stays_where_it_is_when_the_other_tab_has_no_room_for_it() {
     thread::sleep(Duration::from_millis(300)); // for what must not come
     assert_eq!(drawn(&app.list), all);
     app.until_in("where it was", 11);
+}
+
+#[test]
+fn keys_go_to_the_next_shell_and_to_the_one_before_in_a_ring() {
+    let mut app = App::with_two("next-shell");
+    app.press(SPLIT_DOWN.0, SPLIT_DOWN.1);
+    until_drawn(&app.list, "three", &["((2 - 4) | 3)", "1"]);
+    app.until_in("the new one", 4);
+    for (key, modifiers, pane) in
+        [("30 ]", "command", 3), ("30 ]", "command", 2), ("33 [", "command", 3), ("33 [", "command", 4)]
+    {
+        app.press(key, modifiers);
+        app.until_in(key, pane);
+    }
+    app.say("prefix 31 o");
+    app.until_in("as in tmux", 3);
 }

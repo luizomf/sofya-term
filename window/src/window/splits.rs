@@ -191,6 +191,15 @@ impl TerminalWindow {
         }
     }
 
+    /// Goes to the next pane, or to the one before, in the order of the shape. After the last comes the first.
+    pub(super) fn move_along(&mut self, forward: bool) {
+        let group = self.tab().group();
+        let panes = group.shape().panes();
+        let Some(at) = panes.iter().position(|pane| *pane == group.front()) else { return };
+        let by = if forward { 1 } else { panes.len() - 1 };
+        self.move_to(panes[(at + by) % panes.len()], false);
+    }
+
     /// Whether another one at this place would leave room for both.
     pub fn has_room(&self, spot: Spot) -> bool {
         self.has_room_in(self.current, spot)

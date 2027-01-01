@@ -302,6 +302,8 @@ fn an_arrow_goes_to_the_next_shell_of_a_window_and_the_other_keys_take_it_as_one
         ("\x02\x1b[C", "beside", "[notes:2.2, 2 of 2]"),
         ("\x02\x1b[B", "two", "[notes:2.1, 1 of 2]"),
         ("\x02\x1b[D", "beside", "[notes:2.2, 2 of 2]"),
+        ("\x02o", "two", "[notes:2.1, 1 of 2]"),
+        ("\x02o", "beside", "[notes:2.2, 2 of 2]"),
         ("\x02n", "three", ""),
         ("\x02p", "beside", ""), // where its user was in that window
         ("\x02p", "one", ""),
