@@ -3,9 +3,9 @@
 use std::{collections::HashMap, ops::Range};
 
 use bytemuck::{Pod, Zeroable};
-use sofya_wire::{Frame, Layer, Picture, Placement};
+use sofya_wire::{Layer, Picture, Placement};
 
-use crate::painter::filled_buffer;
+use crate::painter::{Card, filled_buffer};
 
 /// A placement, as the shader reads it.
 #[repr(C)]
@@ -33,45 +33,51 @@ impl Tile {
     }
 }
 
+/// A pane and the number of a picture in it, since servers of two machines may use the same number.
+type Name = (u32, u64);
+
+/// Where a picture goes: the place of its card in the scene, and the layer there.
+struct Placed {
+    card: usize,
+    layer: Layer,
+    picture: Name,
+}
+
 pub struct Pictures {
     device: wgpu::Device,
     format: wgpu::TextureFormat,
     pipeline: Option<wgpu::RenderPipeline>,
     /// The pictures of the last frame, on the GPU.
-    known: HashMap<u64, wgpu::BindGroup>,
-    /// The pane of these pictures, since servers of two machines may use the same number.
-    pane: u32,
-    tiles: Vec<(Layer, u64)>,
+    known: HashMap<Name, wgpu::BindGroup>,
+    tiles: Vec<Placed>,
     places: Option<wgpu::Buffer>,
 }
 
 impl Pictures {
     pub fn new(device: wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        Self { device, format, pipeline: None, known: HashMap::new(), pane: 0, tiles: vec![], places: None }
+        Self { device, format, pipeline: None, known: HashMap::new(), tiles: vec![], places: None }
     }
 
-    pub fn turn_to(&mut self, pane: u32) {
-        if self.pane != pane {
-            self.pane = pane;
-            self.known.clear();
-        }
-    }
-
-    /// Uploads the pictures of this frame, and drops all others.
-    pub fn prepare(&mut self, frame: &Frame, target: [u32; 2], origin: [i16; 2]) {
+    /// Uploads the pictures of these cards, and drops all others.
+    pub fn prepare(&mut self, cards: &[Card<'_>], target: [u32; 2]) {
         self.tiles.clear();
         self.places = None;
-        let placements = &frame.placements;
-        self.known.retain(|picture, _| placements.iter().any(|placement| placement.picture == *picture));
+        self.known.retain(|(pane, picture), _| {
+            let mut placements = cards.iter().filter(|card| card.pane == *pane).flat_map(|card| &card.frame.placements);
+            placements.any(|placement| placement.picture == *picture)
+        });
         let mut places = vec![];
-        for placement in placements {
-            let Some(picture) = frame.pictures.get(&placement.picture) else { continue };
-            if !self.known.contains_key(&placement.picture) {
-                let Some(group) = self.upload(picture) else { continue };
-                self.known.insert(placement.picture, group);
+        for (index, &Card { pane, frame, origin, .. }) in cards.iter().enumerate() {
+            for placement in &frame.placements {
+                let Some(picture) = frame.pictures.get(&placement.picture) else { continue };
+                let name = (pane, placement.picture);
+                if !self.known.contains_key(&name) {
+                    let Some(group) = self.upload(picture) else { continue };
+                    self.known.insert(name, group);
+                }
+                places.push(Tile::new(placement, picture.size, target, origin));
+                self.tiles.push(Placed { card: index, layer: placement.layer, picture: name });
             }
-            places.push(Tile::new(placement, picture.size, target, origin));
-            self.tiles.push((placement.layer, placement.picture));
         }
         if !places.is_empty() {
             let bytes = bytemuck::cast_slice(&places);
@@ -100,8 +106,8 @@ impl Pictures {
         self.tiles.is_empty()
     }
 
-    /// Draws the pictures of a layer, only inside of these pixels: the rest of the window isn't the program's.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: Layer, [across, down]: [Range<u32>; 2]) {
+    /// Draws the pictures of a layer of a card, only inside of these pixels: the rest of the window isn't the program's.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, card: usize, layer: Layer, [across, down]: [Range<u32>; 2]) {
         let (Some(pipeline), Some(places)) = (&self.pipeline, &self.places) else { return };
         if across.is_empty() || down.is_empty() {
             return;
@@ -109,8 +115,8 @@ impl Pictures {
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, places.slice(..));
         pass.set_scissor_rect(across.start, down.start, across.end - across.start, down.end - down.start);
-        for (index, (_, picture)) in (0..).zip(&self.tiles).filter(|(_, (own, _))| *own == layer) {
-            pass.set_bind_group(0, &self.known[picture], &[]);
+        for (index, tile) in (0..).zip(&self.tiles).filter(|(_, tile)| tile.card == card && tile.layer == layer) {
+            pass.set_bind_group(0, &self.known[&tile.picture], &[]);
             pass.draw(0..4, index..index + 1);
         }
     }

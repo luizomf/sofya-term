@@ -12,7 +12,7 @@ use winit::{
 
 use crate::{
     address, block,
-    layout::{Floor, Layout},
+    layout::{Floor, Layout, Place},
     painter::Mark,
     row::{self, Look, Row, Wanted, rounded},
     search::{self, Shown},
@@ -306,7 +306,7 @@ impl Chrome {
     }
 
     fn thumb(&self) -> Option<Mark> {
-        let Layout { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout;
+        let &Place { inside: [left, _, width, _], origin: [_, top], grid, .. } = self.layout.front();
         let line = i32::from(grid.cell[1]);
         thumb(self.scrolled, [left + width, top.into()], [grid.rows.into(), line], self.scale())
     }
@@ -321,7 +321,7 @@ impl Chrome {
 
     /// Shows the address of the link under the mouse, away from the mouse.
     pub fn show_address(&mut self, address: Option<&str>) {
-        let [_, top, _, height] = self.layout.inside;
+        let [_, top, _, height] = self.layout.front().inside;
         let mouse = self.mouse.y * self.window.scale_factor();
         let is_under = address::is_under(mouse, top + height, self.scale());
         let address = address.map(|address| (address::readable(address), is_under));
@@ -334,7 +334,7 @@ impl Chrome {
 
     /// Where the search bar goes: its corner and size, in pixels.
     pub fn search_area(&self) -> [i32; 4] {
-        search::area(self.layout.inside, self.scale())
+        search::area(self.layout.front().inside, self.scale())
     }
 
     /// Shows or hides the title bar. The size of the window stays, so the terminal's changes.
@@ -501,7 +501,7 @@ impl Chrome {
             if has_row || self.search.is_some() || self.address.is_some() || self.notice.is_some() {
                 let look = self.look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = look.unwrap_or_else(|| Look::new(row.scale));
-                let (area, inside) = (self.search_area(), self.layout.inside);
+                let (area, inside) = (self.search_area(), self.layout.front().inside);
                 let look = self.look.insert(look);
                 if has_row {
                     let Rows { tabs, tab, .. } = self.rows.shown();
@@ -517,10 +517,11 @@ impl Chrome {
                     marks.extend(address::marks(address, inside, *at_top, row.scale, look));
                 }
             }
-            if let Some(area) = self.layout.block {
+            for place in self.layout.places() {
+                let Some(area) = place.block else { continue };
                 let look = self.block_look.take().filter(|look| look.scale.total_cmp(&row.scale).is_eq());
                 let look = self.block_look.insert(look.unwrap_or_else(|| block::Look::new(row.scale)));
-                marks.extend(look.border(area, block::edge(self.lit)));
+                marks.extend(look.border(area, block::edge(self.lit && place.pane == self.layout.front().pane)));
             }
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {

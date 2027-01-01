@@ -29,7 +29,7 @@ use std::{
 };
 
 use calls::{is_act, is_by_hand};
-use sofya_panes::Pane;
+use sofya_panes::{Pane, Shape};
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
@@ -55,7 +55,7 @@ use crate::{
     memory,
     naming::{Fared, Naming},
     notice,
-    painter::{CursorLook, Gpu, Painter, Scene},
+    painter::{Card, CursorLook, Gpu, Painter, Scene},
     panel::Panel,
     prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
@@ -540,7 +540,7 @@ impl TerminalWindow {
 
     /// Asks the server to show the pane in front here, if there's a connection to it.
     fn begin_to_show(&mut self) {
-        let (list, grid, focused) = (self.list.clone(), self.layout.grid, self.is_focused());
+        let (list, grid, focused) = (self.list.clone(), self.layout.front().grid, self.is_focused());
         let view = self.view_mut();
         view.attach(grid);
         view.learn(&list);
@@ -989,7 +989,7 @@ impl TerminalWindow {
             WindowEvent::MouseWheel { delta, phase, .. } => self.scroll_by_hand(delta, phase),
             WindowEvent::CursorMoved { position: PhysicalPosition { x, y }, .. } => {
                 self.leave_rows();
-                let [left, top] = self.layout.origin.map(f64::from);
+                let [left, top] = self.layout.front().origin.map(f64::from);
                 #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
                 let pointer = [x - left, y - top].map(|at| at.floor() as i32);
                 self.window.set_cursor_visible(true);
@@ -1234,7 +1234,7 @@ impl TerminalWindow {
         self.painter.renew_font();
         self.font_size = size.unwrap_or(self.font_size);
         self.fit();
-        let grid = self.layout.grid;
+        let grid = self.layout.front().grid;
         let view = self.view_mut();
         if view.notice().is_none() {
             view.attach(grid); // this sends the new colors
@@ -1394,7 +1394,7 @@ impl TerminalWindow {
         if !keys::points(self.modifiers) {
             return self.point_out(None);
         }
-        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.grid.cell[axis])));
+        let at = [0, 1].map(|axis| u16::try_from(self.pointer[axis] / i32::from(self.layout.cell[axis])));
         if let [Ok(col), Ok(row)] = at {
             self.send(&Request::Find([col, row]));
         }
@@ -1413,19 +1413,22 @@ impl TerminalWindow {
 
     fn fit(&mut self) {
         let scale = scale(&self.window);
-        self.layout.grid.cell = self.painter.set_font_size(self.font_size * scale);
+        self.layout.cell = self.painter.set_font_size(self.font_size * scale);
         self.show_panel(); // it takes some of the width
+        let pane = self.view().pane.number;
         self.layout = Layout::new(&Given {
+            shape: &Shape::One(pane),
+            front: pane,
             size: self.size,
             scale,
             tabs: self.chrome.in_row(),
             aside: self.panel.room(),
-            cell: self.layout.grid.cell,
+            cell: self.layout.cell,
             capital: self.painter.metrics().capital(),
             has_strip: self.chrome.has_strip(),
         });
-        self.chrome.surround(self.layout, self.font_size * scale);
-        let grid = self.layout.grid;
+        self.chrome.surround(self.layout.clone(), self.font_size * scale);
+        let grid = self.layout.front().grid;
         self.view_mut().fit(grid);
         self.place_caret();
         self.window.request_redraw();
@@ -1440,7 +1443,7 @@ impl TerminalWindow {
             self.chrome.search_area().map(|length| u32::try_from(length).unwrap_or(0))
         } else {
             let Some(at) = self.view().frame().caret else { return };
-            caret(at, self.layout.grid.cell, self.layout.origin)
+            caret(at, self.layout.cell, self.layout.front().origin)
         };
         if caret != self.caret {
             self.caret = caret;
@@ -1454,7 +1457,7 @@ impl TerminalWindow {
             MouseScrollDelta::LineDelta(across, notches) => [across.round(), whole_notches(notches) * LINES_PER_NOTCH],
             #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
             MouseScrollDelta::PixelDelta(PhysicalPosition { x, y }) => {
-                let [width, height] = self.layout.grid.cell.map(f32::from);
+                let [width, height] = self.layout.cell.map(f32::from);
                 [x as f32 / width, y as f32 / height]
             }
         };
@@ -1479,14 +1482,16 @@ impl TerminalWindow {
         let view = self.tabs[self.current].view();
         let frame = view.frame();
         let faded = view.is_past().then(|| fade(&frame));
-        let scene = Scene {
+        let card = Card {
+            pane: view.pane.number,
+            behind: &[],
             frame: faded.as_ref().unwrap_or(&frame),
             cursor: look,
             composing: if self.is_in_terminal() { &self.composing } else { "" },
             link: self.address.as_ref(),
-            origin: self.layout.origin,
+            origin: self.layout.front().origin,
         };
-        self.painter.turn_to(view.pane.number);
+        let scene = Scene { background: card.frame.background, cards: &[card] };
         let turns = [self.chrome.turn(), self.panel.turn()];
         self.turns = turns.contains(&true).then(signs::next_turn);
         let fate = self.canvas.show(|sheet| {

@@ -58,7 +58,7 @@ impl TerminalWindow {
 
     /// Starts this pane without showing it, and gives it what was typed for it.
     pub fn give_aside(&mut self, pane: u32, typed: &[Request]) {
-        let (list, tell, grid) = (self.list.clone(), teller(&self.proxy), self.layout.grid);
+        let (list, tell, grid) = (self.list.clone(), teller(&self.proxy), self.layout.front().grid);
         let Some(view) = self.view_of(pane) else { return };
         view.wake(&list, move |id, news| tell(AppEvent::Link(id, news)));
         // A shell begins with the size of its first window, and not before.

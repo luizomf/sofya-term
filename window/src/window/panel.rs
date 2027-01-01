@@ -102,7 +102,7 @@ impl TerminalWindow {
     pub(super) fn show_panel(&mut self) {
         let scale = scale(&self.window);
         let top = row::height(self.chrome.in_row(), scale);
-        let foot = layout::foot(self.layout.grid.cell[1], scale);
+        let foot = layout::foot(self.layout.cell[1], scale);
         let aside = self.panel.fit(panel::Place { size: self.size, top, scale, foot });
         self.light_up();
         self.chrome.show_panel(self.panel.area().map(|area| (area, self.panel.floats())), aside);
@@ -143,7 +143,7 @@ impl TerminalWindow {
             WindowEvent::MouseWheel { delta, .. } => {
                 let down = match delta {
                     MouseScrollDelta::LineDelta(_, notches) => {
-                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.layout.grid.cell[1])
+                        whole_notches(*notches) * LINES_PER_NOTCH * f32::from(self.layout.cell[1])
                     }
                     #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few hundred pixels at a time")]
                     MouseScrollDelta::PixelDelta(PhysicalPosition { y, .. }) => *y as f32,

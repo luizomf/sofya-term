@@ -58,8 +58,20 @@ pub enum CursorLook {
     Idle,
 }
 
+/// What a window shows below the marks: one terminal, or several beside each other.
 #[derive(Clone, Copy, Debug)]
 pub struct Scene<'a> {
+    pub background: Rgb,
+    /// None of these covers another.
+    pub cards: &'a [Card<'a>],
+}
+
+/// A terminal and where it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Card<'a> {
+    pub pane: u32,
+    /// What is behind it, if its background isn't that of the scene.
+    pub behind: &'a [Mark],
     pub frame: &'a Frame,
     pub cursor: CursorLook,
     /// What an input method is composing, such as an accent that waits for its letter.
@@ -146,7 +158,8 @@ pub struct Painter {
     atlas: wgpu::Buffer,
     glyphs: Glyphs,
     quads: Vec<Quad>,
-    layers: Layers,
+    /// Those of each card.
+    layers: Vec<Layers>,
     pictures: Pictures,
 }
 
@@ -178,8 +191,8 @@ impl Painter {
         let size = [0, 0];
         let bindings = bind(&device, &pipeline, size, &atlas);
         let pictures = Pictures::new(device.clone(), format);
-        let layers = Layers::default();
-        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads: vec![], layers, pictures }
+        let (quads, layers) = (vec![], vec![]);
+        Self { device, queue, format, pipeline, bindings, size, atlas, glyphs, quads, layers, pictures }
     }
 
     /// Sets the font size, in physical pixels, and returns the size of a cell.
@@ -195,10 +208,6 @@ impl Painter {
         self.glyphs.metrics()
     }
 
-    pub fn turn_to(&mut self, pane: u32) {
-        self.pictures.turn_to(pane);
-    }
-
     pub fn renew_font(&mut self) {
         self.glyphs = Glyphs::new(self.glyphs.size());
     }
@@ -206,8 +215,7 @@ impl Painter {
     /// Paints `scene`, and `marks` over it, on all of `target`, which has `size` in pixels.
     pub fn paint(&mut self, target: &wgpu::TextureView, size: [u32; 2], scene: Scene<'_>, marks: Marks<'_>) {
         let quads = self.prepare(size, scene, marks);
-        self.pictures.prepare(scene.frame, size, scene.origin);
-        let screen = self.screen(size, scene);
+        self.pictures.prepare(scene.cards, size);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cells"),
@@ -232,11 +240,13 @@ impl Painter {
             drawn = until;
         };
         if !self.pictures.is_empty() {
-            let Layers { back, below_text, above_text } = self.layers;
-            for (until, layer) in [(back, Layer::Back), (below_text, Layer::BelowText), (above_text, Layer::AboveText)]
-            {
-                draw(&mut pass, until);
-                self.pictures.draw(&mut pass, layer, screen.clone());
+            for (index, (card, layers)) in scene.cards.iter().zip(&self.layers).enumerate() {
+                let (screen, &Layers { back, below_text, above_text }) = (self.screen(size, card), layers);
+                let layers = [(back, Layer::Back), (below_text, Layer::BelowText), (above_text, Layer::AboveText)];
+                for (until, layer) in layers {
+                    draw(&mut pass, until);
+                    self.pictures.draw(&mut pass, index, layer, screen.clone());
+                }
             }
         }
         draw(&mut pass, self.quads.len());
@@ -244,8 +254,8 @@ impl Painter {
         self.queue.submit([encoder.finish()]);
     }
 
-    /// The part of the target that belongs to the program, across and down.
-    fn screen(&self, size: [u32; 2], Scene { frame, origin, .. }: Scene<'_>) -> [Range<u32>; 2] {
+    /// The part of the target that belongs to the program of a card, across and down.
+    fn screen(&self, size: [u32; 2], Card { frame, origin, .. }: &Card<'_>) -> [Range<u32>; 2] {
         let cell = self.glyphs.metrics().cell;
         let along = |start: i16, step: u16, count: usize, most: u32| {
             let start = u32::try_from(start).unwrap_or(0).min(most);
@@ -307,7 +317,8 @@ impl Painter {
             let pause = match layers {
                 Ok(layers) => {
                     self.layers = layers;
-                    match cover(marks, &mut self.glyphs, &mut uploads, &mut self.quads) {
+                    let mut lay = |marks| lay(marks, &mut self.glyphs, &mut uploads, &mut self.quads);
+                    match marks.into_iter().try_for_each(&mut lay) {
                         Ok(()) => break,
                         Err(pause) => pause,
                     }
@@ -315,7 +326,7 @@ impl Painter {
                 Err(pause) => pause,
             };
             if pause == Pause::Crowded {
-                self.glyphs.prepare(texts(scene.frame));
+                self.glyphs.prepare(scene.cards.iter().flat_map(|card| texts(card.frame)));
                 continue;
             }
             if self.glyphs.grow() {
@@ -459,14 +470,25 @@ pub fn filled_buffer(device: &wgpu::Device, usage: wgpu::BufferUsages, bytes: &[
     buffer
 }
 
-/// Turns the frame into rectangles, and returns where its pictures go among them.
+/// Turns the scene into rectangles, and returns where the pictures of each card go among them.
 fn compose(
-    scene: Scene<'_>,
+    Scene { background, cards }: Scene<'_>,
+    glyphs: &mut Glyphs,
+    uploads: &mut Vec<Upload>,
+    quads: &mut Vec<Quad>,
+) -> Result<Vec<Layers>, Pause> {
+    quads.clear();
+    quads.push(Quad::solid([0, 0], [u16::MAX >> 1; 2], background));
+    cards.iter().map(|card| compose_card(card, glyphs, uploads, quads)).collect()
+}
+
+fn compose_card(
+    card: &Card<'_>,
     glyphs: &mut Glyphs,
     uploads: &mut Vec<Upload>,
     quads: &mut Vec<Quad>,
 ) -> Result<Layers, Pause> {
-    let Scene { frame, cursor: look, composing, link, origin } = scene;
+    let &Card { behind, frame, cursor: look, composing, link, origin, .. } = card;
     let Metrics { cell: [width, height], underline, strikethrough, .. } = *glyphs.metrics();
     let place = |col: usize, row: usize| {
         let along = |index: usize, step: u16, start: i16| {
@@ -475,8 +497,7 @@ fn compose(
         [along(col, width, origin[0]), along(row, height, origin[1])]
     };
     let selected = settings::now().theme.selected;
-    quads.clear();
-    quads.push(Quad::solid([0, 0], [u16::MAX >> 1; 2], frame.background));
+    lay(behind, glyphs, uploads, quads)?;
     let mut layers = Layers { back: quads.len(), ..Layers::default() };
 
     backgrounds(frame, selected, [width, height], place, quads);
@@ -596,8 +617,8 @@ fn backgrounds(
     }
 }
 
-fn cover(marks: Marks<'_>, glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
-    for &Mark { at, size, color, ref image } in marks.into_iter().flatten() {
+fn lay(marks: &[Mark], glyphs: &mut Glyphs, uploads: &mut Vec<Upload>, quads: &mut Vec<Quad>) -> Result<(), Pause> {
+    for &Mark { at, size, color, ref image } in marks {
         quads.push(match image {
             None => Quad::solid(at, size, color),
             Some(Part { image, from }) => {
@@ -669,9 +690,20 @@ mod tests {
     use sofya_wire::{Cursor, Line, Matches, Picture, Placement, Progress, Screen, Span, State};
 
     use super::*;
+    use std::slice;
+
     use crate::{shot, theme::OWN};
 
     const SELECTED: Pair = OWN.selected;
+
+    fn card(frame: &Frame) -> Card<'_> {
+        let cursor = CursorLook::Hidden;
+        Card { pane: 1, behind: &[], frame, cursor, composing: "", link: None, origin: [0, 0] }
+    }
+
+    fn alone<'a>(card: &'a Card<'a>) -> Scene<'a> {
+        Scene { background: card.frame.background, cards: slice::from_ref(card) }
+    }
 
     fn quads(frame: &Frame, cursor: CursorLook) -> Vec<Quad> {
         quads_composing(frame, cursor, "")
@@ -680,7 +712,7 @@ mod tests {
     fn quads_composing(frame: &Frame, cursor: CursorLook, composing: &str) -> Vec<Quad> {
         let mut quads = vec![];
         compose(
-            Scene { frame, cursor, composing, link: None, origin: [5, 5] },
+            alone(&Card { cursor, composing, origin: [5, 5], ..card(frame) }),
             &mut Glyphs::new(20.0),
             &mut vec![],
             &mut quads,
@@ -818,8 +850,8 @@ mod tests {
         });
         let frame = Frame { cols: 80, cells: cells.collect(), ..Frame::default() };
         let count = u32::try_from(characters.len() / COLS).expect("a few");
-        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([width * 80, height * count], scene, [&[]; 2]).expect("a picture");
+        let card = card(&frame);
+        let pixels = painter.shot([width * 80, height * count], alone(&card), [&[]; 2]).expect("a picture");
         pixels.chunks((width * 80 * height * 4) as usize).map(<[u8]>::to_vec).collect()
     }
 
@@ -897,14 +929,8 @@ mod tests {
                 ..Screen::default()
             });
             let pointed = Link { address: "a".into(), start: [col, row], cells: FAR };
-            let scene = Scene {
-                frame: &frame,
-                cursor: CursorLook::Active,
-                composing: "x",
-                link: Some(&pointed),
-                origin: [0, 0],
-            };
-            painter.shot([100, 50], scene, [&[]; 2]).expect("a picture");
+            let card = Card { cursor: CursorLook::Active, composing: "x", link: Some(&pointed), ..card(&frame) };
+            painter.shot([100, 50], alone(&card), [&[]; 2]).expect("a picture");
         }
     }
 
@@ -922,8 +948,8 @@ mod tests {
         let marks = [Mark { at: [0, 0], size: [1, 1], color: [200, 100, 50], image: None }];
         for text in ["a".to_owned(), "a".repeat(5000), "\u{1f468}".repeat(2000)] {
             frame.cells[0].text = text.into();
-            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            let pixels = painter.shot([100, 50], scene, [&marks, &[]]).expect("a picture");
+            let card = card(&frame);
+            let pixels = painter.shot([100, 50], alone(&card), [&marks, &[]]).expect("a picture");
             assert_eq!(pixels[..3], [200, 100, 50], "what is over the cells is still there");
         }
     }
@@ -939,8 +965,8 @@ mod tests {
         let marks =
             [mark(0, None), mark(1, part(&ink, [1, 0])), mark(2, part(&ink, [2, 1])), mark(3, part(&blue, [0, 1]))];
         let frame = Frame::default();
-        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([4, 1], scene, [&marks, &[]]).expect("a picture");
+        let card = card(&frame);
+        let pixels = painter.shot([4, 1], alone(&card), [&marks, &[]]).expect("a picture");
         let colors: Vec<_> = pixels.chunks(4).map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
         assert_eq!(colors, [[200, 100, 50], [0, 0, 0], [200, 100, 50], [0, 0, 255]]);
     }
@@ -967,8 +993,8 @@ mod tests {
         let pictures = [(0, picture([0, 0, 255, 255])), (1, picture([0, 255, 0, 128]))].into();
         let frame =
             Frame { cols: 8, cells: cells.collect(), placements: placements.collect(), pictures, ..Frame::default() };
-        let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-        let pixels = painter.shot([8 * width, 2 * height], scene, [&[]; 2]).expect("a picture");
+        let card = card(&frame);
+        let pixels = painter.shot([8 * width, 2 * height], alone(&card), [&[]; 2]).expect("a picture");
         let at = |col: u32, y: u32| {
             let start = ((y * 8 * width + col * width + width / 2) * 4) as usize;
             [pixels[start], pixels[start + 1], pixels[start + 2]]
@@ -993,8 +1019,8 @@ mod tests {
                 pictures,
                 ..Frame::default()
             };
-            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            let pixels = painter.shot([4, 1], scene, [&[]; 2]).expect("a picture");
+            let card = card(&frame);
+            let pixels = painter.shot([4, 1], alone(&card), [&[]; 2]).expect("a picture");
             pixels.chunks(4).map(|pixel| pixel[0]).collect::<Vec<_>>()
         };
         assert_eq!(show([4, 1], [[0, 0], [4, 1]]), [0, 100, 200, 40], "as it is");
@@ -1016,9 +1042,8 @@ mod tests {
                 pictures,
                 ..Frame::default()
             };
-            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            painter.turn_to(pane);
-            assert_eq!(painter.shot([1, 1], scene, [&[]; 2]).expect("a picture"), color, "%{pane}");
+            let card = Card { pane, ..card(&frame) };
+            assert_eq!(painter.shot([1, 1], alone(&card), [&[]; 2]).expect("a picture"), color, "%{pane}");
         }
     }
 
@@ -1059,8 +1084,8 @@ mod tests {
             });
             let frame = Frame { cols: COLS, cells: cells.collect(), ..Frame::default() };
             let started = std::time::Instant::now();
-            let scene = Scene { frame: &frame, cursor: CursorLook::Hidden, composing: "", link: None, origin: [0, 0] };
-            painter.paint(&view, [size.width, size.height], scene, [&[]; 2]);
+            let card = card(&frame);
+            painter.paint(&view, [size.width, size.height], alone(&card), [&[]; 2]);
             times.push(started.elapsed());
             painter.device.poll(wgpu::PollType::wait_indefinitely()).expect("it draws");
         }
@@ -1070,5 +1095,84 @@ mod tests {
             println!("{name} 30 frames: half take {:.1?}, the slowest {:.1?}", times[15], times[29]);
         }
         println!("the atlas has {} MB", atlas_size(height) >> 20);
+    }
+
+    fn busy_frame(width: u32, height: u32) -> Frame {
+        let red = Some([90, 0, 0]);
+        let texts = ["a", "B", "\u{f09b}", "", "é", "\u{1f468}", "", "=>", "x", "\u{2588}", "w", " "];
+        let cells = (0..240_usize).map(|at| {
+            let mut cell = cell(texts[at % 12], red.filter(|_| at % 7 < 2));
+            cell.look.wide = at % 12 == 5;
+            cell.look.bold = at % 5 == 0;
+            cell.look.italic = at % 9 == 0;
+            cell.look.strikethrough = at % 11 == 0;
+            cell.underline = (at % 13 == 0).then_some((Underline::Curly, [0, 200, 0]));
+            cell
+        });
+        let placement = |picture, layer, col: u32| Placement {
+            picture,
+            layer,
+            at: [i32::try_from(col * width).unwrap(), 0],
+            size: [3 * width, 20 * height],
+            from: [[0, 0], [1, 1]],
+        };
+        Frame {
+            cols: 24,
+            cells: cells.collect(),
+            background: [12, 14, 30],
+            foreground: [200; 3],
+            cursor: Some(Cursor { col: 4, row: 3, shape: Shape::Block, blinking: false, color: [250, 120, 10] }),
+            caret: Some([4, 3]),
+            selected: (0..10).map(|row| (row == 2).then_some([1, 9])).collect(),
+            overlines: (0..10).map(|row| if row == 5 { vec![[2, 6]] } else { vec![] }).collect(),
+            placements: vec![
+                placement(1, Layer::Back, 1),
+                placement(2, Layer::BelowText, 8),
+                placement(1, Layer::AboveText, 20),
+            ],
+            pictures: [
+                (1, Picture::new([1, 1], &[0, 0, 255, 128]).unwrap()),
+                (2, Picture::new([1, 1], &[0, 255, 0, 255]).unwrap()),
+            ]
+            .into(),
+            ..Frame::default()
+        }
+    }
+
+    #[test]
+    fn each_of_several_cards_looks_as_it_would_alone_in_its_place() {
+        const SIZE: [u32; 2] = [1200, 900];
+        let mut painter = shot::painter(26.0).expect("a GPU, or something that acts as one");
+        let [width, height] = painter.glyphs.metrics().cell.map(u32::from);
+        let frame = busy_frame(width, height);
+        // In another program the same number is another picture.
+        let mut other = busy_frame(width, height);
+        other.background = [40, 0, 0];
+        other.pictures.insert(2, Picture::new([1, 1], &[255, 0, 255, 255]).unwrap());
+        let plain = frame.without_pictures();
+        let behind = [Mark { at: [600, 0], size: [600, 440], color: other.background, image: None }];
+        let first = Card { origin: [20, 30], ..card(&frame) };
+        let cards = [
+            first,
+            Card { pane: 2, behind: &behind, cursor: CursorLook::Idle, origin: [620, 30], ..card(&other) },
+            Card { pane: 3, cursor: CursorLook::Active, composing: "\u{b4}", origin: [20, 470], ..card(&plain) },
+            Card { pane: 4, cursor: CursorLook::Active, origin: [620, 470], ..first },
+        ];
+        let background = frame.background;
+        let marks = [Mark { at: [590, 440], size: [20, 20], color: [200, 100, 50], image: None }];
+        let all = painter.shot(SIZE, Scene { background, cards: &cards }, [&marks, &[]]).expect("a picture");
+        assert_ne!(painter.layers[0], painter.layers[1]);
+        // Each in its quarter, without the mark in the middle.
+        let quarter = |pixels: &[u8], [right, low]: [usize; 2]| {
+            let rows = pixels.chunks(SIZE[0] as usize * 4).skip(low * 460).take(430);
+            rows.flat_map(|row| &row[right * 615 * 4..][..585 * 4]).copied().collect::<Vec<_>>()
+        };
+        for (card, place) in cards.into_iter().zip([[0, 0], [1, 0], [0, 1], [1, 1]]) {
+            let alone = Scene { background, cards: &[card] };
+            let alone = painter.shot(SIZE, alone, [&[]; 2]).expect("a picture");
+            assert!(quarter(&all, place) == quarter(&alone, place), "%{}", card.pane);
+        }
+        let at = |x: usize, y: usize| all[(y * SIZE[0] as usize + x) * 4..][..3].to_vec();
+        assert_eq!([at(5, 5), at(605, 5), at(600, 450)], [[12, 14, 30], [40, 0, 0], [200, 100, 50]]);
     }
 }

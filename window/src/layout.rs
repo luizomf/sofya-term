@@ -1,6 +1,9 @@
-//! Where the terminal is in its window, with the border around it when it's a block, and the row with the panes of its
-//! session. All in pixels.
+//! Where each terminal is in the window, with the border around it when it's a block, and the row with the windows of
+//! its session. All in pixels.
 
+use std::slice;
+
+use sofya_panes::{Shape, Two};
 use sofya_wire::Size;
 
 use crate::{
@@ -13,10 +16,18 @@ use crate::{
 const AIR: f32 = 8.0;
 /// The least height of the panel's foot.
 const LEAST_FOOT: f32 = 24.0;
+/// In logical pixels: the space above several terminals with no row of tabs. The handle of the window is there, and each
+/// of them has one of its own.
+const ROOF: f32 = 14.0;
+/// The least columns and rows of a terminal beside another, while the window has room for them.
+const LEAST: [i32; 2] = [10, 2];
 
 /// What the layout depends on.
 #[derive(Clone, Copy, Debug)]
-pub struct Given {
+pub struct Given<'a> {
+    /// The panes that show together, and the one that has the keyboard, or had it last.
+    pub shape: &'a Shape,
+    pub front: u32,
     pub size: [u32; 2],
     pub scale: f32,
     pub tabs: usize,
@@ -29,8 +40,20 @@ pub struct Given {
     pub has_strip: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The size of a cell of all of them.
+    pub cell: [u16; 2],
+    front: Place,
+    /// The others that show, from the first to the last.
+    beside: Vec<Place>,
+    pub floor: Floor,
+}
+
+/// Where a terminal is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub pane: u32,
     /// The corner and the size of the block with its border. None if the terminal is alone.
     pub block: Option<[i32; 4]>,
     /// The corner and the size of the terminal, inside of the border.
@@ -38,7 +61,6 @@ pub struct Layout {
     pub origin: [i16; 2],
     /// Without the row of panes, if there's one.
     pub grid: Size,
-    pub floor: Floor,
 }
 
 /// The row of panes, or where it would be: the last line of the terminal.
@@ -56,31 +78,45 @@ pub struct Floor {
 impl Default for Layout {
     fn default() -> Self {
         let grid = Size { cols: 1, rows: 1, cell: [1; 2] };
-        Self { block: None, inside: [0; 4], origin: [0; 2], grid, floor: Floor::default() }
+        let front = Place { pane: 0, block: None, inside: [0; 4], origin: [0; 2], grid };
+        Self { cell: grid.cell, front, beside: vec![], floor: Floor::default() }
     }
 }
 
 impl Layout {
-    pub fn new(given: &Given) -> Self {
-        if given.aside == 0 { Self::alone(given) } else { Self::beside(given) }
+    pub fn new(given: &Given<'_>) -> Self {
+        match given.shape {
+            Shape::One(pane) if given.aside == 0 => Self::alone(*pane, given),
+            _ => Self::blocks(given),
+        }
     }
 
-    /// The area that a box over the terminal is centered in, without a row of panes on its last line.
+    /// The terminal that has the keyboard, or had it last.
+    pub const fn front(&self) -> &Place {
+        &self.front
+    }
+
+    /// All that show, with the one in front first.
+    pub fn places(&self) -> impl Iterator<Item = &Place> {
+        slice::from_ref(&self.front).iter().chain(&self.beside)
+    }
+
+    /// The area that a box over the terminal in front is centered in, without a row of panes on its last line.
     pub const fn middle(&self) -> [i32; 4] {
-        let [left, top, width, height] = self.inside;
-        [left, top, width, if self.block.is_some() { height } else { self.floor.at[1] - top }]
+        let [left, top, width, height] = self.front.inside;
+        [left, top, width, if self.front.block.is_some() { height } else { self.floor.at[1] - top }]
     }
 
-    /// Where a line along the top of the terminal starts, and its length. In a block it's between the corners.
+    /// Where a line along the top of the terminal in front starts, and its length. In a block it's between the corners.
     pub fn top(&self, scale: f32) -> [i32; 3] {
-        let [left, top, width, _] = self.inside;
-        let corner = if self.block.is_some() { i32::from(whole(RADIUS * scale)) } else { 0 };
+        let [left, top, width, _] = self.front.inside;
+        let corner = if self.front.block.is_some() { i32::from(whole(RADIUS * scale)) } else { 0 };
         [left + corner, top, (width - 2 * corner).max(0)]
     }
 
     /// A terminal alone has all the room below the tabs. The row of panes is where it would be beside the panel, so
     /// that it doesn't move when the panel opens. What is left of a line is above it.
-    fn alone(&Given { size, scale, tabs, cell, capital, has_strip, .. }: &Given) -> Self {
+    fn alone(pane: u32, &Given { size, scale, tabs, cell, capital, has_strip, .. }: &Given<'_>) -> Self {
         let [width, height] = size.map(near);
         let (top, origin) = (i32::from(row::height(tabs, scale)), origin(tabs, scale));
         let mut grid = grid_size(size, origin, cell);
@@ -100,38 +136,99 @@ impl Layout {
             columns: grid.cols.into(),
             right: width,
         };
-        Self { block: None, inside: [0, top, width, (height - top).max(0)], origin, grid, floor }
+        let front = Place { pane, block: None, inside: [0, top, width, (height - top).max(0)], origin, grid };
+        Self { cell, front, beside: vec![], floor }
     }
 
-    /// Beside the panel it's a block, with the row of panes below it.
-    fn beside(given: &Given) -> Self {
-        let &Given { size, scale, tabs, aside, cell, capital, has_strip } = given;
+    /// Beside the panel, or beside each other, they are blocks, with the row of panes below them.
+    fn blocks(given: &Given<'_>) -> Self {
+        let &Given { shape, front, size, scale, tabs, aside, cell, capital, has_strip } = given;
         let [width, height] = size.map(near);
-        let [gap, padding] = [GAP, PADDING].map(|length| i32::from(whole(length * scale)));
+        let [gap, roof, padding] = [GAP, ROOF, PADDING].map(|length| i32::from(whole(length * scale)));
         let under = if has_strip { under(cell[1], scale) } else { gap };
-        let (left, top) = (gap, i32::from(row::height(tabs, scale)) + gap);
+        let row = i32::from(row::height(tabs, scale));
+        let over = if row == 0 && matches!(shape, Shape::Two(_)) { roof } else { gap };
+        let (left, top) = (gap, row + over);
         let right = (width - near(aside) - gap).max(left);
         let bottom = (height - under).max(top);
-        let line = border(scale);
-        let start = [left + padding, top + padding];
-        let room = [right - padding - start[0], bottom - padding - start[1]];
-        let fit = |axis: usize| u16::try_from(room[axis].max(0) / i32::from(cell[axis])).unwrap_or(u16::MAX).max(1);
-        let grid = Size { cols: fit(0), rows: fit(1), cell };
+        let least = [0, 1].map(|axis| LEAST[axis] * i32::from(cell[axis]) + 2 * padding);
+        let mut areas = vec![];
+        Cut { gap, least }.share(shape, [left, top, right - left, bottom - top], &mut areas);
+        let mut beside: Vec<_> = areas.into_iter().map(|(pane, area)| Place::block(pane, area, cell, scale)).collect();
+        // There's always one.
+        let at = beside.iter().position(|place| place.pane == front).unwrap_or(0);
+        let front = beside.remove(at);
         let [wide, high] = cell.map(i32::from);
         let floor = if has_strip {
             let line = row_of_windows(height, cell[1], capital, scale);
-            Floor { at: [start[0], line], cell: [wide, high], columns: grid.cols.into(), right }
+            let columns = ((right - left - 2 * padding) / wide).max(1);
+            Floor { at: [left + padding, line], cell: [wide, high], columns, right }
         } else {
-            let last = start[1] + i32::from(grid.rows - 1) * high;
-            Floor { at: [start[0], last], cell: [wide, high], columns: grid.cols.into(), right: right - line }
+            let [across, down] = front.origin.map(i32::from);
+            let bottom_line = down + i32::from(front.grid.rows - 1) * high;
+            let [start, _, long, _] = front.inside;
+            Floor {
+                at: [across, bottom_line],
+                cell: [wide, high],
+                columns: front.grid.cols.into(),
+                right: start + long,
+            }
+        };
+        Self { cell, front, beside, floor }
+    }
+}
+
+impl Place {
+    fn block(pane: u32, area: [i32; 4], cell: [u16; 2], scale: f32) -> Self {
+        let [left, top, width, height] = area;
+        let (line, padding) = (border(scale), i32::from(whole(PADDING * scale)));
+        let fit = |axis: usize| {
+            let room = (area[2 + axis] - 2 * padding).max(0);
+            u16::try_from(room / i32::from(cell[axis])).unwrap_or(u16::MAX).max(1)
         };
         Self {
-            block: Some([left, top, right - left, bottom - top]),
-            inside: [left + line, top + line, (right - left - 2 * line).max(0), (bottom - top - 2 * line).max(0)],
-            origin: start.map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
-            grid,
-            floor,
+            pane,
+            block: Some(area),
+            inside: [left + line, top + line, (width - 2 * line).max(0), (height - 2 * line).max(0)],
+            origin: [left, top].map(|at| i16::try_from(at + padding).unwrap_or(i16::MAX)),
+            grid: Size { cols: fit(0), rows: fit(1), cell },
         }
+    }
+}
+
+/// Cuts an area in the parts of a shape.
+struct Cut {
+    gap: i32,
+    /// The least width and height of a part.
+    least: [i32; 2],
+}
+
+impl Cut {
+    fn share(&self, shape: &Shape, area: [i32; 4], parts: &mut Vec<(u32, [i32; 4])>) {
+        let Two { down, share, first, second, .. } = match shape {
+            Shape::One(pane) => return parts.push((*pane, area)),
+            Shape::Two(two) => &**two,
+        };
+        let axis = usize::from(*down);
+        let room = (area[2 + axis] - self.gap).max(0);
+        #[expect(clippy::cast_possible_truncation, reason = "a screen has a few thousand pixels")]
+        let wanted = (f64::from(room) * share).round() as i32;
+        let [least, other] = [first, second].map(|part| self.least(part, axis));
+        // With no room for both, each has its share of what there is.
+        let long = if least + other <= room { wanted.clamp(least, room - other) } else { wanted.clamp(0, room) };
+        let (mut one, mut next) = (area, area);
+        one[2 + axis] = long;
+        next[axis] += long + self.gap;
+        next[2 + axis] = room - long;
+        self.share(first, one, parts);
+        self.share(second, next, parts);
+    }
+
+    /// The least length of a shape across, or down.
+    fn least(&self, shape: &Shape, axis: usize) -> i32 {
+        let Shape::Two(two) = shape else { return self.least[axis] };
+        let [first, second] = [&two.first, &two.second].map(|part| self.least(part, axis));
+        if usize::from(two.down) == axis { first + self.gap + second } else { first.max(second) }
     }
 }
 
@@ -161,22 +258,34 @@ fn near(length: u32) -> i32 {
 mod tests {
     use super::*;
     use crate::font::Font;
+    use sofya_panes::Splits;
 
     const SIZE: [u32; 2] = [3396, 2106];
     const ASIDE: u32 = 736;
 
-    /// The font size is in logical pixels.
-    fn given(font_size: f32, scale: f32) -> Given {
+    /// A terminal beside the panel. The font size is in logical pixels.
+    fn given(font_size: f32, scale: f32) -> Given<'static> {
         let font = Font::new((font_size * scale).into());
         let (cell, capital) = (font.metrics().cell, font.metrics().capital());
-        Given { size: SIZE, scale, tabs: 3, aside: ASIDE, cell, capital, has_strip: true }
+        Given {
+            shape: &Shape::One(1),
+            front: 1,
+            size: SIZE,
+            scale,
+            tabs: 3,
+            aside: ASIDE,
+            cell,
+            capital,
+            has_strip: true,
+        }
     }
 
     #[test]
     fn a_terminal_alone_fills_its_window_and_has_no_border() {
         for (tabs, has_strip) in [(1, false), (1, true), (3, false), (3, true)] {
             let given = Given { tabs, has_strip, aside: 0, ..given(13.0, 2.0) };
-            let Layout { block, inside, origin: start, grid, floor } = Layout::new(&given);
+            let layout = Layout::new(&given);
+            let (&Place { block, inside, origin: start, grid, .. }, floor) = (layout.front(), layout.floor);
             let top = i32::from(row::height(tabs, 2.0));
             assert_eq!((block, inside), (None, [0, top, 3396, 2106 - top]));
             assert_eq!(start, origin(tabs, 2.0));
@@ -199,7 +308,8 @@ mod tests {
                 let [alone, beside] = [0, ASIDE].map(|aside| Layout::new(&Given { aside, ..given }));
                 assert_eq!(alone.floor.at[1], beside.floor.at[1], "{font_size} at {scale}, {height} high");
                 let high = i32::from(given.cell[1]);
-                let over = alone.floor.at[1] - i32::from(alone.origin[1]) - i32::from(alone.grid.rows) * high;
+                let over =
+                    alone.floor.at[1] - i32::from(alone.front.origin[1]) - i32::from(alone.front.grid.rows) * high;
                 assert!((0..high).contains(&over), "what's left over it is less than a line: {over}");
             }
         }
@@ -207,7 +317,7 @@ mod tests {
 
     #[test]
     fn beside_the_panel_it_is_a_block_as_far_from_it_as_from_the_window() {
-        let Layout { block, origin, grid, floor, .. } = Layout::new(&given(13.0, 2.0));
+        let Layout { front: Place { block, origin, grid, .. }, floor, .. } = Layout::new(&given(13.0, 2.0));
         let [left, top, width, height] = block.unwrap();
         assert_eq!([left, top, left + width], [16, 68, 3396 - 736 - 16]);
         assert_eq!(origin, [46, 98]);
@@ -224,7 +334,7 @@ mod tests {
         for scale in [1.0, 1.5, 2.0] {
             for font_size in [4.0, 9.0, 13.0, 19.0, 20.5, 47.0, 100.0] {
                 let given = given(font_size, scale);
-                let [_, top, _, height] = Layout::new(&given).block.unwrap();
+                let [_, top, _, height] = Layout::new(&given).front.block.unwrap();
                 let foot = foot(given.cell[1], scale);
                 let panel = near(SIZE[1]) - i32::from(whole(GAP * scale));
                 assert_eq!(top + height - border(scale), panel - foot, "{font_size} at {scale}");
@@ -238,7 +348,7 @@ mod tests {
         for scale in [1.0, 2.0] {
             for font_size in [4.0, 9.0, 13.0, 19.0, 20.5, 47.0, 100.0] {
                 let given = given(font_size, scale);
-                let Layout { block, floor, .. } = Layout::new(&given);
+                let Layout { front: Place { block, .. }, floor, .. } = Layout::new(&given);
                 let [_, top, _, height] = block.unwrap();
                 let bottom = near(SIZE[1]);
                 let [first, last] = given.capital.map(|at| floor.at[1] + at);
@@ -254,22 +364,90 @@ mod tests {
     #[test]
     fn without_a_row_the_terminal_ends_where_the_panel_does() {
         let given = Given { has_strip: false, ..given(19.0, 2.0) };
-        let Layout { block, grid, floor, inside, .. } = Layout::new(&given);
+        let Layout { front: Place { block, grid, inside, .. }, floor, .. } = Layout::new(&given);
         let [left, top, width, height] = block.unwrap();
         assert_eq!(top + height, 2106 - 16);
         assert!(floor.at[1] + floor.cell[1] <= top + height - 30, "Control B lights its last line");
         assert_eq!(floor.right, left + width - 2, "and not the border");
         assert_eq!(inside, [left + 2, top + 2, width - 4, height - 4]);
-        assert!(grid.rows > Layout::new(&Given { has_strip: true, ..given }).grid.rows);
+        assert!(grid.rows > Layout::new(&Given { has_strip: true, ..given }).front.grid.rows);
     }
 
     #[test]
     fn a_window_being_minimized_is_no_problem() {
         for size in [[1, 1], [900, 40], [20, 900], [800, 200]] {
             for aside in [0, 736] {
-                let Layout { grid, inside, .. } = Layout::new(&Given { size, aside, ..given(13.0, 2.0) });
+                let Place { grid, inside, .. } = Layout::new(&Given { size, aside, ..given(13.0, 2.0) }).front;
                 assert!(grid.cols >= 1 && grid.rows >= 1);
                 assert!(inside[2] >= 0 && inside[3] >= 0, "{size:?}: {inside:?}");
+            }
+        }
+    }
+
+    /// 1 at the left of 2, which is over 3.
+    fn three([across, down]: [f64; 2]) -> Shape {
+        let second = format!(r#"{{"down":{down},"first":2,"second":3}}"#);
+        let text = format!(r#"{{"windows":[{{"shape":{{"across":{across},"first":1,"second":{second}}}}}]}}"#);
+        serde_json::from_str::<Splits>(&text).unwrap().shapes().next().unwrap().clone()
+    }
+
+    #[test]
+    fn several_fill_the_room_of_one_with_a_gap_between_them() {
+        for (aside, tabs) in [(0, 1), (0, 3), (ASIDE, 1), (ASIDE, 3)] {
+            let given = Given { tabs, aside, ..given(13.0, 2.0) };
+            let shape = three([0.6, 0.5]);
+            let layout = Layout::new(&Given { shape: &shape, front: 2, ..given });
+            assert_eq!(
+                layout.places().map(|place| place.pane).collect::<Vec<_>>(),
+                [2, 1, 3],
+                "the one in front first"
+            );
+            let [second, first, third] = [0, 1, 2].map(|at| layout.places().nth(at).unwrap().block.unwrap());
+            let right = near(SIZE[0] - aside) - 16;
+            let top = i32::from(row::height(tabs, 2.0)) + if tabs == 1 { 28 } else { 16 };
+            assert_eq!([first[0], first[1]], [16, top]);
+            assert_eq!([second[0], second[1]], [first[0] + first[2] + 16, top]);
+            assert_eq!([third[0], third[1]], [second[0], top + second[3] + 16]);
+            assert_eq!([second[0] + second[2], third[0] + third[2]], [right; 2]);
+            assert_eq!(first[1] + first[3], third[1] + third[3]);
+            assert!((first[2] * 10 - (first[2] + second[2]) * 6).abs() <= 10, "six tenths: {first:?} {second:?}");
+            assert!((second[3] - third[3]).abs() <= 1);
+            let one = Layout::new(&Given { aside: ASIDE, ..given });
+            assert_eq!(layout.floor.at[1], one.floor.at[1], "the row of windows stays where it is");
+            assert_eq!((layout.floor.at[0], layout.floor.right), (46, right), "and goes from one side to the other");
+        }
+    }
+
+    #[test]
+    fn with_no_row_of_windows_control_b_lights_the_last_line_of_the_one_in_front() {
+        let shape = three([0.5, 0.5]);
+        for front in [1, 2, 3] {
+            let given = Given { shape: &shape, front, has_strip: false, aside: 0, ..given(13.0, 2.0) };
+            let Layout { front: Place { pane, inside, origin, grid, .. }, floor, .. } = Layout::new(&given);
+            assert_eq!(pane, front);
+            assert_eq!((floor.at[0], floor.columns), (origin[0].into(), grid.cols.into()));
+            assert_eq!(floor.at[1], i32::from(origin[1]) + i32::from(grid.rows - 1) * i32::from(grid.cell[1]));
+            assert_eq!(floor.right, inside[0] + inside[2]);
+        }
+    }
+
+    #[test]
+    fn no_line_goes_so_far_that_a_terminal_has_no_room_and_a_tiny_window_is_no_problem() {
+        for shares in [[0.02, 0.98], [0.98, 0.02], [0.5, 0.5]] {
+            let shape = three(shares);
+            for size in [SIZE, [900, 500], [300, 200], [40, 900], [1, 1]] {
+                for aside in [0, 736] {
+                    let given = Given { shape: &shape, front: 3, size, aside, ..given(13.0, 2.0) };
+                    let layout = Layout::new(&given);
+                    assert_eq!(layout.places().count(), 3);
+                    for Place { grid, inside, block, .. } in layout.places() {
+                        assert!(grid.cols >= 1 && grid.rows >= 1 && inside[2] >= 0 && inside[3] >= 0, "{size:?}");
+                        let [.., width, height] = block.unwrap();
+                        assert!(width >= 0 && height >= 0, "{size:?}: {block:?}");
+                        let has_room = size[0] - aside.min(size[0]) >= 800 && size[1] >= 500;
+                        assert!(!has_room || grid.cols >= 10 && grid.rows >= 2, "{size:?} {shares:?}: {grid:?}");
+                    }
+                }
             }
         }
     }
