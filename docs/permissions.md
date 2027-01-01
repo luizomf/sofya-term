@@ -190,10 +190,13 @@ A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab
 any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell. A program
 of this computer copies whether its tab shows or not, and an `ssh` that is no tab of another machine is one of those.
 
-**Sofya asks before a paste of many lines only where the program in front can't tell a paste from typing.** A program says that it can by a
-code (`ESC [ ? 2004 h`), which any output can have too, and it stays said for the next program. After a `cat` of a bad file, or an `ssh` that
-ended badly, a paste into a shell that can't tell, such as dash or the bash that comes with macOS, runs each line with no question. zsh, fish
-and bash 5.1 or newer say it again at each prompt. Ghostty does the same.
+**Sofya asks before a paste of many lines where the program in front can't tell a paste from typing.** A program says that it can by a
+code (`ESC [ ? 2004 h`), which any output can have too, and which stays on for the next program. Sofya believes it only of the program that
+was in front when it came: after a `cat` of a bad file, or an `ssh` that ended badly, a paste of many lines into the shell that is back asks
+first. What still passes for that shell: what the shell prints itself, as with its own `printf`, what a job in its background prints,
+and a program that printed the code and was gone before Sofya looked. And behind an `ssh`, a tmux or a `docker exec` Sofya sees one
+program only, whatever runs in it. All of this only matters in a shell that can't tell pastes, such as dash or the bash that comes
+with macOS: zsh, fish and bash 5.1 or newer say it again at each prompt.
 
 ## In a terminal that isn't Sofya's
 

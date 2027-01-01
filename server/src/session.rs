@@ -1259,7 +1259,9 @@ impl<'a> Session<'a> {
                 // A program that knows pastes shows them and waits, and the terminal takes out the codes that would end
                 // the paste early.
                 let sure = self.terminal.mode(Mode::BRACKETED_PASTE)?;
-                if !self.paste(&text, sure, Giver::Window)? {
+                // The code may be on for a program that left, and then the terminal would take each line for safe.
+                let is_left_on = sure && !self.knows_pastes()? && text.contains(['\n', '\r']);
+                if is_left_on || !self.paste(&text, sure, Giver::Window)? {
                     client.tell(&Reply::Risky(text))?;
                 }
             }

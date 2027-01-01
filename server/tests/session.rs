@@ -1488,6 +1488,49 @@ fn a_paste_with_a_line_break_waits_for_an_answer_where_it_would_run() {
     window.see("one line; echo\none line; echo");
 }
 
+/// A file that was printed, or an ssh that ended badly, may leave the code of a program that can tell pastes. The next
+/// program in front never said so.
+#[test]
+fn a_paste_with_a_line_break_waits_where_only_a_program_that_left_could_tell_it_from_typing() {
+    let printed = r#"sh -c 'printf "\033[?2004hprinted"; sleep 0.3'"#;
+    let server = Server::start("left-on", &sh(&format!("exec 2</dev/tty; set -m; {printed}; printf ' back'; cat")));
+    let mut window = server.window();
+    window.see("printed back");
+    window.ask(&Request::Paste("; echo\n".into()));
+    let held = loop {
+        match window.hear() {
+            Some(Reply::Risky(text)) => break text,
+            Some(Reply::Screen(screen)) => window.frame.apply(*screen),
+            other => panic!("not held back, but {other:?}"),
+        }
+        assert!(!window.frame.text().contains("echo"), "it came with no question:\n{}", window.frame.text());
+    };
+    window.ask(&Request::PasteAnyway(held));
+    window.see("; echo");
+}
+
+/// zsh, fish and a newer bash turn the code off and on again at each prompt, and the two may be read at once: then it
+/// never went off, and only the words say that the shell asked.
+#[test]
+fn a_shell_that_says_at_its_prompt_that_it_can_tell_pastes_is_asked_nothing_after_a_program_that_left_them_on() {
+    let printed = r#"sh -c 'printf "\\033[?2004hprinted"; sleep 0.3'"#;
+    let prompt = r#"printf '\033[?2004l\033[?2004h ready'; read -r line; printf ' got %s' "${line#?}""#;
+    let server = Server::start("left-on-2", &sh(&format!("exec 2</dev/tty; set -m; {printed}; {prompt}; sleep 60")));
+    let mut window = server.window();
+    window.see("printed ready");
+    window.ask(&Request::Paste("one\ntwo".into()));
+    loop {
+        match window.hear() {
+            Some(Reply::Risky(_)) => panic!("it asked, and the shell had said that it can tell"),
+            Some(Reply::Screen(screen)) => window.frame.apply(*screen),
+            _ => {}
+        }
+        if window.frame.text().contains("got [200~one") {
+            break;
+        }
+    }
+}
+
 #[test]
 fn clearing_leaves_the_line_of_the_cursor_or_asks_the_shell_for_its_prompt() {
     let numbers = "n=0; while [ $n -lt 50 ]; do n=$((n+1)); echo line $n; done; printf 'last '";

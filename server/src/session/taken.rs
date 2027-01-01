@@ -21,6 +21,7 @@ use std::{borrow::Cow, mem};
 use libghostty_vt::{key::KittyKeyFlags, mode::Mode, screen::Screen};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    process::Pid,
     termios::{LocalModes, OutputModes, tcgetattr, tcgetpgrp},
 };
 
@@ -30,6 +31,9 @@ use crate::{
     last_words::{LastWords, Left, at_the_left, ends_at_the_left, to_show_again},
     watched::LAST_LOOK,
 };
+
+/// How a program says that it can tell a paste from typing.
+const PASTES: &[u8] = b"\x1b[?2004h";
 
 /// Who took each, if it's known. Each screen has its own state of the keys. Here it's that of the shell's screen, since
 /// the other one goes with the whole screen.
@@ -42,6 +46,9 @@ pub(super) struct Taken {
     /// At the last look, a program had the whole screen.
     is_whole: bool,
     words: LastWords,
+    /// The group that was in front when marked pastes were asked for, while they're on. Output that stays behind a
+    /// program that ended says nothing of the next one.
+    pastes: Option<Pid>,
     /// Nothing more was left to read after that.
     pub(super) is_all_read: bool,
     /// The program that had the whole screen was killed, and may have left the terminal in a mode where a line feed
@@ -64,6 +71,12 @@ enum Otherwise {
 impl Session<'_> {
     /// Notes who took what since the last look.
     pub(super) fn note_taken(&mut self) -> Outcome<()> {
+        // For one that asked in other words than `PASTES`, or whose words came in two parts.
+        if !self.terminal.mode(Mode::BRACKETED_PASTE)? {
+            self.taken.pastes = None;
+        } else if self.taken.pastes.is_none() {
+            self.taken.pastes = tcgetpgrp(&self.pty).ok();
+        }
         let is_whole = self.terminal.active_screen()? == Screen::Alternate;
         let takes_screen = is_whole && !self.taken.is_whole;
         self.taken.is_whole = is_whole;
@@ -207,6 +220,10 @@ impl Session<'_> {
 
     /// Keeps what is printed on the whole screen: see `LastWords::add`.
     pub(super) fn note_words(&mut self, bytes: &[u8], is_still: bool) {
+        // A shell that knows pastes asks at each prompt, and so takes them over from a program that left them on.
+        if bytes.windows(PASTES.len()).any(|part| part == PASTES) {
+            self.taken.pastes = tcgetpgrp(&self.pty).ok();
+        }
         let starts = mem::take(&mut self.taken.is_all_read);
         if self.taken.is_whole {
             self.taken.words.add(bytes, starts, is_still);
@@ -219,6 +236,13 @@ impl Session<'_> {
         if !mem::replace(&mut self.taken.is_all_read, true) {
             self.own_words();
         }
+    }
+
+    /// Whether the program in front can tell a paste from typing: it's the one that said so. The code for that is on
+    /// until somebody turns it off, and any output can have it: a file that was printed, an ssh that ended badly.
+    pub(super) fn knows_pastes(&self) -> Outcome<bool> {
+        let is_front = |group| tcgetpgrp(&self.pty) == Ok(group);
+        Ok(self.terminal.mode(Mode::BRACKETED_PASTE)? && self.taken.pastes.is_some_and(is_front))
     }
 
     fn is_taker_there(&self) -> bool {
