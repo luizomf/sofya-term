@@ -138,6 +138,18 @@ impl Home {
         format!("./ssh {over}")
     }
 
+    /// Sends this signal to its server.
+    fn signal(&self, pane: u32, name: &str) {
+        let server = self.list.process(pane).unwrap().unwrap().to_string();
+        assert!(Command::new("kill").args([name, &server]).status().unwrap().success());
+    }
+
+    /// Has its server say that it's from before one could ask whether somebody typed there.
+    fn make_older(&self, pane: u32) {
+        let server = self.list.process(pane).unwrap().unwrap();
+        fs::write(self.list.place(pane).lock, format!("{server} {} {}", VERSIONS.start(), TOUCHED - 1)).unwrap();
+    }
+
     fn is_awake(&self, pane: u32) -> bool {
         self.list.status(pane).unwrap().is_some()
     }
@@ -375,15 +387,13 @@ fn a_slow_shell_stays_with_what_was_typed_while_its_tab_was_closing() {
 fn a_slow_shell_goes_though_its_server_takes_long_to_answer() {
     let home = Home::new("stuck");
     let (pane, window) = home.begin_slowly("docs");
-    let server = home.list.process(pane).unwrap().unwrap().to_string();
-    let signal = |name: &str| assert!(Command::new("kill").args([name, &server]).status().unwrap().success());
     leave(window);
     let list = home.list.clone();
     let closing = thread::spawn(move || list.close(pane, true, || false).unwrap());
     thread::sleep(Duration::from_millis(3300)); // it's no new shell any more
-    signal("-STOP");
+    home.signal(pane, "-STOP");
     thread::sleep(Duration::from_secs(3)); // longer than anybody waits for one answer
-    signal("-CONT");
+    home.signal(pane, "-CONT");
     assert!(closing.join().unwrap() && !home.list.has(pane).unwrap());
 }
 
@@ -392,20 +402,22 @@ fn a_slow_shell_goes_though_its_server_takes_long_to_answer() {
 fn a_server_that_cannot_say_whether_somebody_typed_there_keeps_a_slow_shell() {
     let home = Home::new("older");
     let (pane, window) = home.begin_slowly("docs");
-    let server = home.list.process(pane).unwrap().unwrap();
-    fs::write(home.list.place(pane).lock, format!("{server} {} {}", VERSIONS.start(), TOUCHED - 1)).unwrap();
+    home.make_older(pane);
     leave(window);
     assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane));
     home.until_it_waits(pane);
     assert!(home.list.close(pane, true, || false).unwrap(), "once it waits, nothing would be lost");
 }
 
+type Happens = fn(&Home, u32, &UnixStream);
+
 /// Closes the tab of a window with a shell that waits and a slow one, or with `alone` only the slow one. True if what was
-/// closed is gone. Meanwhile somebody does this in the slow one.
-fn close_slow_split(name: &str, alone: bool, meanwhile: fn(&Home, u32, &UnixStream)) -> bool {
+/// closed is gone. `before` that, and `meanwhile`, something happens to the slow one.
+fn close_slow_split(name: &str, alone: bool, [before, meanwhile]: [Happens; 2]) -> bool {
     let home = Home::new(name);
     let one = home.begin("docs");
     let (slow, window) = home.begin_slowly_beside(one);
+    before(&home, slow, &window);
     let list = home.list.clone();
     let closing = thread::spawn(move || {
         let close = if alone { list.close_split(slow, "a1", || false) } else { list.close_window(one, true, || false) };
@@ -430,24 +442,35 @@ fn close_slow_split(name: &str, alone: bool, meanwhile: fn(&Home, u32, &UnixStre
 /// As when it has the window for itself.
 #[test]
 fn a_slow_shell_beside_another_goes_unless_somebody_typed_in_it() {
-    let nothing: fn(&Home, u32, &UnixStream) = |_, _, _| {};
-    let early: fn(&Home, u32, &UnixStream) = |_, _, window| say(window, &Request::Text("echo hello\r".into()));
-    let late: fn(&Home, u32, &UnixStream) = |home, slow, window| {
+    const NOTHING: Happens = |_, _, _| {};
+    let early: Happens = |_, _, window| say(window, &Request::Text("echo hello\r".into()));
+    let late: Happens = |home, slow, window| {
         home.until_it_waits(slow);
         say(window, &Request::Text("touch said\r".into()));
         until(|| home.path.join("said").exists());
         thread::sleep(Duration::from_millis(300)); // by now it waits at its prompt again
     };
+    // Its server takes longer to answer than anybody waits, which says nothing of what its shell does.
+    let stuck: Happens = |home, slow, _| {
+        thread::sleep(Duration::from_millis(3300)); // it's no new shell any more
+        home.signal(slow, "-STOP");
+        thread::sleep(Duration::from_secs(3));
+        home.signal(slow, "-CONT");
+    };
+    // A server lives as long as its shell, and an older one can't say whether somebody typed there.
+    let older: Happens = |home, slow, _| home.make_older(slow);
     thread::scope(|scope| {
-        for (name, alone, meanwhile, goes) in [
-            ("split-slow", true, nothing, true),
-            ("split-early", true, early, false),
-            ("split-late", true, late, false),
-            ("tab-slow", false, nothing, true),
-            ("tab-early", false, early, false),
-            ("tab-late", false, late, false),
+        for (name, happens, goes) in [
+            ("slow", [NOTHING; 2], true),
+            ("early", [early, NOTHING], false),
+            ("late", [NOTHING, late], false),
+            ("stuck", [NOTHING, stuck], true),
+            ("older", [older, NOTHING], false),
         ] {
-            scope.spawn(move || assert_eq!(close_slow_split(name, alone, meanwhile), goes, "{name}"));
+            for (what, alone) in [("split", true), ("tab", false)] {
+                let name = format!("{what}-{name}");
+                scope.spawn(move || assert_eq!(close_slow_split(&name, alone, happens), goes, "{name}"));
+            }
         }
     });
 }
