@@ -108,7 +108,8 @@ fn what_is_about_a_window_takes_all_of_it() {
     assert!(plain.starts_with(&format!("notes:2.1 {one} awake ")), "{plain}");
     let plain = home.run(&["list-windows", "-t", "notes"]).unwrap();
     let line = plain.lines().nth(1).unwrap();
-    assert!(line.starts_with(&format!("notes:2 {one} awake ")) && line.ends_with(" (three) [3 panes]"), "{line}");
+    let each = format!(" (three) [3 panes]: {one} working, {two} working, {three} working");
+    assert!(line.starts_with(&format!("notes:2 {one} awake ")) && line.ends_with(&each), "{line}");
     home.run(&["swap-window", "-s", "notes:2", "-t", "notes:1"]).unwrap();
     let order = home.run(&["list-panes", "-s", "-t", "notes", "-F", "#{window_index}.#{pane_index} #D"]).unwrap();
     let order: Vec<_> = order.lines().take(4).map(ToOwned::to_owned).collect();
