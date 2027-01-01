@@ -452,13 +452,18 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
 
 /// Over its own tab there's nowhere else to go, also when that is the only one and has all the row.
 #[test]
-fn a_shell_gets_a_tab_of_its_own_before_or_after_the_one_where_it_is() {
+fn a_shell_gets_a_tab_of_its_own_after_the_one_where_it_is_or_before_it() {
     let mut app = App::with_two("own-tab");
     app.carry([700, 18], [300, 15]);
-    until("a tab before it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
-    assert_eq!(app.tabs()[1], "garden");
+    until("a tab after it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    assert_eq!(app.tabs()[0], "garden", "what was there stays where it was");
     app.until_in("with it", 3);
     until_drawn(&app.list, "both alone", &["2", "1", "3"]);
+
+    let mut app = App::with_two("own-tab-before");
+    app.carry([700, 18], [6, 15]);
+    until("a tab before it", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    assert_eq!(app.tabs()[1], "garden", "its end is before it");
 }
 
 /// With two tabs, each has half of the row.

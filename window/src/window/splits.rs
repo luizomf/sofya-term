@@ -362,11 +362,11 @@ impl TerminalWindow {
         Some(if has_room { Ok((target, layout)) } else { Err(NoRoom) })
     }
 
-    /// Where it is over the tabs. Its own, where that is in front, has nothing to do with it but to come before or after it.
+    /// Where it is over the tabs. Its own, where that is in front, has nothing to do with it but to come after it, where a new tab does.
     fn slot(&self, pane: u32) -> Option<Slot> {
         match self.chrome.slot() {
             (_, Some(Slot::On(index)), ids) if ids.get(index) == Some(&self.tab().id) && self.tab().has(pane) => {
-                Some(Slot::Between(index + usize::from(self.chrome.is_past_middle(index))))
+                Some(Slot::Between(index + 1))
             }
             (_, slot, _) => slot,
         }

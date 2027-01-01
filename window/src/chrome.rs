@@ -1005,11 +1005,6 @@ impl Chrome {
         Row { tabs: self.rows.shown().tabs.len(), ..self.row() }
     }
 
-    /// Whether the mouse is in the right half of this tab.
-    pub fn is_past_middle(&self, tab: usize) -> bool {
-        self.carried_row().is_past_middle(tab, self.at()[0])
-    }
-
     /// Where what is carried is over the tabs, and the ids of these. The first number is how much of the top they take.
     pub fn slot(&self) -> (i32, Option<Slot>, Vec<u64>) {
         let row = self.carried_row();
