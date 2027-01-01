@@ -1468,13 +1468,13 @@ impl<'a> Session<'a> {
     /// Typing goes back to the prompt and drops the selection. Usually there's neither to do, and an extra frame would
     /// delay the one with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
-        self.typed_at = Instant::now();
-        // Noted before this line runs something, which may end before the next look. If nobody is in front, or a shell that
-        // the kernel is still clearing away, it has ended already, and this key had no part in that.
+        // Noted before this line runs something, which may end before the next look.
         let front = self.front();
-        let has_ended = |front: Pid| sofya_kernel::all_ended(front.as_raw_nonzero().get().unsigned_abs());
-        if self.is_busy && front == self.leader && front.is_some_and(|front| !has_ended(front)) {
-            self.is_busy = false;
+        // If the shell has ended already, this key had no part in that. The kernel may still be clearing it away.
+        let has_ended = |shell: Pid| sofya_kernel::all_ended(shell.as_raw_nonzero().get().unsigned_abs());
+        if !self.leader.is_some_and(has_ended) {
+            self.typed_at = Instant::now();
+            self.is_busy &= front != self.leader;
         }
         self.watched.hurry();
         self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();

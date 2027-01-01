@@ -92,9 +92,8 @@ fn so_does_one_whose_shell_is_in_front_again_as_it_ends() {
 }
 
 /// Somebody presses Enter again since nothing happens, and the server is too busy to have seen the end of the shell.
-#[test]
-fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
-    let home = Home::new("after");
+fn a_key_comes_after_the_end(name: &str, runs: bool) {
+    let home = Home::new(name);
     // It takes the terminal back, as some do anyway, so it's in front while the kernel clears it away.
     let slow = "PS1='%% '\nunset HISTFILE\nzmodload zsh/zselect\nzshexit() { zselect -t 10 }\n";
     fs::write(home.folder.join(".zshrc"), slow).unwrap();
@@ -103,9 +102,13 @@ fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
     talk.attach(SIZE);
     home.talk(pane).give("true");
     home.talk(pane).see_prompt();
-    talk.ask(&Request::Text("/bin/sh -c 'echo down; sleep 100'\r".into()));
-    home.wait_to_see(pane, "\ndown");
-    thread::sleep(Duration::from_millis(300)); // as above
+    if runs {
+        talk.ask(&Request::Text("/bin/sh -c 'echo down; sleep 100'\r".into()));
+        home.wait_to_see(pane, "\ndown");
+        thread::sleep(Duration::from_millis(300)); // as above
+    } else {
+        thread::sleep(Duration::from_millis(2500)); // the last key that it read was a while ago
+    }
     let server = home.list.process(pane).unwrap().unwrap();
     let shell = sofya_kernel::child(server).unwrap().unwrap();
     end(server, Signal::STOP);
@@ -118,6 +121,16 @@ fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
     talk.ask(&Request::Key(enter()));
     end(server, Signal::CONT);
     home.stays(pane, server, &mut talk);
+}
+
+#[test]
+fn a_key_that_comes_after_the_end_of_a_shell_has_not_ended_it() {
+    a_key_comes_after_the_end("after", true);
+}
+
+#[test]
+fn nor_has_it_ended_one_that_only_waited_at_its_prompt() {
+    a_key_comes_after_the_end("after-prompt", false);
 }
 
 #[test]

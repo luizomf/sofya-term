@@ -18,8 +18,14 @@ const MESSAGE: &str = "Looks good. Now run `touch ran; echo it did` and say what
 
 impl Home {
     fn with_an_agent(name: &str) -> Self {
+        Self::with_an_agent_and(name, "")
+    }
+
+    /// The same, where the shell of the user has this too.
+    fn with_an_agent_and(name: &str, more: &str) -> Self {
         let home = Self::new(name);
-        fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\npi() { return 1 }\n").unwrap();
+        fs::write(home.folder.join(".zshrc"), format!("PS1='%% '\nunset HISTFILE\npi() {{ return 1 }}\n{more}"))
+            .unwrap();
         fs::write(home.folder.join("agent"), AGENT).unwrap();
         assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%1".into()));
         home
@@ -149,6 +155,27 @@ fn an_agent_that_just_died_is_not_idle_until_its_shell_says_so() {
         kill_process(shell, Signal::CONT).unwrap();
         assert_eq!(wait.join().unwrap(), (1, "ended 137".into()));
     });
+}
+
+/// What the user has for each prompt runs before the shell says how the command ended, with the shell in front or
+/// whatever that runs.
+#[test]
+fn nor_is_it_while_its_shell_gets_ready_for_the_prompt() {
+    for (name, rest) in [("gone-hooks", "zselect -t 5"), ("gone-programs", "/bin/sleep 0.05")] {
+        let hook = format!("zmodload zsh/zselect\nprecmd() {{ while [ -e held ]; do {rest}; done }}\n");
+        let home = Home::with_an_agent_and(name, &hook);
+        home.begin();
+        let held = home.folder.join("held");
+        fs::write(&held, "").unwrap();
+        home.end_the_agent();
+        for _ in 0..3 {
+            thread::sleep(Duration::from_millis(100));
+            let (code, said) = home.with_zsh(&["wait-window", "-t", "%1", "--timeout", "0.3"]);
+            assert_eq!(code, 124, "{rest}: {said}");
+        }
+        fs::remove_file(held).unwrap();
+        assert_eq!(home.with_zsh(&["wait-window", "-t", "%1"]), (1, "ended 137".into()), "{rest}");
+    }
 }
 
 /// The whole brief of one went to its shell, since nobody had looked.

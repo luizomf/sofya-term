@@ -140,6 +140,8 @@ pub struct Turn {
     answered: Option<(Stop, Instant)>,
     /// Until when a first word may come.
     starts: Option<Instant>,
+    /// Since when the program that reported has ended and its shell hasn't said how, while somebody waits for it.
+    pub ending: Option<Instant>,
 }
 
 /// What the program said since the last Enter.
@@ -175,6 +177,7 @@ impl Turn {
             said: Said::Nothing,
             answered: None,
             starts: Some(now + if is_told_to { LONGEST_START } else { START }),
+            ending: None,
         }
     }
 

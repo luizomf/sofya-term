@@ -444,12 +444,14 @@ impl Session<'_> {
         let now = Instant::now();
         let is_unknown = self.turn.wants_to_know(now);
         if !is_unknown && !self.clients.iter().any(|client| client.errand.is_some() || client.follows) {
+            self.turn.ending = None;
             return Ok(());
         }
         if is_unknown && self.is_unread() {
             self.turn.see_unread(now);
         }
         self.turn.look_again(now);
+        self.turn.ending = self.is_ending().then(|| self.turn.ending.unwrap_or(now));
         let mut next = self.turn.next_look(now);
         for index in 0..self.clients.len() {
             let Some(client) = self.clients.get_mut(index) else { break };
@@ -627,11 +629,15 @@ impl Session<'_> {
     }
 
     /// Whether the agent that reported has just ended, and whoever started it is about to say how. What it said of itself
-    /// before that is no answer any more.
+    /// before that is no answer any more. By then somebody else may be in front: a shell with more to do before its next
+    /// prompt, or what it runs for that.
     fn is_ending(&self) -> bool {
-        let has_ended = |front| sofya_kernel::all_ended(number(front));
+        let has_ended = |group| sofya_kernel::all_ended(number(group));
         let is_to_be_said = self.turn.marks() || self.turn.runs == Runs::Command;
-        is_to_be_said && !self.turn.reports().is_empty() && tcgetpgrp(&self.pty).is_ok_and(has_ended)
+        is_to_be_said
+            && !self.turn.reports().is_empty()
+            && (tcgetpgrp(&self.pty).is_ok_and(has_ended)
+                || self.reporter.as_ref().is_some_and(|(group, _)| has_ended(*group)))
     }
 
     fn is_shell_again(&self, front: Pid) -> bool {
@@ -738,7 +744,9 @@ impl Session<'_> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
         let mut verdict = self.turn.verdict(self.printed, now);
-        if matches!(verdict, Verdict::Stopped(_)) && self.is_ending() {
+        // A shell that hangs, or one that took the place of the first and marks nothing, never says it.
+        let is_ending = self.turn.ending.is_some_and(|since| now < since + LONGEST_PROMPT);
+        if matches!(verdict, Verdict::Stopped(_)) && is_ending {
             verdict = Verdict::Later(Some(PACE));
         }
         if verdict == Verdict::Open {
