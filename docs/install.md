@@ -66,14 +66,22 @@ What runs in Sofya goes on, unless the notes said to end it. Quit the app, leavi
 `/Applications/.Sofya-before.app` until the next update, since your open shells still run from there.
 
 **If you download it with a browser,** macOS blocks it at first: Apple checks only the apps of developers who pay for that each year, and I
-don't. The commands above avoid this. To open it all the same, with each version:
+don't. The line at the top of this page avoids all of this, so take that one if you can. To open it all the same, with each version:
 
 1. Open the file, and `Sofya` appears beside it. In the Finder, drag it to Applications before you open it. Until you do, macOS runs it
    from a temporary place, and Sofya only says so and leaves. In any other folder it's a copy for trying things out, with sessions of its own.
-2. Open it. macOS says "Sofya" Not Opened: choose Done.
+2. Open it. macOS says "Sofya" Not Opened: choose Done, and not Move to Trash.
+
+   <img src="pictures/apple-blocks.webp" width="560" alt="The box “Sofya” Not Opened. Apple could not verify that it is free of malware. Its buttons are Move to Trash, in blue, and Done.">
+
 3. In System Settings, Privacy & Security, go down to Security. Beside "Sofya" was blocked to protect your Mac, choose Open Anyway. The button is
    there for about an hour.
+
+   <img src="pictures/apple-settings.webp" width="560" alt="The part Security of Privacy &amp; Security. Under Allow applications from, a line says “Sofya” was blocked to protect your Mac, with the button Open Anyway at its right.">
+
 4. Choose Open Anyway in the box that comes, and type your password.
+
+   <img src="pictures/apple-asks.webp" width="560" alt="The box Open “Sofya”? Don’t open this unless you are certain it is from a trustworthy source. Its buttons are Move to Trash, in blue, Open Anyway, and Done.">
 
 macOS 13 and 14 say this in other words. In the first box choose OK. After Open Anyway type your password, and then choose Open in the box that
 comes.
