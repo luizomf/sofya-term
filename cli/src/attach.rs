@@ -504,7 +504,7 @@ impl Client<'_> {
     fn hear_from_terminal(&mut self) {
         self.heard = Instant::now();
         if self.place == Place::Away {
-            // Another window took it while nobody answered here.
+            // Another window took it while nobody answered here. The app does so by itself for one of several shells.
             if self.link.is_shown {
                 self.place = Place::Taken;
                 self.stale = true;

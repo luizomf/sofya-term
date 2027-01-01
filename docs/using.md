@@ -379,8 +379,9 @@ The window fills that terminal, with no row of windows. Of [several shells side 
 | `?` | these keys |
 
 **A window shows in one place at a time,** since it has one size. The last to come has it. The other says *open in another window*, and Enter
-there brings it back. One of several shells in a window of the app comes back by itself when you leave it in the other terminal. When a window ends or sleeps, you go to the last one you were in that is awake and shows nowhere
-else, or else back to your shell.
+there brings it back. One of several shells in a window of the app comes back by itself when you leave it in the other terminal, or when that
+terminal doesn't answer for a minute, as on a phone that sleeps: Enter there has it again. When a window ends or sleeps, you go to the
+last one you were in that is awake and shows nowhere else, or else back to your shell.
 
 **What you select with the mouse** goes to the clipboard of the machine where you sit, if the terminal takes it (OSC 52). Ghostty, kitty,
 WezTerm and Windows Terminal do, and iTerm2 once its settings allow it. Terminal.app doesn't: hold `Fn` there, and select as if nothing had
