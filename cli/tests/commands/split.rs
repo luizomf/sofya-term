@@ -1,5 +1,7 @@
 //! Windows with several shells side by side: a command does something to one shell, or says which ones there are.
 
+use std::sync::mpsc;
+
 use sofya_cli::{News, hear};
 use sofya_panes::{Shape, Side, Spot, Windows};
 
@@ -124,11 +126,14 @@ fn another_machine_hears_which_windows_are_one_each_time_that_it_changes() {
     let mut relay = home.command(None, &["relay"]);
     let mut relay = sofya_kernel::start(relay.stdin(Stdio::piped()).stdout(Stdio::piped())).unwrap();
     let mut said = relay.stdout.take().unwrap();
-    let mut next = || loop {
-        if let Some(splits) = hear::<News>(&mut said).unwrap().splits {
-            return splits.shapes().map(Shape::panes).collect::<Vec<_>>();
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        while let Ok(news) = hear::<News>(&mut said) {
+            let Some(splits) = news.splits else { continue };
+            let _ = tell.send(splits.shapes().map(Shape::panes).collect::<Vec<_>>());
         }
-    };
+    });
+    let next = || told.recv_timeout(PATIENCE).expect("it never told of a change");
     assert_eq!(next(), [numbers.to_vec()], "from the first line");
     let file = home.list.folder().join("splits");
     let whole = fs::read(&file).unwrap();
