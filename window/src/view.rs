@@ -695,6 +695,7 @@ impl View {
             text: self.label(),
             state: self.state(),
             asleep: !self.is_awake() && !self.is_owed(),
+            inside: vec![],
         }
     }
 

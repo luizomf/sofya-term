@@ -419,6 +419,7 @@ impl Tab {
             id: self.id,
             text: self.label(host, is_told),
             state: self.groups.iter().filter_map(Group::state).max(),
+            inside: self.group().views.iter().filter(|_| self.group().is_split()).map(View::agent).collect(),
             ..Target::default()
         }
     }

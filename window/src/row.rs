@@ -6,6 +6,7 @@ use std::sync::Arc;
 use sofya_wire::{Colors, Rgb};
 
 use crate::{
+    figures::{PICTURE, Pictures},
     font::Image,
     label::Labels,
     painter::{Mark, Part},
@@ -25,6 +26,11 @@ const PADDING: f32 = 8.0;
 /// The room for the sign at both ends of a tab. It's always kept, so that the title never moves.
 const BELL: f32 = 20.0;
 const SIGN: f32 = 14.0;
+/// Before the first picture of who is inside, and between two.
+const BEFORE: f32 = 8.0;
+const BETWEEN: f32 = 4.0;
+/// How many pictures have the room of the number of those that have none.
+const MORE: usize = 2;
 const RADIUS: f32 = 6.0;
 const FONT_SIZE: f32 = 12.0;
 
@@ -33,6 +39,8 @@ const FRONT: [f32; 2] = [0.21, 1.0];
 const BEHIND: [f32; 2] = [0.055, 0.88];
 /// One where a terminal that is carried can't go.
 const BARRED: [f32; 2] = [0.03, 0.3];
+/// How much of the color of a title its pictures have.
+const INSIDE: f32 = 0.6;
 /// This near to the space between two tabs, a terminal that is carried goes there.
 const NEAR: f32 = 10.0;
 
@@ -67,13 +75,15 @@ pub struct Look {
     /// Its quarters are the corners.
     pub disc: Arc<Image>,
     pub signs: Signs,
+    /// Made for the first tab with several shells.
+    pictures: Option<Pictures>,
 }
 
 impl Look {
     pub fn new(scale: f32) -> Self {
         let disc = Arc::new(disc(whole(RADIUS * scale).unsigned_abs()));
         let signs = Signs::new(whole(SIGN * scale).unsigned_abs());
-        Self { scale, labels: Labels::new(FONT_SIZE * scale), disc, signs }
+        Self { scale, labels: Labels::new(FONT_SIZE * scale), disc, signs, pictures: None }
     }
 }
 
@@ -168,22 +178,47 @@ impl Row {
     }
 
     fn marks_by(&self, tabs: &[Target], shade: impl Fn(u64) -> [f32; 2], look: &mut Look) -> Vec<Mark> {
-        let Look { labels, disc, signs, .. } = look;
+        let Look { labels, disc, signs, pictures, .. } = look;
         let (top, height) = (whole(TOP * self.scale), whole(HEIGHT * self.scale));
         let padding = f64::from(PADDING * self.scale);
         let baseline = labels.baseline(top.into(), height.into());
         let mut marks = vec![];
         let bell = f64::from(BELL * self.scale);
         for (index, target) in tabs.iter().enumerate() {
-            let [tab, letters] = shade(target.id).map(tint);
+            let [tab, title_ink] = shade(target.id);
+            let [tab, letters] = [tab, title_ink].map(tint);
             let [left, right] = self.edges(index);
             let width = (right - left).max(0);
             marks.extend(rounded([left, top.into()], [width, height.into()], disc, tab));
             let [left, right] = [f64::from(left) + padding, f64::from(right) - padding];
-            let title = labels.center(&target.text, [left + bell, right - bell], baseline, letters);
+            let [left, right] = [left + bell, right - bell];
+            let (apart, step) = (f64::from(BEFORE * self.scale), f64::from((PICTURE + BETWEEN) * self.scale));
+            // The title has at least half of the room.
+            let (inside, more) = who_shows(&target.inside, ((right - left) / 2.0 - apart) / step);
+            let steps = inside.len() + if more > 0 { MORE } else { 0 };
+            let wide = if steps == 0 { 0.0 } else { step.mul_add(near(steps), apart) };
+            let title = labels.center(&target.text, [left, right - wide], baseline, letters);
+            let end = title.last().map_or(left, |letter| f64::from(letter.at[0]) + f64::from(letter.size[0]));
+            let place = |index: usize| step.mul_add(near(index), end + apart);
+            for (index, agent) in inside.iter().enumerate() {
+                let image = pictures.get_or_insert_with(|| Pictures::new(self.scale)).of(*agent);
+                let side = i32::from(image.size[0]);
+                #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
+                let at = [place(index).round() as i32, i32::from(top) + (i32::from(height) - side) / 2];
+                marks.push(Mark {
+                    at: at.map(|at| i16::try_from(at).unwrap_or(i16::MAX)),
+                    size: image.size,
+                    color: tint(title_ink * INSIDE),
+                    image: Some(Part { image: Arc::clone(image), from: [0, 0] }),
+                });
+            }
+            if more > 0 {
+                let from = place(inside.len());
+                marks.extend(labels.start(&format!("+{more}"), [from, right], baseline, tint(title_ink * INSIDE)));
+            }
             if let Some(state) = target.state {
                 // Right before the title.
-                let start = title.first().map_or(left + bell, |letter| f64::from(letter.at[0]));
+                let start = title.first().map_or(left, |letter| f64::from(letter.at[0]));
                 let side = i32::from(signs.side());
                 #[expect(clippy::cast_possible_truncation, reason = "a window has a few thousand pixels")]
                 let at = (start - f64::midpoint(bell, f64::from(side))).round() as i32;
@@ -193,6 +228,21 @@ impl Row {
         }
         marks
     }
+}
+
+/// Those whose picture shows where this many fit, and how many more there are. None if there's no room for one and that
+/// number.
+fn who_shows<T>(all: &[T], fit: f64) -> (&[T], usize) {
+    if near(all.len()) <= fit {
+        return (all, 0);
+    }
+    let some = (1..all.len()).take_while(|some| near(some + MORE) <= fit).last();
+    some.map_or((&[], 0), |some| (&all[..some], all.len() - some))
+}
+
+/// A few of something, as a length takes it.
+fn near(count: usize) -> f64 {
+    f64::from(u16::try_from(count).unwrap_or(u16::MAX))
 }
 
 pub fn tint(share: f32) -> Rgb {
@@ -248,6 +298,8 @@ pub const fn whole(length: f32) -> i16 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    use sofya_panes::agents::AGENTS;
 
     use super::*;
     use crate::signs::State;
@@ -367,6 +419,42 @@ mod tests {
                 assert!(i32::from(sign.at[0]) >= left && end <= start && start - end < 30 && start < right);
             }
         }
+    }
+
+    #[test]
+    fn a_tab_with_several_shells_has_a_picture_for_each_after_its_title_and_says_how_many_have_no_room() {
+        let mut look = Look::new(2.0);
+        let mut tabs = targets(&["docs", "notes"]);
+        let bare = row(2, 1920).marks(&tabs, 0, &mut look);
+        tabs[0].inside = vec![Some(AGENTS[0]), None, None];
+        tabs[0].state = Some(State::Needs);
+        let marks = row(2, 1920).marks(&tabs, 0, &mut look);
+        assert_eq!(marks.len(), bare.len() + 4);
+        let side = whole(PICTURE * 2.0).unsigned_abs();
+        let pictures: Vec<_> = marks.iter().filter(|mark| mark.color == tint(FRONT[1] * INSIDE)).collect();
+        assert_eq!(pictures.len(), 3);
+        assert!(pictures.iter().all(|mark| mark.size == [side, side]));
+        let images: Vec<_> = pictures.iter().map(|mark| Arc::as_ptr(&mark.image.as_ref().unwrap().image)).collect();
+        assert!(images[0] != images[1] && images[1] == images[2], "an agent has its own");
+        let [left, right] = row(2, 1920).edges(0);
+        let title = marks.iter().filter(|mark| mark.color == tint(FRONT[1]));
+        let [first, last] = [title.clone().map(|mark| mark.at[0]).min(), title.map(|mark| mark.at[0]).max()];
+        let (first, last) = (i32::from(first.unwrap()), i32::from(last.unwrap()));
+        assert!(last < i32::from(pictures[0].at[0]));
+        let end = i32::from(pictures[2].at[0]) + i32::from(side);
+        assert!(((first - left) - (right - end)).abs() <= 20, "title and pictures are in the middle together");
+
+        for (fit, shown) in [(3.0, (3, 0)), (2.9, (0, 0)), (4.0, (4, 0)), (1.0, (0, 0))] {
+            let all = vec![(); if shown.0 == 4 { 4 } else { 3 }];
+            let (some, more) = who_shows(&all, fit);
+            assert_eq!((some.len(), more), shown, "{fit}");
+        }
+        let (some, more) = who_shows(&[(); 12], 7.5);
+        assert_eq!((some.len(), more), (5, 7), "and the number has room too");
+        tabs[0].inside = vec![None; 60];
+        let crowded = row(2, 1920).marks(&tabs, 0, &mut look);
+        let last = crowded.iter().filter(|mark| mark.color == tint(FRONT[1] * INSIDE)).map(|mark| mark.at[0]).max();
+        assert!(i32::from(last.unwrap()) < right - 16, "never out of its tab");
     }
 
     #[test]

@@ -243,7 +243,9 @@ A window of [another machine](#other-machines) can't be ended from here: go ther
 
 ### The signs
 
-They say how a window is, the same in the panel, on a tab and in the row of windows. Of two, you see the one that's higher here:
+They say how a window is, the same in the panel, on a tab and in the row of windows. Of two, you see the one that's higher here. A tab that shows
+several shells has a small picture for each after its name, of the agent in it or of a prompt, and a number for
+those that have no room.
 
 | | |
 | --- | --- |

@@ -112,6 +112,7 @@ impl Group {
             text: self.label(),
             state: self.state(),
             asleep: self.views.iter().all(|view| view.target().asleep),
+            inside: vec![],
         }
     }
 }
