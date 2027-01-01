@@ -130,8 +130,7 @@ impl Prefix {
         if !mem::take(&mut self.waiting) {
             return Step::Through;
         }
-        // Where a letter is dead, as on a Vietnamese keyboard, the space comes along.
-        meant(text.trim_end()).map_or(Step::Unknown, Step::Do)
+        meant(text).map_or(Step::Unknown, Step::Do)
     }
 }
 
@@ -283,9 +282,8 @@ mod tests {
         let letters = commands().into_iter().filter(|(key, _)| key.len() == 1);
         for (key, command) in letters {
             assert_eq!(after(&key), Step::Do(command), "{key}");
-            assert_eq!(after(&format!("{key} ")), Step::Do(command), "a dead letter brings the space too: {key}");
         }
-        for text in ["'", "~", "^", "`", "\u{b4}", "\u{a8}", "\u{e9}", "\"x", " ", ""] {
+        for text in ["'", "~", "^", "`", "\u{b4}", "\u{a8}", "\u{e9}", "\"x", "\" ", "x ", " ", ""] {
             assert_eq!(after(text), Step::Unknown, "{text}");
         }
     }
@@ -330,6 +328,10 @@ mod tests {
         let (physical, state) = (PhysicalKey::Code(KeyCode::Quote), ElementState::Pressed);
         let dead = Press { physical, key: &b(), text: None, dead: true, modifiers: NONE, state, repeat: false };
         assert_eq!(prefix.press(dead, false), Step::Through, "nothing waits for it");
+        press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+        assert_eq!(prefix.press(Press { modifiers: CONTROL | ModifiersState::SHIFT, ..dead }, false), Step::Taken);
+        assert!(!prefix.is_waiting(), "with Control it ends the wait, as any other");
+        prefix.held.clear();
         press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
         prefix.press(dead, false);
         prefix.give_up();

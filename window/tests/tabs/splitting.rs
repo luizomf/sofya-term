@@ -55,6 +55,7 @@ fn after_control_b_a_character_that_comes_composed_is_its_key_and_is_typed_nowhe
     app.until_the_shell_answers();
     let typed = app.write_down("typed");
     let mut wanted = String::new();
+    app.hear_labels();
     for (accent, composed) in
         [("'", "'"), ("\u{2c6}", "^"), ("\u{2dc}", "~"), ("`", "`"), ("\u{b4}", "\u{e9}"), ("\"", "\"x")]
     {
@@ -67,6 +68,7 @@ fn after_control_b_a_character_that_comes_composed_is_its_key_and_is_typed_nowhe
         wanted += "cend\n";
         app.until_written(&typed, &wanted);
     }
+    app.until_it_says("Control B has nothing on that key");
     until_drawn(&app.list, "none of them means anything", &["1"]);
     app.say("compose \u{b4}");
     app.say("insert \u{e9}");
