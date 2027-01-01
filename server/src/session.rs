@@ -62,6 +62,7 @@ use sofya_wire::{
 
 use crate::{
     Outcome,
+    ahead::Ahead,
     client::{Client, Errand, Reader},
     conversation::Talk,
     direct::Direct,
@@ -99,6 +100,8 @@ const CELL: [u16; 2] = [8, 16];
 /// Every machine has a description of this one.
 const TERM: &str = "xterm-256color";
 pub const SCROLLBACK_LINES: usize = 30_000;
+/// How long nothing was printed before rows go ahead of time. An agent that works draws some ten times a second.
+const QUIET: Duration = Duration::from_millis(30);
 /// The exit code of a shell that found no such command.
 const NOT_FOUND: i32 = 127;
 /// Undoes what a program that died may have left: a frame that never ends, a part of the screen that scrolls alone,
@@ -667,6 +670,9 @@ struct Session<'a> {
     erases: Erases,
     linger: Linger,
     parsing: Duration,
+    ahead: Ahead,
+    /// There may be rows to send ahead of time.
+    goes_ahead: bool,
     stale: bool,
     held_since: Option<Instant>,
     fit: Fit,
@@ -705,6 +711,7 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
+    #[expect(clippy::too_many_lines, reason = "one for each field")]
     fn new(
         pty: Pty,
         size: Size,
@@ -758,6 +765,8 @@ impl<'a> Session<'a> {
             pty,
             terminal,
             reader: GridReader::new()?,
+            ahead: Ahead::default(),
+            goes_ahead: false,
             encoder: Encoder::new()?,
             mouse: Mouse::new()?,
             size,
@@ -940,6 +949,7 @@ impl<'a> Session<'a> {
             self.animate()?;
             self.search();
             self.show()?;
+            self.go_ahead()?;
             self.tell_watchers()?;
             self.tell_followers();
             if over {
@@ -980,6 +990,7 @@ impl<'a> Session<'a> {
                 .chain(picture)
                 .chain(search)
                 .chain(self.wait_for_commands())
+                .chain(self.wait_to_go_ahead()?)
                 .chain(shut)
                 .min(),
         )?;
@@ -1213,6 +1224,7 @@ impl<'a> Session<'a> {
     }
 
     fn answer(&mut self, client: &mut Client, request: Request) -> Outcome<()> {
+        self.stale |= client.note_move(&request); // first, or the window would wait for it if something here fails
         self.drop_reports()?;
         self.give_back(None)?;
         match request {
@@ -1224,7 +1236,7 @@ impl<'a> Session<'a> {
             Request::Watch => {
                 client.watches = true;
             }
-            Request::Hello(_) | Request::Seen => {} // the client took these itself
+            Request::Hello(_) | Request::Seen | Request::Ahead => {} // the client took these itself
             Request::Key(key) => {
                 if stretch(&mut self.terminal, &key)? {
                     self.stale = true;
@@ -1316,6 +1328,7 @@ impl<'a> Session<'a> {
     fn attach(&mut self, client: &mut Client, size: Size, colors: &Colors) -> Outcome<()> {
         client.attached = Some(Instant::now());
         client.fresh = true;
+        self.ahead.forget();
         (self.watched.printed, self.watched.rang) = (false, false);
         self.watched.stir();
         self.mouse = Mouse::new()?; // the last window may have left with a button down
@@ -1656,6 +1669,7 @@ impl<'a> Session<'a> {
         self.terminal.effect_handler_mut::<Effects>()?.size = size;
         self.pty.resize(pty_size(size))?;
         self.terminal.resize(size.cols, size.rows, size.cell[0].into(), size.cell[1].into())?;
+        self.ahead.forget();
         self.held_since = None;
         self.stale = true;
         self.watched.stir();
@@ -1692,6 +1706,12 @@ impl<'a> Session<'a> {
         let scrolled = self.scrolled()?;
         let Some(window) = self.clients.iter_mut().find(|client| client.ready()) else { return Ok(()) };
         let GridChanges { mut screen, images } = self.reader.read(&self.terminal, self.size.cell, window.fresh)?;
+        let stand = if window.wants_rows() {
+            let colors = self.reader.colors(&self.terminal)?;
+            Some(self.ahead.stand(&self.terminal, &colors, window.moves)?)
+        } else {
+            None
+        };
         screen.parsing = mem::take(&mut self.parsing);
         (screen.matches, screen.too_many) = (matches, self.too_many);
         window.fresh = false;
@@ -1705,6 +1725,10 @@ impl<'a> Session<'a> {
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
         screen.progress = effects.progress.map(|(progress, _)| progress);
         window.inform_of_scroll(scrolled); // before the screen, so that both are painted at once
+        if let Some(stand) = stand {
+            window.inform_of_stand(stand);
+            self.goes_ahead = true;
+        }
         let _ = window.show(screen);
         // With the frame, so that bells never come faster than the window takes frames.
         if mem::take(&mut effects.rang) {
@@ -1714,6 +1738,34 @@ impl<'a> Session<'a> {
             let _ = window.tell(&Reply::Notice(notice));
         }
         Ok(())
+    }
+}
+
+impl Session<'_> {
+    /// Sends the window more rows that are out of sight.
+    fn go_ahead(&mut self) -> Outcome<()> {
+        if self.wait_to_go_ahead()? != Some(Duration::ZERO) {
+            return Ok(());
+        }
+        let Some(window) = self.clients.iter_mut().find(|client| client.takes_rows()) else { return Ok(()) };
+        let age = self.ahead.age;
+        match self.ahead.next(&mut self.terminal, self.size.cell)? {
+            _ if self.ahead.age != age => self.stale = true, // the window has to hear of it first, with a screen
+            Some(rows) => drop(window.give_rows(rows)),      // if it's gone, the next `poll` says so
+            None => self.goes_ahead = false,
+        }
+        Ok(())
+    }
+
+    /// How long until the window may get some. None if it has them all, or something else goes on first. Under a flood
+    /// they would be out of reach before anybody scrolls to them.
+    fn wait_to_go_ahead(&self) -> Outcome<Option<Duration>> {
+        let is_free = self.goes_ahead
+            && !self.stale
+            && self.search.is_none()
+            && self.clients.iter().any(Client::takes_rows)
+            && !self.mouse.scrolls(&self.terminal)?;
+        Ok(is_free.then(|| QUIET.saturating_sub(self.printed.elapsed())))
     }
 }
 

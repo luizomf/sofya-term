@@ -213,13 +213,14 @@ impl View {
         look(&self.frame)
     }
 
-    pub fn send(&self, request: &Request) {
-        if let Some(link) = &self.link {
+    /// Whether the frame already shows what this leads to.
+    pub fn send(&self, request: &Request) -> bool {
+        self.link.as_ref().is_some_and(|link| {
             self.finds.update(|finds| finds + usize::from(matches!(request, Request::Find(_))));
             self.pasted
                 .update(|pasted| if matches!(request, Request::Paste(_)) { Some(Instant::now()) } else { pasted });
-            link.send(request);
-        }
+            link.send(request)
+        })
     }
 
     /// Whether they typed `sofya` in an ssh, and the shell there has just said that it doesn't know it. True once for

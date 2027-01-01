@@ -11,13 +11,22 @@ use std::{
 
 use sofya_wire::{Frame, Inbox, Notice, Reply, Request, Size, Status, pack};
 
-use crate::{Outcome, settings, writer::Writer};
+use crate::{
+    Outcome,
+    ahead::{Ahead, Move},
+    settings,
+    writer::Writer,
+};
 
 /// The last frame. It outlives the link, so that it still shows until there's a newer one.
 pub type Shared = Arc<Mutex<Frame>>;
 
 pub fn look(frame: &Shared) -> MutexGuard<'_, Frame> {
     frame.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn lock(ahead: &Mutex<Ahead>) -> MutexGuard<'_, Ahead> {
+    ahead.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Why there's no output of the last command to copy.
@@ -62,6 +71,9 @@ pub struct Link {
     /// Shared by both threads, since each copy would need a file and an app may have a hundred links.
     stream: Arc<UnixStream>,
     writer: Writer,
+    /// What the window shows before the server answers. Whoever needs the frame too takes this one first.
+    ahead: Arc<Mutex<Ahead>>,
+    frame: Shared,
     pub version: u32,
 }
 
@@ -75,12 +87,12 @@ impl Link {
     ) -> Outcome<Self> {
         let stream = Arc::new(stream);
         let writer = Writer::new(Arc::clone(&stream))?;
-        let link = Self { stream, writer, version };
+        let link = Self { stream, writer, ahead: Arc::default(), frame: Arc::clone(frame), version };
         link.send(&Request::Hello(version));
         link.send(&Request::Watch);
-        let (stream, frame) = (Arc::clone(&link.stream), Arc::clone(frame));
+        let (stream, frame, ahead) = (Arc::clone(&link.stream), Arc::clone(frame), Arc::clone(&link.ahead));
         thread::Builder::new().name("link".into()).spawn(move || {
-            let news = follow(&stream, &frame, &tell).map_err(|error| error.to_string());
+            let news = follow(&stream, &frame, &ahead, &tell).map_err(|error| error.to_string());
             tell(News::Over(news));
         })?;
         Ok(link)
@@ -92,12 +104,21 @@ impl Link {
         self.send(&Request::Attach { size, colors });
     }
 
-    pub fn send(&self, request: &Request) {
+    /// Whether the frame already shows what this leads to.
+    pub fn send(&self, request: &Request) -> bool {
         let mut message = vec![];
         match pack(request, &mut message) {
             Ok(()) => self.writer.write(message),
-            Err(error) => eprintln!("a request was lost: {error}"),
+            Err(error) => {
+                eprintln!("a request was lost: {error}");
+                return false;
+            }
         }
+        // Whoever sends anything else may have the frame.
+        Move::of(request).is_some_and(|to| {
+            let mut ahead = lock(&self.ahead);
+            ahead.note(to) && ahead.aim(&mut look(&self.frame))
+        })
     }
 }
 
@@ -112,15 +133,26 @@ impl Drop for Link {
 }
 
 /// Reads until either side hangs up.
-fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Result<()> {
+fn follow(stream: &UnixStream, frame: &Shared, ahead: &Mutex<Ahead>, tell: &impl Fn(News)) -> io::Result<()> {
     let mut inbox = Inbox::default();
     loop {
         match inbox.take()? {
             Some(Reply::Pixels { picture, size, pixels }) => look(frame).collect(picture, size, &pixels),
-            Some(Reply::Scrolled(scrolled)) => look(frame).scrolled = scrolled,
+            Some(Reply::Scrolled(scrolled)) => lock(ahead).expect_scrolled(scrolled),
+            Some(Reply::Stands(stand)) => lock(ahead).expect(stand),
             Some(Reply::Screen(screen)) => {
-                look(frame).apply(*screen);
+                let mut ahead = lock(ahead);
+                ahead.take_screen(*screen, &mut look(frame));
+                drop(ahead);
                 tell(News::NewFrame);
+            }
+            Some(Reply::Rows(rows)) => {
+                let mut ahead = lock(ahead);
+                let shows_more = ahead.take_rows(*rows, &mut look(frame));
+                drop(ahead);
+                if shows_more {
+                    tell(News::NewFrame);
+                }
             }
             Some(Reply::Taken) => tell(News::Taken),
             Some(Reply::Status(status)) => tell(News::Status(status)),

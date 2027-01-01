@@ -26,6 +26,8 @@ use sofya_wire::{
     Reply, Request, Scroll, Seek, Size, Span, State, Status, UNSEEN, VERSIONS, pack,
 };
 
+#[path = "session/ahead.rs"]
+mod ahead;
 #[path = "session/echo.rs"]
 mod echo;
 #[path = "session/files.rs"]

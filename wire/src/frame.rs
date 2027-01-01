@@ -194,6 +194,18 @@ pub struct Line {
     pub cells: Vec<Cell>,
 }
 
+impl Line {
+    /// Keeps only what a row of a real screen can have, since a server on another machine may have been taken over.
+    #[must_use]
+    pub fn tidy(mut self, width: usize) -> Self {
+        for cell in &mut self.cells {
+            shorten(&mut cell.text);
+        }
+        self.overlines = apart(self.overlines, width);
+        self
+    }
+}
+
 /// Cuts a text that is too long for a cell.
 fn shorten(text: &mut CompactString) {
     if text.len() > LONGEST_TEXT {
@@ -301,12 +313,11 @@ impl Frame {
                 && let Some(selected) = self.selected.get_mut(usize::from(line.row))
                 && let Some(overlines) = self.overlines.get_mut(usize::from(line.row))
             {
-                for (old, mut new) in cells.iter_mut().zip(line.cells) {
-                    shorten(&mut new.text);
+                let line = line.tidy(width);
+                for (old, new) in cells.iter_mut().zip(line.cells) {
                     *old = new;
                 }
-                *selected = line.selected;
-                *overlines = apart(line.overlines, width);
+                (*selected, *overlines) = (line.selected, line.overlines);
             }
         }
         let shown: HashSet<_> = screen.placements.iter().map(|placement| placement.picture).collect();

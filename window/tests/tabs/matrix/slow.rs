@@ -49,3 +49,20 @@ fn a_screen_that_scrolls_fits_in_what_a_network_sends_at_once() {
     assert!(bytes < AT_ONCE, "{bytes}");
     until("it's the beginning", || app.has_shown(0), || app.shows());
 }
+
+#[test]
+#[ignore = "only a real ssh has a link: just test-far"]
+fn it_scrolls_before_the_other_machine_hears_of_it() {
+    let (mut app, way) = open("m-ahead");
+    app.hear_labels();
+    let rows = app.open_marked(&way);
+    let top = LINES + 1 - rows; // the last row is the prompt's
+    assert!(app.has_shown(top) && !app.has_shown(top - 1), "line {top} is the first one");
+    way.delay(WAY);
+    let began = Instant::now();
+    app.say("wheel 300 300 1");
+    until("the lines above", || app.has_shown(top - 3), || app.shows());
+    let took = began.elapsed();
+    println!("three lines further up after {took:.0?}");
+    assert!(took < WAY, "{took:?}");
+}

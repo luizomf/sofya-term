@@ -3,6 +3,7 @@
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
 mod about;
+mod ahead;
 mod client;
 mod conversation;
 mod direct;

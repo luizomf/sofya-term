@@ -55,7 +55,7 @@ fn cursor(terminal: &Terminal<'_>) -> Result<Coordinate> {
 }
 
 /// The first row of the screen, below what has scrolled away.
-fn first_row(terminal: &Terminal<'_>) -> Result<u32> {
+pub fn first_row(terminal: &Terminal<'_>) -> Result<u32> {
     let total = u32::try_from(terminal.total_rows()?).unwrap_or(u32::MAX);
     Ok(total.saturating_sub(terminal.rows()?.into()))
 }

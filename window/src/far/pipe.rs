@@ -20,7 +20,7 @@ use rustix::net::sockopt::set_socket_send_buffer_size;
 use serde::Serialize;
 use sofya_cli::{BEAT, Greeting, hear};
 use sofya_panes::readable;
-use sofya_wire::{IMAGES, Inbox, OUTPUTS, Reply, Request, pack, shared};
+use sofya_wire::{AHEAD, IMAGES, Inbox, OUTPUTS, Reply, Request, pack, shared};
 
 use super::{Pace, There};
 use crate::link::OLDER;
@@ -37,6 +37,8 @@ const MOST_MESSAGES: u32 = 500;
 /// The longest message that isn't a screen, a picture or a text that the app asked for, in bytes. Titles, notifications
 /// and links are short, and each waits in the app for its turn.
 const LONGEST_NEWS: usize = 1 << 16;
+/// The longest message with rows ahead of time, in bytes: a large screen, where each cell has colors of its own.
+const LONGEST_ROWS: usize = 1 << 22;
 
 /// How much to read of what an ssh says when it fails, in bytes.
 const LONGEST_WORDS: u64 = 1 << 20;
@@ -51,13 +53,14 @@ enum Kind {
     Output,
     Risky,
     Asks,
+    Rows,
     Other,
     /// The app has no use for it.
     None,
 }
 
 /// The kind of each message, by its first byte, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 25] = [
+const KINDS: [Kind; 27] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -84,9 +87,12 @@ const KINDS: [Kind; 25] = [
     Kind::None,  // Past
     Kind::Other, // Direct
     Kind::None,  // Touched
+    Kind::Other, // Stands
+    Kind::Rows,
 ];
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;
+const ROWS: u8 = 26;
 /// The exit code of a shell that found no such command.
 pub const NOT_FOUND: i32 = 127;
 
@@ -206,6 +212,7 @@ impl Guard {
             Some(Kind::Risky) => asked(&mut self.pastes),
             Some(Kind::Selected) => asked(&mut self.selected),
             Some(Kind::Output) => asked(&mut self.outputs),
+            Some(Kind::Rows) => self.is_shown && message.len() <= LONGEST_ROWS,
             Some(Kind::Other) => message.len() <= LONGEST_NEWS,
             Some(Kind::Asks) => self.is_shown && message.len() <= LONGEST_NEWS,
             Some(Kind::None) | None => false, // the app has no use for it
@@ -224,7 +231,8 @@ fn send(
     loop {
         match inbox.take()? {
             // `Seen` has to come before the first request for a screen.
-            Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen])?,
+            Some(Request::Hello(_)) if version < AHEAD => write(to, &[Request::Hello(version), Request::Seen])?,
+            Some(Request::Hello(_)) => write(to, &[Request::Hello(version), Request::Seen, Request::Ahead])?,
             Some(Request::Capture(_)) if version < OUTPUTS => write(out, &[Reply::Failed(OLDER.into())])?,
             Some(request) => {
                 guard.lock().unwrap_or_else(PoisonError::into_inner).note(&request);
@@ -260,7 +268,7 @@ fn receive(mut near: &UnixStream, [to, out]: [&Mutex<UnixStream>; 2], guard: &Mu
         if guard.lock().unwrap_or_else(PoisonError::into_inner).takes(body)? {
             out.lock().unwrap_or_else(PoisonError::into_inner).write_all(&message)?;
         }
-        if body.first() == Some(&SCREEN) {
+        if matches!(body.first(), Some(&(SCREEN | ROWS))) {
             write(to, &[Request::Seen])?;
         }
         // The app does some work for each message, even of a tab in the background, so a flood would keep it from
