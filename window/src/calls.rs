@@ -14,11 +14,15 @@
 //! An agent that left something running says that it works until all of that is done, though its answer is there. So if
 //! it rings or notifies while it works, that counts as an answer. Claude Code also reports when its turn is over and
 //! only commands go on, such as a server that may never end. That's an answer too.
+//!
+//! One glance at a pane is enough for its answer to count as seen. So its user can mark it as not seen, and then it
+//! stays so until they come back to it from elsewhere, give it something, or take the mark off. That's no news, so it
+//! calls nobody.
 
 mod follower;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     mem,
     time::{Duration, Instant},
 };
@@ -82,6 +86,15 @@ pub struct Told {
     pub words: String,
     /// Since when, in milliseconds since 1970. None if that isn't known, or if it's at rest.
     pub since: Option<u64>,
+    /// Its user marked it as not seen.
+    pub marked: bool,
+}
+
+impl Told {
+    /// Whether it counts as not seen, so that its user can say the other. None if it needs them, which no mark changes.
+    pub fn unseen(&self) -> Option<bool> {
+        (self.sign != Some(Sign::Needs)).then(|| self.marked || self.sign == Some(Sign::Ended))
+    }
 }
 
 /// The next pane to go to from `here`: first those that need their user, the longest waiting one first, and then those
@@ -443,9 +456,9 @@ impl Agent {
 }
 
 impl Agent {
-    fn told(&self) -> Option<Told> {
+    fn told(&self, marked: bool) -> Option<Told> {
         let sign = self.sign();
-        if !self.tells() && sign.is_none() {
+        if !self.tells() && sign.is_none() && !marked {
             return None;
         }
         let has_answered = matches!(sign, Some(Sign::Ended | Sign::OtherEnded));
@@ -462,9 +475,9 @@ impl Agent {
             Some(Stop::Idle | Stop::Gone) => String::new(),
         };
         // Since when it works says nothing of how long its answer waits.
-        let is_known = sign.is_some() || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
+        let is_known = sign.is_some() || marked || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
         let since = self.doing.as_ref().filter(|_| is_known && !(has_answered && self.stop.is_none()));
-        Some(Told { sign, words: one_line(&words), since: since.map(|doing| doing.since) })
+        Some(Told { sign, words: one_line(&words), since: since.map(|doing| doing.since), marked: false })
     }
 }
 
@@ -488,20 +501,29 @@ fn asks(kind: &str) -> &'static str {
 }
 
 #[derive(Default)]
-pub struct Calls(HashMap<u32, Agent>);
+pub struct Calls {
+    agents: HashMap<u32, Agent>,
+    /// Those that their user marked as not seen, with an agent or without one.
+    marked: BTreeSet<u32>,
+    /// The panes that their user had in front of them last, even if they're in another app since.
+    last: HashSet<u32>,
+    /// Its user has done something here since its windows opened.
+    is_used: bool,
+}
 
 impl Calls {
     /// A pane is here for the first time. If somebody `was_there` before, its work may be the user's.
     pub fn meet(&mut self, pane: u32, was_there: bool, now: Instant) {
         let owner = if was_there { Owner::Unknown } else { Owner::Others };
-        self.0.entry(pane).or_insert_with(|| Agent::new(owner, now));
+        self.agents.entry(pane).or_insert_with(|| Agent::new(owner, now));
     }
 
     fn agent(&mut self, pane: u32, now: Instant) -> &mut Agent {
-        self.0.entry(pane).or_insert_with(|| Agent::new(Owner::Others, now))
+        self.agents.entry(pane).or_insert_with(|| Agent::new(Owner::Others, now))
     }
 
     pub fn give(&mut self, pane: u32, now: Instant) {
+        self.marked.remove(&pane);
         self.agent(pane, now).give(now);
     }
 
@@ -532,7 +554,7 @@ impl Calls {
             self.hear(pane, word, now);
             return None;
         }
-        if let Some(agent) = self.0.get_mut(&pane) {
+        if let Some(agent) = self.agents.get_mut(&pane) {
             agent.has_told = true; // the notification is shown as for any program
         }
         Some(news)
@@ -540,38 +562,101 @@ impl Calls {
 
     /// Its user was there until now.
     pub fn see(&mut self, pane: u32, now: Instant) {
-        if let Some(agent) = self.0.get_mut(&pane) {
+        self.arrive([pane].into());
+        if let Some(agent) = self.agents.get_mut(&pane) {
             agent.see(now);
         }
     }
 
+    /// Its user has these in front of them now. Those that weren't there before lose their mark. Whoever was in another
+    /// app meanwhile, and finds the same pane, didn't go there.
+    fn arrive(&mut self, now: HashSet<u32>) {
+        if now.is_empty() {
+            return;
+        }
+        if self.is_used && !self.last.is_empty() {
+            self.marked.retain(|pane| !now.contains(pane) || self.last.contains(pane));
+        }
+        self.last = now;
+    }
+
+    /// Its user did something in the app. Until then nobody went anywhere: as the windows of the last time open, each is
+    /// in front for a moment.
+    pub const fn use_it(&mut self) {
+        self.is_used = true;
+    }
+
+    /// Marks it as not seen, or, if it counts as such already, as seen.
+    pub fn mark(&mut self, pane: u32) {
+        let told = self.told().remove(&pane).unwrap_or_default();
+        if told.unseen() == Some(false) {
+            self.marked.insert(pane);
+        } else if told.unseen().is_some() {
+            self.marked.remove(&pane);
+            if let Some(agent) = self.agents.get_mut(&pane) {
+                agent.unseen = None;
+            }
+        }
+    }
+
+    /// The marks, to keep for the next start.
+    pub fn marked(&self) -> Vec<u32> {
+        self.marked.iter().copied().collect()
+    }
+
+    /// Takes these back as the windows of the last time open.
+    pub fn mark_again(&mut self, marked: Vec<u32>) {
+        self.marked.extend(marked);
+        self.last.clear();
+        self.is_used = false;
+    }
+
+    pub fn drop_marks(&mut self, is_gone: impl Fn(u32) -> bool) {
+        self.marked.retain(|pane| !is_gone(*pane));
+    }
+
     pub fn forget(&mut self, pane: u32) {
-        self.0.remove(&pane);
+        self.agents.remove(&pane);
     }
 
     /// Whom to call for now, and with what words. `eyes` has the panes that somebody has in front of them, and when
     /// they last did something there.
     pub fn look(&mut self, eyes: &HashMap<u32, Instant>, now: Instant) -> Vec<(u32, String)> {
+        self.arrive(eyes.keys().copied().collect());
         let calls = self
-            .0
+            .agents
             .iter_mut()
             .filter_map(|(pane, agent)| agent.look(eyes.get(pane).copied(), now).then(|| (*pane, agent.said())));
         calls.collect()
     }
 
     pub fn due(&self) -> Option<Instant> {
-        self.0.values().filter_map(|agent| agent.due).min()
+        self.agents.values().filter_map(|agent| agent.due).min()
     }
 
     /// What a list says of each, if anything.
     pub fn told(&self) -> HashMap<u32, Told> {
-        self.0.iter().filter_map(|(pane, agent)| Some((*pane, agent.told()?))).collect()
+        let of_agents = self.agents.iter().filter_map(|(pane, agent)| {
+            let marked = self.marked.contains(pane);
+            Some((*pane, agent.told(marked)?))
+        });
+        let mut all: HashMap<_, _> = of_agents.collect();
+        for pane in &self.marked {
+            let told = all.entry(*pane).or_default();
+            told.marked = true;
+            // While it needs them or works, that's what its user wants to know of it. What it asks of another agent isn't
+            // for them.
+            if !matches!(told.sign, Some(Sign::Needs | Sign::Works | Sign::OtherWorks)) {
+                told.sign = Some(Sign::Ended);
+            }
+        }
+        all
     }
 
     /// Whether the bells and notifications of this pane are the agent's. Not if it's at rest with nothing left to
     /// answer: it may have left, where no shell tells.
     fn takes_words(&self, pane: u32) -> bool {
-        self.0.get(&pane).is_some_and(|agent| agent.tells() && agent.stop != Some(Stop::Idle))
+        self.agents.get(&pane).is_some_and(|agent| agent.tells() && agent.stop != Some(Stop::Idle))
     }
 }
 
@@ -700,11 +785,13 @@ mod tests {
         };
         doing(&mut stage, "Listing\nfiles", 100);
         stage.give();
-        let works = Told { sign: Some(Sign::Works), words: "Listing files".into(), since: Some(100) };
+        let told_of =
+            |sign, words: &str, since| Told { sign: Some(sign), words: words.into(), since, ..Told::default() };
+        let works = told_of(Sign::Works, "Listing files", Some(100));
         assert_eq!(told(&stage), works);
         doing(&mut stage, "", 200);
         stage.wait(300).says(asks());
-        assert_eq!(told(&stage), Told { sign: Some(Sign::Needs), words: "run it".into(), since: Some(200) });
+        assert_eq!(told(&stage), told_of(Sign::Needs, "run it", Some(200)));
         for (why, words) in [("", "Asks you something"), ("answer: Green or black?", "Green or black?")] {
             stage.says(Stop::Blocked { kind: "question".into(), why: why.into() });
             assert_eq!(told(&stage).words, words);
@@ -712,7 +799,7 @@ mod tests {
         stage.works();
         doing(&mut stage, "", 300);
         stage.wait(300).says(Stop::Done("Both are fixed".into())).wait(600);
-        assert_eq!(told(&stage), Told { sign: Some(Sign::Ended), words: "Both are fixed".into(), since: Some(300) });
+        assert_eq!(told(&stage), told_of(Sign::Ended, "Both are fixed", Some(300)));
         stage.touch();
         assert_eq!((told(&stage).sign, told(&stage).since), (None, None), "its user was there");
         let mut stage = Stage::new();
@@ -720,13 +807,13 @@ mod tests {
         assert_eq!(told(&stage).since, None, "its server is of a build that doesn't say");
         doing(&mut stage, "", 400);
         stage.wait(300).speaks("Two of three are done").wait(600);
-        let answered = Told { sign: Some(Sign::Ended), words: "Two of three are done".into(), since: None };
+        let answered = told_of(Sign::Ended, "Two of three are done", None);
         assert_eq!(told(&stage), answered, "that it works since long ago isn't since when that waits");
     }
 
     #[test]
     fn the_next_that_calls_is_who_needs_its_user_for_longest_and_then_who_answered() {
-        let told = |sign, since| Told { sign: Some(sign), words: String::new(), since };
+        let told = |sign, since| Told { sign: Some(sign), since, ..Told::default() };
         let mut all = HashMap::from([
             (1, told(Sign::Ended, Some(10))),
             (2, told(Sign::Needs, Some(40))),
@@ -786,7 +873,7 @@ mod tests {
         stage.told(None, Activity::Working, Some(true));
         stage.calls.hear(PANE, Heard::Doing(Doing { words: "Tests".into(), since: 100 }), stage.now);
         let told = stage.calls.told().remove(&PANE).unwrap();
-        let works = Told { sign: Some(Sign::OtherWorks), words: "Tests".into(), since: Some(100) };
+        let works = Told { sign: Some(Sign::OtherWorks), words: "Tests".into(), since: Some(100), ..Told::default() };
         assert_eq!(told, works, "nobody here gave it that");
         stage.give();
         assert_eq!(stage.sign(), Some(Sign::Works));
@@ -1337,6 +1424,105 @@ mod tests {
             stage.says(Stop::Blocked { kind: String::new(), why: turn.to_string() }).works();
         }
         assert_eq!(stage.heard().len(), 10);
+    }
+
+    impl Stage {
+        /// Its user goes to another pane, and maybe on to another app.
+        fn go_elsewhere(&mut self) -> &mut Self {
+            self.leave();
+            self.eyes = HashMap::from([(PANE + 1, self.now)]);
+            self.look();
+            self.eyes.clear();
+            self
+        }
+
+        fn mark(&mut self) -> &mut Self {
+            self.calls.mark(PANE);
+            self.wait(1)
+        }
+
+        /// Its agent has answered, and its user has read that and is still there.
+        fn read() -> Self {
+            let mut stage = Self::new();
+            stage.calls.use_it();
+            stage.give().wait(300).says(done()).touch();
+            assert_eq!((stage.sign(), stage.heard().len()), (None, 1));
+            stage
+        }
+    }
+
+    #[test]
+    fn a_mark_stays_until_its_user_comes_back_from_another_window() {
+        let mut stage = Stage::read();
+        assert_eq!(stage.mark().touch().wait(9000).sign(), Some(Sign::Ended), "however long they stay");
+        assert_eq!(stage.leave().touch().sign(), Some(Sign::Ended), "they were only in another app");
+        assert_eq!(stage.go_elsewhere().wait(9000).sign(), Some(Sign::Ended));
+        assert_eq!(next_call(&stage.calls.told(), PANE + 1), Some(PANE), "a key goes there");
+        assert_eq!((stage.heard(), stage.calls.due()), (vec![], None), "it's no news");
+        assert_eq!(stage.touch().sign(), None);
+        stage.calls.mark(PANE);
+        stage.calls.see(PANE + 1, stage.now); // they only went through there, and back
+        assert_eq!(stage.touch().sign(), None, "that's coming back too");
+    }
+
+    #[test]
+    fn a_mark_is_still_there_after_the_windows_of_an_app_that_starts_came_to_the_front() {
+        let mut stage = Stage::new();
+        stage.calls.mark_again(vec![PANE]);
+        assert_eq!(stage.go_elsewhere().touch().sign(), Some(Sign::Ended), "nobody did that");
+        stage.calls.mark_again(vec![]);
+        stage.calls.use_it();
+        assert_eq!(stage.touch().leave().touch().sign(), Some(Sign::Ended), "a click on that window was the first");
+        assert_eq!(stage.go_elsewhere().touch().sign(), None);
+    }
+
+    #[test]
+    fn a_mark_goes_with_the_next_enter_or_by_hand() {
+        let mut stage = Stage::read();
+        assert_eq!(stage.mark().give().says(done()).touch().sign(), None, "its user went on");
+        assert_eq!((stage.mark().sign(), stage.mark().sign()), (Some(Sign::Ended), None));
+        stage.mark().calls.drop_marks(|pane| pane == PANE);
+        assert_eq!(stage.calls.marked(), [0; 0]);
+        stage.mark().calls.drop_marks(|_| false);
+        stage.calls.forget(PANE);
+        assert_eq!((stage.calls.marked(), stage.sign()), (vec![PANE], Some(Sign::Ended)), "one that sleeps keeps it");
+    }
+
+    /// What is more urgent, or says more, shows first. What it calls for isn't any later or earlier for the mark.
+    #[test]
+    fn a_mark_hides_neither_work_nor_a_question_and_calls_nobody() {
+        let mut stage = Stage::read();
+        assert_eq!(stage.mark().works().sign(), Some(Sign::Works), "by itself");
+        assert_eq!(stage.says(asks()).sign(), Some(Sign::Needs));
+        stage.calls.mark(PANE);
+        assert!(stage.calls.told()[&PANE].marked, "that stays as it is");
+        assert_eq!(stage.wait(200).heard(), ["Needs you: run it"]);
+        assert_eq!(stage.works().says(done()).touch().sign(), Some(Sign::Ended), "they haven't come back since");
+
+        let mut stage = Stage::new();
+        stage.give().mark().says(done());
+        assert_eq!((stage.sign(), stage.heard()), (Some(Sign::Ended), vec![]));
+        assert_eq!(stage.wait(60).heard(), ["Done"], "as without the mark");
+    }
+
+    /// A shell, or an agent that works for another one. Whoever marks it wants to come back to it.
+    #[test]
+    fn any_pane_takes_a_mark_and_then_it_is_its_users() {
+        let mut stage = Stage::new();
+        stage.calls.mark(9);
+        assert_eq!(stage.calls.told()[&9], Told { sign: Some(Sign::Ended), marked: true, ..Told::default() });
+        stage.works().says(done()).wait(2);
+        assert_eq!(stage.sign(), Some(Sign::OtherEnded));
+        assert_eq!(stage.mark().sign(), Some(Sign::Ended));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_saw_is_marked_as_seen_and_calls_no_more() {
+        let mut stage = Stage::new();
+        stage.give().says(done()).mark();
+        assert_eq!((stage.sign(), stage.wait(200).heard()), (None, vec![]));
+        stage.mark().works().says(done()).wait(2).mark();
+        assert_eq!(stage.sign(), None, "nor is another sign left under the mark");
     }
 
     #[test]

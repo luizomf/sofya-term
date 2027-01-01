@@ -165,6 +165,7 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 | `←` `→` | along the windows of one line, with nothing typed. Left of the first one is its session |
 | `Shift+Cmd+W` | [end it](#end-a-window-from-the-panel) |
 | `Cmd+Z` | have back what you ended last |
+| `Shift+Cmd+U` | [mark it as not seen](#the-signs), or as seen |
 | a click with the right button | what you can do with that window |
 | `Ctrl+U`, `Ctrl+W` | delete what you typed, or one word of it |
 | `Esc`, `Cmd+P`, `Cmd+W`, a click outside | close it |
@@ -202,7 +203,7 @@ They say how a window is, the same in the panel, on a tab and in the row of wind
 | | |
 | --- | --- |
 | a yellow dot | its [agent needs you](agents.md#when-an-agent-needs-you) |
-| a green check | its agent answered, and you haven't been there yet. It may have left a command running, such as a server |
+| a green check | its agent answered, and you haven't been there yet, or you marked it as not seen. It may have left a command running, such as a server |
 | a bell | it rang |
 | a blue ring that turns | its agent works |
 | a cross | it printed something since you were there |
@@ -215,6 +216,10 @@ ring.
 
 A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
+
+**Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
+and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
+as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
 
 ## Search, copy, paste, links
 
@@ -257,6 +262,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
+| mark the window as not seen, or as seen | `Shift+Cmd+U` | `Ctrl+Shift+Alt+U` |
 | a page up, down | `Cmd+PageUp`, `Cmd+PageDown` | `Shift+PageUp`, `Shift+PageDown` |
 | to the top, to the end | `Cmd+Home`, `Cmd+End` | `Shift+Home`, `Shift+End` |
 | to the previous, next command | `Cmd+↑`, `Cmd+↓` | `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` |

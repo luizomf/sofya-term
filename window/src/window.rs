@@ -30,7 +30,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use calls::{is_act, is_by_hand};
+pub use calls::is_act;
+use calls::is_by_hand;
 use sofya_panes::Pane;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
@@ -1177,6 +1178,7 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::NotSeen => return Some(Wish::Mark(self.view().pane.number, None)),
             Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Quit => return Some(Wish::Quit),

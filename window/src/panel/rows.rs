@@ -54,6 +54,8 @@ pub struct Entry {
     /// What the agent says of that, and since when, in milliseconds since 1970: see `calls::Told`.
     pub words: String,
     pub since: Option<u64>,
+    /// Whether it counts as not seen: see `Told::unseen`.
+    pub unseen: Option<bool>,
     /// The user is in it.
     pub here: bool,
     /// When somebody last went to it, as in the list.

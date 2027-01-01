@@ -148,6 +148,7 @@ const MENUS: &[(&str, &[Row])] = &[
             Press("Next Tab", Shortcut::NextTab),
             Press("Previous Tab", Shortcut::PreviousTab),
             Press("Next Window That Needs You", Shortcut::NextCall),
+            Press("Mark as Not Seen", Shortcut::NotSeen),
             Gap,
             Own(sofya_app::Own::BringAllToFront),
         ],

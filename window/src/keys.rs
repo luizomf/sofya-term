@@ -17,6 +17,9 @@ pub const HINTS: [&str; 3] =
 pub const ENDS: &str = if MAC { "⇧⌘W" } else { "Ctrl+Shift+Alt+W" };
 pub const UNDOES: &str = if MAC { "⌘Z" } else { "Ctrl+Shift+Z" };
 
+/// The same for the one that marks it as not seen.
+pub const MARKS: &str = if MAC { "⇧⌘U" } else { "Ctrl+Shift+Alt+U" };
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
@@ -44,6 +47,8 @@ pub enum Shortcut {
     Pin,
     /// Goes to the next pane whose agent needs its user, or has answered.
     NextCall,
+    /// Marks the pane as not seen, or as seen.
+    NotSeen,
     Emoji,
     Minimize,
     Open,
@@ -82,7 +87,7 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
 }
 
 /// Whether a key that is held repeats this. Not if it would end one shell after another, close all windows, open and
-/// close the panel, skip a pane that calls, or open the settings many times.
+/// close the panel, skip a pane that calls, put a mark and take it off, or open the settings many times.
 const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
@@ -92,6 +97,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Panel
             | Shortcut::Pin
             | Shortcut::NextCall
+            | Shortcut::NotSeen
             | Shortcut::CopyOutput
             | Shortcut::Settings
     )
@@ -122,6 +128,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         // S as in sidebar.
         Logical::Character("s" | "p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
         Logical::Character("c") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::CopyOutput,
+        // U as in unread, as in Apple's Mail.
+        Logical::Character("u") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::NotSeen,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
@@ -413,6 +421,7 @@ mod tests {
         let command = ModifiersState::SUPER;
         assert_eq!(find("c", command), Some(Shortcut::Copy));
         assert_eq!(find("c", command | ModifiersState::SHIFT), Some(Shortcut::CopyOutput));
+        assert_eq!(find("u", command | ModifiersState::SHIFT), Some(Shortcut::NotSeen));
         assert_eq!(find("c", ModifiersState::CONTROL), None, "which interrupts");
         assert_eq!(find("c", ModifiersState::ALT), None);
         assert_eq!(find("=", command | ModifiersState::SHIFT), Some(Shortcut::Bigger), "typed as a +");
@@ -472,6 +481,7 @@ mod tests {
             ("t", Shortcut::Reopen),
             ("d", Shortcut::Bar),
             ("c", Shortcut::CopyOutput),
+            ("u", Shortcut::NotSeen),
             ("h", Shortcut::PreviousTab),
         ] {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");

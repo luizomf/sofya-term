@@ -31,6 +31,13 @@ impl App {
         said.lines().map(ToOwned::to_owned).collect()
     }
 
+    /// The panes marked as not seen, as saved.
+    fn marked(&self) -> Vec<u64> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        saved["marked"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).collect()
+    }
+
     pub(super) fn until_called(&self, what: &str, wanted: &[&str]) {
         far::until(what, || self.called() == wanted, || format!("{:?}", self.called()));
         thread::sleep(LONG_ENOUGH);
@@ -243,6 +250,52 @@ fn a_key_goes_to_the_next_window_that_needs_them_wherever_it_is() {
     app.until("from the panel too", &[&first], 1);
     app.say("text go now");
     until_logged(&log, "go now"); // the keyboard is in the terminal
+}
+
+/// They glance at an answer, and want to come back to it.
+#[test]
+fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restart() {
+    let mut app = App::open("marked");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    let log = app.begin_agent();
+    app.say("text go now");
+    until_logged(&log, "go now");
+    let until_marked = |app: &App, what: &str, wanted: &[u64]| {
+        far::until(what, || app.marked() == wanted, || format!("{:?}", app.marked()));
+    };
+    app.press("32 u", "shift+command");
+    until_marked(&app, "a key marks it", &[1]);
+    app.say("blur");
+    app.say("focus");
+    app.press("32 u", "shift+command");
+    until_marked(&app, "it was there after another app, and the same key takes it off", &[]);
+    app.say("menu Window/Mark as Not Seen");
+    until_marked(&app, "so does the menu", &[1]);
+    app.call_panel();
+    app.say("text garden");
+    app.until("they go elsewhere", &["garden"], 2);
+
+    app.open_again();
+    app.until("it's as it was", &["garden"], 2);
+    app.until_the_shell_answers();
+    app.say("focus");
+    assert_eq!(app.marked(), [1]);
+    app.press("38 j", "command");
+    app.until("a key goes there", &[&first], 1);
+    until_marked(&app, "they're back", &[]);
+
+    app.call_panel();
+    app.say("keys garden");
+    app.press("32 u", "shift+command");
+    until_marked(&app, "the one that is lit in the panel", &[2]);
+    app.run(&["kill-window", "-t", "garden"]);
+    until_marked(&app, "it ended", &[]);
+    assert_eq!(app.called(), [""; 0], "a mark calls nobody");
 }
 
 #[test]

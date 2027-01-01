@@ -14,7 +14,8 @@ part alone.
 
 Give an agent something to do and go away. When it answers, or asks something, Sofya calls: a notification with a sound, and
 a mark in the panel and on the tab. A click on the notification goes there, and `Cmd+J` goes to the next window that needs you, on any
-machine. [The signs](using.md#the-signs) say at a glance who works, who answered and who needs you.
+machine. [The signs](using.md#the-signs) say at a glance who works, who answered and who needs you. Looked, but have no time to read it now?
+`Shift+Cmd+U` [marks it as not seen](using.md#the-signs).
 
 | | |
 | --- | --- |

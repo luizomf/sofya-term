@@ -57,7 +57,7 @@ use crate::{
     shells::Shells,
     system,
     tab::{AppEvent, Tab},
-    window::TerminalWindow,
+    window::{TerminalWindow, is_act},
 };
 
 /// After a change in the list, how long to wait for others. Many windows may end at once, and a new server only answers
@@ -124,6 +124,8 @@ pub enum Wish {
     Finish(Ending),
     /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
+    /// Marks this pane as not seen, or as seen. The name is what the panel calls it, if it was chosen there.
+    Mark(u32, Option<String>),
     Settings,
     Reload,
     Quit,
@@ -283,8 +285,7 @@ impl App {
     /// Opens the windows of the last time, or a new session if there are none.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         let panes = self.read_list()?;
-        let Saved { windows, closed } = mem::take(&mut self.saved);
-        self.saved.closed = closed;
+        let windows = mem::take(&mut self.saved.windows);
         let mut opened = Ok(());
         for window in windows {
             let saved = window.clone();
@@ -322,6 +323,7 @@ impl App {
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
             self.saved = Saved::begin(found, &panes, awake);
+            self.calls.mark_again(self.saved.marked.clone());
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &panes, &self.saved);
@@ -515,6 +517,9 @@ impl App {
         for window in &mut self.windows {
             stale |= mem::take(&mut window.stale);
         }
+        let marked = self.calls.marked();
+        stale |= marked != self.saved.marked;
+        self.saved.marked = marked;
         if stale {
             self.uncover();
             self.tell_tabs();
@@ -920,6 +925,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front, but not the right window.
             AppEvent::Called(pane) => {
+                self.calls.use_it();
                 self.windows.iter_mut().for_each(TerminalWindow::leave_panel);
                 let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
                 let from = used.or_else(|| self.windows.last()).map(|window| window.view().pane.number);
@@ -990,8 +996,8 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.save();
         self.look_after_agents();
+        self.save();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> = windows
             .chain(self.again)
@@ -1027,6 +1033,9 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
             self.used = Some(id);
+        }
+        if is_act(&event) {
+            self.calls.use_it();
         }
         if self.rising == Some(id) && window.raise() {
             self.rising = None;
@@ -1079,6 +1088,7 @@ impl App {
                 let went = self.go_to_call(events, id);
                 self.settle(events, went);
             }
+            Some(Wish::Mark(pane, name)) => self.mark(id, pane, name.as_deref()),
             Some(Wish::GoBack) => {
                 let pane = window.view().pane.number;
                 let went = self.go_back(events, pane);

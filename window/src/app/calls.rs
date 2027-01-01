@@ -5,10 +5,12 @@ use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
 use sofya_panes::{Pane, index, is_plain, is_spent};
 
+use winit::window::WindowId;
+
 use super::{App, TerminalWindow};
 use crate::{
     Outcome,
-    calls::Heard,
+    calls::{Heard, Sign},
     far::{self, machine_of},
     notice::{self, Notice, Room},
     system,
@@ -16,12 +18,23 @@ use crate::{
     view::View,
 };
 
+/// What a mark does where it doesn't show at once, or what the key did in the window in front.
+const NOT_SEEN: &str = "is marked as not seen until you come back to it";
+const SEEN: &str = "is no longer marked as not seen";
+const LATER: &str = "is marked as not seen, and has its check once it's done";
+const NEEDS: &str = "needs you, and its sign stays until you answer";
+
 impl App {
     /// Follows the program in each window that is awake, with or without a tab.
     ///
     /// # Errors
     /// When the system has no room to follow the rest.
     pub(super) fn follow_agents(&mut self, panes: &[Pane]) -> Outcome<()> {
+        // A pane that can't be read now isn't in `panes`, and neither are those of a machine without a tab.
+        self.calls.drop_marks(|number| match machine_of(number) {
+            None => panes.iter().all(|pane| pane.number != number) && self.list.is_gone(number),
+            Some(_) => !self.list.is_there(number),
+        });
         for (pane, details) in self.list.details() {
             let was_there = || panes.iter().any(|one| one.number == pane && one.visited > 0);
             if details.is_some() {
@@ -65,6 +78,25 @@ impl App {
             Some(heard) => self.calls.hear(pane, heard, Instant::now()),
             None => self.calls.forget(pane),
         }
+    }
+
+    /// Marks this pane as not seen, or as seen. `name` is what the panel calls it. None if it's the one in front.
+    pub(super) fn mark(&mut self, id: WindowId, pane: u32, name: Option<&str>) {
+        self.look_after_agents(); // or if they have just come here, that would count as coming back
+        let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
+        let told = self.calls.told().remove(&pane).unwrap_or_default();
+        let is_busy = matches!(told.sign, Some(Sign::Works | Sign::OtherWorks));
+        let words = match told.unseen() {
+            None => NEEDS,
+            Some(true) => SEEN,
+            Some(false) if is_busy => LATER,
+            Some(false) => NOT_SEEN,
+        };
+        // In the panel its sign says the rest.
+        if name.is_none() || is_busy || told.unseen().is_none() {
+            window.remark(format!("{} {words}", name.unwrap_or("this window")));
+        }
+        self.calls.mark(pane);
     }
 
     /// Collects from the windows which panes got an Enter, and which were in front of the user.
