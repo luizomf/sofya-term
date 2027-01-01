@@ -12,6 +12,7 @@
 | `Sofya-macos-arm64.tar.gz` | a Mac with an Apple chip, macOS 13 or newer |
 | `sofya-term-amd64.deb`, `sofya-term-arm64.deb` | Debian 12 and Ubuntu 22.04, or newer |
 | `sofya-term-x86_64.rpm`, `sofya-term-aarch64.rpm` | Fedora 44, or newer |
+| `install.sh` | what the command below runs, on a Mac |
 | `SHA256SUMS` | to see that a file came whole: `shasum -a 256 --check --ignore-missing SHA256SUMS`, or `sha256sum --check …` on Linux |
 
 The commands below always get the newest alpha. A Mac with an Intel chip has no download, since I have none to try it on.
@@ -20,6 +21,13 @@ The commands below always get the newest alpha. A Mac with an Intel chip has no 
 ## On a Mac
 
 In a terminal, to install it or to update it:
+
+```sh
+curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh | sh
+```
+
+It gets the app, sees that it came whole, and puts it in Applications. It asks for no password. You can [read it](../tools/install.sh) first, or do the
+same by hand:
 
 ```sh
 (
@@ -39,7 +47,7 @@ What runs in Sofya goes on, unless the notes said to end it. Quit the app, leavi
 `/Applications/.Sofya-before.app` until the next update, since your open shells still run from there.
 
 **If you download it with a browser,** macOS blocks it at first: Apple checks only the apps of developers who pay for that each year, and I
-don't. The command above avoids this. To open it all the same, with each version:
+don't. The commands above avoid this. To open it all the same, with each version:
 
 1. Open the file, and `Sofya` appears beside it. In the Finder, drag it to Applications before you open it. Until you do, macOS runs it
    from a temporary place, and Sofya only says so and leaves. In any other folder it's a copy for trying things out, with sessions of its own.
@@ -76,5 +84,12 @@ The same again gets a newer one. [Sofya on Linux](linux.md) has the keys, and wh
 ## Back to the alpha before
 
 Each alpha stays on [the page of releases](https://github.com/luizomf/sofya-term/releases). Install the older one over the new one, as above, with its
-own address: `releases/download/v0.1.0-alpha.1` instead of `releases/latest/download`. With `apt`, that's
-`sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them, unless the notes of the newer one say otherwise.
+own address: `releases/download/v0.1.0-alpha.1` instead of `releases/latest/download`. For the one line of a Mac, put it
+before the `sh`:
+
+```sh
+curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh |
+  SOFYA_FROM=https://github.com/luizomf/sofya-term/releases/download/v0.1.0-alpha.1 sh
+```
+
+With `apt`, it's `sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them, unless the notes of the newer one say otherwise.
