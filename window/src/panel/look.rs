@@ -3,6 +3,7 @@
 
 mod card;
 pub mod menu;
+pub mod recent;
 
 use std::{ops::Range, sync::Arc};
 
@@ -119,8 +120,6 @@ const NAME_STANDS_OUT: f32 = 4.5;
 const MARK_STANDS_OUT: f32 = 3.0;
 
 const HINT: &str = "Session, window or folder";
-/// In its place while somebody goes back to a pane.
-const RECENT: &str = "Last used first";
 const UNDO: &str = "Undo";
 const SIGN: f32 = 14.0;
 
@@ -642,12 +641,7 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
     let mut end = room[0];
     if text.is_empty() {
         let hint = [room[0] + look.far(CARET[0] * 2.0), room[1]];
-        marks.extend(look.search.start(
-            if shown.rows.is_recent() { RECENT } else { HINT },
-            hint,
-            baseline,
-            tint(FAINT),
-        ));
+        marks.extend(look.search.start(HINT, hint, baseline, tint(FAINT)));
     } else {
         let (letters, last) = look.search.tail(text, room, baseline, tint(1.0));
         end = last;
@@ -658,7 +652,7 @@ fn search_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut V
         }
         marks.extend(letters);
     }
-    if *typing && !shown.rows.is_recent() {
+    if *typing {
         let [x, y, width, height] = frame.caret(end, look);
         marks.push(solid([x, y], [width, height], settings::now().theme.colors.cursor));
     }
@@ -963,7 +957,6 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let pins = (HINTS[2], if shown.is_pinned { "close" } else { "pin" }, DIM);
     let [new_tab, search] = [(HINTS[0], "new tab", DIM), (HINTS[1], "search", DIM)];
     let keys = match (shown.rows.is_lost(), shown.field.typing) {
-        _ if shown.rows.is_recent() => vec![("esc", "stay", DIM)],
         (true, _) => vec![("esc", "clear", DIM), pins],
         // Beside the terminal there's only room for two.
         (_, true) if shown.ends && shown.rows.is_beside() => vec![(ENDS, "end", 1.0), new_tab],
@@ -987,7 +980,7 @@ fn foot_marks(shown: &Shown<'_>, frame: &Frame, look: &mut Look, marks: &mut Vec
     let whole = matches!(shown.rows.cursor(), Some(Item::Session(_)));
     let name = |(group, row): (&Group, &Row)| if whole { group.name.clone() } else { called(group, row) };
     let place = shown.place.clone().or_else(|| shown.rows.chosen().map(name));
-    let Some(place) = place.filter(|_| shown.field.typing && !shown.rows.is_recent()) else { return };
+    let Some(place) = place.filter(|_| shown.field.typing) else { return };
     // Enter is in the column of the marks, and where it goes begins with the names.
     let column = left + look.px(PADDING[0]);
     let room = [f64::from(column), f64::from(column) + look.far(MARK)];

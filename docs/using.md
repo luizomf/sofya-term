@@ -185,9 +185,13 @@ next time too, until another click there. While the mouse or the keyboard is in 
 Hold `Ctrl` and tap the key above `Tab`, the one that has a `` ` `` on an American keyboard, and you're in the window that you used
 before, in any session and on any machine. The same again brings you back.
 
-Keep `Ctrl` down and the panel lists the awake windows, the last used first. Each tap goes one down, and with `Shift` one up. Let go of
-`Ctrl` to go to the one that is lit. `Esc` leaves you where you are, and so does going to another app. Until you let go, no window
-counts as seen or used.
+Keep `Ctrl` down and a card in the middle of the window lists the awake windows, the last used first. Each tap goes one down, and with
+`Shift` one up. The mouse lights the one that it moves over. Let go of `Ctrl` to go to the one that is lit, or click on any of them.
+`Esc` or a click beside the card leaves you where you are, and so does going to another app. Until you let go, no window counts as seen
+or used.
+
+A quick tap shows no card at all. The panel stays as it is meanwhile, so a pinned one has every window in its own place, also while the
+card shows them in another order.
 
 What matters is where the key is, and not what is on it. Where it's an accent, as with *Brazilian - Pro*, it leaves none for your next
 letter. In the menus of a Mac, *Window*, *Last Used Window* shows the key as your keyboard has it. Keyboards differ:

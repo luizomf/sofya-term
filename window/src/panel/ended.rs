@@ -254,10 +254,10 @@ fn nobody_goes_to_a_window_that_was_ended_here() {
     let entries = (1..=3).map(|pane| Entry { pane, awake: true, ..Entry::default() }).collect();
     rows.follow(vec![Session { key: "a".into(), name: "a".into(), entries, ..Session::default() }]);
     rows.sort();
-    assert_eq!((rows.top().0, rows.by_use().len()), (vec![1, 2, 3], 3));
+    assert_eq!(rows.top().0, [1, 2, 3]);
     rows.end("a:2".into(), false, vec![2]);
     assert_eq!(rows.top().0, [1, 3]);
-    assert!(!rows.by_use().contains(&2));
+    assert_eq!([1, 2, 3].map(|pane| stage.panel.has_ended(pane)), [false, true, false]);
 }
 
 #[test]

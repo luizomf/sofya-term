@@ -7,7 +7,7 @@ use super::{
 
 impl App {
     /// Where something turns now, and how far that is from the left and from the top.
-    fn turning(&mut self) -> Vec<[u32; 2]> {
+    pub(super) fn turning(&mut self) -> Vec<[u32; 2]> {
         let file = self.folder.join("turning");
         let _ = fs::remove_file(&file);
         self.say("turning");
@@ -17,7 +17,7 @@ impl App {
         places.lines().map(place).collect()
     }
 
-    fn until_turning(&mut self, what: &str, count: usize) -> Vec<[u32; 2]> {
+    pub(super) fn until_turning(&mut self, what: &str, count: usize) -> Vec<[u32; 2]> {
         let end = Instant::now() + PATIENCE;
         loop {
             let rings = self.turning();

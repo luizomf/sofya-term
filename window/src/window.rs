@@ -61,7 +61,10 @@ use crate::{
     naming::{Fared, Naming},
     notice,
     painter::{CursorLook, Gpu, Painter, Scene},
-    panel::Panel,
+    panel::{
+        Panel,
+        recent::{Card, over},
+    },
     prefix::{self, Command, Prefix, Press, Step},
     question::confirm_paste,
     quit::{self, Asleep, end_one},
@@ -151,6 +154,7 @@ pub struct TerminalWindow {
     naming: Option<Naming>,
     panel: Panel,
     recent: Option<Recent>,
+    card: Card,
     /// Something changed that has to be saved for the next start.
     pub stale: bool,
     font_size: f32,
@@ -273,6 +277,7 @@ impl TerminalWindow {
             naming: None,
             panel: Panel::new(saved.unfolded),
             recent: None,
+            card: Card::default(),
             stale: true,
             font_size,
             modifiers: ModifiersState::empty(),
@@ -787,7 +792,7 @@ impl TerminalWindow {
         let find = |tab: &Tab| tab.views.iter().position(|view| view.hears(link));
         let found = self.tabs.iter().enumerate().find_map(|(index, tab)| Some([index, find(tab)?]));
         let Some(at @ [tab, index]) = found else {
-            let left = self.panel.hear(link, news);
+            let left = self.panel.hear(link, news).and_then(|news| self.card.hear(link, news));
             if left.is_none() {
                 self.tell_panel(false);
             }
@@ -923,6 +928,9 @@ impl TerminalWindow {
         self.touched = if is_by_hand(&event) { Instant::now() } else { self.touched };
         self.acted = if is_act(&event) { self.touched } else { self.acted };
         let touch = self.chrome.touch(&event);
+        if self.is_for_card(&event) {
+            return self.touch_card(&event, &touch);
+        }
         if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
             self.begin_click(touch == Touch::Panel);
         }
@@ -1057,20 +1065,18 @@ impl TerminalWindow {
 
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
-        if pressed {
-            // A remark may name a key, whose modifiers go down first.
-            if !prefix::is_modifier(&event.logical_key) {
-                self.end_remark(true);
-            }
-            // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front
-            // meanwhile.
-            if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
-                self.leave_rows();
-            }
+        // A remark may name a key, whose modifiers go down first.
+        if pressed && !prefix::is_modifier(&event.logical_key) {
+            self.end_remark(true);
         }
         self.glide.stop();
         if self.press_recent(event) {
             return None;
+        }
+        // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front meanwhile.
+        // But whoever goes back looks for the rows where they are.
+        if pressed && !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
+            self.leave_rows();
         }
         if !self.is_in_bar() {
             let key = event.key_without_modifiers();
@@ -1473,6 +1479,7 @@ impl TerminalWindow {
         self.chrome.surround(self.layout, self.font_size * scale);
         let grid = self.layout.grid;
         self.view_mut().fit(grid);
+        self.show_recent();
         self.place_caret();
         self.window.request_redraw();
     }
@@ -1539,10 +1546,12 @@ impl TerminalWindow {
         };
         self.painter.turn_to(view.pane.number);
         let mut turning = vec![];
-        self.chrome.turn(self.panel.marks(), &mut turning);
-        self.panel.turn(&mut turning);
+        self.chrome.turn(&over(&mut self.panel, &mut self.card), &mut turning);
+        self.panel.turn(self.card.marks(), &mut turning);
+        self.card.turn(&mut turning);
+        let over = over(&mut self.panel, &mut self.card);
         let fate = self.canvas.show(|sheet| {
-            self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
+            self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), &over]);
         });
         let parsing = frame.parsing;
         drop(frame);
@@ -1636,7 +1645,7 @@ impl TerminalWindow {
             .chain(self.remark.as_ref().map(|(_, until)| *until))
             .chain(self.glide.due())
             .chain(self.panel.due())
-            .chain(self.recent.as_ref().and_then(Recent::due))
+            .chain(self.card_due())
             .chain(self.panel_ticks())
             .chain(self.sendings.due())
             .chain(self.coming.due())

@@ -77,7 +77,8 @@ to go there first. All are tested with no window.
 
 The panel with every session is in `panel.rs`: its keys and its mouse. In `panel/`, `rows.rs` has what it lists and
 where the cursor goes, `find.rs` the search, `folders.rs` where a session could begin, `ago.rs` how long something has been so, `menu.rs` what the right button offers, and `look.rs`
-where each thing is and its marks, with `look/card.rs` for what only a panel beside the terminal has, and for a search that finds nothing, and `look/menu.rs` for the menu. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
+where each thing is and its marks, with `look/card.rs` for what only a panel beside the terminal has, and for a search that finds nothing, and `look/menu.rs` for the menu. `recent.rs` and
+`look/recent.rs` have the card that lists the windows by their last use while Control stays down. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
 What it does to the window around it, such as taking the keyboard and some of the width, is in `window/panel.rs`.
 
 `menu.rs` has the menus of a Mac. What gets a key or a letter after Control B gets a line there too, or a reason not to, and a test asks for it.

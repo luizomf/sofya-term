@@ -231,8 +231,6 @@ pub struct Rows {
     sessions: Vec<Session>,
     /// The panes on top, in order. All others are below.
     top: Vec<u32>,
-    /// Only these, in this order, while somebody goes back to one of them.
-    recent: Option<Vec<u32>>,
     folders: Vec<PathBuf>,
     query: String,
     groups: Vec<Group>,
@@ -411,32 +409,29 @@ impl Rows {
     /// The panes that are awake, by their last use.
     pub fn by_use(&self) -> Vec<u32> {
         let entries = self.sessions.iter().flat_map(|session| &session.entries);
-        let mut awake: Vec<_> = entries.filter(|entry| entry.awake && !self.is_ended(entry.pane)).collect();
+        let mut awake: Vec<_> = entries.filter(|entry| entry.awake).collect();
         awake.sort_by_key(|entry| entry.use_order());
         awake.into_iter().map(|entry| entry.pane).collect()
     }
 
-    pub fn list_recent(&mut self, panes: &[u32], lit: u32) {
-        self.query.clear();
-        self.recent = Some(panes.to_vec());
-        self.arrange();
-        self.cursor = Some(Item::Window(lit));
+    /// Only these, in this order, as they look beside the terminal, with the cursor on `lit`. The machine is in the row,
+    /// since a heading goes over several.
+    pub fn only(&self, panes: &[u32], lit: u32) -> Self {
+        let mut only = Self { sessions: self.sessions.clone(), top: panes.to_vec(), beside: true, ..Self::default() };
+        only.arrange();
+        only.groups.iter_mut().for_each(|group| group.is_headed = false);
+        only.cursor = Some(Item::Window(lit));
+        only
     }
 
-    pub fn end_recent(&mut self) {
-        if self.recent.take().is_some() {
-            self.arrange();
-            self.cursor = self.before_this();
-        }
-    }
-
-    pub const fn is_recent(&self) -> bool {
-        self.recent.is_some()
+    /// Puts the cursor on this pane, wherever it's listed.
+    pub fn light(&mut self, pane: u32) {
+        self.cursor = Some(Item::Window(pane));
     }
 
     /// A search has no headings, since it's sorted by how well each one matches.
     fn has_headings(&self) -> bool {
-        !self.is_searching() && !self.is_recent() && self.sessions.windows(2).any(|two| two[0].host != two[1].host)
+        !self.is_searching() && self.sessions.windows(2).any(|two| two[0].host != two[1].host)
     }
 
     /// Takes the sessions as they are now, and leaves each pane in its place. A new one that is awake goes after the
@@ -522,7 +517,7 @@ impl Rows {
         let is_there = self.sessions.iter().any(|session| self.below(session).next().is_some());
         let has_here = self.here().is_some_and(|here| !self.top.contains(&here.pane));
         let fold = Fold { windows: below.iter().sum(), sessions: below.len(), is_open: self.unfolded, has_here };
-        (self.beside && !self.is_searching() && !self.is_recent() && is_there).then_some(fold)
+        (self.beside && !self.is_searching() && is_there).then_some(fold)
     }
 
     /// Lists the panes that sleep, or no longer, and returns which. The cursor goes along.
@@ -601,11 +596,7 @@ impl Rows {
     }
 
     fn on_top(&self) -> impl Iterator<Item = (&Session, &Entry)> {
-        self.find_all(&self.top)
-    }
-
-    fn find_all(&self, panes: &[u32]) -> impl Iterator<Item = (&Session, &Entry)> {
-        panes.iter().filter_map(|pane| {
+        self.top.iter().filter_map(|pane| {
             self.sessions
                 .iter()
                 .find_map(|session| Some((session, session.entries.iter().find(|entry| entry.pane == *pane)?)))
@@ -637,10 +628,6 @@ impl Rows {
             let is_card = self.beside && !is_line;
             Group { name, host, lit: vec![], is_below: is_line, is_line, is_card, is_headed, is_over, rows }
         };
-        if let Some(recent) = &self.recent {
-            let listed = self.find_all(recent).map(|(session, entry)| group(session, false, vec![entry]));
-            return listed.collect();
-        }
         let top = self.on_top().map(|(session, entry)| group(session, false, vec![entry]));
         let shown = if self.beside && !self.unfolded { &[] } else { self.sessions.as_slice() };
         let lines = shown.iter().filter_map(|session| {
@@ -1250,6 +1237,25 @@ mod tests {
             assert_eq!(rows.cursor(), Some(&Item::Window(wanted)), "{query}");
             assert_eq!(order(&rows), ["attic", "garden"], "and the one that is awake is over it all the same");
         }
+    }
+
+    #[test]
+    fn those_that_are_picked_out_keep_their_order_and_each_row_says_which_machine() {
+        let mut far = session(1, "notes · box12", &[("code", true, 8), ("term", true, 9)]);
+        far.host = Some("box12".into());
+        let mut rows = Rows::default();
+        rows.follow(vec![far, session(5, "garden", &[("code", true, 7), ("term", false, 0)])]);
+        rows.sort();
+        rows.set_beside(true);
+        assert!(rows.groups().iter().all(|group| group.is_headed && group.parts().1.is_empty()));
+        assert_eq!(rows.by_use(), [2, 1, 5]);
+        let only = rows.only(&[2, 5, 1], 5);
+        let said: Vec<_> = only.groups().iter().map(|group| (group.rows[0].entry.pane, group.parts())).collect();
+        assert_eq!(
+            said,
+            [(2, ("notes", " · box12".into())), (5, ("garden", String::new())), (1, ("notes", " · box12".into()))]
+        );
+        assert!(only.groups().iter().all(|group| group.is_card) && only.is_chosen(&Item::Window(5)));
     }
 
     #[test]
