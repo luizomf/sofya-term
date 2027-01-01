@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
 /// So the bytes of a message never change. A new message goes after the others, in a new version.
-pub const VERSIONS: RangeInclusive<u32> = 1..=9;
+pub const VERSIONS: RangeInclusive<u32> = 1..=10;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -66,6 +66,9 @@ pub const DIRECT: u32 = 8;
 
 /// The first version with `Request::Tell`.
 pub const TELL: u32 = 9;
+
+/// The first version with `How::Quiet`. An older client is never told to wait for that.
+pub const QUIET: u32 = 10;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {

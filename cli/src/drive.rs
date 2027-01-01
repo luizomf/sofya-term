@@ -28,6 +28,7 @@ use crate::{
 /// so it only makes this shorter: whoever left that line may be asleep.
 const PATIENCE: Duration = Duration::from_secs(10);
 pub const FOUND: &str = "found";
+pub const QUIET: &str = "quiet";
 /// The long options of `type`. `--host` adds `bytes`, the size of the input, so that the other side knows whether all
 /// of it came.
 const WORDS: [&str; 9] = ["enter", "no-wait", "anyway", "shell", "untagged", "timeout=", "text=", "quiet=", "bytes="];
@@ -193,7 +194,8 @@ fn text(given: &Given, enter: bool) -> Result<String, Failure> {
 fn until(given: &Given) -> Result<Option<Until>, Failure> {
     let text = given.word("text").map_err(Failure::Usage)?;
     if given.has_word("quiet") {
-        let why = "there's no --quiet, since silence may be a pause: --text waits for something that it prints";
+        let why = "there's no --quiet: a wait ends like that by itself if the program there doesn't say how it is. --text waits \
+                   for something that it prints";
         return Err(Failure::Usage(why.into()));
     }
     if text == Some("") {
@@ -257,8 +259,18 @@ fn finish(
         Some(_) => return Err("its server answered something else".to_owned().into()),
         None => How::Stopped(list.end_of(pane)?.map_or(Stop::Gone, Stop::Ended)),
     };
-    let How::Stopped(stop) = how else {
-        return crate::say([FOUND.into()]).map(|_| None);
+    let stop = match how {
+        How::Stopped(stop) => stop,
+        How::Appeared => return crate::say([FOUND.into()]).map(|_| None),
+        How::Quiet => {
+            crate::say([QUIET.into()])?;
+            let other = if is_mixed { ". Somebody else gave it something to do meanwhile" } else { "" };
+            return Err(format!(
+                "%{pane} has printed nothing for a while and doesn't say whether it's done: capture-pane -t %{pane} shows \
+                 how it is{other}"
+            )
+            .into());
+        }
     };
     pair.settle();
     if stop == Stop::Gone {
@@ -272,7 +284,7 @@ fn finish(
         return Err("somebody else gave it something to do meanwhile, and this may be how that went".to_owned().into());
     }
     if let Some(Until::Text(text)) = until {
-        return Err(format!("it stopped, and there's no {text:?} in what it printed").into());
+        return Err(format!("it stopped, and no new {text:?} was seen there").into());
     }
     told.map(|_| Some(stop))
 }

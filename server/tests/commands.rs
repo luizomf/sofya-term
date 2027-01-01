@@ -16,8 +16,8 @@ use std::{
 
 use sofya_panes::{List, Pane, Start};
 use sofya_wire::{
-    Action, Activity, Capture, Colors, Details, How, Inbox, Key, Part, Reply, Request, Size, Step, Stop, Typing, Until,
-    VERSIONS, pack,
+    Action, Activity, Capture, Colors, Details, How, Inbox, Key, Part, QUIET, Reply, Request, Size, Step, Stop, Typing,
+    Until, VERSIONS, pack,
 };
 
 #[path = "commands/bash.rs"]
@@ -28,6 +28,8 @@ mod conversations;
 mod downs;
 #[path = "commands/drafts.rs"]
 mod drafts;
+#[path = "commands/drawn.rs"]
+mod drawn;
 #[path = "commands/killed.rs"]
 mod killed;
 #[path = "commands/outputs.rs"]

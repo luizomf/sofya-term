@@ -45,6 +45,9 @@ pub enum Until {
 pub enum How {
     Stopped(Stop),
     Appeared,
+    /// A program that doesn't say how it is got the last Enter, drew something, and has printed nothing for a while,
+    /// though it reads what's typed. Nobody knows whether it's done.
+    Quiet,
 }
 
 /// Why nothing goes on.

@@ -34,7 +34,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 | --- | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | yes | only when it rings or notifies |
-| another agent can give it work and wait for the answer | yes | yes | yes | by a text that it prints |
+| another agent can give it work and wait for the answer | yes | yes | yes | [until it's quiet](#a-program-that-doesnt-say-how-it-is), or by a text that it prints |
 | its conversation comes back after a restart | yes | yes | not yet | not yet |
 
 ### Claude Code
@@ -163,13 +163,14 @@ sofya kill-window -t $pane                       # when you're done with it
 | `blocked permission approve …` | an agent asks something, and says so itself. Look, and answer with `send-keys`. A plain `read`, `less` or an editor is a command that still runs |
 | `error …` | a program says that it failed |
 | `found` | what `--text` waited for |
+| `quiet` | only from `wait-window`: a program that [doesn't say how it is](#a-program-that-doesnt-say-how-it-is) got what you typed, drew something, and has printed nothing for 5 seconds. It may be done, ask something or hang: look |
 
 The exit code of `sofya` says whether to go on, so `sofya type -t $pane --enter 'just test' && git push` pushes only what passed:
 
 | | |
 | --- | --- |
 | 0 | it ended well: `ended 0`, `idle`, `done` or `found` |
-| 1 | it didn't: `ended` with any other code, `error`, or `blocked`, which isn't done yet. Or Sofya couldn't do it, or can't be sure that this is the answer to your command, and says why in the standard error |
+| 1 | it didn't: `ended` with any other code, `error`, or `blocked`, which isn't done yet. Or it was `quiet`, and nobody knows. Or Sofya couldn't do it, or can't be sure that this is the answer to your command, and says why in the standard error |
 | 2 | wrong usage |
 | 3 | somebody was typing there, or in a menu |
 | 124 | the `--timeout` is over, or the program there didn't read all that was typed within a minute. Without a `--timeout` it waits as long as the work takes |
@@ -183,9 +184,8 @@ how=$(sofya type -t $pane --enter 'just test') || code=$?
 echo "$how"                                      # ended 101
 ```
 
-For a program that doesn't say when it's done, such as Python or an `ssh`, use `--text` with something it will print, or
-`--no-wait`. What it printed since the last Enter counts, so a `wait-window --text` that comes late ends at once. The text you type may show up
-too, and match: to wait for `ready`, type `rea''dy`.
+`--text` waits for something that a program prints, whatever it is. What it printed since the last Enter counts, so a `wait-window --text` that comes
+late ends at once. In a shell the text you type may show up too, and match: to wait for `ready`, type `rea''dy`.
 
 zsh, fish 4 and bash 5.1 say when a command ends, with nothing to set up, and fish 3 doesn't. <a id="bash"></a>**An older bash**, 4.4 or 5.0, needs
 this at the end of `~/.bashrc`:
@@ -199,6 +199,28 @@ So does a bash that you begin inside another shell or an `ssh`, or one that expo
 `/bin/bash` of macOS is from 2007, and can't: use zsh there, or a newer bash. Without the lines `type --enter` types nothing and says so, and
 `sofya type --help` has them too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this. It closes when that ends well, and its output goes with it. The exit code is kept for a day after that, and `wait-window` says it.
+
+### A program that doesn't say how it is
+
+Gemini CLI, aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
+That ends with `quiet` and 1 once it has printed nothing for 5 seconds. Agents draw something all the time while they work, so most often it's done,
+but only its screen tells:
+
+```sh
+sofya type -t $pane --enter --no-wait 'gemini'
+sofya wait-window -t $pane --text 'Type your message'
+sofya type -t $pane --enter --no-wait 'Fix the first test that fails'
+sofya wait-window -t $pane                       # quiet
+sofya capture-pane -t $pane                      # an answer, or a question
+```
+
+- `type --enter` by itself types nothing there and says so, since the `ssh` or the editor may be one that somebody left open, and your command would
+  run in it.
+- If it's still at work, or if you know what it will print, wait for that: `sofya type -t $pane --enter --text 'All green' --timeout 600 'Test it'`.
+  This goes on through any silence, so give it a `--timeout`. Take words that aren't in your own text, and that it hasn't said yet: an older
+  one doesn't count, and where a program has the whole screen it may go away as the new one comes, which then isn't seen.
+- A wait for a command that you gave to a shell doesn't end with `quiet`, since a silent build isn't over. Python and the shells of an `ssh` read
+  nothing while something runs in them, and aren't quiet then either. In a tmux a silent build looks as quiet as one that's over.
 
 ### Give work to another agent
 
