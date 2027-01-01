@@ -4,7 +4,6 @@
 use std::{collections::HashMap, io::ErrorKind, time::Instant};
 
 use sofya_panes::{Pane, index, is_plain, is_spent};
-
 use winit::window::WindowId;
 
 use super::{App, TerminalWindow};
@@ -86,17 +85,20 @@ impl App {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         let told = self.calls.told().remove(&pane).unwrap_or_default();
         let is_busy = matches!(told.sign, Some(Sign::Works | Sign::OtherWorks));
-        let words = match told.unseen() {
+        let unseen = told.unseen(name.is_none());
+        let words = match unseen {
             None => NEEDS,
             Some(true) => SEEN,
             Some(false) if is_busy => LATER,
             Some(false) => NOT_SEEN,
         };
         // In the panel its sign says the rest.
-        if name.is_none() || is_busy || told.unseen().is_none() {
+        if name.is_none() || is_busy || unseen.is_none() {
             window.remark(format!("{} {words}", name.unwrap_or("this window")));
         }
-        self.calls.mark(pane);
+        if let Some(was_unseen) = unseen {
+            self.calls.mark(pane, was_unseen);
+        }
     }
 
     /// Collects from the windows which panes got an Enter, and which were in front of the user.

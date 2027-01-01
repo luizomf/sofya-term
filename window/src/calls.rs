@@ -92,8 +92,9 @@ pub struct Told {
 
 impl Told {
     /// Whether it counts as not seen, so that its user can say the other. None if it needs them, which no mark changes.
-    pub fn unseen(&self) -> Option<bool> {
-        (self.sign != Some(Sign::Needs)).then(|| self.marked || self.sign == Some(Sign::Ended))
+    /// An answer `in_front` of them has been seen, even if its check is still there for a moment.
+    pub fn unseen(&self, in_front: bool) -> Option<bool> {
+        (self.sign != Some(Sign::Needs)).then(|| self.marked || !in_front && self.sign == Some(Sign::Ended))
     }
 }
 
@@ -586,16 +587,15 @@ impl Calls {
         self.is_used = true;
     }
 
-    /// Marks it as not seen, or, if it counts as such already, as seen.
-    pub fn mark(&mut self, pane: u32) {
-        let told = self.told().remove(&pane).unwrap_or_default();
-        if told.unseen() == Some(false) {
+    /// Marks it as not seen, or as seen.
+    pub fn mark(&mut self, pane: u32, is_seen: bool) {
+        if !is_seen {
             self.marked.insert(pane);
-        } else if told.unseen().is_some() {
-            self.marked.remove(&pane);
-            if let Some(agent) = self.agents.get_mut(&pane) {
-                agent.unseen = None;
-            }
+            return;
+        }
+        self.marked.remove(&pane);
+        if let Some(agent) = self.agents.get_mut(&pane) {
+            agent.unseen = None;
         }
     }
 
@@ -1437,7 +1437,8 @@ mod tests {
         }
 
         fn mark(&mut self) -> &mut Self {
-            self.calls.mark(PANE);
+            let told = self.calls.told().remove(&PANE).unwrap_or_default();
+            self.calls.mark(PANE, told.unseen(!self.eyes.is_empty()).unwrap());
             self.wait(1)
         }
 
@@ -1460,7 +1461,7 @@ mod tests {
         assert_eq!(next_call(&stage.calls.told(), PANE + 1), Some(PANE), "a key goes there");
         assert_eq!((stage.heard(), stage.calls.due()), (vec![], None), "it's no news");
         assert_eq!(stage.touch().sign(), None);
-        stage.calls.mark(PANE);
+        stage.calls.mark(PANE, false);
         stage.calls.see(PANE + 1, stage.now); // they only went through there, and back
         assert_eq!(stage.touch().sign(), None, "that's coming back too");
     }
@@ -1494,8 +1495,7 @@ mod tests {
         let mut stage = Stage::read();
         assert_eq!(stage.mark().works().sign(), Some(Sign::Works), "by itself");
         assert_eq!(stage.says(asks()).sign(), Some(Sign::Needs));
-        stage.calls.mark(PANE);
-        assert!(stage.calls.told()[&PANE].marked, "that stays as it is");
+        assert_eq!(stage.calls.told()[&PANE].unseen(true), None, "that stays as it is");
         assert_eq!(stage.wait(200).heard(), ["Needs you: run it"]);
         assert_eq!(stage.works().says(done()).touch().sign(), Some(Sign::Ended), "they haven't come back since");
 
@@ -1509,7 +1509,7 @@ mod tests {
     #[test]
     fn any_pane_takes_a_mark_and_then_it_is_its_users() {
         let mut stage = Stage::new();
-        stage.calls.mark(9);
+        stage.calls.mark(9, false);
         assert_eq!(stage.calls.told()[&9], Told { sign: Some(Sign::Ended), marked: true, ..Told::default() });
         stage.works().says(done()).wait(2);
         assert_eq!(stage.sign(), Some(Sign::OtherEnded));
@@ -1523,6 +1523,13 @@ mod tests {
         assert_eq!((stage.sign(), stage.wait(200).heard()), (None, vec![]));
         stage.mark().works().says(done()).wait(2).mark();
         assert_eq!(stage.sign(), None, "nor is another sign left under the mark");
+
+        let mut stage = Stage::new();
+        stage.give().wait(300).says(done());
+        stage.eyes = HashMap::from([(PANE, stage.now)]);
+        stage.look();
+        assert_eq!(stage.sign(), Some(Sign::Ended), "it has just come");
+        assert_eq!(stage.mark().wait(300).sign(), Some(Sign::Ended), "they read that, and want it to stay");
     }
 
     #[test]

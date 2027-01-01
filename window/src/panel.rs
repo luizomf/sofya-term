@@ -487,7 +487,7 @@ impl Panel {
             let title = if is_all_said { String::new() } else { title };
             let path = if is_all_said { String::new() } else { path };
             let told = told.get(&pane.number).cloned().unwrap_or_default();
-            let unseen = told.unseen();
+            let unseen = told.unseen(false);
             let Told { sign, words, since, .. } = told;
             Entry {
                 pane: pane.number,
