@@ -64,11 +64,11 @@ A doc says what somebody does with it; an edge case goes in the test or the comm
 
 In `window`, `chrome.rs` has what surrounds the terminal: the title bar, the tabs and the handle that
 moves the window. `layout.rs` says where the terminal is among all that, and whatever has to know asks there; `block.rs` has the
-border and the light of what stands beside something else, a terminal or the panel. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
+border and the light of what stands beside something else, a terminal or the panel. `dots.rs` has the dots over a window and over each of its shells. Where each tab is and how it looks is in `row.rs`, only numbers, and `label.rs`
 writes the titles. The painter gets a scene and some marks to put over it, rectangles and images, and
 knows of none of these. What programs show with the Kitty protocol is a `Picture` in the code, and
 `pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one
-session, `view.rs` to one shell, and `saved.rs` what's written down of the tabs for the next time.
+session, `group.rs` the shells that show together as one window, `view.rs` what belongs to one shell, and `saved.rs` what's written down of the tabs for the next time.
 
 `window.rs` takes each event to whoever has the keyboard or the mouse, and shows what came of it: a new behaviour
 begins in the file of what behaves. `search.rs` has the bar that looks for something, from its keys to what it asks
