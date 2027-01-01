@@ -361,8 +361,9 @@ impl Listed {
     fn read(&mut self, list: &List, before: Option<&BTreeMap<u32, Window>>) -> io::Result<()> {
         let (panes, splits) = list.read_windows()?;
         self.panes = keep_known(panes, before);
-        // While nobody can tell which windows are one, they stay as they were.
-        if splits.damage().is_none() && splits != self.splits {
+        // If the file makes no sense, each pane is a window here, and so it is for the other side: the next split begins
+        // from what its user sees.
+        if splits != self.splits {
             self.changed = Some(splits.clone());
             self.splits = splits;
         }

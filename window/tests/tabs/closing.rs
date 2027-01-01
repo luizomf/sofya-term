@@ -7,6 +7,7 @@ use sofya_panes::{Shape, Side};
 use super::{
     far::{far, until},
     split::{LEFT, RIGHT, UP},
+    splitting::{spoil, until_kept},
     *,
 };
 
@@ -117,6 +118,22 @@ fn a_busy_one_goes_on_as_a_window_of_its_own_until_it_is_brought_back() {
     app.until("it has the keyboard again", &["garden"], 3);
     until_together(&app.list, "beside the other", &[&[2, 3]]);
     assert_eq!(app.list.process(3).unwrap(), process);
+}
+
+#[test]
+fn one_comes_back_beside_the_other_though_the_file_of_the_splits_makes_no_sense_by_then() {
+    let mut app = App::with_two("close-unread");
+    app.say(&format!("prefix {RIGHT}"));
+    app.until("the one at the right", &["garden"], 3);
+    app.busy_in(3);
+    app.hit(CLOSE);
+    app.until("the keyboard goes to the other", &["garden"], 2);
+    until_together(&app.list, "it's a window of its own", &[]);
+    spoil(&app.list);
+    app.hit(BACK);
+    app.until("it has the keyboard again", &["garden"], 3);
+    until_together(&app.list, "beside the other", &[&[2, 3]]);
+    until_kept(&app.list);
 }
 
 /// What was beside it ended since, and it comes back at the right of what is there.

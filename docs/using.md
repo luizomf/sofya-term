@@ -558,7 +558,7 @@ can do. `TERM_PROGRAM` is `sofya`.
 - **Your tabs aren't as you left them,** and there's a `~/.local/state/sofya/windows.unread`. The file that says which tabs you had made no
   sense, so Sofya began with what runs, and that's the old file.
 - **Shells that were side by side are each a window now,** and a command with `-t notes:2` says that `panes/splits` can't be read. Nothing
-  ended: that file made no sense to this version, as when a later one wrote it. Split a window or carry a shell somewhere, and Sofya begins
+  ended: that file made no sense to this version, as when a later one wrote it. Split a window or carry a shell beside another, and Sofya begins
   the file again. The old one is `~/.local/state/sofya/panes/splits.unread`. Until then, a command finds a shell by its number, as in
   `-t %17`.
 - **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).

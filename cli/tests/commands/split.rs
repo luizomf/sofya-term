@@ -130,6 +130,12 @@ fn another_machine_hears_which_windows_are_one_each_time_that_it_changes() {
         }
     };
     assert_eq!(next(), [numbers.to_vec()], "from the first line");
+    let file = home.list.folder().join("splits");
+    let whole = fs::read(&file).unwrap();
+    sofya_panes::replace(&file, b"{\"win").unwrap();
+    assert_eq!(next(), Vec::<Vec<u32>>::new(), "each is alone there too while the file makes no sense");
+    sofya_panes::replace(&file, &whole).unwrap();
+    assert_eq!(next(), [numbers.to_vec()]);
     home.list.break_off(numbers[0]).unwrap().unwrap();
     assert_eq!(next(), [numbers[1..].to_vec()]);
     home.list.break_off(numbers[1]).unwrap().unwrap();

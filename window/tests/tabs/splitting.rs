@@ -482,13 +482,13 @@ fn a_shell_goes_to_another_tab_or_to_one_of_its_own() {
 /// A later version may write which are split in a way that this one doesn't know.
 const LATER: &str = r#"{"windows":[{"shape":{"tabs":[2,3]}}]}"#;
 
-fn spoil(list: &List) {
+pub fn spoil(list: &List) {
     let file = list.folder().join("splits");
     let _ = fs::remove_file(file.with_extension("unread"));
     sofya_panes::replace(&file, LATER.as_bytes()).unwrap(); // the app watches the folder, where any build renames one
 }
 
-fn until_kept(list: &List) {
+pub fn until_kept(list: &List) {
     let old = || fs::read_to_string(list.folder().join("splits.unread")).unwrap_or_default();
     until("the old one is kept", || old() == LATER, old);
 }
@@ -498,10 +498,11 @@ fn until_kept(list: &List) {
 fn whoever_splits_or_carries_a_shell_begins_again_a_file_that_makes_no_sense() {
     let mut app = App::with_two("splits-unread");
     let half = app.size()[1];
-    let until_alone = |app: &mut App| until("it has all the room", || app.size()[1] > half * 3 / 2, String::new);
     spoil(&app.list);
     until_drawn(&app.list, "each is alone", &["2", "3", "1"]);
-    until_alone(&mut app);
+    until("it has all the room", || app.size()[1] > half * 3 / 2, String::new);
+    let whole = app.size();
+    let until_alone = |app: &mut App| until("all the room again", || app.size() == whole, String::new);
     app.until_in("the one in front stays", 2);
     app.until_the_shell_answers();
     app.press(SPLIT.0, SPLIT.1);
@@ -546,10 +547,43 @@ fn whoever_splits_on_another_machine_begins_its_file_again_too() {
     app.type_in("--host box");
     app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
     app.place();
-    spoil(&there.list);
     app.press(SPLIT.0, SPLIT.1);
-    app.until_panes("with the keyboard", &[1, far(1, 2)]);
-    until_drawn(&there.list, "there too", &["(1 | 2)"]);
+    app.until_in("two of them", far(1, 2));
+    app.place();
+    let half = app.size()[1];
+
+    // Each is alone here too, or the next split would take one away from beside the others.
+    spoil(&there.list);
+    until("it has all the room", || app.size()[1] > half * 3 / 2, String::new);
+    let whole = app.size();
+    let until_alone = |app: &mut App| until("all the room again", || app.size() == whole, String::new);
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_in("with the keyboard", far(1, 3));
+    until_drawn(&there.list, "there too", &["1", "(2 | 3)"]);
+    until_kept(&there.list);
+    app.place();
+
+    spoil(&there.list);
+    until_alone(&mut app);
+    app.say("hold 40 628");
+    app.until_in("what was pressed", far(1, 1));
+    for to in ["40 400", "480 590"] {
+        app.say(&format!("drag {to}"));
+    }
+    app.say("release 480 590");
+    until_drawn(&there.list, "the mouse takes one beside another", &["2", "(3 - 1)"]);
+    until_kept(&there.list);
+    app.place();
+
+    spoil(&there.list);
+    until_alone(&mut app);
+    app.say("hold 40 628");
+    app.until_in("what was pressed", far(1, 2));
+    for to in ["40 400", "955 15"] {
+        app.say(&format!("drag {to}"));
+    }
+    app.say("release 955 15");
+    until("a tab of its own", || app.tabs().len() == 3, || format!("{:?}", app.tabs()));
     until_kept(&there.list);
 }
 
