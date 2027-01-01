@@ -23,6 +23,7 @@ mod plain;
 #[cfg(target_os = "linux")]
 mod scope;
 mod servers;
+pub mod ssh;
 mod tabs;
 mod target;
 pub mod text;
