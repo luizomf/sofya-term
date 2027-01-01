@@ -165,6 +165,8 @@ struct Agent {
     enter: Option<Instant>,
     /// That Enter opened it, and it has had nothing to do since.
     is_opened: bool,
+    /// What its server said last of who began what goes on there.
+    by_hand: Option<bool>,
     /// When the first answer after that Enter came.
     answered: Option<Instant>,
     word: String,
@@ -203,6 +205,7 @@ impl Agent {
             began: now,
             enter: None,
             is_opened: false,
+            by_hand: None,
             answered: None,
             word: String::new(),
             doing: None,
@@ -243,9 +246,11 @@ impl Agent {
     }
 
     /// Takes what its server knows from before this app. It also knows when a command gave something to an agent that
-    /// was only opened. This comes after the report that it's open, so it's never older than the Enter that opened it.
+    /// was only opened. That's news only once it was otherwise: another machine says all of this again with whatever
+    /// changes there, and may not know of the last Enter yet.
     const fn learn(&mut self, Past { by_hand, seen }: Past) {
-        if self.is_opened && !by_hand {
+        let is_news = !matches!(self.by_hand.replace(by_hand), Some(false));
+        if self.is_opened && !by_hand && is_news {
             (self.owner, self.enter, self.is_opened) = (Owner::Others, None, false);
         }
         if matches!(self.owner, Owner::Unknown) {
@@ -901,6 +906,23 @@ mod tests {
         let told = (1..).zip(signs).map(|(pane, sign)| (pane, Told { sign: Some(sign), ..Told::default() })).collect();
         let count = |eyes: &[u32]| count_calls(&told, &eyes.iter().map(|pane| (*pane, Instant::now())).collect());
         assert_eq!([&[][..], &[1], &[2, 3], &[1, 2], &[9]].map(count), [2, 1, 1, 0, 2]);
+    }
+
+    /// As in a tab that has just gone to another machine, which says everything again with each piece of news.
+    #[test]
+    fn news_from_before_an_enter_does_not_take_it_back() {
+        let mut stage = Stage::again(true);
+        stage.calls = Calls::default(); // nothing was heard of it
+        stage.calls.give(PANE, stage.now);
+        let says = |stage: &mut Stage, by_hand, stop| {
+            stage.calls.hear(PANE, Heard::Past(Past { by_hand, seen: true }), stage.now);
+            stage.told(None, Activity::Stopped(stop), Some(true));
+        };
+        says(&mut stage, false, Stop::Idle);
+        says(&mut stage, false, Stop::Idle);
+        says(&mut stage, true, done());
+        assert_eq!(stage.wait(300).heard(), ["Done"]);
+        assert_eq!(stage.sign(), Some(Sign::Ended), "it works for its user");
     }
 
     /// As Claude Code reports a turn that leaves a server running, and then the end of that server.
