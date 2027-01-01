@@ -45,9 +45,13 @@ don't. The command above avoids this. To open it all the same, with each version
    there for about an hour.
 4. Choose Open Anyway in the box that comes, and type your password.
 
-**The first time that a program in a window talks to another machine at home,** macOS asks to *Allow "Sofya" to find devices on local
-networks*. It's for what you run there, as in any terminal. If you say no, `ssh` and the like fail in your own network with an error that doesn't
-say why. Change it in System Settings, Privacy & Security, Local Network.
+macOS 13 and 14 say this in other words. In the first box choose OK. After Open Anyway type your password, and then choose Open in the box that
+comes.
+
+**The first time that a program in a window talks to another machine at home,** macOS 15 or newer asks to *Allow "Sofya" to find devices on
+local networks*. It's for what you run there, as in any terminal. If you say no, `ssh` and the like fail in your own network with an error that
+doesn't say why. Change it in System Settings, Privacy & Security, Local Network. On macOS 15 the box may say "sofya" if you dragged the app from
+your downloads. It's the same one, and System Settings has it as Sofya.
 
 After an update macOS may ask again for what you had [allowed](permissions.md). It does after each build that you make yourself, since that
 one has no certificate. The local network has two oddities: macOS asks once more for the shells that stayed open, and from a new one the first
