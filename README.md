@@ -9,12 +9,15 @@
 
 A terminal for macOS, and more recently Linux, made to work with AI agents. Close the window, and they keep going.
 
+> **Alpha, built in the open.** I work on it every day, and a lot is still being tested. Something may break on your machine: if it does,
+> [tell me](https://github.com/luizomf/sofya-term/issues). Here's [what it doesn't do yet](#what-it-keeps-and-what-it-doesnt-do).
+
 An agent works for an hour. Meanwhile you close its tab, forget where another one was, or restart the computer. In Sofya each shell
 runs in a server of its own, and the window only draws it: close it in the middle of the work, open it again, and the work is still going.
 It calls you when an agent needs you, and an agent can use its windows as you do.
 
-I started it on December 26, 2026, and agents have worked in it since that day. I direct, Claude writes the code, and it's the terminal I
-work in. Expect rough edges. It's open source, under the MIT license.
+I started it on December 26, 2026, and agents have worked in it since that day. I direct, and Claude writes the code. It's open source,
+under the MIT license.
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/pictures/work-phone.webp">
