@@ -31,11 +31,11 @@ impl App {
         said.lines().map(ToOwned::to_owned).collect()
     }
 
-    /// The panes marked as not seen, as saved.
-    fn marked(&self) -> Vec<u64> {
+    /// The panes that are saved as `marked`, or for their `answers`.
+    fn saved(&self, what: &str) -> Vec<u64> {
         let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
         let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
-        saved["marked"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).collect()
+        saved[what].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).collect()
     }
 
     pub(super) fn until_called(&self, what: &str, wanted: &[&str]) {
@@ -282,9 +282,41 @@ fn the_icon_says_how_many_wait_until_their_user_looks() {
     app.say("focus");
     app.press("38 j", "command");
     app.until("they go to the first", &[&first], 1);
+    far::until("and leave the other", || app.saved("marked") == [2], || format!("{:?}", app.saved("marked")));
     app.say("blur");
-    until(&app, "and left the other", "1");
+    until(&app, "which still waits", "1");
     assert_eq!(app.called(), [""; 0], "the number calls nobody");
+}
+
+/// As after an update. The icon still says it, and so does its check.
+#[test]
+fn an_answer_that_nobody_saw_is_still_there_after_a_restart() {
+    let mut app = App::open("unseen");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text go away");
+    app.say("blur");
+    let_go(&log, "away");
+    let until_saved = |app: &App, what: &str, wanted: &[u64]| {
+        far::until(what, || app.saved("answers") == wanted, || format!("{:?}", app.saved("answers")));
+    };
+    until_saved(&app, "it's saved", &[1]);
+    let badge = app.folder.join("badge");
+    fs::remove_file(&badge).unwrap();
+    app.open_again();
+    let said = || fs::read_to_string(&badge).unwrap_or_default();
+    far::until("the next app says it", || said() == "1", said);
+    app.until("its window is back", &[&first], 1);
+    app.say("focus");
+    far::until("it's in front", || said().is_empty(), said);
+    app.say("blur");
+    far::until("a window that opens comes to the front by itself", || said() == "1", said);
+    assert_eq!(app.saved("answers"), [1], "for one more restart");
+    app.say("focus");
+    app.press("53 x", "");
+    until_saved(&app, "one look is enough", &[]);
 }
 
 /// They glance at an answer, and want to come back to it.
@@ -301,7 +333,7 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     app.say("text go now");
     until_logged(&log, "go now");
     let until_marked = |app: &App, what: &str, wanted: &[u64]| {
-        far::until(what, || app.marked() == wanted, || format!("{:?}", app.marked()));
+        far::until(what, || app.saved("marked") == wanted, || format!("{:?}", app.saved("marked")));
     };
     app.press("32 u", "shift+command");
     until_marked(&app, "a key marks it", &[1]);
@@ -319,7 +351,7 @@ fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restar
     app.until("it's as it was", &["garden"], 2);
     app.until_the_shell_answers();
     app.say("focus");
-    assert_eq!(app.marked(), [1]);
+    assert_eq!(app.saved("marked"), [1]);
     app.press("38 j", "command");
     app.until("a key goes there", &[&first], 1);
     until_marked(&app, "they're back", &[]);

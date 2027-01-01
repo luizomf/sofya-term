@@ -326,7 +326,7 @@ impl App {
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
             self.saved = Saved::begin(found, &panes, awake);
-            self.calls.mark_again(self.saved.marked.clone());
+            self.calls.take_back(&self.saved.marked, &self.saved.answers);
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &panes, &self.saved);
@@ -520,9 +520,9 @@ impl App {
         for window in &mut self.windows {
             stale |= mem::take(&mut window.stale);
         }
-        let marked = self.calls.marked();
-        stale |= marked != self.saved.marked;
-        self.saved.marked = marked;
+        let (marked, answers) = (self.calls.marked(), self.calls.answers());
+        stale |= marked != self.saved.marked || answers != self.saved.answers;
+        (self.saved.marked, self.saved.answers) = (marked, answers);
         if stale {
             self.uncover();
             self.tell_tabs();

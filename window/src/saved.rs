@@ -201,6 +201,9 @@ pub struct Saved {
     /// The panes that their user marked as not seen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub marked: Vec<u32>,
+    /// Those with an answer that nobody has seen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<u32>,
 }
 
 impl Saved {
@@ -257,7 +260,7 @@ impl Saved {
             }
         }
         closed.reverse();
-        Self { windows, closed, marked: found.marked }
+        Self { windows, closed, marked: found.marked, answers: found.answers }
     }
 }
 
@@ -382,10 +385,11 @@ mod tests {
             // From a row of a, b, c and d: first b was closed, and then c.
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
             marked: vec![3],
+            answers: vec![4],
         };
         let begun = Saved::begin(Some(saved.clone()), &panes(), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
-        assert_eq!(begun.marked, [3]);
+        assert_eq!((begun.marked, begun.answers), (vec![3], vec![4]));
         let begun = Saved::begin(Some(saved.clone()), &panes(), |pane| pane == 3);
         assert_eq!(shown(&begun.windows), ["a%1 b%3 d%5 2"]);
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
@@ -491,8 +495,12 @@ mod tests {
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
         let mut window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
         window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true, left: false });
-        let saved =
-            Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }], marked: vec![1] };
+        let saved = Saved {
+            windows: vec![window.clone()],
+            closed: vec![Closed { window, left: vec![1, 2] }],
+            marked: vec![1],
+            answers: vec![],
+        };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));
         drop(keeper);

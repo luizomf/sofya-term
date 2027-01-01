@@ -463,9 +463,9 @@ impl Agent {
 }
 
 impl Agent {
-    fn told(&self, marked: bool) -> Option<Told> {
+    fn told(&self, is_unseen: bool) -> Option<Told> {
         let sign = self.sign();
-        if !self.tells() && sign.is_none() && !marked {
+        if !self.tells() && sign.is_none() && !is_unseen {
             return None;
         }
         let has_answered = matches!(sign, Some(Sign::Ended | Sign::OtherEnded));
@@ -482,7 +482,7 @@ impl Agent {
             Some(Stop::Idle | Stop::Gone) => String::new(),
         };
         // Since when it works says nothing of how long its answer waits.
-        let is_known = sign.is_some() || marked || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
+        let is_known = sign.is_some() || is_unseen || !matches!(self.stop, Some(Stop::Idle | Stop::Done(_)));
         let since = self.doing.as_ref().filter(|_| is_known && !(has_answered && self.stop.is_none()));
         Some(Told { sign, words: one_line(&words), since: since.map(|doing| doing.since), marked: false })
     }
@@ -512,6 +512,8 @@ pub struct Calls {
     agents: HashMap<u32, Agent>,
     /// Those that their user marked as not seen, with an agent or without one.
     marked: BTreeSet<u32>,
+    /// Those with an answer that nobody had seen when the last app ended. Unlike a mark, it goes with one look.
+    answers: BTreeSet<u32>,
     /// The panes that their user had in front of them last, even if they're in another app since.
     last: HashSet<u32>,
     /// Its user has done something here since its windows opened.
@@ -531,6 +533,7 @@ impl Calls {
 
     pub fn give(&mut self, pane: u32, now: Instant) {
         self.marked.remove(&pane);
+        self.answers.remove(&pane);
         self.agent(pane, now).give(now);
     }
 
@@ -583,6 +586,9 @@ impl Calls {
         if now.is_empty() {
             return;
         }
+        if self.is_used {
+            self.answers.retain(|pane| !now.contains(pane));
+        }
         if self.is_used && !self.last.is_empty() {
             self.marked.retain(|pane| !now.contains(pane) || self.last.contains(pane));
         }
@@ -602,6 +608,7 @@ impl Calls {
             return;
         }
         self.marked.remove(&pane);
+        self.answers.remove(&pane);
         if let Some(agent) = self.agents.get_mut(&pane) {
             agent.unseen = None;
         }
@@ -612,15 +619,23 @@ impl Calls {
         self.marked.iter().copied().collect()
     }
 
+    /// The same of the answers that nobody has seen: an app that starts can't tell those from the others.
+    pub fn answers(&self) -> Vec<u32> {
+        let unseen = self.agents.iter().filter(|(_, agent)| agent.sign() == Some(Sign::Ended)).map(|(pane, _)| pane);
+        self.answers.iter().chain(unseen).copied().collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// Takes these back as the windows of the last time open.
-    pub fn mark_again(&mut self, marked: Vec<u32>) {
+    pub fn take_back(&mut self, marked: &[u32], answers: &[u32]) {
         self.marked.extend(marked);
+        self.answers.extend(answers);
         self.last.clear();
         self.is_used = false;
     }
 
     pub fn drop_marks(&mut self, is_gone: impl Fn(u32) -> bool) {
         self.marked.retain(|pane| !is_gone(*pane));
+        self.answers.retain(|pane| !is_gone(*pane));
     }
 
     pub fn forget(&mut self, pane: u32) {
@@ -645,13 +660,13 @@ impl Calls {
     /// What a list says of each, if anything.
     pub fn told(&self) -> HashMap<u32, Told> {
         let of_agents = self.agents.iter().filter_map(|(pane, agent)| {
-            let marked = self.marked.contains(pane);
-            Some((*pane, agent.told(marked)?))
+            let is_unseen = self.marked.contains(pane) || self.answers.contains(pane);
+            Some((*pane, agent.told(is_unseen)?))
         });
         let mut all: HashMap<_, _> = of_agents.collect();
-        for pane in &self.marked {
+        for pane in self.marked.union(&self.answers) {
             let told = all.entry(*pane).or_default();
-            told.marked = true;
+            told.marked = self.marked.contains(pane);
             // While it needs them or works, that's what its user wants to know of it. What it asks of another agent isn't
             // for them.
             if !matches!(told.sign, Some(Sign::Needs | Sign::Works | Sign::OtherWorks)) {
@@ -1489,12 +1504,30 @@ mod tests {
     #[test]
     fn a_mark_is_still_there_after_the_windows_of_an_app_that_starts_came_to_the_front() {
         let mut stage = Stage::new();
-        stage.calls.mark_again(vec![PANE]);
+        stage.calls.take_back(&[PANE], &[]);
         assert_eq!(stage.go_elsewhere().touch().sign(), Some(Sign::Ended), "nobody did that");
-        stage.calls.mark_again(vec![]);
+        stage.calls.take_back(&[], &[]);
         stage.calls.use_it();
         assert_eq!(stage.touch().leave().touch().sign(), Some(Sign::Ended), "a click on that window was the first");
         assert_eq!(stage.go_elsewhere().touch().sign(), None);
+    }
+
+    #[test]
+    fn an_answer_that_nobody_saw_is_there_after_a_restart_and_goes_with_one_look() {
+        let mut stage = Stage::new();
+        stage.touch().give().says(done());
+        assert_eq!(stage.calls.answers(), [0; 0], "they're in front of it");
+        let mut stage = Stage::new();
+        stage.give().says(done());
+        assert_eq!(stage.calls.answers(), [PANE]);
+        let mut stage = Stage::again(true);
+        stage.says(done());
+        assert_eq!(stage.sign(), None, "it may be an old one");
+        stage.calls.take_back(&[], &[PANE]);
+        assert_eq!((stage.touch().sign(), stage.heard()), (Some(Sign::Ended), vec![]), "nobody did that");
+        assert_eq!(stage.calls.answers(), [PANE], "for one more restart");
+        stage.calls.use_it();
+        assert_eq!((stage.touch().sign(), stage.calls.answers()), (None, vec![]), "in front of them from the start");
     }
 
     #[test]
