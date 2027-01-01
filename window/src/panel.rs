@@ -312,7 +312,7 @@ impl Panel {
     /// Does what this line of the menu says.
     fn choose(&mut self, choice: Option<Choice>) -> Wish {
         let Some(open) = &mut self.open else { return Wish::Nothing };
-        let Some(Menu { of, session, .. }) = open.menu.take() else { return Wish::Nothing };
+        let Some(Menu { of, session, shells, .. }) = open.menu.take() else { return Wish::Nothing };
         if open.rows.cursor() != Some(&of) {
             self.settle();
             return Wish::Nothing; // it has left the list, and the line was never about the one beside it
@@ -327,8 +327,15 @@ impl Panel {
         match choice {
             Some(Choice::Go) => go(target.as_ref(), false),
             Some(Choice::GoInNewTab) => go(target.as_ref(), true),
-            Some(Choice::Sleep) => self.end(Fate::Sleep),
-            Some(Choice::End) => self.end(Fate::End),
+            Some(choice @ (Choice::Sleep | Choice::End)) => {
+                let mut wish = self.end(if choice == Choice::End { Fate::End } else { Fate::Sleep });
+                if let Wish::End(ending) = &mut wish
+                    && ending.whole == Whole::Window
+                {
+                    ending.panes.retain(|pane| shells.contains(pane)); // nor one that was split off it since
+                }
+                wish
+            }
             Some(Choice::EndSession) => {
                 let mut wish = self.end(Fate::End);
                 if let Wish::End(ending) = &mut wish {

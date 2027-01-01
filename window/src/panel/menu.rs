@@ -28,6 +28,8 @@ pub struct Menu {
     pub of: Item,
     /// The panes of its session at that time, as many as the line says.
     pub session: Vec<u32>,
+    /// The same for its window, or that one shell.
+    pub shells: Vec<u32>,
     pub lines: Vec<Line>,
     /// Where the mouse was, in pixels from the corner of the window.
     pub at: [i32; 2],
@@ -39,6 +41,7 @@ impl Menu {
     /// panel ends nothing on another, see `Panel::end`.
     pub fn new(rows: &Rows, entry: &Entry, of: Item, is_here: bool, at: [i32; 2]) -> Self {
         let is_session = matches!(of, Item::Session(_));
+        let shells = if let Item::Window(pane) = of { rows.shells(pane) } else { vec![entry.pane] };
         let line = |choice, text: &str, key, is_apart| Line { choice, text: text.into(), key, is_apart };
         let mut lines = vec![
             line(Choice::Go, "Go There", "⏎", false),
@@ -62,7 +65,7 @@ impl Menu {
             let text = format!("End Session {name}, {count} Window{}", if count == 1 { "" } else { "s" });
             lines.push(line(Choice::EndSession, &text, if is_session { ENDS } else { "" }, true));
         }
-        Self { of, session, lines, at, lit: None }
+        Self { of, session, shells, lines, at, lit: None }
     }
 
     /// Moves to the next line, or to the one before. Goes round at the ends.

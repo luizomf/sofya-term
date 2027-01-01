@@ -9,7 +9,7 @@ use winit::keyboard::{
 
 use super::{
     Wish,
-    menu::Choice,
+    menu::{Choice, Menu},
     rows::{Item, Rows},
     tests::Stage,
 };
@@ -158,7 +158,7 @@ fn a_window_ends_with_all_its_shells_and_a_line_with_its_own() {
     assert_eq!(ending, Ending::new("garden-01:1".into(), Whole::Window, vec![4, 5], Fate::End));
     assert!(several.stage.panel.note_ended(&ending, &[4, 5]));
     let rows = several.rows();
-    assert_eq!(rows.farewell().unwrap(), "Ended garden-01:1");
+    assert_eq!(rows.farewell().unwrap(), "Ended garden-01:1, 2 shells");
     assert!(rows.is_over_item(&Item::Window(4)) && !rows.is_over_item(&Item::Window(6)));
     assert!(rows.undo() && rows.cursor() == Some(&Item::Window(4)));
 
@@ -168,6 +168,26 @@ fn a_window_ends_with_all_its_shells_and_a_line_with_its_own() {
     assert_eq!(ending, Ending::new("garden-01".into(), Whole::Session(2), vec![4, 5, 6], Fate::End));
     assert!(several.stage.panel.note_ended(&ending, &[4, 5, 6]));
     assert_eq!(several.rows().farewell().unwrap(), "Ended garden-01, 2 windows");
+}
+
+/// Another program may split the window, or take it apart, while the menu is open.
+#[test]
+fn the_menu_ends_no_more_shells_of_a_window_than_it_says() {
+    let mut several = Several::new("split-menu", &[3, 4, 5, 6]);
+    several.open(true);
+    several.rows().point_to(Item::Window(6));
+    let open = several.stage.panel.open.as_mut().unwrap();
+    let entry = open.rows.chosen().unwrap().1.entry.clone();
+    let menu = |rows: &Rows, item| Menu::new(rows, &entry, item, true, [0, 0]);
+    let [one, two] = [Item::Window(6), Item::Window(4)].map(|item| menu(&open.rows, item));
+    assert_eq!((one.shells, two.shells), (vec![6], vec![4, 5]));
+    for (shells, ends) in [(vec![4], vec![4]), (vec![4, 5], vec![4, 5])] {
+        several.rows().point_to(Item::Window(4));
+        let open = several.stage.panel.open.as_mut().unwrap();
+        open.menu = Some(Menu { shells, ..menu(&open.rows, Item::Window(4)) });
+        let Wish::End(ending) = several.stage.panel.choose(Some(Choice::End)) else { panic!("it ends nothing") };
+        assert_eq!(ending.panes, ends);
+    }
 }
 
 #[test]
@@ -215,7 +235,7 @@ fn the_menu_says_how_many_shells_go_with_the_window() {
         several.rows().point_to(item.clone());
         let rows = several.rows();
         let entry = rows.chosen().unwrap().1.entry.clone();
-        let menu = super::menu::Menu::new(rows, &entry, item, true, [0; 2]);
+        let menu = Menu::new(rows, &entry, item, true, [0; 2]);
         let of = |choice| menu.lines.iter().find(|line| line.choice == choice).map(|line| line.text.clone()).unwrap();
         [of(Choice::Sleep), of(Choice::End), of(Choice::EndSession)]
     };

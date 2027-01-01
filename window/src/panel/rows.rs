@@ -453,7 +453,11 @@ impl Rows {
         match self.ended.as_slice() {
             [] => None,
             [Ended { name, is_session, panes, count, windows }] if panes.len() == *count => {
-                let count = if *is_session { format!(", {}", several(*windows)) } else { String::new() };
+                let count = match count {
+                    _ if *is_session => format!(", {}", several(*windows)),
+                    1 => String::new(),
+                    all => format!(", {all} shells"),
+                };
                 Some(format!("Ended {name}{count}"))
             }
             all => {

@@ -311,6 +311,9 @@ impl Ending {
                 (format!("End {name}, with its {all} shells?"), running(), format!("End All {all}"))
             }
             (Fate::End, ..) => (format!("End {name} and what is running in it?"), still_running(busy), "End".into()),
+            (Fate::Sleep, _, all @ 2..) => {
+                (format!("Put {name} to sleep, with its {all} shells?"), running(), "Sleep".into())
+            }
             (Fate::Sleep, ..) => {
                 (format!("Put {name} to sleep, and end what is running in it?"), still_running(busy), "Sleep".into())
             }
