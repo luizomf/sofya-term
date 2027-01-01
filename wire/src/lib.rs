@@ -7,6 +7,7 @@
 // A panic here ends the shell with it.
 #![deny(clippy::expect_used, clippy::indexing_slicing, clippy::string_slice)]
 
+mod ahead;
 mod frame;
 mod pixels;
 mod post;
@@ -16,6 +17,7 @@ use std::{ffi::OsString, ops::RangeInclusive};
 
 use serde::{Deserialize, Serialize};
 
+pub use ahead::{Rows, Stand, most_rows};
 pub use frame::{
     Cell, Cursor, Frame, Layer, Line, Look, Matches, Picture, Placement, Progress, Screen, Scrolled, Shape, Span,
     State, Underline,
@@ -31,7 +33,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 ///
 /// So we don't change the bytes of a message. A new message goes after the others, in a new version.
 /// `docs/releasing.md` says what it takes to stop speaking the oldest ones.
-pub const VERSIONS: RangeInclusive<u32> = 1..=11;
+pub const VERSIONS: RangeInclusive<u32> = 1..=12;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -73,6 +75,9 @@ pub const QUIET: u32 = 10;
 
 /// The first version with `Reply::Touched`.
 pub const TOUCHED: u32 = 11;
+
+/// The first version with `Request::Ahead`.
+pub const AHEAD: u32 = 12;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
@@ -150,6 +155,9 @@ pub enum Request {
     /// The same as `Type`, for words that only an agent should read: if none is in front when they would go, nothing is
     /// typed, since a shell would run them.
     Tell(Box<Typing>),
+    /// Asks for a `Stands` before each screen where it changed, and for `Rows` while nothing else goes on. The window
+    /// says `Seen` for each `Rows` too, and only then gets the next.
+    Ahead,
 }
 
 /// How many screens may be on their way to a window. An ssh in between holds megabytes, and those would be old when
@@ -240,6 +248,10 @@ pub enum Reply {
     /// that it does is what its startup files say. A follower that speaks `TOUCHED` gets it right before the first
     /// details, and when it changes.
     Touched(bool),
+    /// Goes to a window that asked for it, by `Request::Ahead`.
+    Stands(Stand),
+    /// The same.
+    Rows(Box<Rows>),
 }
 
 /// How a shell is, for clients that don't show it.

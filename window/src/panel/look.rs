@@ -1738,6 +1738,26 @@ mod tests {
         rows
     }
 
+    /// On a Mac a ring that turns is always whole, so it would hang over the edge of the list.
+    #[test]
+    fn a_ring_at_the_edge_of_the_list_is_cut_as_before_and_only_whole_ones_turn() {
+        let (mut look, rows, field) = (Look::new(2.0), cards(), Field::default());
+        let plan = Plan::new(&rows, 720, &look);
+        let frame = Frame::new([1440, 300], 0, plan.height, Some(33), true, &look);
+        let whole = [look.signs.side(); 2];
+        let (mut turned, mut cut) = (0, 0);
+        for scroll in 0..plan.height {
+            let painted = marks(&Shown { scroll, ..at_rest(&rows, &field) }, &plan, &frame, &mut look);
+            let (mut marks, mut turning) = (painted.clone(), vec![]);
+            look.signs.turn_to(Some(0), &mut marks, &[], &mut turning);
+            assert_eq!(marks, painted, "the first step looks as at rest, {scroll}");
+            turned += turning.iter().filter(|ring| ring.size == whole).count();
+            cut += turning.iter().filter(|ring| ring.size != whole).count();
+        }
+        assert!(turned > 0);
+        assert_eq!(cut > 0, !crate::system::TURNS, "{cut}");
+    }
+
     /// In both panels the foot names the pane as its row does: `notes:1 · attic`.
     #[test]
     fn a_window_of_another_machine_has_one_address() {
@@ -1852,9 +1872,7 @@ mod tests {
             for (group, color) in rows.groups()[..3].iter().zip([yellow, tint(DIM), tint(DIM)]) {
                 let mut at = |minutes: u64| {
                     let (area, now) = ([0, 0, 688, 108], minutes * 60_000);
-                    let mut marks = card::row(group, &group.rows[0], area, false, now, &mut look);
-                    look.signs.turn_to(None, &mut marks); // a ring goes on turning between one and the next
-                    marks
+                    card::row(group, &group.rows[0], area, false, now, &mut look)
                 };
                 let begun = at(0);
                 for minutes in [1, 12, 59] {

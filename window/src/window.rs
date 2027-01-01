@@ -1315,7 +1315,11 @@ impl TerminalWindow {
                 self.ask_for_selected();
             }
             Shortcut::Clear => self.send(&Request::Clear),
-            Shortcut::Scroll(scroll) => self.send(&Request::Scroll(scroll)),
+            Shortcut::Scroll(scroll) => {
+                if self.view().send(&Request::Scroll(scroll)) {
+                    self.follow();
+                }
+            }
             Shortcut::Bigger => self.set_font_size(self.font_size + 1.0),
             Shortcut::Smaller => self.set_font_size(self.font_size - 1.0),
             Shortcut::OwnSize => self.set_font_size(settings::now().size),
@@ -1486,10 +1490,10 @@ impl TerminalWindow {
         }
     }
 
-    fn point(&self, act: Act) {
+    /// Whether the frame already shows what this leads to.
+    fn point(&self, act: Act) -> bool {
         let (shift, ctrl, alt) = (self.modifiers.shift_key(), self.modifiers.control_key(), self.modifiers.alt_key());
-        let pointer = Pointer { act, at: self.pointer, shift, ctrl, alt };
-        self.send_under(&Request::Pointer(pointer));
+        self.send_under(&Request::Pointer(Pointer { act, at: self.pointer, shift, ctrl, alt }))
     }
 
     fn click(&mut self, state: ElementState, button: MouseButton) {
@@ -1601,14 +1605,19 @@ impl TerminalWindow {
             }
         };
         let acts: [fn(i32) -> Act; 2] = [Act::Sideways, Act::Wheel];
+        let mut shows_already = false;
         for (axis, act) in acts.into_iter().enumerate() {
             self.wheel[axis] -= moved[axis];
             let whole = self.wheel[axis].trunc();
             self.wheel[axis] -= whole;
             if whole != 0.0 {
                 #[expect(clippy::cast_possible_truncation, reason = "a wheel moves a few at a time")]
-                self.point(act(whole as i32));
+                let shows = self.point(act(whole as i32));
+                shows_already |= shows;
             }
+        }
+        if shows_already {
+            self.follow();
         }
     }
 
@@ -1653,8 +1662,9 @@ impl TerminalWindow {
         });
         let cards: Vec<_> = cards.collect();
         let scene = Scene { background, cards: &cards };
-        let turns = [self.chrome.turn(), self.panel.turn()];
-        self.turns = turns.contains(&true).then(signs::next_turn);
+        let mut turning = vec![];
+        self.chrome.turn(self.panel.marks(), &mut turning);
+        self.panel.turn(&mut turning);
         let fate = self.canvas.show(|sheet| {
             self.painter.paint(sheet, self.size, scene, [self.chrome.marks(), self.panel.marks()]);
         });
@@ -1662,6 +1672,9 @@ impl TerminalWindow {
         drop(shown);
         self.calm = Some(Instant::now() + CALM);
         self.painted = fate != Fate::Unpainted;
+        if self.painted {
+            self.turns = system::turn(&mut self.canvas, &turning);
+        }
         self.expect(fate == Fate::Shown);
         self.look = look;
         if let Some(pace) = &mut self.pace {

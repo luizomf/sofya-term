@@ -4,6 +4,7 @@
 compile_error!("only a Mac and Linux have what a window needs so far");
 
 mod address;
+mod ahead;
 mod app;
 mod back;
 mod block;

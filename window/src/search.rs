@@ -135,7 +135,7 @@ impl View {
         match search.press(key, typed, modifiers) {
             Wanted::Nothing => {}
             Wanted::Search => self.look(),
-            Wanted::Seek(to) => self.send(&Request::Seek(to)),
+            Wanted::Seek(to) => drop(self.send(&Request::Seek(to))),
             Wanted::Close => self.end_search(),
         }
     }

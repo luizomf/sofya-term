@@ -119,13 +119,16 @@ jobs:
         env:
           SOFYA_KEY: ${{ secrets.SOFYA_KEY }}
           SOFYA_KEY_PASSWORD: ${{ secrets.SOFYA_KEY_PASSWORD }}
-      - run: tar -C signed -czf Sofya-macos-arm64.tar.gz Sofya.app
+      - run: tar --no-mac-metadata -C signed -czf Sofya-macos-arm64.tar.gz Sofya.app
+      - run: cp tools/install.sh .
       - id: sum
-        run: echo "sum=$(shasum -a 256 Sofya-macos-arm64.tar.gz)" >> "$GITHUB_OUTPUT"
+        run: '{ echo "sum<<END"; shasum -a 256 Sofya-macos-arm64.tar.gz install.sh; echo END; } >> "$GITHUB_OUTPUT"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: files-macos
-          path: Sofya-macos-arm64.tar.gz
+          path: |
+            Sofya-macos-arm64.tar.gz
+            install.sh
           if-no-files-found: error
           retention-days: 7
   draft:
@@ -140,9 +143,9 @@ jobs:
           pattern: files-*
           path: came
           merge-multiple: true
-      # Exactly these five, each with the checksum from the job that made it.
+      # Exactly these six, in this order, each with the checksum from the job that made it.
       - run: |
-          files=(Sofya-macos-arm64.tar.gz sofya-term-aarch64.rpm sofya-term-amd64.deb sofya-term-arm64.deb sofya-term-x86_64.rpm)
+          files=(Sofya-macos-arm64.tar.gz install.sh sofya-term-aarch64.rpm sofya-term-amd64.deb sofya-term-arm64.deb sofya-term-x86_64.rpm)
           mkdir files
           for file in "${files[@]}"; do cp "came/$file" files/; done
           cd files
@@ -173,6 +176,6 @@ jobs:
           fi
           here=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
           name=${TAG#v}
-          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues).
+          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues). When an update asks you to end your open shells first, its notes say so.
 
           [How to install it]($here/blob/main/docs/install.md), on a Mac or on Linux. It's what main was at $GITHUB_SHA."

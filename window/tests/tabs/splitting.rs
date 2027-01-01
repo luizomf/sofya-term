@@ -8,7 +8,7 @@ use super::{
     *,
 };
 
-const SPLIT: (&str, &str) = ("2 d", "command");
+pub const SPLIT: (&str, &str) = ("2 d", "command");
 const SPLIT_DOWN: (&str, &str) = ("2 d", "shift+command");
 
 /// Each window of the list, with `|` between two side by side, and `-` between two of which one is below.

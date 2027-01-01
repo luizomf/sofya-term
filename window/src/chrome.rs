@@ -799,13 +799,12 @@ impl Chrome {
         tab.or_else(|| window().map(Touch::Window))
     }
 
-    /// Turns the signs of agents that work. False if there are none.
-    pub fn turn(&mut self) -> bool {
+    /// Turns the signs of agents that work, which are added to `turning`. `above` goes over them.
+    pub fn turn(&mut self, above: &[Mark], turning: &mut Vec<Mark>) {
         self.marks();
         let signs = [self.look.as_ref().map(|look| &look.signs), self.strip_look.as_ref().map(|look| &look.signs)];
-        let Some((_, marks)) = &mut self.drawn else { return false };
-        // `filter` and not `any`, so that all of them turn.
-        signs.into_iter().flatten().filter(|signs| signs.turn(marks)).count() > 0
+        let Some((_, marks)) = &mut self.drawn else { return };
+        signs.into_iter().flatten().for_each(|signs| signs.turn(marks, above, turning));
     }
 
     pub fn marks(&mut self) -> &[Mark] {

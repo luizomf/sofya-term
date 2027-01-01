@@ -5,6 +5,8 @@
 //! reads in place, and a plain layer shows it. Ghostty does this too.
 #![cfg(target_os = "macos")]
 
+mod turning;
+
 use std::time::Duration;
 
 use objc2::{
@@ -21,6 +23,7 @@ use objc2_io_surface::{
 };
 use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage};
 use objc2_quartz_core::{CAAction, CAAutoresizingMask, CALayer};
+pub use turning::Turning;
 use wgpu::hal::{self, api::Metal};
 
 /// Not sRGB, so that text blends in gamma space, as in macOS and in browsers.
@@ -41,6 +44,9 @@ pub struct Canvas {
     sheets: Vec<Sheet>,
     /// The GPU hasn't finished the last frame, which took too long.
     late: bool,
+    /// What turns over the canvas, which had this size then, and the layers that show it.
+    turning: ([u32; 2], Vec<Turning>),
+    turned: Vec<Retained<CALayer>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,13 +74,21 @@ impl Canvas {
         layer.setOpaque(true);
         layer.setFrame(below.bounds());
         layer.setAutoresizingMask(CAAutoresizingMask::LayerWidthSizable | CAAutoresizingMask::LayerHeightSizable);
-        // Otherwise each frame would fade into the next.
+        // Otherwise each frame would fade into the next, and what turned would fade out where it was.
         let null = NSNull::null();
         let still: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*null);
-        let keys = [ns_string!("contents"), ns_string!("bounds"), ns_string!("position")];
-        layer.setActions(Some(&NSDictionary::from_slices(&keys, &[still; 3])));
+        let keys = [ns_string!("contents"), ns_string!("bounds"), ns_string!("position"), ns_string!("sublayers")];
+        layer.setActions(Some(&NSDictionary::from_slices(&keys, &[still; 4])));
         below.addSublayer(&layer);
-        Some(Self { device: device.clone(), layer, size: [0; 2], sheets: vec![], late: false })
+        Some(Self {
+            device: device.clone(),
+            layer,
+            size: [0; 2],
+            sheets: vec![],
+            late: false,
+            turning: ([0; 2], vec![]),
+            turned: vec![],
+        })
     }
 
     /// In pixels.
@@ -118,6 +132,17 @@ impl Canvas {
             self.put();
         }
         !self.late
+    }
+
+    /// Has these turn over the frames from now on, and nothing else. Those that are the same go on as they were.
+    pub fn turn(&mut self, all: Vec<Turning>) {
+        let turning = (self.size, all);
+        if self.turning == turning {
+            return;
+        }
+        self.turned.drain(..).for_each(|layer| layer.removeFromSuperlayer());
+        self.turned = turning.1.iter().filter_map(|one| one.begin(self.size[0], &self.layer)).collect();
+        self.turning = turning;
     }
 
     fn put(&self) {

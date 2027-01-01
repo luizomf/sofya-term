@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use sofya_wire::{
     Act, Action, Activity, Button, Capture, Cell, Colors, Cursor, Details, Doing, How, Key, Layer, Line, Link, Look,
-    Matches, Notice, Part, Past, Placement, Pointer, Progress, Reply, Request, Screen, Scroll, Scrolled, Seek, Shape,
-    Size, Span, State, Status, Step, Stop, Typing, Underline, Until, pack,
+    Matches, Notice, Part, Past, Placement, Pointer, Progress, Reply, Request, Rows, Screen, Scroll, Scrolled, Seek,
+    Shape, Size, Span, Stand, State, Status, Step, Stop, Typing, Underline, Until, pack,
 };
 
 /// Don't change these bytes, or the app loses its way to the shells that run now. A new message goes in a new version,
@@ -116,6 +116,19 @@ fn what_version_11_added_keeps_its_bytes() {
         pack(&Reply::Touched(touched), &mut bytes).unwrap();
     }
     assert_eq!(bytes, include_bytes!("version11.bin"));
+}
+
+#[test]
+fn what_version_12_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    pack(&Request::Ahead, &mut bytes).unwrap();
+    let stand = Stand { age: 300, top: 70_000, moves: 2, scrolls: true };
+    let line = Line { row: 1, selected: None, overlines: vec![[0, 1]], cells: vec![Cell::default()] };
+    let rows = Rows { age: 300, first: 69_000, lines: vec![line], prompts: vec![69_001], keep: 69_000..70_000 };
+    for reply in [Reply::Stands(stand), Reply::Rows(Box::new(rows))] {
+        pack(&reply, &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version12.bin"));
 }
 
 fn requests_of_commands() -> Vec<Request> {

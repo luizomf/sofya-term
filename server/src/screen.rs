@@ -48,6 +48,11 @@ impl GridReader {
         })
     }
 
+    /// The colors that the last read went by.
+    pub fn colors(&mut self, terminal: &Terminal<'_>) -> Result<Colors> {
+        self.state.update(terminal)?.colors()
+    }
+
     /// Reads what changed since the last time, or `everything`. `cell` is the size of a cell in pixels.
     pub fn read(&mut self, terminal: &Terminal<'_>, cell: [u16; 2], everything: bool) -> Result<GridChanges> {
         let snapshot = self.state.update(terminal)?;

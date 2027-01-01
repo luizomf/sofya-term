@@ -252,7 +252,8 @@ somebody woke it meanwhile.
 brings them all back. If something runs in any of them, Sofya asks once, and says in how many. A window where something begins
 while you read the question isn't ended.
 
-A window of [another machine](#other-machines) can't be ended from here: go there, and press `Shift+Cmd+W` in its tab.
+A window of [another machine](#other-machines) can't be ended from here: go there, and press `Shift+Cmd+W` in its tab. If that machine is off,
+[close its tabs](#when-something-looks-wrong).
 
 ### The signs
 
@@ -272,12 +273,12 @@ those that have no room.
 With the status line hidden and a single tab, the three dots at the top of the app window go yellow when another window of the session needs you
 or rang.
 
-**Small, dim and still, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
+**Small and dim, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
 Those never call you, and don't move the window up in the panel. `Cmd+J` doesn't go there, and when nobody needs you, it says whether one of
 them waits for an answer. So what is large is yours. On a tab the signs of your agents go before the small ones, except that a small dot goes before a
 ring.
 
-A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
+A window at rest has none. The colors are those of your theme. The rings stand still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
 
 **Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
@@ -558,7 +559,9 @@ can do. `TERM_PROGRAM` is `sofya`.
   sense, so Sofya began with what runs, and that's the old file.
 - **To report a bug,** put what `sofya --version --verbose` prints in the [report](https://github.com/luizomf/sofya-term/issues/new/choose).
   It says which build you have and which the servers that run are, which may be older, and your system, with no path, user or machine name.
-- **To have Sofya forget the other machines,** quit it and delete `~/.local/state/sofya/machines.json`. What runs there stays.
+- **The panel still lists a machine that's gone.** It does while a tab has it. Go to one of its windows, close the tab with `Cmd+W`, or
+  `Ctrl+Cmd+W` if it has several shells, also while it's reconnecting, and do the same with its others. What runs there goes on, and `sofya --host` goes there again. Its name stays
+  in `~/.local/state/sofya/machines.json`, with those of all the others: to have them off the disk, quit Sofya and delete it.
 
 ## What Sofya keeps
 

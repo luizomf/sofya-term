@@ -26,8 +26,9 @@
 // - `hoard 3`: opens files until only three more can be opened. `hoard none` closes them all.
 // - `limit`: writes to a file how many files the app may open.
 // - `rested`: writes to a file once the app has done all that it had to do.
+// - `turning`: writes to a file where something turns in the window: for each, how far from the left and from the top.
 //
-// `composing`, `copied`, `limit` and `rested` write to a file of that name. Lines with ` then ` between them run at
+// `composing`, `copied`, `limit`, `rested` and `turning` write to a file of that name. Lines with ` then ` between them run at
 // once, as in an app that was busy meanwhile.
 //
 // What would reach the user goes to files, in the folder of the app's state:
@@ -43,6 +44,7 @@
 //   `another`.
 //
 // If there's a file `stays`, the app runs as if it was opened from the Dock, and goes on without a window.
+// If there's a file `less-motion`, its user asked the system for that.
 #import <Cocoa/Cocoa.h>
 #import <UserNotifications/UserNotifications.h>
 #import <notify.h>
@@ -288,6 +290,22 @@ static void tell_limit(void) {
     [@(limit.rlim_cur).stringValue writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 
+static void find_turning(CALayer *layer, CALayer *whole, NSMutableArray<NSString *> *found) {
+    if ([layer animationForKey:@"turn"]) {
+        CGPoint at = [layer.superlayer convertPoint:layer.position toLayer:whole];
+        if (!whole.contentsAreFlipped) at.y = whole.bounds.size.height - at.y;
+        [found addObject:[NSString stringWithFormat:@"%.0f %.0f", at.x, at.y]];
+    }
+    for (CALayer *one in layer.sublayers) find_turning(one, whole, found);
+}
+
+static void tell_turning(NSView *view) {
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    find_turning(view.layer, view.layer, found);
+    NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"turning"];
+    [[found componentsJoinedByString:@"\n"] writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
 // Chooses an item as the mouse would. The window in front is the first one meanwhile, since none here ever is.
 static NSWindow *in_front, *with_keys;
 
@@ -329,7 +347,9 @@ static BOOL type(NSString *line) {
     for (NSWindow *window in NSApp.windows) {
         NSView *view = window.contentView;
         if (!takes_keys(window)) continue;
-        if ([words[0] isEqual:@"text"]) {
+        if ([words[0] isEqual:@"turning"]) {
+            tell_turning(view);
+        } else if ([words[0] isEqual:@"text"]) {
             [(id)view insertText:[line substringFromIndex:5] replacementRange:NSMakeRange(NSNotFound, 0)];
             press(view, @"\r", @"\r", 36, 0);
         } else if ([words[0] isEqual:@"keys"]) {
@@ -427,6 +447,10 @@ __attribute__((constructor)) static void start(void) {
     NSString *badge = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"badge"];
     replace(NSDockTile.class, @selector(setBadgeLabel:), ^(NSDockTile *tile, NSString *label) {
         [label ?: @"" writeToFile:badge atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    });
+    replace(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), ^BOOL(id workspace) {
+        NSString *less = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"less-motion"];
+        return access(less.fileSystemRepresentation, F_OK) == 0;
     });
     replace(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *window, id sender) {
         NSUInteger first = [NSApp.windows indexOfObjectPassingTest:^BOOL(NSWindow *one, NSUInteger at, BOOL *stop) { return takes_keys(one); }];

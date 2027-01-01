@@ -299,6 +299,10 @@ impl Panel {
         let (Item::Window(pane) | Item::Split(pane) | Item::Session(pane)) = *cursor else { return Wish::Nothing };
         if !is_here(pane) {
             let host = group.host.as_deref().unwrap_or("another machine");
+            if row.entry.away {
+                let way_out = "end it from its tab later, or close its tabs and it leaves this list";
+                return Wish::Say(format!("there's no way to {host} now: {way_out}"));
+            }
             return Wish::Say(format!("this is on {host}: go there first, and end it from its tab"));
         }
         Wish::End(match (cursor, rows.whole(pane)) {
@@ -695,10 +699,14 @@ impl Panel {
         open.drawn = None;
     }
 
-    pub fn turn(&mut self) -> bool {
+    /// Turns the signs of agents that work, which are added to `turning`.
+    pub fn turn(&mut self, turning: &mut Vec<Mark>) {
         self.marks();
-        let Some(look) = &self.look else { return false };
-        self.open.as_mut().and_then(|open| open.drawn.as_mut()).is_some_and(|marks| look.signs.turn(marks))
+        let Some(look) = &self.look else { return };
+        let marks = self.open.as_mut().and_then(|open| open.drawn.as_mut());
+        if let Some(marks) = marks {
+            look.signs.turn(marks, &[], turning);
+        }
     }
 
     pub fn marks(&mut self) -> &[Mark] {

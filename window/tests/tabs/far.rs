@@ -722,3 +722,60 @@ fn a_tab_whose_link_was_cut_is_back_once_its_machine_has_answered() {
     assert_eq!(app.place(), machines[0].home());
     assert_eq!(links(&app, true), orders, "the machine was there all the time");
 }
+
+/// It may never come back, and then nothing of it is left to see, in a panel that is always open too.
+#[test]
+fn a_machine_that_is_off_is_out_of_sight_once_its_last_tab_is_closed() {
+    let (mut app, machines) = App::with_machines("off", &["cave"]);
+    let here = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&here], 1);
+    app.until_the_shell_answers();
+    app.pin_panel();
+    app.until_pinned(true);
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    app.type_in("--host cave");
+    app.until_tabs("a tab there", &[&here, &App::there(1, "home")]);
+    assert_eq!(app.place(), machines[0].home());
+    let known = |app: &App| fs::read_to_string(app.folder.join("machines.json")).unwrap_or_default();
+    until("its window is written down", || known(&app).contains("home"), || known(&app));
+    let heard = |app: &App| fs::read_to_string(app.folder.join("labels")).unwrap_or_default();
+    app.hear_labels();
+    app.open_again();
+    until("it has a heading in the panel", || heard(&app).lines().any(|line| line == "cave"), || heard(&app));
+    app.place();
+
+    app.hear_labels();
+    machines[0].deny(true);
+    app.until_it_says("reconnecting to cave");
+    until("it looks again", || machines[0].asked() > 0, String::new);
+    app.press("18 1", "command");
+    app.until_the_shell_answers();
+    app.call_panel();
+    app.say("keys cave");
+    app.press("13 w", "shift+command");
+    app.until_it_says("there's no way to cave now: end it from its tab later");
+    app.press("53 \u{1b}", "");
+    app.press("53 \u{1b}", "");
+    app.press("19 2", "command");
+    app.close_tab();
+    app.until_tabs("closed", &[&here]);
+    app.until_the_shell_answers();
+    app.hear_labels();
+    app.call_panel();
+    app.say("keys cave");
+    app.until_it_says("Nothing is called");
+    app.press("53 \u{1b}", "");
+    app.press("53 \u{1b}", "");
+    app.quit();
+    let asked = machines[0].asked();
+    app.hear_labels();
+    app.process = App::start(&app.folder);
+    app.until_the_shell_answers();
+    app.open_tab();
+    app.until_the_shell_answers();
+    app.until_pinned(true);
+    assert!(known(&app).contains("home"), "a tab may come back");
+    assert!(!heard(&app).contains("cave"), "{}", heard(&app));
+    assert_eq!((machines[0].asked(), links(&app, true).len()), (asked, 0), "nobody goes there again");
+}

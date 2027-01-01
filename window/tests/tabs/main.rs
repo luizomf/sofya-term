@@ -32,6 +32,7 @@ mod pages;
 mod passing;
 mod refused;
 mod respawn;
+mod rings;
 mod said;
 mod sizes;
 mod split;

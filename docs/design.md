@@ -16,8 +16,8 @@ sends keys. There is one server for each shell, it outlives its window, and no p
 
 **One emulator, in the server, and a window that only paints.** There's no terminal inside a terminal. A program that floods the
 screen makes the window skip frames, and the flood never crosses the network. What a hostile machine prints is never parsed here. The
-price: scrolling up asks the server, which you may feel on a slow link. The other way would be to send the raw output to every client, with an
-emulator in each: that scrolls at once, and takes the whole flood.
+price: scrolling up asks the server, so a tab of another machine gets some rows [before you go there](#another-machine). The other way would
+be to send the raw output to every client, with an emulator in each: that scrolls at once, and takes the whole flood.
 
 **A server for each shell.** One that crashes takes one shell with it, and an update ends none: each shell keeps the server it was
 born with. The price is a process for each window, and a list on disk that all of them have to agree on.
@@ -174,6 +174,15 @@ the other end of that `ssh` for whom the word is.
 **A machine is the one that has its number,** so that all its names are one machine. But any other may say that number. So a machine
 that Sofya knows is reached by its own way, and a new name is believed only with the key that `ssh` took from it (`far/key.rs`).
 [What that means for you](permissions.md#a-tab-of-another-machine).
+
+**It scrolls before the other machine has heard of it.** While nothing else goes on, the server sends the rows around the screen, six
+screens up and two down, one at a time (`server/src/ahead.rs`). The window shows them as soon as the wheel turns, and the server still
+decides where the screen is: each one that comes says how many of the window's moves it has behind it (`window/src/ahead.rs`). Beyond those
+rows, with a picture on the screen and with a search, it waits for the answer as before. Only rows that have scrolled away go ahead, since
+nothing changes them any more. What does, such as another size, makes all of them useless, and they come again.
+
+Its `ssh` compresses, which makes some four kilobytes of a screen's hundred. A network takes only a little at once after each pause, so a
+whole screen would need several round trips.
 
 **A page of its `localhost`** comes by `ssh -W`, one for each connection of the browser, with the port held by Sofya (`far/page.rs`). `ssh -O
 forward` would do it with one command, but that port outlives the tab, and Sofya if it crashes.

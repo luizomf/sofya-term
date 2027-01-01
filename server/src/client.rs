@@ -10,8 +10,8 @@ use std::{
 
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size, process::Pid};
 use sofya_wire::{
-    ALTERNATE, COMMANDS, DIRECT, DOING, Details, Doing, Inbox, PAST, Past, REPORTED, Reply, Request, SCROLLED, Screen,
-    Scrolled, Status, TOUCHED, Typing, UNSEEN, Until, VERSIONS, pack,
+    ALTERNATE, Act, COMMANDS, DIRECT, DOING, Details, Doing, Inbox, PAST, Past, Pointer, REPORTED, Reply, Request,
+    Rows, SCROLLED, Screen, Scrolled, Stand, Status, TOUCHED, Typing, UNSEEN, Until, VERSIONS, pack,
 };
 
 /// A picture is sent in messages of this many bytes. A message is moved in memory while it's written, so small ones
@@ -74,6 +74,14 @@ pub struct Client {
     unseen: Option<u32>,
     /// The pictures that it has: those of its last frame.
     pictures: HashSet<u64>,
+    /// It wants rows ahead of time: see `ahead.rs`.
+    ahead: bool,
+    /// How many of its requests to scroll were answered.
+    pub moves: u64,
+    /// What it was last told of where its screen is.
+    stand: Option<Stand>,
+    /// How many times it has to say `Seen` until that is about the rows that are on their way. None if none are.
+    rows: Option<u32>,
 }
 
 impl Client {
@@ -105,6 +113,10 @@ impl Client {
             version: None,
             unseen: None,
             pictures: HashSet::new(),
+            ahead: false,
+            moves: 0,
+            stand: None,
+            rows: None,
         })
     }
 
@@ -146,10 +158,51 @@ impl Client {
                 Some(_) if self.version.is_none() => {
                     return Err(io::Error::new(ErrorKind::InvalidData, "it didn't say which version it speaks"));
                 }
-                Some(Request::Seen) => self.unseen = Some(self.unseen.unwrap_or(0).saturating_sub(1)),
+                Some(Request::Seen) => self.note_seen(),
                 Some(Request::Watch) => self.watches = true,
+                Some(Request::Ahead) => self.ahead = true,
                 request => return Ok(request),
             }
+        }
+    }
+
+    /// Everything arrives in the order in which it was sent.
+    fn note_seen(&mut self) {
+        match self.rows {
+            Some(0) => self.rows = None,
+            rows => {
+                self.rows = rows.map(|before| before - 1);
+                self.unseen = Some(self.unseen.unwrap_or(0).saturating_sub(1));
+            }
+        }
+    }
+
+    /// Notes what this request is about, before it's done. Whether the window waits to hear that it was.
+    pub const fn note_move(&mut self, request: &Request) -> bool {
+        let moves = matches!(request, Request::Scroll(_) | Request::Pointer(Pointer { act: Act::Wheel(_), .. }));
+        self.moves += moves as u64;
+        moves && self.ahead
+    }
+
+    /// Whether it may get rows ahead of time now: not while others are on their way, or too many screens.
+    pub fn takes_rows(&self) -> bool {
+        self.ahead && self.stand.is_some() && self.rows.is_none() && self.ready()
+    }
+
+    pub fn give_rows(&mut self, rows: Rows) -> io::Result<()> {
+        self.rows = Some(self.unseen.unwrap_or(0));
+        self.tell(&Reply::Rows(Box::new(rows)))
+    }
+
+    pub const fn wants_rows(&self) -> bool {
+        self.ahead
+    }
+
+    /// Tells it where the next screen is, unless it knows.
+    pub fn inform_of_stand(&mut self, stand: Stand) {
+        if self.stand != Some(stand) {
+            self.stand = Some(stand);
+            let _ = self.tell(&Reply::Stands(stand));
         }
     }
 
@@ -364,5 +417,39 @@ mod tests {
         assert!(!client.ready(), "though the socket took them all");
         say(&mut client, Request::Seen);
         assert!(client.ready());
+    }
+
+    /// Or what its user types would wait for what they may never look at.
+    #[test]
+    fn rows_ahead_of_time_take_the_place_of_no_screen() {
+        let (stream, mut window) = UnixStream::pair().unwrap();
+        let mut client = Client::new(stream).unwrap();
+        let mut say = |client: &mut Client, requests: &[Request]| {
+            let mut bytes = vec![];
+            for request in requests {
+                pack(request, &mut bytes).unwrap();
+            }
+            window.write_all(&bytes).unwrap();
+            client.listen().unwrap();
+            assert_eq!(client.request().unwrap(), None);
+        };
+        say(&mut client, &[Request::Hello(*VERSIONS.end()), Request::Seen]);
+        client.attached = Some(Instant::now());
+        client.inform_of_stand(Stand::default());
+        assert!(!client.takes_rows(), "it didn't ask");
+        say(&mut client, &[Request::Ahead]);
+        client.show(Screen::default()).unwrap();
+        assert!(client.takes_rows());
+        client.give_rows(Rows::default()).unwrap();
+        assert!(!client.takes_rows(), "one at a time");
+        assert!(client.ready(), "for the second screen");
+        client.show(Screen::default()).unwrap();
+        assert!(!client.ready());
+        say(&mut client, &[Request::Seen]);
+        assert!(client.ready() && !client.takes_rows(), "that was the first screen");
+        say(&mut client, &[Request::Seen]);
+        assert!(client.takes_rows(), "and that the rows");
+        client.show(Screen::default()).unwrap();
+        assert!(!client.ready() && !client.takes_rows(), "with two screens on their way there's no room for more");
     }
 }

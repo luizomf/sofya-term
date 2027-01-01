@@ -308,7 +308,7 @@ impl Far {
         let mut slots = BTreeSet::new();
         machines.retain(|machine| (1..SLOTS).contains(&machine.slot) && slots.insert(machine.slot));
         for machine in &mut machines {
-            machine.is_used = true; // until the tabs say otherwise
+            machine.is_used = true; // until `list_only` or `keep`
         }
         let machines = Arc::new(Mutex::new(machines));
         Ok(Self {
@@ -386,6 +386,14 @@ impl Far {
     /// Takes the notifications that came since the last time.
     pub fn take_words(&self) -> Vec<(u32, String)> {
         self.machines().iter_mut().flat_map(|machine| mem::take(&mut machine.words)).collect()
+    }
+
+    /// Lists the panes of these machines and of no others. Nothing connects yet: a machine has to hear first of all
+    /// which of its panes a tab went through, and only the tabs know.
+    pub fn list_only(&self, slots: &HashSet<u32>) {
+        for machine in self.machines().iter_mut() {
+            machine.is_used &= slots.contains(&machine.slot) || machine.is_expected;
+        }
     }
 
     /// Follows these machines and no others. One that hasn't answered an order to close is followed until it does, or
@@ -724,7 +732,11 @@ fn say(to: &mut (impl io::Write + ?Sized), id: u64, order: Order) -> io::Result<
 
 /// The options of an ssh that nobody sees. A question for a password would never be answered.
 fn more() -> Vec<OsString> {
-    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"].map(Into::into).into()
+    // A screen has some hundred kilobytes, and four with this. Without it, a network takes several round trips for each,
+    // since it begins with little after every pause.
+    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", "-o", "Compression=yes"]
+        .map(Into::into)
+        .into()
 }
 
 /// The options that make an ssh use the connection with this socket, or open it.

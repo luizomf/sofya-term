@@ -516,9 +516,9 @@ impl TerminalWindow {
     }
 
     /// Sends this to the pane under the mouse, which may be another than the one in front.
-    pub(super) fn send_under(&self, request: &Request) {
+    pub(super) fn send_under(&self, request: &Request) -> bool {
         let view = self.tab().group().views.iter().find(|view| view.pane.number == self.under);
-        view.unwrap_or_else(|| self.view()).send(request);
+        view.unwrap_or_else(|| self.view()).send(request)
     }
 }
 

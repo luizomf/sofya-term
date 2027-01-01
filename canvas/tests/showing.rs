@@ -8,8 +8,10 @@ use std::{
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSNumber, ns_string};
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
-use sofya_canvas::{Canvas, Fate};
+use objc2_quartz_core::{CAAnimation, CABasicAnimation, CALayer, CAMediaTiming as _};
+use sofya_canvas::{Canvas, Fate, Turning};
 
 const SIZE: [u32; 2] = [40, 20];
 const RED: wgpu::Color = wgpu::Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
@@ -41,6 +43,8 @@ fn main() {
     assert_eq!(pixel(&shown(&view)), [0, 255, 0, 255], "until there's another to show");
     assert_eq!(canvas.show(fill(RED)), Fate::Shown);
     assert_eq!(size(&shown(&view)), [60, 30]);
+    view.setFrameSize(CGSize { width: 30.0, height: 15.0 });
+    turn(&view, &mut canvas);
 
     // While the compositor reads a sheet, nothing is painted on it.
     let reading = shown(&view);
@@ -145,11 +149,62 @@ fn clear(device: &wgpu::Device, queue: &wgpu::Queue, sheet: &wgpu::TextureView, 
     queue.submit([encoder.finish()]);
 }
 
-fn shown(view: &NSView) -> Retained<IOSurfaceRef> {
+/// A picture in the lower right corner, and where its layer is. The canvas has two pixels for each point.
+fn turn(view: &NSView, canvas: &mut Canvas) {
+    let one = Turning { at: [52, 22], side: 8, color: [9; 3], ink: vec![255; 64], takes: Duration::from_secs(1) };
+    canvas.turn(vec![one.clone()]);
+    let layer = turning(view).pop().expect("one");
+    assert_eq!(corner(&layer), [26.0, 0.0, 4.0, 4.0], "from the bottom up");
+    // SAFETY: a number is what it has.
+    let angle = |layer: &CALayer| unsafe { layer.animationForKey(ns_string!("turn")) }.map(|turn| angle(&turn));
+    assert!(angle(&layer) < Some(0.0), "clockwise");
+    let actions = self::layer(view).actions().expect("none of them an animation");
+    assert!(actions.objectForKey(ns_string!("sublayers")).is_some(), "it comes and goes at once");
+    canvas.turn(vec![one.clone()]);
+    assert_eq!(turning(view), [layer], "it goes on");
+    canvas.resize([120, 60]);
+    canvas.turn(vec![one.clone()]);
+    assert_eq!(corner(&turning(view)[0]), [13.0, 7.5, 2.0, 2.0], "with four pixels for each point");
+    canvas.resize([60, 30]);
+    canvas.turn(vec![Turning { at: [0, 0], ..one.clone() }, one.clone()]);
+    assert_eq!(turning(view).len(), 2);
+    canvas.turn(vec![]);
+    assert_eq!(turning(view), []);
+    // As the view of a window does.
+    view.layer().expect("its own").setGeometryFlipped(true);
+    canvas.turn(vec![one]);
+    let layer = turning(view).pop().expect("one");
+    assert_eq!(corner(&layer), [26.0, 11.0, 4.0, 4.0], "from the top down");
+    assert!(angle(&layer) > Some(0.0), "clockwise too");
+    view.layer().expect("its own").setGeometryFlipped(false);
+}
+
+fn corner(layer: &CALayer) -> [f64; 4] {
+    let CGRect { origin, size } = layer.frame();
+    [origin.x, origin.y, size.width, size.height]
+}
+
+fn angle(turn: &CAAnimation) -> f64 {
+    let turn = turn.downcast_ref::<CABasicAnimation>().expect("from one angle to another");
+    assert!(turn.repeatCount().is_infinite() && turn.beginTime() > 0.0, "for hours, and all of them together");
+    assert!(turn.preferredFrameRateRange().maximum <= 30.0, "each step costs");
+    turn.toValue().expect("an angle").downcast_ref::<NSNumber>().expect("a number").as_f64()
+}
+
+fn turning(view: &NSView) -> Vec<Retained<CALayer>> {
+    // SAFETY: nothing else changes the layers of this canvas.
+    unsafe { layer(view).sublayers() }.map_or_default(|layers| layers.to_vec())
+}
+
+fn layer(view: &NSView) -> Retained<CALayer> {
     // SAFETY: nothing else changes the layers of this view.
     let layers = unsafe { view.layer().expect("its own").sublayers() }.expect("the canvas's");
+    layers.objectAtIndex(0)
+}
+
+fn shown(view: &NSView) -> Retained<IOSurfaceRef> {
     // SAFETY: the contents are what a canvas gave its layer.
-    let contents = unsafe { layers.objectAtIndex(0).contents() }.expect("a frame");
+    let contents = unsafe { layer(view).contents() }.expect("a frame");
     // SAFETY: they're an `IOSurface`.
     unsafe { Retained::cast_unchecked(contents) }
 }

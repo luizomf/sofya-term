@@ -88,7 +88,7 @@ uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 > **The first download isn't out yet.** It will be on [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then,
 > [build it yourself](#build-it-yourself).
 
-**[Install the alpha](docs/install.md)** on a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland: you paste a few lines in a terminal.
+**[Install the alpha](docs/install.md)** on a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland: it's one line in a terminal, or a package.
 Anything may change from one alpha to the next. An update may ask you to end your open shells first, and its notes say when.
 
 Sofya sends nothing to anybody: no telemetry, no account, no check for updates. It only reaches other machines by your own `ssh`, and only those
