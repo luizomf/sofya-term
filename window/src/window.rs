@@ -229,7 +229,7 @@ impl TerminalWindow {
         window.set_ime_allowed(true);
         window.set_cursor(CursorIcon::Text);
         let (tell, id) = (teller(proxy), window.id());
-        let mut chrome = Chrome::new(Arc::clone(&window), move |pieces| tell(AppEvent::Dropped(id, pieces)));
+        let mut chrome = Chrome::new(Arc::clone(&window), move |pieces, at| tell(AppEvent::Dropped(id, pieces, at)));
         if saved.other_bar {
             chrome.toggle_bar(); // before anything depends on the size of the inside
         }
@@ -927,6 +927,14 @@ impl TerminalWindow {
     }
 
     /// Gives what was dropped on the window to whatever has the keyboard.
+    /// Gives the keyboard to the shell that something was dropped on, as a click does.
+    pub fn go_to_drop(&mut self, at: [f64; 2]) {
+        let at = at.map(|at| at * f64::from(scale(&self.window)));
+        if let Some(pane) = self.layout.under(at).filter(|_| !self.panel.is_typing()) {
+            self.move_to(pane, true);
+        }
+    }
+
     pub fn take_dropped(&mut self, pieces: Vec<Piece>) {
         self.acted = Instant::now();
         if pieces.is_empty() {

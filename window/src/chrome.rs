@@ -149,8 +149,8 @@ impl Chrome {
         system::attributes(attributes).with_theme(Some(shade()))
     }
 
-    /// `take_drop` gets what is dropped into the window.
-    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>) + Send + 'static) -> Self {
+    /// `take_drop` gets what is dropped into the window, and where: in points, from the corner at the top left.
+    pub fn new(window: Arc<Window>, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) -> Self {
         system::dress_new(&window, take_drop);
         Self {
             window,

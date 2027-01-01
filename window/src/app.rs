@@ -919,7 +919,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let _ = pane.parse().map(|pane| self.show(events, pane, from.map(|from| self.tab_for(pane, from))));
                 self.settle(events, Ok(()));
             }
-            AppEvent::Dropped(id, pieces) => {
+            AppEvent::Dropped(id, pieces, at) => {
                 if let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) {
                     window.take_dropped(pieces);
                 }

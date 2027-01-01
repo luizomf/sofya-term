@@ -52,7 +52,9 @@ impl ApplicationHandler for App {
         press(&view, ns_string!("b"), 11);
         press(&view, ns_string!("\r"), 36);
         let dropped = Rc::clone(&self.dropped);
-        assert!(sofya_insert::take_drops(&view, move |pieces| dropped.borrow_mut().push(sofya_insert::typed(&pieces))));
+        assert!(sofya_insert::take_drops(&view, move |pieces, _| dropped
+            .borrow_mut()
+            .push(sofya_insert::typed(&pieces))));
         drop_all(&view);
         self.window = Some(window);
         self.end = Some(Instant::now() + Duration::from_millis(300));
@@ -103,6 +105,12 @@ define_class!(
         #[unsafe(method_id(draggingPasteboard))]
         fn pasteboard(&self) -> Retained<NSPasteboard> {
             self.ivars().clone()
+        }
+
+        /// From the left and from the bottom, as in any window.
+        #[unsafe(method(draggingLocation))]
+        fn place(&self) -> NSPoint {
+            NSPoint::new(30.0, 0.0)
         }
     }
 );

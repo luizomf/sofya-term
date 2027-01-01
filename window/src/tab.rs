@@ -59,8 +59,8 @@ pub enum AppEvent {
     Missing(u32, Missing),
     /// Whether the user wants Sofya installed at the end of these hops.
     Answered(Vec<Hop>, bool),
-    /// The user dragged these into the window.
-    Dropped(WindowId, Vec<Piece>),
+    /// The user dragged these into the window, to this place in points.
+    Dropped(WindowId, Vec<Piece>, [f64; 2]),
     /// What another program had copied or selected, for this place in the window, when it took its time.
     Fetched(WindowId, Asked, Use, Fetched),
     /// The transfer with this number is over: the paths on the other machine, or why it failed.

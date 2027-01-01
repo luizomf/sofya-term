@@ -13,7 +13,7 @@
 // - `copy ls`: puts this into the clipboard, with `\n` for a line break. The app has a clipboard of its own here.
 // - `copy-file /a b.png`: the same for a file, as the Finder does it. `copy-picture /a.png` takes only what is in it.
 // - `copied`: writes the text of the clipboard to a file.
-// - `drop /a b.png`: drags this file into the window.
+// - `drop /a b.png`: drags this file into the window. `drop-at 700 300 /a b.png` says where, as `click` does.
 // - `size 700 640`: the new width and height of the window.
 // - `focus` and `blur`: the window gets the keyboard, or another app does. Nothing else tells it that here.
 // - `answer 7`: a click on the notification of the pane 7.
@@ -141,6 +141,7 @@ static void put_file(NSPasteboard *board, NSString *path) {
 // The part of a drag that the app asks about.
 @interface Drag : NSObject
 @property NSPasteboard *draggingPasteboard;
+@property NSPoint draggingLocation;
 @end
 @implementation Drag
 @end
@@ -310,10 +311,14 @@ static BOOL type(NSString *line) {
         } else if ([words[0] isEqual:@"copy-picture"]) {
             [clipboard() clearContents];
             [clipboard() setData:[NSData dataWithContentsOfFile:[line substringFromIndex:13]] forType:NSPasteboardTypePNG];
-        } else if ([words[0] isEqual:@"drop"]) {
+        } else if ([words[0] hasPrefix:@"drop"]) {
+            BOOL has_place = [words[0] isEqual:@"drop-at"];
+            NSPoint at = has_place ? NSMakePoint(words[1].doubleValue, words[2].doubleValue) : NSZeroPoint;
+            NSArray<NSString *> *file = [words subarrayWithRange:NSMakeRange(has_place ? 3 : 1, words.count - (has_place ? 3 : 1))];
             Drag *drag = [Drag new];
             drag.draggingPasteboard = board(@"dragged");
-            put_file(drag.draggingPasteboard, [line substringFromIndex:5]);
+            drag.draggingLocation = [view convertPoint:at toView:nil];
+            put_file(drag.draggingPasteboard, [file componentsJoinedByString:@" "]);
             [(id)view performDragOperation:(id)drag];
         } else if ([words[0] isEqual:@"focus"]) {
             [window.delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window]];

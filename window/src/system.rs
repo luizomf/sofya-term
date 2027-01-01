@@ -53,7 +53,7 @@ pub fn attributes(attributes: WindowAttributes) -> WindowAttributes {
         .with_accepts_first_mouse(false)
 }
 
-pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>) + Send + 'static) {
+pub fn dress_new(window: &Window, take_drop: impl Fn(Vec<Piece>, [f64; 2]) + Send + 'static) {
     let Some(native) = native(window) else { return };
     native.setBackgroundColor(Some(&background()));
     // Otherwise the system would still drag the window by where the bar was, which is now the first rows of text.
