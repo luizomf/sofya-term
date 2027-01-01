@@ -40,7 +40,7 @@ impl Garden {
         let (folder, list) = (self.home.folder.clone().into_os_string(), &self.home.list);
         let name = |name: &str| OsString::from(name);
         let environment = [
-            (name("SHELL"), name("/bin/sh")),
+            (name("SHELL"), name("/bin/bash")), // in some places sh is a program that Sofya doesn't know
             (name("HOME"), folder.clone()),
             (name("HISTFILE"), name("/dev/null")),
             (name("SOFYA_STATE_DIR"), folder),

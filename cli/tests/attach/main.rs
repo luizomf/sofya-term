@@ -89,10 +89,14 @@ impl Home {
     }
 
     fn start(&self, server: &Path, pane: &Pane, command: &[&str]) {
+        self.start_in("/bin/sh", server, pane, command);
+    }
+
+    fn start_in(&self, shell: &str, server: &Path, pane: &Pane, command: &[&str]) {
         let path = env::var_os("PATH").unwrap_or_default();
         let variables = [
             ("HOME", self.folder.as_os_str()),
-            ("SHELL", "/bin/sh".as_ref()),
+            ("SHELL", shell.as_ref()),
             ("PATH", path.as_os_str()),
             ("LANG", LANG.as_ref()),
             ("HISTFILE", "/dev/null".as_ref()), // a history would be written while the folder is being removed

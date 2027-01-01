@@ -113,11 +113,16 @@ fn one_that_sleeps_with_no_other_awake_says_how_it_wakes() {
     assert!(outer.words().contains(&format!("[a:1 sleeps. sofya attach -t %{pane} wakes it]")), "{}", outer.text());
 }
 
+/// In some places sh is a program that Sofya doesn't know, and that never ends by itself.
+fn begin(home: &Home, pane: &Pane) {
+    home.start_in("/bin/bash", &server(), pane, &[]);
+}
+
 /// Opens a shell that nobody gave a name to, as a new tab does.
 fn open_plain(home: &Home, name: &str) -> u32 {
     let pane = Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
     let pane = home.list.add(|_| Ok::<_, std::io::Error>(pane.clone())).unwrap();
-    home.start(&server(), &pane, &[]);
+    begin(home, &pane);
     pane.number
 }
 
@@ -167,7 +172,7 @@ fn closing_a_split_window_ends_all_its_shells_or_none() {
         let first = open_plain(&home, name);
         let spot = Spot { of: first, whole: false, side: Side::Right, share: 0.5 };
         let second = home.list.split(spot, |_| Pane::default()).unwrap().unwrap();
-        home.start(&server(), &second, &[]);
+        begin(&home, &second);
         let mut outer = home.attach(&format!("%{first}"), SIZE);
         outer.see("$");
         outer.say(b"\x02\x1b[C");
