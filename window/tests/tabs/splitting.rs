@@ -400,10 +400,13 @@ fn a_tab_whose_session_was_emptied_goes_back_to_its_terminal_or_goes() {
     assert_eq!(app.tabs().len(), 2);
     app.until_awake("and nothing ended", &[1, 2, 3, 4, 5]);
 
-    app.run(&["new", "-d", "-s", "far", "cat"]);
-    app.run(&["join-pane", "-d", "-h", "-s", "%4", "-t", "far"]);
+    app.list.alone(4).unwrap().unwrap();
+    app.list.change(|panes| panes.iter_mut().for_each(|pane| pane.kept = false)).unwrap(); // as if it was carried
+    thread::sleep(Duration::from_millis(500)); // the app hears of it, and nothing of that shows
     app.press("13 w", "command");
-    app.until_awake("what went on from there isn't of that tab any more", &[2, 3, 4, 5, 6]);
+    app.until_awake("its tab is closed", &[2, 3, 4, 5]);
+    thread::sleep(Duration::from_millis(500)); // for what must not come
+    app.until_awake("what went on from there isn't of that tab any more", &[2, 3, 4, 5]);
 }
 
 /// The two may be in different windows of the app.
