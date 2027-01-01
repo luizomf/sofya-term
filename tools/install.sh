@@ -7,7 +7,7 @@ set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin # another tar could break the signature of the app
 
 # The certificate that every release for a Mac is signed with. This is the one place that says which: tools/sign.sh reads it here.
-root=
+root=577073cf4e5affa2429741c3421df2624b239dad
 
 repository=https://github.com/luizomf/sofya-term
 from=${SOFYA_FROM:-$repository/releases/latest/download}
