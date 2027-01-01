@@ -187,7 +187,8 @@ before by the same `ssh`.
 ## What another machine copies
 
 A program there may [put text in your clipboard](using.md#what-you-copy-in-a-tab-of-another-machine) while its tab is the one that shows, as
-any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell.
+any program in a terminal may, and nothing tells you. It never hears what was there. Look at what you paste into a shell. A program
+of this computer copies whether its tab shows or not, and an `ssh` that is no tab of another machine is one of those.
 
 **Sofya asks before a paste of many lines only where the program in front can't tell a paste from typing.** A program says that it can by a
 code (`ESC [ ? 2004 h`), which any output can have too, and it stays said for the next program. After a `cat` of a bad file, or an `ssh` that

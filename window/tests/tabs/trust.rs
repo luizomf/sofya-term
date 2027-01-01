@@ -94,6 +94,42 @@ impl App {
     }
 }
 
+/// Its user copied there once, with nothing selected. The machine keeps its answer until they're in another tab, where
+/// they may have copied a command to paste.
+#[test]
+fn a_machine_that_kept_its_answer_to_a_copy_puts_nothing_in_the_clipboard_of_a_tab_that_does_not_show() {
+    let (mut app, machines, here, _) = begin("kept-copy", &["cave"]);
+    let there = &machines[0];
+    there.say_only(&[], &[]);
+    let state = there.state();
+    for (file, reply) in [("no-link", Reply::Link(None)), ("copy", Reply::Clipboard("theirs".into()))] {
+        let mut message = vec![];
+        pack(&reply, &mut message).unwrap();
+        fs::write(state.join(file), message).unwrap();
+    }
+    // It ends each wait of the window by saying that no link is there, and copies once the file `go` is there.
+    there.take_over(&format!(
+        "case \"$*\" in 'relay --orders') cat {0}/list; exec cat > /dev/null;; esac\ncat {0}/window\n\
+         while if [ -e {0}/go ]; then cat {0}/copy && : > {0}/sent; else cat {0}/no-link; fi; do sleep 0.3; done",
+        state.display()
+    ));
+    app.say("copy mine");
+    app.type_in("--host cave");
+    until("a tab there", || app.tabs().len() == 2, || format!("{:?}", app.tabs()));
+    until("which shows it", || app.shown() == Some(far(1, 1)), || format!("{:?}", app.shown()));
+    thread::sleep(Duration::from_secs(1));
+    app.press("8 c", "command");
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(app.copied(), "mine", "nothing was selected there, and nothing came");
+    app.press("18 1", "command");
+    app.until("the tab of here", &[&here, &App::there(1, "home")], 1);
+    app.until_the_shell_answers();
+    fs::write(state.join("go"), "").unwrap();
+    until("it sent its copy", || state.join("sent").exists(), String::new);
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.copied(), "mine", "its user is in a tab of this machine");
+}
+
 /// An ssh that was only used to log in is a program like any other, and the machine at its end has no say over the tab.
 /// It does once its user types the name here, and from then on that machine is trusted.
 #[test]

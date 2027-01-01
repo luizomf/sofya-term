@@ -854,7 +854,9 @@ impl TerminalWindow {
             // When this window didn't ask for the text, a program copied it.
             News::Copied(text) => {
                 let asked = view.owes_selected.take();
-                if (asked.is_none() || output::waits(asked, shows)) && !system::copy(&text) {
+                // Another machine may keep its answer to a copy until its user is elsewhere.
+                let may = shows || view.host().is_none();
+                if may && (asked.is_none() || output::waits(asked, shows)) && !system::copy(&text) {
                     eprintln!("the clipboard didn't take what was copied");
                 }
             }

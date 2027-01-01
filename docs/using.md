@@ -426,7 +426,8 @@ In an `ssh` where you didn't type `sofya`, a file is only its path here.
 
 ### What you copy in a tab of another machine
 
-What you select there, and what a program there copies through the terminal (OSC 52), is in the clipboard of the machine where you sit.
+What you select there, and what a program there copies through the terminal (OSC 52) while its tab is the one that shows, is in the
+clipboard of the machine where you sit.
 Claude Code's `/copy` does that, and tmux unless its `set-clipboard` is `off`. `pbcopy` and `wl-copy` don't: they use the clipboard of the machine where they run. For a file, at a
 prompt there:
 
