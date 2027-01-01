@@ -6,7 +6,7 @@ use std::{
 };
 
 use sofya_cli::Hop;
-use sofya_panes::{Pane, Windows};
+use sofya_panes::{Former, Pane, Windows};
 use winit::window::WindowId;
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     notice::Room,
     panel::Found,
     quit::{Ending, Fate},
-    saved::{SavedTab, Spot},
+    saved::{ClosedSplit, SavedTab, Spot},
     shells::{Listed, Shells},
     still::Target,
     system::Piece,
@@ -163,6 +163,14 @@ impl Tab {
         self.before.iter().map(|spot| spot.pane).chain(plain).chain(self.through.iter().copied())
     }
 
+    /// The panes of what its user left for a prompt, as one leaves a tmux: those of a plain terminal, or the one that
+    /// was in front.
+    pub fn left(&self) -> impl Iterator<Item = u32> {
+        let left = self.before.as_ref().filter(|spot| spot.left);
+        let beside = left.filter(|spot| spot.plain).map_or_default(|_| self.beside.clone());
+        left.map(|spot| spot.pane).into_iter().chain(beside)
+    }
+
     /// Follows the plain terminal behind it, which other programs may split or end in part. There's only one.
     fn follow_behind(&mut self, windows: &Windows<'_>) {
         let before = self.before.as_mut().filter(|spot| spot.plain).map(|spot| &mut spot.pane);
@@ -243,12 +251,24 @@ impl Tab {
         SavedTab { before, shell: self.shell, behind, through, folder, others, zoomed, ..(&view.pane).into() }
     }
 
-    /// What to save of a tab that is closed, with the current folder of its shell.
+    /// What to save of a tab that is closed, with the current folder of its shell, or of each if it's split.
     pub fn closed(&self, list: &Shells) -> SavedTab {
         let saved = self.saved();
-        let now =
-            saved.folder.as_ref().and_then(|_| list.folder_of(&self.view().pane)?.to_str().map(ToOwned::to_owned));
-        SavedTab { folder: now.or(saved.folder), ..saved }
+        let folder = saved.folder.map(|last| folder_of(self.view(), list).unwrap_or(last));
+        let split = folder.is_some() && self.group().is_split();
+        let former = split.then(|| {
+            let folders = self.views().filter_map(|view| Some((view.pane.number, folder_of(view, list)?)));
+            Former { shape: self.group().shape().clone(), folders: folders.collect() }
+        });
+        SavedTab { folder, former, ..saved }
+    }
+
+    /// What brings back the shell with the keyboard, when that is closed out of a split window. None if it's alone.
+    pub fn closed_split(&self, list: &Shells) -> Option<(SavedTab, ClosedSplit)> {
+        let view = self.view();
+        let spot = self.group().shape().spot_of(view.pane.number)?;
+        let split = ClosedSplit { spot, folder: folder_of(view, list) };
+        Some(((&view.pane).into(), split))
     }
 
     /// Follows the list. `is_there` tells of a pane that isn't in it, since only one that is surely gone is a reason to
@@ -374,6 +394,11 @@ impl Tab {
             ..Target::default()
         }
     }
+}
+
+/// The folder of a shell as it is now, or as it was last said to be.
+fn folder_of(view: &View, list: &Shells) -> Option<String> {
+    list.folder_of(&view.pane).or_else(|| view.folder())?.to_str().map(ToOwned::to_owned)
 }
 
 /// What can be read of a title, in one line and in the order it was written. A program may write anything there, even

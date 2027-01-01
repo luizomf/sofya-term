@@ -112,3 +112,73 @@ fn one_that_sleeps_with_no_other_awake_says_how_it_wakes() {
     outer.check_clean("sleep");
     assert!(outer.words().contains(&format!("[a:1 sleeps. sofya attach -t %{pane} wakes it]")), "{}", outer.text());
 }
+
+/// Opens a shell that nobody gave a name to, as a new tab does.
+fn open_plain(home: &Home, name: &str) -> u32 {
+    let pane = Pane { session: name.into(), automatic: Some(name.into()), ..Pane::default() };
+    let pane = home.list.add(|_| Ok::<_, std::io::Error>(pane.clone())).unwrap();
+    home.start(&server(), &pane, &[]);
+    pane.number
+}
+
+/// It was only kept because this was there. One that somebody else wanted before goes on.
+#[test]
+fn closing_it_ends_a_shell_that_waits_and_that_nobody_gave_a_name_to() {
+    let home = Home::new("close");
+    let close = |pane: u32, prepare: &dyn Fn(&mut Outer)| {
+        let mut outer = home.attach(&format!("%{pane}"), SIZE);
+        outer.see("$");
+        prepare(&mut outer);
+        outer.say(b"\x02X");
+        assert_eq!(outer.end(), Some(0));
+        outer.check_clean("closing");
+        outer.words()
+    };
+    let is_there = |pane: u32| home.list.read().unwrap().iter().any(|one| one.number == pane);
+
+    let pane = open_plain(&home, "plain");
+    let said = close(pane, &|_| ());
+    assert!(said.contains("[plain:1 ended]"), "{said}");
+    assert!(!is_there(pane));
+
+    let busy = open_plain(&home, "busy");
+    let said = close(busy, &|outer| {
+        outer.say(b"printf 'on%s' it; cat\r");
+        outer.see("onit");
+    });
+    assert!(said.contains("[busy:1 goes on."), "{said}");
+    let is_kept = |pane: u32| home.list.read().unwrap().iter().any(|one| one.number == pane && one.kept);
+    assert!(home.list.is_awake(busy) && is_kept(busy));
+
+    let wanted = open_plain(&home, "wanted");
+    let pane = home.list.read().unwrap().into_iter().find(|pane| pane.number == wanted).unwrap();
+    home.list.keep(&pane).unwrap();
+    assert!(close(wanted, &|_| ()).contains("[wanted:1 goes on."));
+
+    let named = home.open("named", &[]);
+    assert!(close(named, &|_| ()).contains("[named:1 goes on."));
+}
+
+/// All of it, or nothing: one shell alone isn't the window that its user had.
+#[test]
+fn closing_a_split_window_ends_all_its_shells_or_none() {
+    let home = Home::new("close-all");
+    for (name, is_busy) in [("busy", true), ("idle", false)] {
+        let first = open_plain(&home, name);
+        let spot = Spot { of: first, whole: false, side: Side::Right, share: 0.5 };
+        let second = home.list.split(spot, |_| Pane::default()).unwrap().unwrap();
+        home.start(&server(), &second, &[]);
+        let mut outer = home.attach(&format!("%{first}"), SIZE);
+        outer.see("$");
+        outer.say(b"\x02\x1b[C");
+        outer.see("2 of 2]");
+        if is_busy {
+            outer.say(b"printf 'on%s' it; cat\r");
+            outer.see("onit");
+        }
+        outer.say(b"\x02X");
+        assert_eq!(outer.end(), Some(0));
+        let panes = home.list.read().unwrap();
+        assert_eq!(panes.iter().filter(|pane| pane.session == name).count(), if is_busy { 2 } else { 0 }, "{name}");
+    }
+}

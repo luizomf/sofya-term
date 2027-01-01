@@ -54,6 +54,18 @@ impl From<Vec<Pane>> for Listed {
     }
 }
 
+/// See `Shells::split_off`.
+pub struct SplitOff {
+    pane: u32,
+    all: Arc<Mutex<HashSet<u32>>>,
+}
+
+impl Drop for SplitOff {
+    fn drop(&mut self) {
+        lock(&self.all).remove(&self.pane);
+    }
+}
+
 #[derive(Clone)]
 pub struct Shells {
     here: List,
@@ -62,6 +74,9 @@ pub struct Shells {
     /// The last status of each shell of this machine that is followed.
     said: Arc<Mutex<HashMap<u32, Status>>>,
     visits: Arc<Mutex<Visits>>,
+    /// The panes of this machine that are being closed out of a split window. They end, or go on as a window of their
+    /// own, and show nowhere until that's known.
+    split_off: Arc<Mutex<HashSet<u32>>>,
     /// When somebody last went to a pane in this app, on any machine, in milliseconds since 1970.
     visited: Arc<AtomicU64>,
 }
@@ -72,7 +87,14 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl From<List> for Shells {
     fn from(here: List) -> Self {
-        Self { here, far: None, said: Arc::default(), visits: Arc::default(), visited: Arc::default() }
+        Self {
+            here,
+            far: None,
+            said: Arc::default(),
+            visits: Arc::default(),
+            split_off: Arc::default(),
+            visited: Arc::default(),
+        }
     }
 }
 
@@ -194,6 +216,9 @@ impl Shells {
         let visits = lock(&self.visits).clone(); // first, or they may be written to the list in between
         let mut panes = self.here.read()?;
         visits.tell(&mut panes);
+        let split_off = lock(&self.split_off);
+        panes.retain(|pane| !split_off.contains(&pane.number));
+        drop(split_off);
         Ok(panes)
     }
 
@@ -202,6 +227,9 @@ impl Shells {
         let visits = lock(&self.visits).clone(); // first, as in `read_here`
         let (mut panes, mut splits) = self.here.read_windows()?;
         visits.tell(&mut panes);
+        let split_off = lock(&self.split_off);
+        panes.retain(|pane| !split_off.contains(&pane.number));
+        drop(split_off);
         panes.extend(self.far.iter().flat_map(Far::panes));
         self.far.iter().for_each(|far| far.take_splits(&mut splits));
         Ok(Listed { panes, splits })
@@ -222,7 +250,23 @@ impl Shells {
     /// Whether a pane that wasn't in the list has ended: see `List::is_gone`. For another machine, only what it said
     /// last is known.
     pub fn is_gone(&self, pane: u32) -> bool {
-        machine_of(pane).is_some() || self.here.is_gone(pane)
+        machine_of(pane).is_some() || lock(&self.split_off).contains(&pane) || self.here.is_gone(pane)
+    }
+
+    /// Hides a pane of this machine that is being closed out of a split window, until the result is dropped.
+    pub fn split_off(&self, pane: u32) -> SplitOff {
+        lock(&self.split_off).insert(pane);
+        SplitOff { pane, all: Arc::clone(&self.split_off) }
+    }
+
+    /// Closes a pane of a split window on another machine.
+    pub fn close_split_there(&self, pane: u32) -> Outcome<()> {
+        self.far()?.close_split(pane).map(drop)
+    }
+
+    /// See `List::close_window`. Another machine does it by itself.
+    pub fn close_window_there(&self, pane: u32, asleep_too: bool) -> Outcome<()> {
+        self.ask(pane, |pane| Order::CloseWindow(pane, asleep_too)).map(drop)
     }
 
     pub fn is_there(&self, pane: u32) -> bool {

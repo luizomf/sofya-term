@@ -37,16 +37,19 @@ else is different there. Sofya needs Wayland there, and doesn't run on X11.
 | --- | --- |
 | close a tab (`Cmd+W`) or an app window (`Option+Cmd+W`) | what runs goes on, out of sight |
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
+| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt, and otherwise goes on as a window of its own, the last in the row |
+| close the tab with all of them (`Ctrl+Cmd+W`, or `Ctrl+B` `X`) | as for any tab. They end together, or all go on |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
-| type `exit`, or press `Shift+Cmd+W` or `Ctrl+B` `&` | it ends and leaves the list, for good |
+| type `exit`, or press `Shift+Cmd+W` | it ends and leaves the list, for good |
+| end the window (`Ctrl+B` `&`) | the same, for all the shells in it |
 | [end a window from the panel](#end-a-window-from-the-panel) | it ends, and leaves the list when you leave the panel. Until then you can have it back |
 | quit (`Cmd+Q`), with every window in a tab and nothing running | it ends, and every window sleeps |
 | quit with something running, or a window without a tab | Sofya asks. Enter leaves all of them running |
 | nothing, and the app crashes | it goes on. The shells don't live in the app |
 | restart the computer | everything that ran ends. Your tabs and windows come back asleep |
 
-**Closed something by accident?** `Shift+Cmd+T` brings back the last tab or app window that was closed, and pressed again, the
-one before. `Cmd+P` lists everything that still runs, with a tab or without one.
+**Closed something by accident?** `Shift+Cmd+T` brings back the last tab, shell or app window that was closed, in its place, and
+pressed again, the one before. `Cmd+P` lists everything that still runs, with a tab or without one.
 
 **Closing a tab never ends what runs in it.** Only a tab that is a plain shell, waiting at its prompt with nothing in the
 background, ends when you close it. Give it a name or a second window and it stays. When Sofya can't tell what a shell is
@@ -93,6 +96,7 @@ other key.
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
 | move the window along the row | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
 | put the window to sleep | `Ctrl+B` `x` | `sofya sleep-window` |
+| close the tab, with all that shows in it | `Ctrl+B` `X` | |
 | end the window | `exit`, `Ctrl+B` `&` | `sofya kill-window` |
 | give it a new shell in the same place | | `sofya respawn-window` |
 
@@ -233,7 +237,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | --- | --- | --- |
 | **Tabs** | | |
 | new tab, new app window | `Cmd+T`, `Cmd+N` | `Ctrl+Shift+T`, `Ctrl+Shift+N` |
-| close the tab; what runs goes on | `Cmd+W` | `Ctrl+Shift+W` |
+| close the tab, or one shell of several in it; what runs goes on | `Cmd+W` | `Ctrl+Shift+W` |
+| close the tab with all its shells | `Ctrl+Cmd+W`, `Ctrl+B` `X` | `Ctrl+B` `X` |
 | close the app window; what runs goes on | `Option+Cmd+W` | as your desktop does (`Alt+F4`) |
 | bring back what was closed | `Shift+Cmd+T` | `Ctrl+Shift+Alt+T` |
 | end the shell, or in the panel [the window that is lit](#end-a-window-from-the-panel) | `Shift+Cmd+W` | `Ctrl+Shift+Alt+W` |
@@ -307,6 +312,7 @@ The window fills that terminal, with no row of windows. `Ctrl+B` `d` leaves it, 
 | `L` | the last awake session |
 | `<`, `>` | move the window along its session |
 | `x`, `&` | put it to sleep, end it. `y` says yes |
+| `X` | leave, and close it as a tab: it ends if it only waits at a prompt, unless it has a name or a command used it before |
 | `PageUp` | look at what scrolled away. `q`, `Esc` or typing goes back to the end |
 | `Ctrl+B` | send one to the program |
 | `?` | these keys |

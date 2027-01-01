@@ -88,15 +88,15 @@ impl List {
     /// other goes on as a window of its own, the last of the session. `app` is who closes it, by the name that it has in
     /// `note_tabs`: if another one has that session in a tab, the shell goes on too. True if it ended.
     ///
-    /// One that shows alone by now stays as it is.
+    /// One that shows alone by now stays as it is. Whoever can't wait for a shell that may end soon `gives_up`.
     ///
     ///  # Errors
     ///  When the list can't be read or changed. Then the shell is still where it was.
-    pub fn close_split(&self, number: u32, app: &str) -> io::Result<bool> {
+    pub fn close_split(&self, number: u32, app: &str, gives_up: impl Fn() -> bool) -> io::Result<bool> {
         let may = |list: &Self, number| list.may_end_split(number, app);
         let mut leaving = [Leaving { number, had_shell: false }];
         // Whatever can't be found out is no reason to end it, nor to leave it where its user doesn't want it.
-        if self.wait_until_ready(&mut leaving, false, may, || false).unwrap_or_default()
+        if self.wait_until_ready(&mut leaving, false, may, gives_up).unwrap_or_default()
             && self.end_if(number, may).unwrap_or_default()
         {
             return Ok(true);

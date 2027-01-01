@@ -13,7 +13,7 @@
 //! pane is a window by itself. See `List::set_splits_aside`.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{self, ErrorKind},
     path::PathBuf,
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    Damage, List,
+    Damage, List, Pane,
     list::{is_of_this_file, replace},
 };
 
@@ -57,7 +57,8 @@ pub struct Spot {
 }
 
 /// What a window shows: one pane, or two parts with a line between them.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value", into = "Value")]
 pub enum Shape {
     One(u32),
     Two(Box<Two>),
@@ -75,7 +76,80 @@ pub struct Two {
     rest: Map<String, Value>,
 }
 
+impl TryFrom<Value> for Shape {
+    type Error = String;
+
+    fn try_from(value: Value) -> Result<Self, String> {
+        Self::read(value, 0)
+    }
+}
+
+impl From<Shape> for Value {
+    fn from(shape: Shape) -> Self {
+        shape.write()
+    }
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self::One(0)
+    }
+}
+
+/// A split window that is gone, for somebody who wants it again as it was.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Former {
+    pub shape: Shape,
+    /// The folder of each shell, by the number that it had.
+    pub folders: BTreeMap<u32, String>,
+}
+
 impl Shape {
+    /// Where to put this pane back once it's gone: beside what shares a line with it now. If that is several panes, and
+    /// not all the others, then beside the closest one. None if it's alone, or isn't here.
+    #[must_use]
+    pub fn spot_of(&self, number: u32) -> Option<Spot> {
+        self.spot_in(number, true)
+    }
+
+    fn spot_in(&self, number: u32, is_all: bool) -> Option<Spot> {
+        let Self::Two(two) = self else { return None };
+        let is_it = |part: &Self| matches!(part, Self::One(one) if *one == number);
+        let (beside, side, share) = match (is_it(&two.first), is_it(&two.second)) {
+            (true, _) => (&two.second, if two.down { Side::Up } else { Side::Left }, two.share),
+            (_, true) => (&two.first, if two.down { Side::Down } else { Side::Right }, 1.0 - two.share),
+            _ => return two.first.spot_in(number, false).or_else(|| two.second.spot_in(number, false)),
+        };
+        Some(Spot { of: beside.nearest(side), whole: is_all && matches!(beside, Self::Two(_)), side, share })
+    }
+
+    /// The pane of these that is the closest to whatever is at this side of them.
+    fn nearest(&self, side: Side) -> u32 {
+        match self {
+            Self::One(number) => *number,
+            Self::Two(two) => {
+                let is_along = two.down == matches!(side, Side::Up | Side::Down);
+                let is_second = is_along && matches!(side, Side::Right | Side::Down);
+                if is_second { two.second.nearest(side) } else { two.first.nearest(side) }
+            }
+        }
+    }
+
+    /// How this grows out of one of its panes: each of the others, and its place beside one that is there by then.
+    fn growth(&self, of: u32) -> Vec<(u32, Spot)> {
+        let Self::Two(two) = self else { return vec![] };
+        let (other, side, share) = if two.first.has(of) {
+            (&two.second, if two.down { Side::Down } else { Side::Right }, 1.0 - two.share)
+        } else {
+            (&two.first, if two.down { Side::Up } else { Side::Left }, two.share)
+        };
+        let new = other.nearest(Side::Left);
+        let begins = vec![(new, Spot { of, whole: false, side, share })];
+        let inside = |part: &Self| part.growth(if part.has(of) { of } else { new });
+        [begins, inside(&two.first), inside(&two.second)].concat()
+    }
+
     /// The panes, from the first to the last: at the left before the right, and above before below.
     #[must_use]
     pub fn panes(&self) -> Vec<u32> {
@@ -326,6 +400,30 @@ impl Splits {
 }
 
 impl List {
+    /// Puts beside this pane what showed with it before, when it was `old` and all of that window ended. `make` gets
+    /// the folder that each had. Returns the old and the new number of each. If one can't be added, the others stay.
+    ///
+    ///  # Errors
+    ///  When the list can't be read or changed, or that one can't be split.
+    pub fn regrow(
+        &self,
+        number: u32,
+        old: u32,
+        former: &Former,
+        make: impl Fn(Option<&str>) -> Pane,
+    ) -> io::Result<Vec<(u32, u32)>> {
+        let mut new = HashMap::from([(old, number)]);
+        let mut begun = vec![];
+        for (one, spot) in if former.shape.has(old) { former.shape.growth(old) } else { vec![] } {
+            let of = new.get(&spot.of).copied().unwrap_or(number);
+            let pane = self.split(Spot { of, ..spot }, |_| make(former.folders.get(&one).map(String::as_str)))?;
+            let pane = pane.map_err(io::Error::other)?.number;
+            new.insert(one, pane);
+            begun.push((one, pane));
+        }
+        Ok(begun)
+    }
+
     fn splits_file(&self) -> PathBuf {
         self.folder().join(FILE)
     }
@@ -412,6 +510,51 @@ mod tests {
             assert!(read(text).is_err(), "{text:.99}");
         }
         assert_eq!(read(&with(&deep(DEEPEST))).unwrap().shapes().next().unwrap().panes().len(), DEEPEST + 1);
+    }
+
+    fn shape(text: &str) -> Shape {
+        serde_json::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn a_pane_goes_back_to_where_it_was() {
+        for (before, pane, is_same) in [
+            (r#"{"across":0.3,"first":1,"second":2}"#, 1, true),
+            (r#"{"across":0.3,"first":1,"second":2}"#, 2, true),
+            (r#"{"down":0.3,"first":{"across":0.5,"first":1,"second":2},"second":3}"#, 3, true),
+            (r#"{"down":0.3,"first":{"across":0.5,"first":1,"second":2},"second":3}"#, 1, true),
+            (
+                r#"{"down":0.3,"first":1,"second":{"down":0.6,"first":{"across":0.5,"first":2,"second":4},"second":3}}"#,
+                3,
+                false,
+            ),
+        ] {
+            let before = shape(before);
+            let spot = before.spot_of(pane).unwrap();
+            let mut after = before.clone().with_only(&mut |one| one != pane).unwrap();
+            assert!(after.add(pane, spot));
+            let [same, panes] = [format!("{after:.3?}") == format!("{before:.3?}"), after.has(pane)];
+            assert_eq!([same, panes], [is_same, true], "{after:?}");
+            assert_eq!(after.panes().len(), before.panes().len());
+        }
+        let inner = shape(r#"{"down":0.3,"first":{"across":0.5,"first":1,"second":2},"second":3}"#);
+        assert_eq!(inner.spot_of(3), Some(Spot { of: 1, whole: true, side: Side::Down, share: 0.7 }));
+        assert_eq!((inner.spot_of(4), Shape::One(1).spot_of(1)), (None, None));
+    }
+
+    #[test]
+    fn a_shape_grows_again_out_of_any_of_its_panes() {
+        let text = r#"{"across":0.3,"first":{"down":0.2,"first":1,"second":2},
+            "second":{"down":0.6,"first":{"across":0.5,"first":3,"second":4},"second":5}}"#;
+        let whole = shape(text);
+        for of in 1..=5 {
+            let mut grown = Shape::One(of);
+            for (number, spot) in whole.growth(of) {
+                assert!(grown.add(number, spot), "{number} beside {}", spot.of);
+            }
+            let [grown, whole] = [&grown, &whole].map(|shape| format!("{shape:.3?}"));
+            assert_eq!(grown, whole, "from %{of}");
+        }
     }
 
     #[test]

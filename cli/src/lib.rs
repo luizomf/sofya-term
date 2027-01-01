@@ -39,7 +39,7 @@ pub use files::{Landed, Parcel, Ready};
 use format::Format;
 use options::Given;
 use orders::begin;
-pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again};
+pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again, regrow, split};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear, shapes};
 use respawn::respawn_window;

@@ -4,7 +4,7 @@
 // - `text ls`: types that and Enter. `keys garden` presses each letter instead.
 // - `down 35 p`: presses the key with this code. `again` repeats it, and `up` releases it. After the key may come others
 //   that are held, such as `shift+command`, `control` or `option`. `down 36 enter` is Enter.
-// - `prefix 7 x`: Control B, and then this key.
+// - `prefix 7 x`: Control B, and then this key. `prefix 26 & shift` for one that needs Shift and is no letter.
 // - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
 // - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
 // - `right-click 100 300`: the same with the other button.
@@ -341,7 +341,7 @@ static BOOL type(NSString *line) {
             NSString *text = control ? [NSString stringWithFormat:@"%c", [letter characterAtIndex:0] & 0x1f] : letter;
             key(view, shift ? text.uppercaseString : text, letter, words[1].intValue, modifiers, [words[0] characterAtIndex:0]);
         } else {
-            BOOL shift = ![words[2] isEqual:words[2].lowercaseString];
+            BOOL shift = words.count > 3 || ![words[2] isEqual:words[2].lowercaseString];
             press(view, @"\x02", @"b", 11, NSEventModifierFlagControl);
             press(view, words[2], words[2], words[1].intValue, shift ? NSEventModifierFlagShift : 0);
         }

@@ -146,13 +146,18 @@ impl App {
 
     /// Puts a window of another machine to sleep, or ends it, after a question if something runs there.
     pub(super) fn end_there(&mut self, pane: u32, fate: Fate) -> Outcome<()> {
-        let known = self.list.known(pane).unwrap_or_default();
-        let front = known.status.and_then(|status| status.programs.into_iter().next());
-        let busy = front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')));
+        let busy = self.runs_there(pane);
         let proxy = self.proxy.clone();
         let process = self.shell_there(pane);
         let later = move || drop(proxy.send_event(AppEvent::Sure { pane, process, fate }));
         if may_end(fate, busy.as_slice(), later) { self.end_there_now(pane, fate) } else { Ok(()) }
+    }
+
+    /// What runs in a window of another machine besides its shell, as far as that machine has said.
+    pub(super) fn runs_there(&self, pane: u32) -> Option<String> {
+        let known = self.list.known(pane).unwrap_or_default();
+        let front = known.status.and_then(|status| status.programs.into_iter().next());
+        front.filter(|program| known.awake && !SHELLS.contains(&program.trim_start_matches('-')))
     }
 
     /// The process of the shell in a window of another machine, as far as that machine has said.
@@ -401,6 +406,9 @@ impl App {
             (Then::Replace { mut closed, ended }, Some(pane)) => {
                 self.replace_closed(ended, pane);
                 closed.window.tabs.iter_mut().filter(|tab| tab.pane == ended).for_each(|tab| tab.pane = pane);
+                if self.regrow_there(&mut closed, pane, ended, since) {
+                    return Ok(());
+                }
                 self.reopen(events, closed, since).map(drop)
             }
             (then, None) => {

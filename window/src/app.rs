@@ -1,6 +1,7 @@
 //! The app: all its windows, in one process, since a Mac gives each process an icon in the Dock.
 
 mod calls;
+mod closing;
 mod come;
 mod ending;
 mod going;
@@ -98,11 +99,16 @@ pub enum Wish {
     Open,
     OpenTab,
     Reopen,
+    /// One shell of a split window, or the tab if it's alone.
     Close,
+    CloseTab,
     CloseAll,
     /// Opens another window in the session in front.
     OpenWindow,
+    /// Ends the shell with the keyboard.
     End,
+    /// The same for all the shells of its window.
+    EndWindow,
     /// Puts the pane in front to sleep, until somebody goes there.
     Sleep,
     GoBack,
@@ -397,7 +403,7 @@ impl App {
 
     /// Forgets that this pane was closed, since it's about to have a tab again.
     fn forget_closed(&mut self, pane: &Pane) {
-        for Closed { window, .. } in &mut self.saved.closed {
+        for Closed { window, .. } in self.saved.closed.iter_mut().filter(|closed| closed.split.is_none()) {
             window.tabs.retain(|tab| !tab.is_of(pane));
         }
         for window in &mut self.saved.windows {
@@ -698,6 +704,9 @@ impl App {
         if self.has_to_wait_for_its_end(&closed, asked) {
             return Ok(true);
         }
+        if let Some(split) = closed.split.clone() {
+            return self.join_again(events, closed, split, asked);
+        }
         let mut listed = self.list.read()?;
         let taken = self.sessions();
         // It may have another name by now, or another pane in front.
@@ -709,7 +718,14 @@ impl App {
                 (None, Some(folder)) if machine_of(ended).is_some() => {
                     return self.begin_there_again(closed, ended, &folder, asked).map(|()| true);
                 }
-                (None, Some(folder)) => Some(self.begin_again(ended, &folder)?),
+                (None, Some(folder)) => {
+                    let pane = self.begin_again(ended, &folder)?;
+                    if let Some(former) = &tab.former {
+                        self.regrow(pane.number, ended, former);
+                        listed = self.list.read()?;
+                    }
+                    Some(pane)
+                }
                 (None, None) => None,
             };
             *tab = pane.as_ref().map_or_default(|pane| SavedTab {
@@ -720,7 +736,7 @@ impl App {
             let new = pane.filter(|_| !listed.has(tab.pane));
             listed.panes.extend(new);
         }
-        let Closed { window, left } = closed;
+        let Closed { window, left, .. } = closed;
         let windows = listed.windows();
         let tabs = window.tabs.iter().filter(|tab| !taken.contains(&tab.session));
         let tabs: Vec<_> = tabs.filter_map(|tab| Tab::new(tab, &windows)).collect();
@@ -756,6 +772,7 @@ impl App {
 
     fn replace_closed(&mut self, ended: u32, pane: u32) {
         for closed in &mut self.saved.closed {
+            closed.split.iter_mut().filter(|split| split.spot.of == ended).for_each(|split| split.spot.of = pane);
             closed.left.iter_mut().filter(|left| **left == ended).for_each(|left| *left = pane);
         }
     }
@@ -1036,15 +1053,8 @@ impl ApplicationHandler<AppEvent> for App {
         self.note_hands();
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         match wish {
-            Some(Wish::Close) => {
-                let shown = window.tab().id;
-                let is_beside = |pane: &Pane| window.tabs().any(|tab| tab.id != shown && tab.has(pane.number));
-                let Listed { panes, .. } = self.list.read().unwrap_or_default(); // without the list, the tab beside this one is shown
-                let next = back::last_awake(&panes, is_beside, |pane| self.list.is_free(pane));
-                let closed = window.close(next.map(|pane| pane.number));
-                self.keep_closed(closed);
-                self.settle(events, Ok(()));
-            }
+            Some(Wish::Close) if window.tab().group().is_split() => self.close_split(events, id),
+            Some(Wish::Close | Wish::CloseTab) => self.close_tab(events, id),
             Some(Wish::CloseAll) => {
                 let closed = window.close_all();
                 self.keep_closed(closed);
@@ -1059,9 +1069,12 @@ impl ApplicationHandler<AppEvent> for App {
                 let opened = window.open_window();
                 self.settle(events, opened);
             }
-            Some(wish @ (Wish::Sleep | Wish::End)) if Self::elsewhere(window).is_some() => {
+            Some(wish @ (Wish::Sleep | Wish::End | Wish::EndWindow)) if Self::elsewhere(window).is_some() => {
+                if wish == Wish::EndWindow && window.tab().group().is_split() {
+                    return self.end_all_shown(events, id);
+                }
                 let pane = window.view().pane.number;
-                let ended = self.end_there(pane, if wish == Wish::End { Fate::End } else { Fate::Sleep });
+                let ended = self.end_there(pane, if wish == Wish::Sleep { Fate::Sleep } else { Fate::End });
                 self.settle(events, ended);
             }
             Some(Wish::Sleep) => {
@@ -1098,7 +1111,8 @@ impl ApplicationHandler<AppEvent> for App {
                 let begun = self.begin_as(events, id, name);
                 self.settle(events, begun);
             }
-            Some(Wish::End) => self.end_shown(events, id),
+            Some(Wish::EndWindow) if window.tab().group().is_split() => self.end_all_shown(events, id),
+            Some(Wish::End | Wish::EndWindow) => self.end_shown(events, id),
             Some(Wish::OpenTab) => {
                 let opened = if let Some(pane) = Self::elsewhere(window) {
                     self.begin_there(pane, false, Then::Show(Spot { from: Some(pane), new_tab: true }))

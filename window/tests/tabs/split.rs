@@ -9,19 +9,19 @@ use super::{
     *,
 };
 
-const LEFT: &str = "123 \u{f702}";
-const RIGHT: &str = "124 \u{f703}";
+pub const LEFT: &str = "123 \u{f702}";
+pub const RIGHT: &str = "124 \u{f703}";
 const UP: &str = "126 \u{f700}";
 
 impl App {
     /// Opens a shell beside this one, in the same window. It sleeps until somebody goes to that window.
-    fn split(&self, of: u32, side: Side) {
+    pub(super) fn split(&self, of: u32, side: Side) {
         let spot = Spot { of, whole: false, side, share: 0.5 };
-        self.list.split(spot, |beside| Pane { command: vec![], ..beside.clone() }).unwrap().unwrap();
+        self.list.split(spot, |beside| Pane { folder: beside.folder.clone(), ..Pane::default() }).unwrap().unwrap();
     }
 
     /// Opens the app, and goes to the window of another session, which has the shells 2 and 3, one at each side.
-    fn with_two(name: &str) -> Self {
+    pub(super) fn with_two(name: &str) -> Self {
         let mut app = Self::open(name);
         app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
         app.go_to_two();
@@ -38,7 +38,7 @@ impl App {
         self.until_the_shell_answers();
     }
 
-    fn until_awake(&self, what: &str, wanted: &[u32]) {
+    pub(super) fn until_awake(&self, what: &str, wanted: &[u32]) {
         let awake = || {
             let mut awake = self.list();
             awake.retain(|pane| self.list.process(*pane).unwrap().is_some());
@@ -48,7 +48,7 @@ impl App {
     }
 
     /// Where the shell with the keyboard is, as it says.
-    fn who(&mut self) -> String {
+    pub(super) fn who(&mut self) -> String {
         let file = self.folder.join("who");
         let _ = fs::remove_file(&file);
         self.say(&format!("text echo $SOFYA_PANE > {}", file.display()));

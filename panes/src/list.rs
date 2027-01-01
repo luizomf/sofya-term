@@ -470,6 +470,11 @@ impl List {
         self.edit(pane.number, |pane| (pane.kept, pane.covered, pane.holder) = (true, false, None))
     }
 
+    /// Takes that back, for a command that left and was the only one to ask for it.
+    pub fn stop_keeping(&self, number: u32) -> io::Result<bool> {
+        self.edit(number, |pane| pane.kept = false)
+    }
+
     /// Gives a session a new name, unless another has it. All its panes change at the same moment.
     pub fn rename_session(&self, old: &str, new: &str) -> io::Result<Result<(), String>> {
         if let Err(why) = check_session(new) {

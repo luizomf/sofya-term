@@ -13,7 +13,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sofya_panes::{Closings, List, Pane, Spot, free_session, name_after, text};
+use sofya_panes::{Closings, Former, List, Pane, Spot, free_session, name_after, text};
 
 use crate::come::receive;
 
@@ -42,8 +42,10 @@ pub enum Order {
     CloseWindow(u32, bool),
     /// A new shell beside another, in this folder or else in that of the other. The answer has its number.
     Split(Spot, #[serde(with = "text::path")] Option<PathBuf>),
-    /// Takes a window, or a shell of one, to a place beside another of its session.
+    /// Takes a window, or a shell of one, to a place beside another of its session. The answer has its number.
     Join(u32, Spot),
+    /// What showed together with the second of these, which ended, begins again beside the first: see `List::regrow`.
+    Regrow(u32, u32, Former),
     /// All the windows here that have a tab in that app: see `List::note_tabs`. It comes before those to close.
     Have {
         app: String,
@@ -166,10 +168,14 @@ fn follow(list: &List, order: Order) -> io::Result<Option<u32>> {
         Order::End(number) => list.kill(number)?,
         Order::Close(number) => close(list, number, true)?,
         Order::LetGo(number) => close(list, number, false)?,
-        Order::CloseSplit(number, app) => drop(list.close_split(number, &app)?),
+        Order::CloseSplit(number, app) => drop(list.close_split(number, &app, || false)?),
         Order::CloseWindow(number, asleep_too) => drop(list.close_window(number, asleep_too, || false)?),
         Order::Split(spot, folder) => return split(list, spot, folder).map(Some),
-        Order::Join(number, spot) => list.join(number, spot)?.map_err(io::Error::other)?,
+        Order::Join(number, spot) => {
+            list.join(number, spot)?.map_err(io::Error::other)?;
+            return Ok(Some(number));
+        }
+        Order::Regrow(number, old, former) => drop(regrow(list, number, old, &former)?),
         Order::Have { app, windows } => list.note_tabs(&app, &windows)?,
         Order::Begin(beginning) => return begin(list, &beginning).map(Some),
         Order::Come { token, begins } => return receive(list, &token, begins),
@@ -238,6 +244,15 @@ pub fn split(list: &List, spot: Spot, folder: Option<PathBuf>) -> io::Result<u32
     pane.map(|pane| pane.number).map_err(io::Error::other)
 }
 
+/// Begins again what showed together with a shell, each in the folder that it had: see `List::regrow`.
+///
+/// # Errors
+/// As `List::regrow`.
+pub fn regrow(list: &List, number: u32, old: u32, former: &Former) -> io::Result<Vec<(u32, u32)>> {
+    let folder = |folder: Option<&str>| folder.map(PathBuf::from).filter(|folder| folder.is_dir());
+    list.regrow(number, old, former, |was| Pane { folder: folder(was).or_else(env::home_dir), ..Pane::default() })
+}
+
 pub fn begin(list: &List, Beginning { folder, like, beside, name }: &Beginning) -> io::Result<u32> {
     let panes = list.read()?;
     let like = like.and_then(|like| panes.iter().find(|pane| pane.number == like));
@@ -264,6 +279,8 @@ mod tests {
     /// The other side may be another build, so these lines may only gain fields.
     #[test]
     fn what_a_line_says_stays_as_it_is() {
+        let shape = serde_json::from_str(r#"{"down":0.5,"first":1,"second":2}"#).unwrap();
+        let former = Former { shape, folders: [(1, "/a".into())].into() };
         for (order, line) in [
             (Order::Answer, r#""Answer""#),
             (Order::Visit(1), r#"{"Visit":1}"#),
@@ -284,6 +301,10 @@ mod tests {
             (
                 Order::Join(2, Spot { of: 1, whole: true, side: Side::Up, share: 0.25 }),
                 r#"{"Join":[2,{"of":1,"whole":true,"side":"Up","share":0.25}]}"#,
+            ),
+            (
+                Order::Regrow(3, 1, former),
+                r#"{"Regrow":[3,1,{"shape":{"down":0.5,"first":1,"second":2},"folders":{"1":"/a"}}]}"#,
             ),
             (Order::Have { app: "a1".into(), windows: [2, 1].into() }, r#"{"Have":{"app":"a1","windows":[1,2]}}"#),
             (

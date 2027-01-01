@@ -77,11 +77,13 @@ L the session before
 < > move the window
 x & sleep, end
 PageUp look back
-d leave";
+d X leave, and close it too";
 
 enum End {
     /// The user left, and the window goes on.
     Left,
+    /// The same, and the window ends if nobody can miss it, as when its tab is closed in the app.
+    Closed,
     /// The shell ended, and there's no other window to go to.
     Over,
     Asleep,
@@ -165,7 +167,9 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         pointer: None,
         pressed: None,
         rang: None,
+        kept: vec![],
     };
+    client.note_kept();
     client.attach();
     let end = {
         // A panic would print on the other screen, which goes away. So it's kept, and printed at the end.
@@ -176,16 +180,33 @@ pub fn show(list: &List, pane: u32, said: &[u8]) -> Result<(), Failure> {
         panic::set_hook(hook);
         end.unwrap_or_else(|_| Err(format!("it broke: {}", told.try_recv().unwrap_or_default()).into()))
     };
-    let (number, name) = (client.link.pane.number, client.name());
+    let (number, name, kept) = (client.link.pane.number, client.name(), mem::take(&mut client.kept));
     drop(client); // the terminal is as it was
     let said = match end? {
-        End::Left => format!("{name} goes on. sofya attach -t %{number} brings it back"),
+        End::Closed if close(list, number, &kept)? => format!("{name} ended"),
+        End::Left | End::Closed => format!("{name} goes on. sofya attach -t %{number} brings it back"),
         End::Over => format!("{name} ended"),
         End::Asleep => format!("{name} sleeps. sofya attach -t %{number} wakes it"),
         End::Killed => return Err(Failure::Unheard),
     };
     println!("[{said}]");
     Ok(())
+}
+
+/// Closes a window that this showed, as the app does with one whose tab is closed. Nobody else wants it if it's `kept`
+/// only because this was there. True if it ended.
+fn close(list: &List, pane: u32, kept: &[u32]) -> io::Result<bool> {
+    let beside = list.shells_beside(pane)?;
+    let own = || kept.iter().filter(|pane| beside.contains(pane));
+    own().try_for_each(|pane| list.stop_keeping(*pane).map(drop))?;
+    let has_ended = list.close_window(pane, true, || false);
+    if !matches!(has_ended, Ok(true)) {
+        // Its user may come back to what goes on.
+        for pane in list.read()?.iter().filter(|pane| own().any(|own| *own == pane.number)) {
+            list.keep(pane)?;
+        }
+    }
+    has_ended
 }
 
 /// Whether this terminal is a tmux inside that same window: each frame would change the window, which would bring
@@ -333,6 +354,8 @@ struct Client<'a> {
     pointer: Option<[u16; 2]>,
     pressed: Option<Press>,
     rang: Option<Instant>,
+    /// The panes that nobody had asked to keep before this went to them.
+    kept: Vec<u32>,
 }
 
 /// What waits over the window for a key. A `y` does it, and any other key drops it.
@@ -682,9 +705,17 @@ impl Client<'_> {
         Ok(())
     }
 
+    fn note_kept(&mut self) {
+        let pane = &self.link.pane; // as it was before this came
+        if !pane.kept && !self.kept.contains(&pane.number) {
+            self.kept.push(pane.number);
+        }
+    }
+
     /// Connects to another window, without showing it yet.
     fn follow(&mut self, pane: u32, wakes: bool) -> Result<(), Failure> {
         self.link = Link::to(self.list, pane, wakes)?;
+        self.note_kept();
         (self.frame, self.unseen, self.scrolled) = (Frame::default(), 0, Scrolled::default());
         (self.question, self.said, self.sends_to_sleep, self.stale) = (None, None, false, true);
         self.looks_back = false;
@@ -849,6 +880,9 @@ impl Client<'_> {
         let letter = key.text.as_deref().filter(|_| !key.ctrl && !key.alt).unwrap_or_default();
         if letter == "d" {
             return Ok(Some(End::Left));
+        }
+        if letter == "X" {
+            return Ok(Some(End::Closed));
         }
         if letter == "?" {
             self.question = Some(Question::List(KEYS.into()));

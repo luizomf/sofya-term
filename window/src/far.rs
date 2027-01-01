@@ -418,7 +418,9 @@ impl Far {
             let tabs = Some(its(windows));
             machine.covered = its(covered);
             // A pane that has a tab again isn't to be closed, even if its machine was told so before.
-            machine.owed.retain(|_, order| !matches!(order, Order::Close(pane) | Order::LetGo(pane) if windows.contains(&Self::pane(machine.slot, *pane))));
+            machine.owed.retain(|_, order| {
+                !closes(order).is_some_and(|pane| windows.contains(&Self::pane(machine.slot, pane)))
+            });
             if machine.tabs != tabs {
                 machine.tabs = tabs;
                 machine.say_tabs(&self.here);
@@ -488,7 +490,7 @@ impl Far {
         let sent = self.with(slot, |machine| {
             let host = machine.host();
             let away = || format!("there's no way to {host} right now");
-            let waits = matches!(order, Order::Close(_) | Order::LetGo(_));
+            let waits = closes(&order).is_some();
             if waits {
                 machine.owed.insert(id, order.clone());
             }
@@ -502,6 +504,11 @@ impl Far {
         });
         sent.ok_or("nobody knows that machine")??;
         Ok(id)
+    }
+
+    /// Closes one pane of a split window there, as `List::close_split` does for this app.
+    pub fn close_split(&self, pane: u32) -> Outcome<u64> {
+        self.order(pane, Order::CloseSplit(number(pane), self.here.clone()))
     }
 
     /// The number of the order to close this pane, while its machine hasn't answered. Until then nobody knows whether
@@ -782,6 +789,16 @@ fn place(machines: &mut Vec<Machine>, way: &[Hop], id: &str, key: Option<&str>) 
     Ok(if is_own { Place::Own(known) } else { Place::Elsewhere(known) })
 }
 
+/// The pane that this order closes, if it does. Such an order is kept until the machine answers.
+const fn closes(order: &Order) -> Option<u32> {
+    match order {
+        Order::Close(number) | Order::LetGo(number) | Order::CloseSplit(number, _) | Order::CloseWindow(number, _) => {
+            Some(*number)
+        }
+        _ => None,
+    }
+}
+
 impl Machine {
     fn has(&self, way: &[Hop]) -> bool {
         !way.is_empty() && (self.way == way || self.ways.iter().any(|other| other == way))
@@ -823,7 +840,7 @@ impl Machine {
 
     /// Its panes, with the last use that the machine tells.
     fn panes_as_said(&self) -> impl Iterator<Item = Pane> {
-        self.windows.values().map(|window| {
+        self.windows.values().filter(|window| !self.is_split_off(window.number)).map(|window| {
             let name = |name: &str| format!("{name}{MARK}{}", self.slot);
             let pane = &window.pane;
             Pane {
@@ -874,8 +891,14 @@ impl Machine {
 
     /// See `Far::closing`. If it was never told, since there was no connection, nobody has to wait.
     fn closing(&self, window: u32) -> Option<u64> {
-        let closes = |order: &Order| matches!(order, Order::Close(number) | Order::LetGo(number) if *number == window);
-        self.owed.iter().find(|(id, order)| closes(order) && self.reach.asked.contains(id)).map(|(id, _)| *id)
+        let is_it = |id: &u64, order: &Order| closes(order) == Some(window) && self.reach.asked.contains(id);
+        self.owed.iter().find(|(id, order)| is_it(id, order)).map(|(id, _)| *id)
+    }
+
+    /// Whether its user closed this pane out of a split window, and the machine hasn't answered. It ends, or goes on
+    /// as a window of its own, and shows nowhere until that's known.
+    fn is_split_off(&self, window: u32) -> bool {
+        self.owed.values().any(|order| matches!(order, Order::CloseSplit(number, _) if *number == window))
     }
 
     /// Tells the machine that this app is still here.
@@ -1426,6 +1449,19 @@ mod tests {
         assert_eq!([1, 2, 3, 4].map(|window| machine.closing(window)), [Some(5), Some(6), None, None]);
         machine.take_answers(vec![Answer { id: 5, ..Answer::default() }]);
         assert_eq!(machine.closing(1), None);
+    }
+
+    /// Its machine may take long to say whether it ended, or can't be reached now.
+    #[test]
+    fn a_shell_closed_out_of_a_split_window_shows_nowhere_until_its_machine_answers() {
+        let mut machine = Machine::default();
+        machine.hear(&news(&[window(1, 0, "/"), window(2, 0, "/")], &[]), true);
+        let shown = |machine: &Machine| machine.panes_as_said().map(|pane| number(pane.number)).collect::<Vec<_>>();
+        machine.owed.insert(5, Order::CloseSplit(2, "here".into()));
+        machine.reach.asked = BTreeSet::from([5]);
+        assert_eq!((shown(&machine), machine.closing(2)), (vec![1], Some(5)));
+        machine.take_answers(vec![Answer { id: 5, ..Answer::default() }]);
+        assert_eq!(shown(&machine), [1, 2], "it goes on, as a window of its own");
     }
 
     #[test]

@@ -641,6 +641,7 @@ impl Follower {
                 Next::News(mut news) => {
                     let was_unsure = late.take().is_some();
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
+                    let has_closed = !answers.is_empty();
                     let take = |machine: &mut Machine| {
                         let answers = machine.take_answers(answers);
                         // It was only followed until it had closed its panes.
@@ -652,7 +653,8 @@ impl Follower {
                     // None once the machine was dropped.
                     let (changed, answers) = self.change(slot, take)?;
                     self.far.save(changed);
-                    let says = !news.windows.is_empty() || !news.gone.is_empty() || news.splits.is_some();
+                    // One that was closed out of a split window may show again, as a window of its own.
+                    let says = has_closed || !news.windows.is_empty() || !news.gone.is_empty() || news.splits.is_some();
                     if was_unsure || says {
                         (self.far.tell)(Told::Listed);
                     }

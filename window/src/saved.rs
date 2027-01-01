@@ -11,7 +11,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sofya_panes::{List, Pane, Window, Windows, replace};
+use sofya_panes::{Former, List, Pane, Spot as Place, Window, Windows, replace};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
 use crate::Outcome;
@@ -111,7 +111,7 @@ impl Spot {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedTab {
     pub session: String,
@@ -134,6 +134,9 @@ pub struct SavedTab {
     /// The other shells of a tab with no name. Any of them is this tab, since the one in front may have ended.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<u32>,
+    /// How a tab with no name and several shells was, for when it's closed: they may all end with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former: Option<Former>,
     /// The panes that have all the room of their windows, while the ones beside them don't show.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub zoomed: Vec<u32>,
@@ -180,7 +183,7 @@ impl From<&Pane> for SavedTab {
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "each is written down by its name")]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedWindow {
     /// When it was made, in nanoseconds since 1970, which makes it unique. The window that opens with its tabs later
@@ -203,16 +206,28 @@ pub struct SavedWindow {
 }
 
 /// Tabs that were closed together: one of a window, or all of them.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Closed {
     /// The window, with only those tabs.
     pub window: SavedWindow,
     /// The panes of the tabs to their left, which stayed.
     pub left: Vec<u32>,
+    /// It was no tab, but the shell of this one alone, and this is its place in the window that it was closed out of.
+    /// An older app knows nothing of it, and passes over such a tab, since its session is in another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<ClosedSplit>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a shell was that its user closed out of a split window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClosedSplit {
+    pub spot: Place,
+    /// Its folder, if that's known. It may end when it's closed, and then another begins there.
+    pub folder: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub windows: Vec<SavedWindow>,
@@ -260,10 +275,15 @@ impl Saved {
         let mut open: Vec<_> =
             found.windows.into_iter().filter_map(|window| still_there(window, windows, &mut seen, false)).collect();
         let mut closed = vec![];
-        for Closed { window, left } in found.closed.into_iter().rev() {
+        for Closed { window, left, split } in found.closed.into_iter().rev() {
+            // What showed beside it may have to come back first.
+            if split.is_some() {
+                closed.push(Closed { window, left, split });
+                continue;
+            }
             let Some(window) = still_there(window, windows, &mut seen, true) else { continue };
             if !window.tabs.iter().any(|tab| tab.find(windows).is_some() && runs(&tab.session)) {
-                closed.push(Closed { window, left });
+                closed.push(Closed { window, left, split });
             } else if let Some(open) = open.iter_mut().find(|open| open.born == window.born && open.born != 0) {
                 let row: Vec<_> = open.tabs.iter().map(|tab| tab.session.as_str()).collect();
                 let place = place_after(&left, &row, windows);
@@ -399,7 +419,8 @@ mod tests {
 
     #[test]
     fn a_closed_tab_comes_back_to_its_place_if_something_runs_in_it() {
-        let closed = |born, tabs: &[_], left: &[u32]| Closed { window: window(born, 0, tabs), left: left.into() };
+        let closed =
+            |born, tabs: &[_], left: &[u32]| Closed { window: window(born, 0, tabs), left: left.into(), split: None };
         let saved = Saved {
             windows: vec![window(1, 1, &[("a", 1), ("d", 5)])],
             // From a row of a, b, c and d: first b was closed, and then c.
@@ -412,6 +433,21 @@ mod tests {
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
         let alone = Saved { windows: vec![], ..saved };
         assert_eq!(shown(&begin(Some(alone), |_| true).windows), ["b%3 c%4 1"]);
+    }
+
+    /// Its shell may run on as a window of the same session, which is no reason to open a tab for it.
+    #[test]
+    fn a_shell_closed_out_of_a_split_window_waits_to_be_asked_for_and_says_where_it_was() {
+        let spot = Place { of: 1, whole: false, side: sofya_panes::Side::Right, share: 0.25 };
+        let split = Some(ClosedSplit { spot, folder: Some("/a".into()) });
+        let closed = vec![Closed { window: window(1, 0, &[("b", 3)]), left: vec![], split }];
+        let saved = Saved { windows: vec![window(1, 0, &[("a", 1)])], closed };
+        let text = serde_json::to_string(&saved).unwrap();
+        let read: Saved = serde_json::from_str(&text).unwrap();
+        assert_eq!(read, saved);
+        let begun = begin(Some(read), |_| true);
+        assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 0".into()], saved.closed));
+        assert!(!serde_json::to_string(&begun.windows).unwrap().contains("former"), "nor is it in any other tab");
     }
 
     /// As when somebody opens each window from the last one, over and over.
@@ -460,7 +496,7 @@ mod tests {
             window.tabs[0].folder = Some("/me/a".into());
             window
         };
-        let closed = Closed { window: ended(9), left: vec![5] };
+        let closed = Closed { window: ended(9), left: vec![5], split: None };
         let saved = Saved { windows: vec![ended(8), window(1, 0, &[("a", 1)])], closed: vec![closed.clone()] };
         let begun = begin(Some(saved), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 0".into()], vec![closed]));
@@ -512,7 +548,8 @@ mod tests {
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
         let mut window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
         window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true, left: false });
-        let saved = Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2] }] };
+        let saved =
+            Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2], split: None }] };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));
         drop(keeper);

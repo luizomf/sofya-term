@@ -68,7 +68,7 @@ border and the light of what stands beside something else, a terminal or the pan
 writes the titles. The painter gets a scene and some marks to put over it, rectangles and images, and
 knows of none of these. What programs show with the Kitty protocol is a `Picture` in the code, and
 `pictures.rs` draws it. A window has what its tabs share, such as the fonts; `tab.rs` has what belongs to one
-session, `group.rs` the shells that show together as one window, `view.rs` what belongs to one shell, and `saved.rs` what's written down of the tabs for the next time.
+session, `group.rs` the shells that show together as one window (`window/splits.rs` has the keyboard and the mouse among them), `view.rs` what belongs to one shell, and `saved.rs` what's written down of the tabs for the next time.
 
 `window.rs` takes each event to whoever has the keyboard or the mouse, and shows what came of it: a new behaviour
 begins in the file of what behaves. `search.rs` has the bar that looks for something, from its keys to what it asks

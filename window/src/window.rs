@@ -751,7 +751,15 @@ impl TerminalWindow {
             self.current = next.unwrap_or_else(|| self.current.min(self.tabs.len() - 1));
             self.enter(false);
         }
-        Closed { window, left }
+        Closed { window, left, split: None }
+    }
+
+    /// The pane with the keyboard, and what brings it back once it's closed out of its window. None if it's alone there.
+    pub fn closed_split(&self) -> Option<(u32, Closed)> {
+        let (tab, split) = self.tab().closed_split(&self.list)?;
+        let pane = tab.pane;
+        let window = SavedWindow { front: 0, tabs: vec![tab], ..self.saved() };
+        Some((pane, Closed { window, left: vec![], split: Some(split) }))
     }
 
     pub fn close_all(&mut self) -> Closed {
@@ -759,7 +767,7 @@ impl TerminalWindow {
         let window = SavedWindow { tabs, ..self.saved() };
         self.let_go();
         self.tabs.clear();
-        Closed { window, left: vec![] }
+        Closed { window, left: vec![], split: None }
     }
 
     /// What the next start needs to open this window again.
@@ -1184,7 +1192,8 @@ impl TerminalWindow {
         match command {
             Command::Open => return Some(Wish::OpenWindow),
             Command::Sleep => return Some(Wish::Sleep),
-            Command::End => return Some(Wish::End),
+            Command::End => return Some(Wish::EndWindow),
+            Command::CloseTab => return Some(Wish::CloseTab),
             Command::Go(number) if number <= count => self.show_window(number - 1),
             Command::Go(_) => {}
             Command::Next => self.show_window((front + 1) % count),
@@ -1221,6 +1230,7 @@ impl TerminalWindow {
             Shortcut::OpenTab => return Some(Wish::OpenTab),
             Shortcut::Reopen => return Some(Wish::Reopen),
             Shortcut::Close => return Some(Wish::Close),
+            Shortcut::CloseTab => return Some(Wish::CloseTab),
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),

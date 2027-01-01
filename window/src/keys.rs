@@ -53,8 +53,10 @@ pub enum Shortcut {
     PreviousTab,
     /// Reopens the last tab or window that was closed.
     Reopen,
-    /// Closes the tab, and with the last one the window.
+    /// Closes one of several shells, or the tab if there's no other, and with the last tab the window.
     Close,
+    /// Closes the tab with all its shells.
+    CloseTab,
     /// Closes the window with all its tabs, as its red button does.
     CloseAll,
     /// Ends the shell of the tab, which closes with it.
@@ -81,6 +83,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
         Shortcut::End
+            | Shortcut::CloseTab
             | Shortcut::CloseAll
             | Shortcut::Quit
             | Shortcut::Panel
@@ -118,6 +121,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         // Only with these modifiers, since it can't be undone.
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::CloseAll,
+        Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::CONTROL => Shortcut::CloseTab,
         // H and L as in vim: left and right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
@@ -509,7 +513,8 @@ mod tests {
         let (command, option) = (ModifiersState::SUPER, ModifiersState::ALT);
         assert_eq!(find("w", command | option), Some(Shortcut::CloseAll));
         assert_eq!((find("w", option), find("w", command | option | ModifiersState::CONTROL)), (None, None));
-        assert!(!may_repeat(Shortcut::CloseAll) && !may_repeat(Shortcut::End));
+        assert_eq!(find("w", command | ModifiersState::CONTROL), Some(Shortcut::CloseTab));
+        assert!(!may_repeat(Shortcut::CloseAll) && !may_repeat(Shortcut::CloseTab) && !may_repeat(Shortcut::End));
         assert!(may_repeat(Shortcut::NextTab));
     }
 

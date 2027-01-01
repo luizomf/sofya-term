@@ -39,6 +39,6 @@ pub use names::{check_session, free_session, name_after, readable};
 pub use place::{Place, is_a_passing_copy, is_installed, listen, make_private, own_program, state};
 pub use plain::{SHELLS, gives_way};
 pub use servers::{Start, is_spent};
-pub use splits::{Shape, Side, Splits, Spot, Two};
+pub use splits::{Former, Shape, Side, Splits, Spot, Two};
 pub use target::{Found, only_session};
 pub use windows::{Window, Windows};

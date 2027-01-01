@@ -25,8 +25,10 @@ pub enum Command {
     NameSession,
     Panel,
     Sleep,
-    /// Ends the pane for good.
+    /// Ends the window for good, with all its panes.
     End,
+    /// Closes the tab, with all its panes.
+    CloseTab,
     /// Goes to the pane at this side.
     Toward(Side),
     /// Gives all the room to the pane in front, or back to the others.
@@ -178,6 +180,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
         "$" => Command::NameSession,
         "s" | "w" => Command::Panel,
         "x" => Command::Sleep,
+        "X" => Command::CloseTab,
         "&" => Command::End,
         "z" => Command::Zoom,
         digit => Command::Go(digit.parse().ok().filter(|digit| (1..=9).contains(digit))?),
@@ -230,6 +233,7 @@ mod tests {
             (KeyCode::KeyS, "s", "s", NONE, Command::Panel),
             (KeyCode::KeyW, "w", "w", NONE, Command::Panel),
             (KeyCode::KeyX, "x", "x", NONE, Command::Sleep),
+            (KeyCode::KeyX, "x", "X", ModifiersState::SHIFT, Command::CloseTab),
             (KeyCode::KeyZ, "z", "z", NONE, Command::Zoom),
             (KeyCode::Digit7, "7", "&", ModifiersState::SHIFT, Command::End),
         ] {

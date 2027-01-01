@@ -70,7 +70,7 @@ fn servers(list: &List) -> Outcome<Vec<Server>> {
             // pane that a tab of this app went through goes with the others, and its ssh is no reason to ask. One that
             // an app of another machine went through belongs to that app, which has a tab, and something runs in it.
             let is_way = pane.covered && tabs.iter().any(|tab| tab.has_behind(pane));
-            let is_leftover = (!has_tab || is_way) && list.is_idle_plain(pane.number);
+            let is_leftover = (!has_tab || is_way) && list.is_idle_plain_window(pane.number);
             found.push(Server { pane: pane.number, process, seen, is_leftover });
         }
     }
@@ -133,16 +133,35 @@ pub fn end_leftovers(list: &List, tabs: &HashSet<u32>) {
         }
     }
     let leftovers = mem::take(&mut *LEFTOVERS.lock().unwrap_or_else(PoisonError::into_inner));
-    let end = |server: &Server| {
-        let is_gone = !tabs.contains(&server.pane) && list.end_plain(server.pane)?;
-        let sleeps = !is_gone && list.process(server.pane)? == Some(server.process) && list.is_idle_plain(server.pane);
-        if sleeps { list.sleep(server.pane).map(drop) } else { Ok(()) }
+    // Those of a split window go together, or not at all.
+    let mut windows: Vec<Vec<Server>> = vec![];
+    for server in leftovers {
+        let beside = list.shells_beside(server.pane).unwrap_or_default();
+        match windows.iter_mut().find(|window| window.iter().any(|one| beside.contains(&one.pane))) {
+            Some(window) => window.push(server),
+            None => windows.push(vec![server]),
+        }
+    }
+    let end = |window: &[Server]| {
+        let is_free = window.iter().all(|server| !tabs.contains(&server.pane));
+        if is_free && window.first().map_or(Ok(false), |first| list.end_plain_window(first.pane))? {
+            return Ok(());
+        }
+        // All are looked at first: once one sleeps, the window isn't idle any more.
+        let idle: Vec<_> = window.iter().filter(|server| list.is_idle_plain_window(server.pane)).collect();
+        for server in idle {
+            if list.process(server.pane)? == Some(server.process) {
+                list.sleep(server.pane)?;
+            }
+        }
+        Ok::<_, std::io::Error>(())
     };
     thread::scope(|scope| {
-        for server in &leftovers {
+        for window in &windows {
             scope.spawn(move || {
-                if let Err(error) = end(server) {
-                    eprintln!("%{} goes on, though the app has left: {error}", server.pane);
+                if let Err(error) = end(window) {
+                    let panes: Vec<_> = window.iter().map(|server| format!("%{}", server.pane)).collect();
+                    eprintln!("{} goes on, though the app has left: {error}", panes.join(", "));
                 }
             });
         }
@@ -294,6 +313,27 @@ impl Ending {
         let (question, details, yes) = self.question(&busy);
         let agreed = self.clone();
         Ok(confirm(&question, &details, &yes, move || later(agreed)).then_some(self))
+    }
+
+    /// The same for panes of another machine, which has said what runs there. `shells` has the process of each shell.
+    pub fn ask_there(
+        mut self,
+        shells: Vec<(u32, u32)>,
+        busy: &[String],
+        later: impl FnOnce(Self) + Send + 'static,
+    ) -> Option<Self> {
+        self.agreed = shells;
+        if busy.is_empty() {
+            return Some(self);
+        }
+        let (question, details, yes) = self.question(busy);
+        let agreed = self.clone();
+        confirm(&question, &details, &yes, move || later(agreed)).then_some(self)
+    }
+
+    /// Whether this pane still has the process that it had when the user was asked. None if it had none.
+    pub fn is_same(&self, pane: u32, process: Option<u32>) -> bool {
+        self.agreed.iter().find(|(agreed, _)| *agreed == pane).map(|(_, before)| *before) == process
     }
 
     fn question(&self, busy: &[String]) -> (String, String, String) {

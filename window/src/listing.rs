@@ -44,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-const SHORTCUTS: [(Shortcut, &str); 45] = [
+const SHORTCUTS: [(Shortcut, &str); 46] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -67,7 +67,8 @@ const SHORTCUTS: [(Shortcut, &str); 45] = [
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),
     (Shortcut::Reopen, "bring back the last tab that was closed"),
-    (Shortcut::Close, "close the tab, whose shell goes on"),
+    (Shortcut::Close, "close the tab, whose shell goes on, or this shell of several in it"),
+    (Shortcut::CloseTab, "close the tab with all its shells"),
     (Shortcut::CloseAll, "close the window of the app, with all its tabs"),
     (Shortcut::End, "end the shell of the tab, or the window that is lit in the panel"),
     (Shortcut::Quit, "quit; the next time the windows are back with their tabs"),
@@ -92,7 +93,7 @@ const SHORTCUTS: [(Shortcut, &str); 45] = [
     (Shortcut::Type("\x15"), "delete to the beginning of the line"),
 ];
 
-const COMMANDS: [(Command, &str); 16] = [
+const COMMANDS: [(Command, &str); 17] = [
     (Command::Open, "open a window in this session"),
     (Command::Go(1), "to that window"),
     (Command::Next, "to the next window"),
@@ -109,6 +110,7 @@ const COMMANDS: [(Command, &str); 16] = [
     (Command::Panel, "the panel, with every session and window"),
     (Command::Sleep, "put the window to sleep"),
     (Command::End, "end the window for good"),
+    (Command::CloseTab, "close the tab with all its shells"),
 ];
 
 pub fn keys() -> String {
