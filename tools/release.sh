@@ -1,6 +1,6 @@
 #!/bin/bash
-# Makes a nightly the stable release: tools/release.sh COMMIT NOTES.md. `sofya --version` says the commit. Nothing is built again:
-# the files are those of that night, which GitHub keeps for 90 days, and the version is the one in its Cargo.toml. With `--dry-run`
+# Makes an alpha the stable release: tools/release.sh COMMIT NOTES.md. `sofya --version` says the commit. Nothing is built again:
+# the files are those of that alpha, which GitHub keeps for 90 days, and the version is the one in its Cargo.toml. With `--dry-run`
 # at the end it stops before it publishes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,14 +22,14 @@ done
 files=$(mktemp -d)
 trap 'rm -rf "$files"' EXIT
 found=
-for id in $run; do # a run with nothing new succeeds too, but has no files
+for id in $run; do # an old one may have no files anymore
   if gh run download "$id" --name release --dir "$files" 2> /dev/null; then found=yes && break; fi
 done
-[[ -n $found ]] || die "no nightly of $1 has its files on GitHub. Those that were: gh run list --workflow nightly.yml"
+[[ -n $found ]] || die "no run of $1 has its files on GitHub. Those that were: gh run list --workflow nightly.yml"
 (cd "$files" && shasum -a 256 --check --quiet SHA256SUMS)
 
 echo "v$version, from $commit:"
 cat "$files/SHA256SUMS" "$notes"
 [[ ${3:-} != --dry-run ]] || exit 0
 gh release create "v$version" "$files"/* --target "$commit" --title "Sofya $version" --notes-file "$notes" --latest
-echo "Now main takes the next number, in Cargo.toml, or tonight's nightly stops: change it, run cargo check, commit."
+echo "Now main takes the next number, in Cargo.toml, or there's no next alpha: change it, run cargo check, commit."
