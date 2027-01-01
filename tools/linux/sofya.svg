@@ -4,13 +4,13 @@
     <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
   </defs>
   <g clip-path="url(#tile)">
-    <rect width="1024" height="1024" fill="#14100e"/>
+    <rect width="1024" height="1024" fill="#101014"/>
     <g transform="translate(512 626) scale(1.4)">
-      <path fill="#f4e6c3" d="M-112 40C-112 14-84 6-50 14C-24 20-14 26 4 24C34 20 60 2 88 6C104 8 112 20 112 40V300H-112Z"/>
+      <path fill="#ebebf2" d="M-112 40C-112 14-84 6-50 14C-24 20-14 26 4 24C34 20 60 2 88 6C104 8 112 20 112 40V300H-112Z"/>
       <path fill="#ff9d2b" d="M8-330C28-250 92-196 92-112C92-52 50-22 0-22C-50-22-92-52-92-112C-92-190-18-232 8-330Z"/>
       <path fill="#ffe39a" d="M4-178C14-140 44-116 44-78C44-46 24-30 0-30C-24-30-44-46-44-78C-44-114-8-134 4-178Z"/>
-      <path fill="#dcc79a" d="M46 26C62 34 60 60 60 96V176C60 206 104 206 104 176V60C104 34 74 14 46 26Z"/>
-      <path fill="none" stroke="#8a6a45" stroke-width="15" stroke-linecap="round" d="M0 26C-2 0 4-30 0-62"/>
+      <path fill="#c3c3d1" d="M46 26C62 34 60 60 60 96V176C60 206 104 206 104 176V60C104 34 74 14 46 26Z"/>
+      <path fill="none" stroke="#5c5c6e" stroke-width="15" stroke-linecap="round" d="M0 26C-2 0 4-30 0-62"/>
     </g>
   </g>
 </svg>
