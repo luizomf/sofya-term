@@ -1,0 +1,26 @@
+name: Bug
+description: Something in Sofya doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a way to do harm with Sofya? Don't open an issue: use
+        [Report a vulnerability](https://github.com/luizomf/sofya-term/security/advisories/new).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: |
+        What `sofya --version --verbose` prints, where it happened. It has versions and your system, and no path, user or machine name.
+        If `sofya` isn't a command for you, on a Mac it's `/Applications/Sofya.app/Contents/MacOS/sofya --version --verbose`.
+      render: text
+    validations:
+      required: true

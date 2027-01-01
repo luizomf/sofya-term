@@ -39,6 +39,7 @@ mod pictures;
 mod prefix;
 mod question;
 mod quit;
+mod report;
 mod reserve;
 mod row;
 mod saved;
@@ -90,6 +91,15 @@ type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = env::args_os().skip(1).collect();
+    if arguments == [report::GPU] {
+        let _ = writeln!(io::stdout(), "gpu: {}", report::gpu());
+        return ExitCode::SUCCESS;
+    }
+    if sofya_cli::asks_for_report(&arguments) {
+        // Whoever reads it may stop early.
+        let _ = report::print();
+        return ExitCode::SUCCESS;
+    }
     let outcome = if arguments.is_empty() && sofya_cli::is_called_from_afar() {
         Some(sofya_cli::go_to_last())
     } else {

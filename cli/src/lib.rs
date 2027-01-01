@@ -18,6 +18,7 @@ mod options;
 mod orders;
 mod owed;
 mod relay;
+mod report;
 mod respawn;
 mod talk;
 
@@ -41,6 +42,7 @@ use orders::begin;
 pub use orders::{Answer, Beginning, Order, Ordered, cover, cover_again};
 use relay::relay;
 pub use relay::{BEAT, Greeting, News, Window, WindowStatus, hear};
+pub use report::{asks_for_report, report};
 use respawn::respawn_window;
 use rustix::{process::getpgrp, termios::tcgetpgrp};
 use sofya_panes::text::quote;

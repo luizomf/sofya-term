@@ -9,6 +9,7 @@
 
 pub mod agents;
 pub mod back;
+mod build;
 mod conversation;
 mod covered;
 pub mod files;
@@ -26,6 +27,7 @@ mod tabs;
 mod target;
 pub mod text;
 
+pub use build::ServerBuild;
 pub use conversation::{Conversation, Running};
 pub use covered::Holder;
 pub use list::{Damage, List, Pane, current, entry, index, last, replace, session, sessions, shell};
