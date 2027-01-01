@@ -4,7 +4,8 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, Antigravity CLI,
+  Gemini CLI, and any other
 - [What was tried with each](#what-was-tried), and with which version
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
 - [Talk to one agent, and it runs the others](talk-to-one.md): a text to paste, and what comes of it
@@ -38,7 +39,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501, such as Antigravity CLI | any other program, such as Gemini CLI |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -194,6 +195,25 @@ as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `kimi -
 - **Its other options aren't in the line, and Sofya can't know that they were there:** Kimi Code neither reports `--skills-dir`, `--add-dir` and the like
   nor shows them in its process. If you need them, type them again before your Enter.
 
+### Antigravity CLI
+
+It says how it's doing by itself, and there's nothing to set up. It doesn't tell Sofya its way back, so after a restart there's only the shell.
+`agy --continue` in the same folder goes on with the last conversation that was there.
+
+### Gemini CLI
+
+It doesn't say how it's doing, so there's no ring and no check, and another agent has to [wait until it's quiet](#a-program-that-doesnt-say-how-it-is). It can
+notify you when it has answered or asks for a permission, and doesn't until you turn that on, in `~/.gemini/settings.json`:
+
+```json
+{
+  "general": { "enableNotifications": true }
+}
+```
+
+It doesn't notify when it asks whether you trust a folder. After a restart there's only the shell, and `gemini --resume` in the same folder goes
+on with the last conversation that was there.
+
 ### Any other agent
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls, and the
@@ -221,7 +241,9 @@ was said in it, and nothing is left after you quit. A later version may do it in
 | Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
 | Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
 | OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
-| Gemini CLI, Antigravity CLI, Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
+| Antigravity CLI 1.6.7 | yes | yes | yes, also when it asks whether you trust the folder | no: it doesn't report its way back |
+| Gemini CLI 0.74.1 | no | [if you turn it on](#gemini-cli), by a notification | the same, but not when it asks whether you trust the folder | no: it doesn't report its way back |
+| Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
 
 OpenCode says "done" after a request that failed, too.
 
