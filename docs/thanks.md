@@ -58,6 +58,9 @@ They bring others with them. `licenses/crates.txt`, inside the app, has every on
 - [Rex](https://superlogical.com/rex), [Herdr TUI](https://herdr.dev/tui/) and [OMXTerm](https://github.com/luizomf/omxterm): [the README](../README.md#why-another-terminal-uai) says what
   each gave, and who wrote OMXTerm.
 - [WezTerm](https://wezterm.org): the tab of a command that failed stays, and one that went well closes.
+- [vi](https://docs-archive.freebsd.org/44doc/usd/12.vi/paper-1.html), by Bill Joy: `H`, `J`, `K` and `L` for left, down, up and right. The
+  [ADM-3A](https://en.wikipedia.org/wiki/ADM-3A) by Lear Siegler, a terminal of 1976, had the arrows on those keys, and [Vim](https://www.vim.org) brought
+  them to us.
 - [iTerm2](https://iterm2.com), [Chromium](https://www.chromium.org) and [LLDB](https://lldb.llvm.org): a call to macOS that they rely on too. By it a shell keeps
   its permissions when the window is gone.
 - [Bash's manual](https://www.gnu.org/software/bash/manual/): how to begin a shell with a file of ours and leave yours as they are.
