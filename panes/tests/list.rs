@@ -880,3 +880,20 @@ fn a_new_shell_has_nothing_of_the_one_that_it_was_copied_from() {
     assert_eq!((covered, way, holder, visited, ended, its), (false, false, None, 0, None, None));
     assert_eq!(pane(&list, one).conversation, conversation, "and that one keeps its own");
 }
+
+/// The ssh that goes on from there would be out of sight with whatever comes back beside it.
+#[test]
+fn a_pane_that_shares_a_window_is_never_covered_even_while_the_other_is_over() {
+    let home = Home::new("cover-beside");
+    let list = home.list();
+    let plain = Pane { session: "a".into(), automatic: Some("a".into()), ..Pane::default() };
+    let one = list.add(|_| Ok::<_, io::Error>(plain)).unwrap().number;
+    let new = split(&list, one);
+    assert!(!list.cover(one, true).unwrap());
+    let server = retire(&list, new);
+    assert!(!list.cover(one, true).unwrap() && !list.cover_again(one).unwrap());
+    back(&list, new, server);
+    assert_eq!(now(&list), [[one, new]]);
+    list.remove(new).unwrap();
+    assert!(list.cover(one, true).unwrap() && list.cover_again(one).unwrap(), "it's alone now");
+}

@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    List, Pane,
+    List, Pane, Shape,
     plain::{is_plain_and_alone, is_shell},
 };
 
@@ -79,7 +79,7 @@ impl List {
         self.change(|panes| {
             let may = !is_covered || {
                 let of = panes.iter().find(|pane| pane.number == number);
-                of.is_some_and(|pane| !pane.kept && is_plain_and_alone(panes, &pane.session))
+                of.is_some_and(|pane| !pane.kept && is_plain_and_alone(panes, &pane.session)) && self.is_alone(number)
             };
             let pane = panes.iter_mut().find(|pane| pane.number == number).filter(|_| may);
             let holder = is_covered.then(Holder::this);
@@ -95,12 +95,23 @@ impl List {
     pub fn cover_again(&self, number: u32) -> io::Result<bool> {
         self.change(|panes| {
             let found = panes.iter().find(|pane| pane.number == number && pane.was_covered());
-            let Some(is_nobodys) = found.map(|pane| is_plain_and_alone(panes, &pane.session)) else { return false };
+            let Some(is_nobodys) = found.map(|pane| is_plain_and_alone(panes, &pane.session) && self.is_alone(number))
+            else {
+                return false;
+            };
             let holder = is_nobodys.then(Holder::this);
             let its = panes.iter_mut().filter(|pane| pane.number == number);
             its.for_each(|pane| (pane.covered, pane.holder) = (is_nobodys, holder));
             is_nobodys
         })
+    }
+
+    /// Whether no shape has it with another, as far as that's known. One whose shell is over counts too: if the machine
+    /// is going down it will be there again, with this one beside it.
+    fn is_alone(&self, number: u32) -> bool {
+        let Ok(splits) = self.splits() else { return false };
+        let mut beside = splits.shapes().filter(|shape| shape.has(number)).flat_map(Shape::panes);
+        splits.damage().is_none() && !beside.any(|other| other != number && self.place(other).file.exists())
     }
 
     /// Shows it again, since the user of this program won't go back to it, unless another program is its holder by now.
