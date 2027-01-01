@@ -6,7 +6,8 @@
 //
 // - `cut`: it can't be reached, and open connections end as when a network goes.
 // - `slow`: of a file that is sent there, only the first bytes arrive.
-// - `denied`: it refuses all logins, and adds a line to `asked` for each.
+// - `denied`: it refuses all logins, and adds a line to `asked` for each. Open connections end, and last of all the one that
+//   the others go by in the real ssh: it brings what was on its way, and takes nothing more there.
 #include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
@@ -149,10 +150,11 @@ int main(int count, char **words) {
     signal(SIGPIPE, SIG_IGN);
     // Enough for the line before a file, and less than the smallest file of the tests.
     int has_files = line && strstr(line, "--files"), first = 40;
+    int is_first = line && strstr(line, "--orders"), moments = 60;
     for (int types = 1, hears = 1;;) {
         // It has closed its output, but may still read.
         if (!hears && waitpid(child, &status, WNOHANG) == child) return code(status);
-        if (is_cut() || has("denied")) return leave(line ? 0 : child, "Connection closed by remote host");
+        if (is_cut() || (has("denied") && !(is_first && moments-- > 0))) return leave(line ? 0 : child, "Connection closed by remote host");
         fd_set ready;
         FD_ZERO(&ready);
         int is_slow = has_files && has("slow");
@@ -161,7 +163,9 @@ int main(int count, char **words) {
         struct timeval moment = {0, 5000};
         if (select(from + 1, &ready, NULL, NULL, &moment) <= 0) continue;
         char bytes[65536];
-        if (FD_ISSET(0, &ready)) {
+        // Whatever came after the others ended never arrives.
+        if (is_first && has("denied")) types = 0;
+        if (types && FD_ISSET(0, &ready)) {
             ssize_t size = read(0, bytes, is_slow ? (size_t)first : sizeof bytes);
             first -= size > 0 && size < first ? size : first;
             if (size > 0) {

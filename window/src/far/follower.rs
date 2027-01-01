@@ -556,6 +556,7 @@ impl Follower {
             };
             let lost = self.change(slot, |machine| {
                 (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
+                machine.reach.is_doubted = false;
                 machine.reach.pages.clear();
                 (machine.host(), mem::take(&mut machine.reach.asked))
             });
@@ -641,18 +642,24 @@ impl Follower {
                 Next::News(mut news) => {
                     let was_unsure = late.take().is_some();
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
+                    let has_answered = answers.iter().any(|answer| answer.id == NOBODY);
                     let take = |machine: &mut Machine| {
+                        let was_doubted = machine.reach.is_doubted;
+                        machine.reach.is_doubted &= !has_answered;
+                        let doubt = (was_doubted, machine.reach.is_doubted);
                         let answers = machine.take_answers(answers);
                         // It was only followed until it had closed its panes.
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
-                        (machine.take(&news, &weighed, false), answers)
+                        (machine.take(&news, &weighed, false), doubt, answers)
                     };
                     // None once the machine was dropped.
-                    let (changed, answers) = self.change(slot, take)?;
+                    let (changed, (was_doubted, is_doubted), answers) = self.change(slot, take)?;
+                    // It may have said this before the way was gone, and still owes its answer.
+                    late = is_doubted.then(|| Instant::now() + PATIENCE);
                     self.far.save(changed);
-                    if was_unsure || !(news.windows.is_empty() && news.gone.is_empty()) {
+                    if was_unsure || was_doubted && !is_doubted || !(news.windows.is_empty() && news.gone.is_empty()) {
                         (self.far.tell)(Told::Listed);
                     }
                     for answer in answers.into_iter().filter(|answer| answer.id != NOBODY) {
