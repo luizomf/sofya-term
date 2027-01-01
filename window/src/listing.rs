@@ -44,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 54] = [
+pub const SHORTCUTS: [(Shortcut, &str); 56] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -64,6 +64,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 54] = [
     (Shortcut::Panel, "the panel, with every session and window"),
     (Shortcut::Pin, "the panel, beside the terminal"),
     (Shortcut::NextCall, "to the next window whose agent needs you, or answered"),
+    (Shortcut::NotSeen, "mark the window as not seen, or as seen; in the panel, the one that is lit"),
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),
     (Shortcut::Reopen, "bring back the last tab that was closed"),
@@ -85,6 +86,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 54] = [
     (Shortcut::Stretch(Side::Left), "move the line beside this shell to that side"),
     (Shortcut::Even, "give all the shells of this window the same room"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
+    (Shortcut::Status, "hide the status line, with the windows of the session, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
     (Shortcut::FullScreen, "full screen, and back"),
     (Shortcut::Minimize, "minimize the window"),

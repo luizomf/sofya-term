@@ -31,7 +31,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use calls::{is_act, is_by_hand};
+pub use calls::is_act;
+use calls::is_by_hand;
 use sofya_panes::Shape;
 use sofya_wire::{Act, Button, Frame, Notice, Pointer, Request, Scrolled, Size};
 use winit::{
@@ -239,6 +240,7 @@ impl TerminalWindow {
         if saved.other_bar {
             chrome.toggle_bar(); // before anything depends on the size of the inside
         }
+        chrome.show_status(!saved.no_status);
 
         let gpu = match gpu {
             Some(gpu) => gpu,
@@ -812,6 +814,7 @@ impl TerminalWindow {
             pinned: self.panel.is_pinned(),
             unfolded: self.panel.is_unfolded(),
             other_bar: self.chrome.has_other_bar(),
+            no_status: !self.chrome.wants_status(),
             front: self.current,
             tabs: self.tabs.iter().map(Tab::saved).collect(),
         }
@@ -1282,6 +1285,7 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::NotSeen => return Some(Wish::Mark(self.view().pane.number, None)),
             Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Quit => return Some(Wish::Quit),
@@ -1329,6 +1333,7 @@ impl TerminalWindow {
             Shortcut::Zoom => self.zoom(),
             Shortcut::Stretch(side) => self.stretch(side),
             Shortcut::Even => self.even(),
+            Shortcut::Status => self.show_status(!self.chrome.has_strip()),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),
             Shortcut::Emoji => system::pick_emoji(),
@@ -1343,6 +1348,13 @@ impl TerminalWindow {
             }
         }
         None
+    }
+
+    /// Shows or hides the status line, with the windows of the session in front.
+    pub fn show_status(&mut self, shows: bool) {
+        self.chrome.show_status(shows);
+        self.fit();
+        self.stale = true;
     }
 
     pub fn dress(&mut self, size: Option<f32>) {

@@ -92,6 +92,8 @@ pub enum Wish {
     BeginAs(String),
     /// End these, or put them to sleep, after a question if something runs there.
     End(Ending),
+    /// Mark this pane, with this name, as not seen, or as seen.
+    Mark(u32, String),
     /// Say this over the terminal.
     Say(String),
     /// Remember for the next time whether the panes that sleep are listed.
@@ -310,6 +312,15 @@ impl Panel {
         })
     }
 
+    /// Asks to mark the pane that the cursor is on. A whole session has no answer.
+    fn mark(&self) -> Wish {
+        let rows = self.open.as_ref().map(|open| &open.rows);
+        match rows.and_then(|rows| rows.cursor().zip(rows.chosen())) {
+            Some((Item::Window(pane), (group, row))) => Wish::Mark(*pane, look::called(group, row)),
+            _ => Wish::Nothing,
+        }
+    }
+
     /// Does what this line of the menu says.
     fn choose(&mut self, choice: Option<Choice>) -> Wish {
         let Some(open) = &mut self.open else { return Wish::Nothing };
@@ -328,6 +339,7 @@ impl Panel {
         match choice {
             Some(Choice::Go) => go(target.as_ref(), false),
             Some(Choice::GoInNewTab) => go(target.as_ref(), true),
+            Some(Choice::Mark) => self.mark(),
             Some(choice @ (Choice::Sleep | Choice::End)) => {
                 let mut wish = self.end(if choice == Choice::End { Fate::End } else { Fate::Sleep });
                 if let Wish::End(ending) = &mut wish
@@ -495,7 +507,9 @@ impl Panel {
             let is_all_said = is_plain && host && !is_part;
             let title = if is_all_said { String::new() } else { title };
             let path = if is_all_said { String::new() } else { path };
-            let Told { sign, words, since } = told.get(&pane.number).cloned().unwrap_or_default();
+            let told = told.get(&pane.number).cloned().unwrap_or_default();
+            let unseen = told.unseen(false);
+            let Told { sign, words, since, .. } = told;
             Entry {
                 pane: pane.number,
                 number: windows.of_pane(pane.number).filter(|_| !is_plain).map_or(0, |window| windows.index(window)),
@@ -520,6 +534,7 @@ impl Panel {
                 sign,
                 words,
                 since,
+                unseen,
                 here: pane.number == here,
                 visited: pane.visited,
                 ended: false, // `Rows` knows
@@ -821,6 +836,7 @@ impl Panel {
             _ => {
                 return match shortcut {
                     Some(Shortcut::End) => self.end(Fate::End),
+                    Some(Shortcut::NotSeen) => self.mark(),
                     Some(Shortcut::SelectAll | Shortcut::Search) => {
                         open.field.focus();
                         self.settle();
@@ -1067,7 +1083,10 @@ fn go(item: Option<&Item>, new_tab: bool) -> Wish {
 /// Whether this does something while the panel has the keyboard.
 #[cfg(any(target_os = "macos", test))]
 pub const fn takes(shortcut: Shortcut) -> bool {
-    let is_own = matches!(shortcut, Shortcut::End | Shortcut::SelectAll | Shortcut::Search | Shortcut::Close);
+    let is_own = matches!(
+        shortcut,
+        Shortcut::End | Shortcut::NotSeen | Shortcut::SelectAll | Shortcut::Search | Shortcut::Close
+    );
     is_own || is_harmless(shortcut)
 }
 
@@ -1088,6 +1107,7 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
             | Shortcut::FullScreen
             | Shortcut::Bar
             | Shortcut::Row
+            | Shortcut::Status
             | Shortcut::Emoji
             | Shortcut::Minimize
             | Shortcut::Open

@@ -13,6 +13,7 @@ mod menus;
 mod offer;
 mod short;
 mod splitting;
+mod status;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -61,7 +62,7 @@ use crate::{
     system,
     tab::{AppEvent, Tab},
     view::View,
-    window::TerminalWindow,
+    window::{TerminalWindow, is_act},
 };
 
 /// After a change in the list, how long to wait for others. Many windows may end at once, and a new server only answers
@@ -141,6 +142,8 @@ pub enum Wish {
     Finish(Ending),
     /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
+    /// Marks this pane as not seen, or as seen. The name is what the panel calls it, if it was chosen there.
+    Mark(u32, Option<String>),
     Settings,
     Reload,
     Quit,
@@ -183,6 +186,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         unsaved: false,
         is_new: false,
         calls: Calls::default(),
+        counted: 0,
         board: Board::default(),
         followed: HashSet::new(),
         asks: false,
@@ -233,6 +237,8 @@ struct App {
     is_new: bool,
     /// What agents do, in any window, and whether to call the user for it.
     calls: Calls,
+    /// How many of them wait for the user, as the icon of the app says.
+    counted: usize,
     board: Board,
     /// The panes of this machine whose server tells this app what runs there.
     followed: HashSet<u32>,
@@ -255,11 +261,11 @@ impl App {
         // As in the window that was used last.
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
-            // The panel and the title bar are as in that window.
+            // The panel, the title bar and the status line are as in that window.
             let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
             let like =
                 like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
-            (saved.unfolded, saved.other_bar) = (like.unfolded, like.other_bar);
+            (saved.unfolded, saved.other_bar, saved.no_status) = (like.unfolded, like.other_bar, like.no_status);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let mut window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, &self.list, tabs, &saved, font_size)?;
@@ -301,8 +307,7 @@ impl App {
     /// Opens the windows of the last time, or a new session if there are none.
     fn open_all(&mut self, events: &ActiveEventLoop) -> Outcome<()> {
         let listed = self.read_list()?;
-        let Saved { windows, closed } = mem::take(&mut self.saved);
-        self.saved.closed = closed;
+        let windows = mem::take(&mut self.saved.windows);
         let mut opened = Ok(());
         for window in windows {
             let saved = window.clone();
@@ -340,6 +345,8 @@ impl App {
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
             self.saved = Saved::begin(found, &listed.windows(), awake);
+            self.last = self.last.take().or_else(|| self.saved.last.take());
+            self.calls.take_back(&self.saved.marked, &self.saved.answers);
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
             self.leftovers.sweep(&self.list, &listed.panes, &self.saved);
@@ -557,6 +564,9 @@ impl App {
         for window in &mut self.windows {
             stale |= mem::take(&mut window.stale);
         }
+        let (marked, answers) = (self.calls.marked(), self.calls.answers());
+        stale |= marked != self.saved.marked || answers != self.saved.answers;
+        (self.saved.marked, self.saved.answers) = (marked, answers);
         if stale {
             self.uncover();
             self.tell_tabs();
@@ -574,6 +584,8 @@ impl App {
         // Tabs on their way back are saved as closed, in case the app quits before they come.
         saved.closed.extend(self.coming_back().into_iter().cloned());
         saved.windows.extend(self.windows.iter().map(TerminalWindow::saved));
+        let last = self.last.clone().filter(|_| saved.windows.is_empty());
+        saved.last = last.map(|last| SavedWindow { tabs: vec![], ..last });
         if let Some(Err(error)) = self.keeper.as_mut().map(|keeper| keeper.save(&saved)) {
             eprintln!("where the tabs are is not written down: {error}");
             self.unsaved = true;
@@ -685,6 +697,7 @@ impl App {
             Ask::Door => Ok(()),
             Ask::Has(pane) if self.tabs().any(|tab| tab.is_here(pane)) => Ok(()),
             Ask::Has(_) => Err("no tab here has it, or another window shows it now".into()),
+            Ask::Status { pane, shows } => self.show_status(pane, shows),
         };
         caller.answer(&done); // the caller prints the error
         self.settle(events, Ok(()));
@@ -986,6 +999,7 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::Asked(ask, caller) => self.hear(events, ask, caller),
             // macOS brings the app to the front, but not the right window.
             AppEvent::Called(pane) => {
+                self.calls.use_it();
                 self.windows.iter_mut().for_each(TerminalWindow::leave_panel);
                 let used = self.windows.iter().find(|window| Some(window.id()) == self.used);
                 let from = used.or_else(|| self.windows.last()).map(|window| window.view().pane.number);
@@ -1058,8 +1072,8 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.save();
         self.look_after_agents();
+        self.save();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
         let next: Option<Instant> = windows
             .chain(self.again)
@@ -1095,6 +1109,9 @@ impl ApplicationHandler<AppEvent> for App {
         let Some(window) = self.windows.iter_mut().find(|window| window.id() == id) else { return };
         if matches!(event, WindowEvent::Focused(true)) {
             self.used = Some(id);
+        }
+        if is_act(&event) {
+            self.calls.use_it();
         }
         if self.rising == Some(id) && window.raise() {
             self.rising = None;
@@ -1143,6 +1160,7 @@ impl App {
                 let went = self.go_to_call(events, id);
                 self.settle(events, went);
             }
+            Some(Wish::Mark(pane, name)) => self.mark(id, pane, name.as_deref()),
             Some(Wish::GoBack) => {
                 let pane = window.view().pane.number;
                 let went = self.go_back(events, pane);

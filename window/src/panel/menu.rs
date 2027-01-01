@@ -2,12 +2,13 @@
 //! of the panel. `look.rs` paints it.
 
 use super::rows::{Entry, Item, Rows};
-use crate::keys::{ENDS, HINTS};
+use crate::keys::{ENDS, HINTS, MARKS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Go,
     GoInNewTab,
+    Mark,
     Sleep,
     End,
     EndSession,
@@ -47,6 +48,9 @@ impl Menu {
             line(Choice::Go, "Go There", "⏎", false),
             line(Choice::GoInNewTab, "Go There in a New Tab", HINTS[0], false),
         ];
+        if let Some(unseen) = entry.unseen.filter(|_| !is_session) {
+            lines.push(line(Choice::Mark, if unseen { "Mark as Seen" } else { "Mark as Not Seen" }, MARKS, false));
+        }
         if is_here && !is_session {
             let all = match rows.shells(entry.pane).len() {
                 all @ 2.. if entry.is_split() => format!(" All {all} Shells"),

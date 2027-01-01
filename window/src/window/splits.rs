@@ -237,11 +237,12 @@ impl TerminalWindow {
         let (pane, folder) = (view.pane.number, view.folder());
         let is_shared = others.map(View::folder).any(|other| other == folder);
         let folder = folder.filter(|_| !is_shared);
-        let Told { sign, words, since } = self.told.get(&pane).cloned().unwrap_or_default();
+        let Told { sign, words, since, marked } = self.told.get(&pane).cloned().unwrap_or_default();
         header::Said {
             agent: view.agent(),
             name: name_of(view),
             sign,
+            marked,
             since,
             words,
             // On another machine this one's home means nothing.

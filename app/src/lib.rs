@@ -29,7 +29,7 @@ use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidWakeNotification,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
-use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop};
+use objc2_foundation::{NSAppleEventManager, NSNotification, NSRunLoop, NSString};
 
 pub use menu::{HELP, Keys, Line, Needs, Own, Titled, WINDOW, close_aside, keep_one_full_screen, show_menus};
 pub use question::{ask, offer};
@@ -83,6 +83,20 @@ pub fn when_it_wakes(tell: impl Fn() + 'static) {
     // SAFETY: without a queue the block runs where the notification is posted, which is the main thread for this one.
     let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(woke), None, None, &tell) };
     mem::forget(observer); // for as long as the app runs
+}
+
+/// Shows this number on the app's icon in the Dock, or none for 0. macOS leaves it out if the user doesn't allow it in
+/// System Settings, Notifications.
+pub fn show_count(count: usize) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let text = match count {
+        0 => None,
+        1..100 => Some(count.to_string()),
+        _ => Some("99+".into()),
+    };
+    NSApplication::sharedApplication(main)
+        .dockTile()
+        .setBadgeLabel(text.map(|text| NSString::from_str(&text)).as_deref());
 }
 
 /// How long nobody has used this Mac: no keyboard, no mouse, nothing else.

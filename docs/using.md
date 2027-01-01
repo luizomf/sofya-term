@@ -43,7 +43,7 @@ The first window that you ever open has one line about what stays when you close
 | --- | --- |
 | close a tab (`Cmd+W`) or an app window (`Option+Cmd+W`) | what runs goes on, out of sight |
 | close a tab that sits at an empty prompt | it ends. `Shift+Cmd+T` opens a new one in the same folder |
-| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt, and otherwise goes on as a window of its own, the last in the row |
+| close one shell of a window that has several (`Cmd+W`) | it ends at an empty prompt, and otherwise goes on as a window of its own, the last in the status line |
 | close the tab with all of them (`Ctrl+Cmd+W`, or `Ctrl+B` `X`) | as for any tab. They end together, or all go on |
 | put a window to sleep (`Ctrl+B` `x`) | it ends, and the window keeps its name and folder |
 | type `exit`, or press `Shift+Cmd+W` | it ends and leaves the list, for good |
@@ -85,7 +85,7 @@ what it said: Enter runs it again, and `Ctrl+D` closes it. After a sleep it runs
 ## Sessions and windows
 
 A new tab is only a terminal, with nothing around it. Open a second window in it with `Ctrl+B` `c`, or name it, and it becomes a
-session. A row at the bottom then lists its windows, with the session's name at the right.
+session. The status line, at the bottom, then lists its windows, with the session's name at the right. `Option+Cmd+/` hides it, and shows it again.
 
 All of this comes from [tmux](https://github.com/tmux/tmux), names of the commands included. Press `Ctrl+B`, let go, and then the
 other key.
@@ -100,7 +100,8 @@ other key.
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
-| move the window along the row | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
+| move the window along the status line | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
+| hide the status line, show it | `Option+Cmd+/` | `sofya set status off`, `on` |
 | put the window to sleep | `Ctrl+B` `x` | `sofya sleep-window` |
 | close the tab, with all that shows in it | `Ctrl+B` `X` | |
 | end the window | `exit`, `Ctrl+B` `&` | `sofya kill-window` |
@@ -109,7 +110,8 @@ other key.
 **If your hands know tmux,** some things differ:
 
 - `Ctrl+B` `x` puts a window to sleep, where tmux kills the pane.
-- `Ctrl+B` `<` and `>` move the window along the row, where tmux opens a menu.
+- `Ctrl+B` `<` and `>` move the window along the status line, where tmux opens a menu.
+- `sofya set status off` is for the app window where you type it, with all its tabs, and `set -g` for all app windows. There's no other option to set.
 - `Ctrl+B` `o`, `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
@@ -153,7 +155,7 @@ with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. 
 | make it a window of its own | `Ctrl+B` `!` | `sofya break-pane` |
 | put it at another side, or in the place of another | drag its header | |
 | take it to another tab, or to one of its own | drag its header to the tabs | |
-| bring a window beside this shell, also from another session | drag its tab, or the window in the row below, over this one | `sofya join-pane -h -s notes:3` |
+| bring a window beside this shell, also from another session | drag its tab, or the window in the status line, over this one | `sofya join-pane -h -s notes:3` |
 | give it more of the room, or less | `Control+Cmd` and an arrow, or drag the line between two | `sofya resize-pane -R 10`, `-x 30%` |
 | give all of them the same | `Control+Cmd+=` | |
 
@@ -175,12 +177,12 @@ tabs of others are dim. If that machine refuses what you move, as one with an ol
 window says why.
 
 A shell that is alone has no header, and goes by its tab: pull that down, out of the row, and what you had before shows below it, with the places
-lighting up as above. A window with one shell goes the same way, pulled up out of the row at the bottom. Within its row, a tab or a window only changes
+lighting up as above. A window with one shell goes the same way, pulled up out of the status line. Within its row, a tab or a window only changes
 its place there, and so does one with several shells wherever you pull it.
 
 The line between two shells lights up under the mouse. Drag it, and each side says how many columns or rows it has. Two clicks give both the same, and Esc puts it back.
 
-They are still one window: one name in the row, one place in the panel, and `Ctrl+B` `n` goes past all of them at once. Going to the window leads
+They are still one window: one name in the status line, one place in the panel, and `Ctrl+B` `n` goes past all of them at once. Going to the window leads
 to the shell where you were. Each has a number in it, from 1, so `notes:2.1` is the first shell of that window for any command.
 
 Each sleeps, wakes and ends by itself. `Ctrl+B` `x` puts only the one with the keyboard to sleep, and its place waits for it. `Ctrl+B` `&` ends the
@@ -221,6 +223,7 @@ first on its machine. At the left is [the sign](#the-signs) of how each window i
 | `←` `→` | along the windows of one line, with nothing typed. Left of the first one is its session |
 | `Shift+Cmd+W` | [end it](#end-a-window-from-the-panel) |
 | `Cmd+Z` | have back what you ended last |
+| `Shift+Cmd+U` | [mark it as not seen](#the-signs), or as seen |
 | a click with the right button | what you can do with that window |
 | `Ctrl+U`, `Ctrl+W` | delete what you typed, or one word of it |
 | `Esc`, `Cmd+P`, `Cmd+W`, a click outside | close it |
@@ -253,18 +256,21 @@ A window of [another machine](#other-machines) can't be ended from here: go ther
 
 ### The signs
 
-They say how a window is, the same in the panel, on a tab and in the row of windows. Of two, you see the one that's higher here. A tab that shows
+They say how a window is, the same in the panel, on a tab and in the status line. Of two, you see the one that's higher here. A tab that shows
 several shells has a small picture for each after its name, of the agent in it or of a prompt, and a number for
 those that have no room.
 
 | | |
 | --- | --- |
 | a yellow dot | its [agent needs you](agents.md#when-an-agent-needs-you) |
-| a green check | its agent answered, and you haven't been there yet. It may have left a command running, such as a server |
+| a green check | its agent answered, and you haven't been there yet, or you marked it as not seen. It may have left a command running, such as a server |
 | a bell | it rang |
 | a blue ring that turns | its agent works |
 | a cross | it printed something since you were there |
 | a moon | it sleeps. Only in the panel, and said once over all that sleep |
+
+With the status line hidden and a single tab, the three dots at the top of the app window go yellow when another window of the session needs you
+or rang.
 
 **Small, dim and still, they're of an agent that works for another one,** or for a script: it waits for an answer, it's done, or it works.
 Those never call you, and don't move the window up in the panel. `Cmd+J` doesn't go there, and when nobody needs you, it says whether one of
@@ -273,6 +279,10 @@ ring.
 
 A window at rest has none. The colors are those of your theme. The ring stands still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
+
+**Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
+and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
+as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
 
 ## Search, copy, paste, links
 
@@ -323,6 +333,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
+| mark the window as not seen, or as seen | `Shift+Cmd+U` | `Ctrl+Shift+Alt+U` |
 | a page up, down | `Cmd+PageUp`, `Cmd+PageDown` | `Shift+PageUp`, `Shift+PageDown` |
 | to the top, to the end | `Cmd+Home`, `Cmd+End` | `Shift+Home`, `Shift+End` |
 | to the previous, next command | `Cmd+↑`, `Cmd+↓` | `Ctrl+Shift+PageUp`, `Ctrl+Shift+PageDown` |
@@ -346,6 +357,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | full screen | `Cmd+Enter`, `Ctrl+Cmd+F` | `Ctrl+Enter`, `F11` |
 | show or hide the title bar; new windows open as the last one was, also the next time | `Option+Cmd+T` | `Ctrl+Shift+F11` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
+| show or hide the status line; new windows open as the last one was, also the next time | `Option+Cmd+/` | `Ctrl+Shift+/` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
 | open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |
 | read them again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
@@ -376,7 +388,7 @@ sofya a -t notes         # that session, a window (notes:2) or an id (%17)
 sofya new -s notes       # a new session
 ```
 
-The window fills that terminal, with no row of windows. Of [several shells side by side](#side-by-side) it shows one at a time, and says which in the corner. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
+The window fills that terminal, with no status line. Of [several shells side by side](#side-by-side) it shows one at a time, and says which in the corner. `Ctrl+B` `d` leaves it, and what runs goes on. It goes on too if the network drops.
 
 | After `Ctrl+B` | |
 | --- | --- |

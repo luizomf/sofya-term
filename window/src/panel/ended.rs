@@ -1,4 +1,4 @@
-//! Tests of what ends windows from the panel: its key, its menu and the way back.
+//! Tests of what is done to windows from the panel: the keys that end and mark them, the menu and the way back.
 
 use std::collections::HashMap;
 
@@ -6,11 +6,12 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
     Wish, look,
-    menu::Choice::{self, End, EndSession, Go, GoInNewTab},
+    menu::Choice::{self, End, EndSession, Go, GoInNewTab, Mark},
     rows::Item,
     tests::Stage,
 };
 use crate::{
+    calls::{Sign, Told},
     far::Far,
     keys::Shortcut,
     quit::{Ending, Fate, Whole},
@@ -20,6 +21,10 @@ const NONE: ModifiersState = ModifiersState::empty();
 
 fn end_key(stage: &mut Stage) -> Wish {
     stage.panel.press_key(&Key::Character("w".into()), None, ModifiersState::SUPER, Some(Shortcut::End), false)
+}
+
+fn mark_key(stage: &mut Stage) -> Wish {
+    stage.panel.press_key(&Key::Character("u".into()), None, ModifiersState::SUPER, Some(Shortcut::NotSeen), false)
 }
 
 fn undo(stage: &mut Stage) {
@@ -123,7 +128,7 @@ fn the_menu_does_what_its_line_says_to_the_window_under_the_mouse() {
     point_to(&mut stage, 5);
     stage.panel.open_menu();
     assert!(stage.panel.is_typing() && cursor(&stage) == Some(Item::Window(5)));
-    assert_eq!(choices(&stage), [Go, GoInNewTab, End, EndSession], "it sleeps already");
+    assert_eq!(choices(&stage), [Go, GoInNewTab, Mark, End, EndSession], "it sleeps already");
     let mut choose = |downs: usize| {
         point_to_menu_of(&mut stage, 5);
         (0..downs).for_each(|_| assert_eq!(named(&mut stage, NamedKey::ArrowDown), Wish::Nothing));
@@ -134,8 +139,9 @@ fn the_menu_does_what_its_line_says_to_the_window_under_the_mouse() {
     assert_eq!(choose(0), Wish::Nothing, "no line is lit");
     assert_eq!(choose(1), Wish::Go { pane: 5, new_tab: false });
     assert_eq!(choose(2), Wish::Go { pane: 5, new_tab: true });
-    assert_eq!(choose(3), Wish::End(one("garden-01:2", 5, Fate::End)));
-    assert_eq!(choose(4), Wish::End(Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End)));
+    assert_eq!(choose(3), Wish::Mark(5, "garden-01:2".into()));
+    assert_eq!(choose(4), Wish::End(one("garden-01:2", 5, Fate::End)));
+    assert_eq!(choose(5), Wish::End(Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End)));
 }
 
 fn point_to_menu_of(stage: &mut Stage, pane: u32) {
@@ -149,7 +155,7 @@ fn point_to_menu_of(stage: &mut Stage, pane: u32) {
 /// The cursor goes to the one beside it then, and nobody asked for the end of that.
 #[test]
 fn the_menu_does_nothing_once_its_window_has_left_the_list() {
-    for downs in 1..=4 {
+    for downs in 1..=5 {
         let mut stage = Stage::new("gone-menu", 2);
         stage.open([false, true]);
         point_to_menu_of(&mut stage, 5);
@@ -172,9 +178,32 @@ fn the_menu_ends_no_more_windows_of_a_session_than_it_says() {
     stage.panes.push(joined);
     stage.panel.take(stage.panes.clone().into(), &stage.tabs, &stage.list, |_, _| ());
     stage.panel.follow(&stage.tabs, 3, &HashMap::new());
-    (0..4).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
+    (0..5).for_each(|_| drop(named(&mut stage, NamedKey::ArrowDown)));
     let ending = Ending::new("garden-01".into(), Whole::Session(3), vec![4, 5, 6], Fate::End);
     assert_eq!(named(&mut stage, NamedKey::Enter), Wish::End(ending));
+}
+
+#[test]
+fn a_window_is_marked_from_the_panel_unless_it_needs_its_user() {
+    let mut stage = Stage::new("mark", 2);
+    stage.open([false, true]);
+    assert_eq!(mark_key(&mut stage), Wish::Mark(2, "garden-00:2".into()), "the one that is lit");
+    let mut line = |told: Told| {
+        stage.panel.follow(&stage.tabs, 3, &HashMap::from([(5, told)]));
+        point_to_menu_of(&mut stage, 5);
+        let menu = stage.panel.open.as_ref().unwrap().menu.as_ref().unwrap();
+        menu.lines.iter().find(|line| line.choice == Mark).map(|line| line.text.clone())
+    };
+    let told = |sign| Told { sign: Some(sign), ..Told::default() };
+    assert_eq!(line(told(Sign::Works)).unwrap(), "Mark as Not Seen");
+    assert_eq!(line(Told { marked: true, ..told(Sign::Works) }).unwrap(), "Mark as Seen");
+    assert_eq!(line(told(Sign::Ended)).unwrap(), "Mark as Seen");
+    assert_eq!(line(told(Sign::Needs)), None);
+    named(&mut stage, NamedKey::Escape);
+    named(&mut stage, NamedKey::ArrowLeft);
+    named(&mut stage, NamedKey::ArrowLeft);
+    assert!(matches!(cursor(&stage), Some(Item::Session(_))));
+    assert_eq!(mark_key(&mut stage), Wish::Nothing, "a whole session has no answer");
 }
 
 #[test]

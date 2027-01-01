@@ -22,7 +22,7 @@ use winit::{
 };
 
 pub use sofya_app::{
-    Question, ask_first, close_aside, is_asking, untouched, watch_keys, when_it_wakes, when_opened_again,
+    Question, ask_first, close_aside, is_asking, show_count, untouched, watch_keys, when_it_wakes, when_opened_again,
 };
 pub use sofya_canvas::{Canvas, FORMAT, Fate};
 pub use sofya_insert::{Piece, copied, copied_picture, copy, typed};

@@ -280,7 +280,10 @@ fn what_an_agent_says_is_there_at_once_in_a_window_that_no_tab_has() {
         pinned.servers.push(server);
         pinned.stage.panel.open.as_mut().unwrap().others.push(Other { view, is_mute: false });
         for words in ["reading", "testing"] {
-            pinned.told.insert(number, Told { sign: Some(Sign::Works), words: words.into(), since: Some(1) });
+            pinned.told.insert(
+                number,
+                Told { sign: Some(Sign::Works), words: words.into(), since: Some(1), ..Told::default() },
+            );
             assert!(pinned.stage.panel.follow(&pinned.stage.tabs, 3, &pinned.told), "{number} says {words}");
             let row = pinned
                 .rows()
@@ -314,7 +317,8 @@ fn an_agent_that_talks_beside_two_hundred_windows_costs_little() {
     assert_eq!(pinned.panes().len(), 200);
     let mut slowest = 0;
     for turn in 0..20 {
-        let told = Told { sign: Some(Sign::Works), words: format!("reading {turn} of 20"), since: Some(1) };
+        let told =
+            Told { sign: Some(Sign::Works), words: format!("reading {turn} of 20"), since: Some(1), ..Told::default() };
         pinned.told.insert(3, told);
         let start = Instant::now();
         pinned.follow();

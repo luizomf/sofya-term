@@ -318,6 +318,14 @@ impl App {
         tabs.iter().map(|tab| tab["session"].as_str().unwrap().to_owned()).collect()
     }
 
+    /// Whether each window that is open has no status line, as saved.
+    fn without_status(&self) -> Vec<bool> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        let windows = saved["windows"].as_array().cloned().unwrap_or_default();
+        windows.iter().map(|window| window["no_status"] == true).collect()
+    }
+
     /// The pane that the tab in front shows, as saved.
     fn shown(&self) -> Option<u64> {
         let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
@@ -1544,6 +1552,97 @@ fn a_window_opens_with_the_title_bar_that_its_user_asked_for_in_the_last_one() {
     app.open_again();
     app.until_the_shell_answers();
     app.until_lines("and stays so", lines);
+}
+
+#[test]
+fn the_status_line_shows_or_hides_and_its_user_finds_it_so_the_next_time() {
+    let mut app = App::open("status");
+    app.until_the_shell_answers();
+    let plain = app.size()[0];
+    app.press("44 /", "option+command"); // there's none to hide, so nothing changes
+    app.type_in("new -s a");
+    app.until("a session", &["a"], 2);
+    app.until_the_shell_answers();
+    app.until_lines("it has the line", plain - 1);
+    app.type_in("neww");
+    app.until("its second window", &["a"], 3);
+    app.until_the_shell_answers();
+    let first = "click 20 624"; // the first window in the line, where the terminal has its last line without it
+    app.say(first);
+    app.until("a click on the line", &["a"], 2);
+    app.press("44 /", "option+command");
+    app.until_lines("hidden", plain);
+    app.run(&["attach", "-t", "%3"]);
+    app.until("the other one", &["a"], 3);
+    app.until_the_shell_answers();
+    app.say(first);
+    app.until_lines("in every window of the session", plain);
+    app.until("nothing is there to click", &["a"], 3);
+    app.open_again();
+    app.until_the_shell_answers();
+    app.until_lines("the next time", plain);
+    app.run_in(Some(3), &["set", "status", "on"]);
+    app.until_lines("by the command", plain - 1);
+    app.run(&["set", "-g", "status", "off"]);
+    app.until_lines("in all of them", plain);
+    app.press("45 n", "command");
+    far::until(
+        "a new one is as the last",
+        || app.without_status() == [true, true],
+        || format!("{:?}", app.without_status()),
+    );
+    app.run(&["set", "-t", "a", "status", "on"]);
+    far::until("that one alone", || app.without_status() == [false, true], || format!("{:?}", app.without_status()));
+    app.say("focus"); // the first one
+    app.until_lines("there", plain - 1);
+}
+
+#[test]
+fn the_status_line_can_be_hidden_while_the_app_has_no_window() {
+    for starts in [false, true] {
+        let mut app = App::open_with("status-none", |folder| fs::write(folder.join("stays"), "").unwrap());
+        app.until_the_shell_answers();
+        app.say("down 13 w command"); // without a window nobody hears that the key is up
+        far::until("no window", || app.tabs().is_empty(), || format!("{:?}", app.tabs()));
+        app.until_list("its shell ends, or the same window would come back", &[]);
+        app.run(&["set", "-g", "status", "off"]);
+        if starts {
+            app.open_again();
+        } else {
+            app.say("without-window dock");
+        }
+        app.until_the_shell_answers();
+        far::until(
+            "the next one has none",
+            || app.without_status() == [true],
+            || format!("{:?}", app.without_status()),
+        );
+    }
+}
+
+/// The next window may be in an app that starts later, and one that was closed may come back.
+#[test]
+fn a_window_that_opens_later_has_the_status_line_as_it_was_set_for_all() {
+    let mut app = App::open("status-later");
+    app.until_the_shell_answers();
+    app.run(&["set", "-g", "status", "off"]);
+    app.say("text exit"); // so no closed tab tells how the window was
+    far::until("the app ends with its last window", || app.process.try_wait().unwrap().is_some(), String::new);
+    app.open_again();
+    app.until_the_shell_answers();
+    far::until("the next one has none", || app.without_status() == [true], || format!("{:?}", app.without_status()));
+
+    app.press("45 n", "command");
+    far::until("another one", || app.without_status() == [true, true], || format!("{:?}", app.without_status()));
+    app.press("13 w", "command");
+    far::until("it's closed", || app.without_status() == [true], || format!("{:?}", app.without_status()));
+    app.run(&["set", "-g", "status", "on"]);
+    app.press("17 t", "shift+command");
+    far::until(
+        "it comes back with the line",
+        || app.without_status() == [false, false],
+        || format!("{:?}", app.without_status()),
+    );
 }
 
 #[test]

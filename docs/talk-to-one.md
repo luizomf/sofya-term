@@ -27,7 +27,7 @@ Wait for them in the background, so that you and I can go on talking. When one e
 
 ## What you'll see
 
-Nothing opens in front of you. A window in Sofya is a shell inside your tab, and a row at the bottom of the tab lists them:
+Nothing opens in front of you. A window in Sofya is a shell inside your tab, and the status line at the bottom lists them:
 
 ```
 claude:1   readme-vs-code:2   test-coverage:3
@@ -91,9 +91,10 @@ What they were doing goes on, and spends.
 
 - **Sofya doesn't plan, and doesn't check the work.** It gives the windows, and says when one stops. The agent you talk with does the rest,
   and can be wrong, as the others can.
-- **You get no notification about the others,** only the small signs beside their names. Sofya
-  [calls you](agents.md#when-an-agent-needs-you) for the one you talk with: when it needs a permission itself, at its first answer, and when
-  it has nothing left to wait for. If it brings you a question of another one before that, its tab only gets a green check.
+- **The others don't call you themselves,** they only have the small signs beside their names. Sofya
+  [calls you](agents.md#when-an-agent-needs-you) for the one you talk with: when it needs a permission itself, at its first answer, when
+  it has nothing left to wait for, and when another one asks something that it knows of and leaves to you. A question that another one
+  asks in plain words, at the end of its turn, looks like any answer, and calls nobody by itself.
 - **If the one you talk with is gone, the others go on,** and nobody tells you when they're done. Their signs show it.
 - **One may refuse what the first one brings.** Sofya puts `[from the agent in %1, not from your user]`, with the id of its window, before its
   messages to an agent that already runs. That's why the text has each job begin with who it's from. If one still refuses, tell it yourself,

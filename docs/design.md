@@ -19,7 +19,7 @@ screen makes the window skip frames, and the flood never crosses the network. Wh
 price: scrolling up asks the server, which you may feel on a slow link. The other way would be to send the raw output to every client, with an
 emulator in each: that scrolls at once, and takes the whole flood.
 
-**A server for each shell.** One that crashes takes one shell with it, and an update strands nobody: each shell keeps the server it was
+**A server for each shell.** One that crashes takes one shell with it, and an update ends none: each shell keeps the server it was
 born with. The price is a process for each window, and a list on disk that all of them have to agree on.
 
 **What was printed is never written to disk.** It has passwords in it. The price: a restart of the computer loses it.
@@ -28,8 +28,9 @@ born with. The price is a process for each window, and a list on disk that all o
 version of its interface breaks nothing. The price: a program that says nothing is unknown to Sofya. The one exception is the input box of
 Claude Code, which Sofya does look at, so that a command never types over your draft.
 
-**Messages between the two programs never change.** A new one goes after the others, and both sides take the newest version that both
-know. The price is code that stays for old servers.
+**Messages between the two programs are added, and the old ones stay as they are.** Both sides take the newest version that both know, so a
+new app shows the shells of an older one. The price is code that stays for old servers. That's how we work and no promise: an alpha may drop
+the oldest versions, and its notes then say to end your open shells first.
 
 **Splits are only a shape.** Each shell has a server of its own, and none knows that it shows beside another. One file says which ones show
 together and how they share the room. So a build that doesn't know it still shows each shell, as a window. The price: what is done to a window, such as

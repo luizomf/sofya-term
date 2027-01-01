@@ -1,8 +1,11 @@
 # Installing Sofya
 
-**Stable** was used for days with nothing broken. **Nightly** is last night's code: it passed the checks, and nobody used it yet. Both have the
-same files, on [the page of releases](https://github.com/luizomf/sofya-term/releases). If that page is still empty,
-[build it](developing.md#build).
+> **The first download isn't out yet,** so the links on this page find nothing. It will be on
+> [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then, [build it](developing.md#build).
+
+**Sofya is an alpha.** Anything may change from one to the next, and something may break on your machine: if it does,
+[tell me](https://github.com/luizomf/sofya-term/issues). An update may ask you to end your open shells first. Then
+[its notes](https://github.com/luizomf/sofya-term/releases) say so, and those of each one after it, so read the newest before you update.
 
 | File | For |
 | --- | --- |
@@ -11,8 +14,8 @@ same files, on [the page of releases](https://github.com/luizomf/sofya-term/rele
 | `sofya-term-x86_64.rpm`, `sofya-term-aarch64.rpm` | Fedora 44, or newer |
 | `SHA256SUMS` | to see that a file came whole: `shasum -a 256 --check --ignore-missing SHA256SUMS`, or `sha256sum --check …` on Linux |
 
-For the nightly, write `releases/download/nightly` instead of `releases/latest/download` in the commands below. A Mac with an Intel chip has
-no download, since I have none to try it on. [Building it](developing.md#build) should work.
+The commands below always get the newest alpha. A Mac with an Intel chip has no download, since I have none to try it on.
+[Building it](developing.md#build) should work.
 
 ## On a Mac
 
@@ -32,7 +35,7 @@ In a terminal, to install it or to update it:
 )
 ```
 
-What runs in Sofya goes on. Quit the app, leaving everything running, and open it again. The old one stays in
+What runs in Sofya goes on, unless the notes said to end it. Quit the app, leaving everything running, and open it again. The old one stays in
 `/Applications/.Sofya-before.app` until the next update, since your open shells still run from there.
 
 **If you download it with a browser,** macOS blocks it at first: Apple checks only the apps of developers who pay for that each year, and I
@@ -45,9 +48,13 @@ don't. The command above avoids this. To open it all the same, with each version
    there for about an hour.
 4. Choose Open Anyway in the box that comes, and type your password.
 
-**The first time that a program in a window talks to another machine at home,** macOS asks to *Allow "Sofya" to find devices on local
-networks*. It's for what you run there, as in any terminal. If you say no, `ssh` and the like fail in your own network with an error that doesn't
-say why. Change it in System Settings, Privacy & Security, Local Network.
+macOS 13 and 14 say this in other words. In the first box choose OK. After Open Anyway type your password, and then choose Open in the box that
+comes.
+
+**The first time that a program in a window talks to another machine at home,** macOS 15 or newer asks to *Allow "Sofya" to find devices on
+local networks*. It's for what you run there, as in any terminal. If you say no, `ssh` and the like fail in your own network with an error that
+doesn't say why. Change it in System Settings, Privacy & Security, Local Network. On macOS 15 the box may say "sofya" if you dragged the app from
+your downloads. It's the same one, and System Settings has it as Sofya.
 
 After an update macOS may ask again for what you had [allowed](permissions.md). It does after each build that you make yourself, since that
 one has no certificate. The local network has two oddities: macOS asks once more for the shells that stayed open, and from a new one the first
@@ -66,6 +73,8 @@ sudo dnf install https://github.com/luizomf/sofya-term/releases/latest/download/
 
 The same again gets a newer one. [Sofya on Linux](linux.md) has the keys, and what is missing.
 
-## From nightly back to stable
+## Back to the alpha before
 
-Install the stable one over it, as above. With `apt`, that's `sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them.
+Each alpha stays on [the page of releases](https://github.com/luizomf/sofya-term/releases). Install the older one over the new one, as above, with its
+own address: `releases/download/v0.1.0-alpha.1` instead of `releases/latest/download`. With `apt`, that's
+`sudo apt install --allow-downgrades ./FILE`. Your sessions stay, with what runs in them, unless the notes of the newer one say otherwise.

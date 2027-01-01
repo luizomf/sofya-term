@@ -44,7 +44,7 @@ use winit::{
 };
 
 pub use canvas::{Canvas, FORMAT, Fate};
-pub use desktop::{desktop_ends, notify, untouched, when_clicked, when_it_wakes};
+pub use desktop::{desktop_ends, notify, show_count, untouched, when_clicked, when_it_wakes};
 pub use grip::Grip;
 use pieces::listed;
 pub use pieces::{Piece, typed};

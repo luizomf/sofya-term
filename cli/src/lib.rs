@@ -35,6 +35,7 @@ use std::{
 };
 
 use between::Pair;
+pub use between::{Question, asked};
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
 use drive::{activity, capture_pane, send_keys, type_in, wait_window};
@@ -95,6 +96,11 @@ pub enum Outcome {
     Visit(Hop),
     /// The app has to print its keys.
     Keys,
+    /// The app has to show or hide the status line, where it shows this pane or everywhere.
+    Status {
+        pane: Option<u32>,
+        shows: bool,
+    },
 }
 
 enum Failure {
@@ -140,7 +146,7 @@ type Done = Result<Option<u32>, Failure>;
 type Command = fn(&List, &[OsString]) -> Done;
 
 /// Each command with its long name, and its short one or an empty string.
-const COMMANDS: [(&str, &str, Command); 31] = [
+const COMMANDS: [(&str, &str, Command); 32] = [
     ("list-sessions", "ls", list_sessions),
     ("list-windows", "lsw", list_windows),
     ("list-panes", "lsp", list_panes),
@@ -169,6 +175,7 @@ const COMMANDS: [(&str, &str, Command); 31] = [
     ("wait-window", "", wait_window),
     ("capture-pane", "capturep", capture_pane),
     ("display-message", "display", display_message),
+    ("set-option", "set", |list, arguments| status(list, arguments).map(|_| None)),
     ("list-keys", "lsk", list_keys),
     ("install", "", install),
     ("relay", "", relay),
@@ -217,7 +224,7 @@ clock-mode command-prompt confirm-before confirm copy-mode customize-mode delete
 display-panes displayp display-popup popup if-shell if last-pane lastp link-window linkw list-buffers
 lsb list-commands lscm lock-client lockc lock-server lock lock-session locks next-layout nextl
 previous-layout prevl refresh-client refresh rotate-window rotatew run-shell run save-buffer saveb select-layout selectl
-send-prefix server-access set-hook set-option set set-window-option setw show-buffer showb show-environment showenv
+send-prefix server-access set-hook set-window-option setw show-buffer showb show-environment showenv
 show-hooks show-messages showmsgs show-options show show-prompt-history showphist show-window-options showw source-file
 source suspend-client suspendc swap-pane swapp unbind-key unbind unlink-window unlinkw";
 
@@ -315,7 +322,7 @@ pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
 #[must_use]
 pub fn run(words: &[OsString]) -> Outcome {
     let Some((name, arguments)) = words.split_first() else { return Outcome::Over(ExitCode::from(2)) };
-    let (mut is_beside, mut is_of_keys, mut asked) = (false, false, None);
+    let (mut is_beside, mut is_of_keys, mut status_asked, mut asked) = (false, false, None, None);
     let here = |(whole, short, command): &(&'static str, &str, Command)| {
         asked = Some(*whole);
         if arguments.first().is_some_and(|first| help::asks(whole, first)) {
@@ -325,6 +332,10 @@ pub fn run(words: &[OsString]) -> Outcome {
         (is_beside, is_of_keys) = (is_of_windows.contains(whole), *whole == "list-keys");
         check_beginning(name, [whole, short], arguments)?;
         let list = List::open()?;
+        if *whole == "set-option" {
+            status_asked = Some(status(&list, arguments)?);
+            return Ok(None);
+        }
         // Only a person changes what a tab shows. A script has no terminal as its input.
         let typed = || typed_from(&list);
         Ok(command(&list, arguments)?.map(|pane| (pane, io::stdin().is_terminal().then(typed).flatten())))
@@ -342,6 +353,7 @@ pub fn run(words: &[OsString]) -> Outcome {
     };
     match done {
         Ok(None) if is_of_keys => Outcome::Keys,
+        Ok(None) if let Some((pane, shows)) = status_asked => Outcome::Status { pane, shows },
         Ok(None) => Outcome::Over(ExitCode::SUCCESS),
         Ok(Some((pane, from))) => match Place::of(is_from_afar(), is_somebody_elses(), is_beside) {
             Place::App => Outcome::Show { pane, from },
@@ -1099,6 +1111,25 @@ fn has_session(list: &List, arguments: &[OsString]) -> Done {
 }
 
 /// `run` leaves the rest to the app.
+/// `set status off`, as in tmux: the window whose status line it is, or None for all, and whether it shows.
+fn status(list: &List, arguments: &[OsString]) -> Result<(Option<u32>, bool), Failure> {
+    let given = parse("set-option", arguments, "g", "t")?;
+    let words: Vec<_> = given.rest.iter().map(|word| word.to_string_lossy()).collect();
+    let shows = match words.iter().map(AsRef::as_ref).collect::<Vec<_>>()[..] {
+        ["status", "on"] => true,
+        ["status", "off"] => false,
+        ["status", ..] => return Err(Failure::Usage("status is on or off".into())),
+        _ => return Err(Failure::Usage("the only option here is status, as in: sofya set status off".into())),
+    };
+    if given.has('g') {
+        return Ok((None, shows));
+    }
+    let (panes, splits) = list.read_windows()?;
+    let windows = Windows::of(&panes, &splits);
+    let found = window(list, &windows, &given, 't')?;
+    Ok((Some(found.pane.unwrap_or_else(|| found.window.first()).number), shows))
+}
+
 fn list_keys(_: &List, arguments: &[OsString]) -> Done {
     parse_alone("list-keys", arguments, "", "").map(|_| None)
 }

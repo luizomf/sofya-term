@@ -60,6 +60,8 @@ pub struct Said {
     pub agent: Option<&'static Agent>,
     pub name: String,
     pub sign: Option<Sign>,
+    /// Its user marked it as not seen: see `calls.rs`.
+    pub marked: bool,
     /// Since when that is so, in milliseconds since 1970.
     pub since: Option<u64>,
     /// What an agent asks.
@@ -75,6 +77,7 @@ impl Said {
             Some(Sign::Needs) => "needs you",
             // Its user has nothing to do, and the color isn't that of a call either.
             Some(Sign::OtherAsks) => "asks another agent",
+            Some(Sign::Ended) if self.marked => "not seen", // there may be no agent, and no answer
             Some(Sign::Ended | Sign::OtherEnded) => "answered",
             Some(Sign::Works | Sign::OtherWorks) => "works",
             None => "",
@@ -350,5 +353,7 @@ mod tests {
         assert_eq!(how(Some(Sign::OtherAsks), Some(29 * 60_000)), "asks another agent 4m");
         assert_eq!(how(Some(Sign::OtherEnded), Some(33 * 60_000)), "answered");
         assert_eq!(how(None, None), "");
+        let marked = |sign| Said { sign: Some(sign), marked: true, ..Said::default() }.how(0);
+        assert_eq!([marked(Sign::Ended), marked(Sign::Works)], ["not seen", "works"]);
     }
 }

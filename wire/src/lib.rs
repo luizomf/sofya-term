@@ -29,7 +29,8 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// A server lives as long as its shell, while the app may be updated, so each side has to work with an older one of the
 /// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
-/// So the bytes of a message never change. A new message goes after the others, in a new version.
+/// So we don't change the bytes of a message. A new message goes after the others, in a new version.
+/// `docs/releasing.md` says what it takes to stop speaking the oldest ones.
 pub const VERSIONS: RangeInclusive<u32> = 1..=11;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large

@@ -205,6 +205,10 @@ impl TerminalWindow {
                 }
                 Some(Wish::Finish(ending))
             }
+            panel::Wish::Mark(pane, name) => {
+                self.show_panel();
+                Some(Wish::Mark(pane, Some(name)))
+            }
             panel::Wish::Say(what) => {
                 self.remark(what);
                 self.show_panel();

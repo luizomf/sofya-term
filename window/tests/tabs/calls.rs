@@ -3,7 +3,8 @@
 use super::{far::far, *};
 
 /// Reports its state as an agent does. When it stops it also rings and notifies, a little later. `ask gone` waits until
-/// the test lets `gone` go on. After a `tell`, something that it started goes on.
+/// the test lets `gone` go on. After a `tell`, something that it started goes on. With `give` it has the agent in `work`
+/// ask something, and hears of that.
 pub const AGENT: &str = r#"
 say() { printf '\033]7501;%s\a' "$1"; }
 say 'state=idle:app=agent'
@@ -13,6 +14,7 @@ while read -r line; do
   until [ "${line##* }" = now ] || [ -e "$1.${line##* }" ]; do sleep 0.05; done
   case $line in
     *'ask '*) say 'state=blocked:kind=question:msg=dGVhPw=='; sleep 1.5; printf '\a\033]777;notify;Agent;It waits\a' ;;
+    *'give '*) "$2" type -t work --enter 'ask now' >> "$1"; say 'state=done' ;;
     *'tell '*) printf '\033]777;notify;Agent;Answered\a' ;;
     *) say 'state=done' ;;
   esac
@@ -31,6 +33,13 @@ impl App {
         said.lines().map(ToOwned::to_owned).collect()
     }
 
+    /// The panes that are saved as `marked`, or for their `answers`.
+    fn saved(&self, what: &str) -> Vec<u64> {
+        let saved = fs::read(self.folder.join("windows.json")).unwrap_or_default();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap_or_default();
+        saved[what].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).collect()
+    }
+
     pub(super) fn until_called(&self, what: &str, wanted: &[&str]) {
         far::until(what, || self.called() == wanted, || format!("{:?}", self.called()));
         thread::sleep(LONG_ENOUGH);
@@ -45,7 +54,7 @@ impl App {
     fn begin_agent_by(&mut self, give: impl FnOnce(&mut Self, &str)) -> PathBuf {
         let (agent, log) = (self.folder.join("agent"), self.folder.join("log"));
         fs::write(&agent, AGENT).unwrap();
-        give(self, &format!("/bin/sh {} {}", agent.display(), log.display()));
+        give(self, &format!("/bin/sh {} {} {SOFYA}", agent.display(), log.display()));
         far::until("the agent is there", || log.exists(), String::new);
         thread::sleep(SETTLED);
         log
@@ -245,6 +254,119 @@ fn a_key_goes_to_the_next_window_that_needs_them_wherever_it_is() {
     until_logged(&log, "go now"); // the keyboard is in the terminal
 }
 
+/// For whoever missed the notification, with Sofya behind something.
+#[test]
+fn the_icon_says_how_many_wait_until_their_user_looks() {
+    let mut app = App::open("badge");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    let log = app.begin_agent();
+    let until = |app: &App, what: &str, wanted: &str| {
+        let badge = || fs::read_to_string(app.folder.join("badge")).unwrap_or_default();
+        far::until(what, || badge() == wanted, badge);
+    };
+    app.say("text go first");
+    app.say("blur");
+    let_go(&log, "first");
+    until(&app, "it answered", "1");
+    app.say("focus");
+    until(&app, "they look", "");
+    app.press("32 u", "shift+command");
+    app.call_panel();
+    app.say("text garden");
+    until(&app, "not seen, and they're elsewhere", "1");
+    app.press("32 u", "shift+command"); // the one in front is no answer, and they leave it
+    app.say("blur");
+    until(&app, "and one more", "2");
+    app.say("focus");
+    app.press("38 j", "command");
+    app.until("they go to the first", &[&first], 1);
+    far::until("and leave the other", || app.saved("marked") == [2], || format!("{:?}", app.saved("marked")));
+    app.say("blur");
+    until(&app, "which still waits", "1");
+    assert_eq!(app.called(), [""; 0], "the number calls nobody");
+}
+
+/// As after an update. The icon still says it, and so does its check.
+#[test]
+fn an_answer_that_nobody_saw_is_still_there_after_a_restart() {
+    let mut app = App::open("unseen");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until_the_shell_answers();
+    app.say("focus");
+    let log = app.begin_agent();
+    app.say("text go away");
+    app.say("blur");
+    let_go(&log, "away");
+    let until_saved = |app: &App, what: &str, wanted: &[u64]| {
+        far::until(what, || app.saved("answers") == wanted, || format!("{:?}", app.saved("answers")));
+    };
+    until_saved(&app, "it's saved", &[1]);
+    let badge = app.folder.join("badge");
+    fs::remove_file(&badge).unwrap();
+    app.open_again();
+    let said = || fs::read_to_string(&badge).unwrap_or_default();
+    far::until("the next app says it", || said() == "1", said);
+    app.until("its window is back", &[&first], 1);
+    app.say("focus");
+    far::until("it's in front", || said().is_empty(), said);
+    app.say("blur");
+    far::until("a window that opens comes to the front by itself", || said() == "1", said);
+    assert_eq!(app.saved("answers"), [1], "for one more restart");
+    app.say("focus");
+    app.press("53 x", "");
+    until_saved(&app, "one look is enough", &[]);
+}
+
+/// They glance at an answer, and want to come back to it.
+#[test]
+fn a_window_marked_as_not_seen_stays_so_until_they_come_back_even_after_a_restart() {
+    let mut app = App::open("marked");
+    let first = sofya_panes::name_after(Some(&app.folder));
+    app.until("it opens", &[&first], 1);
+    app.until_the_shell_answers();
+    app.say("focus");
+    app.type_in("new -d -s garden");
+    app.until_list("there's another", &[1, 2]);
+    let log = app.begin_agent();
+    app.say("text go now");
+    until_logged(&log, "go now");
+    let until_marked = |app: &App, what: &str, wanted: &[u64]| {
+        far::until(what, || app.saved("marked") == wanted, || format!("{:?}", app.saved("marked")));
+    };
+    app.press("32 u", "shift+command");
+    until_marked(&app, "a key marks it", &[1]);
+    app.say("blur");
+    app.say("focus");
+    app.press("32 u", "shift+command");
+    until_marked(&app, "it was there after another app, and the same key takes it off", &[]);
+    app.say("menu Window/Mark as Not Seen");
+    until_marked(&app, "so does the menu", &[1]);
+    app.call_panel();
+    app.say("text garden");
+    app.until("they go elsewhere", &["garden"], 2);
+
+    app.open_again();
+    app.until("it's as it was", &["garden"], 2);
+    app.until_the_shell_answers();
+    app.say("focus");
+    assert_eq!(app.saved("marked"), [1]);
+    app.press("38 j", "command");
+    app.until("a key goes there", &[&first], 1);
+    until_marked(&app, "they're back", &[]);
+
+    app.call_panel();
+    app.say("keys garden");
+    app.press("32 u", "shift+command");
+    until_marked(&app, "the one that is lit in the panel", &[2]);
+    app.run(&["kill-window", "-t", "garden"]);
+    until_marked(&app, "it ended", &[]);
+    assert_eq!(app.called(), [""; 0], "a mark calls nobody");
+}
+
 #[test]
 fn only_the_app_where_they_typed_calls() {
     let (mut near, _machines) = App::with_machines("call", &[]);
@@ -274,6 +396,46 @@ fn only_the_app_where_they_typed_calls() {
     let there = Some(far(1, 1));
     far::until("a key goes there, on another machine", || other.shown() == there, || format!("{:?}", other.shown()));
     assert_eq!(other.tabs(), shown, "in the tab that it had");
+}
+
+/// Both here and on another machine. The Enter of the user is long done with by then.
+#[test]
+fn what_an_agent_brings_of_another_one_calls() {
+    let (mut near, _machines) = App::with_machines("brings", &[]);
+    let first = sofya_panes::name_after(Some(&near.folder));
+    near.until("it opens", &[&first], 1);
+    near.until_the_shell_answers();
+    let there = near.begin_agent_by(|app, line| app.run(&["type", "-t", "%1", "--enter", "--no-wait", line]));
+    let mut app = near.beside("bringer");
+    let own = sofya_panes::name_after(Some(&app.folder));
+    app.until("the other opens", &[&own], 1);
+    app.until_the_shell_answers();
+    app.say("focus"); // or they never saw what it did on their Enter
+    let here = app.begin_agent();
+    app.say("text go now");
+    until_logged(&here, "go now");
+    thread::sleep(SETTLED);
+    app.open_tab();
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("it goes there", &[&own, &format!("{own}-2"), &App::there(1, &first)]);
+    app.type_there(&there);
+    app.press("19 2", "command");
+    app.until_the_shell_answers(); // so they are at neither
+    let calls = [
+        format!("1|bash · {own}||Another agent waits for an answer: tea?"),
+        format!("{}|bash · {first} · box||Another agent waits for an answer: tea?", far(1, 1)),
+    ];
+    for (one, log, calls) in [(&app, &here, &calls[..1]), (&near, &there, &calls[..])] {
+        let worker = log.with_extension("worker");
+        let agent = one.folder.join("agent");
+        one.run(&["new", "-d", "-s", "work", "/bin/sh", agent.to_str().unwrap(), worker.to_str().unwrap()]);
+        far::until("it's there", || worker.exists(), String::new);
+        one.run(&["type", "-t", "%1", "--enter", "--no-wait", "give now"]);
+        until_logged(log, "give now");
+        app.until_called("nobody else can answer", &calls.iter().map(|call| &**call).collect::<Vec<_>>());
+    }
+    assert_eq!(near.called(), [""; 0], "nobody typed there");
 }
 
 /// The machine comes last, after the number, as in the panel, since `-t` takes what is before it.

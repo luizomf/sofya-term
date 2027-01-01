@@ -177,6 +177,8 @@ pub struct Chrome {
     header: header::Said,
     changes: Option<Instant>,
     wanted: Wanted,
+    /// Whether its user wants the status line, where there's one.
+    status: bool,
     search: Option<Shown>,
     /// The address of the link under the mouse, whether it shows at the top, and the pane where it is.
     address: Option<(address::Shown, bool, u32)>,
@@ -231,6 +233,7 @@ impl Chrome {
             header: header::Said::default(),
             changes: None,
             wanted: Wanted::Shown,
+            status: true,
             search: None,
             address: None,
             look: None,
@@ -309,9 +312,21 @@ impl Chrome {
         [self.in_row() > 1, self.has_strip()]
     }
 
-    /// Whether the panes of the session have a row. The only pane of a session with no name has none.
+    /// Whether the status line shows. The only pane of a session with no name has none.
     pub const fn has_strip(&self) -> bool {
-        !self.rows.shown().windows.is_empty()
+        self.status && !self.rows.shown().windows.is_empty()
+    }
+
+    pub const fn wants_status(&self) -> bool {
+        self.status
+    }
+
+    /// Shows or hides the status line, in every tab of this window.
+    pub fn show_status(&mut self, shows: bool) {
+        self.status = shows;
+        self.dragged = None; // a window has nowhere to go now
+        self.drawn = None;
+        self.approach(self.inside.then_some(self.mouse)); // something else may be under the mouse now
     }
 
     /// Takes the new layout, and the font size of the terminal, in pixels.
@@ -778,7 +793,8 @@ impl Chrome {
         let Rows { tabs, windows, .. } = self.rows.shown();
         let id = |targets: &[Target], index: usize| targets.get(index).map(|target| target.id);
         let tab = self.row().find(at).and_then(|index| id(tabs, index)).map(Touch::Tab);
-        tab.or_else(|| self.strip().find(at).and_then(|index| id(windows, index)).map(Touch::Window))
+        let window = || self.strip().find(at).filter(|_| self.has_strip()).and_then(|index| id(windows, index));
+        tab.or_else(|| window().map(Touch::Window))
     }
 
     /// Turns the signs of agents that work. False if there are none.
@@ -836,7 +852,9 @@ impl Chrome {
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
                 let mut look = look.unwrap_or_else(|| strip::Look::new(self.font_size));
-                marks.extend(self.strip().marks(self.rows.shown(), self.waits, &mut look));
+                let hidden = Rows::default(); // only the light of Control B shows, as in a plain terminal
+                let rows = if self.has_strip() { self.rows.shown() } else { &hidden };
+                marks.extend(self.strip().marks(rows, self.waits, &mut look));
                 self.strip_look = Some(look);
             }
             for over in &self.over {
@@ -844,9 +862,7 @@ impl Chrome {
                 marks.extend(over.progress.map(|progress| line(progress, top, row.scale)));
                 marks.extend(self.thumb(over.pane, over.scrolled));
             }
-            // Without the row, nobody would see the bell of a tab.
-            let calls = self.wanted == Wanted::Hidden
-                && self.rows.shown().tabs.iter().any(|tab| tab.state.is_some_and(signs::State::calls));
+            let calls = hides_a_call(self.rows.shown(), self.in_row(), self.status);
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
                 let scale = dots::step(row.scale);
@@ -1086,6 +1102,15 @@ fn common(one: [i32; 4], other: [i32; 4]) -> Option<[i32; 4]> {
     Some([left, top, width, height])
 }
 
+/// Whether somebody calls where no row says so: a tab, with this many in the row of tabs, or another window of the session
+/// in front. The sign of a window is on its tab too, if that shows.
+fn hides_a_call(rows: &Rows, in_row: usize, has_status: bool) -> bool {
+    let calls = |target: &Target| target.state.is_some_and(signs::State::calls);
+    let tabs = in_row == 0 && rows.tabs.iter().any(calls);
+    let is_told = has_status || in_row > 1;
+    tabs || !is_told && rows.windows.iter().any(|window| window.id != rows.window && calls(window))
+}
+
 fn is_in(area: [i32; 4], [x, y]: [f64; 2]) -> bool {
     let [left, top, width, height] = area.map(f64::from);
     (left..left + width).contains(&x) && (top..top + height).contains(&y)
@@ -1232,6 +1257,25 @@ mod tests {
             let [across, down] = size(&long, area);
             assert!(across[0] >= 0 && across[1] <= 960 && down[0] >= 0 && down[1] <= 640, "{across:?} {down:?}");
         }
+    }
+
+    #[test]
+    fn a_window_that_calls_is_told_by_the_dots_when_no_row_has_its_sign() {
+        let target = |id, state| Target { id, state, ..Target::default() };
+        let rows = |front: Option<signs::State>, other| Rows {
+            tabs: vec![target(1, front.max(other))],
+            tab: 1,
+            windows: vec![target(1, front), target(2, other)],
+            window: 1,
+            ..Rows::default()
+        };
+        let calls = rows(None, Some(signs::State::Needs));
+        assert!(hides_a_call(&calls, 1, false));
+        assert!(!hides_a_call(&calls, 1, true), "the status line has it");
+        assert!(!hides_a_call(&calls, 2, false), "its tab has it");
+        assert!(hides_a_call(&calls, 0, true), "as without the row of tabs until now");
+        assert!(!hides_a_call(&rows(Some(signs::State::Needs), None), 1, false), "one that its user sees");
+        assert!(!hides_a_call(&rows(None, Some(signs::State::Works)), 1, false));
     }
 
     #[test]

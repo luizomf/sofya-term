@@ -34,7 +34,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
-use sofya_cli::{Answer, Hop, News, Order, Ordered, Window, shapes, ssh};
+use sofya_cli::{Answer, Hop, News, Order, Ordered, Question, Window, shapes, ssh};
 use sofya_panes::{List, Pane, Splits, Windows, check_session, make_private, readable, replace};
 use sofya_wire::{Details, Doing, Past, Status};
 
@@ -172,7 +172,7 @@ pub struct Bare {
 type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
 /// What goes on in a pane, whether its program reports that, and the rest that its server tells.
-pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>);
+pub type Does = (Details, Option<bool>, Option<Doing>, Option<Past>, Vec<Question>);
 
 #[derive(Clone, Debug, Default)]
 pub struct Known {
@@ -348,9 +348,15 @@ impl Far {
         }
     }
 
-    /// Whether its machine lists it.
+    /// Whether its machine lists it, with a tab here or without one.
     pub fn is_there(&self, pane: u32) -> bool {
         let has = |machine: &mut Machine| machine.windows.contains_key(&number(pane));
+        machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
+    }
+
+    /// The same, with a tab: whether `panes` has it.
+    pub fn lists(&self, pane: u32) -> bool {
+        let has = |machine: &mut Machine| machine.is_used && machine.windows.contains_key(&number(pane));
         machine_of(pane).and_then(|slot| self.with(slot, has)).unwrap_or_default()
     }
 
@@ -871,7 +877,10 @@ impl Machine {
     /// Leaves out panes that are awake and haven't said yet what goes on.
     fn all_details(&self) -> impl Iterator<Item = (u32, Option<Does>)> {
         self.windows.values().filter_map(|window| {
-            let details = self.details.get(&window.number).cloned();
+            let mut details = self.details.get(&window.number).cloned();
+            for question in details.iter_mut().flat_map(|(.., asked)| asked) {
+                question.pane = Far::pane(self.slot, question.pane);
+            }
             (details.is_some() || !window.awake).then(|| (Far::pane(self.slot, window.number), details))
         })
     }
@@ -984,8 +993,9 @@ impl Machine {
     fn store(&mut self, mut window: Window) {
         window.pane.name = readable(&window.pane.name);
         let (reports, doing, past) = (window.reports.take(), window.doing.take(), window.past.take());
+        let asked = mem::take(&mut window.asked);
         match window.details.take() {
-            Some(details) => self.details.insert(window.number, (details, reports, doing, past)),
+            Some(details) => self.details.insert(window.number, (details, reports, doing, past, asked)),
             None => self.details.remove(&window.number),
         };
         if let Some(mut word) = window.word.take()

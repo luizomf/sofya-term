@@ -5,8 +5,8 @@ Fedora with KDE. On GNOME only a few things were tried, once: nobody has worked 
 
 ## Install
 
-[Installing Sofya](install.md#on-linux) has the packages, for Debian 12, Ubuntu 22.04, Fedora 44 and what is newer. Until the first release
-is out, or to make your own, there are two ways.
+[Installing Sofya](install.md#on-linux) has the packages of the alpha, for Debian 12, Ubuntu 22.04, Fedora 44 and what is newer. Until the first
+one is out, or to make your own, there are two ways.
 
 **With Docker,** on any distribution, and nothing else:
 

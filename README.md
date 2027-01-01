@@ -9,12 +9,15 @@
 
 A terminal for macOS, and more recently Linux, made to work with AI agents. Close the window, and they keep going.
 
+> **Alpha, built in the open.** I work on it every day, and a lot is still being tested. Something may break on your machine: if it does,
+> [tell me](https://github.com/luizomf/sofya-term/issues). Here's [what it doesn't do yet](#what-it-keeps-and-what-it-doesnt-do).
+
 An agent works for an hour. Meanwhile you close its tab, forget where another one was, or restart the computer. In Sofya each shell
 runs in a server of its own, and the window only draws it: close it in the middle of the work, open it again, and the work is still going.
 It calls you when an agent needs you, and an agent can use its windows as you do.
 
-I started it on December 26, 2026, and agents have worked in it since that day. I direct, Claude writes the code, and it's the terminal I
-work in. Expect rough edges. It's open source, under the MIT license.
+I started it on December 26, 2026, and agents have worked in it since that day. I direct, and Claude writes the code. It's open source,
+under the MIT license.
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/pictures/work-phone.webp">
@@ -82,11 +85,18 @@ uses [kitty's protocol](docs/using.md#images) can, such as `timg` and yazi:
 
 ## Install
 
+> **The first download isn't out yet.** It will be on [the page of releases](https://github.com/luizomf/sofya-term/releases). Until then,
+> [build it yourself](#build-it-yourself).
+
+**[Install the alpha](docs/install.md)** on a Mac with an Apple chip, or on Debian, Ubuntu or Fedora with Wayland: you paste a few lines in a terminal.
+Anything may change from one alpha to the next. An update may ask you to end your open shells first, and its notes say when.
+
 Sofya sends nothing to anybody: no telemetry, no account, no check for updates. It only reaches other machines by your own `ssh`, and only those
 that you name. [What goes out](docs/permissions.md#what-goes-out) has the details.
 
-If there's a [release](https://github.com/luizomf/sofya-term/releases) by now, [install that](docs/install.md). Building it takes a few
-minutes. On a Mac (macOS 13 or newer) you need [Rust](https://rustup.rs), [Homebrew](https://brew.sh)
+### Build it yourself
+
+It takes a few minutes. On a Mac (macOS 13 or newer) you need [Rust](https://rustup.rs), [Homebrew](https://brew.sh)
 and Xcode's command line tools (`xcode-select --install`). Then:
 
 ```sh

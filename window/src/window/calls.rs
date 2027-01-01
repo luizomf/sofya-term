@@ -60,7 +60,7 @@ pub(super) const fn is_by_hand(event: &WindowEvent) -> bool {
 }
 
 /// Whether somebody typed or clicked. Command alone doesn't count yet.
-pub(super) fn is_act(event: &WindowEvent) -> bool {
+pub fn is_act(event: &WindowEvent) -> bool {
     match event {
         WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
             event.state.is_pressed() && !is_modifier(&event.logical_key)

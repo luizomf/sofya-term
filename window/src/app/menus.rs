@@ -20,6 +20,7 @@ impl App {
 
     /// Does this in the window in front, as its key would there.
     pub(super) fn choose(&mut self, events: &ActiveEventLoop, choice: Choice, in_window: bool) {
+        self.calls.use_it();
         if let Some(address) = choice.address() {
             return open(&address);
         }

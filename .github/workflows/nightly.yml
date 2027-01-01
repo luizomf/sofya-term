@@ -1,14 +1,13 @@
-# Replaces the files of the release `nightly`, when main has something new and it passes its checks: docs/releasing.md.
+# Makes an alpha of what main is at, if it passes its checks, and leaves it as a draft that somebody publishes: docs/releasing.md.
+# It only runs when somebody starts it. The file has the name of what comes later, an alpha that makes itself each night.
 # Nothing here runs for a pull request. Only the job `sign` gets the key, and it builds nothing.
 # Every job of a run can change its artifacts. So a job that makes one also gives the checksum as an output, and the next compares.
-name: nightly
+name: alpha
 on:
-  schedule:
-    - cron: "17 6 * * *"
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: nightly
+  group: alpha
 jobs:
   new:
     if: github.repository == 'luizomf/sofya-term'
@@ -17,35 +16,33 @@ jobs:
     permissions:
       contents: read
     outputs:
-      is: ${{ steps.new.outputs.is }}
+      tag: ${{ steps.new.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - id: new
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          # A Mac costs money in a private repository.
-          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
-          last=$(git rev-parse --verify --quiet 'refs/tags/nightly^{commit}' || true)
-          if [[ $private != false || $last == "$GITHUB_SHA" ]]; then exit; fi
+          out=$(git tag --points-at "$GITHUB_SHA" --list 'v*')
+          if [[ -n $out ]]; then
+            echo "::error::this commit is out already, as $out"
+            exit 1
+          fi
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
           if git rev-parse --verify --quiet "refs/tags/v$version" > /dev/null; then
             echo "::error::$version is out already: main needs the next number, in Cargo.toml"
             exit 1
           fi
-          echo "is=yes" >> "$GITHUB_OUTPUT"
+          last=$(git tag --list "v$version-alpha.*" | sed -n 's/.*-alpha\.\([0-9]*\)$/\1/p' | sort -n | tail -n 1)
+          echo "tag=v$version-alpha.$((last + 1))" >> "$GITHUB_OUTPUT"
   check:
     needs: new
-    if: needs.new.outputs.is == 'yes'
     permissions:
       contents: read
     uses: ./.github/workflows/check.yml # zizmor: ignore[self-repository] actionlint and act know no other
   mac:
     needs: new
-    if: needs.new.outputs.is == 'yes'
     runs-on: macos-26
     timeout-minutes: 60
     permissions:
@@ -69,7 +66,6 @@ jobs:
           retention-days: 7
   linux:
     needs: new
-    if: needs.new.outputs.is == 'yes'
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
@@ -132,12 +128,12 @@ jobs:
           path: Sofya-macos-arm64.tar.gz
           if-no-files-found: error
           retention-days: 7
-  publish:
-    needs: [linux, sign]
+  draft:
+    needs: [new, linux, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # the release and its tag
+      contents: write # the draft
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -165,18 +161,18 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           overwrite: true # this job may be run again
-      # The tag moves first. The commit that it's at is never built again, so any nightly of a commit has the same files that
-      # tools/release.sh would take. If this stops halfway, docs/releasing.md says how to finish it by hand.
+      # A draft has no tag yet: that comes when somebody publishes it.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.new.outputs.tag }}
         run: |
-          about=(--prerelease --title "Nightly, $(date -u +%F)" --notes "What main was on this day, at $GITHUB_SHA.
-          It passed the checks, and nobody used it yet. [How to install it]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/install.md).")
-          if gh api --silent "repos/$GITHUB_REPOSITORY/git/ref/tags/nightly"; then
-            gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
-            gh release upload nightly files/* --clobber
-            gh release edit nightly "${about[@]}"
-          else
-            gh release create nightly files/* --target "$GITHUB_SHA" "${about[@]}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::there's a $TAG already. If it's a draft that nobody wants: gh release delete $TAG, and run this job again"
+            exit 1
           fi
+          here=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          name=${TAG#v}
+          gh release create "$TAG" files/* --draft --target "$GITHUB_SHA" --title "Sofya ${name/-alpha./ alpha }" --notes "**This is an alpha:** anything may change from one to the next, and something may break on your machine. If it does, [tell me]($here/issues).
+
+          [How to install it]($here/blob/main/docs/install.md), on a Mac or on Linux. It's what main was at $GITHUB_SHA."

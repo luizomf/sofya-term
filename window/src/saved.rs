@@ -200,6 +200,9 @@ pub struct SavedWindow {
     /// Whether it has a title bar is the opposite of the setting.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub other_bar: bool,
+    /// Its user doesn't want the status line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_status: bool,
     /// The index of the tab in front.
     pub front: usize,
     pub tabs: Vec<SavedTab>,
@@ -233,6 +236,15 @@ pub struct Saved {
     pub windows: Vec<SavedWindow>,
     /// The last one closed is at the end.
     pub closed: Vec<Closed>,
+    /// The panes that their user marked as not seen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marked: Vec<u32>,
+    /// Those with an answer that nobody has seen.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<u32>,
+    /// How the last window was, while there's none: the next one is as that, also in the next app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<SavedWindow>,
 }
 
 impl Saved {
@@ -270,7 +282,7 @@ impl Saved {
             let tabs =
                 tabs.filter_map(|session| windows.current(session)).map(|window| SavedTab::from(window.current()));
             let windows = tabs.map(|tab| SavedWindow { tabs: vec![tab], ..SavedWindow::default() }).collect();
-            return Self { windows, closed: vec![] };
+            return Self { windows, ..Self::default() };
         };
         let mut seen = HashSet::new();
         let mut open: Vec<_> =
@@ -295,7 +307,7 @@ impl Saved {
             }
         }
         closed.reverse();
-        Self { windows: open, closed }
+        Self { windows: open, closed, marked: found.marked, answers: found.answers, last: found.last }
     }
 }
 
@@ -411,10 +423,10 @@ mod tests {
             window(2, 0, &[("gone", 8)]),
             window(3, 0, &[("old name", 4), ("a", 1)]),
         ];
-        let begun = begin(Some(Saved { windows, closed: vec![] }), |_| false);
+        let begun = begin(Some(Saved { windows, ..Saved::default() }), |_| false);
         assert_eq!(shown(&begun.windows), ["a%2 b%3 1", "c%4 0"], "a session has one tab, and keeps it when renamed");
         let ended = vec![window(1, 0, &[("a", 9)])];
-        let begun = begin(Some(Saved { windows: ended, closed: vec![] }), |_| false);
+        let begun = begin(Some(Saved { windows: ended, ..Saved::default() }), |_| false);
         assert_eq!(shown(&begun.windows), ["a%1 0"], "another window of the same session is still there");
     }
 
@@ -426,9 +438,13 @@ mod tests {
             windows: vec![window(1, 1, &[("a", 1), ("d", 5)])],
             // From a row of a, b, c and d: first b was closed, and then c.
             closed: vec![closed(1, &[("b", 3)], &[1, 2]), closed(1, &[("c", 4)], &[1, 2])],
+            marked: vec![3],
+            answers: vec![4],
+            last: None,
         };
         let begun = begin(Some(saved.clone()), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 b%3 c%4 d%5 3".into()], vec![]));
+        assert_eq!((begun.marked, begun.answers), (vec![3], vec![4]));
         let begun = begin(Some(saved.clone()), |pane| pane == 3);
         assert_eq!(shown(&begun.windows), ["a%1 b%3 d%5 2"]);
         assert_eq!(begun.closed, saved.closed[1..], "it sleeps, and waits to be asked for");
@@ -442,7 +458,7 @@ mod tests {
         let spot = Place { of: 1, whole: false, with: None, side: sofya_panes::Side::Right, share: 0.25 };
         let split = Some(ClosedSplit { spot, folder: Some("/a".into()) });
         let closed = vec![Closed { window: window(1, 0, &[("b", 3)]), left: vec![], split }];
-        let saved = Saved { windows: vec![window(1, 0, &[("a", 1)])], closed };
+        let saved = Saved { windows: vec![window(1, 0, &[("a", 1)])], closed, ..Saved::default() };
         let text = serde_json::to_string(&saved).unwrap();
         let read: Saved = serde_json::from_str(&text).unwrap();
         assert_eq!(read, saved);
@@ -498,7 +514,11 @@ mod tests {
             window
         };
         let closed = Closed { window: ended(9), left: vec![5], split: None };
-        let saved = Saved { windows: vec![ended(8), window(1, 0, &[("a", 1)])], closed: vec![closed.clone()] };
+        let saved = Saved {
+            windows: vec![ended(8), window(1, 0, &[("a", 1)])],
+            closed: vec![closed.clone()],
+            ..Saved::default()
+        };
         let begun = begin(Some(saved), |_| true);
         assert_eq!((shown(&begun.windows), begun.closed), (vec!["a%1 0".into()], vec![closed]));
         let tab = &ended(1).tabs[0];
@@ -507,7 +527,7 @@ mod tests {
                 && !tab.is_of(&panes()[1])
                 && tab.find(&Windows::of(&panes()[1..], &Splits::default())).is_none()
         );
-        let named = begin(Some(Saved { windows: vec![ended(1)], closed: vec![] }), |_| true);
+        let named = begin(Some(Saved { windows: vec![ended(1)], ..Saved::default() }), |_| true);
         assert_eq!(named.windows[0].tabs[0].folder, None, "somebody gave it a name meanwhile");
     }
 
@@ -518,7 +538,7 @@ mod tests {
         open.unfolded = true;
         let read: SavedWindow = serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
         assert!(read.unfolded);
-        let begun = begin(Some(Saved { windows: vec![read], closed: vec![] }), |_| true);
+        let begun = begin(Some(Saved { windows: vec![read], ..Saved::default() }), |_| true);
         assert!(begun.windows[0].unfolded);
     }
 
@@ -549,8 +569,13 @@ mod tests {
         let area = Some(Area { x: -100, y: 40, width: 960, height: 640 });
         let mut window = SavedWindow { area, full_screen: true, ..window(u64::MAX, 1, &[("a", 1), ("b", 3)]) };
         window.tabs[1].before = Some(Spot { session: "c".into(), pane: 4, plain: true, left: false });
-        let saved =
-            Saved { windows: vec![window.clone()], closed: vec![Closed { window, left: vec![1, 2], split: None }] };
+        let saved = Saved {
+            windows: vec![window.clone()],
+            last: Some(window.clone()),
+            closed: vec![Closed { window, left: vec![1, 2], split: None }],
+            marked: vec![1],
+            answers: vec![],
+        };
         keeper.save(&saved).unwrap();
         assert_eq!(Saved::read(&list).unwrap(), Some(saved));
         drop(keeper);

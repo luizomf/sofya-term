@@ -1,5 +1,5 @@
-//! What the desktop does over D-Bus: it shows notifications, shows a file in its folder, and tells when the machine
-//! wakes. The answers come on a thread of their own.
+//! What the desktop does over D-Bus: it shows notifications, a number on the app's icon and a file in its folder, and
+//! tells when the machine wakes. The answers come on a thread of their own.
 
 use std::{
     collections::HashMap,
@@ -25,6 +25,9 @@ const FILES: [&str; 3] =
 /// KDE's session manager, which knows when its user is logging out.
 const SESSION: [&str; 3] = ["org.kde.ksmserver", "/KSMServer", "org.kde.KSMServerInterface"];
 const LOGINS: [&str; 3] = ["org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager"];
+/// How a program tells the docks of a desktop what to show on its icon. It began in Unity, and goes to whoever listens:
+/// the taskbar of KDE, the dock of Ubuntu and others.
+const ICON: [&str; 2] = ["/io/github/luizomf/sofya", "com.canonical.Unity.LauncherEntry"];
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// In milliseconds. Nobody waits for these calls, but one that hangs would keep a thread.
 const PATIENCE: i32 = 5000;
@@ -88,6 +91,19 @@ fn send(sender: &str, title: &str, text: &str, loud: bool) -> Result<(), Error> 
         said().insert(sender.to_owned(), number);
     }
     Ok(())
+}
+
+/// Has the desktop show this number on the app's icon, or none for 0. On one without a dock nothing happens. Docks
+/// forget it when the connection ends, and the thread of `when_clicked` keeps that.
+pub fn show_count(count: usize) {
+    let [path, interface] = ICON;
+    let count = i64::try_from(count).unwrap_or(i64::MAX);
+    let what = HashMap::from([("count", count.to_variant()), ("count-visible", (count > 0).to_variant())]);
+    let with = (format!("application://{APP}.desktop"), what).to_variant();
+    let sent = connect(BusType::Session).and_then(|bus| bus.emit_signal(None, path, interface, "Update", Some(&with)));
+    if let Err(error) = sent {
+        eprintln!("the icon doesn't say that {count} wait: {}", error.message());
+    }
 }
 
 /// Escapes the text, since the desktop would take some of it for markup.

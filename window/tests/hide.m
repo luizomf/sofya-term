@@ -36,6 +36,7 @@
 //   ends what runs, or the first one if there's a file `leave`. If there's a file `keeps`, the question waits until that
 //   is gone, and without a `leave` the answer is then the last button, Cancel.
 //   What that file says, such as `File/New Tab`, is chosen in the menus while the question is open.
+// - `badge`: what the icon in the Dock says, or nothing.
 // - `called`: the notifications, one for each line: the pane, the title, the subtitle and the text.
 // - `opened`: what the app would have the system open, one for each line.
 // - `raised`: whether the last window that asked to be in front is the `first`, which gets all of the above, or
@@ -423,6 +424,10 @@ __attribute__((constructor)) static void start(void) {
     void (^nothing)(id) = ^(id window) {};
     void (^nothing_for)(id, id) = ^(id window, id sender) {};
     NSString *raised = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"raised"];
+    NSString *badge = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:@"badge"];
+    replace(NSDockTile.class, @selector(setBadgeLabel:), ^(NSDockTile *tile, NSString *label) {
+        [label ?: @"" writeToFile:badge atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    });
     replace(NSWindow.class, @selector(makeKeyAndOrderFront:), ^(NSWindow *window, id sender) {
         NSUInteger first = [NSApp.windows indexOfObjectPassingTest:^BOOL(NSWindow *one, NSUInteger at, BOOL *stop) { return takes_keys(one); }];
         NSString *which = first != NSNotFound && NSApp.windows[first] == window ? @"first" : @"another";

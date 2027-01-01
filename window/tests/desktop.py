@@ -451,6 +451,20 @@ def call(desk: Desk) -> None:
     desk.until("Alt and 2 is the second tab", lambda: shows() == ["0", "1"])
 
 
+def number_icon(desk: Desk) -> None:
+    log = desk.home / "log"
+    before = len(log.read_text())
+    said = lambda: log.read_text()[before:]  # noqa: E731
+    desk.run("dbus-monitor", "--session", "interface='com.canonical.Unity.LauncherEntry'")
+    desk.until("somebody listens, as a dock does", lambda: "NameLost" in said())
+    desk.hands.shortcut("u", ALT)
+    desk.hands.press(ALT, KEYS["1"])
+    desk.until("a window marked as not seen counts on the icon", lambda: "int64 1" in said())
+    desk.until("which is that of the app", lambda: f"application://{APP}.desktop" in said())
+    desk.hands.press(ALT, KEYS["2"])
+    desk.until("until its user is there", lambda: "int64 0" in said())
+
+
 def record(desk: Desk) -> None:
     """While the screen is recorded no notification shows, and no window waits to find out whether it is."""
     pane, recorder = desk.panes("pane_id")[-1], desk.home / "bin/pw-dump"
@@ -830,6 +844,7 @@ def walk(desk: Desk) -> None:
         write_letters,
         ask_first,
         call,
+        number_icon,
         record,
         dress,
         copy,

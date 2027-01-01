@@ -18,6 +18,9 @@ pub const HINTS: [&str; 3] =
 pub const ENDS: &str = if MAC { "⇧⌘W" } else { "Ctrl+Shift+Alt+W" };
 pub const UNDOES: &str = if MAC { "⌘Z" } else { "Ctrl+Shift+Z" };
 
+/// The same for the one that marks it as not seen.
+pub const MARKS: &str = if MAC { "⇧⌘U" } else { "Ctrl+Shift+Alt+U" };
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
     Copy,
@@ -40,11 +43,15 @@ pub enum Shortcut {
     FullScreen,
     Bar,
     Row,
+    /// Shows or hides the status line.
+    Status,
     Panel,
     /// Opens the panel pinned, or pins the open one, or closes a pinned one.
     Pin,
     /// Goes to the next pane whose agent needs its user, or has answered.
     NextCall,
+    /// Marks the pane as not seen, or as seen.
+    NotSeen,
     Emoji,
     Minimize,
     Open,
@@ -108,8 +115,9 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     if MAC { find_shortcut(key, modifiers) } else { find_elsewhere(key, modifiers) }
 }
 
-/// Whether a key that is held repeats this. If not, no program gets it either. Not if it would end one shell after another, close all windows, open and
-/// close the panel, skip a pane that calls, or open the settings many times.
+/// Whether a key that is held repeats this. If not, no program gets it either. Not if it would end one shell after
+/// another, close all windows, open and close the panel, skip a pane that calls, put a mark and take it off, have all
+/// the lines move up and down, or open the settings many times.
 pub const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
@@ -120,6 +128,8 @@ pub const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::Panel
             | Shortcut::Pin
             | Shortcut::NextCall
+            | Shortcut::NotSeen
+            | Shortcut::Status
             | Shortcut::CopyOutput
             | Shortcut::Split(_)
             | Shortcut::Zoom
@@ -158,6 +168,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         // S as in sidebar.
         Logical::Character("s" | "p") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::Pin,
         Logical::Character("c") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::CopyOutput,
+        // U as in unread, as in Apple's Mail.
+        Logical::Character("u") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::NotSeen,
         Logical::Character("," | "<") if command && modifiers.shift_key() => Shortcut::Reload,
         Logical::Character("f") if command && modifiers.shift_key() => Shortcut::EndSearch,
         Logical::Character("g") if command && modifiers.shift_key() => Shortcut::Seek(Seek::Newer),
@@ -166,6 +178,8 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::SHIFT => Shortcut::End,
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::CloseAll,
         Logical::Character("w") if modifiers == ModifiersState::SUPER | ModifiersState::CONTROL => Shortcut::CloseTab,
+        // The Finder and Safari have it without Option, which is how an editor comments a line.
+        Logical::Character("/") if modifiers == ModifiersState::SUPER | ModifiersState::ALT => Shortcut::Status,
         // H and L as in vim: left and right.
         Logical::Character("[" | "{" | "h") if command && modifiers.shift_key() => Shortcut::PreviousTab,
         Logical::Character("]" | "}" | "l") if command && modifiers.shift_key() => Shortcut::NextTab,
@@ -282,6 +296,7 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character(","), CONTROL) => Shortcut::Settings,
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
         (Logical::Character("q"), BOTH) => Shortcut::Quit,
+        (Logical::Character("/" | "?"), BOTH) => Shortcut::Status,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
             return find_shortcut(key, ModifiersState::SUPER);
         }
@@ -479,6 +494,7 @@ mod tests {
         let command = ModifiersState::SUPER;
         assert_eq!(find("c", command), Some(Shortcut::Copy));
         assert_eq!(find("c", command | ModifiersState::SHIFT), Some(Shortcut::CopyOutput));
+        assert_eq!(find("u", command | ModifiersState::SHIFT), Some(Shortcut::NotSeen));
         assert_eq!(find("c", ModifiersState::CONTROL), None, "which interrupts");
         assert_eq!(find("c", ModifiersState::ALT), None);
         assert_eq!(find("=", command | ModifiersState::SHIFT), Some(Shortcut::Bigger), "typed as a +");
@@ -487,6 +503,8 @@ mod tests {
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Split(Toward::Down)));
         assert_eq!(find("d", command), Some(Shortcut::Split(Toward::Right)));
         assert_eq!(find("d", ModifiersState::CONTROL), None, "which ends a shell");
+        assert_eq!(find("/", command | ModifiersState::ALT), Some(Shortcut::Status));
+        assert_eq!(find("/", command), None, "a program may want it");
         assert_eq!(find(",", command), Some(Shortcut::Settings));
         assert!(!may_repeat(Shortcut::Settings), "a key that is held opens them once");
         assert_eq!(find(",", command | ModifiersState::SHIFT), Some(Shortcut::Reload));
@@ -532,6 +550,7 @@ mod tests {
             ("f", Shortcut::Search),
             ("=", Shortcut::Bigger),
             (",", Shortcut::Reload),
+            ("/", Shortcut::Status),
             ("q", Shortcut::Quit),
             ("]", Shortcut::NextShell),
         ] {
@@ -547,6 +566,7 @@ mod tests {
             ("t", Shortcut::Reopen),
             ("d", Shortcut::Split(Toward::Down)),
             ("c", Shortcut::CopyOutput),
+            ("u", Shortcut::NotSeen),
             ("h", Shortcut::PreviousTab),
         ] {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
@@ -608,6 +628,7 @@ mod tests {
         assert_eq!((find("w", option), find("w", command | option | ModifiersState::CONTROL)), (None, None));
         assert_eq!(find("w", command | ModifiersState::CONTROL), Some(Shortcut::CloseTab));
         assert!(!may_repeat(Shortcut::CloseAll) && !may_repeat(Shortcut::CloseTab) && !may_repeat(Shortcut::End));
+        assert!(!may_repeat(Shortcut::Status), "it would come and go");
         assert!(may_repeat(Shortcut::NextTab));
     }
 
