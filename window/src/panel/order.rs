@@ -6,7 +6,7 @@ use sofya_panes::Pane;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{
-    Other, Wish,
+    Other, Panel, Wish,
     rows::{Entry, Item, Rows, Session},
     tests::Stage,
 };
@@ -116,6 +116,44 @@ fn a_window_is_where_it_was_unless_it_needs_its_user() {
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what a program prints or says that it did");
     pinned.sign(3, Some(Sign::OtherAsks));
     assert_eq!(pinned.panes(), [1, 2, 3], "nor what an agent asks another, which may take a second to answer");
+}
+
+#[test]
+fn nothing_moves_while_its_user_goes_from_one_to_another_and_all_of_it_does_after_that() {
+    let mut pinned = Pinned::new("walk", 2);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![1, 2, 3, 4, 5, 6], Some(3))));
+    assert!(!pinned.stage.panel.hold(true));
+    pinned.sign(5, Some(Sign::Needs));
+    pinned.go(4);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![1, 2, 3, 4, 5, 6], Some(4))));
+    pinned.point();
+    pinned.stage.panel.forget_mouse();
+    assert_eq!(pinned.panes(), [1, 2, 3, 4, 5, 6], "each of the keys makes it forget the mouse");
+    assert!(pinned.stage.panel.hold(false));
+    assert_eq!(pinned.panes(), [5, 1, 2, 3, 4, 6]);
+    // What sleeps meanwhile stays there too, and only the one who walks knows to leave it out.
+    pinned.stage.panel.hold(true);
+    pinned.sleep(1);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![5, 1, 2, 3, 4, 6], Some(4))));
+    pinned.stage.panel.hold(false);
+    assert_eq!(pinned.stage.panel.on_top(), Some((vec![5, 2, 3, 4, 6], Some(4))));
+}
+
+/// The order of a closed panel is that of one that opens for a moment and is never drawn.
+#[test]
+fn whether_it_is_drawn_or_what_was_typed_in_it_changes_no_order() {
+    let mut pinned = Pinned::new("unseen", 2);
+    pinned.sign(5, Some(Sign::Needs));
+    let wanted = Some((vec![5, 1, 2, 3, 4, 6], Some(3)));
+    assert_eq!(pinned.stage.panel.on_top(), wanted);
+    let mut unseen = Panel::default();
+    assert_eq!(unseen.on_top(), None, "it's closed");
+    let Stage { panes, tabs, list, .. } = &pinned.stage;
+    unseen.open([false; 2], panes.clone(), (tabs, 3, &pinned.told), list, |_, _| ());
+    assert_eq!(unseen.on_top(), wanted);
+    pinned.stage.panel.begin_typing();
+    pinned.stage.write("02 notes");
+    assert_eq!(pinned.stage.panel.on_top(), wanted);
 }
 
 #[test]

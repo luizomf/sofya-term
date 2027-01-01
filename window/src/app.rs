@@ -12,6 +12,7 @@ mod menus;
 mod offer;
 mod short;
 mod status;
+mod walk;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -58,6 +59,7 @@ use crate::{
     shells::Shells,
     system,
     tab::{AppEvent, Tab},
+    walk::{Walk, Way},
     window::{TerminalWindow, is_act},
 };
 
@@ -125,6 +127,8 @@ pub enum Wish {
     Finish(Ending),
     /// Goes to the next window whose agent needs its user, or has answered.
     NextCall,
+    /// Goes to the next pane that is awake, in the order of the panel.
+    Walk(Way),
     /// Marks this pane as not seen, or as seen. The name is what the panel calls it, if it was chosen there.
     Mark(u32, Option<String>),
     Settings,
@@ -172,6 +176,7 @@ pub fn run(options: Options, list: List) -> Outcome<()> {
         counted: 0,
         board: Board::default(),
         followed: HashSet::new(),
+        walk: None,
         asks: false,
     };
     events.run_app(&mut app)?;
@@ -225,6 +230,7 @@ struct App {
     board: Board,
     /// The panes of this machine whose server tells this app what runs there.
     followed: HashSet<u32>,
+    walk: Option<Walk>,
     asks: bool,
 }
 
@@ -1012,6 +1018,10 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let now = Instant::now();
+        if self.walk.as_ref().is_some_and(|walk| walk.is_over(now)) {
+            self.end_walk();
+        }
         self.look_after_agents();
         self.save();
         let windows = self.windows.iter().filter_map(TerminalWindow::next_wake);
@@ -1020,6 +1030,7 @@ impl ApplicationHandler<AppEvent> for App {
             .chain(self.list.visits_due())
             .chain(self.calls.due())
             .chain(self.board.due())
+            .chain(self.walk.as_ref().and_then(|walk| walk.due(now)))
             .min();
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         #[cfg(target_os = "linux")]
@@ -1056,7 +1067,12 @@ impl ApplicationHandler<AppEvent> for App {
         if self.rising == Some(id) && window.raise() {
             self.rising = None;
         }
+        let ends_walk = is_act(&event) && !window.walks(&event);
         let wish = window.handle(event);
+        if ends_walk {
+            self.note_hands(); // or what they went through would count as seen
+            self.end_walk();
+        }
         self.grant(events, id, wish);
     }
 }
@@ -1102,6 +1118,10 @@ impl App {
             }
             Some(Wish::NextCall) => {
                 let went = self.go_to_call(events, id);
+                self.settle(events, went);
+            }
+            Some(Wish::Walk(way)) => {
+                let went = self.walk(events, id, way);
                 self.settle(events, went);
             }
             Some(Wish::Mark(pane, name)) => self.mark(id, pane, name.as_deref()),

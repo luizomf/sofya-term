@@ -66,6 +66,7 @@ mod typed;
 mod typeface;
 mod view;
 mod visits;
+mod walk;
 mod window;
 mod writer;
 

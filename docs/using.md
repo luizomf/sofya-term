@@ -94,6 +94,7 @@ other key.
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
 | the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
 | go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
+| go through all that are awake, in any session | `Shift+Cmd+J`, `Shift+Cmd+K`, in [the order of the panel](#one-by-one) | |
 | see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
@@ -178,6 +179,17 @@ long. What sleeps is folded into one line at the bottom, blue while you're in on
 next time too, until another click there. While the mouse or the keyboard is in the panel, every window keeps its place. Enter,
 `Esc` or a click on the terminal gives the keyboard back, and `Cmd+P` searches again.
 
+### One by one
+
+`Shift+Cmd+J` goes to the next window down the panel, and `Shift+Cmd+K` to the one above, whether the panel is open or not. They go
+through every window that is awake, in all sessions and on all machines, and round at the ends. What sleeps is left asleep.
+
+While you go from one to the next, every window keeps its place, even if an agent begins to need you. Once you type or click, or stay in
+one for ten seconds, the panel is in order again.
+
+A window that you only go through keeps its green check, and its mark as not seen. Stay there for two seconds, or type something, and you
+have seen it.
+
 ### End a window from the panel
 
 `Shift+Cmd+W` ends the window that is lit, without going there. On Linux it's `Ctrl+Shift+Alt+W`. The right button of the mouse has
@@ -223,7 +235,7 @@ ring.
 A window at rest has none. The colors are those of your theme. The rings stand still on a Mac with *Reduce motion* on, in System Settings,
 Accessibility.
 
-**Seen it, but not read it?** One look at a window takes its check away. `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
+**Seen it, but not read it?** One look at a window takes its check away, unless you only [went through it](#one-by-one). `Shift+Cmd+U`, on Linux `Ctrl+Shift+Alt+U`, brings it back,
 and then it stays until you come there from another window, or press Enter there. `Cmd+J` goes there too. Pressed again, it marks the window
 as seen. In the panel the key is for the window that is lit, and the right button of the mouse has it too. Only this app knows of the mark.
 
@@ -268,6 +280,7 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | the panel | `Cmd+P` | `Ctrl+Shift+P` |
 | the panel, pinned | `Shift+Cmd+S`, `Shift+Cmd+P` | `Ctrl+Shift+Alt+S`, `Ctrl+Shift+Alt+P` |
 | the next window that needs you | `Cmd+J` | `Ctrl+Shift+J` |
+| the next awake window, [down the panel](#one-by-one), and the one above | `Shift+Cmd+J`, `Shift+Cmd+K` | `Ctrl+Shift+Alt+J`, `Ctrl+Shift+Alt+K` |
 | mark the window as not seen, or as seen | `Shift+Cmd+U` | `Ctrl+Shift+Alt+U` |
 | a page up, down | `Cmd+PageUp`, `Cmd+PageDown` | `Shift+PageUp`, `Shift+PageDown` |
 | to the top, to the end | `Cmd+Home`, `Cmd+End` | `Shift+Home`, `Shift+End` |

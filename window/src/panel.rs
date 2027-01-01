@@ -106,6 +106,8 @@ pub struct Panel {
     folders: folders::Folders,
     /// Beside the terminal it also lists the panes that sleep.
     unfolded: bool,
+    /// Its user goes through the panes in their order, so that holds.
+    walked: bool,
     /// The keys that went down here and are still down. Whoever has the keyboard next hears nothing of them.
     held: Vec<Held>,
     place: Place,
@@ -387,8 +389,19 @@ impl Panel {
 
     /// Puts all in order again, unless the user is in the panel. Returns whether something moved.
     fn catch_up(&mut self) -> bool {
-        let is_free = self.open.as_ref().is_some_and(Open::is_free);
+        let is_free = !self.walked && self.open.as_ref().is_some_and(Open::is_free);
         is_free && self.change(Rows::order)
+    }
+
+    /// Keeps every pane in its place, or no longer. Returns whether something moved.
+    pub fn hold(&mut self, holds: bool) -> bool {
+        self.walked = holds;
+        self.catch_up()
+    }
+
+    /// The panes on top, in order, and the one of them where the user is.
+    pub fn on_top(&self) -> Option<(Vec<u32>, Option<u32>)> {
+        self.open.as_ref().map(|open| open.rows.top())
     }
 
     fn sort(&mut self) {
@@ -546,7 +559,7 @@ impl Panel {
             }
         };
         let now = sessions(&open.panes).into_iter().map(session).collect();
-        let is_free = open.is_free();
+        let is_free = !self.walked && open.is_free();
         self.change(|rows| {
             rows.follow(now);
             if is_free {
@@ -725,7 +738,7 @@ impl Panel {
     }
 
     /// Notes the key that opened or closed the panel.
-    pub fn hold(&mut self, key: PhysicalKey) {
+    pub fn hold_key(&mut self, key: PhysicalKey) {
         self.held.retain(|held| held.key != key);
         self.held.push(Held { key, types: false });
     }
@@ -1098,6 +1111,7 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
             | Shortcut::Tab(_)
             | Shortcut::NextTab
             | Shortcut::PreviousTab
+            | Shortcut::Walk(_)
     )
 }
 
@@ -1111,6 +1125,7 @@ pub const fn goes_elsewhere(shortcut: Shortcut) -> bool {
             | Shortcut::Tab(_)
             | Shortcut::NextTab
             | Shortcut::PreviousTab
+            | Shortcut::Walk(_)
             | Shortcut::NextCall
     )
 }
@@ -1381,7 +1396,7 @@ mod tests {
         use ElementState::{Pressed, Released};
         let mut panel = Panel::default();
         let key = PhysicalKey::Code(KeyCode::KeyP);
-        panel.hold(key);
+        panel.hold_key(key);
         assert!(swallows(&mut panel.held, true, key, Pressed, true));
         assert!(swallows(&mut panel.held, true, key, Released, false));
         assert!(!swallows(&mut panel.held, true, key, Pressed, false), "pressed again, it closes it");

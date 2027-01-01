@@ -101,10 +101,12 @@ impl App {
         }
     }
 
-    /// Collects from the windows which panes got an Enter, and which were in front of the user.
+    /// Collects from the windows which panes got an Enter, and which were in front of the user. Those of a walk that
+    /// went on at once aren't among them.
     pub(super) fn note_hands(&mut self) {
         for window in &mut self.windows {
-            let left = window.take_left();
+            let mut left = window.take_left();
+            left.retain(|pane| !self.walk.as_ref().is_some_and(|walk| walk.passes(*pane, Instant::now())));
             self.calls.see(&left, Instant::now());
             for pane in left {
                 self.board.see(pane, Instant::now());
@@ -119,7 +121,8 @@ impl App {
     pub(super) fn look_after_agents(&mut self) {
         self.note_hands();
         let now = Instant::now();
-        let eyes: HashMap<_, _> = self.windows.iter().filter_map(TerminalWindow::eyes).collect();
+        let eyes: HashMap<_, _> =
+            self.windows.iter().filter_map(TerminalWindow::eyes).filter(|(pane, _)| !self.passes(*pane)).collect();
         for (pane, touched) in &eyes {
             self.board.see(*pane, *touched);
         }

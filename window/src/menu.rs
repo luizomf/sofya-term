@@ -8,6 +8,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use crate::{
     keys::{Shortcut, find, needs_no_window},
     prefix::{Command, commands},
+    walk::Way,
 };
 
 /// Where the pages of the menu Help are.
@@ -148,6 +149,9 @@ const MENUS: &[(&str, &[Row])] = &[
             Gap,
             Press("Next Tab", Shortcut::NextTab),
             Press("Previous Tab", Shortcut::PreviousTab),
+            Gap,
+            Press("Next Window in the Panel", Shortcut::Walk(Way::Down)),
+            Press("Previous Window in the Panel", Shortcut::Walk(Way::Up)),
             Press("Next Window That Needs You", Shortcut::NextCall),
             Press("Mark as Not Seen", Shortcut::NotSeen),
             Gap,
@@ -279,6 +283,7 @@ mod tests {
             (Shortcut::Pin, "⇧⌘s"),
             (Shortcut::CloseAll, "⌥⌘w"),
             (Shortcut::NextTab, "⇧⌘]"),
+            (Shortcut::Walk(Way::Down), "⇧⌘j"),
             (Shortcut::Bigger, "⌘+"),
             (Shortcut::Settings, "⌘,"),
             (Shortcut::Reload, "⇧⌘,"),

@@ -7,6 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use crate::{
     keys::{MAC, Shortcut, find},
     prefix::{Command, commands},
+    walk::Way,
 };
 
 /// The named keys that a shortcut may have.
@@ -43,7 +44,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 47] = [
+pub const SHORTCUTS: [(Shortcut, &str); 49] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -63,6 +64,8 @@ pub const SHORTCUTS: [(Shortcut, &str); 47] = [
     (Shortcut::Panel, "the panel, with every session and window"),
     (Shortcut::Pin, "the panel, beside the terminal"),
     (Shortcut::NextCall, "to the next window whose agent needs you, or answered"),
+    (Shortcut::Walk(Way::Down), "to the next awake window, in the order of the panel"),
+    (Shortcut::Walk(Way::Up), "to the one before"),
     (Shortcut::NotSeen, "mark the window as not seen, or as seen; in the panel, the one that is lit"),
     (Shortcut::OpenTab, "a new tab"),
     (Shortcut::Open, "a new window of the app"),

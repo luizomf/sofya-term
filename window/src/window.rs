@@ -1100,7 +1100,7 @@ impl TerminalWindow {
             return self.grant(wish);
         }
         if pressed && matches!(shortcut, Some(Shortcut::Panel | Shortcut::Pin)) {
-            self.panel.hold(event.physical_key);
+            self.panel.hold_key(event.physical_key);
         }
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
@@ -1187,6 +1187,7 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::Walk(way) => return Some(Wish::Walk(way)),
             Shortcut::NotSeen => return Some(Wish::Mark(self.view().pane.number, None)),
             Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),

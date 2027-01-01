@@ -476,6 +476,12 @@ impl Rows {
         self.entries().filter_map(|row| row.entry.since)
     }
 
+    /// The panes on top, in order, and the one of them where the user is.
+    pub fn top(&self) -> (Vec<u32>, Option<u32>) {
+        let here = self.on_top().find(|(_, entry)| entry.here).map(|(_, entry)| entry.pane);
+        (self.top.clone(), here)
+    }
+
     pub fn here(&self) -> Option<&Entry> {
         self.sessions.iter().flat_map(|session| &session.entries).find(|entry| entry.here)
     }
