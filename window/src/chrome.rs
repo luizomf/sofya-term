@@ -764,7 +764,8 @@ impl Chrome {
         let header = self.header_marks(); // first, since what it says may have changed
         // With several terminals it has a place of its own, where it always shows.
         let is_above = !self.bar && self.row().tabs < 2 && !self.dots.is_empty();
-        let handle = (self.near || is_above) && !self.is_full_screen();
+        // What is carried brings the tabs to where these dots are.
+        let handle = (self.near || is_above) && !self.is_full_screen() && self.carried().is_none();
         let size = self.window.inner_size();
         let key = (size, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
