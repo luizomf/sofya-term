@@ -83,6 +83,8 @@ pub struct Windows<'a> {
     all: Vec<Window<'a>>,
     /// A pane that can't be read. It may be before any other.
     lost: Option<u32>,
+    /// The panes of windows that one of those belongs to.
+    torn: HashSet<u32>,
     /// Why it isn't known which panes are one window.
     damage: Option<Damage>,
 }
@@ -96,8 +98,15 @@ impl<'a> Windows<'a> {
         let taken: HashSet<_> = all.iter().flat_map(Window::panes).map(|pane| pane.number).collect();
         all.extend(panes.iter().filter(|pane| !taken.contains(&pane.number)).map(Window::alone));
         all.sort_by(|one, other| compare(one.lowest(), other.lowest()));
-        let lost = panes.iter().find(|pane| pane.damage.is_some()).map(|pane| pane.number);
-        Self { all, lost, damage: splits.damage().cloned() }
+        let lost: Vec<_> = panes.iter().filter(|pane| pane.damage.is_some()).map(|pane| pane.number).collect();
+        let torn = splits.shapes().filter(|shape| lost.iter().any(|lost| shape.has(*lost))).flat_map(Shape::panes);
+        Self { all, torn: torn.collect(), lost: lost.first().copied(), damage: splits.damage().cloned() }
+    }
+
+    /// The same for a place in this window, whose own place is certain.
+    pub(crate) fn doubt_in(&self, window: &Window<'_>, target: &str) -> Option<String> {
+        let is_sure = self.damage.is_none() && !self.torn.contains(&window.first.number);
+        if is_sure { None } else { self.doubt(target) }
     }
 
     /// Why the window in a place may not be the one that somebody means, if that is so.

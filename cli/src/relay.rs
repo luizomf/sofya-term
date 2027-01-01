@@ -75,7 +75,7 @@ pub struct News {
     pub windows: Vec<Window>,
     pub gone: Vec<u32>,
     /// Which windows are one on the screen, all of them, each time that it changes. The first line has it if any are.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "known")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "shapes")]
     pub splits: Option<Splits>,
     /// The user's home folder there, to show it as `~`. Only the first line has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +124,12 @@ pub struct Word {
 /// A field that this build can't read, since a newer one wrote it, is None.
 fn known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
     Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
+}
+
+/// Here None would say that nothing changed.
+fn shapes<'from, D: Deserializer<'from>>(from: D) -> Result<Option<Splits>, D::Error> {
+    let read = |value| serde_json::from_value(value).unwrap_or_else(|why| Splits::unknown(why.to_string()));
+    Value::deserialize(from).map(|value| Some(read(value)))
 }
 
 /// The part of `Status` that goes between machines. That one may change with the version of the messages, and this one
@@ -619,6 +625,8 @@ mod tests {
         let whole = line.replace(r#""gone":[3]"#, &format!(r#""gone":[3],"splits":{shapes}"#));
         assert_eq!(serde_json::to_string(&split).unwrap(), whole);
         assert_eq!(serde_json::from_str::<News>(&whole).unwrap(), split);
+        let newer = serde_json::from_str::<News>(&whole.replace("across", "around")).unwrap();
+        assert!(newer.splits.is_some_and(|splits| splits.damage().is_some()), "from one that splits in other ways");
         let newer = line.replace(r#""gone""#, r#""later":{"a":1},"gone""#);
         assert_eq!(serde_json::from_str::<News>(&newer).unwrap(), news, "from a build that says more");
         let blocked = Stop::Blocked { kind: "question".into(), why: "tea?".into() };

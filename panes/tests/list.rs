@@ -590,20 +590,13 @@ fn the_splits_are_there_after_the_machine_was_turned_off() {
     assert_eq!(before, [vec![one, new], vec![two, newer], vec![three]]);
     // This process is the server of all but the last.
     let over = [one, new, two, newer];
-    let servers = over.map(|number| {
-        let place = list.place(number);
-        fs::write(&place.lock, format!("{} 1 1", std::process::id())).unwrap();
-        assert!(list.retire(number).unwrap());
-        listen(&place.socket).unwrap()
-    });
+    let servers = over.map(|number| (number, retire(&list, number)));
     assert_eq!(windows(&list.read_windows().unwrap()), [[three]]);
     let newest = split(&list, three);
     list.move_after(three, &[]).unwrap();
     list.break_off(newest).unwrap().unwrap();
-    drop(servers);
-    for number in over {
-        fs::remove_file(list.place(number).socket).unwrap();
-        list.wake(number).unwrap();
+    for (number, server) in servers {
+        back(&list, number, server);
     }
     let mut now = windows(&list.read_windows().unwrap());
     now.sort_unstable();
@@ -752,4 +745,111 @@ fn a_reader_that_was_there_for_all_of_a_split_reads_again() {
         drop(pipe);
         assert_eq!(reader.join().unwrap(), [vec![one, new], vec![two, newer]]);
     });
+}
+
+/// This process says that it's the server of a pane, whose shell is over. The window is hidden until `back`.
+fn retire(list: &List, number: u32) -> impl Sized + use<> {
+    let place = list.place(number);
+    fs::write(&place.lock, format!("{} 1 1", std::process::id())).unwrap();
+    assert!(list.retire(number).unwrap());
+    listen(&place.socket).unwrap()
+}
+
+fn back(list: &List, number: u32, server: impl Sized) {
+    drop(server);
+    fs::remove_file(list.place(number).socket).unwrap();
+    list.wake(number).unwrap();
+}
+
+fn now(list: &List) -> Vec<Vec<u32>> {
+    windows(&list.read_windows().unwrap())
+}
+
+fn pane(list: &List, number: u32) -> Pane {
+    list.read_all().unwrap().into_iter().find(|pane| pane.number == number).unwrap()
+}
+
+/// As when a window with no width is divided.
+#[test]
+fn a_share_that_is_no_number_leaves_all_windows_as_they_are() {
+    let home = Home::new("share");
+    let list = home.list();
+    let [one, two] = [(); 2].map(|()| add(&list, "a").number);
+    let new = split(&list, one);
+    list.share(one, new, f64::NAN).unwrap().unwrap();
+    let newer = list.split(Spot { share: f64::NAN, ..beside(two) }, |_| Pane::default()).unwrap().unwrap().number;
+    assert_eq!(now(&list), [[one, new], [two, newer]]);
+}
+
+#[test]
+fn a_pane_that_is_over_while_others_come_and_go_has_their_name_and_place_when_it_is_back() {
+    let home = Home::new("half-over");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let new = split(&list, one);
+    let server = retire(&list, new);
+    assert_eq!(now(&list), [[one], [two], [three]]);
+    list.join(three, beside(one)).unwrap().unwrap();
+    assert!(list.swap(one, two).unwrap() && list.name_window(three, "y").unwrap());
+    back(&list, new, server);
+    assert_eq!(now(&list), [vec![two], vec![one, three, new]]);
+    let [here, over] = [one, new].map(|number| pane(&list, number));
+    assert_eq!((here.name, here.order), (over.name, over.order));
+    assert_eq!(pane(&list, new).name, "y");
+}
+
+/// The file may say so after an older version gave a name to the session of only one of them.
+#[test]
+fn panes_of_two_sessions_are_two_windows_and_the_next_change_says_so() {
+    let home = Home::new("strays");
+    let list = home.list();
+    let [one, two, other] = ["a", "a", "b"].map(|session| add(&list, session).number);
+    let new = split(&list, one);
+    let second = format!(r#"{{"down":0.5,"first":{other},"second":{new}}}"#);
+    let text = format!(r#"{{"windows":[{{"shape":{{"across":0.5,"first":{one},"second":{second}}}}}]}}"#);
+    fs::write(list.folder().join("splits"), text).unwrap();
+    assert_eq!(now(&list), [vec![one, new], vec![two], vec![other]]);
+    list.join(two, beside(new)).unwrap().unwrap();
+    assert_eq!(now(&list), [vec![one, new, two], vec![other]]);
+    let (_, splits) = list.read_windows().unwrap();
+    assert!(!splits.shapes().any(|shape| shape.has(other)));
+}
+
+/// Whatever showed with it would be out of sight too.
+#[test]
+fn a_pane_that_is_out_of_sight_shares_no_window_until_it_is_back() {
+    let home = Home::new("out-of-sight");
+    let list = home.list();
+    // A plain terminal, as the one that an ssh began in.
+    let plain = Pane { session: "a".into(), automatic: Some("a".into()), ..Pane::default() };
+    let one = list.add(|_| Ok::<_, io::Error>(plain)).unwrap().number;
+    assert!(list.cover(one, true).unwrap());
+    let two = add(&list, "a").number;
+    let why = [
+        list.split(beside(one), |_| Pane::default()).unwrap().unwrap_err(),
+        list.join(two, beside(one)).unwrap().unwrap_err(),
+        list.join(one, beside(two)).unwrap().unwrap_err(),
+    ];
+    assert!(why.iter().all(|why| why.contains("out of sight")), "{why:?}");
+    assert_eq!(now(&list), [[one], [two]]);
+    assert!(pane(&list, one).covered);
+}
+
+#[test]
+fn a_pane_that_cannot_be_read_is_not_said_to_be_gone_and_stays_in_its_window() {
+    let home = Home::new("lost");
+    let list = home.list();
+    let [one, two, three] = [(); 3].map(|()| add(&list, "a").number);
+    let new = split(&list, one);
+    let file = list.place(new).file;
+    let before = fs::read(&file).unwrap();
+    fs::write(&file, "{\"sess").unwrap();
+    let unread = format!("%{new} can't be read");
+    assert_eq!(list.name_window(new, "x").unwrap_err().to_string(), unread);
+    assert_eq!(list.break_off(new).unwrap().unwrap_err(), unread);
+    assert_eq!(list.join(new, beside(two)).unwrap().unwrap_err(), unread);
+    list.join(three, beside(one)).unwrap().unwrap();
+    assert!(list.swap(one, two).unwrap());
+    fs::write(&file, before).unwrap();
+    assert_eq!(now(&list), [vec![two], vec![one, three, new]]);
 }

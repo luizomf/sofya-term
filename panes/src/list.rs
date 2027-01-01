@@ -435,7 +435,7 @@ impl List {
 
     /// The same, for a caller with the lock.
     fn change_in_turn<T>(&self, change: impl FnOnce(&mut [Pane]) -> T) -> io::Result<T> {
-        let (mut panes, _) = self.settle()?;
+        let (mut panes, ..) = self.settle()?;
         let before = panes.clone();
         let result = change(&mut panes);
         for (pane, _) in panes.iter().zip(&before).filter(|(pane, before)| pane != before) {
@@ -444,9 +444,9 @@ impl List {
         Ok(result)
     }
 
-    /// The panes that a caller with the lock may change, in order, and those whose shells are over, whose files are about
-    /// to go. It also gives the new name to those that didn't get it yet.
-    pub(crate) fn settle(&self) -> io::Result<(Vec<Pane>, Vec<Pane>)> {
+    /// The panes that a caller with the lock may change, in order, those whose shells are over, whose files are about to
+    /// go, and the numbers of those that can't be read. It also gives the new name to those that didn't get it yet.
+    pub(crate) fn settle(&self) -> io::Result<(Vec<Pane>, Vec<Pane>, HashSet<u32>)> {
         let mut panes = self.files()?;
         if let Some(renaming) = self.renaming()? {
             let mut done = true;
@@ -458,10 +458,11 @@ impl List {
                 let _ = self.forget_renaming(&renaming, &panes); // or the next change does it
             }
         }
+        let unread = panes.iter().filter(|pane| pane.damage.is_some()).map(|pane| pane.number).collect();
         panes.retain(|pane| pane.damage.is_none());
         let (over, mut panes): (Vec<_>, Vec<_>) = panes.into_iter().partition(|pane| self.is_over(pane));
         sort(&mut panes);
-        Ok((panes, over))
+        Ok((panes, over, unread))
     }
 
     /// Changes this pane. False if it's gone, since nothing may bring it back.

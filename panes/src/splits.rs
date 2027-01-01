@@ -192,8 +192,9 @@ impl Shape {
     }
 }
 
+/// No room at all divided by none is no number, which the file can't have.
 const fn within(share: f64) -> f64 {
-    share.clamp(LEAST, 1.0 - LEAST)
+    if share.is_nan() { 0.5 } else { share.clamp(LEAST, 1.0 - LEAST) }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -246,6 +247,12 @@ impl From<Splits> for Value {
 }
 
 impl Splits {
+    /// For what another machine says of its windows, when this build can't read it: then each pane is alone.
+    #[must_use]
+    pub fn unknown(why: impl Into<String>) -> Self {
+        Self { damage: Some(Damage::Broken(why.into())), ..Self::default() }
+    }
+
     /// Why it isn't known which panes are one window.
     #[must_use]
     pub const fn damage(&self) -> Option<&Damage> {

@@ -134,3 +134,20 @@ fn another_machine_hears_which_windows_are_one_each_time_that_it_changes() {
     relay.kill().unwrap();
     relay.wait().unwrap();
 }
+
+/// Then a place may be that of another shell, and only a number is sure.
+#[test]
+fn while_nobody_can_tell_which_windows_are_split_only_a_number_says_which_shell() {
+    let (home, [one, two, _]) = three("split-damage");
+    fs::write(home.list.folder().join("splits"), "{\"win").unwrap();
+    for target in ["notes:2", "notes:2.1", "notes:1", ".1"] {
+        let (_, why) = home.run_in(Some(1), &["kill-window", "-t", target]).unwrap_err();
+        assert!(why.contains("can't be read") && why.ends_with("say which one by its %NUMBER"), "{target}: {why}");
+    }
+    assert_eq!(home.panes().len(), 5);
+    assert!(home.run(&["ls"]).unwrap().starts_with("notes: 5 windows"));
+    assert_eq!(home.run(&["display", "-p", "-t", &two, "#D #I #{window_panes}"]), Ok(format!("{two} 3 1")));
+    home.run(&["kill-window", "-t", &one]).unwrap();
+    assert_eq!(home.panes().len(), 4);
+    assert_eq!(home.file("panes/splits"), "{\"win", "and the file stays for who can read it");
+}

@@ -22,6 +22,8 @@ struct Draft {
     /// Their shells are over, and their files are about to go. But if the machine is going down they stay, and then
     /// they are in their windows again. So they get a new place with the others.
     over: Vec<Pane>,
+    /// The numbers of those that can't be read.
+    unread: HashSet<u32>,
     splits: Splits,
     /// Numbers in the splits that have no file any more.
     gone: HashSet<u32>,
@@ -35,7 +37,10 @@ impl Draft {
 
     fn pane(&self, number: u32) -> Result<&Pane, String> {
         let pane = self.panes.iter().find(|pane| pane.number == number);
-        pane.ok_or_else(|| format!("there's no window %{number}"))
+        pane.ok_or_else(|| {
+            let is_there = self.unread.contains(&number);
+            if is_there { format!("%{number} can't be read") } else { format!("there's no window %{number}") }
+        })
     }
 
     fn edit(&mut self, number: u32, change: impl FnOnce(&mut Pane)) {
@@ -293,10 +298,14 @@ impl List {
     /// Names a window, all its panes. An empty name is none. False if it's gone.
     ///
     ///  # Errors
-    ///  When the list can't be read or changed.
+    ///  When the list, or that pane, can't be read or changed.
     pub fn name_window(&self, number: u32, name: &str) -> io::Result<bool> {
         self.rearrange(|draft| {
-            let Ok(Pane { session, .. }) = draft.pane(number).cloned() else { return Ok(Ok(false)) };
+            let session = match draft.pane(number) {
+                Ok(pane) => pane.session.clone(),
+                Err(why) if draft.unread.contains(&number) => return Err(io::Error::other(why)),
+                Err(_) => return Ok(Ok(false)),
+            };
             // The first comes first here too, and it's the one that counts.
             let window = draft.row(&session).into_iter().find(|(panes, _)| panes.contains(&number));
             let panes = window.map_or_default(|(panes, _)| panes);
@@ -340,12 +349,12 @@ impl List {
         plan: impl FnOnce(&mut Draft) -> io::Result<Result<T, String>>,
     ) -> io::Result<Result<T, String>> {
         let _turn = self.lock()?;
-        let (panes, over) = self.settle()?;
+        let (panes, over, unread) = self.settle()?;
         let splits = self.splits()?;
         // If it can't be found out, it's there.
         let is_gone = |number: &u32| self.has(*number).is_ok_and(|is_there| !is_there);
         let gone = splits.shapes().flat_map(Shape::panes).filter(is_gone).collect();
-        let mut draft = Draft { panes, over, splits, gone, writes: vec![] };
+        let mut draft = Draft { panes, over, unread, splits, gone, writes: vec![] };
         let planned = plan(&mut draft)?;
         for write in draft.writes.iter().filter(|_| planned.is_ok()) {
             match write {
@@ -398,8 +407,9 @@ mod tests {
     }
 
     fn copy(draft: &Draft) -> Draft {
-        let Draft { panes, over, splits, gone, .. } = draft;
-        Draft { panes: panes.clone(), over: over.clone(), splits: splits.clone(), gone: gone.clone(), writes: vec![] }
+        let Draft { panes, over, unread, splits, gone, .. } = draft;
+        let (panes, over, unread) = (panes.clone(), over.clone(), unread.clone());
+        Draft { panes, over, unread, splits: splits.clone(), gone: gone.clone(), writes: vec![] }
     }
 
     /// What is there after each single write.
@@ -422,6 +432,56 @@ mod tests {
         steps.collect()
     }
 
+    /// What an older version does, which knows of no splits.
+    fn older(dice: &mut Dice, now: &mut Draft, number: u32, what: usize) {
+        match what {
+            14 => now.edit(number, |pane| pane.name = format!("old{number}")),
+            // A new name for the session, that only one of them got.
+            15 => {
+                let other = dice.pane(now);
+                let session = now.pane(other).map_or_else(|_| "a".into(), |pane| pane.session.clone());
+                now.edit(number, |pane| pane.session = session);
+            }
+            _ => {
+                let count = now.panes.len();
+                let orders: Vec<_> = (0..count).map(|_| u32::try_from(dice.below(count)).unwrap()).collect();
+                now.panes.iter_mut().zip(orders).for_each(|(pane, order)| pane.order = order);
+            }
+        }
+    }
+
+    /// Where each window is after a move, all of it, and that its session is settled.
+    fn check_places(before: &Draft, now: &Draft, what: usize, number: u32, why: &str) {
+        let (first, last) = (seen(before), seen(now));
+        let moved = (5..=10).contains(&what).then_some(number);
+        let from = first.iter().find(|window| window.0.contains(&number)).unwrap();
+        // One that was a window by itself and joins another leaves its place to the next ones.
+        let leaves = (8..=10).contains(&what) && from.0.len() == 1;
+        for (panes, _, session, place) in &first {
+            let stays: BTreeSet<_> = panes.iter().copied().filter(|one| Some(*one) != moved).collect();
+            if !stays.is_empty() {
+                let is_later = leaves && from.2 == *session && from.3 < *place;
+                let after = last.iter().find(|window| stays.is_subset(&window.0)).unwrap();
+                assert_eq!(after.3, place - usize::from(is_later), "{stays:?}: {why}\nafter {last:?}");
+            }
+        }
+        // A split is of any pane, and its new one says which.
+        let changed =
+            if (2..=4).contains(&what) { now.panes.iter().map(|pane| pane.number).max() } else { Some(number) };
+        let changed = &now.pane(changed.unwrap()).unwrap().session;
+        let windows = now.windows();
+        let row: Vec<_> = windows.session(changed).collect();
+        assert!(row.is_sorted_by(|one, next| one.lowest().order < next.lowest().order), "two in one place: {why}");
+        for window in row {
+            let (order, name) = (window.lowest().order, &window.first().name);
+            let shape = now.splits.shapes().find(|shape| shape.has(window.first().number));
+            let is_of = |pane: &&Pane| pane.session == *changed && shape.is_some_and(|shape| shape.has(pane.number));
+            for pane in window.panes().chain(now.over.iter().filter(is_of)) {
+                assert_eq!((pane.order, &pane.name), (order, name), "%{}: {why}", pane.number);
+            }
+        }
+    }
+
     /// Whatever the list went through before, with all that an older version does to it, which knows of no splits.
     #[test]
     fn after_each_write_every_pane_is_in_one_window_and_no_other_window_is_anywhere_else() {
@@ -432,7 +492,7 @@ mod tests {
             let mut next = 1;
             for turn in 0..80 {
                 let (before, number, other) = (copy(&now), dice.pane(&now), dice.pane(&now));
-                let what = dice.below(16);
+                let what = dice.below(17);
                 let done = match what {
                     0 | 1 => {
                         let session = ["a", "b"][usize::from(dice.below(4) == 0)];
@@ -453,11 +513,14 @@ mod tests {
                         now.join(number, spot).map(|()| true)
                     }
                     11 => now.exchange(number, other).map(|()| true),
-                    12 => Ok(!now.arrange(number, |row| {
-                        let last = row.len() - 1;
-                        row.swap(0, last);
-                        true
-                    })),
+                    12 => {
+                        now.arrange(number, |row| {
+                            let last = row.len() - 1;
+                            row.swap(0, last);
+                            true
+                        });
+                        Ok(false)
+                    }
                     // Its shell ends, and maybe the file never goes, as the machine is turned off.
                     13 if dice.below(2) == 0 => {
                         now.panes.retain(|pane| pane.number != number);
@@ -471,15 +534,8 @@ mod tests {
                         now.panes.extend(back);
                         Ok(false)
                     }
-                    // An older version gives a name to one pane, and gives each of them a place.
-                    14 => {
-                        now.edit(number, |pane| pane.name = format!("old{turn}"));
-                        Ok(false)
-                    }
                     _ => {
-                        let count = now.panes.len();
-                        let orders: Vec<_> = (0..count).map(|_| u32::try_from(dice.below(count)).unwrap()).collect();
-                        now.panes.iter_mut().zip(orders).for_each(|(pane, order)| pane.order = order);
+                        older(&mut dice, &mut now, number, what);
                         Ok(false)
                     }
                 };
@@ -496,6 +552,8 @@ mod tests {
                 let steps = steps(&before, &writes);
                 let (first, last) = (seen(&before), seen(&now));
                 assert_eq!(seen(steps.last().unwrap_or(&before)), last, "seed {seed}, turn {turn}");
+                let why = format!("seed {seed}, turn {turn}, move {what} of %{number}\nbefore {first:?}");
+                check_places(&before, &now, what, number, &why);
                 for (index, step) in steps.iter().enumerate() {
                     let here = seen(step);
                     let why = || {

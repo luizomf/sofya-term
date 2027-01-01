@@ -244,7 +244,7 @@ impl<'a> Windows<'a> {
     }
 
     fn pane_of<'b>(&self, window: &'b Window<'a>, pane: usize, target: &str) -> Result<Found<'b, 'a>, String> {
-        self.doubt(target).map_or(Ok(()), Err)?;
+        self.doubt_in(window, target).map_or(Ok(()), Err)?;
         let count = window.panes().count();
         let pane = if pane == 0 && count == 1 { Some(0) } else { pane.checked_sub(1) };
         let found = pane.and_then(|pane| window.panes().nth(pane));
@@ -418,6 +418,14 @@ mod tests {
         assert!(windows.find_beside("+1", &panes[0]).unwrap().is_err());
         assert_eq!(found(&panes, "a:2", None).unwrap_err(), find(&panes, "a:2").unwrap_err());
         assert_eq!(find_beside(&panes, "+1", &panes[0]).unwrap().ok(), None);
+        // A window that is found by its name has one pane, and none of the others can be in it.
+        let named = [Pane { name: "x".into(), ..pane(1, "a") }, panes[2].clone()];
+        assert_eq!(found(&named, "a:x.0", None).ok(), Some(1));
+        assert_eq!(found(&named, "a:1.0", None).ok(), None);
+        let splits: Splits =
+            serde_json::from_str(r#"{"windows":[{"shape":{"across":0.5,"first":2,"second":1}}]}"#).unwrap();
+        let windows = Windows::of(&named, &splits);
+        assert!(windows.find("a:x.1", None).is_err(), "unless it's the other one of that window");
         // The number of a window here must never lead to a window of another session.
         let panes =
             [pane(1, "a"), pane(4, "2"), Pane { damage: Some(Damage::Broken("half of it".into())), ..pane(5, "") }];
