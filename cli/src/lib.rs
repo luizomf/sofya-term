@@ -21,6 +21,7 @@ mod owed;
 mod relay;
 mod report;
 mod respawn;
+mod suggested;
 mod talk;
 
 use std::{

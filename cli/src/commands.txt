@@ -102,6 +102,9 @@ also capturep
   -J                    join the lines that were wrapped, as --output does
   -p                    nothing: it always prints, and tmux wants a -p
 
+What an agent suggests in its empty input box is faint on the screen, and looks
+typed here, as in tmux. Then the standard error says that nobody typed it.
+
 A bash older than 5.1 marks where an output begins only with two lines in
 ~/.bashrc: sofya type --help shows them.
 ---

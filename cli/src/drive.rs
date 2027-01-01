@@ -19,7 +19,7 @@ use crate::{
     is_from_afar,
     keys::key,
     options::Given,
-    owed, own, parse, parse_with,
+    owed, own, parse, parse_with, suggested,
     talk::Talk,
     unsaid, window,
 };
@@ -498,6 +498,17 @@ pub fn capture_pane(list: &List, arguments: &[OsString]) -> Done {
             let end = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
             out.write_all(text.as_bytes())?;
             out.write_all(end.as_bytes())?;
+            let screen = Capture { part: Part::Rows([Some(0), None]), joined: false, colored: true };
+            if !given.has('e')
+                && let Ok(Reply::Captured { text: colored, .. }) = talk.answer(Request::Capture(screen))
+                && suggested::is_in(&text, &colored)
+            {
+                // Whoever reads the text may take no errors, and has what it asked for.
+                let _ = writeln!(
+                    io::stderr(),
+                    "sofya: nobody typed what is in the input box there: the agent suggests it, in faint letters, and the box is empty"
+                );
+            }
             Ok(None)
         }
         Reply::Failed(why) => Err(why.into()),

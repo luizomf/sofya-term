@@ -427,6 +427,9 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 ### Read and list
 
 - `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
+- Claude Code suggests something in its input box while that's empty, as `❯ commit this`. On the screen it's faint, and in plain text it looks typed.
+  So `capture-pane` says in the standard error that nobody typed it, and with `-e` you see the code for faint, `ESC[2m`. It's no draft of
+  anybody, and there's nothing to clear.
 - `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
 - `sofya list-windows -a` lists every window: where it is, its id, whether it's awake, its program, its folder and how it is. `-F '…'` takes tmux's names:
   `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
