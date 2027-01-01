@@ -10,6 +10,7 @@ Every day:
 
 With agents:
 
+- [Talk to one agent, and it runs the others](talk-to-one.md), each in a window of its own
 - [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code and [some others](agents.md#what-each-agent-has) come back where you left them, and an agent or a script works in
   another window and knows how it went
 

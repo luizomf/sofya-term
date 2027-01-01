@@ -41,6 +41,8 @@ sofya type -t $pane --enter 'just test'        # types it, waits, and prints: en
 sofya capture-pane -t $pane --output           # what the tests said
 ```
 
+**So you can talk to one, and it runs the others.** [Paste one text and see it happen](docs/talk-to-one.md), with the agent that you already have.
+
 The commands have tmux's names, which agents already know. Send yours to [the page for agents](docs/agents.md#for-the-agent). zsh, fish 4
 and bash 5.1 need nothing for this, and [an older bash two lines](docs/agents.md#bash).
 

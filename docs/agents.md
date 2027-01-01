@@ -7,6 +7,7 @@ part alone.
 - [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
 - [What was tried with each](#what-was-tried), and with which version
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
+- [Talk to one agent, and it runs the others](talk-to-one.md): a text to paste, and what comes of it
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
 ## When an agent needs you
