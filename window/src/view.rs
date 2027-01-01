@@ -299,6 +299,7 @@ impl View {
                 let why = mem::take(cut);
                 self.end(Some(format!("the way there ends as soon as it begins: {why}")));
             }
+            (None, Some(_)) if known.is_doubted => {} // its machine says it once it's there
             (None, Some(_)) => {
                 // Nobody shows it, so it needs no link.
                 let Some(grid) = self.grid else {

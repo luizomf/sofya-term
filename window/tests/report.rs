@@ -20,6 +20,7 @@ fn the_report_of_the_app_has_its_gpu_and_nothing_else_from_a_driver() {
         assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
+    assert!(say(&["help", "type"]).starts_with("sofya type -t WINDOW"), "the app has no such option");
     let (version, said) = (say(&["--version"]), say(&["--version", "--verbose"]));
     fs::remove_dir_all(&home).unwrap();
     assert!(said.starts_with(&version), "{said}");

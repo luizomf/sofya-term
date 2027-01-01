@@ -81,6 +81,8 @@ where the cursor goes, `find.rs` the search, `folders.rs` where a session could 
 where each thing is and its marks, with `look/card.rs` for what only a panel beside the terminal has, and for a search that finds nothing, and `look/menu.rs` for the menu. Nothing in it waits: what may take long, such as a disk, answers later, as an event of the app.
 What it does to the window around it, such as taking the keyboard and some of the width, is in `window/panel.rs`.
 
+`menu.rs` has the menus of a Mac. What gets a key or a letter after Control B gets a line there too, or a reason not to, and a test asks for it.
+
 What the window asks of the system goes by `system.rs`, and letters by `typeface.rs`: these are a Mac's, and `linux/` has files with the
 same names in them. Something new that only a system can do gets a function in both, even if one of them does nothing.
 

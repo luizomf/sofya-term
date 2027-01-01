@@ -254,3 +254,50 @@ fn no_two_starts_have_the_same_token() {
     }
     assert!(tokens.len() == 2 && tokens.iter().all(|token| token.trim().len() == 32));
 }
+
+/// Starts this, and goes back to it after its shell has ended too. None if there was nothing to go back to.
+fn comes_back(name: &str, command: &str) -> Option<String> {
+    const ID: &str = "00000000-0000-7000-8000-";
+    let place = Place::new(name);
+    let agent = command.split(' ').next().unwrap();
+    let mut hand = place.go();
+    hand.ask(&Request::Text(format!("{command}\r")));
+    place.see(&format!("{agent} is here"));
+    place.say(&mut hand, "hello");
+    thread::sleep(Duration::from_millis(300));
+    place.known()?;
+    place.sleep();
+    let mut hand = place.go();
+    place.see(ID);
+    thread::sleep(Duration::from_millis(600));
+    let line = place.screen().trim_end().rsplit_once("% ").unwrap().1.to_owned();
+    hand.ask(&Request::Key(enter()));
+    place.see(&format!("{agent} is here"));
+    assert_eq!(format!("{agent} {}", place.started()[1]), line.replace('\'', ""));
+    place.say(&mut hand, "hello");
+    place.until("it was forgotten", |place| place.known().is_some());
+    let (before, id) = line.split_at(line.find(ID).unwrap());
+    assert_eq!(id.len(), 36, "{line}");
+    Some(format!("{before}ID"))
+}
+
+#[test]
+fn each_of_the_others_says_it_in_its_own_words() {
+    for (name, command, line) in [
+        ("crush", "crush", Some("crush --session ID")),
+        ("crush-yolo", "crush --yolo", Some("crush --session ID")),
+        ("crush-normal", "crush --normal", None),
+        ("kimi", "kimi", Some("kimi -r session_ID")),
+        ("copilot", "copilot", Some("copilot --resume=ID")),
+        (
+            "copilot-rules",
+            "copilot '--deny-tool=shell(git push)'",
+            Some("copilot '--deny-tool=shell(git push)' --resume=ID"),
+        ),
+        ("copilot-folder", "copilot --add-dir=/tmp", None),
+        ("codex", "codex", Some("codex resume ID")),
+        ("codex-daemon", "codex --no-daemon", Some("codex --no-daemon resume ID")),
+    ] {
+        assert_eq!(comes_back(name, command).as_deref(), line, "{command}");
+    }
+}

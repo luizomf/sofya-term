@@ -1,10 +1,11 @@
 //! Tabs of other machines. Here each machine is a folder, and a program takes the place of ssh: see machines.c. `just
 //! test-far` uses real ones.
 
+use rustix::process::{Signal, kill_process};
 use sofya_panes::{Side, Spot};
 
 use super::{
-    late::{Gate, Held},
+    late::{Gate, Held, links},
     *,
 };
 
@@ -701,4 +702,23 @@ fn a_tab_that_was_never_seen_says_that_its_machine_does_not_answer() {
     thread::sleep(Duration::from_secs(3));
     let said = fs::read_to_string(app.folder.join("labels")).unwrap();
     assert!(!said.contains("waiting for"), "{said}");
+}
+
+/// Only its own connection ends, as when somebody kills that ssh. The machine is asked whether it's there, and says so.
+#[test]
+fn a_tab_whose_link_was_cut_is_back_once_its_machine_has_answered() {
+    let (mut app, machines) = App::with_machines("own-link", &["box"]);
+    app.until_panes("it opens", &[1]);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_panes("a tab there", &[1, far(1, 1)]);
+    app.place();
+    let (orders, tabs) = (links(&app, true), links(&app, false));
+    assert!(!orders.is_empty() && !tabs.is_empty(), "{orders:?} {tabs:?}");
+    for link in &tabs {
+        kill_process(*link, Signal::KILL).unwrap();
+    }
+    until("it has another", || links(&app, false).iter().any(|link| !tabs.contains(link)), String::new);
+    assert_eq!(app.place(), machines[0].home());
+    assert_eq!(links(&app, true), orders, "the machine was there all the time");
 }

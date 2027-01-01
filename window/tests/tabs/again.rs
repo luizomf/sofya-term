@@ -15,6 +15,14 @@ impl App {
         self.until_the_shell_answers();
     }
 
+    /// Waits until the app will hear what these agents do from now on. What one asked before that is no news. The app
+    /// turned to each server before it took its first key, so a server that answers this has heard the app too.
+    fn until_it_hears_from(&self, agents: &[u32]) {
+        for pane in agents {
+            self.list.details(*pane).unwrap().expect("its server is there");
+        }
+    }
+
     fn jump(&mut self) {
         self.press("38 j", "command");
     }
@@ -40,6 +48,7 @@ fn an_agent_that_asks_after_the_app_starts_again_calls_its_user_and_a_key_goes_t
     app.until_list("there's another", &[1, 2]);
     let log = app.leave_agent("gone", "garden", 2);
     app.start_again();
+    app.until_it_hears_from(&[1]);
     let_go(&log, "gone");
     let call = format!("1|bash · {first}||Needs you: tea?");
     app.until_called("it needs them", &[&call]);
@@ -90,6 +99,7 @@ fn an_app_that_starts_again_knows_whose_the_work_is() {
         app.run(&["type", "-t", session, "--enter", "--no-wait", "ask gone"]);
     }
     app.start_again();
+    app.until_it_hears_from(&[2, 3]);
     let work = app.folder.join("work");
     let_go(&work, "gone");
     until_logged(&work, "ask gone");

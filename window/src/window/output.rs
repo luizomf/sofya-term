@@ -5,10 +5,18 @@ use std::time::{Duration, Instant};
 use sofya_wire::{Capture, Part, Request};
 
 use super::TerminalWindow;
-use crate::{link::OLDER, system, tab::one_line};
+use crate::{
+    keys::{HINTS, MAC},
+    link::OLDER,
+    system,
+    tab::one_line,
+};
 
 /// How long a remark stays, unless a key is pressed.
 const READING: Duration = Duration::from_secs(2);
+/// For who opens Sofya for the first time. There's no second time, so it waits for somebody to be there, and goes with
+/// their first key.
+const GREETING: Duration = Duration::from_hours(24);
 /// How long somebody waits for what they copied.
 const LONGEST: Duration = Duration::from_secs(5);
 
@@ -36,8 +44,17 @@ impl TerminalWindow {
 
     /// Shows these words for a moment, where the reason shows when a pane has no shell.
     pub fn remark(&mut self, words: String) {
-        self.remark = Some((words, Instant::now() + READING));
+        self.remark_for(words, READING);
+    }
+
+    fn remark_for(&mut self, words: String, time: Duration) {
+        self.remark = Some((words, Instant::now() + time));
         self.show_notice();
+    }
+
+    /// Tells somebody new what Sofya does that other terminals don't, and where the rest is.
+    pub fn greet(&mut self) {
+        self.remark_for(greeting(), GREETING);
     }
 
     /// Takes the remark away if it was there long enough, or at once if `now`.
@@ -52,6 +69,12 @@ impl TerminalWindow {
 /// elsewhere.
 pub fn waits(since: Option<Instant>, shows: bool) -> bool {
     shows && since.is_some_and(|since| since.elapsed() < LONGEST)
+}
+
+fn greeting() -> String {
+    let [_, panel, _] = HINTS;
+    let rest = if MAC { "The menus have the rest." } else { "For all the keys, type sofya list-keys." };
+    format!("Close this window, and what runs in it goes on. {panel} finds it again. {rest}")
 }
 
 fn describe(output: &Result<(String, bool), String>) -> String {

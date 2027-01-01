@@ -184,6 +184,8 @@ pub struct Known {
     pub home: Option<PathBuf>,
     /// None while the machine can be reached. Otherwise what ssh said, if anything.
     pub trouble: Option<String>,
+    /// Whether the way there may be gone: see `Reach`.
+    pub is_doubted: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -247,6 +249,11 @@ struct Reach {
     /// Where its orders go. None while there's no connection.
     orders: Option<ChildStdin>,
     asked: BTreeSet<u64>,
+    /// A pane lost its connection, and the machine hasn't answered since. With the way there gone, each new ssh would
+    /// be a login of its own, and a program that counts refused ones, such as fail2ban, would count them all.
+    is_doubted: bool,
+    /// The first question to the machine since then. An answer to an older order may have been on its way before that.
+    question: Option<u64>,
     /// What ssh said the last time that it failed.
     said: String,
     /// Wakes the thread that follows it. When this is closed, the thread ends. None if there's none.
@@ -360,6 +367,7 @@ impl Far {
                 goes_to: goes_to.filter(|host| is_host(host)),
                 home: machine.home.clone(),
                 trouble: machine.reach.orders.is_none().then(|| machine.reach.said.clone()),
+                is_doubted: machine.reach.is_doubted,
             }
         })
     }
@@ -475,10 +483,14 @@ impl Far {
         }
     }
 
-    /// Tries now to connect to the machine of this pane, since somebody wants it.
+    /// Tries now to connect to the machine of this pane, since somebody wants it or the pane lost its connection. If
+    /// there's a way already, the machine has to answer before anything else goes by it.
     pub fn hurry(&self, pane: u32) {
         if let Some(slot) = machine_of(pane) {
-            self.with(slot, |machine| machine.nudge(Nudge::Asked));
+            self.with(slot, |machine| {
+                (machine.reach.is_doubted, machine.reach.question) = (machine.reach.orders.is_some(), None);
+                machine.nudge(Nudge::Asked);
+            });
         }
     }
 
@@ -611,7 +623,8 @@ impl Far {
         let found = self.with(slot, |machine| {
             let shared = machine.reach.socket.as_deref().map_or_default(|socket| share(socket, false));
             let ssh = ssh(&machine.way, &more(), &shared, words);
-            (machine.reach.orders.is_some(), There { ssh, id: machine.id.clone(), host: machine.host() })
+            let is_there = machine.reach.orders.is_some() && !machine.reach.is_doubted;
+            (is_there, There { ssh, id: machine.id.clone(), host: machine.host() })
         });
         let (is_there, there) = found.ok_or("nobody knows that machine")?;
         if !is_there {

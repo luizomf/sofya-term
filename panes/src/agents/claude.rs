@@ -19,7 +19,8 @@ pub const CLAUDE: Agent = Agent {
     name: "Claude Code",
     program: "claude",
     is: |name| name == "claude" || is_version(name),
-    resume: "--resume",
+    resume: "--resume ",
+    by_path: false,
     alone: &[
         "--allow-dangerously-skip-permissions",
         "--brief",
@@ -30,6 +31,7 @@ pub const CLAUDE: Agent = Agent {
         SKIP,
     ],
     valued: &["--effort", "--model", MODE],
+    unsaid: &[],
     usual: None,
     marks: "-._:/[]", // as in `opus[1m]`
     files: Some(Files {

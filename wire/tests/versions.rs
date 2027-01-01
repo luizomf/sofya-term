@@ -109,6 +109,15 @@ fn what_version_10_added_keeps_its_bytes() {
     assert_eq!(bytes, include_bytes!("version10.bin"));
 }
 
+#[test]
+fn what_version_11_added_keeps_its_bytes() {
+    let mut bytes = vec![];
+    for touched in [false, true] {
+        pack(&Reply::Touched(touched), &mut bytes).unwrap();
+    }
+    assert_eq!(bytes, include_bytes!("version11.bin"));
+}
+
 fn requests_of_commands() -> Vec<Request> {
     let enter = Key {
         code: "Enter".into(),

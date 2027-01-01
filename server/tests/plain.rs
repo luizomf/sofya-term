@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use sofya_panes::{List, Pane, Start, last};
-use sofya_wire::{Action, Colors, Key, Request, Rgb, Size, VERSIONS, pack};
+use sofya_panes::{List, Pane, Side, Spot, Start, last};
+use sofya_wire::{Action, Colors, Key, Request, Rgb, Size, TOUCHED, VERSIONS, pack};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -69,6 +69,30 @@ impl Home {
         let environment = [variables, others].concat();
         let how = Start { command, environment: Some(&environment), size: Some([80, 24]), ..Start::default() };
         self.list.start_with(Path::new(env!("CARGO_BIN_EXE_sofya-server")), pane, how).unwrap();
+    }
+
+    /// One whose startup files still run when it's no new shell any more by its age.
+    fn begin_slowly(&self, session: &str) -> (u32, UnixStream) {
+        let (automatic, folder) = (Some(session.into()), Some(self.path.clone()));
+        let pane = Pane { session: session.into(), automatic, folder, ..Pane::default() };
+        self.start_slowly(&self.list.add(|_| Ok::<_, Error>(pane)).unwrap())
+    }
+
+    /// The same beside this one.
+    fn begin_slowly_beside(&self, of: u32) -> (u32, UnixStream) {
+        let spot = Spot { of, whole: false, with: None, side: Side::Right, share: 0.5 };
+        let new = Pane { folder: Some(self.path.clone()), ..Pane::default() };
+        self.start_slowly(&self.list.split(spot, |_| new).unwrap().unwrap())
+    }
+
+    fn start_slowly(&self, pane: &Pane) -> (u32, UnixStream) {
+        let began = self.path.join("began");
+        fs::write(self.path.join(".profile"), "touch began; sleep 5\n").unwrap();
+        self.start(pane, &[], "/bin/bash");
+        let window = self.show(pane.number);
+        until(|| began.exists());
+        fs::remove_file(began).unwrap();
+        (pane.number, window)
     }
 
     fn show(&self, pane: u32) -> UnixStream {
@@ -308,6 +332,124 @@ fn a_shell_that_works_with_no_enter_stays() {
         leave(window);
         assert!(!home.list.close(pane.number, true, || false).unwrap() && home.is_awake(pane.number), "{name}");
     }
+}
+
+/// On a busy machine, what a shell runs before its first prompt may take longer than anybody would guess.
+#[test]
+fn a_shell_that_takes_long_to_start_goes_with_its_tab_if_nobody_touched_it() {
+    let home = Home::new("slow");
+    let (pane, window) = home.begin_slowly("docs");
+    leave(window);
+    assert!(home.list.close(pane, true, || false).unwrap() && !home.list.has(pane).unwrap());
+}
+
+/// What it does once it has started may be what somebody typed meanwhile, with an Enter or without one.
+#[test]
+fn a_shell_that_takes_long_to_start_stays_if_somebody_typed_in_it() {
+    let home = Home::new("early");
+    for (name, typed) in [("line", "echo hello\r"), ("key", "\x07")] {
+        let (pane, window) = home.begin_slowly(name);
+        say(&window, &Request::Text(typed.into()));
+        leave(window);
+        assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane), "{name}");
+    }
+}
+
+/// Its keys may come after the order to close it, as from another machine.
+#[test]
+fn a_slow_shell_stays_with_what_was_typed_while_its_tab_was_closing() {
+    let home = Home::new("late");
+    let (pane, window) = home.begin_slowly("docs");
+    let list = home.list.clone();
+    let closing = thread::spawn(move || list.close(pane, true, || false).unwrap());
+    home.until_it_waits(pane);
+    say(&window, &Request::Text("touch said\r".into()));
+    until(|| home.path.join("said").exists());
+    thread::sleep(Duration::from_millis(300)); // by now it waits at its prompt again
+    leave(window);
+    assert!(!closing.join().unwrap() && home.is_awake(pane));
+}
+
+/// That says nothing of what its shell does.
+#[test]
+fn a_slow_shell_goes_though_its_server_takes_long_to_answer() {
+    let home = Home::new("stuck");
+    let (pane, window) = home.begin_slowly("docs");
+    let server = home.list.process(pane).unwrap().unwrap().to_string();
+    let signal = |name: &str| assert!(Command::new("kill").args([name, &server]).status().unwrap().success());
+    leave(window);
+    let list = home.list.clone();
+    let closing = thread::spawn(move || list.close(pane, true, || false).unwrap());
+    thread::sleep(Duration::from_millis(3300)); // it's no new shell any more
+    signal("-STOP");
+    thread::sleep(Duration::from_secs(3)); // longer than anybody waits for one answer
+    signal("-CONT");
+    assert!(closing.join().unwrap() && !home.list.has(pane).unwrap());
+}
+
+/// A server lives as long as its shell, so the app is often newer.
+#[test]
+fn a_server_that_cannot_say_whether_somebody_typed_there_keeps_a_slow_shell() {
+    let home = Home::new("older");
+    let (pane, window) = home.begin_slowly("docs");
+    let server = home.list.process(pane).unwrap().unwrap();
+    fs::write(home.list.place(pane).lock, format!("{server} {} {}", VERSIONS.start(), TOUCHED - 1)).unwrap();
+    leave(window);
+    assert!(!home.list.close(pane, true, || false).unwrap() && home.is_awake(pane));
+    home.until_it_waits(pane);
+    assert!(home.list.close(pane, true, || false).unwrap(), "once it waits, nothing would be lost");
+}
+
+/// Closes the tab of a window with a shell that waits and a slow one, or with `alone` only the slow one. True if what was
+/// closed is gone. Meanwhile somebody does this in the slow one.
+fn close_slow_split(name: &str, alone: bool, meanwhile: fn(&Home, u32, &UnixStream)) -> bool {
+    let home = Home::new(name);
+    let one = home.begin("docs");
+    let (slow, window) = home.begin_slowly_beside(one);
+    let list = home.list.clone();
+    let closing = thread::spawn(move || {
+        let close = if alone { list.close_split(slow, "a1", || false) } else { list.close_window(one, true, || false) };
+        close.unwrap()
+    });
+    meanwhile(&home, slow, &window);
+    leave(window);
+    let went = closing.join().unwrap();
+    assert_eq!([one, slow].map(|pane| home.list.has(pane).unwrap()), [alone || !went, !went], "{name}");
+    assert!(went || home.is_awake(slow), "{name}");
+    let beside = if went {
+        vec![]
+    } else if alone {
+        vec![slow]
+    } else {
+        vec![one, slow]
+    };
+    assert_eq!(home.list.shells_beside(slow).unwrap(), beside, "{name}: all of a window stay together");
+    went
+}
+
+/// As when it has the window for itself.
+#[test]
+fn a_slow_shell_beside_another_goes_unless_somebody_typed_in_it() {
+    let nothing: fn(&Home, u32, &UnixStream) = |_, _, _| {};
+    let early: fn(&Home, u32, &UnixStream) = |_, _, window| say(window, &Request::Text("echo hello\r".into()));
+    let late: fn(&Home, u32, &UnixStream) = |home, slow, window| {
+        home.until_it_waits(slow);
+        say(window, &Request::Text("touch said\r".into()));
+        until(|| home.path.join("said").exists());
+        thread::sleep(Duration::from_millis(300)); // by now it waits at its prompt again
+    };
+    thread::scope(|scope| {
+        for (name, alone, meanwhile, goes) in [
+            ("split-slow", true, nothing, true),
+            ("split-early", true, early, false),
+            ("split-late", true, late, false),
+            ("tab-slow", false, nothing, true),
+            ("tab-early", false, early, false),
+            ("tab-late", false, late, false),
+        ] {
+            scope.spawn(move || assert_eq!(close_slow_split(name, alone, meanwhile), goes, "{name}"));
+        }
+    });
 }
 
 /// The helpers of some prompts run like this.

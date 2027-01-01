@@ -8,7 +8,7 @@ mod mac;
 mod pty;
 mod signals;
 
-pub use apart::{accept, alone, connect, output, pair, start};
+pub use apart::{accept, alone, connect, output, pair, room, start};
 #[cfg(target_os = "linux")]
 pub use linux::{
     Changes, Notices, all_ended, arguments, began, beside, child, cwd, foreground, is_confined, members, parent, peer,

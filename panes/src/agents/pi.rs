@@ -9,7 +9,8 @@ pub const PI: Agent = Agent {
     program: "pi",
     // As a program of its own. From npm it's one more `node`.
     is: |name| name == "pi",
-    resume: "--session",
+    resume: "--session ",
+    by_path: false,
     // It repeats those of its options that say what a session may do and where that comes from. These only take
     // something away, or name tools and models. Left out: what loads a file (`--extension`, and `--skill` but for `usual`),
     // what is any text (`--system-prompt`), other folders (`--agent-dir`), and `--approve`, which trusts a folder for one
@@ -33,6 +34,7 @@ pub const PI: Agent = Agent {
         "-nt",
     ],
     valued: &["--exclude-tools", "--models", "--tools", "-t", "-xt"],
+    unsaid: &[],
     // With `--no-skills`, this is how to have one's own skills and none of a project's: no setting does that. Alone, it adds
     // nothing but the skills of that folder that a setting turns off, or all of them to a Pi that keeps its files elsewhere.
     usual: Some(("--skill", ".pi/agent/skills")),

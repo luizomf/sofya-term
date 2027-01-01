@@ -15,15 +15,20 @@ const LINE: [&str; 2] = ["echo $SOFYA_", "PANE >> ran"];
 /// The connections for orders to the machines, which are silent until this goes.
 pub struct Held(Vec<Pid>);
 
+/// The connections of the app to other machines: those for orders, or those of its tabs.
+pub fn links(app: &App, for_orders: bool) -> Vec<Pid> {
+    let is_one = |process: &u32| {
+        let words = sofya_kernel::arguments(*process).unwrap_or_default();
+        words.first().is_some_and(|word| word.to_string_lossy().ends_with("sofya"))
+            && words.contains(&"--orders".into()) == for_orders
+    };
+    let found = below(app.process.id()).into_iter().filter(is_one);
+    found.filter_map(|process| Pid::from_raw(process.try_into().unwrap())).collect()
+}
+
 impl Held {
     pub(super) fn new(app: &App) -> Self {
-        let carries_orders = |process: &u32| {
-            let words = sofya_kernel::arguments(*process).unwrap_or_default();
-            words.first().is_some_and(|word| word.to_string_lossy().ends_with("sofya"))
-                && words.contains(&"--orders".into())
-        };
-        let found = below(app.process.id()).into_iter().filter(carries_orders);
-        let held: Vec<_> = found.filter_map(|process| Pid::from_raw(process.try_into().unwrap())).collect();
+        let held = links(app, true);
         assert!(!held.is_empty(), "no machine is followed");
         for process in &held {
             kill_process(*process, Signal::STOP).unwrap();

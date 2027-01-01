@@ -146,7 +146,8 @@ fn follow(stream: &UnixStream, frame: &Shared, tell: &impl Fn(News)) -> io::Resu
                 | Reply::Details(_)
                 | Reply::Reported { .. }
                 | Reply::Doing(_)
-                | Reply::Past(_),
+                | Reply::Past(_)
+                | Reply::Touched(_),
             ) => {}
         }
     }

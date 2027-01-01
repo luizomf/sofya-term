@@ -450,6 +450,9 @@ impl Session<'_> {
             self.turn.see_unread(now);
         }
         self.turn.look_again(now);
+        if self.clients.iter().any(|client| matches!(client.errand, Some(Errand::Wait(..)))) {
+            self.note_ending(now);
+        }
         let mut next = self.turn.next_look(now);
         for index in 0..self.clients.len() {
             let Some(client) = self.clients.get_mut(index) else { break };
@@ -626,6 +629,27 @@ impl Session<'_> {
         !self.turn.reports().is_empty() && !tcgetpgrp(&self.pty).is_ok_and(|front| self.is_shell_again(front))
     }
 
+    /// Whether the agent that reported has just ended, and whoever started it is about to say how. What it said of itself
+    /// before that is no answer any more. By then somebody else may be in front: a shell with more to do before its next
+    /// prompt, or what it runs for that.
+    fn is_ending(&self) -> bool {
+        let has_ended = |group| sofya_kernel::all_ended(number(group));
+        let is_to_be_said = self.turn.marks() || self.turn.runs == Runs::Command;
+        is_to_be_said
+            && !self.turn.reports().is_empty()
+            && (tcgetpgrp(&self.pty).is_ok_and(has_ended)
+                || self.reporter.as_ref().is_some_and(|(group, _)| has_ended(*group)))
+    }
+
+    /// A shell that hangs, or one that took the place of the first and marks nothing, never says how the agent ended. So
+    /// that is waited for only once for each agent, however many ask.
+    fn note_ending(&mut self, now: Instant) {
+        let agent = self.reporter.as_ref().map(|(group, _)| *group);
+        let noted = self.turn.ending.filter(|(whose, _)| *whose == agent && !self.turn.reports().is_empty());
+        let is_given_up = noted.is_some_and(|(_, since)| now >= since + LONGEST_PROMPT);
+        self.turn.ending = (is_given_up || self.is_ending()).then(|| noted.unwrap_or((agent, now)));
+    }
+
     fn is_shell_again(&self, front: Pid) -> bool {
         let is_first = self.turn.runs != Runs::Command && Some(front) == self.leader;
         let reporter = self.reporter.as_ref().filter(|(group, _)| *group == front);
@@ -729,7 +753,11 @@ impl Session<'_> {
     fn look_for(&self, until: Until, next: Instant, asked: u64, quiets: bool, now: Instant) -> Outcome<Progress> {
         let (turn, mixed) = (self.turn.number, self.turn.number != asked);
         let done = |how| Ok(Progress::Done(Reply::Waited { turn, how, mixed }));
-        let verdict = self.turn.verdict(self.printed, now);
+        let mut verdict = self.turn.verdict(self.printed, now);
+        let is_ending = self.turn.ending.is_some_and(|(_, since)| now < since + LONGEST_PROMPT);
+        if matches!(verdict, Verdict::Stopped(_)) && is_ending {
+            verdict = Verdict::Later(Some(PACE));
+        }
         if verdict == Verdict::Open {
             return Ok(Progress::Done(Reply::Failed(OPEN.into())));
         }
@@ -845,6 +873,7 @@ impl Session<'_> {
         self.note_shown();
         let past = Past { by_hand: self.hands.theirs, seen: self.shown.is_some_and(|shown| shown >= since) };
         for client in &mut self.clients {
+            client.inform_of_touched(self.outgoing.touched);
             client.inform_of_past(past);
             client.inform_of_doing(&doing);
             client.inform_of_details(&details, reports, printed);

@@ -241,8 +241,9 @@ fn serve(doors: Vec<TcpListener>, ended: &UnixStream, shared: &Shared, there: &s
             return visits.iter().filter_map(Weak::upgrade).for_each(|visit| visit.end());
         }
         for door in doors.iter().filter(|_| !is_full) {
+            let room = sofya_kernel::room();
             let turn = sofya_kernel::alone();
-            let came = door.accept(); // it never blocks
+            let came = room.and_then(|()| door.accept()); // it never blocks
             drop(turn);
             match came.and_then(|(browser, _)| let_in(browser, shared.ssh(&[], there))) {
                 Ok(visit) => visits.push(visit),

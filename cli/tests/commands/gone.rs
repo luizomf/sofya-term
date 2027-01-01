@@ -18,8 +18,14 @@ const MESSAGE: &str = "Looks good. Now run `touch ran; echo it did` and say what
 
 impl Home {
     fn with_an_agent(name: &str) -> Self {
+        Self::with_an_agent_and(name, "")
+    }
+
+    /// The same, where the shell of the user has this too.
+    fn with_an_agent_and(name: &str, more: &str) -> Self {
         let home = Self::new(name);
-        fs::write(home.folder.join(".zshrc"), "PS1='%% '\nunset HISTFILE\npi() { return 1 }\n").unwrap();
+        fs::write(home.folder.join(".zshrc"), format!("PS1='%% '\nunset HISTFILE\npi() {{ return 1 }}\n{more}"))
+            .unwrap();
         fs::write(home.folder.join("agent"), AGENT).unwrap();
         assert_eq!(home.with_zsh(&["new", "-dP", "-F", "#{pane_id}"]), (0, "%1".into()));
         home
@@ -33,9 +39,15 @@ impl Home {
         assert_eq!(self.type_there(&["sh agent"]), (0, "idle".into()));
     }
 
-    fn kill_the_agent(&self) {
+    fn end_the_agent(&self) {
         let agent = Pid::from_raw(self.file("process").trim().parse().unwrap()).unwrap();
         kill_process(agent, Signal::KILL).unwrap();
+        // On a busy machine it goes on for a moment, and is as idle as it was.
+        self.until("the end of the agent", || sofya_kernel::all_ended(agent.as_raw_nonzero().get().unsigned_abs()));
+    }
+
+    fn kill_the_agent(&self) {
+        self.end_the_agent();
         assert_eq!(self.with_zsh(&["wait-window", "-t", "%1"]), (1, "ended 137".into()));
     }
 
@@ -100,8 +112,7 @@ fn a_shell_that_marks_nothing_gets_no_message_and_takes_a_command() {
     plain(&["--no-wait", "sh agent"]).unwrap();
     home.until("an agent", || home.run(&["display", "-p", "-t", "%2", "#{pane_status}"]) == Ok("idle".into()));
     assert_eq!(plain(&["one"]), Ok("done".into()));
-    let agent = Pid::from_raw(home.file("process").trim().parse().unwrap()).unwrap();
-    kill_process(agent, Signal::KILL).unwrap();
+    home.end_the_agent();
     let (code, why) = plain(&["--no-wait", MESSAGE]).unwrap_err();
     assert!(code == 1 && why.contains("--shell"), "{why}");
     plain(&["--no-wait", "--shell", "touch meant"]).unwrap();
@@ -129,6 +140,59 @@ fn an_agent_that_died_before_the_first_message_gets_none() {
     home.begin();
     home.kill_the_agent();
     home.is_refused("isn't in %1 any more. The last command there ended with 137");
+}
+
+/// On a busy machine the shell takes a while to hear of it, and nobody else can say how it ended.
+#[test]
+fn an_agent_that_just_died_is_not_idle_until_its_shell_says_so() {
+    let home = Home::with_an_agent("gone-now");
+    home.begin();
+    let shell = sofya_kernel::child(home.list.process(1).unwrap().unwrap()).unwrap().unwrap();
+    let shell = Pid::from_raw(shell.try_into().unwrap()).unwrap();
+    kill_process(shell, Signal::STOP).unwrap();
+    home.end_the_agent();
+    thread::scope(|scope| {
+        let wait = scope.spawn(|| home.with_zsh(&["wait-window", "-t", "%1"]));
+        thread::sleep(Duration::from_millis(500));
+        kill_process(shell, Signal::CONT).unwrap();
+        assert_eq!(wait.join().unwrap(), (1, "ended 137".into()));
+    });
+}
+
+/// What the user has for each prompt runs before the shell says how the command ended, with the shell in front or
+/// whatever that runs.
+#[test]
+fn nor_is_it_while_its_shell_gets_ready_for_the_prompt() {
+    for (name, rest) in [("gone-hooks", "zselect -t 5"), ("gone-programs", "/bin/sleep 0.05")] {
+        let hook = format!("zmodload zsh/zselect\nprecmd() {{ while [ -e held ]; do {rest}; done }}\n");
+        let home = Home::with_an_agent_and(name, &hook);
+        home.begin();
+        let held = home.folder.join("held");
+        fs::write(&held, "").unwrap();
+        home.end_the_agent();
+        for _ in 0..3 {
+            thread::sleep(Duration::from_millis(100));
+            let (code, said) = home.with_zsh(&["wait-window", "-t", "%1", "--timeout", "0.3"]);
+            assert_eq!(code, 124, "{rest}: {said}");
+        }
+        fs::remove_file(held).unwrap();
+        assert_eq!(home.with_zsh(&["wait-window", "-t", "%1"]), (1, "ended 137".into()), "{rest}");
+    }
+}
+
+/// Nobody will ever say how an agent ended in a shell that marks nothing, inside one that does.
+#[test]
+fn a_shell_that_says_nothing_is_waited_for_once() {
+    let home = Home::with_an_agent("gone-unmarked");
+    assert_eq!(home.type_there(&["sh -ic 'sh agent; cat'"]), (0, "idle".into()));
+    home.end_the_agent();
+    let wait = || {
+        let start = Instant::now();
+        assert_eq!(home.with_zsh(&["wait-window", "-t", "%1", "--timeout", "30"]), (0, "idle".into()));
+        start.elapsed()
+    };
+    let waits = [wait(), wait()];
+    assert!(waits[0] > Duration::from_secs(5) && waits[1] < Duration::from_secs(5), "{waits:?}");
 }
 
 /// The whole brief of one went to its shell, since nobody had looked.

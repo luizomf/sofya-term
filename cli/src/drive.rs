@@ -13,8 +13,8 @@ use sofya_wire::{Activity, Capture, How, Part, Reply, Request, Step, Stop, Typin
 
 use crate::{
     Done, Failure, SIZE,
-    between::Pair,
-    environment,
+    between::{Pair, Waiting},
+    environment, first,
     give::{Order, milliseconds},
     is_from_afar,
     keys::key,
@@ -116,7 +116,7 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     if !waits {
         return Ok(None);
     }
-    let how = finish(list, &pair, &mut talk, until.as_ref(), late)?;
+    let how = finish(list, &pair, &mut talk, "", until.as_ref(), late)?;
     if how == Some(Stop::Ended(0)) {
         pair.forget(); // it was told to leave, or was no agent. Whoever only waits can't know what ended
     }
@@ -259,11 +259,12 @@ pub fn start(list: &List, pane: &Pane, size: Option<[u16; 2]>) -> Result<UnixStr
     Ok(list.start(pane, how)?)
 }
 
-/// Waits until it's done, and prints how that went. Returns how it stopped, unless it was for a text.
+/// Waits until it's done, and prints how that went, after `who`. Returns how it stopped, unless it was for a text.
 fn finish(
     list: &List,
     pair: &Pair<'_>,
     talk: &mut Talk,
+    who: &str,
     until: Option<&Until>,
     late: Option<Instant>,
 ) -> Result<Option<Stop>, Failure> {
@@ -280,9 +281,9 @@ fn finish(
     };
     let stop = match how {
         How::Stopped(stop) => stop,
-        How::Appeared => return crate::say([FOUND.into()]).map(|_| None),
+        How::Appeared => return crate::say([format!("{who}{FOUND}")]).map(|_| None),
         How::Quiet => {
-            crate::say([QUIET.into()])?;
+            crate::say([format!("{who}{QUIET}")])?;
             let other = if is_mixed { ". Somebody else gave it something to do meanwhile" } else { "" };
             return Err(format!(
                 "%{pane} has printed nothing for a while and doesn't say whether it's done: capture-pane -t %{pane} shows \
@@ -298,7 +299,7 @@ fn finish(
     if !matches!(stop, Stop::Ended(_)) {
         pair.notice();
     }
-    let told = tell(&stop);
+    let told = tell(who, &stop);
     if is_mixed {
         return Err("somebody else gave it something to do meanwhile, and this may be how that went".to_owned().into());
     }
@@ -310,11 +311,20 @@ fn finish(
 
 /// Prints how it stopped. It fails unless it went well, so that an `&&` stops there. A program that asks something
 /// isn't done.
-fn tell(stop: &Stop) -> Done {
-    crate::say([describe(stop)])?;
+pub fn tell(who: &str, stop: &Stop) -> Done {
+    crate::say([format!("{who}{}", describe(stop))])?;
     match stop {
         Stop::Idle | Stop::Done(_) | Stop::Ended(0) => Ok(None),
         Stop::Ended(_) | Stop::Error(_) | Stop::Blocked { .. } | Stop::Gone => Err(Failure::Bad),
+    }
+}
+
+/// `working`, or how it stopped. Empty if nobody knows.
+pub fn activity(activity: &Activity) -> String {
+    match activity {
+        Activity::Working => "working".into(),
+        Activity::Stopped(stop) => describe(stop),
+        Activity::Untold => String::new(),
     }
 }
 
@@ -334,36 +344,102 @@ pub fn describe(stop: &Stop) -> String {
 
 pub fn wait_window(list: &List, arguments: &[OsString]) -> Done {
     let given = parse_with("wait-window", arguments, "", "t", &["timeout=", "text=", "quiet=", owed::APART])?;
+    let another = given.rest.first().filter(|extra| extra.as_encoded_bytes().starts_with(b"%"));
+    if let Some(extra) = another.filter(|_| given.has('t')) {
+        let why = format!(
+            "wait-window doesn't take {}: each window has a -t of its own, as in -t %17 -t %18",
+            extra.display()
+        );
+        return Err(Failure::Usage(why));
+    }
     crate::check_alone("wait-window", &given)?;
     if let Some(from) = given.word("apart").map_err(Failure::Usage)? {
         return owed::watch(list, from, given.text('t').map_err(Failure::Usage)?);
     }
     let until = until(&given)?;
     let late = seconds(&given, "timeout")?.map(|timeout| Instant::now() + timeout);
-    // A window whose command went well is off the list already. Then the question is how it ended.
-    let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
-    let over = |number| Ok::<_, io::Error>(list.end_of(number)?.map(Stop::Ended));
-    let (pane, from) = match other(list, &given, "wait-window") {
-        Err(failure) => return number.map_or(Ok(None), over)?.map_or(Err(failure), |stop| tell(&stop)),
-        Ok(found) => found,
-    };
-    if from == Some(pane.number) {
-        return Err("this window can't be done while it waits for itself".to_owned().into());
+    let several = given.each('t');
+    if several.len() > 1 {
+        return first::wait(list, &several, until.as_ref(), late);
     }
-    let Some(mut talk) = Talk::to(list, pane.number)? else {
-        let asleep = || Err(format!("%{} is asleep, and nothing runs there", pane.number).into());
-        return over(pane.number)?.map_or_else(asleep, |stop| tell(&stop));
-    };
-    if let Err(gone) = keep(list, &pane) {
-        return over(pane.number)?.map_or(Err(gone), |stop| tell(&stop));
+    match Sought::of(list, &given)?.begin(list, until.as_ref())? {
+        Begun::Over(stop) => tell("", &stop),
+        Begun::Waits(mut wait) => wait.finish(list, "", until.as_ref(), late),
     }
-    let pair = Pair::of(list, from, pane.number);
-    let waiting = if until.is_none() { pair.wait() } else { None };
-    if until.is_none() && waiting.is_none() {
-        return Err(round(pane.number).into());
+}
+
+/// A window to wait for.
+pub enum Sought {
+    Here {
+        pane: Box<Pane>,
+        from: Option<u32>,
+    },
+    /// Its command went well, so it's off the list already. Then the question is how it ended.
+    Over(u32, Stop),
+}
+
+pub enum Begun<'a> {
+    Over(Stop),
+    Waits(Wait<'a>),
+}
+
+/// A wait that its server knows of.
+pub struct Wait<'a> {
+    pair: Pair<'a>,
+    pub talk: Talk,
+    /// Others see by this that it waits.
+    _waiting: Option<Waiting>,
+}
+
+impl Sought {
+    pub fn of(list: &List, given: &Given) -> Result<Self, Failure> {
+        let number = given.text('t').ok().flatten().and_then(|target| target.strip_prefix('%')?.parse().ok());
+        match (other(list, given, "wait-window"), number) {
+            (Ok((pane, from)), _) => Ok(Self::Here { pane: Box::new(pane), from }),
+            (Err(failure), None) => Err(failure),
+            (Err(failure), Some(number)) => {
+                list.end_of(number)?.map_or(Err(failure), |code| Ok(Self::Over(number, Stop::Ended(code))))
+            }
+        }
     }
-    talk.ask(&[Request::Wait(until.clone().unwrap_or(Until::Stop))])?;
-    finish(list, &pair, &mut talk, until.as_ref(), late).map(|_| None)
+
+    pub const fn number(&self) -> u32 {
+        match self {
+            Self::Here { pane, .. } => pane.number,
+            Self::Over(number, _) => *number,
+        }
+    }
+
+    pub fn begin<'a>(self, list: &'a List, until: Option<&Until>) -> Result<Begun<'a>, Failure> {
+        let (pane, from) = match self {
+            Self::Over(_, stop) => return Ok(Begun::Over(stop)),
+            Self::Here { pane, from } => (pane, from),
+        };
+        let number = pane.number;
+        let over = |why| list.end_of(number)?.map_or(Err(why), |code| Ok(Begun::Over(Stop::Ended(code))));
+        if from == Some(number) {
+            return Err("this window can't be done while it waits for itself".to_owned().into());
+        }
+        let Some(mut talk) = Talk::to(list, number)? else {
+            return over(format!("%{number} is asleep, and nothing runs there").into());
+        };
+        if let Err(gone) = keep(list, &pane) {
+            return over(gone);
+        }
+        let pair = Pair::of(list, from, number);
+        let waiting = if until.is_none() { pair.wait() } else { None };
+        if until.is_none() && waiting.is_none() {
+            return Err(round(number).into());
+        }
+        talk.ask(&[Request::Wait(until.cloned().unwrap_or(Until::Stop))])?;
+        Ok(Begun::Waits(Wait { pair, talk, _waiting: waiting }))
+    }
+}
+
+impl Wait<'_> {
+    pub fn finish(&mut self, list: &List, who: &str, until: Option<&Until>, late: Option<Instant>) -> Done {
+        finish(list, &self.pair, &mut self.talk, who, until, late).map(|_| None)
+    }
 }
 
 pub fn send_keys(list: &List, arguments: &[OsString]) -> Done {

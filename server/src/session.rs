@@ -258,7 +258,7 @@ fn first_window(listener: &UnixListener, clients: &mut Vec<Client>) -> Outcome<O
 /// for them again and again.
 fn welcome(listener: &UnixListener, clients: &mut Vec<Client>) -> bool {
     loop {
-        match listener.accept() {
+        match sofya_kernel::room().and_then(|()| listener.accept()) {
             Ok((stream, _)) => clients.extend(Client::new(stream)),
             Err(error) => return error.kind() == ErrorKind::WouldBlock,
         }
@@ -1329,7 +1329,7 @@ impl<'a> Session<'a> {
             let event = if focused { focus::Event::Gained } else { focus::Event::Lost };
             let mut buffer = [0; 8];
             let length = event.encode(&mut buffer)?;
-            self.outgoing.push(buffer.get(..length).unwrap_or_default());
+            self.outgoing.push_unasked(buffer.get(..length).unwrap_or_default());
         }
         Ok(())
     }
@@ -1468,11 +1468,13 @@ impl<'a> Session<'a> {
     /// Typing goes back to the prompt and drops the selection. Usually there's neither to do, and an extra frame would
     /// delay the one with the letter that was typed.
     fn typed(&mut self) -> Outcome<()> {
-        self.typed_at = Instant::now();
-        // Noted before this line runs something, which may end before the next look. If nobody is in front, the shell may
-        // have ended already, and this key had no part in that.
-        if self.front().is_some_and(|front| Some(front) == self.leader) {
-            self.is_busy = false;
+        // Noted before this line runs something, which may end before the next look.
+        let front = self.front();
+        // If the shell has ended already, this key had no part in that. The kernel may still be clearing it away.
+        let has_ended = |shell: Pid| sofya_kernel::all_ended(shell.as_raw_nonzero().get().unsigned_abs());
+        if !self.leader.is_some_and(has_ended) {
+            self.typed_at = Instant::now();
+            self.is_busy &= front.is_none() || front != self.leader;
         }
         self.watched.hurry();
         self.stale |= self.scrolled()?.below > 0 || self.terminal.selection()?.is_some();
@@ -1560,7 +1562,7 @@ impl<'a> Session<'a> {
     /// told of what is long past.
     fn grant(&mut self) -> Outcome<()> {
         let effects = self.terminal.effect_handler_mut::<Effects>()?;
-        self.outgoing.push(&mem::take(&mut effects.say));
+        self.outgoing.push_unasked(&mem::take(&mut effects.say));
         let copy = effects.copy.take();
         if let Some(window) = self.clients.iter_mut().find(|client| client.attached.is_some()) {
             if let Some(text) = copy {

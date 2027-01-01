@@ -57,7 +57,7 @@ enum Kind {
 }
 
 /// The kind of each message, by its first byte, in the order of `Reply`, which never changes.
-const KINDS: [Kind; 24] = [
+const KINDS: [Kind; 25] = [
     Kind::Other, // Refused
     Kind::Screen,
     Kind::Pixels,
@@ -83,6 +83,7 @@ const KINDS: [Kind; 24] = [
     Kind::None,  // Doing
     Kind::None,  // Past
     Kind::Other, // Direct
+    Kind::None,  // Touched
 ];
 const SCREEN: u8 = 1;
 const PIXELS: u8 = 2;

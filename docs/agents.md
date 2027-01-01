@@ -4,8 +4,10 @@ The first half is for you, who work with agents. The second is [for the agent](#
 part alone.
 
 - [When an agent needs you](#when-an-agent-needs-you), Sofya calls you
-- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, and any other
+- [What each agent has](#what-each-agent-has): Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code, and any other
+- [What was tried with each](#what-was-tried), and with which version
 - [Let an agent use other windows](#let-an-agent-use-other-windows), and what happens to yours
+- [Talk to one agent, and it runs the others](talk-to-one.md): a text to paste, and what comes of it
 - [For the agent](#for-the-agent): the commands, how a wait ends, the exit codes
 
 ## When an agent needs you
@@ -20,7 +22,7 @@ machine. [The signs](using.md#the-signs) say at a glance who works, who answered
 | it answered or failed, a minute or more after your last Enter | calls at once |
 | it answered sooner than that | calls when the minute is over, if you haven't been there |
 | you're looking at that window | doesn't call, unless you touch nothing for two minutes |
-| another agent, or a script, gave it the work | never calls. It's for whoever asked |
+| another agent, or a script, gave it the work | never calls. It's for whoever asked, even if that one is gone by then: `sofya list-windows -a` says how each one is |
 
 It makes no sound while a program listens to a microphone, or when nobody has touched the Mac for half an hour. While the screen is
 recorded or shared it shows only the marks, and the newest notification comes after. System Settings, Notifications and
@@ -30,7 +32,7 @@ If you also have that window open in Sofya on another Mac, the one where you typ
 
 ## What each agent has
 
-| | Claude Code, Pi, Qwen Code | one that sends OSC 7501 | any other program |
+| | Claude Code, Pi, Qwen Code, Grok Build, Crush, Codex, Copilot, Kimi Code | one that sends OSC 7501 | any other program |
 | --- | --- | --- | --- |
 | goes on when you close the window | yes | yes | yes |
 | signs, and calls when it needs you | yes | yes | only when it rings or notifies |
@@ -118,6 +120,74 @@ nothing runs before your Enter:
   `QWEN_RUNTIME_DIR`, Sofya doesn't see it, and there's no line.
 - Sofya finds the conversation in the files that Qwen Code keeps in `~/.qwen`. If a new version of it changes those, the lines stop coming.
 
+### Grok Build
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="grok-build-where-you-left-it"></a>**After a restart** its way back is typed too, as [Claude Code's](#claude-code-where-you-left-it) is, and
+nothing runs before your Enter:
+
+```
+% grok --permission-mode plan --resume 019b7c2e-90aa-7c31-b1a4-2f6d3c0e8b57
+```
+
+- **You come back to the conversation where something was said last,** by you or by Grok, or to one that you opened after that. Grok Build keeps several
+  open at a time, and doesn't tell which one is on the screen. So if you only looked at another, or if one that you left at work ended meanwhile, the
+  line has that one. If you had just begun a new one and said nothing in it, there's no line.
+- It works for a `grok` that you started yourself, and not for one in a script. If your shell sets `GROK_HOME`, Sofya doesn't see it, and there's no
+  line.
+- The options that Sofya knows are `--permission-mode`, `--always-approve`, `--sandbox`, `--tools`, `--disallowed-tools`, `--model`,
+  `--reasoning-effort` or `--effort`, `--disable-web-search`, `--no-memory`, `--no-plan`, `--no-subagents`, and how it draws. **With any other there's no line,** as
+  with [Qwen Code](#qwen-code). `grok --resume` has the conversation then.
+- Sofya finds the conversation in the files that Grok Build keeps in `~/.grok`. If a new version of it changes those, the lines stop coming.
+
+### Crush
+
+It says how it's doing by itself, and there's nothing to set up. <a id="crush-where-you-left-it"></a>**After a restart** its way back is typed too,
+as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `crush --session` and the id of what was open.
+
+- **It comes back asking.** Crush leaves `--yolo` and `--sysadmin` out of what it reports. If your settings have it ask nothing, that's still so.
+- There's no line if you began it with `--normal` or `--clean`, which would be lost, or with `--data-dir`, `--host` or `--prompt`, which may be
+  anything. `crush --continue` has the conversation then.
+
+### Codex
+
+It says how it's doing by itself, and there's nothing to set up. <a id="codex-where-you-left-it"></a>**After a restart** its way back is typed too, as
+[Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `codex resume` and the id of what was open.
+
+- **Codex says nothing of a thread that you began with a limit or a freedom of its own,** such as `--sandbox`, `--ask-for-approval`, `--profile`, `-c` or
+  `--search`, so there's no line. `codex resume` has the thread then.
+- The model of `--model` isn't in the line. What you chose with `/permissions` isn't either, but the thread remembers it, full access too.
+
+### Copilot
+
+It says how it's doing by itself, and there's nothing to set up.
+
+<a id="copilot-where-you-left-it"></a>**After a restart** its way back is typed too, as [Pi's](#pi-where-you-left-it) is, and nothing runs before your
+Enter:
+
+```
+% copilot '--deny-tool=shell(git push)' --resume=7c1e0a52-4b0f-4d0e-9a55-3f1f5f0c2b11
+```
+
+- Copilot reports what it may do without asking and what it may not, and the line has those: `--allow-tool`, `--deny-tool`, `--allow-url`, `--deny-url`,
+  `--available-tools`, `--excluded-tools`, `--allow-all-tools`, `--allow-all-paths`, `--allow-all-urls` (which is what `--yolo` means),
+  `--disallow-temp-dir`, `--disable-builtin-mcps`, `--disable-mcp-server`, `--no-custom-instructions`,
+  `--secret-env-vars` and `--sandbox`. **With any other option that it reports there's no line,**
+  such as `--add-dir`. `copilot --resume` has the conversation then.
+- In a folder that's new to it, it asks whether you trust that, and says that it's idle meanwhile. So answer that yourself before another agent
+  gives it work: the first message would go to that question.
+- It leaves out the model of `--model`, and `--plan`, which the conversation itself remembers.
+
+### Kimi Code
+
+It says how it's doing by itself, and there's nothing to set up. <a id="kimi-code-where-you-left-it"></a>**After a restart** its way back is typed too,
+as [Pi's](#pi-where-you-left-it) is, and nothing runs before your Enter: `kimi -r` and the id of what was open.
+
+- The conversation itself remembers its mode, so one that you began with `--plan`, `--yolo` or `--auto` goes on in that.
+- **Its other options aren't in the line, and Sofya can't know that they were there:** Kimi Code neither reports `--skills-dir`, `--add-dir` and the like
+  nor shows them in its process. If you need them, type them again before your Enter.
+
 ### Any other agent
 
 Any program that says how it's doing by [OSC 7501](https://mitchellh.com/writing/program-status-osc7501) gets the signs and the calls, and the
@@ -127,6 +197,27 @@ rings, and a notification when it sends one (OSC 9 or 777). For a build, ring th
 
 One that reports its way back by [OSC 7577](https://superlogical.com/rex/docs/build/program-resume), as Pi does, still needs a file in Sofya
 that says which of its options may be typed for you. Sofya never types a command as a program gave it.
+
+### What was tried
+
+Each of these ran in Sofya, with a made-up model that answers and asks for a command. The signs were tried on Linux, and the way back on Linux and,
+where it says so, on macOS. "Comes back" is the whole round: the shell is killed, the line is there, Enter brings the conversation with what
+was said in it, and nothing is left after you quit. A later version may do it in another way.
+
+| | says that it works | that it ended | that it needs you | comes back |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.358 | yes | yes | yes | yes |
+| Pi 1.11.0 | yes | yes | it ran the command without asking | yes |
+| Qwen Code 0.31.0 | yes | yes | yes | yes, on macOS too |
+| Grok Build 1.0.119 | yes | yes | yes | yes, on macOS too |
+| Crush 1.1.0 | yes | yes | yes | yes, on macOS too |
+| Codex 0.180.0 | yes | yes | yes | yes, on macOS too |
+| Copilot 1.0.129 | yes | yes | for a command, yes. Not when it asks whether you trust the folder | yes, on macOS too |
+| Kimi Code 2.11.0 | yes | yes | yes | yes, on macOS too |
+| OpenCode 2.6.7 | yes | yes | yes | no: it doesn't report its way back |
+| Gemini CLI, Antigravity CLI, Cursor, Amp, Droid | not tried | not tried | not tried | not tried |
+
+OpenCode says "done" after a request that failed, too.
 
 ## Let an agent use other windows
 
@@ -149,7 +240,7 @@ of its history isn't typed there, and the command says what to do: single quotes
 ## For the agent
 
 `sofya` controls the windows of this terminal, with tmux's names for the commands. A window is one shell, or [several side by
-side](#work-beside-the-person). If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each.
+side](#work-beside-the-person). If `$SOFYA_PANE` is set, you're in one, and that's the id of its shell. `sofya --help` lists the commands, and `sofya COMMAND --help` the options of each, as `sofya help COMMAND` does.
 
 If the shell doesn't find `sofya`, it's in `/Applications/Sofya.app/Contents/MacOS` on a Mac and in `~/.local/bin` or `/usr/bin` on Linux.
 
@@ -236,6 +327,28 @@ So does a bash that you begin inside another shell or an `ssh`, or one that expo
 `sofya type --help` has them too. After an `exec zsh` the window marks nothing either: open another. A window that began with a command, as `new-window -dP 'just test'`, needs none of
 this. It closes when that ends well, and its output goes with it. The exit code is kept for a day after that, and `wait-window` says it.
 
+### Several at once
+
+Give each one its work without waiting, and then wait for all of them in one command. It ends with the first that's done or asks something:
+
+```sh
+sofya type -t %17 --enter --no-wait 'just test'
+sofya type -t %18 --enter --no-wait 'claude "Fix the first typo in the docs"'
+sofya type -t %19 --enter --no-wait 'just lint'
+sofya wait-window -t %17 -t %18 -t %19           # %18 blocked permission approve Edit: README.md
+sofya send-keys -t %18 Enter
+sofya wait-window -t %17 -t %18 -t %19           # %17 ended 0
+sofya wait-window -t %18 -t %19                  # without %17, which you've seen to
+```
+
+- The exit code is the one that this window alone would give.
+- Name only windows that have something to do. One at its prompt ends the wait at once with `idle`, and one that sleeps makes it fail.
+- Leave out the one that you've seen to, unless it got an answer or something else to do: it's still done, and would end the next wait at once.
+  For the same reason you don't miss one that ends while you're busy with another.
+- `sofya list-windows -a` shows all of them at one look, each with how it is at the end of its line: `notes:3 %18 awake claude ~/notes: working`.
+- If you're told when a command in your background ends, wait there, and your user can go on talking with you.
+- With `--host`, it's one wait for each machine.
+
 ### A program that doesn't say how it is
 
 Gemini CLI, aider, Python, or a shell at the other end of an `ssh`: none of them says when it's done. Give it work without waiting, and then wait.
@@ -304,6 +417,17 @@ it. A command for that shell goes with `--shell`: `sofya type -t $pane --shell -
 If an agent reads nothing for 10 seconds, it hangs: `type` fails with 1 and takes back what the agent hasn't read, so that no shell gets it once
 somebody ends that agent.
 
+### When two work together for hours
+
+Messages don't get lost. What costs time is not knowing what the other one is at, since all that it can see of you is `working`. So:
+
+- **Say that you have it, and for how long.** "Got it, some 20 minutes", after a first look at it, and another word if it takes longer.
+- **Put what's long in a file,** such as a plan, a patch or the output of a run, and write its path.
+- **Keep one list of what's open,** in a file of both, and strike what's done. "No answer needed" and "I'll tell you later" get lost in messages.
+- **Ask about something in particular.** "Could this end a shell?" finds more than "please review". Say which commits, and say it again when you add one.
+- **Tell a result once you have it,** in a command after the one that makes it. Say what you ran, and what you only read.
+- **Each in a folder of its own,** such as a git worktree, or one builds what the other is still writing.
+
 ### When somebody is typing there too
 
 A line that somebody left begun is theirs, so don't erase it. `type` waits 10 seconds for them, or less with a shorter `--timeout`, and then
@@ -319,11 +443,11 @@ can come from a file, too: `sofya type -t %17 < notes.txt`. Typing in a window t
 
 - `sofya capture-pane -S - > FILE` saves the whole scrollback. `-e` keeps the colors, and `-J` joins the lines that were wrapped.
 - `sofya display -p -t %17 '#{pane_status}'` prints `working`, or one of the words above.
-- `sofya list-panes -a` lists every shell: where it is, its id, whether it's awake, its program and its folder, and `list-windows -a` one line for
-  each window. `-F '…'` takes tmux's names:
+- `sofya list-panes -a` lists every shell: where it is, its id, whether it's awake, its program, its folder and how it is, and `list-windows -a` one
+  line for each window. `-F '…'` takes tmux's names:
   `session_name`, `session_windows`, `session_attached`, `window_id`, `window_index`,
   `window_name`, `window_active`, `window_activity`, `window_panes`, `pane_id`, `pane_index`, `pane_active`, `pane_pid`, `pane_tty`, `pane_current_command`,
-  `pane_current_path`, `pane_title`, and four of ours, `pane_status`, `pane_asleep`, `pane_activity` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
+  `pane_current_path`, `pane_title`, `pane_width`, `pane_height`, and four of ours, `pane_status`, `pane_asleep`, `pane_activity` and `window_asleep`. `#S`, `#I`, `#W`, `#T`, `#D` and `#P` work too, and
   conditions don't.
 - `pane_activity` is when the shell last printed something, in seconds since 1970. Silence may only be a pause.
 - `pane_tty` tells in which window a process is: compare it with `ps -o tty=`, after `/dev/`.

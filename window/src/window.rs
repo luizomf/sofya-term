@@ -8,6 +8,8 @@ mod aside;
 mod calls;
 mod ending;
 mod glide;
+#[cfg(target_os = "macos")]
+mod menus;
 mod output;
 mod pages;
 mod panel;
@@ -1116,7 +1118,10 @@ impl TerminalWindow {
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
         let pressed = event.state == ElementState::Pressed;
         if pressed {
-            self.end_remark(true);
+            // A remark may name a key, whose modifiers go down first.
+            if !prefix::is_modifier(&event.logical_key) {
+                self.end_remark(true);
+            }
             // The mouse may stay for hours where it last clicked, and the panel wouldn't follow the pane in front
             // meanwhile.
             if !self.panel.is_typing() && !prefix::is_modifier(&event.logical_key) {
@@ -1155,10 +1160,14 @@ impl TerminalWindow {
                 Step::Do(command) => return self.command(command),
             }
         }
-        if self.panel.swallows(event) {
+        // Some keys are the program's while a shell is alone, also when they're held.
+        let is_split = self.tab().group().is_split();
+        let shortcut = keys::shortcut(event, self.modifiers);
+        let shortcut = shortcut.and_then(|one| if is_split { Some(one) } else { one.with_one_shell() });
+        let is_over = event.repeat && shortcut.is_some_and(|one| !keys::may_repeat(one));
+        if self.panel.swallows(event) || is_over {
             return None;
         }
-        let shortcut = keys::shortcut(event, self.modifiers);
         if pressed && self.panel.is_typing() {
             let wish = self.panel.press(event, keys::as_on_a_mac(self.modifiers), shortcut);
             return self.grant(wish);
@@ -1168,11 +1177,7 @@ impl TerminalWindow {
         }
         // Shortcuts that type something are for a shell.
         let shortcut = shortcut.filter(|one| !(self.is_in_bar() && matches!(one, Shortcut::Type(_))));
-        // And these keys are the program's while a shell is alone.
-        let shortcut =
-            shortcut.and_then(|one| if self.tab().group().is_split() { Some(one) } else { one.with_one_shell() });
         if let Some(shortcut) = shortcut {
-            let is_split = self.tab().group().is_split();
             self.spent.take_if(|spent| *spent == event.physical_key && !event.repeat);
             if shortcut == Shortcut::Close && is_split && pressed {
                 self.spent = Some(event.physical_key);
@@ -1277,6 +1282,7 @@ impl TerminalWindow {
             Shortcut::CloseAll => return Some(Wish::CloseAll),
             Shortcut::End => return Some(Wish::End),
             Shortcut::NextCall => return Some(Wish::NextCall),
+            Shortcut::Settings => return Some(Wish::Settings),
             Shortcut::Reload => return Some(Wish::Reload),
             Shortcut::Quit => return Some(Wish::Quit),
             Shortcut::Tab(index) => self.show(index.min(self.tabs.len() - 1)),

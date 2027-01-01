@@ -63,6 +63,9 @@ impl Given {
                     let value = value.ok_or_else(|| format!("-{letter} needs a value"))?;
                     if letter == 't' {
                         check_target(&value)?;
+                        if given.has('t') && ONE_WINDOW.contains(&command) {
+                            return Err(format!("{command} takes one -t at a time, and nothing was done"));
+                        }
                     }
                     given.set.push((letter, Some(value)));
                     break;
@@ -97,12 +100,21 @@ impl Given {
         self.set.iter().filter(move |(one, _)| *one == letter).filter_map(|(_, value)| value.as_deref())
     }
 
+    /// The same once for each value of this option, for a command that takes several windows.
+    pub fn each(&self, letter: char) -> Vec<Self> {
+        let one = |value: &OsStr| Self { set: vec![(letter, Some(value.into()))], ..Self::default() };
+        self.all(letter).map(one).collect()
+    }
+
     /// The last value, which wins when an option is repeated.
     pub fn text(&self, letter: char) -> Result<Option<&str>, String> {
         let value = self.all(letter).last();
         value.map(|value| value.to_str().ok_or_else(|| format!("-{letter} takes text"))).transpose()
     }
 }
+
+/// In tmux the last `-t` counts. Since `wait-window` takes several, these would leave the others out with no word.
+const ONE_WINDOW: [&str; 6] = ["type", "send-keys", "kill-window", "kill-session", "sleep-window", "respawn-window"];
 
 /// A script with an empty variable passes no window, or the next option in its place.
 fn check_target(value: &OsStr) -> Result<(), String> {
@@ -144,6 +156,18 @@ mod tests {
         }
         assert_eq!(parse("-t a -t b").unwrap().all('t').collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(parse("- a").unwrap().rest, ["-", "a"]);
+    }
+
+    #[test]
+    fn whoever_types_in_or_ends_two_windows_at_once_is_told_that_it_is_one() {
+        let words = ["-t", "%1", "-t", "%2"].map(OsString::from);
+        for command in ONE_WINDOW {
+            assert!(Given::parse(command, &words, "", "t").unwrap_err().contains("one -t at a time"), "{command}");
+        }
+        let given = Given::parse("list-windows", &words, "", "t").unwrap();
+        assert_eq!(given.text('t'), Ok(Some("%2")), "the last, as in tmux");
+        let each: Vec<_> = given.each('t').iter().map(|one| one.text('t').unwrap().unwrap().to_owned()).collect();
+        assert_eq!(each, ["%1", "%2"]);
     }
 
     #[test]

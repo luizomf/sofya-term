@@ -20,9 +20,11 @@ pub const QWEN: Agent = Agent {
     program: "qwen",
     // As a program of its own. From npm it's one more `node`.
     is: |name| name == "qwen",
-    resume: "--resume",
+    resume: "--resume ",
+    by_path: false,
     alone: &["--bare", "--debug", "--safe-mode", "--screen-reader", "--yolo", "-d", "-y"],
     valued: &["--approval-mode", "--model", "-m"],
+    unsaid: &[],
     usual: None,
     marks: "-._:/[]",
     files: Some(Files {

@@ -3,9 +3,9 @@
 use std::{io, path::PathBuf};
 
 use sofya_panes::{List, Pane, Window as Tiles, Windows, readable};
-use sofya_wire::{Activity, Details, Status};
+use sofya_wire::{Details, Status};
 
-use crate::{answered, drive::describe, is_awake};
+use crate::{SIZE, answered, drive::activity, is_awake};
 
 struct Window<'a> {
     list: &'a List,
@@ -23,7 +23,7 @@ struct Window<'a> {
 /// What each name stands for. Yes and no are 1 and 0, as in tmux.
 type Value = fn(&Window<'_>) -> String;
 
-const VALUES: [(&str, Value); 21] = [
+const VALUES: [(&str, Value); 23] = [
     ("session_name", |window| window.pane.session.clone()),
     ("session_windows", |window| window.windows.session(&window.pane.session).count().to_string()),
     ("session_attached", |window| {
@@ -64,13 +64,10 @@ const VALUES: [(&str, Value); 21] = [
         now.or_else(|| window.pane.folder.clone()).map_or_default(|folder| folder.display().to_string())
     }),
     ("pane_title", |window| window.of_status(|status| Some(status.title.clone()))),
-    ("pane_status", |window| {
-        window.of_details(|details| match &details.activity {
-            Activity::Working => "working".into(),
-            Activity::Stopped(stop) => describe(stop),
-            Activity::Untold => String::new(),
-        })
-    }),
+    ("pane_status", |window| window.of_details(|details| activity(&details.activity))),
+    // What its server notes, up to a second after it changes. One that never ran would begin with the usual size.
+    ("pane_width", |window| window.pane.size.unwrap_or(SIZE)[0].to_string()),
+    ("pane_height", |window| window.pane.size.unwrap_or(SIZE)[1].to_string()),
 ];
 
 /// The one-letter names that tmux has for some of them.
@@ -194,6 +191,7 @@ mod tests {
             say("#{window_asleep}#{session_attached}[#{pane_status}#{window_activity}]#{pane_current_path}").unwrap(),
             "10[]/usr"
         );
+        assert_eq!(say("#{pane_width}x#{pane_height}").unwrap(), "80x24", "as it would begin");
         assert_eq!(say("#{window_name}\t.").unwrap().lines().count(), 1);
         for wrong in ["#{?window_active,a,b}", "#{pane_colour}", "#", "#{pane_id", "#[bold]", "#é"] {
             assert!(say(wrong).is_err(), "{wrong}");

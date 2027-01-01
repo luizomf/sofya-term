@@ -158,7 +158,7 @@ impl List {
                 if self.has_only_its_ssh(number) {
                     // The tab that came through it still has it in its way back, and will skip it.
                     let may: fn(&Self, u32) -> _ = |list, number| Ok(list.may_go(number)? && list.is_way(number)?);
-                    return self.end_if(number, may).map(drop);
+                    return self.end_if(number, may, false).map(drop);
                 }
                 looks += 1;
             }

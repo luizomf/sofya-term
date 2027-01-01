@@ -182,6 +182,12 @@ impl<'a> Windows<'a> {
             !(wanted.is_empty() || first.covered) && first.name == wanted
         };
         let found: Vec<_> = self.iter().filter(has_name).collect();
+        let is_in_sight = |id: &u32| self.pane(*id).is_some_and(|pane| !pane.covered);
+        if let Some(id) = number(wanted).filter(is_in_sight)
+            && found.is_empty()
+        {
+            return format!("{why}; there's a window with that id, which is %{id}");
+        }
         if found.is_empty() { why } else { format!("{why}; there's a window {wanted}: {}", self.addresses(&found)) }
     }
 
@@ -283,7 +289,9 @@ mod tests {
         let why = "there's no window 9 in the session a; the session 9 is 9:";
         assert_eq!(found(&panes, "9", Some("a")).unwrap_err(), why);
         assert_eq!(found(&panes, "9", None), Ok(7), "typed elsewhere");
-        assert_eq!(found(&panes, "2", None).unwrap_err(), "there's no session 2");
+        let why = "there's no session 2; there's a window with that id, which is %2";
+        assert_eq!(found(&panes, "2", None).unwrap_err(), why);
+        assert_eq!(found(&panes, "8", None).unwrap_err(), "there's no session 8");
         for (target, inside, session) in [
             ("a", true, Some("a")),
             ("=a", true, Some("a")),

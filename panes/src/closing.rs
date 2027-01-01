@@ -21,6 +21,9 @@ const AGAIN: Duration = Duration::from_millis(50);
 
 const MOMENT: Duration = Duration::from_millis(5);
 
+/// How long a server has to say whether somebody gave its shell anything.
+const PATIENCE: Duration = Duration::from_secs(1);
+
 /// How long to look at most, as `List::close` does.
 const SLOWEST: Duration = Duration::from_secs(10);
 
@@ -66,10 +69,19 @@ enum Ready {
     Never,
 }
 
-/// A shell that is being closed, and whether it was ever seen running.
+/// A shell that is being closed.
 struct Leaving {
     number: u32,
+    /// It was seen running.
     had_shell: bool,
+    /// It was only waited for since nobody ever gave it anything, so it ends only if that's still so.
+    untouched: bool,
+}
+
+impl Leaving {
+    const fn new(number: u32) -> Self {
+        Self { number, had_shell: false, untouched: false }
+    }
 }
 
 impl Pane {
@@ -94,10 +106,10 @@ impl List {
     ///  When the list can't be read or changed. Then the shell is still where it was.
     pub fn close_split(&self, number: u32, app: &str, gives_up: impl Fn() -> bool) -> io::Result<bool> {
         let may = |list: &Self, number| list.may_end_split(number, app);
-        let mut leaving = [Leaving { number, had_shell: false }];
+        let mut leaving = [Leaving::new(number)];
         // Whatever can't be found out is no reason to end it, nor to leave it where its user doesn't want it.
         if self.wait_until_ready(&mut leaving, false, may, gives_up).unwrap_or_default()
-            && self.end_if(number, may).unwrap_or_default()
+            && self.end_if(number, may, leaving[0].untouched).unwrap_or_default()
         {
             return Ok(true);
         }
@@ -118,9 +130,9 @@ impl List {
         if panes.len() < 2 {
             return self.close(number, asleep_too, gives_up);
         }
-        let mut leaving: Vec<_> = panes.iter().map(|number| Leaving { number: *number, had_shell: false }).collect();
+        let mut leaving: Vec<_> = panes.into_iter().map(Leaving::new).collect();
         let is_ready = self.wait_until_ready(&mut leaving, asleep_too, Self::may_end_together, gives_up)?;
-        if is_ready { self.end_together(&panes, asleep_too) } else { Ok(false) }
+        if is_ready { self.end_together(&leaving, asleep_too) } else { Ok(false) }
     }
 
     /// The same as `end_plain`, for a window that may be split. It doesn't wait for a shell that has just begun.
@@ -129,7 +141,10 @@ impl List {
     ///  As `end_plain`.
     pub fn end_plain_window(&self, number: u32) -> io::Result<bool> {
         let panes = self.shells_beside(number)?;
-        if panes.len() < 2 { self.end_plain(number) } else { self.end_together(&panes, false) }
+        if panes.len() < 2 {
+            return self.end_plain(number);
+        }
+        self.end_together(&panes.into_iter().map(Leaving::new).collect::<Vec<_>>(), false)
     }
 
     /// Whether `end_plain_window` would end it now if it had no tab, as far as can be told without waiting.
@@ -153,20 +168,21 @@ impl List {
     }
 
     /// Looks at all of them before the first one ends.
-    fn end_together(&self, panes: &[u32], asleep_too: bool) -> io::Result<bool> {
-        for pane in panes {
-            let is_idle = || self.is_out_of_sight(*pane) && self.is_idle(*pane);
-            let is_ready = if self.process(*pane)?.is_none() { asleep_too } else { is_idle() };
-            if !self.may_end_together(*pane)? || !is_ready {
+    fn end_together(&self, leaving: &[Leaving], asleep_too: bool) -> io::Result<bool> {
+        for &Leaving { number, untouched, .. } in leaving {
+            let is_free = || !untouched || matches!(self.touched_within(number, PATIENCE), Ok(Some(false)));
+            let is_idle = || self.is_out_of_sight(number) && self.is_idle(number) && is_free();
+            let is_ready = if self.process(number)?.is_none() { asleep_too } else { is_idle() };
+            if !self.may_end_together(number)? || !is_ready {
                 return Ok(false);
             }
         }
         let mut all = true;
-        for pane in panes {
-            all &= if asleep_too && self.process(*pane)?.is_none() {
-                self.drop_if(*pane, Self::may_end_together)?
+        for &Leaving { number, untouched, .. } in leaving {
+            all &= if asleep_too && self.process(number)?.is_none() {
+                self.drop_if(number, Self::may_end_together)?
             } else {
-                self.end_if(*pane, Self::may_end_together)?
+                self.end_if(number, Self::may_end_together, untouched)?
             };
         }
         Ok(all)
@@ -212,7 +228,11 @@ impl List {
         } else if is_idle || !one.had_shell || self.is_new(one.number) {
             Ready::Soon
         } else {
-            Ready::Never
+            // As in `List::close`: one that nobody ever gave anything only runs its startup files, however long they
+            // take, and one that doesn't answer in time may still say so before it ends.
+            let may_be = !matches!(self.touched_within(one.number, PATIENCE), Ok(Some(true) | None));
+            one.untouched |= may_be;
+            if may_be { Ready::Soon } else { Ready::Never }
         })
     }
 

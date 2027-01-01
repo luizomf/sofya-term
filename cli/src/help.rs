@@ -30,9 +30,10 @@ A FORMAT has these names of tmux, as in '#{pane_id} #{pane_title}':
 session_name (#S), session_windows, session_attached, window_id, window_index
 (#I), window_name (#W), window_active, window_activity, window_panes, pane_id
 (#D), pane_index (#P), pane_active, pane_pid, pane_tty, pane_current_command,
-pane_current_path and pane_title (#T). These are Sofya's: window_asleep and
-pane_asleep, 1 or 0, pane_activity, and pane_status, which is working, or how a
-wait there would end, or nothing in one that sleeps. There are no conditions.";
+pane_current_path, pane_title (#T), pane_width and pane_height. These are
+Sofya's: window_asleep and pane_asleep, 1 or 0, pane_activity, and pane_status,
+which is working, or how a wait there would end, or nothing in one that sleeps
+or doesn't say. There are no conditions.";
 
 const BEGINS: &str = "\
 Without a COMMAND, -d leaves the window asleep until somebody uses it. A window

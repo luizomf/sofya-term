@@ -8,6 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, PoisonError, RwLock},
+    thread,
 };
 
 use rustix::fs::OFlags;
@@ -16,12 +17,15 @@ use sofya_wire::Rgb;
 
 use crate::{
     font::is_installed,
+    open::open,
     report,
-    system::MACHINE,
+    system::{self, MACHINE},
     theme::{OWN, Theme},
     window::{FONT_SIZE, FONT_SIZES},
 };
 
+/// What can be written in the file.
+pub const PAGE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/settings.md");
 /// In bytes, which is far more than anyone writes by hand.
 const LARGEST: u64 = 64 * 1024;
 
@@ -52,6 +56,17 @@ pub fn load() {
     if !wrong.is_empty() {
         report(&*Box::<dyn std::error::Error>::from(wrong.join("\n")));
     }
+}
+
+/// Opens the file in the program that the user has for such files, or the page about it if there's none yet.
+pub fn show() {
+    let Some(file) = file().filter(|file| file.is_file()) else { return open(PAGE) };
+    // Somebody has to wait for its end.
+    thread::spawn(move || {
+        if !system::edit(&file).is_ok_and(|status| status.success()) {
+            report(&*Box::<dyn std::error::Error>::from(format!("No program opened {}", file.display())));
+        }
+    });
 }
 
 fn file() -> Option<PathBuf> {

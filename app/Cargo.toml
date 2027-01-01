@@ -12,9 +12,9 @@ publish.workspace = true
 block2.workspace = true
 libc.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { workspace = true, features = ["block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSMenu", "NSMenuItem", "NSMenuItemBadge", "NSPanel", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes"] }
-objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSOperation", "NSRunLoop", "NSString", "objc2-core-services"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSDictionary", "NSNotification", "NSOperation", "NSRunLoop", "NSString", "NSUserDefaults", "NSValue", "objc2-core-services"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { workspace = true, features = ["NSActionCell", "NSApplication", "NSButtonCell", "NSCell", "NSEvent", "NSGraphicsContext", "NSPanel", "NSResponder", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
@@ -24,6 +24,10 @@ winit.workspace = true
 # This test needs the main thread, and cargo's own test harness doesn't run tests there.
 [[test]]
 name = "opened"
+harness = false
+
+[[test]]
+name = "menus"
 harness = false
 
 [[test]]

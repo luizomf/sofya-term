@@ -43,7 +43,7 @@ impl App {
         self.say(&format!("drag {} {}", to[0], to[1]));
     }
 
-    fn until_in(&self, what: &str, pane: u64) {
+    pub(super) fn until_in(&self, what: &str, pane: u64) {
         until(what, || self.shown() == Some(pane), || format!("{:?}", self.shown()));
     }
 }
@@ -103,6 +103,12 @@ fn the_arrows_that_go_to_another_shell_are_for_the_program_while_there_is_none()
     app.press("36 enter", "");
     let words = || fs::read_to_string(&said).unwrap();
     until("the key", || words().contains("^["), words);
+
+    // With others this one does its work once, however long it's held.
+    app.say("down 36 enter shift+command then again 36 enter shift+command then again 36 enter shift+command");
+    app.say("up 36 enter shift+command");
+    app.press("36 enter", "");
+    until("all of a key that is held", || words().matches("13;10u").count() == 3, words);
 }
 
 /// One press closes one shell, however long the key is held.

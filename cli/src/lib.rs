@@ -10,6 +10,7 @@ mod come;
 mod drive;
 mod far;
 mod files;
+mod first;
 mod format;
 mod give;
 mod help;
@@ -35,7 +36,7 @@ use std::{
 use between::Pair;
 pub use bring::{TO_REMOVE, There, Why, bring, can_bring, can_go, longest_wait, look_at, renew};
 pub use come::receive;
-use drive::{capture_pane, send_keys, type_in, wait_window};
+use drive::{activity, capture_pane, send_keys, type_in, wait_window};
 pub use far::{Hop, ssh};
 pub use files::{Landed, Parcel, Ready};
 use format::Format;
@@ -294,6 +295,18 @@ pub fn is_command(name: &OsStr) -> bool {
         || elsewhere(name).is_some()
         || is_far(name)
         || name == CANDLE
+}
+
+/// `help type` is `type --help`.
+#[must_use]
+pub fn without_help_first(mut words: Vec<OsString>) -> Vec<OsString> {
+    let asks = words.first().is_some_and(|first| first == "help");
+    if asks && words.get(1).is_some_and(|name| !name.as_encoded_bytes().starts_with(b"-")) {
+        words.truncate(2);
+        words.swap(0, 1);
+        words[1] = "--help".into();
+    }
+    words
 }
 
 #[must_use]
@@ -700,10 +713,18 @@ fn list_windows(list: &List, arguments: &[OsString]) -> Done {
     let wanted =
         |window: &&Tiles<'_>| window.first().damage.is_some() || only.is_none_or(|only| window.session() == only);
     let lines = windows.iter().filter(wanted).map(|window| {
-        let address = windows.address(window);
-        let line = line(list, &windows, window.first(), (&address, is_awake(list, window)?), format.as_ref())?;
-        let count = window.panes().count();
-        Ok(if count == 1 || format.is_some() { line } else { format!("{line} [{count} panes]") })
+        let (address, is_awake) = (windows.address(window), is_awake(list, window)?);
+        if format.is_some() || !window.is_split() {
+            return line(list, &windows, window.first(), (&address, is_awake), format.as_ref());
+        }
+        let (head, _) = head(list, window.first(), (&address, is_awake))?;
+        let each = window.panes().map(|pane| {
+            let says = answered(list.status(pane.number))?.is_some();
+            Ok(does(list, pane, says)?.map(|does| format!("%{} {does}", pane.number)))
+        });
+        let each = each.filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?.join(", ");
+        let each = if each.is_empty() { each } else { format!(": {each}") };
+        Ok(format!("{head} [{} panes]{each}", window.panes().count()))
     });
     say_all(lines)
 }
@@ -725,21 +746,27 @@ fn list_panes(list: &List, arguments: &[OsString]) -> Done {
     }))
 }
 
-/// `notes:2 %17 awake vim ~/notes`, with the window's name if it has one. For a window that can't be read, its number
-/// and its file.
+/// `notes:2 %17 awake vim ~/notes: working`, with the window's name if it has one, and how it is if that's known.
 fn line(
     list: &List,
     windows: &Windows<'_>,
     pane: &Pane,
-    (address, is_awake): (&str, bool),
+    place: (&str, bool),
     format: Option<&Format<'_>>,
 ) -> io::Result<String> {
     if let Some(format) = format {
         return format.say(list, windows, pane);
     }
+    let (head, says) = head(list, pane, place)?;
+    // Last, since it may have any words, and a script may count on where the others are.
+    Ok(does(list, pane, says)?.map_or_else(|| head.clone(), |does| format!("{head}: {does}")))
+}
+
+/// The line without how it is, and whether its server answers. For a window that can't be read, its number and its file.
+fn head(list: &List, pane: &Pane, (address, is_awake): (&str, bool)) -> io::Result<(String, bool)> {
     if let Some(damage) = &pane.damage {
         let how = if matches!(damage, Damage::Broken(_)) { "damaged" } else { "unread" };
-        return Ok(format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file)));
+        return Ok((format!("- %{} {how} - {} ({damage})", pane.number, short(&list.place(pane.number).file)), false));
     }
     let status = answered(list.status(pane.number))?;
     let program = status.as_ref().and_then(|status| status.programs.first()).map_or("-", String::as_str);
@@ -747,7 +774,13 @@ fn line(
     let folder = folder.or_else(|| pane.folder.clone()).map_or_else(|| "-".into(), |folder| short(&folder));
     let awake = if is_awake { "awake" } else { "asleep" };
     let name = if pane.name.is_empty() { String::new() } else { format!(" ({})", pane.name) };
-    Ok(format!("{address} %{} {awake} {program} {folder}{name}", pane.number))
+    Ok((format!("{address} %{} {awake} {program} {folder}{name}", pane.number), status.is_some()))
+}
+
+/// How a shell is, in the words of `wait-window`, unless nobody knows. `says` is whether its server answers.
+fn does(list: &List, pane: &Pane, says: bool) -> io::Result<Option<String>> {
+    let details = if says { answered(list.details(pane.number))? } else { None };
+    Ok(details.map(|details| activity(&details.activity)).filter(|does| !does.is_empty()))
 }
 
 fn short(folder: &Path) -> String {

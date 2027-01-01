@@ -10,6 +10,7 @@ Every day:
 
 With agents:
 
+- [Talk to one agent, and it runs the others](talk-to-one.md), each in a window of its own
 - [Agents in Sofya](agents.md): it calls you when one needs you, Claude Code and [some others](agents.md#what-each-agent-has) come back where you left them, and an agent or a script works in
   another window and knows how it went
 
@@ -30,6 +31,11 @@ Five words come up all the time:
 
 The keys here are those of a Mac. [The table](#keys-and-mouse) has those of Linux beside them, and [Sofya on Linux](linux.md) what
 else is different there. Sofya needs Wayland there, and doesn't run on X11.
+
+On a Mac the menus have nearly all that Sofya does, each with its key. `⌃B c` there means `Ctrl+B`, let go, and then `c` (macOS 13
+doesn't show those). On Linux, `sofya list-keys` prints them.
+
+The first window that you ever open has one line about what stays when you close it. It goes with your first key, for good.
 
 ## Open, close, get back
 
@@ -91,7 +97,7 @@ other key.
 | go to a window | `Ctrl+B` `1` to `9`, or click it | `sofya attach -t notes:2` |
 | the next, the previous, the last awake one you were in | `Ctrl+B` `n`, `p`, `l` | |
 | go back to the last awake session, on any machine | `Ctrl+B` `L` | `sofya attach`, awake or not |
-| see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, or `sofya ls` for the sessions |
+| see all of them | `Cmd+P`, or `Ctrl+B` `s` | `sofya list-windows -a`, which also says how each one is, or `sofya ls` for the sessions |
 | leave the session, for the prompt where this tab began | `Ctrl+B` `d` | |
 | name the window, the session | `Ctrl+B` `,` and `$` | `sofya rename-window`, `rename-session` |
 | move the window along the row | `Ctrl+B` `<` `>`, or drag it | `sofya swap-window -s 4 -t 2` |
@@ -107,6 +113,7 @@ other key.
 - `Ctrl+B` `o`, `q` and `Space` do nothing among [shells side by side](#side-by-side), which are only numbered from 1, as windows are.
 - There's no copy mode: select with the mouse, or [search](#search-copy-paste-links).
 - The prefix is always `Ctrl+B`.
+- A command that types in a window or ends one takes a single `-t`, where tmux goes by the last. `wait-window` takes [several](agents.md#several-at-once).
 - `sofya new-session -d` starts no shell until somebody uses the window, and `sofya ls` says `1 window, 0 awake`.
 
 When a window sleeps or ends, or you close its tab, you go to the last window you were in that is awake, whatever its session or
@@ -333,7 +340,8 @@ does, and `docs.rs/x` doesn't, since it looks like a file. A file is only shown 
 | show or hide the title bar; new windows open as the last one was, also the next time | `Option+Cmd+T` | `Ctrl+Shift+F11` |
 | show or hide the tabs | `Shift+Cmd+B` | `Ctrl+Shift+Alt+B` |
 | minimize | `Cmd+M` | `Ctrl+Shift+M` |
-| read [the settings](settings.md) again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
+| open [the settings](settings.md) | `Cmd+,` | `Ctrl+,` |
+| read them again | `Shift+Cmd+,` | `Ctrl+Shift+,` |
 | quit; asks first if something runs | `Cmd+Q` | `Ctrl+Shift+Q` |
 
 A key with `Cmd` that does nothing here goes to the program, if it speaks the Kitty keyboard protocol, as Neovim does.

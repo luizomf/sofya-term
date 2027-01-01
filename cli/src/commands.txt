@@ -55,21 +55,35 @@ also send
   KEY                   Enter, Escape, Tab, BSpace, Up, PageUp, F5, C-c for
                         Control C, M-x for Alt X, or a text to type as it is
 
+For a command, or a message to an agent, use sofya type --enter: it waits, and
+says how that went. After an answer to a question, wait-window -t WINDOW waits
+for what comes of it. Neither needs a sleep before it.
+
 If somebody left a line begun there, a text waits 10 seconds for them, and an
 Enter that would send it doesn't wait. Both then do nothing, and exit with 3.
 Other keys go at once. In Claude Code, C-s sets that draft aside, and it comes
 back once your message is sent.
 ---
-sofya wait-window -t WINDOW [OPTIONS]
+sofya wait-window -t WINDOW [-t WINDOW...] [OPTIONS]
 
   -t WINDOW             which one. For a day after it's gone, its %17 still says
-                        how its command ended, with the exit code
+                        how its command ended, with the exit code. With more
+                        than one -t it waits for whichever is first
   --text WORDS          wait until it prints WORDS. If it did since the last
                         Enter there, that's found at once
   --timeout SECONDS     wait no longer than this. Without it, a wait lasts as
                         long as the work does
 
 <waits>
+
+With several, it says which one that was, and the exit code is that one's:
+
+  $ sofya wait-window -t %17 -t %18 -t %19
+  %18 ended 1
+
+See to that one, and then wait for the others. Leave it out unless you gave it
+something else to do: it's still done, so it would end the next wait at once.
+One that ends while you don't wait isn't missed: the next wait says so.
 
 <codes>
 
@@ -108,11 +122,25 @@ also lsw
   -t SESSION            which session; without it, the one where you type this
   -F FORMAT             what to print of each
 
-Without -F it prints where it is, its id, how it is, the program, the folder,
-and its name if it has one: notes:2 %17 awake vim ~/notes (draft)
+Without -F it prints where it is, its id, whether it's awake, the program, the
+folder, its name if it has one, and whether it works, is done or asks something,
+in the words of wait-window:
 
-A window of several shells is one line, with how many it has. To see whether
-each one works, is done or asks something, there is list-panes.
+  $ sofya list-windows -a
+  notes:2 %17 awake just ~/notes (tests): working
+  notes:3 %18 awake claude ~/notes: blocked permission approve Edit: README.md
+  notes:4 %19 asleep - ~/notes
+  notes:5 %20 awake vim ~/notes [2 panes]: %20 working, %21 ended 1
+
+A window of several shells is one line, with how many it has and how each one
+is. In list-panes each has a line of its own.
+
+A program that runs in a shell is working, and so is a vim. One that sleeps has
+nothing there, nor has one where nobody says how it is, such as a shell that
+doesn't mark its commands. In a script:
+
+  $ sofya list-panes -a -F '#{pane_id} #{pane_status}'
+  %17 working
 
 <formats>
 ---

@@ -11,7 +11,7 @@ use std::{
 use rustix::{event::PollFlags, net::sockopt::set_socket_send_buffer_size, process::Pid};
 use sofya_wire::{
     ALTERNATE, COMMANDS, DIRECT, DOING, Details, Doing, Inbox, PAST, Past, REPORTED, Reply, Request, SCROLLED, Screen,
-    Scrolled, Status, Typing, UNSEEN, Until, VERSIONS, pack,
+    Scrolled, Status, TOUCHED, Typing, UNSEEN, Until, VERSIONS, pack,
 };
 
 /// A picture is sent in messages of this many bytes. A message is moved in memory while it's written, so small ones
@@ -64,6 +64,7 @@ pub struct Client {
     details: Option<(Details, bool)>,
     doing: Option<Doing>,
     past: Option<Past>,
+    touched: Option<bool>,
     scrolled: Scrolled,
     alternate: Option<bool>,
     direct: bool,
@@ -97,6 +98,7 @@ impl Client {
             details: None,
             doing: None,
             past: None,
+            touched: None,
             scrolled: Scrolled::default(),
             alternate: None,
             direct: false,
@@ -236,6 +238,14 @@ impl Client {
         if self.follows && self.speaks(PAST) && self.outbox.is_empty() && self.past != Some(past) {
             self.past = Some(past);
             let _ = self.tell(&Reply::Past(past));
+        }
+    }
+
+    /// Tells a follower whether anybody gave the shell anything yet, if that changed.
+    pub fn inform_of_touched(&mut self, touched: bool) {
+        if self.follows && self.speaks(TOUCHED) && self.outbox.is_empty() && self.touched != Some(touched) {
+            self.touched = Some(touched);
+            let _ = self.tell(&Reply::Touched(touched));
         }
     }
 

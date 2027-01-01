@@ -26,6 +26,7 @@ mod leaving;
 mod left;
 mod logins;
 mod matrix;
+mod menus;
 mod output;
 mod pages;
 mod passing;
@@ -58,7 +59,9 @@ use std::{
 use sofya_panes::{List, Pane};
 
 const SOFYA: &str = env!("CARGO_BIN_EXE_sofya");
-const PATIENCE: Duration = Duration::from_secs(20);
+/// An app needs less than half a second of a processor until its window is there. But with a hundred of them on a few
+/// slow cores that took fifty seconds.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// A number for each app, since two tests may choose the same name and run at the same time.
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
@@ -178,8 +181,15 @@ impl App {
         })
     }
 
-    /// Kills the app, and opens it again with what it had saved.
+    /// Kills the app, and opens it again with what it had saved. A change may show a moment before it's saved, so this
+    /// lets an app that still runs finish what it does.
     fn open_again(&mut self) {
+        if self.process.try_wait().unwrap().is_none() {
+            let rested = self.folder.join("rested");
+            self.say("rested");
+            far::until("it has done all", || rested.exists(), String::new);
+            fs::remove_file(rested).unwrap();
+        }
         self.process.kill().unwrap();
         self.process.wait().unwrap();
         self.process = Self::start(&self.folder);

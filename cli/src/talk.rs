@@ -22,9 +22,14 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// Waits until this has something to read. Fails when the time is up, or when nobody reads the output of this program
 /// any more, as when the ssh that ran it is gone.
 pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), Failure> {
+    wait_for_any(stream.as_slice(), until).map(|_| ())
+}
+
+/// The same for several. Returns the place of one that has something.
+fn wait_for_any(streams: &[&UnixStream], until: Option<Instant>) -> Result<usize, Failure> {
     const GONE: PollFlags = PollFlags::HUP.union(PollFlags::ERR);
     let out = io::stdout();
-    let mut waiting: Vec<_> = stream.map(|stream| PollFd::new(stream, PollFlags::IN)).into_iter().collect();
+    let mut waiting: Vec<_> = streams.iter().map(|stream| PollFd::new(*stream, PollFlags::IN)).collect();
     waiting.push(PollFd::new(&out, PollFlags::HUP)); // macOS only reports it when asked
     loop {
         let left = until.map(|until| until.saturating_duration_since(Instant::now()));
@@ -37,8 +42,8 @@ pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), F
             _ => {}
         }
         let mut heard = waiting.iter().map(PollFd::revents);
-        if stream.is_some() && heard.next().is_some_and(|heard| !heard.is_empty()) {
-            return Ok(());
+        if let Some(at) = heard.by_ref().take(streams.len()).position(|heard| !heard.is_empty()) {
+            return Ok(at);
         }
         let out_says = heard.next().unwrap_or(PollFlags::empty());
         // On macOS a socket also reports this when the other side merely has nothing to write, as with the output that
@@ -50,6 +55,11 @@ pub fn wait(stream: Option<&UnixStream>, until: Option<Instant>) -> Result<(), F
             waiting.pop(); // macOS can't poll /dev/null, for one
         }
     }
+}
+
+/// Waits until the server of one of these says something, and returns which.
+pub fn first<'a>(talks: impl Iterator<Item = &'a Talk>, until: Option<Instant>) -> Result<usize, Failure> {
+    wait_for_any(&talks.map(|talk| &talk.stream).collect::<Vec<_>>(), until)
 }
 
 pub struct Talk {

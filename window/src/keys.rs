@@ -33,6 +33,9 @@ pub enum Shortcut {
     Bigger,
     Smaller,
     OwnSize,
+    /// Opens the file with the settings.
+    Settings,
+    /// Reads that again.
     Reload,
     FullScreen,
     Bar,
@@ -83,16 +86,21 @@ impl Shortcut {
     /// What it is while a shell is alone in its window. Those for several are none then, and the key is its program's.
     pub const fn with_one_shell(self) -> Option<Self> {
         match self {
-            Self::Go(_) | Self::NextShell | Self::PreviousShell | Self::Zoom | Self::Stretch(_) => None,
             Self::Even => Some(Self::Bigger),
+            _ if self.needs_several() => None,
             _ => Some(self),
         }
+    }
+
+    /// Whether it does something only where several shells share a window.
+    pub const fn needs_several(self) -> bool {
+        matches!(self, Self::Go(_) | Self::NextShell | Self::PreviousShell | Self::Zoom | Self::Stretch(_) | Self::Even)
     }
 }
 
 pub fn shortcut(event: &KeyEvent, modifiers: ModifiersState) -> Option<Shortcut> {
     let key = event.key_without_modifiers();
-    find(&key, modifiers).filter(|shortcut| !event.repeat || may_repeat(*shortcut))
+    find(&key, modifiers)
 }
 
 /// `key` is the key without its modifiers.
@@ -100,9 +108,9 @@ pub fn find(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
     if MAC { find_shortcut(key, modifiers) } else { find_elsewhere(key, modifiers) }
 }
 
-/// Whether a key that is held repeats this. Not if it would end one shell after another, close all windows, open and
-/// close the panel, or skip a pane that calls.
-const fn may_repeat(shortcut: Shortcut) -> bool {
+/// Whether a key that is held repeats this. If not, no program gets it either. Not if it would end one shell after another, close all windows, open and
+/// close the panel, skip a pane that calls, or open the settings many times.
+pub const fn may_repeat(shortcut: Shortcut) -> bool {
     !matches!(
         shortcut,
         Shortcut::End
@@ -115,6 +123,7 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
             | Shortcut::CopyOutput
             | Shortcut::Split(_)
             | Shortcut::Zoom
+            | Shortcut::Settings
     )
 }
 
@@ -122,7 +131,12 @@ const fn may_repeat(shortcut: Shortcut) -> bool {
 pub fn without_window(letter: &str, shift: bool) -> Option<Shortcut> {
     let modifiers = if shift { ModifiersState::SUPER | ModifiersState::SHIFT } else { ModifiersState::SUPER };
     let shortcut = find_shortcut(&Logical::Character(letter.into()), modifiers);
-    shortcut.filter(|shortcut| matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen))
+    shortcut.filter(|shortcut| needs_no_window(*shortcut))
+}
+
+/// Whether it does something while there's no window.
+pub const fn needs_no_window(shortcut: Shortcut) -> bool {
+    matches!(shortcut, Shortcut::Open | Shortcut::OpenTab | Shortcut::Reopen | Shortcut::Settings)
 }
 
 fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
@@ -188,6 +202,7 @@ fn find_shortcut(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> {
         Logical::Character("v") => Shortcut::Paste,
         Logical::Character("-") => Shortcut::Smaller,
         Logical::Character("0") => Shortcut::OwnSize,
+        Logical::Character(",") => Shortcut::Settings,
         Logical::Character("m") => Shortcut::Minimize,
         Logical::Character("n") => Shortcut::Open,
         Logical::Character("t") => Shortcut::OpenTab,
@@ -264,6 +279,7 @@ fn find_elsewhere(key: &Logical, modifiers: ModifiersState) -> Option<Shortcut> 
         (Logical::Character("=" | "+"), CONTROL | BOTH) => Shortcut::Bigger,
         (Logical::Character("-"), CONTROL) => Shortcut::Smaller,
         (Logical::Character("0"), CONTROL) => Shortcut::OwnSize,
+        (Logical::Character(","), CONTROL) => Shortcut::Settings,
         (Logical::Character("," | "<"), BOTH) => Shortcut::Reload,
         (Logical::Character("q"), BOTH) => Shortcut::Quit,
         (Logical::Character(digit), ALT) if matches!(digit.as_bytes(), [b'1'..=b'9']) => {
@@ -471,6 +487,8 @@ mod tests {
         assert_eq!(find("d", command | ModifiersState::SHIFT), Some(Shortcut::Split(Toward::Down)));
         assert_eq!(find("d", command), Some(Shortcut::Split(Toward::Right)));
         assert_eq!(find("d", ModifiersState::CONTROL), None, "which ends a shell");
+        assert_eq!(find(",", command), Some(Shortcut::Settings));
+        assert!(!may_repeat(Shortcut::Settings), "a key that is held opens them once");
         assert_eq!(find(",", command | ModifiersState::SHIFT), Some(Shortcut::Reload));
         let space = |modifiers| find_shortcut(&Logical::Named(NamedKey::Space), modifiers);
         assert_eq!(space(command | ModifiersState::CONTROL), Some(Shortcut::Emoji));
@@ -534,6 +552,7 @@ mod tests {
             assert_eq!(find(key, BOTH | ALT), Some(shortcut), "{key}");
         }
         assert_eq!((find("3", ALT), find("9", ALT)), (Some(Shortcut::Tab(2)), Some(Shortcut::Tab(usize::MAX))));
+        assert_eq!(find(",", CONTROL), Some(Shortcut::Settings), "as in Ghostty");
         let letters = 'a'..='z';
         for letter in letters.map(String::from) {
             for modifiers in [ModifiersState::empty(), CONTROL, ALT, SHIFT, CONTROL | ALT, ModifiersState::SUPER] {

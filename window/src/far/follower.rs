@@ -556,6 +556,7 @@ impl Follower {
             };
             let lost = self.change(slot, |machine| {
                 (machine.reach.orders, machine.reach.socket, machine.reach.said) = (None, None, said);
+                machine.reach.is_doubted = false;
                 machine.reach.pages.clear();
                 (machine.host(), mem::take(&mut machine.reach.asked))
             });
@@ -643,19 +644,26 @@ impl Follower {
                     let (weighed, answers) = (weigh(&news), mem::take(&mut news.answers));
                     let has_closed = !answers.is_empty();
                     let take = |machine: &mut Machine| {
+                        let was_doubted = machine.reach.is_doubted;
+                        let has_answered =
+                            machine.reach.question.is_some_and(|first| answers.iter().any(|answer| answer.id >= first));
+                        machine.reach.is_doubted &= !has_answered;
+                        let doubt = (was_doubted, machine.reach.is_doubted);
                         let answers = machine.take_answers(answers);
                         // It was only followed until it had closed its panes.
                         if !machine.is_followed() {
                             machine.reach = Reach::default();
                         }
-                        (machine.take(&news, &weighed, false), answers)
+                        (machine.take(&news, &weighed, false), doubt, answers)
                     };
                     // None once the machine was dropped.
-                    let (changed, answers) = self.change(slot, take)?;
+                    let (changed, (was_doubted, is_doubted), answers) = self.change(slot, take)?;
+                    // It may have said this before the way was gone, and still owes its answer.
+                    late = is_doubted.then(|| Instant::now() + PATIENCE);
                     self.far.save(changed);
                     // One that was closed out of a split window may show again, as a window of its own.
                     let says = has_closed || !news.windows.is_empty() || !news.gone.is_empty() || news.splits.is_some();
-                    if was_unsure || says {
+                    if was_unsure || was_doubted && !is_doubted || says {
                         (self.far.tell)(Told::Listed);
                     }
                     for answer in answers.into_iter().filter(|answer| answer.id != NOBODY) {
@@ -665,7 +673,9 @@ impl Follower {
                 }
                 Next::Nudged(_) => {
                     let ask = |machine: &mut Machine| {
-                        machine.reach.orders.as_mut().is_some_and(|to| say(to, NOBODY, Order::Answer).is_ok())
+                        let question = next();
+                        machine.reach.question.get_or_insert(question);
+                        machine.reach.orders.as_mut().is_some_and(|to| say(to, question, Order::Answer).is_ok())
                     };
                     if !self.change(slot, ask)? {
                         return Some(String::new());

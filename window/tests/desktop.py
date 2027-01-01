@@ -635,6 +635,24 @@ def open_link(desk: Desk) -> None:
     hands.send(INPUT, 10, struct.pack("<II", CONTROL, 0))
     desk.until("opens with a click", lambda: opened.exists() and opened.read_text().startswith("http://a.b/c "))
     desk.until("in front", lambda: opened.read_text().strip() != "http://a.b/c .")
+    hands.press(CONTROL, KEYS[","])
+    desk.until("a key opens the page about the settings", lambda: "/docs/settings.md " in opened.read_text())
+    before = desk.screen(pane)
+    for down in (1, 0):
+        for code in (CONTROL, KEYS[","]):
+            hands.send(INPUT, 10, struct.pack("<II", code, down))
+        time.sleep(1)
+    desk.until("and types nothing when it's held", lambda: desk.screen(pane) == before)
+    file = desk.home / "config/sofya/settings.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("{}")
+    hands.press(CONTROL, KEYS[","])
+    desk.until("and then their file", lambda: opened.read_text().startswith(f"{file} "))
+    desk.until("in front too", lambda: opened.read_text().strip() != f"{file} .")
+    (desk.home / "bin/xdg-open").write_text("#!/bin/sh\nexit 3\n")
+    hands.press(CONTROL, KEYS[","])
+    desk.until("or says where it is", lambda: f"No program opened {file}" in desk.said.read_text())
+    file.unlink()
 
 
 def start_again(desk: Desk) -> None:

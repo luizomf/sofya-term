@@ -2,7 +2,7 @@ Sofya Term: a terminal whose shells keep running when its window closes.
 
   sofya                 go back to where you were, or begin
   sofya COMMAND         do one of the things below
-  sofya COMMAND --help  the options of that command, one by one
+  sofya COMMAND --help  the options of that command, as sofya help COMMAND does
   sofya --version       which version this is
   sofya -v --verbose    all that a bug report needs, safe to paste in public
 
@@ -18,15 +18,26 @@ To use another window, from a script or an agent, and know how it went:
   $ sofya capture-pane -t %17 --output
   12 tests passed
 
+To have several work at once, and hear of whichever ends or asks first:
+
+  $ sofya type -t %17 --enter --no-wait 'just test'
+  $ sofya type -t %18 --enter --no-wait 'claude "Fix the first typo"'
+  $ sofya wait-window -t %17 -t %18
+  %18 blocked permission approve Edit: README.md
+  $ sofya send-keys -t %18 Enter
+  $ sofya list-windows -a
+  notes:2 %17 awake just ~/notes: working
+  notes:3 %18 awake claude ~/notes: working
+
 Work in another window
   type                  type a text in a window; --enter waits until it's done
   send-keys             press keys in a window, such as Enter, C-c or Up
-  wait-window           wait until a window is done, or prints a text
+  wait-window           wait until a window is done, or the first of several
   capture-pane          print a window's screen, or its last command's output
   display-message       print one thing about a window, such as how it is
 
 Windows
-  list-windows          list the windows of a session, or with -a of all
+  list-windows          list a session's windows and how each is; -a for all
   new-window            open a window, in this session or another
   attach-session        show you a window, or the last session you were in
   rename-window         name a window; an empty name goes back to what runs
@@ -73,8 +84,9 @@ WINDOW, for -t
                         is done to one shell wants this, or its %17
 
 Without -t it's the window where you type this, but type, send-keys and
-wait-window want a -t. Names are exact. A .0 after a window with one shell, as
-tmux has for a pane, changes nothing.
+wait-window want a -t. Only wait-window takes several; what types in a window or
+ends one refuses a second -t. Names are exact. A .0 after a window with one
+shell, as tmux has for a pane, changes nothing.
 
 Exit codes
   0                     it went well

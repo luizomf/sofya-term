@@ -30,7 +30,7 @@ pub use turn::{Activity, Capture, Details, Doing, How, Part, Past, Step, Stop, T
 /// other. The server writes its versions down, and the client says the newest one that both speak.
 ///
 /// So the bytes of a message never change. A new message goes after the others, in a new version.
-pub const VERSIONS: RangeInclusive<u32> = 1..=10;
+pub const VERSIONS: RangeInclusive<u32> = 1..=11;
 
 /// The most bytes of images on one screen, with four for each pixel. As much as in Ghostty, and some nine times a large
 /// display. A server drops the oldest ones above this.
@@ -69,6 +69,9 @@ pub const TELL: u32 = 9;
 
 /// The first version with `How::Quiet`. An older client is never told to wait for that.
 pub const QUIET: u32 = 10;
+
+/// The first version with `Reply::Touched`.
+pub const TOUCHED: u32 = 11;
 
 #[must_use]
 pub fn shared(theirs: &RangeInclusive<u32>) -> Option<u32> {
@@ -232,6 +235,10 @@ pub enum Reply {
     /// Whether an agent that Sofya knows has the alternate screen itself, and not a tmux where it runs. Goes to clients
     /// that watch and speak `DIRECT`, at each change. Before the first one, it's false.
     Direct(bool),
+    /// Whether a window or a command ever gave the shell anything: a key, text, a paste or the mouse. Until then, all
+    /// that it does is what its startup files say. A follower that speaks `TOUCHED` gets it right before the first
+    /// details, and when it changes.
+    Touched(bool),
 }
 
 /// How a shell is, for clients that don't show it.
