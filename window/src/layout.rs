@@ -28,6 +28,9 @@ pub struct Given<'a> {
     /// The panes that show together, and the one that has the keyboard, or had it last.
     pub shape: &'a Shape,
     pub front: u32,
+    /// Whether the window has several, though one may have all the room. That one still has a border, and the handle of
+    /// the window its place.
+    pub is_split: bool,
     pub size: [u32; 2],
     pub scale: f32,
     pub tabs: usize,
@@ -94,7 +97,7 @@ impl Default for Layout {
 impl Layout {
     pub fn new(given: &Given<'_>) -> Self {
         match given.shape {
-            Shape::One(pane) if given.aside == 0 => Self::alone(*pane, given),
+            Shape::One(pane) if given.aside == 0 && !given.is_split => Self::alone(*pane, given),
             _ => Self::blocks(given),
         }
     }
@@ -186,12 +189,12 @@ impl Layout {
 
     /// Beside the panel, or beside each other, they are blocks, with the row of panes below them.
     fn blocks(given: &Given<'_>) -> Self {
-        let &Given { shape, front, size, scale, tabs, aside, cell, capital, has_strip } = given;
+        let &Given { shape, front, is_split, size, scale, tabs, aside, cell, capital, has_strip } = given;
         let [width, height] = size.map(near);
         let [gap, roof, padding] = [GAP, ROOF, PADDING].map(|length| i32::from(whole(length * scale)));
         let under = if has_strip { under(cell[1], scale) } else { gap };
         let row = i32::from(row::height(tabs, scale));
-        let over = if row == 0 && matches!(shape, Shape::Two(_)) { roof } else { gap };
+        let over = if row == 0 && is_split { roof } else { gap };
         let (left, top) = (gap, row + over);
         let right = (width - near(aside) - gap).max(left);
         let bottom = (height - under).max(top);
@@ -321,6 +324,7 @@ mod tests {
         Given {
             shape: &Shape::One(1),
             front: 1,
+            is_split: false,
             size: SIZE,
             scale,
             tabs: 3,
@@ -447,7 +451,7 @@ mod tests {
         for (aside, tabs) in [(0, 1), (0, 3), (ASIDE, 1), (ASIDE, 3)] {
             let given = Given { tabs, aside, ..given(13.0, 2.0) };
             let shape = three([0.6, 0.5]);
-            let layout = Layout::new(&Given { shape: &shape, front: 2, ..given });
+            let layout = Layout::new(&Given { shape: &shape, is_split: true, front: 2, ..given });
             assert_eq!(
                 layout.places().map(|place| place.pane).collect::<Vec<_>>(),
                 [2, 1, 3],
@@ -473,7 +477,7 @@ mod tests {
     fn with_no_row_of_windows_control_b_lights_the_last_line_of_the_one_in_front() {
         let shape = three([0.5, 0.5]);
         for front in [1, 2, 3] {
-            let given = Given { shape: &shape, front, has_strip: false, aside: 0, ..given(13.0, 2.0) };
+            let given = Given { shape: &shape, is_split: true, front, has_strip: false, aside: 0, ..given(13.0, 2.0) };
             let Layout { front: Place { pane, inside, origin, grid, .. }, floor, .. } = Layout::new(&given);
             assert_eq!(pane, front);
             assert_eq!((floor.at[0], floor.columns), (origin[0].into(), grid.cols.into()));
@@ -488,7 +492,7 @@ mod tests {
             let shape = three(shares);
             for size in [SIZE, [900, 500], [300, 200], [40, 900], [1, 1]] {
                 for aside in [0, 736] {
-                    let given = Given { shape: &shape, front: 3, size, aside, ..given(13.0, 2.0) };
+                    let given = Given { shape: &shape, is_split: true, front: 3, size, aside, ..given(13.0, 2.0) };
                     let layout = Layout::new(&given);
                     assert_eq!(layout.places().count(), 3);
                     for Place { grid, inside, block, .. } in layout.places() {
@@ -501,5 +505,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Else nothing would tell it from a terminal alone, and what it hides would be forgotten.
+    #[test]
+    fn one_that_has_all_the_room_keeps_its_border_and_the_room_of_all() {
+        let halves = three([0.5, 0.5]);
+        for (tabs, aside) in [(1, 0), (3, 0), (1, ASIDE)] {
+            let given = Given { tabs, aside, is_split: true, ..given(13.0, 2.0) };
+            let both = Layout::new(&Given { shape: &halves, ..given });
+            let one = Layout::new(&given);
+            let blocks: Vec<_> = both.places().map(|place| place.block.unwrap()).collect();
+            let [left, top, width, height] = one.front.block.unwrap();
+            assert_eq!([left, top, height], [blocks[0][0], blocks[0][1], blocks[0][3]]);
+            assert_eq!(left + width, blocks[1][0] + blocks[1][2]);
+        }
+    }
+
+    #[test]
+    fn a_side_leads_to_what_is_beside_it_and_the_mouse_to_what_is_under_it() {
+        let shape = three([0.5, 0.5]);
+        let of = |front| Layout::new(&Given { shape: &shape, front, is_split: true, aside: 0, ..given(13.0, 2.0) });
+        let toward = |front, side| of(front).toward(side);
+        assert_eq!(toward(1, Side::Right), [2, 3], "both are beside it");
+        assert_eq!((toward(2, Side::Left), toward(3, Side::Left)), (vec![1], vec![1]));
+        assert_eq!((toward(2, Side::Down), toward(3, Side::Up)), (vec![3], vec![2]));
+        for (front, side) in [(1, Side::Left), (1, Side::Up), (1, Side::Down), (2, Side::Up), (3, Side::Right)] {
+            assert!(toward(front, side).is_empty(), "{front} {side:?}");
+        }
+        let layout = of(1);
+        for place in layout.places() {
+            let [left, top, width, height] = place.block.unwrap().map(f64::from);
+            assert_eq!(layout.under([left, top]), Some(place.pane));
+            assert_eq!(layout.under([left + width - 1.0, top + height - 1.0]), Some(place.pane));
+            assert_ne!(layout.under([left + width, top]), Some(place.pane), "the space between");
+        }
+        assert_eq!(layout.under([0.0, 0.0]), None);
     }
 }

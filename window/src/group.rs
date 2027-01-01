@@ -86,11 +86,6 @@ impl Group {
         &self.shape
     }
 
-    /// How many don't show, since another has all the room.
-    pub const fn hidden(&self) -> usize {
-        if self.is_zoomed() { self.views.len() - 1 } else { 0 }
-    }
-
     /// The name that the list has for it, or else what runs in its first shell.
     pub fn label(&self) -> String {
         self.views.first().map_or_default(View::label)

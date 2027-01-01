@@ -485,7 +485,7 @@ mod tests {
         tab.group_mut().zoom(true);
         let more = r#"{"windows": [{"shape": {"across": 0.5, "first": 1, "second": {"down": 0.5, "first": 3, "second": 4}}}]}"#;
         assert!(tab.follow(&split(&panes, more), |_| false));
-        assert_eq!((tab.group().shown(), tab.group().hidden()), (sofya_panes::Shape::One(3), 2), "another came in");
+        assert_eq!(tab.group().shown(), sofya_panes::Shape::One(3), "another came in");
         let saved = tab.saved();
         assert_eq!((saved.pane, &saved.zoomed), (3, &vec![3]));
         let again = |shapes| Tab::new(&saved, &split(&panes, shapes).windows()).unwrap();

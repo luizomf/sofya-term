@@ -12,6 +12,7 @@ use winit::{
 
 use crate::{
     address, block,
+    dots::{self, Said},
     layout::{Floor, Layout, Place},
     painter::Mark,
     row::{self, Look, Row, Wanted, rounded},
@@ -27,11 +28,10 @@ use crate::{
 const NEAR: f64 = 150.0;
 /// The handle, in the middle of the top.
 const HANDLE: LogicalSize<f64> = LogicalSize::new(90.0, 14.0);
-/// The three dots of the handle: their size, the distance between them, and to the top. They're above the first row, so
-/// they never cover a letter.
-const DOT: u16 = 3;
-const STEP: i16 = 7;
+/// From the top to its dots, which are above the first row, so that they never cover a letter. With several terminals
+/// below it's a bit more.
 const DROP: i16 = 3;
+const ABOVE: i16 = 5;
 /// The height of the line that shows the progress of a program.
 const LINE: u16 = 2;
 /// The mark that shows how far the terminal is scrolled, in logical pixels: its width, the distance to the edge, and
@@ -121,12 +121,14 @@ pub struct Chrome {
     aside: u32,
     /// One for each terminal that shows, in no order.
     over: Vec<Over>,
+    dots: Vec<(u32, Said)>,
     wanted: Wanted,
     search: Option<Shown>,
     /// The address of the link under the mouse, whether it shows at the top, and the pane where it is.
     address: Option<(address::Shown, bool, u32)>,
     look: Option<Look>,
     block_look: Option<block::Look>,
+    dots_look: Option<dots::Look>,
     /// Made for the font and the size of the terminal, when it's first needed.
     strip_look: Option<strip::Look>,
     lengths: Lengths,
@@ -163,11 +165,13 @@ impl Chrome {
             panel: None,
             aside: 0,
             over: vec![],
+            dots: vec![],
             wanted: Wanted::Shown,
             search: None,
             address: None,
             look: None,
             block_look: None,
+            dots_look: None,
             strip_look: None,
             lengths: Lengths::default(),
             drawn: None,
@@ -321,6 +325,15 @@ impl Chrome {
         if progress != over.progress {
             over.progress = progress;
             self.drawn = None; // the caller paints
+        }
+    }
+
+    /// Takes what the dots of each terminal say, where there are several. None has any if it's the only one.
+    pub fn show_dots(&mut self, dots: Vec<(u32, Said)>) {
+        if dots != self.dots {
+            self.dots = dots;
+            self.drawn = None;
+            self.window.request_redraw();
         }
     }
 
@@ -519,7 +532,9 @@ impl Chrome {
 
     pub fn marks(&mut self) -> &[Mark] {
         let row = self.row();
-        let handle = self.near && !self.is_full_screen();
+        // With several terminals it has a place of its own, where it always shows.
+        let is_above = !self.bar && self.row().tabs < 2 && !self.dots.is_empty();
+        let handle = (self.near || is_above) && !self.is_full_screen();
         let size = self.window.inner_size();
         let key = (size, row.scale, handle);
         if self.drawn.as_ref().is_none_or(|(old, _)| *old != key) {
@@ -553,6 +568,7 @@ impl Chrome {
                 let edge = block::edge(self.lit && place.pane == layout.front().pane);
                 marks.extend(self.block_look().border(area, edge));
             }
+            marks.extend(self.dots_of_terminals());
             // It takes a moment to make, and a plain terminal doesn't need it before the first Control B.
             if (self.has_strip() || self.waits) && self.font_size > 0.0 {
                 let look = self.strip_look.take();
@@ -570,15 +586,30 @@ impl Chrome {
                 && self.rows.shown().tabs.iter().any(|tab| tab.state.is_some_and(signs::State::calls));
             if handle || calls {
                 let middle = i16::try_from(row.width / 2).unwrap_or(i16::MAX);
-                let scale = if row.scale < 1.5 { 1 } else { 2 };
+                let scale = dots::step(row.scale);
                 // Between the edge of the window and the tabs there's hardly any room.
-                let drop = if row.tabs > 1 { scale / 2 } else { DROP * scale };
-                let color = if calls { settings::now().theme.colors.palette[3] } else { row::tint(0.7) };
-                marks.extend(dots([middle, drop], scale, color));
+                let drop = match (row.tabs > 1, is_above) {
+                    (true, _) => scale / 2,
+                    (false, true) => ABOVE * scale,
+                    (false, false) => DROP * scale,
+                };
+                marks.extend(dots::of_window([middle, drop], row.scale, calls, is_above));
             }
             self.drawn = Some((key, marks));
         }
         self.drawn.as_ref().map_or(&[], |(_, marks)| marks)
+    }
+
+    fn dots_of_terminals(&mut self) -> Vec<Mark> {
+        if self.dots.is_empty() {
+            return vec![];
+        }
+        let scale = self.scale();
+        let look = self.dots_look.take().filter(|look| look.scale.total_cmp(&scale).is_eq());
+        let look = self.dots_look.insert(look.unwrap_or_else(|| dots::Look::new(scale)));
+        let said = |place: &Place| self.dots.iter().find(|(pane, _)| *pane == place.pane).map(|(_, said)| *said);
+        let places = self.layout.places().filter_map(|place| Some((place.block?, said(place)?)));
+        places.flat_map(|(area, said)| look.marks(area, said)).collect()
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a screen's scale is 1, 2 or something between")]
@@ -734,16 +765,6 @@ fn announce(text: &str, [left, top, room, high]: [i32; 4], scale: f32, look: &mu
         marks.extend(look.labels.center(line, room, baseline, row::tint(1.0)));
     }
     marks
-}
-
-/// Each dot is a square without its corners, which looks round at this size.
-fn dots([middle, top]: [i16; 2], scale: i16, color: Rgb) -> [Mark; 6] {
-    let size = DOT * scale.unsigned_abs();
-    let corner = |step| [middle - size.cast_signed() / 2 + step * scale, top];
-    let across = |[x, y]: [i16; 2]| Mark { at: [x, y + 1], size: [size, size - 2], color, image: None };
-    let down = |[x, y]: [i16; 2]| Mark { at: [x + 1, y], size: [size - 2, size], color, image: None };
-    let [left, center, right] = [-STEP, 0, STEP].map(corner);
-    [across(left), down(left), across(center), down(center), across(right), down(right)]
 }
 
 #[cfg(test)]

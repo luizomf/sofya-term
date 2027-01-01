@@ -48,7 +48,9 @@ use crate::{
     calls::Told,
     chrome::{Chrome, Touch},
     coming::{Coming, Ended},
-    create, far,
+    create,
+    dots::Said,
+    far,
     glide::Glide,
     group::Group,
     keys::{self, Shortcut, Side},
@@ -620,6 +622,11 @@ impl TerminalWindow {
             windows: named.map_or_default(|tab| tab.groups.iter().map(window).collect()),
             window: self.tab().group().target().id,
         };
+        let group = self.tab().group();
+        let all = |view: &View| state(view).max(view.state());
+        let hidden: Vec<_> = group.views.iter().filter(|view| !group.shows(view.pane.number)).map(all).collect();
+        let several = group.shown_views().filter(|_| group.is_split());
+        self.chrome.show_dots(several.map(|view| (view.pane.number, Said::new(all(view), &hidden))).collect());
         if self.chrome.name(rows, asked) {
             self.fit();
         }

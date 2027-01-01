@@ -32,6 +32,7 @@ impl TerminalWindow {
         Layout::new(&Given {
             shape,
             front: self.view().pane.number,
+            is_split: self.tab().group().is_split(),
             size: self.size,
             scale: scale(&self.window),
             tabs: self.chrome.in_row(),

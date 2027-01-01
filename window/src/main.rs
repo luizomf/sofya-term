@@ -12,6 +12,7 @@ mod calls;
 mod chrome;
 mod coming;
 mod door;
+mod dots;
 mod drawing_threads;
 mod far;
 mod fit;
