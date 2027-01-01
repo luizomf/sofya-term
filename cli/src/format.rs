@@ -13,7 +13,9 @@ struct Window<'a> {
     /// The window of the pane, with all its others.
     whole: Option<&'a Tiles<'a>>,
     pane: &'a Pane,
+    /// Any shell of the window, and this one.
     is_awake: bool,
+    is_own_awake: bool,
     status: Option<Status>,
     details: Option<Details>,
 }
@@ -51,7 +53,7 @@ const VALUES: [(&str, Value); 21] = [
         let printed = window.list.printed(window.pane.number).ok().flatten();
         printed.map_or_default(|printed| (printed / 1000).to_string())
     }),
-    ("pane_asleep", |window| flag(!matches!(window.list.process(window.pane.number), Ok(Some(_))))),
+    ("pane_asleep", |window| flag(!window.is_own_awake)),
     ("pane_pid", |window| window.of_status(|status| status.shell.map(|shell| shell.to_string()))),
     ("pane_tty", |window| {
         window.of_status(|status| Some(sofya_kernel::terminal(status.shell?)?.display().to_string()))
@@ -147,10 +149,11 @@ impl<'a> Format<'a> {
     /// When nobody can tell how the window is.
     pub fn say(&self, list: &List, windows: &Windows<'_>, pane: &Pane) -> io::Result<String> {
         let whole = windows.of_pane(pane.number);
-        let is_awake = whole.map_or_else(|| Ok(list.process(pane.number)?.is_some()), |whole| is_awake(list, whole))?;
+        let is_own_awake = list.process(pane.number)?.is_some();
+        let is_awake = is_own_awake || whole.map_or(Ok(false), |whole| is_awake(list, whole))?;
         let status = answered(list.status(pane.number))?;
         let details = if status.is_some() { answered(list.details(pane.number))? } else { None };
-        let window = Window { list, windows, whole, pane, is_awake, status, details };
+        let window = Window { list, windows, whole, pane, is_awake, is_own_awake, status, details };
         let pieces = self.0.iter().map(|piece| match piece {
             Piece::Plain(text) => (*text).to_owned(),
             Piece::Value(value) => readable(&value(&window)),
