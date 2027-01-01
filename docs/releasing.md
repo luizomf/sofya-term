@@ -10,8 +10,10 @@ gh release download v0.1.0-alpha.1 --dir try               # try them, on a Mac 
 gh release edit v0.1.0-alpha.1 --draft=false --latest      # everybody has it from here on
 ```
 
-Before the last one, open the draft on GitHub and write above its text what changed, for who uses it. What an alpha asks of them goes first, such as
-[to end their open shells](#what-was-released-is-out).
+Before the last one, open the draft on GitHub and write at its end what changed, for who uses it. It opens with which file is for which computer, and
+only what an alpha asks of them goes above that, such as [to end their open shells](#what-was-released-is-out). The draft takes that part from
+[Installing Sofya](install.md#which-file-do-i-download), so a change goes there. Its lines end only where a sentence does, since a release shows
+each break.
 
 - **The number** comes by itself: the version in `Cargo.toml`, and one more than the last alpha of it that was published. Inside the files it's only
   `0.1.0`, and `sofya --version` says the commit too.
