@@ -82,7 +82,8 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     let is_for_a_stop = wants_to_wait && until.is_none();
     let waiting = if is_for_a_stop { pair.wait() } else { None };
     let is_round = is_for_a_stop && waiting.is_none();
-    let waits = wants_to_wait && !is_round;
+    let is_answer = is_for_a_stop && !is_round && is_message && pair.is_answer();
+    let waits = wants_to_wait && !is_round && !is_answer;
     // Even if it won't wait: a shell with a command that runs gets nothing from who meant to.
     let typing = Typing { steps, patience, anyway, awaited: is_for_a_stop };
     let then = waits.then(|| until.clone().unwrap_or(Until::Stop));
@@ -92,6 +93,12 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     }
     if enter {
         let sends = pair.send() || is_message;
+        if sends && given.has_word("no-wait") && agent == Some(Activity::Working) {
+            eprintln!(
+                "sofya: the agent in %{} has that, and was at work: it may take it up only later, and nothing tells when",
+                pane.number
+            );
+        }
         account(&pair, agent.filter(|_| sends).as_ref());
     } else if is_message {
         pair.begin();
@@ -102,6 +109,9 @@ pub fn type_in(list: &List, arguments: &[OsString]) -> Done {
     }
     if is_round {
         return Err(format!("that was typed, so don't type it again. {}", round(pane.number)).into());
+    }
+    if is_answer {
+        return Err(answered(pane.number).into());
     }
     if !waits {
         return Ok(None);
@@ -139,6 +149,15 @@ fn round(pane: u32) -> String {
         "This didn't wait: %{pane} is waiting until this window is done, itself or by way of others, and both would \
          wait for good\n\
          End your turn here, and %{pane} goes on. Two that talk with each other write with type --enter --no-wait"
+    )
+}
+
+/// The same for an answer to another agent, which goes on with it. Its end is no news for whoever wrote this.
+fn answered(pane: u32) -> String {
+    format!(
+        "that was typed, so don't type it again. This didn't wait: %{pane} had written to you, so this is your answer, and \
+         what it says to that comes as your next message\n\
+         End your turn here, or wait-window -t %{pane} waits until it's done. An answer goes with type --enter --no-wait"
     )
 }
 

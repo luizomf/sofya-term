@@ -89,6 +89,26 @@ fn one_that_answers_or_that_somebody_waited_for_is_nothing_to_tell() {
     home.is_told(2, "The agent in %1 ended its turn and wrote nothing to you");
 }
 
+/// The one that wrote first is at work for long after the answer, and neither has to sit through that.
+#[test]
+fn an_answer_does_not_wait_for_the_other_ones_turn_and_work_that_is_given_does() {
+    let home = Home::agents("owed-answer", 3);
+    let answer = "run sleep 1; $SOFYA type -t %1 --enter --timeout 20 fine 2> said; echo $? >> said";
+    home.give(&format!(
+        "$SOFYA type -t %2 --enter --no-wait '{answer}'; $SOFYA type -t %2 --enter --no-wait more 2> busy; sleep 6"
+    ));
+    home.until_heard(2, "] more");
+    let (said, busy) = (home.file("said"), home.file("busy"));
+    assert!(
+        said.contains("that was typed, so don't type it again. This didn't wait") && said.ends_with("1\n"),
+        "{said}"
+    );
+    assert!(busy.contains("was at work"), "{busy}");
+    home.until_heard(1, "] fine");
+    home.give("$SOFYA type -t %3 --enter --timeout 20 'run sleep 1' > said 2>&1");
+    home.until("the end of work that isn't an answer", || home.file("said") == "done\n");
+}
+
 /// It wrote that it begins, and then came nothing more.
 #[test]
 fn one_that_dies_after_it_wrote_is_told_of_all_the_same() {

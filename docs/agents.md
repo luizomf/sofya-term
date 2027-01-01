@@ -242,9 +242,14 @@ Write each message with one `type --enter`, since only the Enter sends it: `--no
 Commands such as `/clear`, and answers to what it asks, go as they are. `--untagged` leaves it out, as for an `exit`. There's none if you write by
 `--host`, from inside tmux or with `send-keys`, or to an agent that doesn't say how it is: then begin with who you are.
 
-**Two that talk with each other don't wait.** Each writes with `--enter --no-wait` and ends its turn, and the answer comes as its next message. If one
-waits until the other is done, that one can't wait for it in turn, or both would do so for good. Sofya sees it among the windows of this computer, also
-with others in between: the second one's message is typed, and its command fails at once with 1 and says why.
+**Two that talk with each other don't wait.** Each writes with `--enter --no-wait` and ends its turn, and the answer comes as its next message. If you
+answer an agent that wrote to you and forget the `--no-wait`, your answer is typed, and the command doesn't wait: it fails with 1 and says so. That's
+also how the next work for one that has just reported to you goes: `wait-window` waits for it. If one waits until the other is done, that one can't
+wait for it in turn, or both would do so for good. Sofya sees it among the windows of this computer, also with others in between: the second one's
+message is typed, and its command fails at once with 1 and says why.
+
+**One that's at work gets your message and may read it only later,** when a step of its work ends, or all of it. `--no-wait` says so if it was
+at work, as far as that one says how it is. Sofya can't see when it takes up what you wrote. If that matters, ask for a short word back.
 
 **If the other one stops and says nothing to you, Sofya does.** Once an agent that you wrote to has been still for 10 seconds without a word to you,
 one line comes as your next message: `[from Sofya, not from your user] The agent in %20 ended its turn and wrote nothing to you`, or that it asks

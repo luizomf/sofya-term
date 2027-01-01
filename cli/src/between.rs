@@ -169,6 +169,12 @@ impl<'a> Pair<'a> {
         back.debt()?.map_or(Ok(()), |debt| back.set_debt(less(debt)))
     }
 
+    /// Whether the other one wrote to this window, and has had no answer yet.
+    pub fn is_answer(&self) -> bool {
+        let owes = |debt: Debt| debt.message.is_some() && debt.missing > 0;
+        self.from != OUTSIDE && self.back().debt().ok().flatten().is_some_and(owes)
+    }
+
     const fn back(&self) -> Self {
         Self { list: self.list, from: self.to, to: self.from }
     }
