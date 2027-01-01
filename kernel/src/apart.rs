@@ -70,7 +70,9 @@ pub fn connect(to: &Path) -> io::Result<UnixStream> {
 /// # Errors
 /// What `accept` would have said.
 pub fn room() -> io::Result<()> {
-    File::open("/dev/null").map(drop)
+    // Where that file is out of reach, as in some sandboxes, `accept` can still say it.
+    let is_full = |error: &io::Error| [Some(libc::EMFILE), Some(libc::ENFILE)].contains(&error.raw_os_error());
+    File::open("/dev/null").map(drop).or_else(|error| if is_full(&error) { Err(error) } else { Ok(()) })
 }
 
 /// As `UnixListener::accept`, but no program gets a copy by accident. After this the listener itself never blocks.
