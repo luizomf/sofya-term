@@ -172,6 +172,9 @@ the other end of that `ssh` for whom the word is.
 that Sofya knows is reached by its own way, and a new name is believed only with the key that `ssh` took from it (`far/key.rs`).
 [What that means for you](permissions.md#a-tab-of-another-machine).
 
+Its `ssh` compresses, which makes some four kilobytes of a screen's hundred. A network takes only a little at once after each pause, so a
+whole screen would need several round trips.
+
 **A page of its `localhost`** comes by `ssh -W`, one for each connection of the browser, with the port held by Sofya (`far/page.rs`). `ssh -O
 forward` would do it with one command, but that port outlives the tab, and Sofya if it crashes.
 

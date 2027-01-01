@@ -696,7 +696,11 @@ fn say(to: &mut (impl io::Write + ?Sized), id: u64, order: Order) -> io::Result<
 
 /// The options of an ssh that nobody sees. A question for a password would never be answered.
 fn more() -> Vec<OsString> {
-    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"].map(Into::into).into()
+    // A screen has some hundred kilobytes, and four with this. Without it, a network takes several round trips for each,
+    // since it begins with little after every pause.
+    ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR", "-o", "Compression=yes"]
+        .map(Into::into)
+        .into()
 }
 
 /// The options that make an ssh use the connection with this socket, or open it.

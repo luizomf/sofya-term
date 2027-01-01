@@ -6,12 +6,13 @@ mod bare;
 mod lost;
 mod printed;
 mod restart;
+mod slow;
 
 use std::{
     io::{self, Read as _, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
     os::unix::fs::PermissionsExt as _,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
 };
 
 use super::{
@@ -26,6 +27,10 @@ struct Way(Arc<Mutex<Cable>>);
 #[derive(Default)]
 struct Cable {
     cut: Option<Cut>,
+    /// How long everything is on its way, to either side.
+    delay: Duration,
+    /// How many bytes came from the container.
+    carried: u64,
     ends: Vec<TcpStream>,
 }
 
@@ -52,25 +57,43 @@ impl Way {
                 }
                 cable.ends.extend([near.try_clone().unwrap(), there.try_clone().unwrap()]);
                 drop(cable);
-                for (from, to) in [(near.try_clone().unwrap(), there.try_clone().unwrap()), (there, near)] {
+                for (from, to, comes) in
+                    [(near.try_clone().unwrap(), there.try_clone().unwrap(), false), (there, near, true)]
+                {
                     let way = mine.clone();
-                    thread::spawn(move || way.carry(from, to));
+                    thread::spawn(move || way.carry(from, to, comes));
                 }
             }
         });
         (way, port)
     }
 
-    fn carry(&self, mut from: TcpStream, mut to: TcpStream) {
+    fn carry(&self, mut from: TcpStream, mut to: TcpStream, comes: bool) {
         let mut bytes = vec![0; 65536];
         let mut is_lost = false;
+        let (sender, parts) = mpsc::channel::<(Instant, Vec<u8>)>();
+        let out = thread::spawn(move || {
+            for (when, part) in parts {
+                thread::sleep(when.saturating_duration_since(Instant::now()));
+                if to.write_all(&part).is_err() {
+                    break;
+                }
+            }
+            to
+        });
         while let Ok(read @ 1..) = from.read(&mut bytes) {
             // What was lost once never arrives: the connection is over, though nobody knows.
-            is_lost |= self.0.lock().unwrap().cut == Some(Cut::Silent);
-            if !is_lost && to.write_all(&bytes[..read]).is_err() {
+            let mut cable = self.0.lock().unwrap();
+            is_lost |= cable.cut == Some(Cut::Silent);
+            cable.carried += if comes { read as u64 } else { 0 };
+            let when = Instant::now() + cable.delay;
+            drop(cable);
+            if !is_lost && sender.send((when, bytes[..read].into())).is_err() {
                 break;
             }
         }
+        drop(sender);
+        let to = out.join().unwrap();
         if !is_lost {
             let _ = to.shutdown(Shutdown::Both);
         }
@@ -86,6 +109,24 @@ impl Way {
 
     fn mend(&self) {
         self.0.lock().unwrap().cut = None;
+    }
+
+    fn delay(&self, delay: Duration) {
+        self.0.lock().unwrap().delay = delay;
+    }
+
+    fn carried(&self) -> u64 {
+        self.0.lock().unwrap().carried
+    }
+
+    /// Waits until nothing comes for a while, but what says that the link is there.
+    fn rest(&self) {
+        let few = || {
+            let before = self.carried();
+            thread::sleep(Duration::from_millis(700));
+            self.carried() - before < 300
+        };
+        until("nothing comes any more", few, || self.carried().to_string());
     }
 }
 
