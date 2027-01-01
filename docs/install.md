@@ -13,7 +13,7 @@
 | `sofya-term-amd64.deb`, `sofya-term-arm64.deb` | Debian 12 and Ubuntu 22.04, or newer |
 | `sofya-term-x86_64.rpm`, `sofya-term-aarch64.rpm` | Fedora 44, or newer |
 | `install.sh` | what the command below runs, on a Mac |
-| `SHA256SUMS` | to see that a file came whole: `shasum -a 256 --check --ignore-missing SHA256SUMS`, or `sha256sum --check …` on Linux |
+| `SHA256SUMS` | to see that a file came whole: see [what the checks prove](#what-the-checks-prove) |
 
 The commands below always get the newest alpha. A Mac with an Intel chip has no download, since I have none to try it on.
 [Building it](developing.md#build) should work.
@@ -26,8 +26,8 @@ In a terminal, to install it or to update it:
 curl -fsSL https://github.com/luizomf/sofya-term/releases/latest/download/install.sh | sh
 ```
 
-It gets the app, sees that it came whole, and puts it in Applications. It asks for no password. You can [read it](../tools/install.sh) first, or do the
-same by hand:
+It gets the app, sees that it came whole and [who signed it](#what-the-checks-prove), and puts it in Applications. It asks for no password. You can
+[read it](../tools/install.sh) first, or do the same by hand, without those two checks:
 
 ```sh
 (
@@ -80,6 +80,27 @@ sudo dnf install https://github.com/luizomf/sofya-term/releases/latest/download/
 ```
 
 The same again gets a newer one. [Sofya on Linux](linux.md) has the keys, and what is missing.
+
+## What the checks prove
+
+- **`SHA256SUMS` proves that a file came whole,** as it is on GitHub. It says nothing of who made the file: both are in the same place, and whoever can
+  change one there can change the other. By hand, in the folder of the file: `shasum -a 256 --check --ignore-missing SHA256SUMS`, or
+  `sha256sum --check --ignore-missing SHA256SUMS` on Linux.
+- **The signature of the Mac's app proves that our key signed it,** each program of it, and that nobody changed those since. `install.sh` takes no
+  other app, and looks before it runs or replaces anything. It doesn't prove that the app is the newest, or that it does no harm: what others wrote
+  and we build with is signed too. And Apple doesn't know our certificate.
+- **The packages for Linux have no signature.** For those there's only the sum.
+
+What's left for you to trust is GitHub and the account that this repository belongs to. `install.sh` comes from there too: whoever can put another
+app in a release can put another `install.sh` beside it, one that checks nothing. And whoever can change main can have an app signed. If you don't
+want to trust that, read the code and [build it yourself](developing.md#build).
+
+To see who signed an app that you got in another way, before you open it, with the 40 letters and digits after `root=` in
+[install.sh](../tools/install.sh) in the place of `ROOT`. It says nothing if it's ours:
+
+```sh
+codesign --verify --deep --strict -R='identifier "io.github.luizomf.sofya-term" and certificate leaf = H"ROOT"' /Applications/Sofya.app
+```
 
 ## Back to the alpha before
 

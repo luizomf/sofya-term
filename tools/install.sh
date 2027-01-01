@@ -5,6 +5,9 @@
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin # another tar could break the signature of the app
 
+# The certificate that every release for a Mac is signed with. This is the one place that says which: tools/sign.sh reads it here.
+root=
+
 repository=https://github.com/luizomf/sofya-term
 from=${SOFYA_FROM:-$repository/releases/latest/download}
 file=Sofya-macos-arm64.tar.gz
@@ -36,6 +39,7 @@ main() {
   system=$(sw_vers -productVersion)
   [ "${system%%.*}" -ge 13 ] || fail "It needs macOS 13 or newer, and this is $system."
   [ "$(id -u)" != 0 ] || fail "Run it without sudo, or the app wouldn't be yours to update."
+  [ -n "$root" ] || fail "This copy of the script is from before the first release, and knows no signature to look for. See $repository/releases"
   [ -w /Applications ] || fail "You may not write in /Applications. Try from the account of an administrator of this Mac."
 
   new=$(mktemp -d)
@@ -45,7 +49,12 @@ main() {
   fetch --progress-bar -o "$new/$file" "$from/$file"
   (cd "$new" && grep " $file\$" SHA256SUMS | shasum -a 256 --check --status) ||
     fail "The file didn't come as it is on GitHub. Try again in a minute: a new version may have come out just now."
-  tar -xzf "$new/$file" -C "$new" || fail "The file couldn't be opened. Is the disk full?"
+  tar -xzf "$new/$file" -C "$new" Sofya.app || fail "The file couldn't be opened. Is the disk full?"
+  # Before anything of it runs. `leaf` is the certificate of who signed it, and ours is its own root. The Mac doesn't have to know it.
+  signed="identifier \"io.github.luizomf.sofya-term\" and certificate leaf = H\"$root\""
+  # A link would be judged, and run, by what it points to.
+  { [ ! -L "$new/Sofya.app" ] && codesign --verify --deep --strict -R="$signed" "$new/Sofya.app" 2> /dev/null; } ||
+    fail "The app doesn't have Sofya's signature, or somebody changed it since. Nothing of it was run. Please say so: $repository/security"
   version=$("$new/Sofya.app/Contents/MacOS/sofya" --version) || fail "It doesn't run on this Mac. Please say so: $repository/issues"
 
   # Otherwise the one that the open shells run from would go, for nothing new.
