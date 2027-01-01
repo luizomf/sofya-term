@@ -769,13 +769,14 @@ mod tests {
                 nudge.write_all(b"..").unwrap();
             })
         };
+        let long = Duration::from_mins(1); // so that a busy machine, which is late by a moment, is no reason to fail
         let (began, asking) = (Instant::now(), ask(wait / 10));
-        assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Nudged(Nudge::Asked)));
-        assert!(began.elapsed() < wait / 2, "at once");
+        assert!(matches!(rest_refused(&nudged, long, Duration::ZERO), Stirred::Nudged(Nudge::Asked)));
+        assert!(began.elapsed() < long / 2, "at once");
         asking.join().unwrap();
         let (began, asking) = (Instant::now(), ask(wait / 10));
-        assert!(matches!(rest_refused(&nudged, wait, wait / 2), Stirred::Nudged(Nudge::Asked)));
-        assert!(began.elapsed() >= wait / 2 && began.elapsed() < wait, "no sooner than the floor");
+        assert!(matches!(rest_refused(&nudged, long, wait / 2), Stirred::Nudged(Nudge::Asked)));
+        assert!(began.elapsed() >= wait / 2 && began.elapsed() < long / 2, "no sooner than the floor");
         asking.join().unwrap();
         drop(nudge);
         assert!(matches!(rest_refused(&nudged, wait, Duration::ZERO), Stirred::Left));

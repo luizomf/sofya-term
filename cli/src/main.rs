@@ -47,6 +47,10 @@ fn main() -> ExitCode {
             eprintln!("sofya: the keys are of the app, and there's none here");
             ExitCode::FAILURE
         }
+        Outcome::Status { .. } => {
+            eprintln!("sofya: the status line is of the app, and there's none here");
+            ExitCode::FAILURE
+        }
         Outcome::Visit(hop) => {
             eprintln!("sofya: this machine has no app to show {}", hop.host());
             ExitCode::FAILURE

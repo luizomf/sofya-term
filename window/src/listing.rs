@@ -43,7 +43,7 @@ const MODIFIERS: [(ModifiersState, &str); 4] = [
 const TABS: usize = 8;
 const WINDOWS: usize = 9;
 
-pub const SHORTCUTS: [(Shortcut, &str); 46] = [
+pub const SHORTCUTS: [(Shortcut, &str); 47] = [
     (Shortcut::Copy, "copy what is selected"),
     (Shortcut::CopyOutput, "copy what the last command printed"),
     (Shortcut::Paste, "paste"),
@@ -76,6 +76,7 @@ pub const SHORTCUTS: [(Shortcut, &str); 46] = [
     (Shortcut::NextTab, "to the next tab"),
     (Shortcut::PreviousTab, "to the tab before"),
     (Shortcut::Row, "hide the row of tabs, or show it"),
+    (Shortcut::Status, "hide the status line, with the windows of the session, or show it"),
     (Shortcut::Bar, "show the title bar, or hide it"),
     (Shortcut::FullScreen, "full screen, and back"),
     (Shortcut::Minimize, "minimize the window"),

@@ -27,7 +27,7 @@ Wait for them in the background, so that you and I can go on talking. When one e
 
 ## What you'll see
 
-Nothing opens in front of you. A window in Sofya is a shell inside your tab, and a row at the bottom of the tab lists them:
+Nothing opens in front of you. A window in Sofya is a shell inside your tab, and the status line at the bottom lists them:
 
 ```
 claude:1   readme-vs-code:2   test-coverage:3

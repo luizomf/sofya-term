@@ -1070,6 +1070,7 @@ const fn is_harmless(shortcut: Shortcut) -> bool {
             | Shortcut::FullScreen
             | Shortcut::Bar
             | Shortcut::Row
+            | Shortcut::Status
             | Shortcut::Emoji
             | Shortcut::Minimize
             | Shortcut::Open

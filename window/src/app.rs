@@ -11,6 +11,7 @@ mod machines;
 mod menus;
 mod offer;
 mod short;
+mod status;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -243,11 +244,11 @@ impl App {
         // As in the window that was used last.
         let used = self.windows.iter().find(|window| Some(window.id()) == self.used).or_else(|| self.windows.last());
         if saved.born == 0 {
-            // The panel and the title bar are as in that window.
+            // The panel, the title bar and the status line are as in that window.
             let like = used.map(TerminalWindow::saved).or_else(|| self.last.clone());
             let like =
                 like.or_else(|| self.saved.closed.last().map(|closed| closed.window.clone())).unwrap_or_default();
-            (saved.unfolded, saved.other_bar) = (like.unfolded, like.other_bar);
+            (saved.unfolded, saved.other_bar, saved.no_status) = (like.unfolded, like.other_bar, like.no_status);
         }
         let font_size = used.map_or_else(|| self.options.font_size(), TerminalWindow::font_size);
         let mut window = TerminalWindow::open(events, &mut self.gpu, &self.proxy, &self.list, tabs, &saved, font_size)?;
@@ -326,6 +327,7 @@ impl App {
                 found.closed.retain(|closed| !coming.contains(&closed));
             }
             self.saved = Saved::begin(found, &panes, awake);
+            self.last = self.last.take().or_else(|| self.saved.last.take());
             self.calls.take_back(&self.saved.marked, &self.saved.answers);
             // Lists only the tabs that this app has now. The last list may have more, and `sweep` would keep those.
             self.tell_tabs();
@@ -540,6 +542,8 @@ impl App {
         // Tabs on their way back are saved as closed, in case the app quits before they come.
         saved.closed.extend(self.coming_back().into_iter().cloned());
         saved.windows.extend(self.windows.iter().map(TerminalWindow::saved));
+        let last = self.last.clone().filter(|_| saved.windows.is_empty());
+        saved.last = last.map(|last| SavedWindow { tabs: vec![], ..last });
         if let Some(Err(error)) = self.keeper.as_mut().map(|keeper| keeper.save(&saved)) {
             eprintln!("where the tabs are is not written down: {error}");
             self.unsaved = true;
@@ -651,6 +655,7 @@ impl App {
             Ask::Door => Ok(()),
             Ask::Has(pane) if self.tabs().any(|tab| tab.is_here(pane)) => Ok(()),
             Ask::Has(_) => Err("no tab here has it, or another window shows it now".into()),
+            Ask::Status { pane, shows } => self.show_status(pane, shows),
         };
         caller.answer(&done); // the caller prints the error
         self.settle(events, Ok(()));

@@ -223,6 +223,7 @@ impl TerminalWindow {
         if saved.other_bar {
             chrome.toggle_bar(); // before anything depends on the size of the inside
         }
+        chrome.show_status(!saved.no_status);
 
         let gpu = match gpu {
             Some(gpu) => gpu,
@@ -740,6 +741,7 @@ impl TerminalWindow {
             pinned: self.panel.is_pinned(),
             unfolded: self.panel.is_unfolded(),
             other_bar: self.chrome.has_other_bar(),
+            no_status: !self.chrome.wants_status(),
             front: self.current,
             tabs: self.tabs.iter().map(Tab::saved).collect(),
         }
@@ -1220,6 +1222,7 @@ impl TerminalWindow {
                 self.chrome.toggle_row();
                 self.fit();
             }
+            Shortcut::Status => self.show_status(!self.chrome.has_strip()),
             Shortcut::Panel => self.toggle_panel(),
             Shortcut::Pin => self.toggle_pin(),
             Shortcut::Emoji => system::pick_emoji(),
@@ -1234,6 +1237,13 @@ impl TerminalWindow {
             }
         }
         None
+    }
+
+    /// Shows or hides the status line, with the windows of the session in front.
+    pub fn show_status(&mut self, shows: bool) {
+        self.chrome.show_status(shows);
+        self.fit();
+        self.stale = true;
     }
 
     pub fn dress(&mut self, size: Option<f32>) {
