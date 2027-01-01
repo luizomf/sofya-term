@@ -665,6 +665,34 @@ fn a_shell_of_another_machine_goes_to_the_tabs_of_that_one_alone() {
     assert_eq!(app.place(), there.home());
 }
 
+/// It can't write there, as one with an older Sofya doesn't know how to.
+#[test]
+fn a_line_that_another_machine_refuses_goes_back_and_says_why() {
+    let (mut app, machines) = App::with_machines("line-refused", &["box"]);
+    let there = &machines[0];
+    app.until("it opens", &[&sofya_panes::name_after(Some(&app.folder))], 1);
+    app.until_the_shell_answers();
+    app.type_in("--host box");
+    app.until_tabs("a tab there", &[&sofya_panes::name_after(Some(&app.folder)), &App::there(1, "home")]);
+    app.place();
+    app.press(SPLIT.0, SPLIT.1);
+    app.until_panes("with the keyboard", &[1, far(1, 2)]);
+    app.place();
+    app.hear_labels();
+    let size = app.size();
+
+    let panes = there.list.place(1).file.parent().unwrap().to_owned();
+    let allow = |mode| fs::set_permissions(&panes, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    app.press(LEFT, "control+command");
+    app.until_it_says("it stays where it was");
+    allow(0o700);
+    until("as it was", || app.size() == size, String::new);
+    assert_eq!(share(&there.list), Some(0.5));
+    app.press(LEFT, "control+command");
+    until("and now it moves", || share(&there.list).is_some_and(|share| share < 0.5), String::new);
+}
+
 /// The mouse has nothing in its hand any more, and what it lets go is nothing.
 #[test]
 fn a_shell_that_ends_on_its_way_to_another_tab_leaves_all_as_it_is() {

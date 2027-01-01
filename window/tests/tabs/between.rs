@@ -45,6 +45,16 @@ fn a_window_that_its_user_went_back_to_with_no_way_there_is_no_way_of_a_tab_any_
     app.press("11 b", "control");
     app.press("2 d", "");
     until("one step back", || app.tabs()[0] == App::there(1, "home"), || format!("{:?}", app.tabs()));
+    // Until the machine hears that, it refuses to have it beside others. Its user is told before, and not after.
+    let shown = app.shown();
+    app.press("19 2", "command");
+    until("the other tab", || app.shown() != shown, || format!("{shown:?}"));
+    app.say("hold 240 15");
+    until("what was pressed", || app.shown() == shown, || format!("{:?}", app.shown()));
+    app.say("drag 240 300");
+    thread::sleep(Duration::from_millis(300)); // for what must not come
+    assert_eq!(app.shown(), shown, "it stays in its tab");
+    app.say("release 240 300");
     there.mend();
     app.enter();
     assert_eq!(app.place(), third.home(), "at the prompt of the ssh there");

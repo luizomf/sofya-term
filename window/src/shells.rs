@@ -77,6 +77,9 @@ pub struct Shells {
     /// The panes of this machine that are being closed out of a split window. They end, or go on as a window of their
     /// own, and show nowhere until that's known.
     split_off: Arc<Mutex<HashSet<u32>>>,
+    /// The orders to other machines that change where something is. The window already shows it there, and nobody waits
+    /// for the answer.
+    moves: Arc<Mutex<HashSet<u64>>>,
     /// When somebody last went to a pane in this app, on any machine, in milliseconds since 1970.
     visited: Arc<AtomicU64>,
 }
@@ -93,6 +96,7 @@ impl From<List> for Shells {
             said: Arc::default(),
             visits: Arc::default(),
             split_off: Arc::default(),
+            moves: Arc::default(),
             visited: Arc::default(),
         }
     }
@@ -133,6 +137,20 @@ impl Shells {
         machine_of(pane)?;
         let sent = self.far().and_then(|far| far.order(pane, order(far::number(pane))));
         Some(sent.map(drop).map_err(|error| io::Error::other(error.to_string())))
+    }
+
+    /// The same, for what the user moves. See `was_a_move`.
+    fn move_there(&self, pane: u32, order: impl FnOnce(u32) -> Order) -> Option<io::Result<()>> {
+        machine_of(pane)?;
+        let sent = self.ask(pane, order).map_err(|error| io::Error::other(error.to_string()));
+        Some(sent.map(|id| {
+            lock(&self.moves).insert(id);
+        }))
+    }
+
+    /// Whether this answer is to something that the user moved. It's so only once.
+    pub fn was_a_move(&self, id: u64) -> bool {
+        lock(&self.moves).remove(&id)
     }
 
     /// The same, for a caller that waits for the answer. That is a `Told::Answered` with this number.
@@ -350,30 +368,31 @@ impl Shells {
     }
 
     pub fn swap(&self, one: u32, other: u32) -> io::Result<()> {
-        let sent = self.order(one, |one| Order::Swap(one, far::number(other)));
+        let sent = self.move_there(one, |one| Order::Swap(one, far::number(other)));
         sent.unwrap_or_else(|| self.here.swap(one, other).map(drop))
     }
 
     pub fn move_after(&self, pane: u32, left: &[u32]) -> io::Result<()> {
-        let sent = self.order(pane, |pane| Order::MoveAfter(pane, left.iter().copied().map(far::number).collect()));
+        let sent =
+            self.move_there(pane, |pane| Order::MoveAfter(pane, left.iter().copied().map(far::number).collect()));
         sent.unwrap_or_else(|| self.here.move_after(pane, left).map(drop))
     }
 
     /// See `List::join`.
     pub fn join(&self, pane: u32, spot: Spot) -> io::Result<()> {
-        let sent = self.order(pane, |pane| Order::Join(pane, spot.renumbered(far::number)));
+        let sent = self.move_there(pane, |pane| Order::Join(pane, spot.renumbered(far::number)));
         sent.unwrap_or_else(|| self.here.join(pane, spot)?.map_err(io::Error::other))
     }
 
     /// See `List::exchange`.
     pub fn exchange(&self, one: u32, other: u32) -> io::Result<()> {
-        let sent = self.order(one, |one| Order::Exchange(one, far::number(other)));
+        let sent = self.move_there(one, |one| Order::Exchange(one, far::number(other)));
         sent.unwrap_or_else(|| self.here.exchange(one, other)?.map_err(io::Error::other))
     }
 
     /// See `List::share`.
     pub fn share(&self, [one, other]: [u32; 2], share: f64) -> io::Result<()> {
-        let sent = self.order(one, |one| Order::Share(one, far::number(other), share));
+        let sent = self.move_there(one, |one| Order::Share(one, far::number(other), share));
         sent.unwrap_or_else(|| self.here.share(one, other, share)?.map_err(io::Error::other))
     }
 

@@ -340,7 +340,9 @@ impl TerminalWindow {
         if let Err(error) = self.list.share(between, share) {
             eprintln!("the line between two shells goes back to where it was: {error}");
         } else if machine_of(between[0]).is_some() {
-            return; // what the list has is older until that machine answers, and the line would go back and forth
+            // What the list has is older until that machine answers, and the line would go back and forth. If it refuses, the
+            // app reads the list again: see `end_move`.
+            return;
         }
         self.catch_up();
     }

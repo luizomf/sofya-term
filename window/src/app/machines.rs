@@ -240,7 +240,12 @@ impl App {
                 self.let_go(machine);
             }
             Told::Answered(Answer { id, pane, wrong }) => {
-                let Some(wait) = self.waiting.remove(&id) else { return };
+                let Some(wait) = self.waiting.remove(&id) else {
+                    if self.list.was_a_move(id) {
+                        self.end_move(wrong);
+                    }
+                    return;
+                };
                 if let Then::Turn(asker, last) = &wait.then
                     && self.is_given_up(asker)
                 {
@@ -293,6 +298,15 @@ impl App {
                 self.tell_who_asked(events, asker.as_ref(), done, arrival);
                 self.let_go(machine);
             }
+        }
+    }
+
+    /// Something that the user moved on another machine is there now, or has to go back to where that machine has it.
+    fn end_move(&mut self, wrong: Option<String>) {
+        let Some(why) = wrong else { return };
+        self.refresh(false);
+        if let Some(used) = self.used_index() {
+            self.windows[used].remark(format!("it stays where it was: {why}"));
         }
     }
 

@@ -619,6 +619,8 @@ fn a_pane_goes_to_another_session_or_to_one_of_its_own() {
     assert_eq!(list.alone(new).unwrap().unwrap_err(), format!("%{new} is alone in its session"));
     list.join(new, beside(one)).unwrap().unwrap();
     assert_eq!(list.read().unwrap().iter().filter(|pane| pane.session == "notes-2").count(), 0, "with none it's gone");
+    list.join(three, beside(two)).unwrap().unwrap();
+    assert_eq!([new, three].map(|number| pane(number).kept), [false, true], "the last one of a session with a name");
 }
 
 /// A crash, or a file that can't be read, leaves a change of name unfinished. A pane that goes to a session with the old
