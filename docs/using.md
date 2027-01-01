@@ -143,7 +143,8 @@ same everywhere. A dim name sleeps.
 ### Side by side
 
 A window can show several shells. `Cmd+D` opens one at the right of where you are, and `Shift+Cmd+D` one below, in the same folder and each
-with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. The keys of tmux do it too:
+with half of the room. On Linux they are `Ctrl+Shift+D` and `Ctrl+Shift+Alt+D`. The keys of tmux do it too. If `"` waits for a
+letter on your keyboard, press the space bar after it, as you do to type one:
 
 | To | Key | Command |
 | --- | --- | --- |

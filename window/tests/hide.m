@@ -5,7 +5,8 @@
 // - `down 35 p`: presses the key with this code. `again` repeats it, and `up` releases it. After the key may come others
 //   that are held, such as `shift+command`, `control` or `option`. `down 36 enter` is Enter.
 // - `prefix 7 x`: Control B, and then this key. `prefix 26 & shift` for one that needs Shift and is no letter.
-// - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does.
+// - `compose ´`: an accent that waits for its letter. `composing` writes to a file whether one still does. `insert é` is what
+//   came of it, or any other text that no key types.
 // - `click 100 300`: that far from the left and from the top. With `command` after it, that key is held.
 // - `right-click 100 300`: the same with the other button.
 // - `point 100 18`: moves the mouse there, with Command held.
@@ -369,6 +370,8 @@ static BOOL type(NSString *line) {
             turn(view, words[1].doubleValue, words[2].doubleValue, words[3].intValue);
         } else if ([words[0] isEqual:@"compose"]) {
             [(id)view setMarkedText:words[1] selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        } else if ([words[0] isEqual:@"insert"]) {
+            [(id)view insertText:[line substringFromIndex:7] replacementRange:NSMakeRange(NSNotFound, 0)];
         } else if ([words[0] isEqual:@"composing"]) {
             NSString *file = [@(getenv("SOFYA_STATE_DIR")) stringByAppendingPathComponent:words[0]];
             NSString *answer = [(id)view hasMarkedText] ? @"yes" : @"no";

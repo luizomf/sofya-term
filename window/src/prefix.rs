@@ -1,5 +1,7 @@
 //! Control B and the key after it, for the panes of a session. The keys are those of tmux.
 
+use std::mem;
+
 use sofya_panes::Side;
 use winit::{
     event::ElementState,
@@ -57,6 +59,8 @@ pub struct Press<'a> {
     /// The key without its modifiers.
     pub key: &'a Key,
     pub text: Option<&'a str>,
+    /// It only puts an accent on the next key, or on a space gives the accent alone.
+    pub dead: bool,
     pub modifiers: ModifiersState,
     pub state: ElementState,
     pub repeat: bool,
@@ -65,6 +69,8 @@ pub struct Press<'a> {
 #[derive(Debug, Default)]
 pub struct Prefix {
     waiting: bool,
+    /// A dead key came since, so what the next one gives with it is what was awaited.
+    accented: bool,
     /// The keys that were handled and are still down. No program heard of them, so none hears of their release either.
     held: Vec<PhysicalKey>,
 }
@@ -96,7 +102,7 @@ impl Prefix {
             if !is_prefix || passes {
                 return Step::Through;
             }
-            self.waiting = true;
+            (self.waiting, self.accented) = (true, false);
             self.held.push(physical);
             return Step::Taken;
         }
@@ -108,13 +114,24 @@ impl Prefix {
             return Step::Through; // for the program or for the window
         }
         self.held.push(physical);
+        if press.dead && !modifiers.control_key() {
+            (self.waiting, self.accented) = (true, true);
+            return Step::Taken;
+        }
         // Escape and Control keys only end the wait.
         let gives_up = matches!(key, Key::Named(NamedKey::Escape)) || modifiers.control_key();
-        let nothing = match press.text {
-            _ if gives_up => Step::Taken,
-            _ => Step::Unknown,
-        };
-        find(press).map_or(nothing, Step::Do)
+        let nothing = if gives_up { Step::Taken } else { Step::Unknown };
+        let command = if self.accented && !gives_up { press.text.and_then(meant) } else { find(press) };
+        command.map_or(nothing, Step::Do)
+    }
+
+    /// Text that an input method composed, such as the quote of a dead key and a space. It comes without a key.
+    pub fn compose(&mut self, text: &str) -> Step {
+        if !mem::take(&mut self.waiting) {
+            return Step::Through;
+        }
+        // Where a letter is dead, as on a Vietnamese keyboard, the space comes along.
+        meant(text.trim_end()).map_or(Step::Unknown, Step::Do)
     }
 }
 
@@ -137,7 +154,7 @@ pub const fn is_modifier(key: &Key) -> bool {
 pub fn commands() -> Vec<(String, Command)> {
     let press = |key: Key, text: Option<&str>, modifiers| {
         let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
-        find(Press { physical, key: &key, text, modifiers, state: ElementState::Pressed, repeat: false })
+        find(Press { physical, key: &key, text, dead: false, modifiers, state: ElementState::Pressed, repeat: false })
     };
     let type_it = |character: char, modifiers| {
         let text = character.to_string();
@@ -164,7 +181,12 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
     }
     // A capital is another key, unless Caps Lock made it.
     let plain = if let Key::Character(plain) = key { Some(plain.as_str()) } else { None };
-    Some(match if modifiers.is_empty() { plain } else { text }? {
+    meant(if modifiers.is_empty() { plain } else { text }?)
+}
+
+/// The command of a key that types this.
+fn meant(text: &str) -> Option<Command> {
+    Some(match text {
         "c" => Command::Open,
         "n" => Command::Next,
         "p" => Command::Previous,
@@ -190,7 +212,7 @@ fn find(Press { key, text, modifiers, .. }: Press<'_>) -> Option<Command> {
 
 #[cfg(test)]
 mod tests {
-    use winit::keyboard::KeyCode;
+    use winit::keyboard::{KeyCode, NativeKey};
 
     use super::*;
 
@@ -200,7 +222,8 @@ mod tests {
     fn press(prefix: &mut Prefix, code: KeyCode, key: &str, text: &str, modifiers: ModifiersState) -> Step {
         let key = Key::Character(key.into());
         let (physical, state) = (PhysicalKey::Code(code), ElementState::Pressed);
-        prefix.press(Press { physical, key: &key, text: Some(text), modifiers, state, repeat: false }, false)
+        prefix
+            .press(Press { physical, key: &key, text: Some(text), dead: false, modifiers, state, repeat: false }, false)
     }
 
     fn after_prefix(code: KeyCode, key: &str, text: &str, modifiers: ModifiersState) -> Step {
@@ -246,6 +269,74 @@ mod tests {
         }
     }
 
+    /// Where a key is dead, its character only comes with a space, and from an input method it comes without a key.
+    #[test]
+    fn a_key_that_comes_composed_is_the_same_key() {
+        let after = |text: &str| {
+            let mut prefix = Prefix::default();
+            assert_eq!(prefix.compose(text), Step::Through, "nothing waits for it");
+            press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+            let step = prefix.compose(text);
+            assert!(!prefix.is_waiting(), "{text}");
+            step
+        };
+        let letters = commands().into_iter().filter(|(key, _)| key.len() == 1);
+        for (key, command) in letters {
+            assert_eq!(after(&key), Step::Do(command), "{key}");
+            assert_eq!(after(&format!("{key} ")), Step::Do(command), "a dead letter brings the space too: {key}");
+        }
+        for text in ["'", "~", "^", "`", "\u{b4}", "\u{a8}", "\u{e9}", "\"x", " ", ""] {
+            assert_eq!(after(text), Step::Unknown, "{text}");
+        }
+    }
+
+    /// As on Wayland with no input method, where a dead key is a key, and the next one types what came of both.
+    #[test]
+    fn after_a_dead_key_what_the_next_one_types_with_it_counts_and_no_program_hears_of_either() {
+        let (dead, space) = (Key::Unidentified(NativeKey::Unidentified), Key::Named(NamedKey::Space));
+        let letter = Key::Character("c".into());
+        let escape = Key::Named(NamedKey::Escape);
+        for (next, text, step) in [
+            (&space, Some("\""), Step::Do(Command::Split(Side::Down))),
+            (&space, Some("'"), Step::Unknown),
+            (&space, Some("~"), Step::Unknown),
+            (&space, Some("^"), Step::Unknown),
+            (&space, Some("`"), Step::Unknown),
+            (&letter, Some("\u{107}"), Step::Unknown), // and not the command of its letter
+            (&letter, None, Step::Unknown),            // they make nothing together
+            (&escape, None, Step::Taken),
+        ] {
+            let mut prefix = Prefix::default();
+            press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+            let mut act = |key, code, text, dead, modifiers, state| {
+                let physical = PhysicalKey::Code(code);
+                let step = prefix.press(Press { physical, key, text, dead, modifiers, state, repeat: false }, false);
+                (step, prefix.is_waiting())
+            };
+            let (down, up) = (ElementState::Pressed, ElementState::Released);
+            let (shift, shifted) = (Key::Named(NamedKey::Shift), ModifiersState::SHIFT);
+            assert_eq!(act(&shift, KeyCode::ShiftLeft, None, false, NONE, down), (Step::Through, true));
+            assert_eq!(act(&dead, KeyCode::Quote, None, true, shifted, down), (Step::Taken, true));
+            assert_eq!(act(&dead, KeyCode::Quote, None, false, shifted, up), (Step::Taken, true));
+            assert_eq!(act(next, KeyCode::Space, text, false, NONE, down), (step, false), "{text:?}");
+            assert_eq!(act(next, KeyCode::Space, None, false, NONE, up), (Step::Taken, false));
+        }
+    }
+
+    #[test]
+    fn a_dead_key_of_another_time_changes_nothing() {
+        let mut prefix = Prefix::default();
+        let b = || Key::Character("b".into());
+        let (physical, state) = (PhysicalKey::Code(KeyCode::Quote), ElementState::Pressed);
+        let dead = Press { physical, key: &b(), text: None, dead: true, modifiers: NONE, state, repeat: false };
+        assert_eq!(prefix.press(dead, false), Step::Through, "nothing waits for it");
+        press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+        prefix.press(dead, false);
+        prefix.give_up();
+        press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
+        assert_eq!(press(&mut prefix, KeyCode::KeyC, "c", "C", NONE), Step::Do(Command::Open), "with Caps Lock");
+    }
+
     #[test]
     fn an_arrow_after_it_is_a_side() {
         let after = |named, modifiers| {
@@ -253,7 +344,7 @@ mod tests {
             press(&mut prefix, KeyCode::KeyB, "b", "\u{2}", CONTROL);
             let (physical, key) = (PhysicalKey::Code(KeyCode::ArrowLeft), Key::Named(named));
             let state = ElementState::Pressed;
-            prefix.press(Press { physical, key: &key, text: None, modifiers, state, repeat: false }, false)
+            prefix.press(Press { physical, key: &key, text: None, dead: false, modifiers, state, repeat: false }, false)
         };
         assert_eq!(after(NamedKey::ArrowLeft, NONE), Step::Do(Command::Toward(Side::Left)));
         assert_eq!(after(NamedKey::ArrowDown, NONE), Step::Do(Command::Toward(Side::Down)));
@@ -286,7 +377,10 @@ mod tests {
         let mut prefix = Prefix::default();
         let mut act = |key: &Key, code, state, repeat, modifiers| {
             let text = if let Key::Character(text) = key { Some(text.as_str()) } else { None };
-            prefix.press(Press { physical: PhysicalKey::Code(code), key, text, modifiers, state, repeat }, false)
+            prefix.press(
+                Press { physical: PhysicalKey::Code(code), key, text, dead: false, modifiers, state, repeat },
+                false,
+            )
         };
         let (b, n, shift) = (Key::Character("b".into()), Key::Character("n".into()), Key::Named(NamedKey::Shift));
         let (down, up) = (ElementState::Pressed, ElementState::Released);
@@ -307,7 +401,15 @@ mod tests {
         for state in [ElementState::Pressed, ElementState::Released] {
             let key = Key::Character("b".into());
             let physical = PhysicalKey::Code(KeyCode::KeyB);
-            let press = Press { physical, key: &key, text: Some("\u{2}"), modifiers: CONTROL, state, repeat: false };
+            let press = Press {
+                physical,
+                key: &key,
+                text: Some("\u{2}"),
+                dead: false,
+                modifiers: CONTROL,
+                state,
+                repeat: false,
+            };
             assert_eq!(prefix.press(press, true), Step::Through);
             assert!(!prefix.is_waiting());
         }

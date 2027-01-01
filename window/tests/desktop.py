@@ -75,7 +75,8 @@ for line; do :; done
 export HOME={0}/bare PATH=/usr/bin:/bin SOFYA_STATE_DIR={0}/bare/state
 exec sh -c "$line"
 """
-LAYOUT = "[Layout]\nLayoutList=br\nUse=true\n"
+# The second has the quotes on a dead key, which is where the first has its tilde.
+LAYOUT = "[Layout]\nLayoutList=br,us\nVariantList=,intl\nUse=true\n"
 
 
 def text(value: str) -> bytes:
@@ -411,6 +412,28 @@ def write_letters(desk: Desk) -> None:
     hands.press(SHIFT, TILDE)
     hands.type("o\n")
     desk.until("accents wait for their letters", lambda: "\nãéçô\nãéçô" in desk.screen())
+
+
+def compose_key(desk: Desk) -> None:
+    """A quote that only comes with a space is a key after Control B too."""
+    hands, quotes, before = desk.hands, TILDE, desk.panes("pane_id")
+    layouts = dbus.Interface(desk.bus.get_object("org.kde.keyboard", "/Layouts"), "org.kde.KeyboardLayouts")
+    layouts.setLayout(1)
+    desk.until("another keyboard", lambda: layouts.getLayout() == 1)
+    hands.press(CONTROL, KEYS["b"])
+    hands.press(quotes)
+    hands.press(KEYS[" "])
+    hands.type("composed\n")
+    desk.until("a quote that means nothing is not typed", lambda: "\ncomposed\ncomposed" in desk.screen())
+    hands.press(CONTROL, KEYS["b"])
+    hands.press(SHIFT, quotes)
+    hands.press(KEYS[" "])
+    desk.until("and two of them split", lambda: len(desk.panes("pane_id")) == len(before) + 1)
+    new = next(pane for pane in desk.panes("pane_id") if pane not in before)
+    desk.sofya("kill-pane", "-t", new)
+    desk.until("it's alone again", lambda: desk.panes("pane_id") == before)
+    layouts.setLayout(0)
+    desk.until("the first keyboard", lambda: layouts.getLayout() == 0)
 
 
 def ask_first(desk: Desk) -> None:
@@ -842,6 +865,7 @@ def walk(desk: Desk) -> None:
         hide_flood,
         stall,
         write_letters,
+        compose_key,
         ask_first,
         call,
         number_icon,

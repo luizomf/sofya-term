@@ -24,7 +24,7 @@ use std::{
     fs::File,
     io::{self, LineWriter, Write},
     mem,
-    ops::RangeInclusive,
+    ops::{ControlFlow, RangeInclusive},
     path::Path,
     slice,
     sync::{Arc, MutexGuard},
@@ -1064,7 +1064,7 @@ impl TerminalWindow {
                 self.seek_address();
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => return self.press(&event),
-            WindowEvent::Ime(Ime::Commit(text)) => self.type_text(text),
+            WindowEvent::Ime(Ime::Commit(text)) => return self.type_text(text),
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.composing = text;
                 if self.panel.is_typing() {
@@ -1104,9 +1104,15 @@ impl TerminalWindow {
     }
 
     /// From an input method, or the list of emoji.
-    fn type_text(&mut self, text: String) {
+    fn type_text(&mut self, text: String) -> Option<Wish> {
         self.composing.clear();
         self.typed();
+        if !self.is_in_bar() {
+            let step = self.prefix.compose(&text);
+            if let ControlFlow::Break(wish) = self.take_step(step) {
+                return wish;
+            }
+        }
         if self.panel.is_typing() {
             self.panel.compose("");
             self.panel.insert(&text);
@@ -1116,6 +1122,7 @@ impl TerminalWindow {
         } else if self.view().notice().is_none() {
             self.give(Request::Text(text));
         }
+        None
     }
 
     fn press(&mut self, event: &KeyEvent) -> Option<Wish> {
@@ -1143,24 +1150,15 @@ impl TerminalWindow {
                 physical: event.physical_key,
                 key: &key,
                 text: event.text.as_deref(),
+                dead: matches!(event.logical_key, Key::Dead(_)),
                 modifiers: self.modifiers,
                 state: event.state,
                 repeat: event.repeat,
             };
-            let in_panel = self.panel.is_typing();
             let is_through = self.view().takes_control_b() && !self.coming.takes(self.view().pane.number);
-            let step = self.prefix.press(press, !in_panel && is_through);
-            self.chrome.show_waiting(self.prefix.is_waiting());
-            match step {
-                Step::Through => {}
-                Step::Taken => return None,
-                Step::Unknown => {
-                    self.remark(NO_KEY.into());
-                    return None;
-                }
-                // The other commands are for the pane in front, and the user might mean the one that the panel shows.
-                Step::Do(command) if in_panel && command != Command::Panel => return None,
-                Step::Do(command) => return self.command(command),
+            let step = self.prefix.press(press, !self.panel.is_typing() && is_through);
+            if let ControlFlow::Break(wish) = self.take_step(step) {
+                return wish;
             }
         }
         // Some keys are the program's while a shell is alone, also when they're held.
@@ -1222,6 +1220,22 @@ impl TerminalWindow {
             }
         }
         None
+    }
+
+    /// Does what Control B and the key after it mean. Goes on with what isn't for them.
+    fn take_step(&mut self, step: Step) -> ControlFlow<Option<Wish>> {
+        self.chrome.show_waiting(self.prefix.is_waiting());
+        ControlFlow::Break(match step {
+            Step::Through => return ControlFlow::Continue(()),
+            Step::Taken => None,
+            Step::Unknown => {
+                self.remark(NO_KEY.into());
+                None
+            }
+            // The other commands are for the pane in front, and the user might mean the one that the panel shows.
+            Step::Do(command) if self.panel.is_typing() && command != Command::Panel => None,
+            Step::Do(command) => self.command(command),
+        })
     }
 
     fn wait_for_key(&mut self, waits: bool) {

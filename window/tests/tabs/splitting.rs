@@ -48,6 +48,39 @@ impl App {
     }
 }
 
+/// On many keyboards the quote only comes with a space, and then as text, with no key.
+#[test]
+fn after_control_b_a_character_that_comes_composed_is_its_key_and_is_typed_nowhere() {
+    let mut app = App::open("composed-key");
+    app.until_the_shell_answers();
+    let typed = app.write_down("typed");
+    let mut wanted = String::new();
+    for (accent, composed) in
+        [("'", "'"), ("\u{2c6}", "^"), ("\u{2dc}", "~"), ("`", "`"), ("\u{b4}", "\u{e9}"), ("\"", "\"x")]
+    {
+        app.press("11 b", "control");
+        app.say(&format!("compose {accent}"));
+        app.until_composing("yes", accent);
+        app.say(&format!("insert {composed}"));
+        app.until_composing("no", composed);
+        app.say("keys c"); // only a letter again, and no command
+        wanted += "cend\n";
+        app.until_written(&typed, &wanted);
+    }
+    until_drawn(&app.list, "none of them means anything", &["1"]);
+    app.say("compose \u{b4}");
+    app.say("insert \u{e9}");
+    wanted += "\u{e9}end\n";
+    app.until_written(&typed, &wanted);
+
+    app.press("11 b", "control");
+    app.say("compose \"");
+    app.say("insert \"");
+    until_drawn(&app.list, "the quote opens one below", &["(1 - 2)"]);
+    assert_eq!(app.who(), "%2");
+    assert_eq!(fs::read_to_string(&typed).unwrap(), wanted, "the other heard nothing of it");
+}
+
 /// What is typed right after the key is for the new one.
 #[test]
 fn a_key_opens_a_shell_beside_or_below_in_the_same_folder_and_goes_there() {
