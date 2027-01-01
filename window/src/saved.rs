@@ -10,7 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sofya_panes::{Former, List, Pane, Spot as Place, Window, Windows, replace};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 
@@ -135,7 +136,7 @@ pub struct SavedTab {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<u32>,
     /// How a tab with no name and several shells was, for when it's closed: they may all end with it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "if_known")]
     pub former: Option<Former>,
     /// The panes that have all the room of their windows, while the ones beside them don't show.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -235,6 +236,7 @@ pub struct ClosedSplit {
 pub struct Saved {
     pub windows: Vec<SavedWindow>,
     /// The last one closed is at the end.
+    #[serde(deserialize_with = "those_known")]
     pub closed: Vec<Closed>,
     /// The panes that their user marked as not seen.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -245,6 +247,18 @@ pub struct Saved {
     /// How the last window was, while there's none: the next one is as that, also in the next app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last: Option<SavedWindow>,
+}
+
+/// What a later version wrote in another way is None, and the tab that it's about stays.
+fn if_known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
+    Value::deserialize(from).map(|value| serde_json::from_value(value).ok())
+}
+
+/// Without those that a later version wrote in another way. Each goes as a whole: without its place, a shell that was
+/// closed out of a window would be a tab.
+fn those_known<'from, D: Deserializer<'from>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
+    let all = Vec::<Value>::deserialize(from)?;
+    Ok(all.into_iter().filter_map(|value| serde_json::from_value(value).ok()).collect())
 }
 
 impl Saved {
@@ -414,6 +428,27 @@ mod tests {
             format!("{} {}", tabs.join(" "), window.front)
         };
         windows.iter().map(names).collect()
+    }
+
+    /// Its user goes back to this version for a while, and finds their tabs.
+    #[test]
+    fn what_a_later_version_wrote_in_another_way_takes_no_tab_along() {
+        let known = r#"{"windows":[{"born":1,"front":0,"tabs":[{"session":"a","pane":1},{"session":"b","pane":3,
+            "former":{"shape":{"across":0.5,"first":3,"second":4},"folders":{}}}]}],
+            "closed":[{"window":{"born":1,"tabs":[{"session":"c","pane":4}]},"left":[]},
+            {"window":{"born":1,"tabs":[{"session":"a","pane":2}]},"left":[],
+            "split":{"spot":{"of":1,"whole":false,"side":"Right","share":0.5},"folder":null}}]}"#;
+        let read = |from: &str, to: &str| {
+            assert!(known.contains(from));
+            let saved: Saved = serde_json::from_str(&known.replace(from, to)).unwrap();
+            let has_former = saved.windows[0].tabs[1].former.is_some();
+            let closed: Vec<_> = saved.closed.iter().map(|closed| closed.split.is_some()).collect();
+            assert_eq!(shown(&saved.windows), ["a%1 b%3 0"]);
+            (has_former, closed)
+        };
+        assert_eq!(read("", ""), (true, vec![false, true]));
+        assert_eq!(read("across", "tabs"), (false, vec![false, true]));
+        assert_eq!(read("Right", "Middle"), (true, vec![false]), "and the one that it's about isn't taken for a tab");
     }
 
     #[test]
